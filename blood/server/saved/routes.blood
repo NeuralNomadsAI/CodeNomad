@@ -1,0 +1,583 @@
+/// Saved servers: `/api/remote-servers/*` and `/api/backends/{id}/*` (`previews/backend`).
+namespace cn.server.saved
+
+const PROOF: str = "x-codenomad-backend-authority"
+const ACTION_NS: u64 = 45_000_000_000
+
+fn endpoint_error(mut ex: cn.server.Ex, status: u16, code: str) needs { cn.server.Machine } {
+    ex.set("cache-control", "no-store")
+    ex.json(status, cn.server.sidecars.stringify(error_body(code)))
+}
+
+priv fn error_body(code: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("error", cn.server.settings.jstr(code))
+    out.finish()
+}
+
+fn refused(mut ex: cn.server.Ex) needs { cn.server.Machine } { endpoint_error(mut ex, 404, "unreachable") }
+
+fn failed(mut ex: cn.server.Ex, f: Fault) needs { cn.server.Machine } { endpoint_error(mut ex, f.status(), f.code()) }
+
+fn deny(mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    ex.last()
+    ex.json(403, cn.server.sidecars.stringify(error_body("auth")))
+}
+
+/// The one proof header of a request.
+fn proof_header(ex: cn.server.Ex) -> Option<str> {
+    let all = ex.all(PROOF)
+    if all.len() == 1 { .Some(all[0].clone()) } else { .None }
+}
+
+/// Only this computer's interface and paired browsers, from their own origin, never a relaying server.
+fn guard(app: cn.server.App, ex: cn.server.Ex) -> bool needs { std.sys.Fs } {
+    if ex.header("x-codenomad-server-request") is .Some(_) || !ex.live() { return false }
+    let origins = ex.all("origin")
+    let referers = ex.all("referer")
+    if origins.len() > 1 || referers.len() > 1 { return false }
+    let reads = ex.method is .Get | .Head
+    if ex.channel is .Some(ch) {
+        if !enabled(app) || !ex.browser { return false }
+        return if origins.is_empty() { reads } else { origins[0] == ch.origin }
+    }
+    let host = ex.header("host") ?? return false
+    if origins.is_empty() && referers.is_empty() && ex.path.starts_with("/api/backends/")
+        && cn.server.auth.sound_proof(proof_header(ex) ?? "") {
+        return true
+    }
+    let own = "http://$host"
+    if !origins.is_empty() { return origins[0] == own }
+    if !reads || ex.header("sec-fetch-site") != .Some("same-origin") || referers.is_empty() { return false }
+    let from = std.url.parse(referers[0]) ?? return false
+    from.origin() == own
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.path.starts_with("/api/backends/") {
+        let tail = ex.path["/api/backends/".len()..ex.path.len()].clone()
+        let at = tail.find("/") ?? return false
+        let id = tail[0..at].clone()
+        let rest = tail[at + 1..tail.len()].clone()
+        if rest == "api/meta" {
+            if !ex.on(.Get, "/api/backends/:id/api/meta") { return false }
+            metadata(app, mut ex, ex.params[0].clone())
+        } else if rest == "api/auth/login" {
+            if !ex.on(.Post, "/api/backends/:id/api/auth/login") { return false }
+            connect(app, mut ex, ex.params[0].clone())
+        } else if rest.is_empty() {
+            return false
+        } else {
+            business(app, mut ex, id, "/$rest")?
+        }
+        return true
+    }
+    if !ex.path.starts_with("/api/remote-servers/") { return false }
+    if ex.on(.Post, "/api/remote-servers/probe") {
+        probe(app, mut ex)
+    } else if ex.on(.Post, "/api/remote-servers/:id/connect") {
+        connect(app, mut ex, ex.params[0].clone())
+    } else if ex.on(.Post, "/api/remote-servers/:id/browse") {
+        browse(app, mut ex, ex.params[0].clone())
+    } else if ex.on(.Post, "/api/remote-servers/:id/forget") {
+        forget(app, mut ex, ex.params[0].clone())
+    } else {
+        return false
+    }
+    true
+}
+
+// ---- Bodies
+
+/// The request's JSON object, `.None` when it is not one or longer than `max`.
+fn object_body(mut ex: cn.server.Ex, max: u64) -> Option<std.json.Value> needs { cn.ws.Io } {
+    let raw = try { Option<std.bytes.Bytes>.Some(ex.body(max)?) } catch { cn.server.fs_util.Refusal { .. } => .None }
+    let .Some(raw) = raw else { return .None }
+    let value = try { std.json.Value.parse_bytes(raw.view_of())? } catch { _ => return .None }
+    if !value.is_object() { return .None }
+    .Some(value)
+}
+
+priv fn only(v: std.json.Value, known: [str]) -> bool {
+    cn.server.settings.keys_of(v).all({ k => known.any({ n => n == k }) })
+}
+
+/// An absent or null member is `""`; `.None` when it is not text, or when `required` and absent.
+priv fn member(v: std.json.Value, key: str, required: bool) -> Option<str> {
+    let found = cn.server.settings.at(v, key)
+    if found.is_null() { return if required { .None } else { .Some("") } }
+    .Some(found.as_str()?.clone())
+}
+
+/// A pin as a profile may hold it, or `""`.
+priv fn pin_member(v: std.json.Value) -> Option<str> {
+    let pin = member(v, "tlsPin", false)?
+    if !pin.is_empty() && cn.tls.Pin.new(pin, .None) is .None { return .None }
+    .Some(pin)
+}
+
+priv fn host_member(v: std.json.Value) -> Option<str> {
+    let via = cn.server.settings.at(v, "ssh")
+    if via.is_null() { return .Some("") }
+    .Some(cn.server.settings.text_of(via, "host")?)
+}
+
+// ---- Probe
+
+priv fn probed(mut ex: cn.server.Ex, origin: str, skip: bool, reachable: bool, authenticated: Option<bool>, error: str, code: str)
+    needs { cn.server.Machine }
+{
+    let out = std.json.object()
+    out.push("ok", cn.server.settings.jbool(code.is_empty()))
+    out.push("reachable", cn.server.settings.jbool(reachable))
+    out.push("normalizedUrl", cn.server.settings.jstr(origin))
+    out.push("skipTlsVerify", cn.server.settings.jbool(skip))
+    out.push("requiresAuth", cn.server.settings.jbool(authenticated == .Some(false)))
+    out.push("authenticated", cn.server.settings.jbool(authenticated ?? false))
+    if !error.is_empty() { out.push("error", cn.server.settings.jstr(error)) }
+    if !code.is_empty() { out.push("errorCode", cn.server.settings.jstr(code)) }
+    ex.json(200, cn.server.sidecars.stringify(out.finish()))
+}
+
+/// Whether the address answers as a CodeNomad server, before it is saved.
+priv fn probe(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    if !guard(app, ex) { deny(mut ex); return }
+    let parsed = object_body(mut ex, 16_384)
+    let request: Option<(str, bool, str)> = if parsed is .Some(body) {
+        match (member(body, "baseUrl", true), flag_member(body, "skipTlsVerify"), pin_member(body)) {
+            (.Some(url), .Some(skip), .Some(pin)) => .Some((url, skip, pin))
+            _ => .None
+        }
+    } else { .None }
+    let .Some((url, skip, pin)) = request else { endpoint_error(mut ex, 400, "Invalid request"); return }
+    let .Some(origin) = origin_of(url.trim()) else { endpoint_error(mut ex, 400, "invalid"); return }
+    if !pin.is_empty() && (!origin.starts_with("https://") || skip) { endpoint_error(mut ex, 400, "invalid"); return }
+    let r = reach(app, "", Destination { origin: origin.clone(), skip, pin, ssh: "" })
+    let ask = Ask { path: "/api/auth/status", headers: [("accept", "application/json")], cap: 16_384 }
+    let answer = try exchange(app, mut ex, mut r, ask, std.sys.Clock.now() + ACTION_NS)
+    let said = match answer {
+        .Ok(said) => said,
+        .Err(f) => {
+            let code = if f is .Certificate && skip { "unreachable" } else { f.code() }
+            probed(mut ex, origin, skip, false, .None, "", code)
+            return
+        }
+    }
+    if said.status < 200 || said.status > 299 {
+        probed(mut ex, origin, skip, true, .None, "Remote server returned HTTP ${said.status}", "http_error")
+        return
+    }
+    let authenticated: Option<bool> = if said.json() is .Some(payload) { cn.server.settings.at(payload, "authenticated").as_bool() } else { .None }
+    probed(mut ex, origin, skip, true, authenticated, "", if authenticated is .None { "invalid_server" } else { "" })
+}
+
+priv fn flag_member(v: std.json.Value, key: str) -> Option<bool> {
+    if v.get_view(key) is .Some(found) { found.as_bool() } else { .Some(false) }
+}
+
+// ---- Forget
+
+priv fn forget(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.server.Machine } {
+    if !guard(app, ex) { deny(mut ex); return }
+    if !id_ok(id) { refused(mut ex); return }
+    app.saved.forgetting(id)
+    defer app.saved.forgotten(id)
+    if !app.saved.lock(id, std.sys.Clock.now() + ACTION_NS) { refused(mut ex); return }
+    defer app.saved.unlock(id)
+    app.saved.retire(id)
+    if !guard(app, ex) { deny(mut ex); return }
+    if !erase_credential(app, id, .None) { refused(mut ex); return }
+    ex.json(200, "{\"ok\":true}")
+}
+
+// ---- Admission
+
+/// `GET /api/backends/{id}/api/meta`: checks the saved server and hands out the relay's proof.
+priv fn metadata(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.server.Machine } {
+    if !guard(app, ex) { deny(mut ex); return }
+    let .Some(proof) = proof_header(ex) else { refused(mut ex); return }
+    let until = std.sys.Clock.now() + ACTION_NS
+    let .Some(epoch) = (if id_ok(id) { app.saved.admit(id) } else { Option<u64>.None }) else { refused(mut ex); return }
+    if !app.saved.lock(id, until) { refused(mut ex); return }
+    defer app.saved.unlock(id)
+    match try admission(app, mut ex, id, proof, epoch, until) {
+        .Ok((made, meta)) => {
+            ex.set(PROOF, made)
+            ex.set("cache-control", "no-store")
+            ex.json(200, meta)
+        }
+        .Err(f) => failed(mut ex, f)
+    }
+}
+
+priv fn admission(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: str, epoch: u64, until: u64) -> (str, str)
+    needs { cn.server.Machine } fails { Fault }
+{
+    let .Some(dest) = saved_origin(app, id) else { fail gone() }
+    if proof != "bootstrap" && exact(app, id, proof) is .None { fail gone() }
+    let .Some((observed, credential)) = profile(app, id) else { fail gone() }
+    if observed != dest { fail gone() }
+    let identity = credential.identity()
+    if !current(app, id, epoch, dest, identity) { fail gone() }
+    let r = reach(app, id, dest)
+    let cookie = credential.cookie()
+    if app.saved.get(id) is .Some(live) && live.identity == identity && !live.cookie.is_empty() { cookie = live.cookie.clone() }
+    let first = try remote_metadata(app, mut ex, mut r, credential, cookie, until)
+    let meta = match first {
+        .Ok(meta) => meta
+        .Err(e) => {
+            if !(e is .Credentials) || credential.legacy || !current(app, id, epoch, dest, identity) { fail e }
+            let .Password { username, password, .. } = credential.secret else { fail e }
+            if !credential.server.is_empty() { attest(app, mut ex, mut r, credential.server, until)? }
+            cookie = login(app, mut ex, mut r, username, password, credential.server, until)?
+            remote_metadata(app, mut ex, mut r, credential, cookie, until)?
+        }
+    }
+    if !credential.server.is_empty() && server_id(meta)? != credential.server {
+        app.saved.retire(id)
+        fail .Identity
+    }
+    if !app.saved.admitted(id, epoch) { fail gone() }
+    if !current(app, id, epoch, dest, identity) || !ex.live() { fail .Identity }
+    (publish(app, r, credential, meta, cookie)?, meta.encode())
+}
+
+// ---- Sign-in and pairing
+
+priv struct Staged { url: str, ssh: str, name: Option<str>, auto_name: bool }
+
+priv struct Connect {
+    username: Option<str>
+    password: Option<str>
+    link: Option<str>
+    expected: Option<(str, bool, str, str)>
+    server: str
+    staged: Option<Staged>
+}
+
+priv fn optional_member(v: std.json.Value, key: str) -> Option<Option<str>> {
+    let found = cn.server.settings.at(v, key)
+    if found.is_null() { return .Some(.None) }
+    .Some(.Some(found.as_str()?.clone()))
+}
+
+priv fn connect_body(v: std.json.Value) -> Option<Connect> {
+    if !only(v, ["username", "password", "pairingLink", "expected", "expectedServerId", "stagedProfile"]) { return .None }
+    let wanted = cn.server.settings.at(v, "expected")
+    let expected: Option<(str, bool, str, str)> = if wanted.is_null() { .None } else {
+        let url = member(wanted, "baseUrl", true)?
+        let skip = cn.server.settings.at(wanted, "skipTlsVerify").as_bool()?
+        .Some((url, skip, pin_member(wanted)?, host_member(wanted)?))
+    }
+    let draft = cn.server.settings.at(v, "stagedProfile")
+    let staged: Option<Staged> = if draft.is_null() { .None } else {
+        if !only(draft, ["baseUrl", "ssh", "name", "autoName"]) { return .None }
+        .Some(Staged {
+            url: member(draft, "baseUrl", true)?, ssh: host_member(draft)?,
+            name: optional_member(draft, "name")?, auto_name: flag_member(draft, "autoName")?,
+        })
+    }
+    .Some(Connect {
+        username: optional_member(v, "username")?, password: optional_member(v, "password")?,
+        link: optional_member(v, "pairingLink")?, expected, server: member(v, "expectedServerId", false)?, staged,
+    })
+}
+
+priv fn connect(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.server.Machine } {
+    if !guard(app, ex) { deny(mut ex); return }
+    let proof = proof_header(ex)
+    if ex.header(PROOF) is .Some(_) && proof is .None || !id_ok(id) || !enabled(app) { refused(mut ex); return }
+    let original = saved_origin(app, id)
+    let until = std.sys.Clock.now() + ACTION_NS
+    let .Some(epoch) = app.saved.admit(id) else { refused(mut ex); return }
+    let parsed = object_body(mut ex, 24_576)
+    let body: Option<Connect> = if parsed is .Some(v) { connect_body(v) } else { .None }
+    let .Some(body) = body else { refused(mut ex); return }
+    if !app.saved.lock(id, until) { refused(mut ex); return }
+    defer app.saved.unlock(id)
+    match try signing(app, mut ex, id, proof, original, body, epoch, until) {
+        .Ok(made) => {
+            if !made.is_empty() {
+                ex.set(PROOF, made)
+                ex.set("cache-control", "no-store")
+            }
+            ex.json(200, "{\"ok\":true}")
+        }
+        .Err(f) => failed(mut ex, f)
+    }
+}
+
+priv fn said(status: u16, code: str) -> Fault { .Said { status, code: code.clone() } }
+
+/// A pairing code and the pin of a `remote-pair` link of `origin`.
+priv fn pairing_link(origin: str, link: str) -> Option<(str, str)> {
+    let marker = "$origin/remote-pair#"
+    if !link.starts_with(marker) { return .None }
+    let (code, pin) = cn.tls.pairing_fragment(link[marker.len()..link.len()].clone())?
+    if code.len() != 32 || !std.bytes.of_str(code).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) { return .None }
+    .Some((code, if pin is .Some(p) { p.leaf() } else { "" }))
+}
+
+/// Returns the relay's proof when one was asked for, otherwise "".
+priv fn signing(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: Option<str>, original: Option<Destination>,
+    body: Connect, epoch: u64, until: u64) -> str needs { cn.server.Machine } fails { Fault }
+{
+    if proof is .Some(p) && p != "bootstrap" && exact(app, id, p) is .None { fail gone() }
+    let observed = profile(app, id)
+    let held: Option<Destination> = if observed is .Some((dest, _)) { .Some(dest.clone()) } else { .None }
+    if held != original || !app.saved.admitted(id, epoch) || !enabled(app) { fail gone() }
+    let unknown = said(404, "unknown_server")
+    if body.expected is .Some((url, skip, pin, ssh)) {
+        let .Some(dest) = original else { fail unknown }
+        if origin_of(url) != .Some(dest.origin.clone()) || skip != dest.skip || pin != dest.pin || ssh != dest.ssh { fail unknown }
+    }
+    if body.staged is .Some(_) && original.is_some() != body.expected.is_some() { fail unknown }
+    let dest: Destination = if body.staged is .Some(staged) {
+        let blank = if staged.name is .Some(name) { name.trim().is_empty() || name.len() > 1024 } else { false }
+        if body.link is .None || original is .None && staged.name is .None || blank { fail said(400, "invalid") }
+        if original is .None {
+            let .Some(listed) = listed_profile(app, id) else { fail gone() }
+            if listed { fail said(409, "save") }
+        }
+        let .Some(origin) = origin_of(staged.url) else { fail said(400, "invalid") }
+        Destination { origin, skip: false, pin: "", ssh: staged.ssh.clone() }
+    } else {
+        let .Some(dest) = original else { fail gone() }
+        dest.clone()
+    }
+    let login_input: Option<(str, str)> = .None
+    let pairing: Option<str> = .None
+    match (body.username, body.password, body.link) {
+        (.None, .None, .Some(link)) if dest.origin.starts_with("https://") && !dest.skip => {
+            let .Some((code, pin)) = pairing_link(dest.origin, link) else { fail said(409, "pairing_link_invalid") }
+            dest.pin = pin
+            pairing = .Some(code)
+        }
+        (.Some(username), .Some(password), .None)
+            if !username.is_empty() && username.len() <= 1024 && !password.is_empty() && password.len() <= 8192 => {
+            login_input = .Some((username.clone(), password.clone()))
+        }
+        (.None, .None, .None) => {}
+        _ => fail said(400, "invalid")
+    }
+    let saved: Credential = match move observed { .Some((_, credential)) => credential, .None => anonymous(dest) }
+    let changed = original != .Some(dest.clone())
+    let same_origin = if original is .Some(o) { o.origin == dest.origin } else { false }
+    let known = app.saved.get(id)
+    let target = ""
+    if same_origin {
+        target = saved.server.clone()
+        if target.is_empty() && pairing is .Some(_) && known is .Some(k) && original == .Some(k.dest.clone()) { target = k.server.clone() }
+    }
+    if target.is_empty() { target = body.server.clone() }
+    let unbound = !dest.ssh.is_empty() && saved.server.is_empty() && !(saved.secret is .None)
+    if !body.server.is_empty() && (body.server != target || same_origin && unbound) { fail .Identity }
+    let restore = login_input is .None && pairing is .None
+    if restore && unbound { fail .Credentials }
+    if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
+    let r = reach(app, id, dest)
+    let secret: Secret = if pairing is .Some(code) {
+        if !target.is_empty() { attest(app, mut ex, mut r, target, until)? }
+        if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
+        redeem(app, mut ex, mut r, code, target, until)?
+    } else if login_input is .Some((username, password)) {
+        let cookie = login(app, mut ex, mut r, username, password, target, until)?
+        .Password { username: username.clone(), password: password.clone(), cookie }
+    } else {
+        saved.secret.clone()
+    }
+    let credential = Credential {
+        origin: dest.scope(), skip: dest.skip, pin: dest.pin.clone(), key: "", server: target.clone(),
+        ssh_key: "", legacy: saved.legacy, secret,
+    }
+    let authenticated = auth_status(app, mut ex, mut r, credential, until)?
+    if restore && !credential.legacy && !authenticated && ex.live() && unmoved(app, id, epoch, original) && credential.secret is .Password { username, password, .. } {
+        let cookie = login(app, mut ex, mut r, username, password, target, until)?
+        credential.secret = .Password { username: username.clone(), password: password.clone(), cookie }
+        if ex.live() && unmoved(app, id, epoch, original) { authenticated = auth_status(app, mut ex, mut r, credential, until)? }
+    }
+    if !authenticated { fail .Credentials }
+    if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
+    let meta: Option<std.json.Value> = if body.expected is .Some(_) || !body.server.is_empty() || pairing is .Some(_) {
+        let found = remote_metadata(app, mut ex, mut r, credential, credential.cookie(), until)?
+        let answered = server_id(found)?
+        if !target.is_empty() && answered != target { fail .Identity }
+        .Some(found)
+    } else { .None }
+    if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
+    let hostname = ""
+    if meta is .Some(found) {
+        let answered = server_id(found) catch { _ => "" }
+        if app.saved.get(id) is .Some(old) && same_origin && original == .Some(old.dest.clone()) && answered != old.server {
+            if pairing is .None {
+                app.saved.retire(id)
+                let _ = erase_credential(app, id, .Some(old.identity.clone()))
+            }
+            fail .Identity
+        }
+        credential.server = answered
+        credential.legacy = false
+        hostname = sanitize_hostname(cn.server.settings.text_of(cn.server.settings.at(found, "system"), "hostname") ?? "")
+    }
+    if !(credential.secret is .None) {
+        // Read now: the connections above taught or corrected it.
+        credential.key = r.key.clone()
+        store(app, id, epoch, original, dest, body.staged, hostname, credential, changed)?
+    }
+    if changed { reconcile(app) }
+    if meta is .Some(found) {
+        let made = publish(app, r, credential, found, credential.cookie())?
+        return if body.expected is .Some(_) { made } else { "" }
+    }
+    reconcile(app)
+    ""
+}
+
+// ---- Storing
+
+/// Keeps the credential, and the profile when the exchange staged or moved it; one without the other
+/// is undone.
+priv fn store(app: cn.server.App, id: str, epoch: u64, original: Option<Destination>, dest: Destination, staged: Option<Staged>,
+    hostname: str, credential: Credential, changed: bool)
+    needs { cn.server.Machine } fails { Fault }
+{
+    app.saved.writing.acquire(1)
+    defer app.saved.writing.release(1)
+    if !unmoved(app, id, epoch, original) { fail gone() }
+    let stored: std.json.Value = if read_credentials(app) is .Some(found) { found.clone() } else {
+        if has_credentials(app) { fail gone() }
+        cn.server.settings.json("{\"servers\":{}}")
+    }
+    let servers = cn.server.settings.at(stored, "servers")
+    let previous = cn.server.settings.field(servers, id)
+    cn.server.settings.put(mut servers, id, credential.value())
+    cn.server.settings.put(mut stored, "servers", servers.clone())
+    if !write_credentials(app, stored) { fail gone() }
+    if (changed || staged is .Some(_)) && !commit_profile(app, id, epoch, original, dest, staged, hostname) {
+        if previous is .Some(record) { cn.server.settings.put(mut servers, id, record) } else { cn.server.settings.remove(mut servers, id) }
+        cn.server.settings.put(mut stored, "servers", servers)
+        let _ = write_credentials(app, stored)
+        fail said(409, "save")
+    }
+}
+
+priv fn commit_profile(app: cn.server.App, id: str, epoch: u64, original: Option<Destination>, dest: Destination, staged: Option<Staged>,
+    hostname: str) -> bool needs { cn.server.Machine }
+{
+    let .Some(ui) = (try { Option<std.json.Value>.Some(app.settings.private_state_owner("ui")?) } catch { _ => Option<std.json.Value>.None }) else { return false }
+    if destination(ui, id) != original { return false }
+    let before = cn.server.settings.at(ui, "remoteServers")
+    if !before.is_null() && !before.is_array() { return false }
+    let rows = cn.server.settings.items_of(before)
+    let at = rows.len()
+    for i in 0..rows.len() { if at == rows.len() && cn.server.settings.text_of(rows[i], "id") == .Some(id.clone()) { at = i } }
+    if (at < rows.len()) != original.is_some() { return false }
+    let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
+    if original is .None {
+        let row = cn.server.settings.obj()
+        cn.server.settings.put(mut row, "id", cn.server.settings.jstr(id))
+        cn.server.settings.put(mut row, "createdAt", cn.server.settings.jstr(now))
+        rows.push(row)
+    }
+    let row = rows[at].clone()
+    if staged is .Some(draft) {
+        let typed: Option<str> = if draft.name is .Some(n) { .Some(n.clone()) } else { .None }
+        let name: Option<str> = if original is .None && draft.auto_name && !hostname.is_empty() { .Some(hostname.clone()) } else { typed }
+        if name is .Some(n) { cn.server.settings.put(mut row, "name", cn.server.settings.jstr(n)) }
+        cn.server.settings.put(mut row, "baseUrl", cn.server.settings.jstr(dest.origin))
+        cn.server.settings.put(mut row, "skipTlsVerify", cn.server.settings.jbool(false))
+        if dest.ssh.is_empty() {
+            cn.server.settings.remove(mut row, "ssh")
+        } else {
+            let via = cn.server.settings.obj()
+            cn.server.settings.put(mut via, "host", cn.server.settings.jstr(dest.ssh))
+            cn.server.settings.put(mut row, "ssh", via)
+        }
+        cn.server.settings.put(mut row, "updatedAt", cn.server.settings.jstr(now))
+        cn.server.settings.put(mut row, "lastConnectedAt", cn.server.settings.jstr(now))
+    }
+    if dest.pin.is_empty() {
+        cn.server.settings.remove(mut row, "tlsPin")
+    } else {
+        cn.server.settings.put(mut row, "tlsPin", cn.server.settings.jstr(dest.pin))
+    }
+    rows[at] = row
+    if !unmoved(app, id, epoch, original) { return false }
+    let patch = cn.server.settings.obj()
+    cn.server.settings.put(mut patch, "remoteServers", cn.server.settings.jlist(move rows))
+    try {
+        // Another writer may have changed the list since it was read.
+        let _ = app.settings.patch_checked(.State, "ui", patch, { doc, _ =>
+            if cn.server.settings.same(cn.server.settings.at(cn.server.settings.at(doc, "ui"), "remoteServers"), before) {
+                Option<cn.server.settings.Failure>.None
+            } else { .Some(.ServerProfilesConflict) }
+        }, { saved => cn.server.settings.announce(app, .State, "ui", saved) })?
+        true
+    } catch { _ => false }
+}
+/// A name a server gave itself, as a profile may show it; "" when it says nothing.
+fn sanitize_hostname(raw: str) -> str {
+    let name = raw.trim()
+    if name.is_empty() { return "" }
+    for c in name.chars() {
+        let u: u32 = c
+        if u < 32 || u >= 127 && u < 160 { return "" }
+    }
+    if name.len() > 6 && name.lower().ends_with(".local") { name = name[0..name.len() - 6].trim() }
+    if ["localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0"].any({ generic => std.text.eq_ignore_ascii_case(name, generic) }) { return "" }
+    utf16_head(name, 128)
+}
+
+/// The longest start of `text` that is at most `units` UTF-16 code units.
+fn utf16_head(text: str, units: u64) -> str {
+    let out = ""
+    let used: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        used += if u > 0xffff { 2 } else { 1 }
+        if used > units { break }
+        out.push_char(c)
+    }
+    out
+}
+
+priv fn pairing_log(app: cn.server.App, dest: Destination, status: u16, mapped: str) needs { cn.server.Machine } {
+    app.log.write(.Info, "remote-servers", "Server pairing failed: host=${dest.origin} status=$status code=$mapped")
+}
+
+/// Trades a pairing code for this computer's device credential.
+priv fn redeem(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, code: str, expected: str, until: u64) -> Secret
+    needs { cn.server.Machine } fails { Fault }
+{
+    let name = utf16_head(cn.server.memory.host_name().trim(), 60).trim()
+    let body = std.json.object()
+    body.push("code", cn.server.settings.jstr(code))
+    body.push("hostName", cn.server.settings.jstr(if name.is_empty() { "CodeNomad" } else { name }))
+    let headers: Vec<(str, str)> = [("x-codenomad-server-pairing", "1"), ("content-type", "application/json")]
+    if !expected.is_empty() { headers.push(("x-codenomad-expected-server-id", expected.clone())) }
+    let ask = Ask { method: "POST", path: "/api/remote-control/server-pair", headers, body: body.finish().encode(), cap: 16_384 }
+    let answer = exchange(app, mut ex, mut r, ask, until)?
+    if answer.status < 200 || answer.status > 299 {
+        let reason = if answer.status == 409 && answer.json() is .Some(b) { cn.server.settings.text_of(b, "code") ?? "" } else { "" }
+        let mapped = pairing_failure(answer.status, reason)
+        pairing_log(app, r.dest, answer.status, mapped)
+        fail said(409, mapped)
+    }
+    let credential = if answer.json() is .Some(receipt) { cn.server.settings.text_of(receipt, "credential") ?? "" } else { "" }
+    if !cn.server.auth.sound_proof(credential) {
+        pairing_log(app, r.dest, answer.status, "invalid_server")
+        fail said(502, "invalid_server")
+    }
+    .Device { cookie: "${cn.server.auth.DEVICE_COOKIE}=$credential" }
+}
+
+/// Only the registry's refusal of the code reads as an expired link; other failures name the server.
+fn pairing_failure(status: u16, code: str) -> str {
+    match status {
+        401 => "pairing_expired"
+        404 | 405 | 503 => "pairing_unavailable"
+        429 => "pairing_rate_limited"
+        409 if code == "approval_full" || code == "invitation_full" => code.clone()
+        _ => "invalid_server"
+    }
+}

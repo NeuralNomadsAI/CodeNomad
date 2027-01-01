@@ -1,0 +1,196 @@
+namespace cn.server.saved
+
+priv fn send(app: cn.server.App, line: str, body: str) -> cn.server.Answer needs { cn.server.Machine } {
+    let parts = line.split(" ")
+    cn.server.call(app, parts[0], parts[1], [("origin", "http://127.0.0.1:${app.launch.port}"), ("content-type", "application/json")], body)
+}
+
+/// A relayed request as the application makes one.
+priv fn relayed(app: cn.server.App, line: str, proof: str, body: str) -> cn.server.Answer needs { cn.server.Machine } {
+    let parts = line.split(" ")
+    let headers: Vec<(str, str)> = [(PROOF, proof.clone())]
+    // Only a proof already handed out stands without an origin.
+    if proof.len() != 43 { headers.push(("origin", "http://127.0.0.1:${app.launch.port}")) }
+    if !body.is_empty() { headers.push(("content-type", "application/json")) }
+    cn.server.call(app, parts[0], "/api/backends/b${parts[1]}", headers, body)
+}
+
+priv fn save(app: cn.server.App, url: str) needs { cn.server.Machine } {
+    let rows = if url.is_empty() { "[]" } else { "[{\"id\":\"b\",\"name\":\"B\",\"baseUrl\":\"$url\",\"skipTlsVerify\":false}]" }
+    let saved = send(app, "PATCH /api/storage/state/ui", "{\"remoteServers\":$rows}")
+    assert saved.status == 200
+}
+
+priv fn stored(app: cn.server.App) -> str needs { std.sys.Fs } {
+    if read_credentials(app) is .Some(file) { file.encode() } else { "" }
+}
+
+test "a saved server is probed, signed in to, relayed and forgotten" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let here = std.test.TempDir.new()?
+        defer here.close_quiet()
+        let there = std.test.TempDir.new()?
+        defer there.close_quiet()
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let url = "http://127.0.0.1:$port"
+        let other = cn.server.App.new(.{ port, data: there.path().clone(), server_id: "server-b", root: there.path().clone(),
+            auth: .{ password: "open sesame" }, opencode: std.path.join(there.path(), "absent") })
+        defer other.close()
+        let app = cn.server.App.new(.{ port: 1, data: here.path().clone(), server_id: "server-a",
+            opencode: std.path.join(here.path(), "absent") })
+        defer app.close()
+        scope {
+            let served = fork { cn.server.run(other, door) }
+            save(app, url)
+            let seen = send(app, "POST /api/remote-servers/probe", "{\"baseUrl\":\"$url/\"}").body
+            assert seen.contains("\"requiresAuth\":true") && seen.contains("\"ok\":true") && seen.contains("\"normalizedUrl\":\"$url\"")
+            // This server is never its own saved server.
+            let own = send(app, "POST /api/remote-servers/probe", "{\"baseUrl\":\"http://127.0.0.1:1\"}").body
+            assert own.contains("\"errorCode\":\"unreachable\"") && own.contains("\"reachable\":false")
+            for (body, error) in [("{\"baseUrl\":\"ftp://x\"}", "invalid"), ("{", "Invalid request"),
+                ("{\"baseUrl\":\"$url\",\"tlsPin\":\"${"a".repeat(64)}\"}", "invalid")] {
+                let answer = send(app, "POST /api/remote-servers/probe", body)
+                assert answer.status == 400 && answer.body.contains("\"error\":\"$error\"")
+            }
+
+            let anonymous = relayed(app, "GET /api/meta", "bootstrap", "")
+            assert anonymous.status == 409 && anonymous.body.contains("needs_credentials")
+            let expected = "\"expected\":{\"baseUrl\":\"$url\",\"skipTlsVerify\":false,\"ssh\":null}"
+            let wrong = send(app, "POST /api/remote-servers/b/connect", "{$expected,\"username\":\"codenomad\",\"password\":\"no\"}")
+            assert wrong.status == 409 && wrong.body.contains("needs_credentials")
+            assert stored(app) == ""
+            let moved = send(app, "POST /api/remote-servers/b/connect", "{\"expected\":{\"baseUrl\":\"http://127.0.0.1:2\",\"skipTlsVerify\":false}}")
+            assert moved.status == 404 && moved.body.contains("unknown_server")
+            let joined = send(app, "POST /api/remote-servers/b/connect", "{$expected,\"username\":\"codenomad\",\"password\":\"open sesame\"}")
+            assert joined.status == 200
+            let proof = joined.header(PROOF)
+            assert proof.len() == 43
+            assert stored(app).contains("\"serverId\":\"server-b\"") && stored(app).contains("\"kind\":\"password\"")
+
+            let meta = relayed(app, "GET /api/meta", "bootstrap", "")
+            assert meta.status == 200 && meta.body.contains("\"serverId\":\"server-b\"") && meta.header(PROOF) == proof
+            let read = relayed(app, "GET /api/storage/state/ui", proof, "")
+            assert read.status == 200 && read.header("content-security-policy") == "default-src 'none'; sandbox"
+            assert read.header("set-cookie") == ""
+            let written = relayed(app, "PATCH /api/storage/state/ui", proof, "{\"zzz\":\"kept\"}")
+            assert written.status == 200
+            assert (std.sys.Fs.read_text(std.path.join(there.path(), "state.yaml")) ?? "").contains("zzz: kept")
+            for (line, with) in [("GET /api/storage/state/ui", ""), ("GET /api/storage/state/ui", "x".repeat(43)),
+                ("POST /api/remote-servers/probe", proof.clone()), ("GET /api/push/status", proof.clone())] {
+                assert relayed(app, line, with, "").status == 404
+            }
+            let folders = send(app, "POST /api/remote-servers/b/browse", "{}")
+            assert folders.status == 200 && folders.body.contains("\"listing\"") && folders.body.contains("\"recents\"")
+
+            // A profile that is gone ends the relay and takes its credential with it.
+            save(app, "")
+            assert relayed(app, "GET /api/storage/state/ui", proof, "").status == 404
+            reconcile(app)
+            assert !stored(app).contains("server-b")
+            save(app, url)
+            let again = send(app, "POST /api/remote-servers/b/connect", "{$expected,\"username\":\"codenomad\",\"password\":\"open sesame\"}")
+            let renewed = again.header(PROOF)
+            assert renewed.len() == 43 && renewed != proof
+            let forgotten = send(app, "POST /api/remote-servers/b/forget", "{}")
+            assert forgotten.status == 200 && forgotten.body == "{\"ok\":true}"
+            assert !stored(app).contains("server-b")
+            assert relayed(app, "GET /api/storage/state/ui", renewed, "").status == 404
+            other.stop()
+            served.join_ok()
+        }
+    }
+}
+
+const CODE: str = "0123456789abcdefghijklmnopqrstuv"
+const DEVICE: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq"
+
+priv fn canned(head: str) -> str {
+    if head.starts_with("POST /api/remote-control/server-pair") { return "{\"credential\":\"$DEVICE\"}" }
+    if head.starts_with("GET /api/meta") { return "{\"serverId\":\"server-t\",\"apiContract\":1,\"system\":{\"hostname\":\"Box.local\"}}" }
+    "{\"authenticated\":true}"
+}
+
+/// One request of one visitor.
+priv fn visit(server: tls.Server, move fd: std.os.Fd, seen: std.sync.Mutex<str>) needs { cn.server.Machine } {
+    let wire = cn.ws.Wire.new() ?? { std.sys.Net.close_quiet(move fd); return }
+    let until = std.sys.Clock.now() + 5_000_000_000
+    let session = try cn.ws.session(server)
+    match move session {
+        .Ok(session) => if (try wire.accept(move fd, move session, until)) is .Ok(_) {
+            while !std.text.from_utf8_lossy(wire.unread()).contains("\r\n\r\n") && wire.wait(.Some(until)) is .Data {}
+            let head = std.text.from_utf8_lossy(wire.unread())
+            if !head.is_empty() {
+                seen.with({ mut all => all.push(head) })
+                let body = canned(head)
+                let _ = wire.push(std.bytes.of_str("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.len()}\r\nconnection: close\r\n\r\n$body"))
+            }
+        }
+        .Err(_) => std.sys.Net.close_quiet(move fd)
+    }
+    wire.finish()
+}
+
+/// A server with its own certificate on `door`, which records every request head until `stop`.
+priv fn secure_site(door: std.os.Fd, m: cn.tls.Material, stop: std.sync.WaitFlag, seen: std.sync.Mutex<str>) needs { cn.server.Machine } {
+    let server = cn.tls.Endpoint.serve(m) ?? return
+    while !stop.is_set() {
+        let got = try std.sys.Net.accept_nonblocking(door)
+        match move got {
+            .Ok(fd) => {
+                visit(server, move fd, seen)
+            }
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(5))
+        }
+    }
+    tls.Tls.close_server(move server)
+}
+
+test "a certificate of its own is refused, pinned by a pairing link and then used" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let here = std.test.TempDir.new()?
+        defer here.close_quiet()
+        let keys = std.path.join(here.path(), "tls")
+        cn.server.fs_util.private_directory(keys)?
+        let made = cn.tls.material(cn.tls.Settings { dir: keys, ip: "127.0.0.1", name: "localhost", sans: "", key: .None, cert: .None, ca: .None })?
+        let pin = (cn.tls.Leaf.read(made.chain) ?? return).sha256.clone()
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let url = "https://127.0.0.1:${std.sys.Net.local_port(door)?}"
+        let app = cn.server.App.new(.{ port: 1, data: here.path().clone(), opencode: std.path.join(here.path(), "absent") })
+        defer app.close()
+        let stop = std.sync.WaitFlag.new()
+        defer stop.close()
+        let seen = std.sync.Mutex.new("")
+        scope {
+            let served = fork { secure_site(door, made.clone(), stop, seen) }
+            for (extra, expected) in [("", "\"errorCode\":\"tls_error\""), (",\"skipTlsVerify\":true", "\"ok\":true"),
+                (",\"tlsPin\":\"${"0".repeat(64)}\"", "\"errorCode\":\"tls_pin_mismatch\""), (",\"tlsPin\":\"$pin\"", "\"ok\":true")] {
+                let answer = send(app, "POST /api/remote-servers/probe", "{\"baseUrl\":\"$url\"$extra}")
+                std.test.assert_eq_str(extra, if answer.body.contains(expected) { expected.clone() } else { answer.body }, expected)
+            }
+            let staged = "\"expected\":null,\"stagedProfile\":{\"baseUrl\":\"$url\",\"name\":\"typed\",\"autoName\":true}"
+            let bad = send(app, "POST /api/remote-servers/t/connect", "{$staged,\"pairingLink\":\"$url/remote-pair#short\"}")
+            assert bad.status == 409 && bad.body.contains("pairing_link_invalid")
+            let paired = send(app, "POST /api/remote-servers/t/connect", "{$staged,\"pairingLink\":\"$url/remote-pair#$CODE&tlsPin=$pin\"}")
+            std.test.assert_eq_str("paired", paired.body, "{\"ok\":true}")
+            let state = send(app, "GET /api/storage/state/ui", "").body
+            assert state.contains("\"name\":\"Box\"") && state.contains("\"tlsPin\":\"$pin\"")
+            let held = stored(app)
+            assert held.contains("\"kind\":\"device\"") && held.contains("\"serverId\":\"server-t\"") && held.contains("\"tlsKey\"")
+            let meta = cn.server.call(app, "GET", "/api/backends/t/api/meta", [(PROOF, "bootstrap"), ("origin", "http://127.0.0.1:1")], "")
+            assert meta.status == 200
+            let read = cn.server.call(app, "GET", "/api/backends/t/api/workspaces", [(PROOF, meta.header(PROOF))], "")
+            assert read.status == 200
+            stop.notify_all()
+            served.join_ok()
+        }
+        let heard = seen.with({ mut all => all.clone() })
+        assert heard.contains("x-codenomad-server-pairing: 1")
+        let relayed_head = heard[heard.find("GET /api/workspaces") ?? 0..heard.len()].clone()
+        assert relayed_head.contains("cookie: __Host-codenomad_device=$DEVICE") && relayed_head.contains("x-codenomad-server-request: 1")
+        assert relayed_head.contains("x-codenomad-expected-server-id: server-t")
+        let _ = seen.into_inner()
+    }
+}

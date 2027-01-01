@@ -153,6 +153,11 @@ pub fn Wire.accept(mut w: Wire, move fd: std.os.Fd, move session: tls.Conn, unti
 /// The same for a socket already adopted, of which nothing was read.
 pub fn Wire.secure(mut w: Wire, move session: tls.Conn, until: u64) needs { Io } fails { Failed } { w.shake(move session, until)? }
 
+/// The public key of the pinned server this wire reached (`cn.tls.Endpoint.key_of`).
+pub fn Wire.pinned_key(w: Wire) -> Option<str> needs { cn.tls.Endpoint } {
+    match w.tls { .Some(c) => cn.tls.Endpoint.key_of(c), .None => .None }
+}
+
 /// Resolves `host`, unless `until` passes or the wire is cut first.
 priv fn Wire.resolve(mut w: Wire, host: str, until: u64) -> Vec<str> needs { Io, Native } fails { Failed } {
     let job = Job.new(host)

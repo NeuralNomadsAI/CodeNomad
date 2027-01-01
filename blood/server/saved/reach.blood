@@ -1,0 +1,260 @@
+/// One request to a saved server: the addresses it may be dialled at, how its certificate is checked,
+/// and what its answer means.
+namespace cn.server.saved
+
+const CONNECT_NS: u64 = 10_000_000_000
+const REQUEST_NS: u64 = 8_000_000_000
+const LOG_QUIET_NS: u64 = 30_000_000_000
+const SERVER_ID: str = "x-codenomad-expected-server-id"
+const CHALLENGE: str = "x-codenomad-server-challenge"
+
+/// Why a saved server was not served, and what the caller is told.
+pub enum Fault {
+    Invalid
+    Unavailable
+    Network
+    Certificate
+    PinMismatch
+    Credentials
+    Identity
+    /// An answer of the route's own.
+    Said { status: u16, code: str }
+}
+
+fn Fault.code(f: Fault) -> str {
+    match f {
+        .Invalid => "invalid"
+        .Unavailable => "ssh_unavailable"
+        .Network => "unreachable"
+        .Certificate => "tls_error"
+        .PinMismatch => "tls_pin_mismatch"
+        .Credentials => "needs_credentials"
+        .Identity => "unknown_server"
+        .Said { code, .. } => code.clone()
+    }
+}
+
+fn Fault.status(f: Fault) -> u16 {
+    match f {
+        .Identity => 404
+        .Credentials => 409
+        .Said { status, .. } => status
+        _ => 502
+    }
+}
+
+fn gone() -> Fault { .Said { status: 404, code: "unreachable" } }
+
+/// The server a request goes to. `key` is its pinned public key once known.
+pub struct Reach { id: str, dest: Destination, key: str }
+
+fn reach(app: cn.server.App, id: str, dest: Destination) -> Reach needs { std.sys.Fs } {
+    Reach { id: id.clone(), dest: dest.clone(), key: recall_key(app, id, dest.pin) }
+}
+
+priv fn loopback(ip: str) -> bool {
+    ip.starts_with("127.") || ip == "::1" || ip == "0.0.0.0" || ip == "::" || ip.starts_with("::ffff:127.")
+}
+
+/// What `host` resolves to. This server's own listeners are never a saved server.
+priv fn addresses(app: cn.server.App, host: str, port: u16) -> Vec<str> needs { cn.server.Machine } fails { Fault } {
+    let name = host.lower()
+    while name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    if name.starts_with("[") && name.ends_with("]") { name = name[1..name.len() - 1].clone() }
+    let own = port == app.launch.port
+    if name.ends_with(".preview.localhost") || own && (name == "localhost" || name.ends_with(".localhost")) { fail .Network }
+    let answers: Vec<str> = try { match std.sys.IpAddr.parse(name)? { _ => [name.clone()] } } catch {
+        std.Malformed { .. } => try { std.sys.Dns.resolve(name)? } catch { _ => fail Fault.Network }
+    }
+    if answers.is_empty() || own && answers.any({ ip => loopback(ip) }) { fail .Network }
+    if app.launch.remote.port != 0 && port == app.launch.remote.port {
+        let mine = cn.server.host.interfaces()
+        for answer in answers {
+            let ip = std.sys.IpAddr.parse(answer) catch { _ => continue }
+            if mine.any({ i => "${i.ip}" == "$ip" }) { fail .Network }
+        }
+    }
+    answers
+}
+
+/// Connects `w` to the destination, checked by its pin, by the public authorities and
+/// `NODE_EXTRA_CA_CERTS`, or not at all when the profile says so.
+fn dial(app: cn.server.App, mut w: cn.ws.Wire, mut r: Reach, until: u64) needs { cn.server.Machine } fails { Fault } {
+    if !r.dest.ssh.is_empty() { fail .Unavailable }
+    let url = std.url.parse(r.dest.origin) catch { _ => fail Fault.Invalid }
+    let secure = url.scheme == "https"
+    let port = cn.server.sidecars.url_port(url)
+    let ips = addresses(app, url.host, port)?
+    let by = std.num.min(until, std.sys.Clock.now() + CONNECT_NS)
+    let bare = url.host.starts_with("[")
+    let host = if bare { url.host[1..url.host.len() - 1].clone() } else { url.host.clone() }
+    // The checked addresses in turn, each with its share of the time.
+    let cause = ""
+    let joined = false
+    for i in 0..ips.len() {
+        let now = std.sys.Clock.now()
+        if joined || now >= by { break }
+        match try w.dial(host, port, .None, now + (by - now) / (ips.len() - i), .Some(ips[i].clone())) {
+            .Ok(_) => joined = true
+            .Err(e) => cause = "$e"
+        }
+    }
+    if !joined { fail missed(app, r.dest, cause, .Network) }
+    if !secure { return }
+    let name = tls.ServerName.parse(host) catch { _ => fail Fault.Network }
+    let trust: cn.tls.Trust = if !r.dest.pin.is_empty() {
+        let .Some(pin) = cn.tls.Pin.new(r.dest.pin, .Some(r.key.clone())) else { fail .Invalid }
+        .Pinned { pin }
+    } else if r.dest.skip { .Unchecked } else { .Roots { store: cn.server.sidecars.roots(app, true) } }
+    let session = cn.tls.Endpoint.open_to(name, trust, std.sys.Clock.wall()) catch { e => fail missed(app, r.dest, "$e", .Network) }
+    let shaken = try w.secure(move session, by)
+    if shaken is .Err(e) {
+        let why: Fault = match e {
+            .Tls { err } if err is .Cert { .. } => if r.dest.pin.is_empty() { Fault.Certificate } else { Fault.PinMismatch }
+            _ => .Network
+        }
+        fail missed(app, r.dest, "$e", why)
+    }
+    if r.key.is_empty() { r.key = w.pinned_key() ?? "" }
+}
+
+/// Logs a failed connection, an unchanged network cause once in 30 seconds.
+priv fn missed(app: cn.server.App, dest: Destination, cause: str, move why: Fault) -> Fault needs { cn.server.Machine } {
+    let kind = if why is .Certificate | .PinMismatch { "TLS verification failed" } else { "Upstream transport failed" }
+    let line = "$kind: code=${why.code()} host=${dest.origin} cause=$cause"
+    if !(why is .Network) || app.saved.fresh(line, std.sys.Clock.now(), LOG_QUIET_NS) { app.log.write(.Info, "remote-servers", line) }
+    why
+}
+
+/// What a saved server answered. `body` is `.None` when it was cut short or longer than asked for.
+pub struct Said { status: u16, headers: http.ClientHeaders, body: Option<std.bytes.Bytes> }
+
+fn Said.json(s: Said) -> Option<std.json.Value> {
+    let .Some(body) = s.body else { return .None }
+    try { .Some(std.json.Value.parse_bytes(body.view_of())?) } catch { _ => .None }
+}
+
+/// A request of this server's own, bounded in time and in what it reads of the answer.
+pub struct Ask {
+    method: str = "GET"
+    path: str
+    headers: Vec<(str, str)> = []
+    body: str = ""
+    cap: u64 = 4096
+}
+
+fn header_list(dest: Destination) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    let url = std.url.parse(dest.origin) ?? return out
+    let host = if url.port is .Some(p) { "${url.host}:$p" } else { url.host.clone() }
+    cn.server.sidecars.set_header(mut out, "host", host)
+    cn.server.sidecars.set_header(mut out, "connection", "close")
+    out
+}
+
+/// Sends `ask` on a connection of its own and reads the whole answer, all within 8 seconds.
+fn exchange(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, ask: Ask, deadline: u64) -> Said
+    needs { cn.server.Machine } fails { Fault }
+{
+    let until = std.num.min(deadline, std.sys.Clock.now() + REQUEST_NS)
+    let wire = cn.ws.Wire.new() catch { _ => fail Fault.Network }
+    let ticket = app.saved.enter(r.id, 0, wire.handle())
+    defer app.saved.leave(ticket)
+    let dialed = try dial(app, mut wire, mut r, until)
+    if dialed is .Err(f) { wire.close(); fail f.clone() }
+    let up = cn.server.sidecars.Upstream.over(move wire, until, .Some(until))
+    errdefer up.close()
+    let headers = header_list(r.dest)
+    for (name, value) in ask.headers { cn.server.sidecars.set_header(mut headers, name, value) }
+    if ask.method != "GET" { cn.server.sidecars.set_header(mut headers, "content-length", "${ask.body.len()}") }
+    let sent = up.request(ask.method, ask.path, headers) && (ask.body.is_empty() || up.write(std.bytes.of_str(ask.body)))
+    let head: Option<cn.server.sidecars.Head> = if sent { up.head(mut ex, ask.method) } else { .None }
+    let .Some(head) = head else { fail .Network }
+    let raw = std.bytes.Bytes.new()
+    let state = cn.server.sidecars.Piece.More
+    while state == .More && raw.len() <= ask.cap { state = up.next(mut ex, mut raw) }
+    up.close()
+    let body: Option<std.bytes.Bytes> = if state == .End && raw.len() <= ask.cap { .Some(raw) } else { .None }
+    Said { status: head.status, headers: head.headers, body }
+}
+
+/// The headers a signed request carries.
+fn signed(credential: Credential, cookie: str) -> Vec<(str, str)> fails { Fault } {
+    let out: Vec<(str, str)> = []
+    if !cookie.is_empty() { out.push(("cookie", cookie.clone())) }
+    if !credential.server.is_empty() { out.push((SERVER_ID, credential.server.clone())) }
+    if credential.secret is .Device { .. } {
+        if !credential.origin.starts_with("https://") { fail .Invalid }
+        out.push(("x-codenomad-server-request", "1"))
+    }
+    out
+}
+
+priv fn session_cookie(headers: http.ClientHeaders) -> str {
+    let found: Vec<str> = []
+    for line in cn.server.sidecars.header_values(headers, "set-cookie") {
+        let pair = line.split(";")[0].clone()
+        let at = pair.find("=") ?? continue
+        let name = pair[0..at].clone()
+        if (name == cn.server.auth.DEFAULT_COOKIE || name.starts_with("codenomad_session_")) && at + 1 < pair.len() { found.push(pair) }
+    }
+    std.text.join(found, "; ")
+}
+
+/// Signs in with the password and returns the session cookie.
+fn login(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, username: str, password: str, server: str, until: u64) -> str
+    needs { cn.server.Machine } fails { Fault }
+{
+    let body = std.json.object()
+    body.push("username", cn.server.settings.jstr(username))
+    body.push("password", cn.server.settings.jstr(password))
+    let headers: Vec<(str, str)> = [("origin", r.dest.origin.clone()), ("content-type", "application/json")]
+    if !server.is_empty() { headers.push((SERVER_ID, server.clone())) }
+    let said = exchange(app, mut ex, mut r, Ask { method: "POST", path: "/api/auth/login", headers, body: body.finish().encode(), cap: 65_536 }, until)?
+    if said.status == 401 || said.status == 403 { fail .Credentials }
+    if said.status < 200 || said.status > 299 { fail .Network }
+    let cookie = session_cookie(said.headers)
+    if cookie.is_empty() { fail .Network }
+    cookie
+}
+
+fn auth_status(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, credential: Credential, until: u64) -> bool
+    needs { cn.server.Machine } fails { Fault }
+{
+    let said = exchange(app, mut ex, mut r, Ask { path: "/api/auth/status", headers: signed(credential, credential.cookie())? }, until)?
+    if said.status == 401 { return false }
+    if said.status != 200 { fail .Network }
+    let .Some(body) = said.json() else { fail .Network }
+    let .Some(authenticated) = cn.server.settings.at(body, "authenticated").as_bool() else { fail .Network }
+    authenticated
+}
+
+fn remote_metadata(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, credential: Credential, cookie: str, until: u64) -> std.json.Value
+    needs { cn.server.Machine } fails { Fault }
+{
+    let said = exchange(app, mut ex, mut r, Ask { path: "/api/meta", headers: signed(credential, cookie)?, cap: 2_097_152 }, until)?
+    if said.status == 401 || said.status == 403 { fail .Credentials }
+    if said.status != 200 { fail .Network }
+    let .Some(meta) = said.json() else { fail .Identity }
+    meta
+}
+
+fn server_id(meta: std.json.Value) -> str fails { Fault } {
+    let id = cn.server.settings.text_of(meta, "serverId") ?? ""
+    if id.trim().is_empty() || id.len() > 256 { fail .Identity }
+    id
+}
+
+/// Confirms the expected installation before it is shown a credential: by the answer to a challenge, or
+/// by the public metadata of a server without authentication.
+fn attest(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, expected: str, until: u64) needs { cn.server.Machine } fails { Fault } {
+    let challenge = std.enc.base64_str(cn.tls.random(32), .UrlNoPad)
+    let answer = std.enc.base64_str(cn.tls.sha256(std.bytes.of_str("$challenge$expected")), .UrlNoPad)
+    let said = exchange(app, mut ex, mut r, Ask { path: "/api/auth/status", headers: [(CHALLENGE, challenge)] }, until)?
+    if said.status == 200 && cn.server.sidecars.header(said.headers, CHALLENGE) is .Some(value) {
+        if value != answer || said.json() is .None { fail .Identity }
+        return
+    }
+    let meta = remote_metadata(app, mut ex, mut r, anonymous(r.dest), "", until)?
+    if server_id(meta)? != expected { fail .Identity }
+}

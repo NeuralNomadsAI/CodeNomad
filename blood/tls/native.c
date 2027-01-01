@@ -537,14 +537,16 @@ static bool trust(SSL_CTX *ctx, const uint8_t *der, size_t len) {
 }
 
 // `host`: a DNS name when `dns`, otherwise the 4 or 16 bytes of an address. `pin`: empty, a leaf's
-// SHA-256, or that and its key's; a pin replaces `roots`. AWS-LC checks no name when it is empty, and
-// takes one that starts with a dot for all its subdomains: neither is a server's name.
+// SHA-256, or that and its key's; a pin replaces `roots`. Without `check`, and without a pin, any
+// certificate is taken. AWS-LC checks no name when it is empty, and takes one that starts with a dot
+// for all its subdomains: neither is a server's name.
 uint64_t cn_tls_connect(const uint8_t *host, size_t host_len, bool dns, const uint8_t *roots, size_t roots_len,
-                        const uint8_t *alpn, size_t alpn_len, const uint8_t *pin, size_t pin_len, int64_t now) {
+                        const uint8_t *alpn, size_t alpn_len, const uint8_t *pin, size_t pin_len, bool check,
+                        int64_t now) {
     if (host_len == 0 || (dns && host[0] == '.') || (pin_len != 0 && pin_len != 32 && pin_len != 64)) return 0;
     SSL_CTX *ctx = context();
     char *name = dns ? text_of(host, host_len) : NULL;
-    bool ok = ctx && (name || !dns) && (pin_len || trust(ctx, roots, roots_len));
+    bool ok = ctx && (name || !dns) && (pin_len || !check || trust(ctx, roots, roots_len));
     cn_conn *c = ok ? conn_new(ctx) : NULL;
     SSL_CTX_free(ctx);
     ok = c && (!dns || SSL_set_tlsext_host_name(c->ssl, name)) &&
@@ -554,7 +556,7 @@ uint64_t cn_tls_connect(const uint8_t *host, size_t host_len, bool dns, const ui
         memcpy(c->leaf, pin, 32);
         if (c->key_known) memcpy(c->key, pin + 32, 32);
         SSL_set_custom_verify(c->ssl, SSL_VERIFY_PEER, check_pin);
-    } else if (ok) {
+    } else if (ok && check) {
         X509_VERIFY_PARAM *param = SSL_get0_param(c->ssl);
         X509_VERIFY_PARAM_set_time_posix(param, now);
         X509_VERIFY_PARAM_set_hostflags(param,

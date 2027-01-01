@@ -45,7 +45,16 @@ pub shareable service Endpoint {
     /// The pinned server's public key once a connection has shown it the pinned leaf: store it beside
     /// the pin, and give both to `Pin.new` the next time.
     fn learned_key() -> Option<str>
+    /// A session that trusts `trust` alone, whatever the layer's own pin, for a program that reaches
+    /// several servers through one layer. Offers `http/1.1`, except to a pinned server, which shows its
+    /// paired certificate only to who offers nothing.
+    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error }
+    /// The public key of the pinned server this connection reached: `learned_key` of one connection.
+    fn key_of(c: tls.Conn) -> Option<str>
 }
+
+/// Whom `Endpoint.open_to` accepts. `Unchecked` takes any certificate.
+pub enum Trust { Pinned { pin: Pin }, Roots { store: tls.TrustStore }, Unchecked }
 
 priv fn failed(rule: tls.Rule) -> tls.Error { .Protocol { rule, at: .ClientHello } }
 
@@ -167,7 +176,32 @@ priv fn connect(
         }
     }
     let (host, dns) = address_of(server_name)
-    minted(Native.connect(host, dns, anchors, offered, wanted, now.ns / 1_000_000_000), issuer)?
+    minted(Native.connect(host, dns, anchors, offered, wanted, true, now.ns / 1_000_000_000), issuer)?
+}
+
+priv fn connect_to(issuer: tls.Conn.Issuer, server_name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn needs { Native } fails { tls.Error } {
+    let offered: Vec<u8> = []
+    let anchors: Vec<u8> = []
+    let wanted: Vec<u8> = []
+    let check = true
+    match trust {
+        .Pinned { pin } => wanted = std.enc.hex_decode_vec("${pin.leaf}${pin.key}") catch { _ => fail failed(.IllegalParameter) },
+        .Roots { store } => for anchor in store.anchors() { anchors.append_copy(anchor.der) },
+        .Unchecked => check = false,
+    }
+    if wanted.is_empty() {
+        offered.push(8u8)
+        offered.push_str("http/1.1")
+    }
+    let (host, dns) = address_of(server_name)
+    minted(Native.connect(host, dns, anchors, offered, wanted, check, now.ns / 1_000_000_000), issuer)?
+}
+
+priv fn key_seen(c: tls.Conn, issuer: tls.Conn.Issuer) -> Option<str> needs { Native } {
+    let .Some((slot, gen)) = c.parts(issuer) else { return .None }
+    let key = Vec.filled<u8>(32, 0)
+    if !Native.learned(ConnPtr { raw: whole(slot, gen) }, mut key) { return .None }
+    .Some(std.enc.hex_str(key))
 }
 
 /// `pin` replaces every other check of the servers this layer connects to: dates, names and roots.
@@ -188,6 +222,10 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         let key = std.sync.Mutex.with<str, str>(learned) { mut k => k.clone() }
         if key == "" { .None } else { .Some(key) }
     }
+
+    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { connect_to(issuer, name, trust, now)? }
+
+    fn key_of(c: tls.Conn) -> Option<str> { key_seen(c, issuer) }
 
     fn open_client(
         server_name: tls.ServerName,
@@ -253,6 +291,10 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
         let key = std.sync.Mutex.with<str, str>(learned) { mut k => k.clone() }
         if key == "" { .None } else { .Some(key) }
     }
+
+    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { connect_to(issuer, name, trust, now)? }
+
+    fn key_of(c: tls.Conn) -> Option<str> { key_seen(c, issuer) }
 
     fn open_client(
         server_name: tls.ServerName,

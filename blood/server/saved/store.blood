@@ -1,0 +1,293 @@
+/// The saved servers: their profiles in `state.yaml`, and what this server holds to sign in to them in
+/// `remote-server-credentials.json` beside `config.yaml`, which the Rust server reads and writes too.
+namespace cn.server.saved
+
+const CREDENTIALS_MAX: u64 = 1_048_576
+
+/// Where a saved profile points. `origin` is `scheme://host[:port]`; `pin` and `ssh` are empty when none.
+@derive(Eq)
+pub struct Destination { origin: str, skip: bool, pin: str, ssh: str }
+
+@derive(Eq)
+pub enum Secret {
+    None
+    Device { cookie: str }
+    Session { cookie: str }
+    Password { username: str, password: str, cookie: str }
+}
+
+/// Empty text stands for an absent field.
+pub struct Credential {
+    origin: str
+    skip: bool
+    pin: str
+    key: str
+    server: str
+    ssh_key: str
+    legacy: bool
+    secret: Secret
+}
+
+pub fn id_ok(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    std.bytes.of_str(id).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' })
+}
+
+fn enabled(app: cn.server.App) -> bool needs { std.sys.Fs } { cn.server.settings.multi_backend_enabled(app.settings) }
+
+/// The origin of a bare HTTP(S) address.
+fn origin_of(raw: str) -> Option<str> {
+    let canonical = cn.server.settings.normalize_origin(raw)?
+    let url = std.url.parse(canonical) ?? return .None
+    .Some(url.origin())
+}
+
+fn Destination.scope(d: Destination) -> str { if d.ssh.is_empty() { d.origin.clone() } else { "ssh:${d.ssh}|${d.origin}" } }
+
+/// A member that may be absent or null; `.None` when it is something else than text.
+priv fn optional(v: std.json.Value, key: str) -> Option<str> {
+    let found = cn.server.settings.at(v, key)
+    if found.is_null() { return .Some("") }
+    .Some(found.as_str()?.clone())
+}
+
+priv fn pin_ok(leaf: str) -> bool { cn.tls.Pin.new(leaf, .None) is .Some(_) }
+
+/// `skipTlsVerify` and friends: false when absent, `.None` when not a boolean.
+priv fn flag(v: std.json.Value, key: str) -> Option<bool> {
+    if v.get_view(key) is .Some(found) { found.as_bool() } else { .Some(false) }
+}
+
+priv struct Row { id: str, url: str, skip: bool, pin: str, ssh: str }
+
+priv fn row(v: std.json.Value) -> Option<Row> {
+    let id = cn.server.settings.text_of(v, "id")?
+    let url = cn.server.settings.text_of(v, "baseUrl")?
+    let skip = flag(v, "skipTlsVerify")?
+    let pin = optional(v, "tlsPin")?
+    if !pin.is_empty() && !pin_ok(pin) { return .None }
+    let via = cn.server.settings.at(v, "ssh")
+    let ssh = if via.is_null() { "" } else { cn.server.settings.text_of(via, "host")? }
+    .Some(Row { id, url, skip, pin, ssh })
+}
+
+/// The destination the `ui` state declares for `id`.
+fn destination(ui: std.json.Value, id: str) -> Option<Destination> {
+    for item in cn.server.settings.items_of(cn.server.settings.at(ui, "remoteServers")) {
+        let .Some(found) = row(item) else { continue }
+        if found.id != id { continue }
+        let origin = origin_of(found.url)?
+        if !found.pin.is_empty() && (!origin.starts_with("https://") || found.skip) { return .None }
+        return .Some(Destination { origin, skip: found.skip, pin: found.pin.clone(), ssh: found.ssh.clone() })
+    }
+    .None
+}
+
+priv fn ui_state(app: cn.server.App) -> Option<std.json.Value> needs { std.sys.Fs } {
+    try { .Some(app.settings.private_state_owner("ui")?) } catch { _ => .None }
+}
+
+fn saved_origin(app: cn.server.App, id: str) -> Option<Destination> needs { std.sys.Fs } {
+    if !id_ok(id) { return .None }
+    destination(ui_state(app)?, id)
+}
+
+/// Whether the state lists `id`; `.None` when it cannot be read.
+fn listed_profile(app: cn.server.App, id: str) -> Option<bool> needs { std.sys.Fs } {
+    let ui = ui_state(app)?
+    let found = ui.get_view("remoteServers")
+    if found is .Some(rows) {
+        if !rows.is_array() { return .None }
+        return .Some(cn.server.settings.items_of(rows.to_owned()).any({ r => cn.server.settings.text_of(r, "id") == .Some(id.clone()) }))
+    }
+    .Some(false)
+}
+
+fn anonymous(dest: Destination) -> Credential {
+    Credential {
+        origin: dest.scope(), skip: dest.skip, pin: dest.pin.clone(), key: "", server: "", ssh_key: "",
+        legacy: false, secret: .None,
+    }
+}
+
+priv fn secret_of(v: std.json.Value) -> Option<Secret> {
+    let kind = cn.server.settings.text_of(v, "kind")?
+    if kind == "password" {
+        let username = cn.server.settings.text_of(v, "username")?
+        let password = cn.server.settings.text_of(v, "password")?
+        return .Some(.Password { username, password, cookie: optional(v, "cookie")? })
+    }
+    let cookie = cn.server.settings.text_of(v, "cookie")?
+    if kind == "device" { return .Some(.Device { cookie }) }
+    if kind == "session" { return .Some(.Session { cookie }) }
+    .None
+}
+
+fn credential_of(v: std.json.Value) -> Option<Credential> {
+    let origin = cn.server.settings.text_of(v, "origin")?
+    let skip = flag(v, "skipTlsVerify")?
+    let legacy = flag(v, "legacyIdentity")?
+    let secret = secret_of(cn.server.settings.at(v, "secret"))?
+    .Some(Credential {
+        origin, skip, pin: optional(v, "tlsPin")?, key: optional(v, "tlsKey")?, server: optional(v, "serverId")?,
+        ssh_key: optional(v, "sshKey")?, legacy, secret,
+    })
+}
+
+priv fn secret_value(s: Secret) -> std.json.Value {
+    let out = std.json.object()
+    match s {
+        .None => return .Null
+        .Device { cookie } => { out.push("kind", cn.server.settings.jstr("device")); out.push("cookie", cn.server.settings.jstr(cookie)) }
+        .Session { cookie } => { out.push("kind", cn.server.settings.jstr("session")); out.push("cookie", cn.server.settings.jstr(cookie)) }
+        .Password { username, password, cookie } => {
+            out.push("kind", cn.server.settings.jstr("password"))
+            out.push("username", cn.server.settings.jstr(username))
+            out.push("password", cn.server.settings.jstr(password))
+            out.push("cookie", if cookie.is_empty() { std.json.Value.Null } else { cn.server.settings.jstr(cookie) })
+        }
+    }
+    out.finish()
+}
+
+fn Credential.value(c: Credential) -> std.json.Value {
+    let out = std.json.object()
+    out.push("origin", cn.server.settings.jstr(c.origin))
+    out.push("skipTlsVerify", cn.server.settings.jbool(c.skip))
+    for (name, text) in [("tlsPin", c.pin.clone()), ("tlsKey", c.key.clone()), ("serverId", c.server.clone()), ("sshKey", c.ssh_key.clone())] {
+        if !text.is_empty() { out.push(name, cn.server.settings.jstr(text)) }
+    }
+    if c.legacy { out.push("legacyIdentity", cn.server.settings.jbool(true)) }
+    out.push("secret", secret_value(c.secret))
+    out.finish()
+}
+
+fn Credential.cookie(c: Credential) -> str {
+    match c.secret {
+        .None => ""
+        .Device { cookie } | .Session { cookie } | .Password { cookie, .. } => cookie.clone()
+    }
+}
+
+/// What a generation was made for: a renewed cookie of the same password is the same identity.
+fn Credential.identity(c: Credential) -> str {
+    let secret = match c.secret {
+        .Password { username, password, .. } => cn.server.settings.jstrs(["password", username.clone(), password.clone()])
+        _ => secret_value(c.secret)
+    }
+    cn.server.settings.jlist([cn.server.settings.jstr(c.origin), cn.server.settings.jbool(c.skip), cn.server.settings.jstr(c.pin), secret]).encode()
+}
+
+fn Credential.matches(c: Credential, dest: Destination) -> bool { c.origin == dest.scope() && c.skip == dest.skip && c.pin == dest.pin }
+
+priv fn credentials_path(app: cn.server.App) -> str { cn.server.settings.host_join(app.settings.location.base, "remote-server-credentials.json") }
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { let _ = std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
+}
+
+/// Whether there is a file, readable or not.
+fn has_credentials(app: cn.server.App) -> bool needs { std.sys.Fs } { exists(credentials_path(app)) }
+
+/// The stored file, whose `servers` is an object.
+fn read_credentials(app: cn.server.App) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(credentials_path(app))? } catch { _ => return .None }
+    if text.len() > CREDENTIALS_MAX { return .None }
+    let value = try { std.json.Value.parse(text)? } catch { _ => return .None }
+    if !cn.server.settings.at(value, "servers").is_object() { return .None }
+    .Some(value)
+}
+
+fn write_credentials(app: cn.server.App, stored: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Process } {
+    try { cn.server.fs_util.write_private(credentials_path(app), std.bytes.of_str(stored.encode()))?; true } catch { _ => false }
+}
+
+/// The saved destination of `id` and what is held for it there, anonymous when nothing fits.
+fn profile(app: cn.server.App, id: str) -> Option<(Destination, Credential)> needs { std.sys.Fs } {
+    let dest = saved_origin(app, id)?
+    let held: Option<Credential> = if read_credentials(app) is .Some(stored) {
+        credential_of(cn.server.settings.at(cn.server.settings.at(stored, "servers"), id))
+    } else { .None }
+    let credential = match move held { .Some(c) if c.matches(dest) => c, _ => anonymous(dest) }
+    .Some((dest, credential))
+}
+
+/// Whether the saved profile of `id` and its credential are still the ones an exchange began with.
+fn current(app: cn.server.App, id: str, epoch: u64, dest: Destination, identity: str) -> bool needs { std.sys.Fs } {
+    if !app.saved.admitted(id, epoch) || !enabled(app) { return false }
+    let .Some((now, saved)) = profile(app, id) else { return false }
+    now == dest && saved.identity() == identity
+}
+
+/// Whether a sign-in still starts from the profile it was asked for, or from none.
+fn unmoved(app: cn.server.App, id: str, epoch: u64, original: Option<Destination>) -> bool needs { std.sys.Fs } {
+    if !app.saved.admitted(id, epoch) || !enabled(app) { return false }
+    if original is .Some(o) { saved_origin(app, id) == .Some(o.clone()) } else { listed_profile(app, id) == .Some(false) }
+}
+
+/// Removes the record of `id`, only when it still is `identity` if one is given. False when it may remain.
+fn erase_credential(app: cn.server.App, id: str, identity: Option<str>) -> bool needs { cn.server.Machine } {
+    app.saved.writing.acquire(1)
+    defer app.saved.writing.release(1)
+    if !exists(credentials_path(app)) { return true }
+    let .Some(stored) = read_credentials(app) else { return false }
+    let servers = cn.server.settings.at(stored, "servers")
+    let .Some(record) = cn.server.settings.field(servers, id) else { return true }
+    if identity is .Some(expected) {
+        let same = if credential_of(record) is .Some(c) { c.identity() == expected } else { false }
+        if !same { return true }
+    }
+    cn.server.settings.remove(mut servers, id)
+    cn.server.settings.put(mut stored, "servers", servers)
+    write_credentials(app, stored)
+}
+
+/// Drops the records whose profile is gone or points elsewhere. One this version cannot read is kept.
+fn prune_credentials(app: cn.server.App) needs { cn.server.Machine } {
+    app.saved.writing.acquire(1)
+    defer app.saved.writing.release(1)
+    let .Some(stored) = read_credentials(app) else { return }
+    let .Some(ui) = ui_state(app) else { return }
+    let servers = cn.server.settings.at(stored, "servers")
+    let stale: Vec<str> = []
+    for id in cn.server.settings.keys_of(servers) {
+        let .Some(c) = credential_of(cn.server.settings.at(servers, id)) else { continue }
+        let kept = if destination(ui, id) is .Some(dest) { c.matches(dest) } else { false }
+        if !kept { stale.push(id.clone()) }
+    }
+    if stale.is_empty() { return }
+    for id in stale { cn.server.settings.remove(mut servers, id) }
+    cn.server.settings.put(mut stored, "servers", servers)
+    let _ = write_credentials(app, stored)
+}
+
+/// The server key already learned for `pin`, from the record of `id` before any other; empty when none.
+fn recall_key(app: cn.server.App, id: str, pin: str) -> str needs { std.sys.Fs } {
+    if pin.is_empty() { return "" }
+    let .Some(stored) = read_credentials(app) else { return "" }
+    let servers = cn.server.settings.at(stored, "servers")
+    let order: Vec<str> = [id.clone()]
+    order.append_move(cn.server.settings.keys_of(servers))
+    for name in order {
+        let record = cn.server.settings.at(servers, name)
+        if cn.server.settings.text_of(record, "tlsPin") != .Some(pin.clone()) { continue }
+        let key = cn.server.settings.text_of(record, "tlsKey") ?? continue
+        if pin_ok(key) { return key }
+    }
+    ""
+}
+
+/// Stores the key a verified connection taught beside the pin of an already saved server.
+fn remember_key(app: cn.server.App, id: str, pin: str, key: str) needs { cn.server.Machine } {
+    if pin.is_empty() || key.is_empty() { return }
+    app.saved.writing.acquire(1)
+    defer app.saved.writing.release(1)
+    let .Some(stored) = read_credentials(app) else { return }
+    let servers = cn.server.settings.at(stored, "servers")
+    let .Some(record) = cn.server.settings.field(servers, id) else { return }
+    if cn.server.settings.text_of(record, "tlsPin") != .Some(pin.clone()) || cn.server.settings.text_of(record, "tlsKey") == .Some(key.clone()) { return }
+    cn.server.settings.put(mut record, "tlsKey", cn.server.settings.jstr(key))
+    cn.server.settings.put(mut servers, id, record)
+    cn.server.settings.put(mut stored, "servers", servers)
+    let _ = write_credentials(app, stored)
+}

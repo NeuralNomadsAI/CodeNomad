@@ -10,6 +10,8 @@ pub struct App {
     /// A request was cut at the end of the time given to finish.
     pub cut_short: std.sync.Atomic<bool>
     pub previews: previews.Previews
+    /// What is held of the saved servers in use.
+    pub saved: cn.server.saved.Owners
     pub native_browser: native_browser.Holds
     pub auth: cn.server.auth.Auth
     pub devices: cn.server.devices.Devices
@@ -67,6 +69,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         intent: std.sync.Atomic.new(0u8),
         cut_short: std.sync.Atomic.new(false),
         previews: previews.Previews.new(),
+        saved: cn.server.saved.Owners.new(),
         native_browser: native_browser.Holds.new(),
         remote_control: cn.server.remote_control.Service.new(),
         push: cn.server.push.Service.new(launch.data),
@@ -117,6 +120,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
         intent: _,
         cut_short: _,
         previews,
+        saved,
         native_browser,
         remote_control,
         push,
@@ -185,6 +189,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
     stopping.close()
     log.close()
     previews.close()
+    cn.server.saved.Owners.close(move saved)
     native_browser.close()
     cn.server.remote_control.Service.close(move remote_control)
     cn.server.push.Service.close(move push)
@@ -209,6 +214,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if native_browser.route(app, mut ex)? { return true }
     if storage.route(app, mut ex)? { return true }
     if sidecars.route(app, mut ex)? { return true }
+    if cn.server.saved.route(app, mut ex)? { return true }
     if service.route(app, mut ex)? { return true }
     if temporary_workspaces.route(app, mut ex)? { return true }
     if cn.server.workspace_clone.route(app, mut ex)? { return true }
@@ -250,6 +256,7 @@ pub fn capabilities() -> Vec<str> {
     all.push("workspace-clone")
     all.push("previews")
     all.push("sidecars")
+    all.push("saved-profile-open")
     all.push("remote-control")
     all.push("device-tabs")
     all.push("device-tab-windows")
@@ -366,6 +373,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(("watches.run", fork { app.watches.run(app) }))
         tasks.push_linear(("missions.run", fork { missions.run(app) }))
         tasks.push_linear(("sidecars.probe", fork { sidecars.probe(app) }))
+        tasks.push_linear(("saved.watch", fork { cn.server.saved.watch(app) }))
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) { a, mut x => answer(a, mut x) } }
         join_named(app, move tasks, STOP_NS)

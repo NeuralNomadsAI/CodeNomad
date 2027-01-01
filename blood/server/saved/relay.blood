@@ -1,0 +1,341 @@
+/// The relay to an admitted saved server, and its folder picker.
+namespace cn.server.saved
+
+/// The caller sets the deadline of its own request and leaves when it ends.
+const LONG_WRITE_NS: u64 = 1_800_000_000_000
+const VOICE_NS: u64 = 15_000_000_000
+const AUTHORITY: str = "__codenomad_authority"
+const LIVE_VOICE: str = "/api/speech/conversation/live"
+const SERVER_CONFIG: str = "/api/storage/config/server"
+const UI_STATE: str = "/api/storage/state/ui"
+
+fn allowed(method: http.Method, path: str) -> bool {
+    cn.server.auth.sound_route(path) && (cn.server.auth.paired_server_path(path, method) || cn.server.auth.paired_approval_route(path, method))
+}
+
+/// CodeNomad's and OpenCode's own headers pass both ways, new ones included. The rest names each hop's
+/// identity, proof or pairing.
+fn feature_header(name: str) -> bool {
+    ["x-codenomad-", "x-opencode-", "x-frame-"].any({ p => name.starts_with(p) })
+        && !["x-codenomad-backend-authority", "x-codenomad-expected-server-id", "x-codenomad-server-challenge",
+            "x-codenomad-remote-control", "x-codenomad-server-request", "x-codenomad-server-pairing",
+            "x-codenomad-device-request", "x-codenomad-local-pair", "x-frame-options"].any({ own => own == name })
+}
+
+/// Saved servers and the installation identity are not written through a relay.
+fn config_patch_refused(path: str, patch: std.json.Value) -> bool {
+    path == SERVER_CONFIG && cn.server.settings.has(patch, "serverId") || path == UI_STATE && cn.server.settings.has(patch, "remoteServers")
+}
+
+/// The caller's query without the proof, which is this hop's alone; `.None` when it still names one.
+fn relayed_query(query: str, event: bool) -> Option<str> {
+    let kept: Vec<str> = []
+    for field in query.split("&") {
+        if event && field.starts_with("$AUTHORITY=") { continue }
+        let at = field.find("=") ?? field.len()
+        let name = ""
+        std.enc.push_percent_decode_form_lossy(mut name, field[0..at])
+        if name == AUTHORITY { return .None }
+        kept.push(field.clone())
+    }
+    .Some(std.text.join(kept, "&"))
+}
+
+/// The headers sent upstream for the caller's request.
+priv fn relayed_headers(ex: cn.server.Ex, g: Generation, credential: Credential, voice: bool) -> http.ClientHeaders {
+    let out = header_list(g.dest)
+    cn.server.sidecars.set_header(mut out, "x-codenomad-expected-server-id", g.server)
+    let passed = if voice { ["sec-websocket-key", "sec-websocket-version"].to_vec() } else {
+        ["accept", "accept-language", "content-type", "range", "if-match", "if-none-match", "if-modified-since", "last-event-id", "prefer"].to_vec()
+    }
+    for header in ex.headers {
+        if passed.any({ name => name == header.0 }) || !voice && feature_header(header.0) {
+            let value: [u8] = header.1
+            cn.server.sidecars.keep_header(mut out, header.0, value)
+        }
+    }
+    if !g.cookie.is_empty() { cn.server.sidecars.set_header(mut out, "cookie", g.cookie) }
+    let reads = ex.method is .Get | .Head
+    if credential.secret is .Device { .. } {
+        cn.server.sidecars.set_header(mut out, "x-codenomad-server-request", "1")
+    } else if !voice && !reads {
+        cn.server.sidecars.set_header(mut out, "origin", g.dest.origin)
+    }
+    if voice {
+        // Live voice serves only its own exact origin.
+        cn.server.sidecars.set_header(mut out, "origin", g.dest.origin)
+        cn.server.sidecars.set_header(mut out, "upgrade", "websocket")
+        cn.server.sidecars.set_header(mut out, "connection", "Upgrade")
+    }
+    out
+}
+
+/// What of the answer reaches the caller: no cookie, no redirect, and nothing a page could run.
+fn answered_headers(source: http.ClientHeaders, status: u16) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for name in ["content-type", "content-encoding", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after"] {
+        if cn.server.sidecars.header(source, name) is .Some(value) { cn.server.sidecars.set_header(mut out, name, value) }
+    }
+    for entry in source.entries() {
+        if feature_header(std.text.ascii_lower_str(entry.name)) { cn.server.sidecars.keep_header(mut out, entry.name, entry.value) }
+    }
+    // The length of the requested slice, for media decoders seeking through a saved server.
+    if status == 206 && out.contains("content-range") && cn.server.sidecars.header(source, "content-length") is .Some(length) {
+        cn.server.sidecars.set_header(mut out, "content-length", length)
+    }
+    cn.server.sidecars.set_header(mut out, "cache-control", "no-store")
+    cn.server.sidecars.set_header(mut out, "content-security-policy", "default-src 'none'; sandbox")
+    cn.server.sidecars.set_header(mut out, "x-content-type-options", "nosniff")
+    out
+}
+
+// ---- The OpenCode catalogs' revalidation
+
+priv fn catalog_route(path: str) -> bool {
+    if !path.starts_with("/workspaces/") { return false }
+    let at = path.find("/instance") ?? return false
+    let route = path[at + "/instance".len()..path.len()].clone()
+    while route.ends_with("/") { route = route[0..route.len() - 1].clone() }
+    ["/api/config", "/api/config/shell", "/api/model", "/api/provider", "/api/agent", "/api/skill", "/api/project", "/api/location"]
+        .any({ r => r == route })
+}
+
+priv fn strong_enough(etag: str) -> bool {
+    let tag = etag.trim()
+    if tag.is_empty() || tag.len() > 512 { return false }
+    if tag.starts_with("W/") { tag = tag[2..tag.len()].clone() }
+    tag.len() >= 2 && tag.starts_with("\"") && tag.ends_with("\"")
+        && std.bytes.of_str(tag[1..tag.len() - 1]).all({ b => b == 0x21 || b >= 0x23 && b <= 0x7e || b >= 0x80 })
+}
+
+/// `no-cache` without `no-store`, quoted directive values aside.
+priv fn revalidates(values: Vec<str>) -> bool {
+    let found = false
+    for value in values {
+        let quoted = false
+        let escaped = false
+        let directives: Vec<str> = [""]
+        for c in value.chars() {
+            let u: u32 = c
+            if quoted {
+                if escaped { escaped = false } else if u == '\\' { escaped = true } else if u == '"' { quoted = false }
+            } else if u == '"' { quoted = true } else if u == ',' { directives.push(""); continue }
+            let last = directives.len() - 1
+            directives[last].push_char(c)
+        }
+        if quoted { return false }
+        for directive in directives {
+            let token = directive.trim()
+            let name = token[0..token.find("=") ?? token.len()].trim()
+            if std.text.eq_ignore_ascii_case(name, "no-store") { return false }
+            if std.text.eq_ignore_ascii_case(token, "no-cache") { found = true }
+        }
+    }
+    found
+}
+
+priv fn token(text: str) -> bool {
+    std.bytes.of_str(text).all({ b => std.text.is_ascii_alnum(b) || std.bytes.of_str("!#$%&'*+-.^_`|~").any({ m => m == b }) })
+}
+
+priv fn merged_vary(values: Vec<str>) -> str {
+    let tokens: Vec<str> = []
+    for value in values {
+        for part in value.split(",") {
+            let name = part.trim()
+            if name.is_empty() { continue }
+            if name == "*" || !token(name) { return "*" }
+            if !tokens.any({ t => std.text.eq_ignore_ascii_case(t, name) }) { tokens.push(name) }
+        }
+    }
+    if !tokens.any({ t => std.text.eq_ignore_ascii_case(t, "x-codenomad-backend-authority") }) { tokens.push("X-CodeNomad-Backend-Authority") }
+    std.text.join(tokens, ", ")
+}
+
+/// A catalog with a validator and `no-cache` stays revalidable through the relay.
+fn catalog_cache(source: http.ClientHeaders, mut out: http.ClientHeaders) {
+    let etags = cn.server.sidecars.header_values(source, "etag")
+    if etags.len() != 1 || !strong_enough(etags[0]) || !revalidates(cn.server.sidecars.header_values(source, "cache-control")) { return }
+    cn.server.sidecars.set_header(mut out, "cache-control", "private, no-cache")
+    cn.server.sidecars.set_header(mut out, "vary", merged_vary(cn.server.sidecars.header_values(source, "vary")))
+}
+
+// ---- The relay
+
+/// What to send instead of streaming the caller's body.
+priv fn held_body(mut ex: cn.server.Ex, path: str) -> Option<std.bytes.Bytes> needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+    let decoded = ""
+    std.enc.push_percent_decode_lossy(mut decoded, path)
+    let patches = ex.channel is .Some(_) && ex.method is .Patch && (decoded == SERVER_CONFIG || decoded == UI_STATE)
+    let calls = ex.method is .Post && path.starts_with("/api/panel-scripts/") && path.ends_with("/call")
+    if !patches && !calls { return .None }
+    let bytes = try { ex.body(cn.server.BODY)? } catch {
+        cn.server.fs_util.Refusal { status: 413, .. } =>
+            fail cn.server.fs_util.refusal(413, if calls { "Panel call is too large" } else { "Config patch is too large" })
+        e => fail e.clone()
+    }
+    if patches {
+        let patch: std.json.Value = match cn.server.settings.parse_body(ex.header("content-type"), bytes)? {
+            .Json(patch) => patch.clone()
+            .Absent => .Null
+            .Text(_) => fail cn.server.fs_util.refusal(400, "Config patch must be a JSON object")
+        }
+        if config_patch_refused(decoded, patch) { fail cn.server.fs_util.refusal(403, "This setting requires host access") }
+    }
+    .Some(bytes)
+}
+
+/// Whether a panel script's call may answer with loopback viewport endpoints.
+priv fn viewport_call(path: str, body: std.bytes.Bytes) -> bool {
+    if !path.starts_with("/api/panel-scripts/") { return false }
+    let skip: u64 = if body.len() >= 3 && body.view_range(0, 3) == std.bytes.of_str("\u{feff}").view_of() { 3 } else { 0 }
+    let value = try { std.json.Value.parse_bytes(body.view_range(skip, body.len()))? } catch { _ => return true }
+    if cn.server.settings.text_of(value, "method") is .Some(method) { method.starts_with("viewport.") } else { true }
+}
+
+priv fn business(app: cn.server.App, mut ex: cn.server.Ex, id: str, path: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let voice = ex.header("upgrade") is .Some(_)
+    if !id_ok(id) || !allowed(ex.method, path)
+        || voice && (!(ex.method is .Get) || path != LIVE_VOICE || !cn.server.previews.websocket_requested(cn.server.sidecars.client_headers(ex))) {
+        refused(mut ex)
+        return
+    }
+    // A native caller carries the proof header; an EventSource, the same-origin query.
+    let event = cn.server.auth.event_proof(ex)
+    if !guard(app, ex) { deny(mut ex); return }
+    let has_header = ex.header(PROOF) is .Some(_)
+    if has_header && event is .Some(_) { refused(mut ex); return }
+    let proof: Option<str> = if has_header { proof_header(ex) } else if event is .Some(e) { .Some(e.clone()) } else { .None }
+    let .Some(g) = (if proof is .Some(p) { exact(app, id, p) } else { Option<Generation>.None }) else { refused(mut ex); return }
+    let .Some((_, credential)) = profile(app, id) else { refused(mut ex); return }
+    if cn.server.auth.paired_approval_route(path, ex.method) && !(credential.secret is .Device { .. }) { refused(mut ex); return }
+    let .Some(query) = relayed_query(ex.query, event is .Some(_)) else { refused(mut ex); return }
+    let target = if query.is_empty() { path.clone() } else { "$path?$query" }
+    let held = if voice { Option<std.bytes.Bytes>.None } else { held_body(mut ex, path)? }
+    let method = ex.method.name().clone()
+    let uploads = !voice && !(ex.method is .Get | .Head)
+    let length: Option<str> = if held is .Some(b) { .Some("${b.len()}") } else if uploads { ex.header("content-length") } else { .None }
+    let chunked = uploads && length is .None && ex.header("transfer-encoding") is .Some(_)
+    let outgoing = relayed_headers(ex, g, credential, voice)
+    if length is .Some(n) { cn.server.sidecars.set_header(mut outgoing, "content-length", n) }
+    if chunked { cn.server.sidecars.set_header(mut outgoing, "transfer-encoding", "chunked") }
+
+    let r = reach(app, id, g.dest)
+    let wire = cn.ws.Wire.new() catch { _ => { failed(mut ex, .Network); return } }
+    // Ended with the generation, whatever the exchange is then doing.
+    let ticket = app.saved.enter(id, g.serial, wire.handle())
+    defer app.saved.leave(ticket)
+    if !app.saved.holds(g.serial) {
+        wire.close()
+        refused(mut ex)
+        return
+    }
+    let head_by = std.sys.Clock.now() + (if voice { VOICE_NS } else { LONG_WRITE_NS })
+    let dialed = try dial(app, mut wire, mut r, head_by)
+    if dialed is .Err(f) {
+        wire.close()
+        if f is .PinMismatch { failed(mut ex, .PinMismatch) } else { failed(mut ex, .Network) }
+        return
+    }
+    let up = cn.server.sidecars.Upstream.over(move wire, head_by, .None)
+    errdefer up.close()
+    let sent = up.request(method, target, outgoing) && (if held is .Some(b) {
+        b.is_empty() || up.write(b.view_of())
+    } else {
+        !uploads || cn.server.previews.upload(mut ex, mut up, chunked)?
+    })
+    let answer: Option<cn.server.sidecars.Head> = if sent { up.head(mut ex, method) } else { .None }
+    let .Some(head) = answer else {
+        up.close()
+        if app.saved.holds(g.serial) { failed(mut ex, .Network) } else { refused(mut ex) }
+        return
+    }
+    if voice {
+        if head.status != 101 {
+            up.close()
+            ex.send(head.status, "", "")
+            return
+        }
+        if cn.server.sidecars.header(head.headers, "sec-websocket-accept") is .Some(accept) { ex.set("sec-websocket-accept", accept) }
+        ex.relay(up.into_wire())
+        return
+    }
+    let out = answered_headers(head.headers, head.status)
+    if held is .Some(b) && viewport_call(path, b) && head.status >= 200 && head.status <= 299 {
+        stripped(mut ex, mut up, head, mut out)
+        up.close()
+        return
+    }
+    if ex.method is .Get | .Head && (head.status == 200 || head.status == 304) && catalog_route(path) { catalog_cache(head.headers, mut out) }
+    up.pipe(mut ex, head.status, out)
+    up.close()
+}
+
+/// A panel call's answer, without the loopback endpoints that only its own computer reaches.
+priv fn stripped(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, head: cn.server.sidecars.Head, mut out: http.ClientHeaders)
+    needs { cn.server.Machine }
+{
+    if out.contains("content-encoding") { failed(mut ex, .Network); return }
+    let raw = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + 30_000_000_000
+    let state = cn.server.sidecars.Piece.More
+    while state == .More && raw.len() <= 16_777_216 && std.sys.Clock.now() < deadline { state = up.next(mut ex, mut raw) }
+    let value = try { Option<std.json.Value>.Some(std.json.Value.parse_bytes(raw.view_of())?) } catch { _ => Option<std.json.Value>.None }
+    let .Some(value) = (if state == .End { value } else { Option<std.json.Value>.None }) else { failed(mut ex, .Network); return }
+    for name in ["content-length", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "content-type"] {
+        out.remove(name)
+    }
+    let _ = cn.server.sidecars.add_headers(mut ex, out)
+    ex.json(head.status, cn.server.sidecars.stringify(cn.server.extensions.strip_host_loopback_endpoints(value)))
+}
+
+// ---- The folder picker
+
+priv fn browse(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.server.Machine } {
+    if !guard(app, ex) { deny(mut ex); return }
+    if !id_ok(id) || !enabled(app) { refused(mut ex); return }
+    let .Some(dest) = saved_origin(app, id) else { refused(mut ex); return }
+    let .Some(epoch) = app.saved.admit(id) else { refused(mut ex); return }
+    let parsed = object_body(mut ex, 24_576)
+    let path: Option<str> = if parsed is .Some(v) && cn.server.settings.keys_of(v).all({ k => k == "path" }) {
+        let found = cn.server.settings.at(v, "path")
+        if found.is_null() { .Some("") } else if found.as_str() is .Some(p) { .Some(p.clone()) } else { .None }
+    } else { .None }
+    // An empty path is the server's own default, as an absent one is.
+    let .Some(path) = path else { refused(mut ex); return }
+    let until = std.sys.Clock.now() + ACTION_NS
+    if !app.saved.lock(id, until) { refused(mut ex); return }
+    defer app.saved.unlock(id)
+    match try listing(app, mut ex, id, dest, path, epoch, until) {
+        .Ok(answer) => ex.json(200, answer)
+        .Err(f) => failed(mut ex, f)
+    }
+}
+
+priv fn listing(app: cn.server.App, mut ex: cn.server.Ex, id: str, dest: Destination, path: str, epoch: u64, until: u64) -> str
+    needs { cn.server.Machine } fails { Fault }
+{
+    let .Some((observed, credential)) = profile(app, id) else { fail gone() }
+    if observed != dest || !app.saved.admitted(id, epoch) || !enabled(app) { fail gone() }
+    let identity = credential.identity()
+    let r = reach(app, id, dest)
+    let cookie = credential.cookie()
+    if !auth_status(app, mut ex, mut r, credential, until)? { fail .Credentials }
+    let query = if path.is_empty() { "" } else { "?path=" }
+    if !path.is_empty() { std.enc.push_percent(mut query, path, .Component) }
+    if !current(app, id, epoch, dest, identity) { fail gone() }
+    let headers = signed(credential, cookie)?
+    let files = exchange(app, mut ex, mut r, Ask { path: "/api/filesystem$query", headers, cap: 1_048_576 }, until)?
+    if !path.is_empty() && files.status == 400 { fail .Said { status: 502, code: "path_unavailable" } }
+    let .Some(found) = files.json() else { fail gone() }
+    if files.status != 200 || !current(app, id, epoch, dest, identity) { fail gone() }
+    let state = exchange(app, mut ex, mut r, Ask { path: UI_STATE, headers: signed(credential, cookie)?, cap: 1_048_576 }, until)?
+    let .Some(ui) = state.json() else { fail gone() }
+    if state.status != 200 || !current(app, id, epoch, dest, identity) { fail gone() }
+    let recents = cn.server.settings.items_of(cn.server.settings.at(ui, "recentFolders"))
+    recents.truncate(2000)
+    let out = std.json.object()
+    out.push("listing", found.clone())
+    out.push("recents", cn.server.settings.jlist(move recents))
+    cn.server.sidecars.stringify(out.finish())
+}

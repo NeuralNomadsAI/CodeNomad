@@ -29,7 +29,7 @@ pub shareable extern service Native {
         from: i64, to: i64, mut out: [u8],
     ) -> i64 = "cn_tls_issue"
 
-    priv fn connect(host: [u8], dns: bool, roots: [u8], alpn: [u8], pin: [u8], now: i64) -> u64 = "cn_tls_connect"
+    priv fn connect(host: [u8], dns: bool, roots: [u8], alpn: [u8], pin: [u8], check: bool, now: i64) -> u64 = "cn_tls_connect"
     priv fn server_new(key: [u8], chain: [u8], paired: [u8]) -> u64 = "cn_tls_server_new"
     priv fn server_free(s: ServerPtr) = "cn_tls_server_free"
     priv fn accept(s: ServerPtr) -> u64 = "cn_tls_accept"

@@ -342,7 +342,7 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex, headers: http.ClientHead
     up.close()
 }
 
-priv fn upload(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, chunked: bool) -> bool needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+pub fn upload(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, chunked: bool) -> bool needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
     let piece = std.bytes.Bytes.new()
     while ex.read(mut piece)? > 0 {
         let out = std.bytes.Bytes.new()

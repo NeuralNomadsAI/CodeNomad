@@ -1,0 +1,243 @@
+/// What this server holds of each saved server while it is used: the relay's proof for one saved
+/// destination and identity, and what is being exchanged with it. A change of the saved profile or of
+/// its credential ends all of it.
+namespace cn.server.saved
+
+const SWEEP_NS: u64 = 1_000_000_000
+
+priv struct Generation {
+    id: str
+    serial: u64
+    dest: Destination
+    proof: str
+    server: str
+    identity: str
+    cookie: str
+}
+
+/// An exchange with a saved server, cut when its generation ends or the server is forgotten.
+priv linear struct Open { ticket: u64, id: str, serial: u64, handle: cn.ws.Handle }
+
+/// One admission or sign-in of a saved server at a time. `epoch` changes when it is forgotten.
+priv struct Lane { id: str, busy: bool, epoch: u64, forgetting: u64 }
+
+priv struct Table {
+    live: Vec<Generation>
+    lanes: Vec<Lane>
+    logged: Vec<(str, u64)>
+}
+
+pub struct Owners {
+    priv table: std.sync.Mutex<Table>
+    priv open: std.sync.Mutex<Vec<Open>>
+    /// The credential file is written by one at a time.
+    priv writing: std.sync.Semaphore
+}
+
+pub fn Owners.new() -> Owners {
+    Owners {
+        table: std.sync.Mutex.new(Table { live: [], lanes: [], logged: [] }),
+        open: std.sync.Mutex.new(Vec.new_linear<Open>()),
+        writing: std.sync.Semaphore.new(1),
+    }
+}
+
+pub fn Owners.close(move o: Owners) {
+    let Owners { table, open, writing: _ } = move o
+    open.into_inner().drain_with({ move e => drop_open(move e) })
+    let _ = table.into_inner()
+}
+
+priv fn drop_open(move o: Open) {
+    let Open { handle, .. } = move o
+    handle.release()
+}
+
+fn Owners.enter(o: Owners, id: str, serial: u64, move handle: cn.ws.Handle) -> u64 {
+    let ticket = std.sync.next_unique_id()
+    let entry = Open { ticket, id: id.clone(), serial, handle }
+    o.open.with({ mut open => open.push_linear(move entry) })
+    ticket
+}
+
+fn Owners.leave(o: Owners, ticket: u64) {
+    let found = o.open.with({ mut open =>
+        let at = open.len_linear()
+        for i in 0..open.len_linear() { if open.view_linear()[i].ticket == ticket { at = i } }
+        try open.remove(at)
+    })
+    match move found { .Ok(e) => drop_open(move e), .Err(_) => () }
+}
+
+/// Cuts the exchanges of `id`: those of generation `serial`, or all of them with 0.
+priv fn Owners.cut(o: Owners, id: str, serial: u64) {
+    o.open.with({ mut open =>
+        for i in 0..open.len_linear() {
+            let e = open.view_linear()[i].serial
+            if open.view_linear()[i].id == id && (serial == 0 || e == serial) { open.view_linear()[i].handle.cut() }
+        }
+    })
+}
+
+priv fn lane_at(mut t: Table, id: str) -> u64 {
+    for i in 0..t.lanes.len() { if t.lanes[i].id == id { return i } }
+    t.lanes.push(Lane { id: id.clone(), busy: false, epoch: 0, forgetting: 0 })
+    t.lanes.len() - 1
+}
+
+/// The epoch to act under; `.None` while the server is being forgotten.
+fn Owners.admit(o: Owners, id: str) -> Option<u64> {
+    o.table.with({ mut t =>
+        let at = lane_at(mut t, id)
+        if t.lanes[at].forgetting != 0 { Option<u64>.None } else { .Some(t.lanes[at].epoch) }
+    })
+}
+
+fn Owners.admitted(o: Owners, id: str, epoch: u64) -> bool {
+    o.table.with({ mut t =>
+        let at = lane_at(mut t, id)
+        t.lanes[at].forgetting == 0 && t.lanes[at].epoch == epoch
+    })
+}
+
+/// Waits for this server's turn, false past `until`; `unlock` ends it.
+fn Owners.lock(o: Owners, id: str, until: u64) -> bool needs { std.sys.Clock } {
+    while true {
+        let taken = o.table.with({ mut t =>
+            let at = lane_at(mut t, id)
+            if t.lanes[at].busy { false } else { t.lanes[at].busy = true; true }
+        })
+        if taken { return true }
+        if std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+fn Owners.unlock(o: Owners, id: str) {
+    o.table.with({ mut t =>
+        let at = lane_at(mut t, id)
+        t.lanes[at].busy = false
+    })
+}
+
+/// Refuses admissions of `id` until `forgotten`, and ends what is in flight.
+fn Owners.forgetting(o: Owners, id: str) {
+    o.table.with({ mut t =>
+        let at = lane_at(mut t, id)
+        t.lanes[at].forgetting += 1
+        t.lanes[at].epoch += 1
+    })
+    o.retire(id)
+    o.cut(id, 0)
+}
+
+fn Owners.forgotten(o: Owners, id: str) {
+    o.table.with({ mut t =>
+        let at = lane_at(mut t, id)
+        t.lanes[at].forgetting -= 1
+    })
+}
+
+fn Owners.get(o: Owners, id: str) -> Option<Generation> {
+    o.table.with({ mut t =>
+        let found: Option<Generation> = .None
+        for g in t.live { if g.id == id { found = .Some(g.clone()) } }
+        found
+    })
+}
+
+fn Owners.holds(o: Owners, serial: u64) -> bool { o.table.with({ mut t => t.live.any({ g => g.serial == serial }) }) }
+
+/// Ends the generation of `id` and what it carries; with `serial`, only that one.
+fn Owners.retire(o: Owners, id: str, serial: u64 = 0) {
+    let ended = o.table.with({ mut t =>
+        let found: u64 = 0
+        for g in t.live { if g.id == id && (serial == 0 || g.serial == serial) { found = g.serial } }
+        t.live.retain({ g => g.serial != found })
+        found
+    })
+    if ended != 0 { o.cut(id, ended) }
+}
+
+priv fn Owners.cookie(o: Owners, serial: u64, cookie: str) {
+    o.table.with({ mut t =>
+        for i in 0..t.live.len() { if t.live[i].serial == serial { t.live[i].cookie = cookie.clone() } }
+    })
+}
+
+/// Whether a line was not logged in the last `quiet` nanoseconds; remembers it.
+fn Owners.fresh(o: Owners, line: str, now: u64, quiet: u64) -> bool {
+    o.table.with({ mut t =>
+        t.logged.retain({ e => now - e.1 < quiet })
+        if t.logged.any({ e => e.0 == line }) { return false }
+        t.logged.push((line.clone(), now))
+        true
+    })
+}
+
+priv fn same_scope(app: cn.server.App, g: Generation) -> bool needs { std.sys.Fs } {
+    if !enabled(app) { return false }
+    let .Some((dest, credential)) = profile(app, g.id) else { return false }
+    dest == g.dest && credential.identity() == g.identity
+}
+
+/// The generation `proof` names, while its profile and credential stand.
+fn exact(app: cn.server.App, id: str, proof: str) -> Option<Generation> needs { cn.server.Machine } {
+    if !cn.server.auth.sound_proof(proof) { return .None }
+    let g = app.saved.get(id)?
+    if !same_scope(app, g) { app.saved.retire(id, g.serial); return .None }
+    if !cn.tls.equal(std.bytes.of_str(g.proof), std.bytes.of_str(proof)) { return .None }
+    .Some(g)
+}
+
+/// Makes or renews the generation of `id` after its server answered `meta`; returns the relay's proof.
+fn publish(app: cn.server.App, r: Reach, credential: Credential, meta: std.json.Value, cookie: str) -> str
+    needs { cn.server.Machine } fails { Fault }
+{
+    let server = server_id(meta)?
+    let identity = credential.identity()
+    remember_key(app, r.id, r.dest.pin, r.key)
+    if !enabled(app) || saved_origin(app, r.id) != .Some(r.dest.clone()) { fail .Identity }
+    if app.saved.get(r.id) is .Some(g) && g.dest == r.dest {
+        if g.server != server {
+            app.saved.retire(r.id)
+            let _ = erase_credential(app, r.id, .Some(g.identity.clone()))
+            fail .Identity
+        }
+        if g.identity == identity && same_scope(app, g) {
+            app.saved.cookie(g.serial, cookie)
+            return g.proof.clone()
+        }
+    }
+    let made = Generation {
+        id: r.id.clone(), serial: std.sync.next_unique_id(), dest: r.dest.clone(),
+        proof: std.enc.base64_str(cn.tls.random(32), .UrlNoPad), server, identity, cookie: cookie.clone(),
+    }
+    let proof = made.proof.clone()
+    app.saved.retire(r.id)
+    app.saved.table.with({ mut t => t.live.push(made.clone()) })
+    proof
+}
+
+/// Ends what a changed or removed profile no longer allows, and drops the credentials it leaves.
+fn reconcile(app: cn.server.App) needs { cn.server.Machine } {
+    let held = app.saved.table.with({ mut t => t.live.clone() })
+    for g in held {
+        if same_scope(app, g) { continue }
+        app.saved.retire(g.id, g.serial)
+        if saved_origin(app, g.id) != .Some(g.dest.clone()) { let _ = erase_credential(app, g.id, .Some(g.identity.clone())) }
+    }
+    prune_credentials(app)
+}
+
+/// Follows the saved profiles while one of them is in use.
+pub fn watch(app: cn.server.App) needs { cn.server.Machine } {
+    while app.pause(SWEEP_NS) {
+        let idle = app.saved.table.with({ mut t => t.live.is_empty() }) && app.saved.open.with({ mut open => open.len_linear() == 0 })
+        if !idle { reconcile(app) }
+    }
+    let held = app.saved.table.with({ mut t => t.live.clone() })
+    for g in held { app.saved.retire(g.id) }
+    app.saved.open.with({ mut open => for i in 0..open.len_linear() { open.view_linear()[i].handle.cut() } })
+}

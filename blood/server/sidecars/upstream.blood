@@ -15,6 +15,7 @@ pub linear struct Upstream {
     priv coded: Option<http.ChunkedDecoder>
     priv until_close: bool
     priv deadline: u64
+    priv body_by: Option<u64>
 }
 
 pub struct Head { status: u16, headers: http.ClientHeaders }
@@ -28,7 +29,7 @@ pub fn Upstream.connect(host: str, ip: str, port: u16, roots: Option<tls.TrustSt
     let wire = cn.ws.Wire.new() ?? fail .NoAddress
     errdefer wire.close()
     wire.dial(host, port, roots, now + CONNECT_NS, .Some(ip.clone()))?
-    Upstream { wire, left: 0, coded: .None, until_close: false, deadline: now + ANSWER_WAIT_NS }
+    Upstream { wire, left: 0, coded: .None, until_close: false, deadline: now + ANSWER_WAIT_NS, body_by: .None }
 }
 
 /// What a TLS upstream is checked against: the public authorities for a site, plus `NODE_EXTRA_CA_CERTS`,
@@ -43,6 +44,12 @@ pub fn roots(app: cn.server.App, public: bool) -> tls.TrustStore needs { std.sys
         } catch { _ => () }
     }
     tls.TrustStore.from_pem(pem.view_of()) ?? tls.TrustStore.new()
+}
+
+/// An upstream over a wire the caller connected, whose answer's head is due by `head_by` and, when
+/// given, whose body is due by `body_by`.
+pub fn Upstream.over(move wire: cn.ws.Wire, head_by: u64, body_by: Option<u64>) -> Upstream {
+    Upstream { wire, left: 0, coded: .None, until_close: false, deadline: head_by, body_by }
 }
 
 pub fn Upstream.close(move up: Upstream) needs { cn.ws.Io } {
@@ -184,7 +191,7 @@ pub fn Upstream.next(mut up: Upstream, mut ex: cn.server.Ex, mut into: std.bytes
             if !up.until_close { up.left -= n }
             return .More
         }
-        match up.fill(mut ex, .None) {
+        match up.fill(mut ex, up.body_by) {
             .Data => (),
             .Eof => return if up.until_close { .End } else { .Cut },
             .Stopped => return .Cut,
