@@ -88,6 +88,8 @@ pub struct Item {
     files: u64 = 0
     /// `rev` in that picture: a card never drawn, or drawn with less in it, takes another one to know its height.
     seen: u64 = std.u64.MAX
+    /// Its text is not set in its page yet: it is when the page comes near the view.
+    due: bool = false
 }
 
 pub fn Item.is_user(i: Item) -> bool { i.role == "user" }
@@ -212,4 +214,11 @@ pub fn summary(text: str) -> (str, str) {
         if apart && !title.is_empty() && !title.contains("*") && !title.contains("\n") { return (title.to_owned(), rest.trim().clone()) }
     }
     ("", all.to_owned())
+}
+
+/// About how long `source` is for `.Words`, without copying it.
+priv fn length(m: cn.client.Message, from: u64, to: u64) -> u64 {
+    let n = if m.role == "user" || m.display_count() == 0 { m.body.len() } else { 0 }
+    for i in from..std.num.min<u64>(to, m.parts.len()) { if m.parts[i] is .Text(t) { n += t.text.len() } }
+    n
 }

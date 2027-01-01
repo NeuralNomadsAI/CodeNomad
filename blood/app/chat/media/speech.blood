@@ -38,22 +38,27 @@ pub fn spoken_text(m: cn.client.Message) -> str {
     if out.is_empty() { m.body.clone() } else { out }
 }
 
-/// The server's voice when it can give a sound this computer plays, else the computer's own.
-fn make(b: Option<cn.client.Backend>, text: str, language: str) -> Option<cn.app.settings.speech.Clip> needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
-    let base = cn.app.settings.speech.data_base()
-    let own = base is .Some(dir) && cn.app.settings.speech.reads_with_system(dir)
-    let system = cn.app.settings.speech.Audio.devices().system_voice
-    if b is .Some(at) {
-        let caps: Option<cn.app.settings.speech.Capabilities> = match cn.app.settings.speech.read_caps(at) {
-            .Loaded(c) => .Some(c)
-            _ => .None
-        }
-        let format: cn.app.settings.speech.Format = if caps is .Some(c) && c.tts_formats.any({ f => f == "wav" }) { .Wav } else { .Mp3 }
-        if cn.app.settings.speech.voice_of(caps, .Buffered, format, own, system) == .Some(.Server) {
-            return cn.app.settings.speech.synthesize(at, text, format)
-        }
+/// Who reads aloud here, and the format to ask the server for: the server's voice when it can give a sound this computer
+/// plays, else the computer's own.
+pub fn reader(b: cn.client.Backend) -> Option<(cn.app.settings.speech.Voice, cn.app.settings.speech.Format)> needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    let here = cn.app.settings.speech.Audio.devices()
+    if !here.playback { return .None }
+    let own = cn.app.settings.speech.data_base() is .Some(dir) && cn.app.settings.speech.reads_with_system(dir)
+    let caps: Option<cn.app.settings.speech.Capabilities> = match cn.app.settings.speech.read_caps(b) {
+        .Loaded(c) => .Some(c)
+        _ => .None
     }
-    if system { cn.app.settings.speech.Audio.speak(text, language) } else { .None }
+    let format: cn.app.settings.speech.Format = if caps is .Some(c) && c.tts_formats.any({ f => f == "wav" }) { .Wav } else { .Mp3 }
+    .Some((cn.app.settings.speech.voice_of(caps, .Buffered, format, own, here.system_voice)?, format))
+}
+
+fn make(b: Option<cn.client.Backend>, text: str, language: str) -> Option<cn.app.settings.speech.Clip> needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    let .Some(at) = b else { return .None }
+    let (voice, format) = reader(at)?
+    match voice {
+        .Server => cn.app.settings.speech.synthesize(at, text, format)
+        .Device => cn.app.settings.speech.Audio.speak(text, language)
+    }
 }
 
 /// Makes the sound and plays it; returns when it ended. A `.Hush` of `id` cuts it.

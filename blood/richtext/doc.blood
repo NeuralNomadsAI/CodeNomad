@@ -70,11 +70,11 @@ const OVER: f32 = 200.0
 const KEEP: u64 = 24u64
 
 /// Whether the height of a page is known. One without text, a folded card, has none to measure.
-fn measured(p: Page) -> bool { p.h > 0.0 || p.blocks.is_empty() }
+fn measured(p: Page) -> bool { p.later == 0u64 && (p.h > 0.0 || p.blocks.is_empty()) }
 
 fn guess(p: Page) -> f32 {
     if measured(p) { return p.height() }
-    let n = 0u64
+    let n = p.later
     for b in p.blocks { n += b.text.len() }
     p.pad.top + p.pad.bottom + 20.0 * (1.0 + (n / 90u64).to_f32())
 }

@@ -40,6 +40,8 @@ pub struct State {
     menu_y: f32 = 0.0
     menu: Option<u64> = .None
     ticking: bool = false
+    /// Something here can read aloud.
+    voice: bool = false
     /// The decisions on permissions, by message, read when it is on screen.
     answers: Map<str, Answers> = Map.new<str, Answers>()
     resting: bool = false
@@ -61,6 +63,11 @@ pub struct State {
     /// What to bring on screen once its page is there, and how far from the top.
     goal: Option<cn.app.Target> = .None
     goal_y: f32 = 0.0
+    /// The conversation shown, and the pages the others were left at.
+    session: str = ""
+    left: Map<str, Left> = Map.new<str, Left>()
+    /// The goal is where this conversation was left.
+    back: bool = false
     /// What a search found, marked in its page until something else is shown.
     lit: Option<cn.app.Target> = .None
     /// It may be inside something folded.
@@ -79,6 +86,16 @@ pub struct State {
 
 @derive(Copy, Eq)
 priv enum Edge { Older, Newer }
+
+/// Where a conversation was left: a page, how far from the top of the view it stood, and how high the cards from there on
+/// were: near the end, lower ones would leave no room to scroll to it. No page at the end of the conversation.
+pub struct Left { key: str = "", message: str = "", y: f32 = 0.0, tall: Vec<(str, f32)> = [] }
+
+/// Enough pages to fill a view.
+const IN_VIEW: u64 = 100
+
+/// Pages set before they come on screen, on each side.
+const AHEAD: u64 = 12
 
 pub enum Msg {
     /// The pages were laid out at another size, or near an edge that has more.
@@ -117,6 +134,7 @@ pub enum Msg {
     Rested
     Answers { session: str, message: str, more: bool, found: Option<cn.client.interruption_receipts.ReceiptPage> }
     MoreAnswers { message: str }
+    Voice { found: bool }
 }
 
 pub enum Job {
@@ -139,6 +157,8 @@ pub enum Job {
     Delete { session: str, key: str, targets: Vec<cn.client.message_actions.PrunePartTarget> }
     /// What the subagent `child` of `session` has done.
     Steps { session: str, child: str }
+    /// Whether something can read aloud.
+    Voice
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -173,6 +193,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Media { msg } => media(mut s, cx, p, move msg, mut fx)
         .Do { id, what } => act(mut s, t, id, what, mut fx)
+        .Voice { found } => s.voice = found
         .Ended { session, id, what, end } => ended(mut s, cx, p, session, id, what, move end, mut fx)
         .Clean => clean(mut s, t.session, mut fx)
         .Close => fx.act(.ClosePopup)
@@ -213,14 +234,21 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Text { ev } => {
             if ev.kind is .Wheel { .. } { s.asked = .None }
             if ev.kind is .Wheel { .. } || ev.kind is .Down { .. } { s.pinned = false }
+            if ev.kind is .Key { key, .. } {
+                let all = ui.edit_key(key, ev.mods) is .SelectAll
+                set_selected(mut s, t, all)
+            }
             match s.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
                 .Open { href, .. } => follow(href, p, mut fx)
-                .Menu { x, y, .. } => if !s.doc.selected().trim().is_empty() {
-                    s.menu_x = x
-                    s.menu_y = y
-                    s.menu = .None
-                    fx.popup("selection", .At { id: lane().child("menu_at").child("dot") })
+                .Menu { x, y, .. } => {
+                    set_selected(mut s, t, false)
+                    if !s.doc.selected().trim().is_empty() {
+                        s.menu_x = x
+                        s.menu_y = y
+                        s.menu = .None
+                        fx.popup("selection", .At { id: lane().child("menu_at").child("dot") })
+                    }
                 }
                 _ => ()
             }
@@ -251,6 +279,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.veiled = true
             s.goal_y = 0.0
             s.goal = .Some(target.clone())
+            s.back = false
             s.lit = if target.terms.is_empty() { .None } else { .Some(target.clone()) }
             s.relit = true
             s.pinned = true
@@ -273,10 +302,24 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
     match e {
         .Session => {
             if s.pictures.playback() is .Some(id) { fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } }) }
-            s = State { fonts: std.mem.replace(mut s.fonts, .None), host: s.host, zones: std.mem.replace(mut s.zones, Map.new<u64, i64>()) }
+            leave(mut s)
+            // The voice may have been chosen in Settings since.
+            fx.run(.Voice)
+            s = State {
+                fonts: std.mem.replace(mut s.fonts, .None), host: s.host, zones: std.mem.replace(mut s.zones, Map.new<u64, i64>())
+                left: std.mem.replace(mut s.left, Map.new<str, Left>()), session: p.data.talk.session.clone()
+                voice: s.voice
+            }
             s.doc.follow = true
-            // Where it was left.
-            if p.data.talk.place is .Some(at) {
+            // Where it was left: to the point since the application started, else near it.
+            if s.left.get_view(s.session) is .Some(at) {
+                if !at.key.is_empty() {
+                    s.doc.follow = false
+                    s.goal = .Some(cn.app.Target { message: at.message.clone(), block: .User })
+                    s.goal_y = at.y
+                    s.back = true
+                }
+            } else if p.data.talk.place is .Some(at) {
                 s.doc.follow = false
                 s.goal = .Some(cn.app.Target { message: at.message.clone(), block: .User })
                 s.goal_y = at.offset.to_f32()
@@ -284,11 +327,13 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
         }
         .Prefs => s.all = true
         .Online => {
+            fx.run(.Voice)
             for id in s.answers.keys() { stale_answers(mut s, id) }
             s.cards.stale()
             rest(mut s, mut fx)
         }
         .Gap => s.cards.stale()
+        .Server { topic, .. } if topic == "storage.configChanged" => fx.run(.Voice)
         .Server { data, .. } => if cn.client.is_at(data, "type", "instance.event") {
             // A followed subagent spoke: it is read again, no more than twice a second.
             if (cn.client.str_at(data, "event.type") ?? "").starts_with("session.tool.") && cn.client.str_at(data, "event.data.sessionID") is .Some(id) && s.cards.child_heard(id.to_owned()) {
@@ -369,6 +414,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         tell(.Tool { msg: .Steps { child: child.clone(), found } })
         return
     }
+    if job is .Voice { return tell(.Voice { found: cn.app.chat.media.reader(b) is .Some(_) }) }
     if job is .Media { .. } {
         match move job {
             .Media { session, job } => cn.app.chat.media.work(move job, .Some(b.in_session(session, b.directory)), { move msg => tell(.Media { msg }) })
@@ -398,6 +444,21 @@ pub fn State.local(s: State, cx: cn.app.Cx, ms: u64) -> u64 {
 
 /// Where the conversation is drawn, for the ids of its nodes.
 pub fn lane() -> ui.Id { cn.app.centre_id().child("chat").child("chat").child("lane") }
+
+/// Keeps the place for the next visit, from the pages still there when another conversation opens.
+priv fn leave(mut s: State) {
+    if s.session.is_empty() || s.items.is_empty() || s.doc.view_h <= 0.0 || s.goal is .Some(_) { return }
+    let at = Left {}
+    if s.late || below(s) >= 1.0 {
+        let i = std.num.min<u64>(s.doc.hit(0.0, 0.0).page, s.items.len() - 1)
+        // Those belong to no message, or are read again.
+        while i > 0 && (s.items[i].show is .Queued || s.items[i].show is .Redo || s.items[i].show is .Answers) { i -= 1 }
+        if s.items[i].show is .Session && i + 1 < s.items.len() { i += 1 }
+        at = Left { key: s.items[i].key.clone(), message: s.items[i].id.clone(), y: ui.engine.points(s.doc.list.rows.top(i)) - s.doc.offset() }
+        for k in i..std.num.min<u64>(i + IN_VIEW, s.items.len()) { if s.items[k].tall > 0.0 { at.tall.push((s.items[k].key.clone(), s.items[k].tall)) } }
+    }
+    s.left.insert(s.session.clone(), at)
+}
 
 priv fn tick(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
     if !t.running || s.ticking { return }
@@ -537,20 +598,31 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     // A conversation that opens starts a document of its own.
     s.doc.space = cn.app.rich.space()
     let goal = if s.goal is .Some(g) { page_of(s, t, g) } else { Option<u64>.None }
+    if s.back && goal is .Some(_) {
+        s.back = false
+        if s.left.get_view(s.session) is .Some(at) && s.items.find_index({ i => i.key == at.key }) is .Some(i) {
+            goal = .Some(i)
+            for k in i..std.num.min<u64>(i + IN_VIEW, s.items.len()) {
+                let .Some(n) = at.tall.find_index({ c => c.0 == s.items[k].key }) else { continue }
+                s.items[k].tall = at.tall[n].1
+                set_room(s.items[k], true, mut s.doc.pages[k])
+            }
+        }
+    }
     let line: Option<(u64, u64)> = .None
     if s.relit || (size && s.lit is .Some(_)) {
         s.relit = false
         line = light(mut s, t)
     }
     let match_there = s.goal is .Some(g) && g.part is .Some(_)
-    if s.fonts is .Some(f) {
+    if s.fonts is .Some(_) {
         // Twice: the pages under the goal turn out taller or shorter than guessed.
         if goal is .Some(i) {
             // What is between the start of its message and the view has to be measured too.
             let down: f32 = 0.0
             while down < 0.0 - s.goal_y {
                 let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i) + ui.engine.units(down))
-                let _ = s.doc.layout(f, room.w, room.h)
+                lay(mut s, t, room)
                 down += std.f32.max(room.h, 100.0)
             }
             for _ in 0..2 {
@@ -558,14 +630,14 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
                 let y = if line is .Some((block, byte)) && s.doc.pages[i].height() > room.h { room.h / 2.0 - s.doc.pages[i].line_top(block, byte) }
                     else if match_there { std.f32.max((room.h - s.doc.pages[i].height()) / 2.0, 0.0) } else { s.goal_y }
                 let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i) - ui.engine.units(y))
-                let _ = s.doc.layout(f, room.w, room.h)
+                lay(mut s, t, room)
             }
             s.goal = .None
             again = true
         } else {
-            let _ = s.doc.layout(f, room.w, room.h)
+            lay(mut s, t, room)
             if !wide && !s.doc.follow && was is .Some(y) && held_place(mut s) is .Some(now) && now != y {
-                if s.doc.list.scroll_by(now - y) { let _ = s.doc.layout(f, room.w, room.h) }
+                if s.doc.list.scroll_by(now - y) { lay(mut s, t, room) }
             }
         }
     }
@@ -580,6 +652,40 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     if picture_shown(mut s, cx, p) || linked { again = true }
     want(mut s, cx, p)
     if again || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
+}
+
+/// Lays out what the view shows, once the text of those pages and of their neighbours is set.
+priv fn lay(mut s: State, t: cn.app.state.Talk, room: ui.Rect) needs { ui.WindowHost } {
+    s.doc.list.view = ui.engine.height_units(room.h)
+    if s.doc.follow { let _ = s.doc.list.scroll_to(std.i64.MAX) }
+    for n in 0..8 {
+        let at = s.doc.list.shown()
+        let any = set_text(mut s, t, at.first.saturating_sub(AHEAD), at.end + AHEAD)
+        // Pages shorter than expected bring others.
+        if n > 0 && !any { return }
+        if s.fonts is .Some(f) { let _ = s.doc.layout(f, room.w, room.h) }
+    }
+}
+
+/// Sets the text of the pages `from..to` that wait for it. Says whether there was one.
+priv fn set_text(mut s: State, t: cn.app.state.Talk, from: u64, to: u64) -> bool {
+    let any = false
+    for i in from..std.num.min<u64>(to, s.items.len()) {
+        if !s.items[i].due { continue }
+        let .Some(r) = row_at(t, s.items[i]) else { continue }
+        let text = source(t.rows[r], s.items[i].show, true)
+        s.items[i].due = false
+        s.doc.pages[i].later = 0
+        fill(text, true, false, mut s.items[i], mut s.doc.pages[i])
+        any = true
+    }
+    any
+}
+
+/// A selection reaches over pages that never came near the view: what it takes has to be there.
+priv fn set_selected(mut s: State, t: cn.app.state.Talk, all: bool) {
+    if all { let _ = set_text(mut s, t, 0, s.items.len()) }
+    else if s.doc.sel is .Some(x) { let _ = set_text(mut s, t, x.lo().page.saturating_sub(1), x.hi().page + 2) }
 }
 
 /// A card on screen has to be measured, a date placed, the clock started, or the timeline moved.
@@ -614,6 +720,7 @@ priv fn fit_cards(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, host: u64, 
 /// Marks what was searched in the page that shows it, and nowhere else. Returns where the first one is.
 priv fn light(mut s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
     let at = if s.lit is .Some(g) { page_of(s, t, g) } else { Option<u64>.None }
+    if at is .Some(i) { let _ = set_text(mut s, t, i, i + 1) }
     let terms: Vec<str> = if s.lit is .Some(g) { g.terms.clone() } else { [] }
     let none: Vec<str> = []
     let card: str = if at is .Some(i) && s.items[i].show is .Tool { part } && row_at(t, s.items[i]) is .Some(r) && t.rows[r].parts[part] is .Tool(tool) { cn.app.chat.tools.key_of(t.rows[r].id, tool.id) } else { "" }
@@ -743,6 +850,8 @@ priv fn page_of(s: State, t: cn.app.state.Talk, g: cn.app.Target) -> Option<u64>
     }
     // A call with no page of its own is inside a closed group.
     if part is .Some(k) && k < t.rows[r].parts.len() && t.rows[r].parts[k] is .Tool(_) && group_line(s, t.rows[r], r, k) is .Some(i) { return .Some(i) }
+    // Nothing of the message shows: what follows it does.
+    if first is .None { return s.items.find_index({ i => row_at(t, i) is .Some(k) && k >= r }) }
     first
 }
 
@@ -849,6 +958,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
             now[k].tall = s.items[at].tall
             now[k].seen = s.items[at].seen
             now[k].asked = s.items[at].asked
+            now[k].due = s.items[at].due
             now[k].md = std.mem.replace(mut s.items[at].md, cn.richtext.Markdown {})
             // Its message did not change.
             if own && !s.all && s.items[at].rev == now[k].rev {
@@ -856,8 +966,20 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
                 continue
             }
         }
-        let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
         let live = own && !t.rows[r].completed
+        // Most of a long conversation is never looked at.
+        if own && !live && now[k].show is .Words { from: a, to: z } && (!kept || now[k].due) {
+            let later = length(t.rows[r], a, z)
+            now[k].due = true
+            if kept {
+                s.doc.pages[at].later = later
+                set_room(now[k], open, mut s.doc.pages[at])
+            } else { pages.push(cn.richtext.Page { later, pad: room_of(now[k], open) }) }
+            continue
+        }
+        now[k].due = false
+        if kept { s.doc.pages[at].later = 0 }
+        let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
         if kept { fill(text, open, live, mut now[k], mut s.doc.pages[at]) } else {
             let page = cn.richtext.Page {}
             fill(text, open, live, mut now[k], mut page)

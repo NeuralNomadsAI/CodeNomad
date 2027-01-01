@@ -14,10 +14,23 @@ pub fn main() -> u8 {
         let tab = r.tab().project.tab
         r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
         frame(mut r, mut sh, host)
+        let all = cn.app.chat.sample.long(n)
         let t0 = std.perf.now_ns()
-        send(mut r, cn.app.chat.sample.answer(r, cn.app.chat.sample.long(n)))
+        send(mut r, cn.app.chat.sample.answer(r, all))
         let t1 = std.perf.now_ns()
-        frame(mut r, mut sh, host)
+        // The first picture of the conversation, stage by stage.
+        let win = r.app.wins[0].id
+        for pass in 0..3 {
+            let a = std.perf.now_ns()
+            let again = r.arrange(host)
+            let b = std.perf.now_ns()
+            r.scene.invalidate()
+            let kind = r.scene.step_host_with(r.app, mut sh) { a, mut v => cn.app.draw(win, a, mut v) }
+            let c = std.perf.now_ns()
+            let _ = sh.present_offscreen(mut r.scene, kind, false)
+            say("first, pass $pass: layout ${(b - a) / 1000} draw ${(c - b) / 1000} present ${(std.perf.now_ns() - c) / 1000}")
+            if !again { break }
+        }
         let t2 = std.perf.now_ns()
         let up: Vec<u64> = []
         for i in 0..600 {

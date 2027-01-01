@@ -47,6 +47,8 @@ pub struct Page {
     /// The height of the blocks, without `pad`.
     h: f32 = 0.0
     at_w: f32 = -1.0
+    /// Bytes of text the caller has yet to set here: the list counts on about their height.
+    later: u64 = 0u64
 }
 
 pub fn Page.height(p: Page) -> f32 { p.pad.top + p.h + p.pad.bottom }

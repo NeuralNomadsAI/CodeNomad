@@ -60,6 +60,44 @@ test "a window at rest draws nothing, and only a working session keeps it awake"
     }
 }
 
+test "a conversation left right after a scroll opens again to the point, on a message as on a card" {
+    provide { ui.WindowHost } {
+        // A command between two texts has a card of its own, higher than expected.
+        let all = read(0, 80)
+        for m in mut all.page.rows { if m.parts.len() > 1 { m.parts[1] = .Tool(cn.client.content.Tool { id: "call_${m.id}", name: "bash", status: "completed", output: words(3, 200) }) } }
+        let r = open(0, 80)
+        put(mut r, all)
+        let card = false
+        for i in 0..14 {
+            wheel(mut r, -170.0 - (i * 13).to_f32())
+            let (key, y) = top(r)
+            if key.contains("/p") { card = true }
+            go(mut r, "ses_b")
+            go(mut r, "ses_a")
+            assert "$i ${top(r).0}" == "$i $key"
+            assert std.f32.abs(top(r).1 - y) < 0.1
+        }
+        assert card
+        // Left at the end, it opens at the end.
+        tell(mut r, .Latest)
+        go(mut r, "ses_b")
+        go(mut r, "ses_a")
+        assert at_end(r)
+    }
+}
+
+test "pages far from the view wait for their text, and a copy of everything has it" {
+    provide { ui.WindowHost } {
+        let r = open(0, 400)
+        assert r.tab().chat.items.count({ i => i.due }) > 500
+        let (key, y) = top(r)
+        tell(mut r, .Text { ev: ui.InputEvent { kind: .Key { key: .Char { ch: 'a' }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods { cmd: true }, time_ns: 0 } })
+        let all = r.tab().chat.doc.selected()
+        for m in thread(0, 400) { assert all.contains("${if m.role == "user" { "Question" } else { "Answer" }} ${m.id[4..m.id.len()]} ") }
+        assert top(r).0 == key && std.f32.abs(top(r).1 - y) < 0.1
+    }
+}
+
 test "the empty conversation opens the palette" {
     let r = cn.app.testing.Rig.new(1280.0, 800.0)
     provide { ui.WindowHost } { go(mut r, "ses_new"); put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows: [] } }) }
@@ -135,8 +173,6 @@ test "a conversation opened again shows the place it was left at" {
     provide { ui.WindowHost } {
         let r = open(0, 80)
         wheel(mut r, -2500.0)
-        // The pages it came upon were taller than guessed: the place is told once the view rests.
-        tell(mut r, .Rested)
         let (key, y) = top(r)
         go(mut r, "ses_b")
         put(mut r, read(0, 4))

@@ -148,9 +148,9 @@ pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>
     fn play(id: u64, clip: cn.app.settings.speech.Clip) fails { cn.app.settings.speech.PlayFailed } {
         let _ = switch.with { s => s.playing.fetch_add(1, .AcqRel) }
         let played = if clip.mime.starts_with("audio/mpeg") {
-            Device.play_mp3(clip.bytes.view_of(), { => switch.with { s => s.cut.load(.Acquire) == id } })
+            Device.play_mp3(clip.bytes.view_of(), { => std.tasks.scope_cancelled() || switch.with { s => s.cut.load(.Acquire) == id } })
         } else if parse_wav(clip.bytes.view_of()) is .Some(p) {
-            Device.play(p.rate.to_u32(), p.channels.to_u32(), p.bytes.view_of(), { => switch.with { s => s.cut.load(.Acquire) == id } })
+            Device.play(p.rate.to_u32(), p.channels.to_u32(), p.bytes.view_of(), { => std.tasks.scope_cancelled() || switch.with { s => s.cut.load(.Acquire) == id } })
         } else {
             false
         }
