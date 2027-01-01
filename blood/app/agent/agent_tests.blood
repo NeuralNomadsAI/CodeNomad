@@ -282,6 +282,21 @@ test "a request asked for by name is shown once it is listed" {
     assert r.tab().agent.selected == "f:frm_1" && !r.tab().agent.collapsed
 }
 
+test "no dock key acts while the composer has the keyboard" {
+    provide { ui.WindowHost } {
+        let r = open(REQUEST, "")
+        r.lay()
+        r.input(.Focus { id: cn.app.testing.at(.Composer).child("area").child("slot").child("input") })
+        r.lay()
+        assert r.tab().composer.field.focused
+        r.key(.Escape, ui.Mods {})
+        r.key(.Enter, ui.Mods { cmd: true })
+        press(mut r, 'y')
+        press(mut r, 'n')
+        assert sent(r).is_empty()
+    }
+}
+
 test "permission and form events read the queues again, one read at a time" {
     let r = open("", "")
     for (kind, reads) in [("session.idle", 0u64), ("permission.asked", 1), ("form.created", 1)] {

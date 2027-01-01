@@ -268,11 +268,14 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         }
     }
     if a.wins[w].hint.follow(scene) { moved = true }
-    // The dock's shortcuts step aside while a field has the keyboard.
-    let typing = scene.field_route(scene.focused()) is .Some
-    if a.tab_at(a.wins[w].tab) is .Some(i) && a.tabs[i].agent.typing != typing {
-        a.tabs[i].agent.typing = typing
-        moved = true
+    // The dock's shortcuts step aside while a field or the composer has the keyboard; `ui` does not
+    // know the composer for a field.
+    if a.tab_at(a.wins[w].tab) is .Some(i) {
+        let typing = scene.field_route(scene.focused()) is .Some || a.tabs[i].composer.field.focused
+        if a.tabs[i].agent.typing != typing {
+            a.tabs[i].agent.typing = typing
+            moved = true
+        }
     }
     let all = scene.rect_of(ui.key("window")) ?? return moved
     if a.wins[w].panels.resize(all.w) { moved = true }
