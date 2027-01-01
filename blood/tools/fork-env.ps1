@@ -19,4 +19,7 @@ function Use-Fork([string]$Sha) {
     $env:BLOOD_PKG_OFFICIAL_REPO = $served
 }
 
-Use-Fork ([regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\..\package.lock"), 'commit: "([0-9a-f]{40})"').Groups[1].Value)
+# A copy of the sources has no lock until it makes one.
+if (Test-Path "$PSScriptRoot\..\package.lock") {
+    Use-Fork ([regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\..\package.lock"), 'commit: "([0-9a-f]{40})"').Groups[1].Value)
+}

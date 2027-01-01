@@ -5,7 +5,9 @@ $src = "$Out\src"
 $blood = Split-Path (Split-Path $PSScriptRoot)
 robocopy "$blood\richtext" "$src\richtext" *.blood /S /PURGE /XD gallery /XF *_tests.blood | Out-Null
 robocopy $PSScriptRoot "$src\gallery" *.blood /PURGE | Out-Null
-robocopy "$blood\tools" "$src\tools" bl.ps1 trim.ps1 | Out-Null
+robocopy "$blood\tools" "$src\tools" bl.ps1 fork-env.ps1 quiet.ps1 trim.ps1 | Out-Null
+# The copy has no lock yet: lock it on the fork commit the application's pins.
+. "$blood\tools\fork-env.ps1"
 "Workspace {`n    toolchain: `"0.0.28`"`n    members: [`"*`"]`n}`n" | Set-Content "$src\workspace.blood"
 $bl = "$src\tools\bl.ps1"
 $entry, $kind = if ($Bench) { 'cn.richtext.gallery.bench.main', '--release' } else { 'cn.richtext.gallery.main', '--dev' }
