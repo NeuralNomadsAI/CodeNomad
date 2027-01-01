@@ -3,6 +3,10 @@
 namespace cn.app.direct
 
 const CALL: str = "call"
+/// Before each new attempt after a cut, until someone is heard again.
+const WAITS: [i64; 6] = [0, 1000, 2000, 4000, 8000, 15000]
+/// Sentences on screen; the rest stays for a resumed connection.
+const SHOWN: u64 = 6
 
 @derive(Copy, Eq, Show)
 pub enum CallPhase { Setup, Consent, Starting, Live, Ended }
@@ -20,6 +24,11 @@ pub struct Call {
     /// The status line's message.
     pub status: str = "voice.live.status.connecting"
     failed: bool = false
+    level: u64 = 0
+    pub transcript: cn.app.speech.Transcript = cn.app.speech.Transcript {}
+    /// It was connected once: a cut is mended.
+    held: bool = false
+    tries: u64 = 0
 }
 
 @derive(Eq)
@@ -37,6 +46,7 @@ pub enum CallMsg {
     Agree
     Said { id: u64, event: cn.app.speech.CallEvent }
     Over { id: u64, reason: cn.client.live_voice.CloseReason }
+    Again { id: u64 }
     Mute
     Interrupt
 }
@@ -44,7 +54,7 @@ pub enum CallMsg {
 pub enum CallJob {
     Find { id: u64 }
     /// `keep` is the consent the server has to remember.
-    Run { id: u64, engine: cn.client.live_voice.Engine, keep: Option<str> }
+    Run { id: u64, engine: cn.client.live_voice.Engine, opening: cn.client.live_voice.ClientMessage, keep: Option<str> }
     Mute { id: u64, on: bool }
     Interrupt { id: u64 }
 }
@@ -72,8 +82,11 @@ priv fn calling(s: State) -> bool { s.call is .Some(c) && c.running() }
 priv fn connect(mut s: State, move call: Call, mut fx: cn.app.Fx<Msg, Job>) {
     let c = move call
     c.phase = .Starting
-    let keep: Option<str> = if c.on_host { .Some(c.consent.clone()) } else { .None }
-    fx.follow(CALL, .Call { job: .Run { id: c.id, engine: c.engine, keep } })
+    c.status = "voice.live.status.connecting"
+    let start: cn.client.live_voice.Start = .Direct { conversation: .None, memory: .None }
+    let opening: cn.client.live_voice.ClientMessage = if c.held { .Resume { start, history: c.transcript.history() } } else { .Start(start) }
+    let keep: Option<str> = if c.on_host && !c.held { .Some(c.consent.clone()) } else { .None }
+    fx.follow(CALL, .Call { job: .Run { id: c.id, engine: c.engine, opening, keep } })
     s.call = .Some(move c)
 }
 
@@ -103,28 +116,48 @@ priv fn update_call(mut s: State, move msg: CallMsg, mut fx: cn.app.Fx<Msg, Job>
             s.agreed.push(c.consent.clone())
             return connect(mut s, move c, mut fx)
         }
-        .Said { id, event } => if id == c.id && c.running() && !(event is .Heard(_)) {
-            if event == .Ready { c.phase = .Live }
-            if event == .Deaf {
-                ended(mut c, "voice.live.status.device", true)
-            } else {
-                c.status = match event {
-                    .Thinking => "voice.live.status.thinking"
-                    .Speaking => "voice.live.status.speaking"
-                    .Waiting => "voice.live.status.waiting"
-                    _ => "voice.live.status.listening"
+        .Said { id, event } => if id == c.id && c.running() {
+            match move event {
+                .Ready => {
+                    c.phase = .Live
+                    c.held = true
+                    c.status = "voice.live.status.listening"
                 }
+                .Listening => c.status = "voice.live.status.listening"
+                .Thinking => c.status = "voice.live.status.thinking"
+                .Speaking => c.status = "voice.live.status.speaking"
+                .Waiting => c.status = "voice.live.status.waiting"
+                .Deaf => ended(mut c, "voice.live.status.device", true)
+                .Level { level } => c.level = level
+                .Heard(.Transcript { role, text, finalized, item_id, replace }) => {
+                    c.tries = 0
+                    c.transcript.heard(if role == .User { .User } else { .Assistant }, text, finalized, item_id, replace)
+                }
+                .Heard(.ItemOrder { item_id, previous_item_id }) => c.transcript.follows(item_id, previous_item_id)
+                .Heard(_) => ()
             }
         }
         .Over { id, reason } => if id == c.id && c.running() {
-            let quiet = reason == .Stopped || reason == .Idle || reason == .Duration
-            ended(mut c, end_key(reason), !quiet)
+            let broken = reason == .Connection || reason == .SetupTimeout || reason == .ProviderDisconnected
+            if broken && c.held && c.tries < WAITS.len() {
+                fx.after(WAITS[c.tries], .Call { msg: .Again { id } })
+                c.tries += 1
+                c.phase = .Starting
+                c.status = "voice.live.status.connecting"
+                c.level = 0
+                c.transcript.cut()
+            } else {
+                let quiet = reason == .Stopped || reason == .Idle || reason == .Duration
+                ended(mut c, end_key(reason), !quiet)
+            }
         }
+        .Again { id } => if id == c.id && c.phase == .Starting { return connect(mut s, move c, mut fx) }
         .Mute => if c.phase == .Live {
             c.muted = !c.muted
             fx.run(.Call { job: .Mute { id: c.id, on: c.muted } })
         }
         .Interrupt => if c.phase == .Live {
+            if c.status == "voice.live.status.speaking" { c.transcript.mark(.Interrupted, "") }
             c.status = "voice.live.status.listening"
             fx.run(.Call { job: .Interrupt { id: c.id } })
         }
@@ -186,9 +219,14 @@ priv fn find(b: cn.client.Backend) -> Found needs { cn.client.Api, std.sys.Env, 
 pub fn call_work(move job: CallJob, b: cn.client.Backend, tell: |move CallMsg| -> ()) needs { cn.client.Api, cn.app.speech.Calls, std.sys.Env, std.sys.Fs } {
     match move job {
         .Find { id } => tell(.Found { id, found: find(b) })
-        .Run { id, engine, keep } => {
+        .Run { id, engine, opening, keep } => {
+            // One call at a time: a conversation's may be under way.
+            if cn.app.speech.Calls.running() {
+                tell(.Over { id, reason: .Busy })
+                return
+            }
             if keep is .Some(consent) { let _ = try { cn.client.speech.save_live_voice_consent(b, consent)? } }
-            let reason = cn.app.speech.Calls.run(id, b, engine, .Start(.Direct { conversation: .None, memory: .None })) { move event => tell(.Said { id, event }) }
+            let reason = cn.app.speech.Calls.run(id, b, engine, opening) { move event => tell(.Said { id, event }) }
             tell(.Over { id, reason })
         }
         .Mute { id, on } => cn.app.speech.Calls.mute(id, on)
@@ -196,7 +234,12 @@ pub fn call_work(move job: CallJob, b: cn.client.Backend, tell: |move CallMsg| -
     }
 }
 
-/// The call inside Direct: consent, then status and controls.
+/// A call goes on without Direct's window: the application's windows show it meanwhile.
+pub fn dock(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    if !s.open { call_strip(s, cx, mut v) }
+}
+
+/// The call inside Direct: consent, then what was said, the status and the controls.
 priv fn call_strip(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(call) = s.call else { return }
     let c = cx.theme.c
@@ -220,7 +263,30 @@ priv fn call_strip(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         } else {
             let error = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) })
             let status = if call.muted && call.phase == .Live { "voice.live.status.muted" } else { call.status[..] }
+            if !call.transcript.rows.is_empty() {
+                v.col("said", ui.Box { gap: 2.0 }) { mut v =>
+                    v.describe_label(cx.theme.tr("voice.live.transcript.label"))
+                    let n = call.transcript.rows.len()
+                    for i in (n - std.num.min(n, SHOWN))..n {
+                        let r: view cn.app.speech.Row = call.transcript.rows[i]
+                        let (who, ink) = match r.who {
+                            .User => (cx.theme.tr("voice.live.transcript.user"), muted)
+                            .Assistant => (cx.theme.tr("voice.live.transcript.assistant"), text)
+                            .Sent => (cx.theme.tr("voice.live.transcript.sent"), muted)
+                            .Interrupted => (cx.theme.tr("voice.live.transcript.interrupted"), muted)
+                        }
+                        v.col_at("row", r.id, ui.Box {}) { mut v => v.text_box("text", "$who: ${r.text}", .Fill, .Hug, ink) }
+                    }
+                }
+            }
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if call.running() {
+                    // The microphone is open, or about to be, as long as this shows.
+                    cn.theme.icon(mut v, "mic", .Mic, 15.0, if call.muted { c.text_muted } else { c.error })
+                    v.col("level", ui.Box { w: .Fixed(48.0) }) { mut v =>
+                        cn.theme.progress(mut v, cx.theme, "meter", cx.theme.tr("voice.live.status.listening"), call.level.to_f32() / cn.app.speech.LEVELS.to_f32(), c.accent, 6.0)
+                    }
+                }
                 v.text_box("status", cx.theme.tr(status), .Fill, .Hug, if call.failed { error } else { text })
                 if call.phase == .Live {
                     button(mut v, cx, "mute", cx.theme.tr("voice.live.mute"), call.muted, .Call { msg: .Mute })

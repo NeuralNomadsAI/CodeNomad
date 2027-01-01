@@ -130,8 +130,8 @@ priv fn has_words(text: str) -> bool {
 
 /// What a talk does next, after anything changed.
 priv fn advance(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
-    // A call ends with its window or its server.
-    if s.call is .Some(c) && (!s.open || c.base != s.base) { hang_up(mut s, mut fx) }
+    // A live call goes on without the window; a question about one does not.
+    if s.call is .Some(c) && (c.base != s.base || (!s.open && (c.phase == .Setup || c.phase == .Consent))) { hang_up(mut s, mut fx) }
     // Leaving the thread ends its talk.
     if s.talk is .Some(t) && (t.thread != s.view || !s.open) { return end_talk(mut s, mut fx) }
     let taken = std.mem.replace(mut s.talk, .None)

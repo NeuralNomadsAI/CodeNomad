@@ -1,0 +1,89 @@
+/// A whole call against a fake provider on a local socket, with the fake device: no microphone.
+namespace cn.app.speech
+
+priv fn say(fd: std.os.Fd, opcode: u8, payload: [u8]) needs { std.sys.Net } {
+    let _ = try std.sys.Net.send(fd, http.ws_encode_frame(true, opcode, payload, .None).view_of())
+}
+
+/// Serves one call: ready after the opening, a tool once sound follows, and closes on its answer,
+/// or never. Answers what the client sent.
+priv fn provide_call(listener: std.os.Fd, answered: bool) -> str needs { std.sys.Net } {
+    let .Ok(fd) = try std.sys.Net.accept(listener) else { return "" }
+    defer std.sys.Net.close_quiet(move fd)
+    let seen: std.bytes.Bytes = std.bytes.Bytes.new()
+    let head = ""
+    while head.is_empty() {
+        if (try std.sys.Net.recv(fd, mut seen)) is .Ok(n) && n > 0 {} else { return "" }
+        let text = std.text.from_utf8_lossy(seen.view_of())
+        if text.contains("\r\n\r\n") { head = text }
+    }
+    let key = ""
+    for line in head.split("\r\n") {
+        if line.starts_with("Sec-WebSocket-Key: ") { key = line[19..line.len()].clone() }
+    }
+    let accept = http.websocket_accept_key(key)
+    let _ = try std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".into_bytes().view_of())
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    let at = 0u64
+    let frames = 0u64
+    let sent = ""
+    loop {
+        if http.ws_decode_frame(got.view_of()[at..got.len()], cn.client.live_voice.PROVIDER_BYTES) is .Frame { frame, consumed } {
+            at = at + consumed
+            if frame.opcode == 8 { break () }
+            frames += 1
+            let text = std.text.from_utf8_lossy(frame.payload.view_of())
+            if frames == 1 { say(fd, 1, std.bytes.of_str(r#"{"type":"ready","inputRate":16000,"outputRate":24000}"#).view_of()) }
+            if frames == 2 { say(fd, 1, std.bytes.of_str(r#"{"type":"tool-call","id":"t1","name":"get_last_reply","arguments":{}}"#).view_of()) }
+            // The opening and the answers, not the sound.
+            if frames == 1 || text.contains("tool-result") { sent.push(text[..]) }
+            if answered && text.contains("tool-result") {
+                let close: Vec<u8> = [15u8, 160]
+                for i in 0..7u64 { close.push("stopped".byte(i)) }
+                say(fd, 8, close.view_of())
+            }
+            continue()
+        }
+        if (try std.sys.Net.recv(fd, mut got)) is .Ok(n) && n > 0 {} else { break () }
+    }
+    sent
+}
+
+test "a call sends the microphone and the answers, and closes it when either side ends" {
+    let counts = Counts.shared()
+    defer std.sync.Shared.release(move counts)
+    let switch = Switch.shared()
+    defer drop_switch(move switch)
+    let events = std.sync.Channel.unbounded<str>()
+    defer std.sync.Channel.release(move events)
+    provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?), std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, tls.Unaudited, cn.client.Api.Live, http.Client.Live, FakeDevice(counts.share()), Calls.Host(switch.share()) } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let b = cn.client.Api.open("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")?
+        let opening: cn.client.live_voice.ClientMessage = .Start(.Direct { conversation: .None, memory: .None })
+        scope {
+            let server = fork { provide_call(listener, true) }
+            let reason = Calls.run(1, b, .GeminiLive, opening) { move event =>
+                if event is .Heard(.ToolCall { id, .. }) { Calls.answer(1, id, "done") }
+                let _ = events.try_send(match event { .Ready => "ready", .Level { .. } => "level", .Heard(_) => "tool", _ => "other" })
+            }
+            let sent = std.tasks.Task.join_ok(move server)
+            assert reason == .Stopped
+            assert sent.contains("\"type\":\"start\"") && sent.contains("\"output\":\"done\"")
+        }
+        assert counted(counts) == (1, 1) && !Calls.running()
+        let said: Vec<str> = []
+        while events.try_recv() is .Ok(e) { if !said.contains(e) { said.push(e) } }
+        assert said.contains("ready") && said.contains("level") && said.contains("tool")
+
+        // Hanging up cancels the job.
+        scope {
+            let server = fork { provide_call(listener, false) }
+            let call = fork { let _ = Calls.run(2, b, .GeminiLive, opening) { move _ => } }
+            await_open(counts, 2)
+            std.tasks.Task.cancel(move call)
+            let _ = std.tasks.Task.join_ok(move server)
+        }
+        assert counted(counts) == (2, 2) && !Calls.running()
+    } }
+}

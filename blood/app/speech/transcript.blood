@@ -1,0 +1,139 @@
+/// What a live call said: for its panel, and for the model that takes over after a cut.
+namespace cn.app.speech
+
+const MAX_ROWS: u64 = 96
+const MAX_CHARS: u64 = 4096
+const HISTORY_BYTES: u64 = 12288
+
+@derive(Copy, Eq, Show)
+pub enum Who { User, Assistant, Sent, Interrupted }
+
+pub struct Row {
+    pub id: u64
+    pub who: Who
+    pub text: str
+    finalized: bool = true
+    /// The provider's name for it, while its connection lasts.
+    item: Option<str> = .None
+}
+
+pub struct Transcript {
+    pub rows: Vec<Row> = []
+    next: u64 = 0
+    /// The provider's order of its items.
+    order: Vec<str> = []
+}
+
+/// The first `max` characters.
+priv fn first(text: str, max: u64) -> str {
+    let end = 0u64
+    let taken = 0u64
+    for c in text.chars() {
+        if taken >= max { break () }
+        let code: u32 = c
+        end = end + (if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 })
+        taken += 1
+    }
+    text[0..end].clone()
+}
+
+priv fn Transcript.push(mut t: Transcript, who: Who, text: str, finalized: bool, item: Option<str>) {
+    t.next += 1
+    t.rows.push(Row { id: t.next, who, text: first(text, MAX_CHARS), finalized, item: item.clone() })
+    while t.rows.len() > MAX_ROWS { let _ = try t.rows.remove(0) }
+}
+
+pub fn Transcript.mark(mut t: Transcript, who: Who, text: str) { t.push(who, text, true, .None) }
+
+/// Words of the user or the model: the rest of a sentence, or a new one.
+pub fn Transcript.heard(mut t: Transcript, who: Who, text: str, finalized: bool, item: Option<str>, replace: bool) {
+    let found: Option<u64> = .None
+    if item is .Some(id) {
+        for i in 0..t.rows.len() { if t.rows[i].who == who && t.rows[i].item is .Some(x) && x == id { found = .Some(i) } }
+    } else if !t.rows.is_empty() {
+        let i = t.rows.len() - 1
+        if t.rows[i].who == who && !t.rows[i].finalized && t.rows[i].item is .None { found = .Some(i) }
+    }
+    if found is .Some(i) {
+        let whole = if replace { text.clone() } else { "${t.rows[i].text}$text" }
+        t.rows[i].text = first(whole, MAX_CHARS)
+        if finalized { t.rows[i].finalized = true }
+        return
+    }
+    if finalized && text.trim().is_empty() { return }
+    t.push(who, text, finalized, item)
+    t.sort()
+}
+
+/// OpenAI says which item follows which, before or after its words.
+pub fn Transcript.follows(mut t: Transcript, id: str, previous: Option<Option<str>>) {
+    let current = t.order.find_index({ x => x == id })
+    if current is .Some(at) {
+        if previous is .None { return }
+        let _ = try t.order.remove(at)
+    }
+    let index = match previous {
+        .None => t.order.len()
+        .Some(.None) => 0
+        .Some(.Some(before)) => if t.order.find_index({ x => x == before }) is .Some(i) {
+            i + 1
+        } else {
+            let at = current ?? t.order.len()
+            let _ = try t.order.insert(at, before.clone())
+            at + 1
+        }
+    }
+    let _ = try t.order.insert(index, id.clone())
+    while t.order.len() > MAX_ROWS { let _ = try t.order.remove(0) }
+    t.sort()
+}
+
+// Rows the order says nothing about stay where they are, unless a late one belongs ahead of them.
+priv fn Transcript.sort(mut t: Transcript) {
+    let before = t.rows.len()
+    for k in 0..t.order.len() {
+        let id = t.order[t.order.len() - 1 - k].clone()
+        if t.rows.find_index({ r => r.item is .Some(x) && x == id }) is .Some(index) {
+            if index > before {
+                if move (try t.rows.remove(index)) is .Ok(row) { let _ = try t.rows.insert(before, move row) }
+            } else {
+                before = index
+            }
+        }
+    }
+}
+
+/// The connection was cut: the next one may use the same names for other sentences.
+pub fn Transcript.cut(mut t: Transcript) {
+    for r in mut t.rows {
+        r.item = .None
+        r.finalized = true
+    }
+    t.order = []
+}
+
+/// The end of the conversation, for the model that takes it over.
+pub fn Transcript.history(t: Transcript) -> str {
+    let lines: Vec<str> = []
+    let size = 0u64
+    for k in 0..t.rows.len() {
+        let r: view Row = t.rows[t.rows.len() - 1 - k]
+        let who = match r.who {
+            .User => "User"
+            .Assistant => "Assistant"
+            .Sent => "Sent to the agent"
+            .Interrupted => ""
+        }
+        if who.is_empty() { continue }
+        let line = "$who: ${r.text.trim()}"
+        size += line.len() + 1
+        if size > HISTORY_BYTES { break () }
+        lines.push(line)
+    }
+    let out = ""
+    for k in 0..lines.len() {
+        if k > 0 { out.push("\n") }
+        out.push(lines[lines.len() - 1 - k])
+    }
+    out
+}

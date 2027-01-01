@@ -53,7 +53,7 @@ test "the socket upgrades with its origin, exchanges messages and reports the cl
             let server = fork { serve(listener, replies) }
             let seen: Vec<str> = []
             let reason = run(b, "engine=gemini-live", true, commands) { received =>
-                if received is .Text(text) { seen.push(text.clone()) } else { seen.push("connected") }
+                if received is .Text(text) { seen.push(text.clone()) } else if received is .Connected { seen.push("connected") }
                 true
             }
             let (head, first, _) = std.tasks.Task.join_ok(move server)

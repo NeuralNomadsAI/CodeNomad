@@ -8,6 +8,11 @@ const PANELS: [Area; 4] = [.Status, .Files, .Git, .Missions]
 pub fn centre_id() -> ui.Id { talk_id().child("centre") }
 pub fn talk_id() -> ui.Id { ui.key("window").child("frame").child("body").child("main").child("talk") }
 
+/// A Direct call goes on without its window: its strip stays in sight.
+priv fn direct_dock(a: App, mut v: ui.View<Msg>) {
+    v.scope("direct-dock", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.dock(a.own.direct, a.cx, mut v) }
+}
+
 pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
     if win == cn.app.direct.WINDOW {
         v.stack("direct-window", ui.Box { h: .Fill, style: v.style(ui.Style { direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } }) }) { mut v =>
@@ -32,6 +37,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
         v.col("frame", ui.Box.fill()) { mut v =>
             if w.settings {
                 draw_area(a, 0, .Settings, mut v)
+                direct_dock(a, mut v)
                 return
             }
             if w.float is .Some(f) { float(a, f.0, f.1, mut v); return }
@@ -70,6 +76,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            direct_dock(a, mut v)
         }
         if !start && !w.settings {
             if w.panels.over is .Some(side) { over(a, w, side, mut v) }

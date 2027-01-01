@@ -30,6 +30,7 @@ pub struct Call {
     /// The server takes what the last call said.
     updates: bool = false
     muted: bool = false
+    level: u64 = 0
     /// The status line's message.
     status: str = "voice.live.status.connecting"
     failed: bool = false
@@ -232,6 +233,7 @@ priv fn State.connect(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move call:
 priv fn State.spoke(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut c: Call, move event: cn.app.speech.CallEvent, mut fx: cn.app.Fx<Msg, Job>) {
     match move event {
         .Deaf => s.finish(cx, mut c, "voice.live.status.device", true)
+        .Level { level } => c.level = level
         .Ready => {
             c.phase = .Live
             c.held = true
@@ -507,6 +509,13 @@ fn State.draw_call(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
         let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(if c.failed { t.c.error } else { t.c.text_secondary }) })
         if narrow { v.text_box("status", line, .Fill, .Hug, ink) }
         v.row("bar", ui.Box { gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            if c.phase != .Ended {
+                // The microphone is open, or about to be, as long as this shows.
+                cn.theme.icon(mut v, "mic", .Mic, 15.0, if c.muted { t.c.text_muted } else { t.c.error })
+                v.col("level", ui.Box { w: .Fixed(48.0) }) { mut v =>
+                    cn.theme.progress(mut v, t, "meter", t.tr("voice.live.status.listening"), c.level.to_f32() / cn.app.speech.LEVELS.to_f32(), t.c.accent, 6.0)
+                }
+            }
             if !narrow { v.text_box("status", line, .Fill, .Hug, ink) }
             if c.phase == .Live {
                 if c.status == "voice.live.status.speaking" { cn.theme.button(mut v, t, "interrupt", t.tr(if c.engine == .GeminiLive { "voice.live.stopPlayback" } else { "voice.live.interrupt" }), cn.theme.ButtonLook { size: .Small }, .Call { msg: .Interrupt }) }

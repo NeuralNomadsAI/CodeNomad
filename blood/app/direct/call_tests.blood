@@ -12,6 +12,7 @@ priv fn call_jobs(mut r: cn.app.testing.Rig) -> (u64, Vec<str>) {
                 id = n
                 out.push("find")
             }
+            .Call { job: .Run { opening: .Resume { history, .. }, .. } } => out.push("resume $history")
             .Call { job: .Run { keep, .. } } => out.push(if keep is .Some(k) { "run keeping $k" } else { "run" })
             .Call { job: .Mute { on, .. } } => out.push("mute $on")
             _ => ()
@@ -43,8 +44,8 @@ test "a call asks for consent, keeps it where the server says, and shows why it 
         call(mut r, .Said { id, event: .Ready })
         r.click(node(["panel", "call", "bar", "mute"]))
         assert call_jobs(mut r).1 == ["mute true"]
-        call(mut r, .Over { id, reason: .Connection })
-        assert r.app.own.direct.call is .Some(c) && !c.running() && c.status == "voice.live.status.connection"
+        call(mut r, .Over { id, reason: .Duration })
+        assert r.app.own.direct.call is .Some(c) && !c.running() && c.status == "voice.live.status.duration"
         // Only the application's own memory of the consent skips the question: the server is asked again.
         let next = place_call(mut r)
         call(mut r, .Found { id: next, found: found(on_host) })
@@ -52,7 +53,22 @@ test "a call asks for consent, keeps it where the server says, and shows why it 
     }
 }
 
-test "hanging up, closing the window and talking each end the call" {
+test "a cut call is resumed with what was said" {
+    let r = inbox()
+    let _ = jobs(mut r)
+    let id = place_call(mut r)
+    call(mut r, .Found { id, found: found(false) })
+    call(mut r, .Agree)
+    call(mut r, .Said { id, event: .Ready })
+    call(mut r, .Said { id, event: .Heard(.Transcript { role: .User, text: "Ship it?", finalized: true, item_id: .None, replace: false }) })
+    let _ = call_jobs(mut r)
+    call(mut r, .Over { id, reason: .Connection })
+    assert r.app.own.direct.call is .Some(c) && c.running()
+    call(mut r, .Again { id })
+    assert call_jobs(mut r).1 == ["resume User: Ship it?"]
+}
+
+test "hanging up and talking end the call, closing the window keeps it" {
     for end in 0..3u64 {
         let r = opened([msg("q1", "Ship it?")])
         let _ = jobs(mut r)
@@ -62,7 +78,12 @@ test "hanging up, closing the window and talking each end the call" {
         r.app.left.clear()
         match end {
             0 => call(mut r, .Toggle)
-            1 => send(mut r, .Close)
+            1 => {
+                call(mut r, .Said { id, event: .Ready })
+                send(mut r, .Close)
+                assert r.app.own.direct.call is .Some(c) && c.running() && r.app.left.is_empty()
+                call(mut r, .HangUp)
+            }
             _ => send(mut r, .Talk { msg: .Toggle })
         }
         assert r.app.own.direct.call is .None && r.app.left.len() == 1

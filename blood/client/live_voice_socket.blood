@@ -104,7 +104,10 @@ pub fn run(
                 }
             }
             .Ok(.None) => break .Connection,
-            .Err(.Transport(.Timeout)) => if pinged && std.sys.Clock.now() - heard > SILENCE_MS * 1_000_000 { break .Connection },
+            .Err(.Transport(.Timeout)) => {
+                if pinged && std.sys.Clock.now() - heard > SILENCE_MS * 1_000_000 { break .Connection }
+                let _ = deliver(.Idle)
+            }
             .Err(e) => break failed(e),
         }
     }

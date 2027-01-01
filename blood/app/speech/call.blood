@@ -15,7 +15,11 @@ pub enum CallEvent {
     Deaf
     /// A conversation: its words, and what the assistant asks of the agent.
     Heard(cn.client.live_voice.ServerMessage)
+    /// How loud the microphone hears, 0 to `LEVELS`.
+    Level { level: u64 }
 }
+
+pub const LEVELS: u64 = 7
 
 /// What a server message asks of the call.
 pub struct Effect {
@@ -92,6 +96,19 @@ const OUTPUT_MS: u64 = 48
 /// How long the room may still ring after the last sample.
 const TAIL_MS: u64 = 300
 
+/// The loudest sample, in steps that double.
+priv fn level_of(pcm: [u8]) -> u64 {
+    let peak = 0u64
+    for i in 0..pcm.len() / 2 { peak = std.num.max(peak, sample(pcm, 2 * i).unsigned_abs()) }
+    let level = 0u64
+    let step = 256u64
+    while level < LEVELS && peak >= step {
+        level += 1
+        step = step * 2
+    }
+    level
+}
+
 pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
     needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, Device, std.tasks.Tasks } {
     defer drop_switch(move switch)
@@ -116,6 +133,8 @@ priv fn converse(
     needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, Device, std.tasks.Tasks } {
         let commands = std.sync.Channel.new<cn.client.live_voice.Command>(cn.client.live_voice.COMMAND_QUEUE)
         let audio = std.sync.Channel.unbounded<Vec<u8>>()
+        // The microphone's news, told by the connection's loop.
+        let levels = std.sync.Channel.unbounded<u64>()
         let timer = std.time.Timer.start()
         // When the last queued sample will have played, and whether the socket is over.
         let until = std.sync.Atomic.new<u64>(0)
@@ -126,6 +145,7 @@ priv fn converse(
         defer { let _ = switch.with { s => s.calls.fetch_sub(1, .AcqRel) } }
         let reason = scope {
             let mic = fork {
+                let level = 0u64
                 let heard = Device.stream(engine.input_rate().to_u32(), { pcm =>
                     if std.tasks.scope_cancelled() || over.load(.Acquire) == 1 { false } else {
                         // It comes ten times a second: what the assistant asked for leaves with it.
@@ -134,6 +154,11 @@ priv fn converse(
                         let echo = timer.elapsed_ms() < until.load(.Acquire)
                         if ready.load(.Acquire) == 1 && !muted && !echo && !pcm.is_empty() {
                             let _ = cn.client.live_voice.push_audio(commands, pcm)
+                        }
+                        let now = if muted { 0 } else { level_of(pcm) }
+                        if now != level {
+                            level = now
+                            let _ = levels.try_send(level)
                         }
                         true
                     }
@@ -145,7 +170,9 @@ priv fn converse(
             let session = Session { engine }
             let seen = switch.with { s => s.interrupts.load(.Acquire) }
             let reason = cn.client.live_voice.run(b, "engine=${engine.key()}", true, commands) { received =>
+                while levels.try_recv() is .Ok(level) { tell(.Level { level }) }
                 match received {
+                    .Idle => true
                     .Connected => cn.client.live_voice.send(commands, opening)
                     .Text(raw) => {
                         let cut = switch.with { s => s.interrupts.load(.Acquire) }
@@ -180,6 +207,7 @@ priv fn converse(
         }
         std.sync.Channel.release(move commands)
         std.sync.Channel.release(move audio)
+        std.sync.Channel.release(move levels)
         reason
 }
 

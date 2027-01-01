@@ -8,7 +8,7 @@
 - Question forms with `when` or external fields are answered in the conversation.
 - Drafts follow the server's address: `cn.client` does not expose the server's identity, so another server at the same address would be offered them.
 - A talk listens through the server only, shows no sound level, and Escape leaves the thread instead of dropping the words first.
-- The call shows no transcript or sound level, does not resume after a cut, keeps no memory between calls and does not tell the server which conversation is open.
+- The call keeps no memory between calls and does not tell the server which conversation is open.
 - An interruption sends no truncation, so OpenAI keeps the part of the reply that was not heard.
-- The call ends when the Direct window closes: there is no dock for it elsewhere.
+- With the Direct window closed, the call is a strip at the bottom of the project windows, not a floating window.
 - A consent the server does not store is asked again after a restart.

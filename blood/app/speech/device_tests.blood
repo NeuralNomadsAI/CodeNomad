@@ -42,7 +42,8 @@ pub layer FakeDevice(move counts: std.sync.Shared<Counts>): Device needs { std.t
     }
     fn stream(rate: u32, on_chunk: [u8] -> bool) -> bool {
         let _ = counts.with { x => x.opened.fetch_add(1, .AcqRel) }
-        let chunk: Vec<u8> = Vec.filled(3200, 0)
+        let chunk: Vec<u8> = []
+        for i in 0..3200u64 { chunk.push(if (i / 16) % 2 == 0 { 0x20 } else { 0 }) }
         while on_chunk(chunk.view_of()) { std.tasks.sleep(std.time.millis(5)) ?? break }
         let _ = counts.with { x => x.closed.fetch_add(1, .AcqRel) }
         true

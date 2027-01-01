@@ -5,4 +5,5 @@
 - MP3 plays on Windows only and Opus and AAC nowhere (Rust asks the server for WAV there).
 - Blood: a layer with borrowed state type-checks, then every op that reads it is refused at lowering ("a value that is kept must be owned"): `pub layer S.L(x: view X): S { fn f() -> u64 { x.n.load(.Acquire) } }`. The layers hold a `std.sync.Shared` instead.
 - Classic conversation mode needs the transcript to read aloud.
-- The call has never run against a real server or provider: its socket is tested in `cn.client`, its message handling here, its audio path not at all.
+- Calls are tested against a fake provider on a local socket with a fake device, never against a real server or provider.
+- The composer keeps its own transcript of a call (`composer/call.blood`); `Transcript` here, which Direct uses, could replace it.

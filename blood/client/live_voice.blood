@@ -372,7 +372,8 @@ pub fn parse_dictation_event(raw: str) -> Option<DictationEvent> {
 pub const COMMAND_QUEUE: u64 = 128
 pub enum Command { Text(str), Close }
 
-pub enum Received { Connected, Text(str) }
+/// `Idle`: nothing arrived for a moment.
+pub enum Received { Connected, Text(str), Idle }
 
 /// Queues a message of a call.
 pub fn send(commands: std.sync.Channel<Command>, message: ClientMessage) -> bool {
