@@ -1,0 +1,78 @@
+namespace cn.app.settings.integrations
+
+priv fn cx(session: str) -> cn.app.Cx {
+    let front = cn.app.Front { workspace: "ws1", session: .Some(session.clone()) }
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online, front: .Some(front) }
+}
+
+priv struct Page {
+    s: State = State {}
+    jobs: Vec<Job> = []
+    session: str = "ses_1"
+}
+
+priv fn Page.send(mut p: Page, move msg: Msg) {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut p.s, cx(p.session), move msg, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn Page.hear(mut p: Page, e: cn.app.Event) {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut p.s, cx(p.session), e, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn snapshot() -> cn.client.settings.integrations.Snapshot {
+    let text = r#"{"location":{"directory":"/repo"},"catalog":{"state":"fresh"},"integrations":[{"id":"blender","displayName":"Blender","family":"native","summary":{"en":"3D"},"app":{"name":"Blender"},"catalogStatus":"stable","configured":true,"plugin":{"declared":true},"state":"ok","status":{"version":"1.2.0","host":{"state":"ok"},"connection":{"offers":1}}},{"id":"figma","displayName":"Figma","family":"vendor-mcp","summary":{},"app":{"name":"Figma"},"catalogStatus":"preview","configured":false,"plugin":{"declared":false},"state":"absent"}]}"#
+    let value: std.json.Value = if (try std.json.Value.parse(text)) is .Ok(v) { v } else { .Null }
+    let parsed = try cn.client.settings.integrations.parse_snapshot(value, "/repo")
+    assert parsed is .Ok(_)
+    if move parsed is .Ok(found) { found } else {
+        cn.client.settings.integrations.Snapshot { directory: "", catalog_state: .Unavailable, fetched_at: .None, integrations: [], ambiguous_sources: [] }
+    }
+}
+
+priv fn opened() -> Page {
+    let p = Page {}
+    p.hear(.Online)
+    p.send(.Read { seq: p.s.seq, directory: "/repo", snapshot: .Some(snapshot()), problem: .None })
+    p
+}
+
+priv fn asked() -> Install {
+    Install { id: "figma", name: "Figma", level: .Some(cn.client.settings.integrations.Level.Global) }
+}
+
+test "nothing is installed unconfirmed, and one write runs at a time" {
+    let p = opened()
+    p.send(.Ask { install: asked() })
+    assert p.jobs.is_empty() && p.s.consent is .Some(_)
+    p.send(.Confirm)
+    assert p.jobs.len() == 1 && p.jobs[0] is .Install { .. } && p.s.busy
+    p.send(.Ask { install: asked() })
+    p.send(.Detach { id: "blender" })
+    assert p.jobs.is_empty() && p.s.consent is .None
+    p.send(.Done { said: "integrations.message.installRequested", error: false })
+    assert !p.s.busy && p.jobs[0] is .Read { .. }
+}
+
+test "a yes given after the session changed installs nothing" {
+    let p = opened()
+    p.send(.Ask { install: asked() })
+    p.session = "ses_2"
+    p.hear(.Session)
+    p.send(.Confirm)
+    assert p.jobs.is_empty() && !p.s.busy
+}
+
+test "one open document is attached directly, and an attached one can always be detached" {
+    let t = cn.theme.Theme.built_in("", true, false, false, .En)
+    let x = snapshot()
+    let offer = cn.client.settings.integrations.HostOffer { offer_id: "offer-123", label: "a.blend", document: .None, app_version: .None, protocol_ok: true }
+    let free = line_of(t, x.integrations[0], .Some(Link { id: "blender", binding: .None, offers: [offer.clone()] }), true)
+    assert free.action == .AttachOne { offer: "offer-123" }
+    let bound = line_of(t, x.integrations[0], .Some(Link { id: "blender", binding: .Attached("a.blend"), offers: [] }), true)
+    assert bound.action == .Detach
+    assert line_of(t, x.integrations[0], .None, false).action == .None
+}

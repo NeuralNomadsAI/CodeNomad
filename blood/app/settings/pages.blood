@@ -2,9 +2,9 @@
 namespace cn.app.settings
 
 @derive(Copy, Eq, Show)
-pub enum Page { Appearance, Behavior, Bridges, Voice, Info, OpenCode, Memory, Remote, Servers, SideCars, Notifications, Advanced, Providers, ConfigFiles, Stats, Startup }
+pub enum Page { Appearance, Behavior, Bridges, Voice, Info, OpenCode, Memory, Remote, Servers, SideCars, Notifications, Advanced, Providers, ConfigFiles, Stats, Startup, Integrations }
 
-pub const PAGES: [Page; 16] = [.Stats, .ConfigFiles, .Appearance, .Behavior, .Bridges, .Voice, .Info, .OpenCode, .Memory, .Remote, .Servers, .SideCars, .Notifications, .Advanced, .Providers, .Startup]
+pub const PAGES: [Page; 17] = [.Integrations, .Stats, .ConfigFiles, .Appearance, .Behavior, .Bridges, .Voice, .Info, .OpenCode, .Memory, .Remote, .Servers, .SideCars, .Notifications, .Advanced, .Providers, .Startup]
 
 /// What a section shows, top to bottom. A section with nothing is not listed.
 pub fn Section.pages(s: Section) -> Vec<Page> {
@@ -19,7 +19,7 @@ pub fn Section.pages(s: Section) -> Vec<Page> {
         .Remote => [.Remote]
         .Servers => [.Servers]
         .SideCars => [.SideCars]
-        .Providers => [.Providers]
+        .Providers => [.Providers, .Integrations]
         .Stats => [.Stats]
         .ConfigFiles => [.ConfigFiles]
         _ => []
@@ -43,6 +43,7 @@ pub fn Page.key(p: Page) -> str {
         .Servers => "servers"
         .SideCars => "sidecars"
         .Providers => "providers"
+        .Integrations => "integrations"
         .Stats => "stats"
         .ConfigFiles => "config_files"
     }
@@ -64,6 +65,7 @@ pub struct Pages {
     pub startup: cn.app.settings.startup.State = cn.app.settings.startup.State {}
     pub providers: cn.app.settings.providers.State = cn.app.settings.providers.State {}
     pub stats: cn.app.settings.stats.State = cn.app.settings.stats.State {}
+    pub integrations: cn.app.settings.integrations.State = cn.app.settings.integrations.State {}
     pub config_files: cn.app.settings.config_files.State = cn.app.settings.config_files.State {}
 }
 
@@ -83,6 +85,7 @@ pub enum PageMsg {
     Startup { msg: cn.app.settings.startup.Msg }
     Providers { msg: cn.app.settings.providers.Msg }
     Stats { msg: cn.app.settings.stats.Msg }
+    Integrations { msg: cn.app.settings.integrations.Msg }
     ConfigFiles { msg: cn.app.settings.config_files.Msg }
 }
 
@@ -102,6 +105,7 @@ pub enum PageJob {
     Startup { job: cn.app.settings.startup.Job }
     Providers { job: cn.app.settings.providers.Job }
     Stats { job: cn.app.settings.stats.Job }
+    Integrations { job: cn.app.settings.integrations.Job }
     ConfigFiles { job: cn.app.settings.config_files.Job }
 }
 
@@ -134,6 +138,7 @@ pub fn update_page(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut out: cn.a
         .Memory { msg } => { let f = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>(); cn.app.settings.memory.update(mut s.pages.memory, cx, move msg, mut f); take(mut out, move f, .Memory, { move m => .Memory { msg: m } }, { move j => .Memory { job: j } }) }
         .Startup { msg } => { let f = cn.app.Fx.new<cn.app.settings.startup.Msg, cn.app.settings.startup.Job>(); cn.app.settings.startup.update(mut s.pages.startup, cx, move msg, mut f); take(mut out, move f, .Startup, { move m => .Startup { msg: m } }, { move j => .Startup { job: j } }) }
         .ConfigFiles { msg } => { let f = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>(); cn.app.settings.config_files.update(mut s.pages.config_files, cx, move msg, mut f); take(mut out, move f, .ConfigFiles, { move m => .ConfigFiles { msg: m } }, { move j => .ConfigFiles { job: j } }) }
+        .Integrations { msg } => { let f = cn.app.Fx.new<cn.app.settings.integrations.Msg, cn.app.settings.integrations.Job>(); cn.app.settings.integrations.update(mut s.pages.integrations, cx, move msg, mut f); take(mut out, move f, .Integrations, { move m => .Integrations { msg: m } }, { move j => .Integrations { job: j } }) }
         .Stats { msg } => { let f = cn.app.Fx.new<cn.app.settings.stats.Msg, cn.app.settings.stats.Job>(); cn.app.settings.stats.update(mut s.pages.stats, cx, move msg, mut f); take(mut out, move f, .Stats, { move m => .Stats { msg: m } }, { move j => .Stats { job: j } }) }
         .Providers { msg } => { let f = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>(); cn.app.settings.providers.update(mut s.pages.providers, cx, move msg, mut f); take(mut out, move f, .Providers, { move m => .Providers { msg: m } }, { move j => .Providers { job: j } }) }
     }
@@ -155,6 +160,7 @@ pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut 
         .Memory => { let f = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>(); cn.app.settings.memory.event(mut s.pages.memory, cx, e, mut f); take(mut out, move f, .Memory, { move m => .Memory { msg: m } }, { move j => .Memory { job: j } }) }
         .Startup => { let f = cn.app.Fx.new<cn.app.settings.startup.Msg, cn.app.settings.startup.Job>(); cn.app.settings.startup.event(mut s.pages.startup, cx, e, mut f); take(mut out, move f, .Startup, { move m => .Startup { msg: m } }, { move j => .Startup { job: j } }) }
         .ConfigFiles => { let f = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>(); cn.app.settings.config_files.event(mut s.pages.config_files, cx, e, mut f); take(mut out, move f, .ConfigFiles, { move m => .ConfigFiles { msg: m } }, { move j => .ConfigFiles { job: j } }) }
+        .Integrations => { let f = cn.app.Fx.new<cn.app.settings.integrations.Msg, cn.app.settings.integrations.Job>(); cn.app.settings.integrations.event(mut s.pages.integrations, cx, e, mut f); take(mut out, move f, .Integrations, { move m => .Integrations { msg: m } }, { move j => .Integrations { job: j } }) }
         .Stats => { let f = cn.app.Fx.new<cn.app.settings.stats.Msg, cn.app.settings.stats.Job>(); cn.app.settings.stats.event(mut s.pages.stats, cx, e, mut f); take(mut out, move f, .Stats, { move m => .Stats { msg: m } }, { move j => .Stats { job: j } }) }
         .Providers => { let f = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>(); cn.app.settings.providers.event(mut s.pages.providers, cx, e, mut f); take(mut out, move f, .Providers, { move m => .Providers { msg: m } }, { move j => .Providers { job: j } }) }
     }
@@ -176,6 +182,7 @@ pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Ms
         // Its draft stays while the window is open.
         .ConfigFiles => ()
         .Stats => cn.app.settings.stats.leave(mut s.pages.stats)
+        .Integrations => cn.app.settings.integrations.leave(mut s.pages.integrations)
         // Cancels a sign-in and forgets a typed key.
         .Providers => update_page(mut s, cx, .Providers { msg: .Leave }, mut out)
     }
@@ -198,6 +205,7 @@ pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             .Memory => v.scope("memory", { (move m: cn.app.settings.memory.Msg) -> Msg => .Page { msg: .Memory { msg: m } } }) { mut v => cn.app.settings.memory.draw(s.pages.memory, cx, mut v) }
             .Startup => v.scope("startup", { (move m: cn.app.settings.startup.Msg) -> Msg => .Page { msg: .Startup { msg: m } } }) { mut v => cn.app.settings.startup.draw(s.pages.startup, cx, mut v) }
             .ConfigFiles => v.scope("config_files", { (move m: cn.app.settings.config_files.Msg) -> Msg => .Page { msg: .ConfigFiles { msg: m } } }) { mut v => cn.app.settings.config_files.draw(s.pages.config_files, cx, mut v) }
+            .Integrations => v.scope("integrations", { (move m: cn.app.settings.integrations.Msg) -> Msg => .Page { msg: .Integrations { msg: m } } }) { mut v => cn.app.settings.integrations.draw(s.pages.integrations, cx, mut v) }
             .Stats => v.scope("stats", { (move m: cn.app.settings.stats.Msg) -> Msg => .Page { msg: .Stats { msg: m } } }) { mut v => cn.app.settings.stats.draw(s.pages.stats, cx, mut v) }
             .Providers => v.scope("providers", { (move m: cn.app.settings.providers.Msg) -> Msg => .Page { msg: .Providers { msg: m } } }) { mut v => cn.app.settings.providers.draw(s.pages.providers, cx, mut v) }
         }
@@ -225,6 +233,7 @@ pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             .Memory => v.scope("memory", { (move m: cn.app.settings.memory.Msg) -> Msg => .Page { msg: .Memory { msg: m } } }) { mut v => cn.app.settings.memory.popup(s.pages.memory, cx, own, mut v) }
             .Startup => v.scope("startup", { (move m: cn.app.settings.startup.Msg) -> Msg => .Page { msg: .Startup { msg: m } } }) { mut v => cn.app.settings.startup.popup(s.pages.startup, cx, own, mut v) }
             .ConfigFiles => v.scope("config_files", { (move m: cn.app.settings.config_files.Msg) -> Msg => .Page { msg: .ConfigFiles { msg: m } } }) { mut v => cn.app.settings.config_files.popup(s.pages.config_files, cx, own, mut v) }
+            .Integrations => v.scope("integrations", { (move m: cn.app.settings.integrations.Msg) -> Msg => .Page { msg: .Integrations { msg: m } } }) { mut v => cn.app.settings.integrations.popup(s.pages.integrations, cx, own, mut v) }
             .Stats => v.scope("stats", { (move m: cn.app.settings.stats.Msg) -> Msg => .Page { msg: .Stats { msg: m } } }) { mut v => cn.app.settings.stats.popup(s.pages.stats, cx, own, mut v) }
             .Providers => v.scope("providers", { (move m: cn.app.settings.providers.Msg) -> Msg => .Page { msg: .Providers { msg: m } } }) { mut v => cn.app.settings.providers.popup(s.pages.providers, cx, own, mut v) }
         }
@@ -247,6 +256,7 @@ pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -
         .Memory { job } => cn.app.settings.memory.work(move job, b, { move m => tell(.Memory { msg: m }) })
         .Startup { job } => cn.app.settings.startup.work(move job, b, { move m => tell(.Startup { msg: m }) })
         .ConfigFiles { job } => cn.app.settings.config_files.work(move job, b, { move m => tell(.ConfigFiles { msg: m }) })
+        .Integrations { job } => cn.app.settings.integrations.work(move job, b, { move m => tell(.Integrations { msg: m }) })
         .Stats { job } => cn.app.settings.stats.work(move job, b, { move m => tell(.Stats { msg: m }) })
         .Providers { job } => cn.app.settings.providers.work(move job, b, { move m => tell(.Providers { msg: m }) })
     }

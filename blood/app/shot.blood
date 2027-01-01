@@ -29,7 +29,10 @@ pub fn main() -> u8 {
                         created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
                     }], error: .None } } } })
                 }
-                if s == .Providers { providers(mut r) }
+                if s == .Providers {
+                    providers(mut r)
+                    integrations(mut r)
+                }
                 if s == .ConfigFiles { config_files(mut r) }
                 if s == .Stats { stats(mut r) }
                 if s == .Remote { remote(mut r) }
@@ -139,6 +142,12 @@ priv fn stats(mut r: cn.app.testing.Rig) {
         },
     }
     r.tell(0, .Settings { msg: .Page { msg: .Stats { msg: .Fresh { seq: 1, snapshot: .Some(snapshot), failure: .None } } } })
+}
+priv fn integrations(mut r: cn.app.testing.Rig) {
+    let data = try std.json.Value.parse(r#"{"location":{"directory":"/repo"},"catalog":{"state":"fresh"},"integrations":[{"id":"blender","displayName":"Blender","family":"native","summary":{"en":"Work on the open Blender document."},"app":{"name":"Blender"},"docs":"https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/blender","catalogStatus":"stable","configured":true,"plugin":{"declared":true},"state":"ok","status":{"version":"1.2.0","host":{"state":"ok","partVersion":"1.2.0"},"connection":{"offers":1}}},{"id":"figma","displayName":"Figma","family":"vendor-mcp","summary":{"en":"Read designs through the Figma server."},"app":{"name":"Figma"},"catalogStatus":"preview","configured":false,"plugin":{"declared":false},"state":"absent"}]}"#)
+    let .Ok(value) = data else { return }
+    let found: Option<cn.client.settings.integrations.Snapshot> = try cn.client.settings.integrations.parse_snapshot(value, "/repo")
+    r.tell(0, .Settings { msg: .Page { msg: .Integrations { msg: .Read { seq: 1, directory: "/repo", snapshot: move found, problem: .None } } } })
 }
 /// What the picture shows. An area that lands adds its own sample state here.
 priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {

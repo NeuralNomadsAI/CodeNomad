@@ -1,0 +1,282 @@
+/// A card for each installed integration, then the catalogue.
+namespace cn.app.settings.integrations
+
+/// What an installed integration says, and the one thing to do about it.
+@derive(Eq, Show)
+pub enum Action {
+    None
+    Install
+    Update
+    AttachOne { offer: str }
+    AttachMany
+    Detach
+}
+
+pub struct Line { pub text: str, pub warning: bool = false, pub action: Action = .None }
+
+priv fn offered(e: cn.client.settings.integrations.IntegrationView) -> u64 {
+    if e.status is .Some(s) && s.connection is .Some(c) { c.offers ?? 0 } else { 0 }
+}
+
+priv fn host_of(e: cn.client.settings.integrations.IntegrationView) -> Option<cn.client.settings.integrations.HostState> {
+    if e.status is .Some(s) && s.host is .Some(h) { .Some(h.state) } else { .None }
+}
+
+/// The key of the action on the application's part, when there is one.
+pub fn host_action(e: cn.client.settings.integrations.IntegrationView) -> Option<str> {
+    if e.family != .Native || e.state != .Ok || e.ambiguous { return .None }
+    let .Some(status) = e.status else { return .None }
+    let .Some(host) = status.host else { return .None }
+    if host.state == .Unsupported || status.version.is_empty() { return .None }
+    .Some(match host.action {
+        .Some(.Install) => "integrations.installHost.install"
+        .Some(.Update) => "integrations.installHost.update"
+        .None => "integrations.installHost.reinstall"
+    })
+}
+
+pub fn connection_text(t: cn.theme.Theme, e: cn.client.settings.integrations.IntegrationView) -> str {
+    if e.state != .Ok { return t.tr("integrations.connection.unknown").to_owned() }
+    let connected = e.status is .Some(s) && s.connection is .Some(c) && c.state == .Some(.Connected)
+    match e.family {
+        .Native => {
+            let app: str = e.app_name.clone()
+            let host = host_of(e)
+            if host == .Some(.Unsupported) { return t.tr("integrations.connection.unsupported").to_owned() }
+            let n = offered(e)
+            let key = if n == 1 { "integrations.connection.offers.one" }
+                else if n > 1 { "integrations.connection.offers.other" }
+                else if host == .Some(.Unknown) { "integrations.connection.hostClosed" }
+                else { "integrations.connection.noOffer" }
+            t.fill(key, [("app", app), ("count", "$n")])
+        }
+        .VendorMcp => t.tr(if connected { "integrations.connection.detected" } else { "integrations.connection.absent" }).to_owned()
+        .Api => t.tr(if connected { "integrations.connection.connected" } else { "integrations.connection.disconnected" }).to_owned()
+    }
+}
+
+pub fn line_of(t: cn.theme.Theme, e: cn.client.settings.integrations.IntegrationView, link: Option<Link>, has_session: bool) -> Line {
+    if e.state != .Ok {
+        let key = match e.state {
+            .Inactive => "integrations.line.inactive"
+            .Failed => "integrations.line.failed"
+            .NonConforming => "integrations.state.nonConforming"
+            .Unsupported => "integrations.line.unsupported"
+            _ => "integrations.line.unknown"
+        }
+        return Line { text: t.tr(key).to_owned(), warning: e.state == .Failed || e.state == .NonConforming }
+    }
+    if e.family != .Native { return Line { text: connection_text(t, e) } }
+    let app: str = e.app_name.clone()
+    // The session's own binding can be detached whatever the application says now.
+    if link is .Some(l) && l.binding is .Attached(label) {
+        let document: str = label.clone()
+        for o in l.offers {
+            if o.label == label && o.document is .Some(d) { document = d.clone() }
+        }
+        return Line { text: t.fill("integrations.line.attached", [("document", document)]), action: .Detach }
+    }
+    let can = host_action(e)
+    let asked: Option<cn.client.settings.integrations.HostAction> = if e.status is .Some(s) && s.host is .Some(h) { h.action } else { .None }
+    match host_of(e) {
+        .Some(.Unsupported) => return Line { text: t.tr("integrations.line.unsupported").to_owned() }
+        .Some(.Absent) => return if can is .Some(_) && asked == .Some(.Install) {
+            Line { text: t.fill("integrations.line.install", [("app", app)]), action: .Install }
+        } else {
+            Line { text: t.fill("integrations.attention.hostAbsent", [("app", app)]) }
+        }
+        .Some(.Outdated) => return if can is .Some(_) && asked == .Some(.Update) {
+            Line { text: t.fill("integrations.line.update", [("app", app)]), action: .Update }
+        } else {
+            Line { text: t.fill("integrations.attention.hostOutdated", [("app", app)]) }
+        }
+        .Some(.Incompatible) => return Line { text: t.fill("integrations.attention.incompatible", [("app", app)]), warning: true }
+        .Some(.Unknown) => return Line { text: t.fill("integrations.connection.hostClosed", [("app", app)]) }
+        _ => ()
+    }
+    let none = t.fill("integrations.connection.noOffer", [("app", app.clone())])
+    if offered(e) == 0 { return Line { text: none } }
+    if !has_session { return Line { text: t.tr("integrations.link.noConversation").to_owned() } }
+    let .Some(l) = link else { return Line { text: t.tr("rune.loading").to_owned() } }
+    let usable: Vec<u64> = []
+    for i in 0..l.offers.len() {
+        if l.offers[i].protocol_ok { usable.push(i) }
+    }
+    if usable.is_empty() { return Line { text: none } }
+    if usable.len() == 1 {
+        let only: view cn.client.settings.integrations.HostOffer = l.offers[usable[0]]
+        let document: str = if only.document is .Some(d) { d.clone() } else { only.label.clone() }
+        return Line { text: t.fill("integrations.line.attachOne", [("document", document)]), action: .AttachOne { offer: only.offer_id.clone() } }
+    }
+    Line { text: t.tr("integrations.line.attachMany").to_owned(), action: .AttachMany }
+}
+
+priv fn summary(t: cn.theme.Theme, e: cn.client.settings.integrations.IntegrationView) -> str {
+    let tag: str = t.catalogue.locale.tag()
+    let at = e.summary.find_index({ s => s.0 == tag })
+    let english = e.summary.find_index({ s => s.0 == "en" })
+    let k: Option<u64> = if at is .Some(i) { .Some(i) } else { english }
+    if k is .Some(i) { e.summary[i].1.clone() } else if e.summary.len() > 0 { e.summary[0].1.clone() } else { "" }
+}
+
+/// The name, what it is when asked, and its documentation.
+priv fn head(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, e: cn.client.settings.integrations.IntegrationView, family: str) {
+    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        cn.app.settings.heading(mut v, t, "name", if family.is_empty() { e.display_name.clone() } else { "${e.display_name} · $family" })
+        if !summary(t, e).is_empty() {
+            cn.theme.icon_button(mut v, t, "about", t.fill("integrations.info", [("name", e.display_name.clone())]), .Info,
+                cn.theme.IconButtonLook { side: 24.0 }, .About { id: e.id.clone() })
+        }
+        if e.docs is .Some(url) { cn.app.settings.button(mut v, t, "docs", t.tr("integrations.docs"), .Plain, true, .Docs { url: url.clone() }) }
+    }
+    if s.about == .Some(e.id.clone()) { cn.app.settings.note(mut v, t, "summary", summary(t, e)) }
+}
+
+priv fn installed(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, e: cn.client.settings.integrations.IntegrationView, can: bool) {
+    let id: str = e.id.clone()
+    let link: Option<Link> = .None
+    for l in s.links {
+        if l.id == id { link = .Some(Link { id: l.id.clone(), binding: l.binding.clone(), offers: l.offers.clone() }) }
+    }
+    let line = line_of(t, e, link, s.has_session())
+    cn.app.settings.card(mut v, t, id, "") { mut v =>
+        head(mut v, t, s, e, "")
+        v.row("state", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            match line.action {
+                .None => if line.warning { cn.app.settings.problem(mut v, t, "line", line.text) } else { cn.app.settings.note(mut v, t, "line", line.text) }
+                .Install | .Update => cn.app.settings.button(mut v, t, "act", line.text, .Primary, can, .Ask { install: host_install(e) })
+                .AttachOne { offer } => cn.app.settings.button(mut v, t, "act", line.text, .Primary, can, .Attach { id: id.clone(), offer: offer.clone() })
+                .AttachMany => cn.app.settings.button(mut v, t, "act", line.text, .Primary, can, .Choose { id: id.clone() })
+                .Detach => {
+                    cn.app.settings.note(mut v, t, "line", line.text)
+                    cn.app.settings.button(mut v, t, "detach", t.tr("integrations.detachConversation"), .Plain, can, .Detach { id: id.clone() })
+                }
+            }
+        }
+        let connection = connection_text(t, e)
+        if connection != line.text { cn.app.settings.note(mut v, t, "connection", connection) }
+        if e.status is .Some(status) && status.host is .Some(host) && host.part_version is .Some(version) {
+            cn.app.settings.note(mut v, t, "part", t.fill("integrations.partVersion", [("app", e.app_name.clone()), ("version", version.clone())]))
+        }
+        if !(line.action is .Install || line.action is .Update) && host_action(e) is .Some(key) {
+            v.row("host", ui.Box {}) { mut v => cn.app.settings.button(mut v, t, "button", t.tr(key), .Plain, can, .Ask { install: host_install(e) }) }
+        }
+        if s.choosing == .Some(id.clone()) {
+            v.col("offers", ui.Box { gap: 4.0 }) { mut v =>
+                cn.app.settings.note(mut v, t, "title", t.tr("integrations.attachChoose"))
+                for l in s.links {
+                    if l.id != id { continue }
+                    for i in 0..l.offers.len() {
+                        let o: view cn.client.settings.integrations.HostOffer = l.offers[i]
+                        if !o.protocol_ok { continue }
+                        let document: str = if o.document is .Some(d) { d.clone() } else { o.label.clone() }
+                        v.col_at("offer", i, ui.Box {}) { mut v =>
+                            cn.app.settings.button(mut v, t, "button", document, .Plain, can, .Attach { id: id.clone(), offer: o.offer_id.clone() })
+                        }
+                    }
+                }
+                cn.app.settings.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, true, .Choose { id: id.clone() })
+            }
+        }
+    }
+}
+
+priv fn host_install(e: cn.client.settings.integrations.IntegrationView) -> Install {
+    let version: str = if e.status is .Some(s) { s.version.clone() } else { "" }
+    Install { id: e.id.clone(), name: e.display_name.clone(), app: e.app_name.clone(), version }
+}
+
+priv fn family_key(f: cn.client.settings.integrations.Family) -> str {
+    match f {
+        .Native => "integrations.catalog.family.native"
+        .VendorMcp => "integrations.catalog.family.vendor-mcp"
+        .Api => "integrations.catalog.family.api"
+    }
+}
+
+priv fn catalogue(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, x: cn.client.settings.integrations.Snapshot, can: bool) {
+    cn.app.settings.card(mut v, t, "catalogue", t.tr("integrations.catalog.title")) { mut v =>
+        if x.catalog_state == .Unavailable {
+            cn.app.settings.note(mut v, t, "unavailable", t.tr("integrations.catalogUnavailable"))
+            return
+        }
+        let left = false
+        for e in x.integrations {
+            if !e.installable() { continue }
+            left = true
+            let id: str = e.id.clone()
+            v.col(id, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                head(mut v, t, s, e, t.tr(family_key(e.family)).to_owned())
+                let project = e.family != .Native && s.in_project.contains(id)
+                v.row("install", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    if e.family == .Native {
+                        cn.app.settings.note(mut v, t, "only", t.tr("integrations.section.scopeGlobalOnly"))
+                    } else {
+                        cn.theme.segmented(mut v, t, "level", t.tr("integrations.catalog.scope"), [
+                            t.tr("instanceServiceStatus.plugins.scope.global").to_owned()
+                            t.tr("instanceServiceStatus.plugins.scope.project").to_owned()
+                        ], if project { 1 } else { 0 }, { i => .Level { id: id.clone(), project: i == 1 } })
+                    }
+                    let level: cn.client.settings.integrations.Level = if project { .Project } else { .Global }
+                    cn.app.settings.button(mut v, t, "button", t.tr("integrations.catalog.install"), .Primary, can,
+                        .Ask { install: Install { id: id.clone(), name: e.display_name.clone(), level: .Some(level) } })
+                }
+            }
+        }
+        if !left {
+            let ambiguous = x.integrations.view_of().any({ e => e.ambiguous })
+            cn.app.settings.note(mut v, t, "all", t.tr(if ambiguous { "integrations.state.nonConforming" } else { "integrations.catalog.allInstalled" }))
+        }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let connected = cx.link == .Online
+    let can = s.can_act(connected)
+    cn.app.settings.card(mut v, t, "status", "") { mut v =>
+        v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.app.settings.button(mut v, t, "refresh", t.tr("integrations.refresh"), .Plain, connected && s.project() && !s.reading && !s.busy, .Refresh)
+        }
+        if !s.project() {
+            cn.app.settings.note(mut v, t, "none", t.tr("settings.providers.empty.noInstance"))
+        } else if s.problem == .Some(.Unsupported) {
+            cn.app.settings.note(mut v, t, "unsupported", t.tr("integrations.connection.unsupported"))
+        } else if s.problem == .Some(.Failed) {
+            cn.app.settings.problem(mut v, t, "failed", t.tr(if s.snapshot is .Some(_) { "integrations.error.retry" } else { "integrations.catalogUnavailable" }))
+        } else if s.reading || s.stale {
+            cn.app.settings.note(mut v, t, "loading", t.tr("rune.loading"))
+        } else if s.snapshot is .Some(x) && x.catalog_state != .Fresh {
+            if x.catalog_state == .Stale && x.fetched_at is .Some(at) {
+                let day: str = at.split("T")[0].clone()
+                cn.app.settings.note(mut v, t, "stale", t.fill("integrations.catalogStale", [("date", day)]))
+            } else {
+                cn.app.settings.problem(mut v, t, "stale", t.tr("integrations.catalogUnavailable"))
+            }
+        }
+        if s.notice is .Some(said) {
+            if said.1 { cn.app.settings.problem(mut v, t, "notice", t.tr(said.0)) } else { cn.app.settings.note(mut v, t, "notice", t.tr(said.0)) }
+        }
+    }
+    let .Some(x) = s.snapshot else { return }
+    for e in x.integrations {
+        if e.recognized() { installed(mut v, t, s, e, can) }
+    }
+    catalogue(mut v, t, s, x, can)
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name != "confirm" { return }
+    let .Some(i) = s.consent else { return }
+    let (title, message, action): (str, str, str) = if i.level is .Some(level) {
+        let scope: str = t.tr(if level == .Global { "instanceServiceStatus.plugins.scope.global" } else { "instanceServiceStatus.plugins.scope.project" }).to_owned()
+        let text = t.fill("integrations.install.confirm", [("name", i.name.clone()), ("scope", scope)])
+        if level == .Project { text = "$text\n${t.tr("instanceServiceStatus.plugins.sources.projectWarning")}" }
+        (t.tr("integrations.install.title").to_owned(), text, t.tr("integrations.catalog.install").to_owned())
+    } else {
+        let act: str = t.tr("integrations.installHost.install").to_owned()
+        (act.clone(), t.fill("integrations.installHost.warning", [("app", i.app.clone()), ("name", i.name.clone()), ("version", i.version.clone())]), act)
+    }
+    cn.theme.confirm(mut v, t, "confirm", title, message, action, false, .Cancel, .Confirm)
+}

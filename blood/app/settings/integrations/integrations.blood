@@ -1,0 +1,329 @@
+/// Settings > Integrations: the integrations of the open project, the catalogue, and the application
+/// document attached to the session in front. Nothing is installed unconfirmed.
+namespace cn.app.settings.integrations
+
+pub const READY: bool = true
+
+const COALESCE_MS: i64 = 300
+
+@derive(Copy, Eq, Show)
+pub enum Problem { Unsupported, Failed }
+
+/// Of a native integration: what this session is attached to, and the documents offering.
+pub struct Link {
+    pub id: str
+    pub binding: cn.client.settings.integrations.BindingState
+    pub offers: Vec<cn.client.settings.integrations.HostOffer>
+}
+
+/// `level` none: the application's own part, on the machine where OpenCode runs.
+@derive(Eq)
+pub struct Install {
+    pub id: str
+    pub name: str
+    pub level: Option<cn.client.settings.integrations.Level> = .None
+    pub app: str = ""
+    pub version: str = ""
+    /// Where it was asked: a yes given elsewhere does nothing.
+    pub directory: str = ""
+}
+
+pub struct State {
+    workspace: str = ""
+    session: Option<str> = .None
+    pub directory: str = ""
+    pub snapshot: Option<cn.client.settings.integrations.Snapshot> = .None
+    pub links: Vec<Link> = []
+    seq: u64 = 0
+    pub reading: bool = false
+    /// What is shown may have changed since.
+    pub stale: bool = false
+    pub problem: Option<Problem> = .None
+    pub busy: bool = false
+    pub consent: Option<Install> = .None
+    /// A message key, and whether it is a failure.
+    pub notice: Option<(str, bool)> = .None
+    /// The integrations to install in the project instead of everywhere.
+    pub in_project: Vec<str> = []
+    pub about: Option<str> = .None
+    /// The integration whose documents are listed.
+    pub choosing: Option<str> = .None
+    again: bool = false
+    timer: u64 = 0
+}
+
+pub enum Msg {
+    Read { seq: u64, directory: str, snapshot: Option<cn.client.settings.integrations.Snapshot>, problem: Option<Problem> }
+    Linked { seq: u64, links: Vec<Link> }
+    Refresh
+    About { id: str }
+    Docs { url: str }
+    Level { id: str, project: bool }
+    Ask { install: Install }
+    Confirm
+    Cancel
+    Choose { id: str }
+    Attach { id: str, offer: str }
+    Detach { id: str }
+    /// `said`: the key of what to tell, empty for nothing.
+    Done { said: str, error: bool }
+    Due { timer: u64 }
+}
+
+pub enum Job {
+    Read { seq: u64, workspace: str, session: Option<str> }
+    Install { workspace: str, install: Install }
+    Attach { workspace: str, directory: str, id: str, session: str, offer: str }
+    Detach { workspace: str, directory: str, id: str, session: str }
+}
+
+pub fn State.project(s: State) -> bool { !s.workspace.is_empty() }
+
+pub fn State.has_session(s: State) -> bool { s.session is .Some(_) }
+
+/// Whether what is shown can be acted on.
+pub fn State.can_act(s: State, connected: bool) -> bool {
+    connected && s.snapshot is .Some(_) && !s.reading && !s.stale && !s.busy && s.problem is .None
+}
+
+priv fn read(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if cx.link != .Online || s.workspace.is_empty() { return }
+    if s.reading {
+        s.again = true
+        return
+    }
+    s.seq += 1
+    s.reading = true
+    s.again = false
+    fx.run(.Read { seq: s.seq, workspace: s.workspace.clone(), session: s.session.clone() })
+}
+
+priv fn find(s: State, id: str) -> Option<u64> {
+    let .Some(x) = s.snapshot else { return .None }
+    x.integrations.find_index { e => e.id == id }
+}
+
+/// Whether what was asked is still what is on offer.
+priv fn applies(s: State, install: Install) -> bool {
+    if install.directory != s.directory { return false }
+    let .Some(i) = find(s, install.id) else { return false }
+    let .Some(x) = s.snapshot else { return false }
+    let e: view cn.client.settings.integrations.IntegrationView = x.integrations[i]
+    if install.level is .Some(level) {
+        return e.installable() && (level == .Global || e.family != .Native)
+    }
+    let status = e.status
+    status is .Some(found) && found.version == install.version
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let connected = cx.link == .Online
+    match move msg {
+        .Read { seq, directory, snapshot, problem } => if seq == s.seq && s.reading {
+            s.reading = false
+            s.problem = problem
+            if move snapshot is .Some(found) {
+                s.directory = directory
+                s.snapshot = .Some(found)
+                s.stale = false
+            } else if problem == .Some(.Unsupported) {
+                s.snapshot = .None
+                s.links = []
+            } else {
+                s.stale = true
+            }
+            if s.consent is .Some(asked) && !applies(s, asked) {
+                s.consent = .None
+                fx.act(.ClosePopup)
+            }
+            if s.again && problem != .Some(.Unsupported) { read(mut s, cx, mut fx) }
+        }
+        .Linked { seq, links } => if seq == s.seq { s.links = links }
+        .Refresh => {
+            s.notice = .None
+            s.choosing = .None
+            s.problem = .None
+            s.stale = s.snapshot is .Some(_)
+            read(mut s, cx, mut fx)
+        }
+        .About { id } => s.about = if s.about == .Some(id.clone()) { .None } else { .Some(id.clone()) }
+        .Docs { url } => fx.act(.OpenUrl { url })
+        .Level { id, project } => {
+            s.in_project.retain { x => x != id }
+            if project { s.in_project.push(id) }
+        }
+        .Ask { install } => if s.can_act(connected) && s.consent is .None {
+            s.notice = .None
+            s.choosing = .None
+            s.consent = .Some(Install {
+                id: install.id.clone(), name: install.name.clone(), level: install.level,
+                app: install.app.clone(), version: install.version.clone(), directory: s.directory.clone(),
+            })
+            fx.popup("confirm", .Dialog)
+        }
+        .Cancel => {
+            s.consent = .None
+            fx.act(.ClosePopup)
+        }
+        .Confirm => {
+            let .Some(install) = std.mem.replace(mut s.consent, .None) else { return }
+            fx.act(.ClosePopup)
+            if !s.can_act(connected) || !applies(s, install) { return }
+            s.busy = true
+            fx.run(.Install { workspace: s.workspace.clone(), install })
+        }
+        .Choose { id } => s.choosing = if s.choosing == .Some(id.clone()) { .None } else { .Some(id.clone()) }
+        .Attach { id, offer } => {
+            if !s.can_act(connected) { return }
+            let .Some(session) = s.session else { return }
+            let session = session.clone()
+            s.busy = true
+            s.notice = .None
+            s.choosing = .None
+            fx.run(.Attach { workspace: s.workspace.clone(), directory: s.directory.clone(), id, session, offer })
+        }
+        .Detach { id } => {
+            if !s.can_act(connected) { return }
+            let .Some(session) = s.session else { return }
+            let session = session.clone()
+            s.busy = true
+            s.notice = .None
+            fx.run(.Detach { workspace: s.workspace.clone(), directory: s.directory.clone(), id, session })
+        }
+        .Done { said, error } => {
+            s.busy = false
+            s.notice = if said.is_empty() { .None } else { .Some((said.clone(), error)) }
+            s.links = []
+            s.stale = s.snapshot is .Some(_)
+            read(mut s, cx, mut fx)
+        }
+        .Due { timer } => if timer == s.timer { read(mut s, cx, mut fx) }
+    }
+}
+
+priv fn front(cx: cn.app.Cx) -> (str, Option<str>) {
+    if cx.front is .Some(f) { (f.workspace.clone(), f.session.clone()) } else { ("", .None) }
+}
+
+/// Reads what is in front, forgetting what another project or session showed.
+priv fn enter(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let (workspace, session) = front(cx)
+    if workspace != s.workspace || session != s.session {
+        // A write in flight stays in the way of another one.
+        s = State { workspace, session, busy: s.busy, seq: s.seq, timer: s.timer }
+    }
+    s.reading = false
+    s.problem = .None
+    s.stale = s.snapshot is .Some(_)
+    read(mut s, cx, mut fx)
+}
+
+/// The page left the screen: whatever waited for an answer is withdrawn.
+pub fn leave(mut s: State) {
+    s.consent = .None
+    s.choosing = .None
+    s.about = .None
+    s.notice = .None
+    s.reading = false
+    s.timer += 1
+    s.stale = s.snapshot is .Some(_)
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => enter(mut s, cx, mut fx)
+        .Session => {
+            let (workspace, session) = front(cx)
+            if workspace != s.workspace || session != s.session { enter(mut s, cx, mut fx) }
+        }
+        .Offline => leave(mut s)
+        .Server { data, .. } => {
+            let .Some((workspace, session)) = cn.client.settings.integrations.change_event(data) else { return }
+            if workspace != s.workspace || (session is .Some(_) && session != s.session) { return }
+            if s.problem == .Some(.Unsupported) { return }
+            s.stale = s.snapshot is .Some(_)
+            s.timer += 1
+            fx.after(COALESCE_MS, .Due { timer: s.timer })
+        }
+        _ => ()
+    }
+}
+
+priv fn at(b: cn.client.Backend, workspace: str) -> cn.client.Backend {
+    cn.client.Backend { conn: b.conn, base: b.base.clone(), workspace: workspace.clone(), client_id: b.client_id.clone() }
+}
+
+priv fn load(b: cn.client.Backend, seq: u64, session: Option<str>, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    try {
+        let directory = cn.client.settings.integrations.resolve_directory(b, session)?
+        let found = cn.client.settings.integrations.load(b, directory, false)?
+        let links: Vec<Link> = []
+        if session is .Some(id) {
+            for e in found.integrations {
+                if !e.recognized() || e.family != .Native || e.state != .Ok || e.ambiguous { continue }
+                let binding = cn.client.settings.integrations.read_binding(b, directory, e.id, id)
+                let offers = try { cn.client.settings.integrations.list_hosts(b, directory, e.id)? } catch { _ => [] }
+                links.push(Link { id: e.id.clone(), binding, offers })
+            }
+        }
+        tell(.Read { seq, directory: directory.clone(), snapshot: .Some(found), problem: .None })
+        tell(.Linked { seq, links })
+    } catch {
+        cn.client.settings.integrations.IntegrationError.RouteUnsupported => tell(.Read { seq, directory: "", snapshot: .None, problem: .Some(.Unsupported) }),
+        _ => tell(.Read { seq, directory: "", snapshot: .None, problem: .Some(.Failed) })
+    }
+}
+
+priv fn install(b: cn.client.Backend, i: Install) -> (str, bool) needs { cn.client.Api } {
+    if i.level is .Some(level) {
+        return try {
+            cn.client.settings.integrations.install_catalog(b, i.directory, i.id, level)?
+            ("integrations.message.installRequested", false)
+        } catch {
+            cn.client.settings.integrations.IntegrationError.Code(code) =>
+                if code == "global-only" { ("integrations.section.scopeGlobalOnly", true) } else { ("integrations.install.error", true) },
+            _ => ("integrations.install.error", true)
+        }
+    }
+    try {
+        match cn.client.settings.integrations.install_host(b, i.directory, i.id)? {
+            .Installed => ("integrations.installHost.installed", false)
+            .Updated => ("integrations.installHost.updated", false)
+            .Unchanged => ("integrations.installHost.unchanged", false)
+            .Refused => ("integrations.installHost.refused", true)
+            .Failed => ("integrations.installHost.failed", true)
+        }
+    } catch {
+        cn.client.settings.integrations.IntegrationError.Code(code) =>
+            if code == "unsupported" { ("integrations.installHost.unsupported", true) } else { ("integrations.installHost.error", true) },
+        _ => ("integrations.installHost.error", true)
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { seq, workspace, session } => load(at(b, workspace), seq, session, tell)
+        .Install { workspace, install: asked } => {
+            let (said, error) = install(at(b, workspace), asked)
+            tell(.Done { said, error })
+        }
+        .Attach { workspace, directory, id, session, offer } => {
+            let said: str = try {
+                match cn.client.settings.integrations.attach_host(at(b, workspace), directory, id, session, offer)? {
+                    .Attached => ""
+                    .Busy => "integrations.outcome.busy"
+                    .Gone => "integrations.outcome.gone"
+                    .Refused => "integrations.outcome.refused"
+                }
+            } catch { _ => "integrations.error.retry" }
+            tell(.Done { said, error: true })
+        }
+        .Detach { workspace, directory, id, session } => {
+            let said: str = try {
+                let _ = cn.client.settings.integrations.detach_host(at(b, workspace), directory, id, session)?
+                ""
+            } catch { _ => "integrations.error.retry" }
+            tell(.Done { said, error: true })
+        }
+    }
+}

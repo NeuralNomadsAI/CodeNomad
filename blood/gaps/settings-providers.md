@@ -2,7 +2,9 @@
 
 ## Pages not drawn yet
 
-- Integrations, Missions: not ported.
+- Missions: not ported.
+- Integrations: the documents to attach are listed in the card, and are not read again before attaching (the
+  server answers "gone").
 - Stats: dates are numeric and counts use a comma in every language; the section shows even on a server without
   statistics, which then says so.
 - Providers has sign-in, accounts and model visibility; not its web search, images or voice cards. The sign-in
