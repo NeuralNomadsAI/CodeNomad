@@ -18,7 +18,12 @@ if (!$env:CN_LANDING) {
     & "$PSScriptRoot\trim.ps1"
     try { [void]$admit.WaitOne() } catch [Threading.AbandonedMutexException] {}
     # Below 8 GB of commit left, Windows starts refusing memory to the user's own programs.
-    while (($os = Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt $keep -or $os.FreeVirtualMemory / 1MB -lt 8) { Start-Sleep 2 }
+    # A run started less than three minutes ago is still growing: 2 GB are set aside for it.
+    while ($(
+        $young = @(Get-Process blood -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-3) }).Count
+        $os = Get-CimInstance Win32_OperatingSystem
+        $os.FreePhysicalMemory / 1MB - 2 * $young -lt $keep -or $os.FreeVirtualMemory / 1MB -lt 8
+    )) { Start-Sleep 2 }
 }
 $info = [Diagnostics.ProcessStartInfo]::new('blood'); $info.UseShellExecute = $false; $info.WorkingDirectory = $root
 $args | ForEach-Object { $info.ArgumentList.Add([string]$_) }
@@ -29,6 +34,11 @@ if (!$env:CN_LANDING) { [void]$run.WaitForExit(700); $admit.ReleaseMutex() }
 $cap = $(if ($args[0] -in 'build', 'run', 'profile', 'bench') { 14GB } else { 8GB })
 while (!$run.WaitForExit(500)) {
     $run.Refresh()
+    if ($args[0] -eq 'test' -and $run.TotalProcessorTime.TotalMinutes -gt 30) {
+        $run.Kill($true)
+        "bl.ps1 stopped tests after 30 minutes of processor time: one of them never ends. Find it by running your folders one at a time, and fix the loop, which may be in the application itself."
+        exit 98
+    }
     if ($run.PrivateMemorySize64 -gt $cap) {
         $run.Kill($true)
         "bl.ps1 stopped blood above $($cap / 1GB) GB. A definition of yours makes the compiler blow up: find it with 'check <file>' on your last changes, write it differently, and note it in gaps/."
