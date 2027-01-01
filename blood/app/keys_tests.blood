@@ -1,0 +1,8 @@
+namespace cn.app
+
+test "a shortcut on a named key reads as the key" {
+    let mods = ui.Mods { cmd: false, ctrl: false, opt: true, shift: false }
+    assert Chord { key: .Enter, mods }.text().ends_with("Enter")
+    assert !Chord { key: .Enter, mods }.text().contains("KeyIn")
+    assert !Chord { key: .Delete, mods }.text().contains("KeyIn")
+}

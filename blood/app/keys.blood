@@ -133,7 +133,7 @@ pub fn Chord.text(c: Chord) -> str {
         .Escape => "Esc"
         .PageUp => "Page Up"
         .PageDown => "Page Down"
-        other => "$other"
+        other => "$other".replace("KeyIn.", "")
     })
     out
 }
