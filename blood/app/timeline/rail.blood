@@ -6,6 +6,7 @@ pub const WIDTH: f32 = 32.0
 pub const MIN_CONVERSATION_W: f32 = 420.0
 const MARK_H: f32 = 20.0
 const PITCH: f32 = 26.0
+pub const CORNER_H: f32 = 28.0
 
 pub fn max_offset(count: u64, h: f32) -> f32 {
     let all = count.to_f32() * PITCH - (PITCH - MARK_H) - h
@@ -68,10 +69,29 @@ priv fn tone(cx: cn.app.Cx, block: cn.app.Block) -> ui.Color {
     }
 }
 
-pub fn draw_rail(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+/// Whether First and Latest stand under the rail, which then replaces the transcript's own button:
+/// asked for, beside a `conversation` wide enough for the rail.
+pub fn corner(cx: cn.app.Cx, conversation: f32) -> bool {
+    cx.pref_bool("scrollControlsInTimelineCorner", false) && cx.pref_bool("showMessageTimeline", true) && conversation + WIDTH + 1.0 >= MIN_CONVERSATION_W
+}
+
+pub fn draw_corner(cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let back = v.style(ui.Style { bg: .Some(c.surface_secondary) })
+    let edge = v.style(ui.Style { bg: .Some(c.border_base) })
+    v.row("corner", ui.Box { w: .Fixed(WIDTH + 1.0), h: .Fixed(CORNER_H), align: .Center, style: back }) { mut v =>
+        v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+        let look = cn.theme.IconButtonLook { side: WIDTH / 2.0 }
+        cn.theme.icon_button(mut v, cx.theme, "first", cx.theme.tr("messageSection.scroll.toFirstAriaLabel"), .ScrollToFirst, look, .First)
+        cn.theme.icon_button(mut v, cx.theme, "latest", cx.theme.tr("messageSection.scroll.toLatestAriaLabel"), .ScrollToLatest, look, .Latest)
+    }
+}
+
+/// The rail, leaving `under` points at its foot.
+pub fn draw_rail(s: State, cx: cn.app.Cx, p: cn.app.Project, under: f32, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let count = s.marks.len()
-    let h = height(cx, v.vp().h)
+    let h = height(cx, v.vp().h) - under
     let offset = s.offset_in(h)
     let first = (offset / PITCH).to_u64()
     let last = ((offset + h) / PITCH).to_u64() + 1

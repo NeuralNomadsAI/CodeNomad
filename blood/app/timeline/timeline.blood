@@ -42,6 +42,9 @@ pub enum Msg {
     Refresh
     Scroll { dy: f32, h: f32 }
     Jump { at: u64 }
+    /// The corner's buttons: the oldest message, and the end.
+    First
+    Latest
     /// The previous (-1) or next (1) message of the user.
     Step { by: i64 }
     /// From the transcript: the block at its reading line.
@@ -202,6 +205,15 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             unhover(mut s, mut fx)
         }
         .Jump { at } => jump(mut s, at, mut fx)
+        .First => {
+            s.reveal = true
+            jump(mut s, 0, mut fx)
+        }
+        .Latest => {
+            s.follow = true
+            s.reveal = false
+            fx.act(.Tell { msg: .Chat { msg: .Latest } })
+        }
         .Step { by } => {
             let n = s.marks.len().to_i64()
             let i = if s.current is .Some(c) { c.to_i64() } else { n }
@@ -305,8 +317,13 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
     v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
     if !cx.pref_bool("showMessageTimeline", true) { return }
-    if s.marks.len() > 0 {
-        draw_rail(s, cx, p, mut v)
+    if s.marks.len() > 0 && cx.pref_bool("scrollControlsInTimelineCorner", false) {
+        v.col("column", ui.Box { h: .Fill }) { mut v =>
+            draw_rail(s, cx, p, CORNER_H, mut v)
+            draw_corner(cx, mut v)
+        }
+    } else if s.marks.len() > 0 {
+        draw_rail(s, cx, p, 0.0, mut v)
     } else if s.failed {
         cn.theme.icon_button(mut v, cx.theme, "retry", cx.theme.tr("history.navigation.outlineUnavailable"), .RefreshCw, cn.theme.IconButtonLook { side: WIDTH, ink: .Some(cx.theme.c.warning) }, .Refresh)
     }

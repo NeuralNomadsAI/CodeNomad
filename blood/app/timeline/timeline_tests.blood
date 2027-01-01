@@ -229,6 +229,26 @@ test "the current mark follows the reading place, and a clicked one stays until 
     }
 }
 
+test "First and Latest stand under the rail when asked, in place of the transcript's button" {
+    provide { ui.WindowHost } {
+        let r = cn.app.chat.tests.open(0, 80)
+        let floating = cn.app.chat.lane().child("jump").child("latest")
+        let corner = cn.app.testing.at(.Timeline).child("column").child("corner")
+        scroll(mut r, -6000.0)
+        assert r.shows(floating) && !r.shows(corner)
+        r.app.cx.prefs = prefs("{\"scrollControlsInTimelineCorner\":true}")
+        r.draw()
+        assert r.shows(corner) && !r.shows(floating)
+        r.click(corner.child("first"))
+        r.lay()
+        assert r.tab().timeline.current == .Some(0)
+        assert r.tab().chat.doc.offset() < 1.0
+        r.click(corner.child("latest"))
+        r.lay()
+        assert std.f32.abs(cn.app.chat.below(r.tab().chat)) < 0.1
+    }
+}
+
 priv fn hit(session: str, n: u64) -> cn.client.search.Hit {
     cn.client.search.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: .Text, excerpt: "needle $n" }
 }
