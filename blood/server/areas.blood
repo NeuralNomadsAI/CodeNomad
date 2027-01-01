@@ -72,7 +72,6 @@ pub fn App.close(move app: App) {
         git,
         worktrees,
         settings: _,
-        extensions: _,
         last_tabs,
         wake,
         pair,
