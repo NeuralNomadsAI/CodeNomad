@@ -33,6 +33,8 @@ pub struct State {
     hover_id: ui.Id = ui.Id.none()
     peek_seq: u64 = 0
     peeking: bool = false
+    /// What the preview shows.
+    pub peek: Peek = Peek {}
     asking: bool = false
     excerpts: Map<str, cn.client.timeline.Excerpt> = Map.new<str, cn.client.timeline.Excerpt>()
     search: Search = Search.new()
@@ -146,12 +148,15 @@ priv fn jump(mut s: State, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
     fx.act(.Tell { msg: .Chat { msg: .Show { target } } })
 }
 
-priv fn peek(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn peek(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.hover else { return }
-    if !s.excerpt(p.data.talk, s.marks.at(i), 1).is_empty() {
-        s.peeking = true
-        fx.popup("peek", .Hover { id: s.hover_id })
-    }
+    let .Some((shown, body)) = s.preview(cx, p.data.talk, s.marks.at(i)) else { return }
+    let fonts = std.mem.replace(mut s.peek.fonts, .None)
+    s.peek = shown
+    s.peek.fonts = fonts
+    s.peek.page = cn.richtext.markdown(body, cn.richtext.Look {}, PEEK_UNITS)
+    s.peeking = true
+    fx.popup("peek", .Hover { id: s.hover_id })
 }
 
 /// The hovered message and its unread neighbours.
@@ -253,7 +258,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             let .Some(i) = s.hover else { return }
             let x = s.marks.at(i)
             if s.resident(x) is .Some(_) || s.excerpts.contains_str(s.message(x)) {
-                peek(mut s, p, mut fx)
+                peek(mut s, cx, p, mut fx)
             } else if !s.asking && p.session is .Some(open) {
                 s.asking = true
                 fx.run(.Excerpts { read: s.read, session: open.clone(), ids: wanted(s, i) })
@@ -266,7 +271,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             // An id without an answer is remembered as silent, not asked again.
             for id in move asked { s.excerpts.insert(id.clone(), cn.client.timeline.Excerpt { id, text: "", tools: "" }) }
             for e in move rows { s.excerpts.insert(e.id.clone(), e) }
-            peek(mut s, p, mut fx)
+            peek(mut s, cx, p, mut fx)
         }
         .Search { msg } => update_search(mut s.search, cx, p, move msg, mut fx)
         .Sized => ()
@@ -324,11 +329,13 @@ pub fn commands(p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
     ]
 }
 
-/// Between two pictures: the height the layout gave the rail. Says whether to draw again.
-pub fn arrange(mut s: State, room: f32) -> bool {
-    if room == s.room { return false }
+/// Between two pictures: takes the height the layout gave the rail and lays the preview out. Says whether
+/// to draw again.
+pub fn arrange(mut s: State, host: u64, room: f32) -> bool needs { ui.WindowHost } {
+    let moved = room != s.room
     s.room = room
-    true
+    let laid = s.peeking && lay(mut s.peek, host)
+    moved || laid
 }
 
 /// The application closed the popup `name`.
@@ -353,7 +360,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
-    if name == "search" { draw_search(s.search, p, cx, mut v) } else { draw_peek(s, cx, p, mut v) }
+    if name == "search" { draw_search(s.search, p, cx, mut v) } else { draw_peek(s, cx, mut v) }
 }
 
 /// The whole index. Read again in full: reusing it needs the server's identity, which the app does not keep.

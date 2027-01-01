@@ -270,7 +270,7 @@ test "a closed group of calls is one mark, a jump to it leaves it closed, and op
 test "the open search lights the marks of its matches, and the chosen shortcuts drive it" {
     let r = loaded(users(3))
     let tab = r.tab().project.tab
-    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"user-message-prev\":[{\"key\":\"F2\"}]}}")
+    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"user-message-prev\":[{\"key\":\"F9\"}]}}")
     r.draw()
     r.tell(tab, .Timeline { msg: .Search { msg: .Open } })
     r.tell(tab, .Timeline { msg: .Search { msg: .Query { text: "needle" } } })
@@ -281,7 +281,7 @@ test "the open search lights the marks of its matches, and the chosen shortcuts 
     r.key(.Escape, ui.Mods {})
     assert r.tab().timeline.found(r.tab().project, 0) is .None
     r.click(mark_at(2))
-    r.key(.F { n: 2 }, ui.Mods {})
+    r.key(.F { n: 9 }, ui.Mods {})
     assert r.tab().timeline.current == .Some(1)
 }
 
@@ -375,6 +375,26 @@ test "the rail ends inside its room, under the conversation's header" {
         let last = r.scene.rect_of(mark_at(99)) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         let room = r.scene.rect_of(cn.app.talk_id().child("rail")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         assert last.h > 0.0 && last.y + last.h <= room.y + room.h
+    }
+}
+
+test "the keyboard previews a mark, with the card's header over a call's output" {
+    provide { ui.WindowHost } {
+        let r = cn.app.chat.tests.open(0, 2)
+        cn.app.chat.tests.put(mut r, cn.app.chat.sample.short())
+        r.lay()
+        let tab = r.tab().project.tab
+        let s: view cn.app.timeline.State = r.tab().timeline
+        let at: u64 = 0
+        while at < s.marks.len() && s.marks.at(at).block != .Tool { at += 1 }
+        r.input(.Focus { id: mark_at(at) })
+        r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
+        r.lay()
+        let peek = cn.app.testing.popup(0, "timeline").child("peek")
+        assert r.shows(peek.child("head").child("title"))
+        assert r.tab().timeline.peek.page.height() > 0.0
+        r.input(.Focus { id: mark_at(0) })
+        assert r.tab().timeline.hover == .Some(0)
     }
 }
 

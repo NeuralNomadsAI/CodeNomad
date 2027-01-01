@@ -1,0 +1,118 @@
+/// The preview beside a hovered or focused mark: a tool card's header over the text, as Markdown.
+namespace cn.app.timeline
+
+const PEEK_W: f32 = 360.0
+const PEEK_H: f32 = 320.0
+const PEEK_PAD: f32 = 12.0
+/// `dev-docs/TEXT_DISPLAY_BOUNDS.md`
+const PEEK_UNITS: u64 = 4096
+
+pub struct Peek {
+    icon: cn.theme.Icon = .Bot
+    /// Empty: no header.
+    title: str = ""
+    detail: str = ""
+    /// What the text says, laid out by `arrange`.
+    pub page: cn.richtext.Page = cn.richtext.Page {}
+    /// The window's text host the fonts belong to.
+    fonts: Option<(u64, cn.richtext.Fonts)> = .None
+}
+
+priv fn fenced(text: str, lang: str) -> str {
+    // Longer than any run of backticks inside.
+    let fence = "```"
+    while text.contains(fence) { fence.push("`") }
+    "$fence$lang\n$text\n$fence"
+}
+
+priv fn section(mut body: str, part: str) {
+    if part.is_empty() { return }
+    if !body.is_empty() { body.push("\n\n") }
+    body.push(part)
+}
+
+/// The call of a mark, when the conversation holds its message.
+priv fn State.call(s: State, t: cn.app.state.Talk, x: Mark) -> Option<view cn.client.content.Tool> from { t } {
+    if x.block != .Tool { return .None }
+    let r = s.resident(x)?
+    if r >= t.rows.len() || t.rows[r].id != s.message(x) { return .None }
+    let seen: u64 = 0
+    for i in 0..t.rows[r].parts.len() {
+        if t.rows[r].parts[i] is .Tool(tool) {
+            if (tool.tool_ordinal ?? seen) == x.ordinal.to_u64() { return .Some(tool) }
+            seen += 1
+        }
+    }
+    .None
+}
+
+/// The header and the Markdown of a mark; none when it has nothing to show.
+pub fn State.preview(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, x: Mark) -> Option<(Peek, str)> {
+    let peek = Peek {}
+    let body = ""
+    if s.call(t, x) is .Some(tool) {
+        if cn.app.chat.tools.is_subagent(tool) {
+            peek.title = cx.theme.tr("interruption.subagent").to_owned()
+            peek.detail = cn.app.chat.tools.first(tool.input, ["subagent_type", "agent"]).to_owned()
+            let prompt = cn.app.chat.tools.first(tool.input, ["prompt"])
+            if !prompt.is_empty() { section(mut body, "**${cx.theme.tr("toolCall.task.sections.prompt")}**\n\n${cut(prompt, PEEK_UNITS / 2)}") }
+            if !cn.app.chat.tools.detached(tool) && !tool.output.is_empty() { section(mut body, "**${cx.theme.tr("toolCall.task.sections.output")}**\n\n${tool.output}") }
+        } else {
+            let (kind, detail) = cn.app.chat.tools.title(cx.theme, tool)
+            peek.icon = cn.theme.tool_icon(tool.name)
+            peek.title = kind
+            peek.detail = detail
+            let files = ""
+            for i in 0..cn.app.chat.tools.files(tool) {
+                let .Some(f) = cn.app.chat.tools.file(tool, i) else { continue }
+                let path = cn.app.chat.tools.first(f, ["file", "relativePath", "filePath", "path"])
+                if !path.is_empty() && files.len() < PEEK_UNITS / 2 { files.push("- `$path`\n") }
+            }
+            section(mut body, files)
+            let (out, lang) = cn.app.chat.tools.output(tool)
+            let said: view str = if tool.error.is_empty() { out[..] } else { tool.error[..] }
+            if !said.trim().is_empty() { section(mut body, fenced(cut(said, PEEK_UNITS), lang)) }
+        }
+    } else {
+        body = s.excerpt(t, x, PEEK_UNITS)
+        let tool = s.marks.tool(x)
+        if x.block == .Tool && !body.is_empty() {
+            peek.icon = cn.theme.tool_icon(tool)
+            peek.title = tool.to_owned()
+        }
+    }
+    if peek.title.is_empty() && body.is_empty() { .None } else { .Some((peek, body)) }
+}
+
+/// Between two pictures: lays the preview out. Says whether its height changed.
+priv fn lay(mut peek: Peek, host: u64) -> bool needs { ui.WindowHost } {
+    let stale = if peek.fonts is .Some(f) { f.0 != host } else { true }
+    if stale {
+        peek.fonts = .Some((host, cn.richtext.Fonts.new(host, cn.app.rich.faces())))
+        peek.page.touch()
+    }
+    if peek.fonts is .Some(f) { peek.page.layout(f.1, cn.app.rich.space(), PEEK_W - 2.0 * PEEK_PAD) } else { false }
+}
+
+pub fn draw_peek(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let title = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("peek", ui.Box { w: .Fixed(PEEK_W), gap: 6.0, pad: ui.Insets.all(PEEK_PAD) }) { mut v =>
+        if !s.peek.title.is_empty() {
+            v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                cn.theme.icon(mut v, "glyph", s.peek.icon, 12.0, c.text_muted)
+                v.text_box("title", s.peek.title, .Hug, .Hug, title)
+                v.text_box("detail", s.peek.detail, .Fill, .Fixed(16.0), muted)
+            }
+        }
+        v.col("body", ui.Box { max_h: PEEK_H, style: clip }) { mut v =>
+            let .Some(f) = s.peek.fonts else { return }
+            let h = s.peek.page.height()
+            v.stack("text", ui.Box { h: .Fixed(h) }) { mut v =>
+                s.peek.page.draw(mut v, f.1, cn.app.rich.inks(cx.theme), cn.app.rich.space(), 0, 0.0, std.f32.min(h, PEEK_H), .None, { _, _, _ => () })
+            }
+        }
+    }
+}

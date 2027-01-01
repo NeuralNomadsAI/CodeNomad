@@ -180,25 +180,10 @@ priv fn draw_mark(s: State, cx: cn.app.Cx, p: cn.app.Project, i: u64, mut v: ui.
     v.on_input { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
         match ev.kind {
             .Move => if over { .Pass } else { .Send(.Hover { at: i, id }) }
-            .Leave => .Send(.Leave { at: i })
+            .Leave | .Blur => .Send(.Leave { at: i })
+            // The keyboard on a mark previews it as the pointer does.
+            .Focus => .Send(.Hover { at: i, id })
             _ => .Pass
         }
-    }
-}
-
-/// The excerpt beside a hovered mark.
-pub fn draw_peek(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
-    let c = cx.theme.c
-    let .Some(i) = s.hover else { return }
-    if i >= s.marks.len() { return }
-    let x = s.marks.at(i)
-    let said = s.excerpt(p.data.talk, x, 600)
-    if said.is_empty() { return }
-    let head = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_muted) })
-    let body = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
-    v.col("peek", ui.Box { w: .Fixed(360.0), gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        let tool = s.marks.tool(x)
-        if x.block == .Tool && tool.len() > 0 { v.text("tool", tool, head) }
-        v.text_box("body", said, .Fill, .Hug, body)
     }
 }
