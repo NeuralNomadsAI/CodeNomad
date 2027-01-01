@@ -68,6 +68,8 @@ const SERVER_SPEC: Spec = Spec {
 static SERIAL: std::sync::LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
 
+static LOGIN_UNIT_REVIVE_CLAIM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 async fn run_serialized<T: Send + 'static>(
     lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     work: impl std::future::Future<Output = Result<T, Error>> + Send + 'static,
@@ -160,14 +162,59 @@ fn legacy_owner(spec: Spec) -> Option<platform::Owner> {
     spec.is_default_folder().then(|| host_owner(OPENCODE_SPEC)).flatten()
 }
 
-/// Revives the OpenCode login entry when systemd left it `failed` (for example a
-/// start-limit lock-out): `Started` when this call started the unit, `Registering`
-/// when an owned unit is already running but may not have registered its daemon
-/// yet. No-op (`Idle`) on Windows and macOS and under test/bench isolation, where
-/// `host_owner` is `None`.
-pub(crate) async fn revive_opencode_login() -> LoginUnitRevival {
-    let Some(owner) = host_owner(OPENCODE_SPEC) else { return LoginUnitRevival::Idle };
-    owner.revive_failed().await.unwrap_or(LoginUnitRevival::Idle)
+/// Revives the OpenCode login entry when systemd left it `failed` (a start-limit
+/// lock-out), gated on the acquisition: only a standalone server, only a unit whose
+/// `ExecStart` is the binary acquisition is about to run, only when the unit's
+/// environment covers what the lazy spawn would set, at most once per process.
+/// No-op (`Idle`) on Windows/macOS and under test/bench isolation.
+pub(crate) async fn revive_opencode_login(
+    lifecycle: &super::daemon::Lifecycle,
+    environment: &[(String, String)],
+) -> LoginUnitRevival {
+    revive_opencode_login_with(
+        crate::config::desktop_daemon(),
+        host_owner(OPENCODE_SPEC).as_ref(),
+        std::path::Path::new(&lifecycle.binary),
+        environment,
+        &LOGIN_UNIT_REVIVE_CLAIM,
+    )
+    .await
+}
+
+/// Whether the daemon systemd would start receives every `(key, value)` the lazy spawn
+/// would pass in `environment`: a variable the unit's `Environment=` lines pin must match
+/// what acquisition would set (the pins override the login session), and every variable
+/// the profile sets beyond the inherited session environment must be pinned in the unit
+/// (the session delivers the inherited rest; the artifacts carry only `PATH` by design).
+fn unit_environment_covers(
+    environment: &[(String, String)],
+    inherited: &[(String, String)],
+    pinned: &[(String, String)],
+) -> bool {
+    pinned.iter().all(|pair| environment.contains(pair))
+        && environment.iter().all(|pair| inherited.contains(pair) || pinned.contains(pair))
+}
+
+async fn revive_opencode_login_with<O: LoginOwner>(
+    desktop_daemon: bool,
+    owner: Option<&O>,
+    expected_binary: &std::path::Path,
+    environment: &[(String, String)],
+    claim: &std::sync::atomic::AtomicBool,
+) -> LoginUnitRevival {
+    // Desktop-daemon servers migrate or remove this entry; they never revive it.
+    if desktop_daemon {
+        return LoginUnitRevival::Idle;
+    }
+    let Some(owner) = owner else { return LoginUnitRevival::Idle };
+    let Ok(inherited) = super::launch::daemon_environment_with_overrides(None) else {
+        return LoginUnitRevival::Idle;
+    };
+    let pinned = owner.pinned_environment().await;
+    if !unit_environment_covers(environment, &inherited, &pinned) {
+        return LoginUnitRevival::Idle;
+    }
+    owner.revive_failed(expected_binary, claim).await.unwrap_or(LoginUnitRevival::Idle)
 }
 
 /// Removes the login entry of a configuration folder that was deleted.
@@ -342,12 +389,24 @@ trait LoginOwner {
         Ok(())
     }
 
+    /// The variables the installed unit's `Environment=` lines pin: the part systemd
+    /// hands the daemon outside the login session.
+    async fn pinned_environment(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// `reset_failed` plus starting the entry again when systemd left it `failed`
     /// (a start-limit lock-out): `Started` when this call started the unit,
     /// `Registering` when an owned unit is already active or activating but its
     /// daemon may not be discoverable yet, `Idle` when there is nothing to wait
-    /// for. Never touches foreign artifacts.
-    async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
+    /// for. Only a unit whose installed target is `expected_binary` is considered,
+    /// and `claim` is swapped only at the last moment before the reset — one
+    /// revival per process. Never touches foreign artifacts.
+    async fn revive_failed(
+        &self,
+        _expected_binary: &std::path::Path,
+        _claim: &std::sync::atomic::AtomicBool,
+    ) -> Result<LoginUnitRevival, Failure> {
         Ok(LoginUnitRevival::Idle)
     }
 }

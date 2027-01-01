@@ -151,17 +151,43 @@ impl Owner {
         Ok(())
     }
 
+    /// The `Environment=` variables the installed unit pins.
+    pub async fn pinned_environment(&self) -> Vec<(String, String)> {
+        if self.wanted.is_none() || !matches!(self.entry().await, Ok(InstalledEntry::Owned { .. })) {
+            return Vec::new();
+        }
+        self.content().ok().flatten().map(|text| unit_pinned_environment(&text)).unwrap_or_default()
+    }
+
     /// `reset-failed` plus `start` on an owned, linked unit in systemd's `failed`
     /// state (a start-limit lock-out): `Started` when this call started the unit,
     /// `Registering` when the unit is already active or activating (its daemon may
-    /// not be discoverable yet), `Idle` when there is nothing to wait for.
+    /// not be discoverable yet), `Idle` when there is nothing to wait for. Only a
+    /// unit whose `ExecStart` runs `expected_binary` is considered, and `claim` is
+    /// spent only when the unit would be started — at most one revival per process.
     /// Best-effort; every failure is logged and swallowed.
-    pub async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
+    pub async fn revive_failed(
+        &self,
+        expected_binary: &std::path::Path,
+        claim: &std::sync::atomic::AtomicBool,
+    ) -> Result<LoginUnitRevival, Failure> {
         if self.wanted.is_none() || !matches!(self.entry().await?, InstalledEntry::Owned { .. }) {
+            return Ok(LoginUnitRevival::Idle);
+        }
+        // Only a unit that runs the executable acquisition is about to start: a different
+        // `ExecStart` (another selection, a hand-edited unit) is left to its owner.
+        let Some(target) = self.content()?.as_deref().and_then(unit_exec_start) else {
+            return Ok(LoginUnitRevival::Idle);
+        };
+        if !super::same_exe_path(&target, expected_binary) {
             return Ok(LoginUnitRevival::Idle);
         }
         match self.active_state().await.as_deref() {
             Some("failed") => {
+                // Spend the one revival this process may perform, then clear the failure.
+                if claim.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    return Ok(LoginUnitRevival::Idle);
+                }
                 let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
                 match systemctl(&["start", self.spec.systemd_unit]).await {
                     Ok(_) => Ok(LoginUnitRevival::Started),
@@ -194,8 +220,16 @@ impl super::LoginOwner for Owner {
         self.reset_failed().await
     }
 
-    async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
-        self.revive_failed().await
+    async fn pinned_environment(&self) -> Vec<(String, String)> {
+        self.pinned_environment().await
+    }
+
+    async fn revive_failed(
+        &self,
+        expected_binary: &std::path::Path,
+        claim: &std::sync::atomic::AtomicBool,
+    ) -> Result<LoginUnitRevival, Failure> {
+        self.revive_failed(expected_binary, claim).await
     }
 }
 
@@ -293,6 +327,28 @@ fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, F
     Ok(format!(
         "[Unit]\nDescription={description}\n{condition}StartLimitIntervalSec=120s\nStartLimitBurst=5\n\n[Service]\nType=simple\n{environment}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
     ))
+}
+
+/// The executable the unit's `ExecStart=` runs: the first word, unquoted and
+/// unescaped the way `unit_for` wrote it.
+fn unit_exec_start(text: &str) -> Option<PathBuf> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("ExecStart="))
+        .and_then(super::appimage_stage::parse_systemd_exec_start)
+}
+
+/// The variables the unit's `Environment=` lines pin, unescaped the way `unit_for`
+/// wrote them (`\\`, `\"`, `%%`; names are never escaped).
+fn unit_pinned_environment(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let value = line.strip_prefix("Environment=\"")?.strip_suffix('"')?;
+            let (name, value) = value.split_once('=')?;
+            let unescape =
+                |s: &str| s.replace("\\\\", "\u{0}").replace("\\\"", "\"").replace("%%", "%").replace('\u{0}', "\\");
+            Some((name.to_owned(), unescape(value)))
+        })
+        .collect()
 }
 
 #[test]
@@ -487,29 +543,85 @@ async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone(
     let wants = root.join("default.target.wants").join("codenomad-server-login.service");
     let owner = Owner { spec: super::SERVER_SPEC, file: unit_file.clone(), wanted: Some(wants) };
     let launch = super::server_launch_for("/fixture/codenomad-rs");
+    let claim = std::sync::atomic::AtomicBool::new(false);
 
     // Absent entry: nothing to reset or revive.
-    assert_eq!(owner.revive_failed().await, Ok(LoginUnitRevival::Idle));
+    assert_eq!(
+        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        Ok(LoginUnitRevival::Idle)
+    );
     assert_eq!(owner.reset_failed().await, Ok(()));
 
     // Foreign unit file: never queried, never started.
     std::fs::create_dir_all(root.join("default.target.wants")).unwrap();
     std::fs::write(&unit_file, "[Unit]\nDescription=User custom service\n\n[Service]\nExecStart=/opt/custom\n")
         .unwrap();
-    assert_eq!(owner.revive_failed().await, Ok(LoginUnitRevival::Idle));
+    assert_eq!(
+        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        Ok(LoginUnitRevival::Idle)
+    );
     assert_eq!(owner.reset_failed().await, Ok(()));
     std::fs::remove_file(&unit_file).unwrap();
 
     // Owned unit file without the wants link: entry() reports Absent, systemd is never queried.
     owner.write_artifact(&launch).unwrap();
-    assert_eq!(owner.revive_failed().await, Ok(LoginUnitRevival::Idle));
+    assert_eq!(
+        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        Ok(LoginUnitRevival::Idle)
+    );
     assert_eq!(owner.reset_failed().await, Ok(()));
 
     // A macOS plist owner (no systemd) is never revived.
     let plist = Owner { spec: super::SERVER_SPEC, file: root.join("server.plist"), wanted: None };
     plist.install(&launch).await.unwrap();
-    assert_eq!(plist.revive_failed().await, Ok(LoginUnitRevival::Idle));
+    assert_eq!(
+        plist.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        Ok(LoginUnitRevival::Idle)
+    );
     assert_eq!(plist.reset_failed().await, Ok(()));
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn opencode_unit_exec_start_round_trips() {
+    let launch = Launch {
+        command: "/home/josé user/Code & $files%\"\\opencode".into(),
+        args: vec!["serve".into(), "--service".into()],
+    };
+    let unit = unit_for(super::OPENCODE_SPEC, &launch, Some("/opt/code:/bin")).unwrap();
+    assert_eq!(unit_exec_start(&unit).as_deref(), Some(std::path::Path::new(&launch.command)));
+}
+
+#[test]
+fn unit_environment_lines_round_trip() {
+    let spec =
+        Spec { env: &[("CLI_CONFIG", "/home/josé user/a & <b> 100% $x \"y\"/config.yaml")], ..super::SERVER_SPEC };
+    let launch = super::server_launch_for("/opt/codenomad-rs");
+    let unit = unit_for(spec, &launch, Some("/usr/bin")).unwrap();
+    let mut pinned = unit_pinned_environment(&unit);
+    assert_eq!(pinned.remove(0), ("PATH".to_owned(), "/usr/bin".to_owned()));
+    assert_eq!(pinned, vec![("CLI_CONFIG".to_owned(), "/home/josé user/a & <b> 100% $x \"y\"/config.yaml".to_owned())]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn revive_refuses_a_unit_whose_execstart_runs_another_binary() {
+    let root = crate::shared::test_dir("login-unit-revive-binary");
+    let unit_file = root.join("codenomad-opencode-login.service");
+    let wants = root.join("default.target.wants").join("codenomad-opencode-login.service");
+    std::fs::create_dir_all(root.join("default.target.wants")).unwrap();
+    let owner = Owner { spec: super::OPENCODE_SPEC, file: unit_file.clone(), wanted: Some(wants.clone()) };
+    let launch = Launch { command: "/fixture/opencode".into(), args: vec!["serve".into(), "--service".into()] };
+    owner.write_artifact(&launch).unwrap();
+    std::os::unix::fs::symlink(&unit_file, &wants).unwrap();
+    let claim = std::sync::atomic::AtomicBool::new(false);
+    // The unit runs another executable: revive refuses before querying systemd,
+    // and the once-per-process claim is not spent.
+    assert_eq!(
+        owner.revive_failed(std::path::Path::new("/elsewhere/opencode"), &claim).await,
+        Ok(LoginUnitRevival::Idle)
+    );
+    assert!(!claim.load(std::sync::atomic::Ordering::SeqCst));
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -225,7 +225,7 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                             // A dead login unit is revived here: two discoveries found no daemon, so
                             // starting it cannot race a live one, and the binary the unit names is the
                             // one acquisition is about to use.
-                            match revive_login_unit(&lifecycle, deadline).await {
+                            match revive_login_unit(&lifecycle, &environment, deadline).await {
                                 Some(found) => found,
                                 None => match lifecycle.start_with_env(&environment, deadline).await {
                                     Ok(found) => found,
@@ -302,8 +302,12 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
 /// daemon systemd started — a unit this call started (`Started`) or one already
 /// active but possibly not yet registered (`Registering`). `None` keeps acquisition
 /// on the lazy-spawn path.
-async fn revive_login_unit(lifecycle: &daemon::Lifecycle, deadline: Instant) -> Option<Endpoint> {
-    match super::login_start::revive_opencode_login().await {
+async fn revive_login_unit(
+    lifecycle: &daemon::Lifecycle,
+    environment: &[(String, String)],
+    deadline: Instant,
+) -> Option<Endpoint> {
+    match super::login_start::revive_opencode_login(lifecycle, environment).await {
         super::login_start::LoginUnitRevival::Idle => return None,
         // A started unit forks before its daemon registers, and a boot-revived
         // legacy unit is already active; both need the same bounded wait before

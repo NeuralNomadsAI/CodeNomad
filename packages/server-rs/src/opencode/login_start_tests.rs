@@ -15,6 +15,9 @@ struct CountingOwner {
     removes: AtomicUsize,
     resets: AtomicUsize,
     revives: AtomicUsize,
+    starts: AtomicUsize,
+    pinned: std::sync::Mutex<Vec<(String, String)>>,
+    revived_binary: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 impl CountingOwner {
@@ -31,6 +34,9 @@ impl CountingOwner {
             removes: AtomicUsize::new(0),
             resets: AtomicUsize::new(0),
             revives: AtomicUsize::new(0),
+            starts: AtomicUsize::new(0),
+            pinned: std::sync::Mutex::new(Vec::new()),
+            revived_binary: std::sync::Mutex::new(None),
         }
     }
 }
@@ -64,8 +70,22 @@ impl LoginOwner for CountingOwner {
         Ok(())
     }
 
-    async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
+    async fn pinned_environment(&self) -> Vec<(String, String)> {
+        self.pinned.lock().unwrap().clone()
+    }
+
+    async fn revive_failed(
+        &self,
+        expected_binary: &std::path::Path,
+        claim: &AtomicBool,
+    ) -> Result<LoginUnitRevival, Failure> {
         self.revives.fetch_add(1, Ordering::SeqCst);
+        // Mirrors the owner contract: only a revival that would start the unit spends the claim.
+        if claim.swap(true, Ordering::SeqCst) {
+            return Ok(LoginUnitRevival::Idle);
+        }
+        *self.revived_binary.lock().unwrap() = Some(expected_binary.to_owned());
+        self.starts.fetch_add(1, Ordering::SeqCst);
         Ok(LoginUnitRevival::Started)
     }
 }
@@ -521,7 +541,79 @@ async fn startup_refresh_only_rewrites_own_entry_or_a_broken_target() {
 
 #[tokio::test]
 async fn acquire_revival_never_touches_the_host_login_unit_in_tests() {
-    assert_eq!(revive_opencode_login().await, LoginUnitRevival::Idle);
+    let lifecycle = crate::opencode::daemon::Lifecycle::new("opencode".into(), reqwest::Client::new());
+    assert_eq!(revive_opencode_login(&lifecycle, &[]).await, LoginUnitRevival::Idle);
+}
+
+#[test]
+fn unit_environment_covers_requires_pins_to_match_and_deltas_to_be_pinned() {
+    let inherited = vec![("PATH".to_owned(), "/bin".to_owned())];
+    // The profile pins nothing: the session environment already provides everything.
+    assert!(unit_environment_covers(&inherited, &inherited, &[]));
+    // A profile override the unit does not pin: the systemd daemon would miss it.
+    let level = vec![("OPENCODE_LOG_LEVEL".to_owned(), "debug".to_owned())];
+    assert!(!unit_environment_covers(&level, &inherited, &[]));
+    // The unit pins a PATH the acquisition would not set: it would override the session.
+    let stale = vec![("PATH".to_owned(), "/login/PATH".to_owned())];
+    assert!(!unit_environment_covers(&inherited, &inherited, &stale));
+    // A pinned variable the acquisition keeps: unit and lazy spawn agree.
+    let agree = vec![("PATH".to_owned(), "/bin".to_owned())];
+    assert!(unit_environment_covers(&inherited, &inherited, &agree));
+    // A profile override the unit pins with the same value.
+    let pinned = vec![("OPENCODE_LOG_LEVEL".to_owned(), "debug".to_owned())];
+    assert!(unit_environment_covers(&level, &[], &pinned));
+}
+
+#[tokio::test]
+async fn acquire_revival_scopes_to_standalone_servers_and_matches_the_unit_environment() {
+    let binary = std::path::Path::new("/fixture/opencode");
+    let claim = AtomicBool::new(false);
+    // 1. Desktop-daemon servers never revive: the desktop refresh migrates or removes the entry.
+    let owner = CountingOwner::new(true);
+    revive_opencode_login_with(true, Some(&owner), binary, &[], &claim).await;
+    assert_eq!(owner.revives.load(Ordering::SeqCst), 0);
+    // 2. No owner (test/bench isolation, or a platform without one): idle.
+    assert_eq!(
+        revive_opencode_login_with(false, None::<&CountingOwner>, binary, &[], &claim).await,
+        LoginUnitRevival::Idle
+    );
+    // 3. A profile variable the unit does not pin blocks the revival.
+    let owner = CountingOwner::new(true);
+    let mut environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
+    environment.push(("OPENCODE_LOG_LEVEL".to_owned(), "debug".to_owned()));
+    revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim).await;
+    assert_eq!(owner.revives.load(Ordering::SeqCst), 0);
+    // 4. A pinned PATH the acquisition would not set blocks the revival.
+    let owner = CountingOwner::new(true);
+    *owner.pinned.lock().unwrap() = vec![("PATH".to_owned(), "/login/PATH".to_owned())];
+    revive_opencode_login_with(false, Some(&owner), binary, &[], &claim).await;
+    assert_eq!(owner.revives.load(Ordering::SeqCst), 0);
+    // 5. The inherited environment with nothing pinned revives through the owner,
+    //    handing it the binary the acquisition is about to run.
+    let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
+    let owner = CountingOwner::new(true);
+    assert_eq!(
+        revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim).await,
+        LoginUnitRevival::Started
+    );
+    assert_eq!(owner.revived_binary.lock().unwrap().as_deref(), Some(binary));
+}
+
+#[tokio::test]
+async fn acquire_revival_is_claimed_at_most_once_per_process() {
+    let binary = std::path::Path::new("/fixture/opencode");
+    let claim = AtomicBool::new(false);
+    let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
+    let owner = CountingOwner::new(true);
+    assert_eq!(
+        revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim).await,
+        LoginUnitRevival::Started
+    );
+    assert_eq!(
+        revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim).await,
+        LoginUnitRevival::Idle
+    );
+    assert_eq!(owner.starts.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
