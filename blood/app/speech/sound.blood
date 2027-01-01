@@ -46,14 +46,18 @@ pub layer Mic.Host(move switch: std.sync.Shared<Switch>): Mic needs { cn.host.au
 
 /// The sound the Voice page and spoken replies need.
 pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>): cn.app.settings.speech.Audio
-    needs { cn.host.audio.AudioSys, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    needs { cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     // A recording is asked for, then taken, by the same worker.
     let rate: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let max: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     defer drop_switch(move switch)
 
     fn devices() -> cn.app.settings.speech.Devices {
-        cn.app.settings.speech.Devices { microphone: cn.host.audio.input_available(), playback: cn.host.audio.output_available() }
+        cn.app.settings.speech.Devices {
+            microphone: cn.host.audio.input_available()
+            playback: cn.host.audio.output_available()
+            system_voice: cn.host.system_voice.available()
+        }
     }
     fn record(id: u64, rate_wanted: u64, max_wanted: u64) fails { cn.app.settings.speech.CaptureError } {
         if !cn.host.audio.input_available() { fail .Failed }
@@ -91,6 +95,9 @@ pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>
         if !played { fail cn.app.settings.speech.PlayFailed {} }
     }
     fn halt(id: u64) { switch.with { s => s.cut.store(id, .Release) } }
-    // The device's own voices are not ported.
-    fn speak(text: str, language: str) -> Option<cn.app.settings.speech.Clip> { .None }
+    // Stopping is the playback's: a synthesis whose page moved on is dropped by its id.
+    fn speak(text: str, language: str) -> Option<cn.app.settings.speech.Clip> {
+        let spoken = cn.host.system_voice.synthesize(text, language, { => false })?
+        .Some(cn.app.settings.speech.Clip { mime: "audio/wav", bytes: wav(spoken.pcm.view_of(), spoken.sample_rate.to_u64()) })
+    }
 }

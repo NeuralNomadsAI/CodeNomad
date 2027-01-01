@@ -67,12 +67,12 @@ pub fn Bus.say(b: Bus, move m: Msg) needs { Bell } {
 pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
-pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs(b.jobs) }
 }
 
 /// The one that writes to the profile's folder.
-pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
 }
 
@@ -84,7 +84,7 @@ priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.setti
 }
 
 /// Gives each job that lasts a task of its own.
-pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_longs() }
 }
 

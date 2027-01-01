@@ -60,7 +60,7 @@ test "a recording is wrapped as a WAV and read back, at half the rate when asked
 
 test "a recording stopped before it starts never opens the microphone" {
     let switch = Switch.shared()
-    provide { std.sys.Host, cn.host.audio.AudioSys, std.tasks.PoolTasks } {
+    provide { std.sys.Host, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.tasks.PoolTasks } {
         provide { cn.app.settings.speech.Audio.Host(switch.share()) } {
             cn.app.settings.speech.Audio.finish(7, false)
             let taken = try { cn.app.settings.speech.Audio.take(7)? }
