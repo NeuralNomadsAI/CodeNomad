@@ -1,5 +1,6 @@
-- The panel has no calendar creation or editing (only pause, resume, stop, next wake and past runs), or launch scheduling.
-- The form has no agent, model or thinking choice (`cn.app.composer` has no picker yet), hence no Compare playbook, no workspace choice and no launch date.
+- A schedule takes no followed-conversation event and no existing coordinator session, its criteria cannot be reordered, and it starts in UTC (`cn.host` has no local zone name).
+- A Mission created without a schedule cannot be given one afterwards.
+- The form has no agent, model or thinking choice (`cn.app.composer` has no picker yet), hence no Compare playbook and no workspace choice.
 - The reader shows no activity, earlier or late results, sub-Mission groups, camera (zoom, pan) or "ask the coordinator".
 - Long texts are one-line fields in the form and the step editor (`cn.richtext.Input` is not wired).
 - A remote server with no saved configurations does not offer the host's.
