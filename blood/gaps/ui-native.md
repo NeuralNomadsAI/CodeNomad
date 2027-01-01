@@ -36,7 +36,7 @@ Our application contains four C files of `pkg/ui/win`, 15,900 lines. Blood can d
 
 From the top down: the window calls graphics and accessibility, graphics calls text, and nothing calls back up. Blood then always calls the C that is left. The other order would need an exported function for each of the 59 calls between these files.
 
-1. **Clipboard** (115 lines of `shell_win.c`): no callback, no COM. The proof, in the fork's branch `ui-blood-clipboard`.
+1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 60 lines of Blood for 115 of C, with opening and frames unchanged.
 2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step, because all of it shares the state of a window. First what needs no state: appearance, keys, sizes, displays.
 3. **Graphics** (`d3d12_win.c`), with opening and frames measured before and after.
 4. **Text** (`text_win.c`).
@@ -44,7 +44,7 @@ From the top down: the window calls graphics and accessibility, graphics calls t
 
 About one line of Blood replaces one of C: the notifications went from 360 lines, C and Blood together, to 254, and WebView2 from 764 of C to 910.
 
-Each step is a branch of the fork, and keeps `ui`'s own tests: the 28 of `win_shell_tests.blood`, the pictures compared to the level, the opening (`tools/opening.ps1`) and the frames (`tools/heavy.ps1`). Tests that read the C source, as the clipboard's does, are written again in Blood.
+Each step is a branch of the fork, and keeps `ui`'s own tests: the 28 of `win_shell_tests.blood`, the pictures compared to the level, the opening (`tools/opening.ps1`) and the frames (`tools/heavy.ps1`). Tests that read the C source are written again in Blood, on a real window.
 
 ## What could stop it
 

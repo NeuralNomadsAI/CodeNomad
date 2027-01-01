@@ -46,7 +46,9 @@ try {
     "$(@(Get-Process blood, clang, lld-link, rustc -ErrorAction SilentlyContinue).Count) builds still running, processor at $([int](Get-CimInstance Win32_Processor).LoadPercentage) %, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
     # The first start of each fills the disk's cache and does not count.
     for ($n = 0; $n -le $Starts; $n++) {
-        foreach ($app in $Apps) {
+        # Each in turn goes first: the place in the round shows in the times.
+        foreach ($k in 0..($Apps.Count - 1)) {
+            $app = $Apps[($k + $n) % $Apps.Count]
             # Five minutes at most with the machine.
             if (((Get-Date) - $held).TotalSeconds -gt 280) { break }
             New-Profile; $name = [IO.Path]::GetFileNameWithoutExtension($app)
