@@ -10,18 +10,18 @@ Package {
     ffi: Ffi {
         symbols: ["cw_*", "cn_webview_*", "blood_win_hwnd_for_host", "GetWindow", "SetFocus", "GetFocus", "IsChild", "SendMessageW"]
         windows: Link {
-            c_sources: ["native/win.c"]
+            c_sources: ["native/win.c", "native/place_win.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
             libs: ["user32", "ole32", "uuid", "advapi32", "comctl32"]
         }
         macos: Link {
-            c_sources: ["native/mac.m"]
+            c_sources: ["native/mac.m", "native/place_mac.m"]
             c_flags: ["-std=c23", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
             frameworks: ["AppKit", "WebKit"]
         }
         // The headers' folders differ among distributions; a missing one is skipped. Blood refuses Fedora's (/usr/lib64).
         linux: Link {
-            c_sources: ["native/linux.c"]
+            c_sources: ["native/linux.c", "native/place_linux.c"]
             c_flags: [
                 "-std=c23", "-D_GNU_SOURCE", "-O2", "-Wall", "-Wextra", "-Werror", "-I/usr/include/webkitgtk-4.1", "-I/usr/include/gtk-3.0",
                 "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/aarch64-linux-gnu/glib-2.0/include",

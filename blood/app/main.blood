@@ -3,7 +3,7 @@
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.panels.QuickJs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
             // One window per profile, unless an address names the server.
@@ -124,7 +124,7 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.panels.QuickJs, cn.app.platform.desktop.Windowing } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let profile = profile()
@@ -135,8 +135,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
         a.wins[0].panels = cn.app.Panels { chosen: a.widths }
     }
     let widths = a.widths
-    if a.cx.store is .Some(s) && (s.restore_enabled() catch { _ => false }) && (s.load(cn.app.WINDOWS_FILE, cn.app.WINDOWS_LIMIT) catch { _ => Option<Vec<u8>>.None }) is .Some(bytes) { a.kept = cn.app.decode_windows(bytes) }
     a.right_tabs.load()
+    if a.cx.store is .Some(s) { a.reopen(cn.app.read_layouts(s)) }
     a.launch = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     // Each profile is a sender of its own, as in the Rust application.
     let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
@@ -144,7 +144,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     let posted: Vec<cn.host.notifications.Presented> = Vec.new_linear<cn.host.notifications.Presented>()
     a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
-    let desktop = cn.app.platform.desktop.Keeper.new(if a.cx.store is .Some(s) { s.dir.clone() } else { "" }, cn.app.TITLE)
+    let desktop = cn.app.platform.desktop.Keeper.new(cn.app.TITLE)
     a.cx.zone = cn.host.date.local_time_zone() ?? "UTC"
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
@@ -164,7 +164,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                     sh.on_close(.CloseWindow { win: w.id })
                     continue
                 }
-                let size = if w.settings { ui.Size { w: 1100.0, h: 760.0 } } else { ui.Size { w: cn.app.WINDOW_W, h: 800.0 } }
+                let size = if w.settings { ui.Size { w: 1100.0, h: 760.0 } } else { w.size ?? ui.Size { w: cn.app.WINDOW_W, h: 800.0 } }
                 let title: view str = if w.settings { a.cx.theme.tr("settings.title") } else { cn.app.TITLE }
                 sh.window_with(w.id, title, ui.app.WindowSpec {
                     kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 360.0, h: 480.0 }) }
@@ -269,15 +269,12 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                 }
             }
         }
-        desktop.tick(on_desktop(a), a.cx.now)
-        if !a.server.is_empty() && a.cx.store is .Some(s) && a.wins.any({ w => !w.settings }) {
-            let now = a.arrangement()
-            if !(a.kept.get_view(a.server) is .Some(was) && was == now) {
-                a.kept.insert(a.server.clone(), now)
-                let _ = try s.save(a.cx.generation, cn.app.WINDOWS_FILE, cn.app.WINDOWS_LIMIT, cn.app.encode_windows(a.kept))
-            }
+        for w in mut a.wins {
+            if w.is_main() && r.window(w.id) is .Some(info) { follow(mut w, r.window_handle(w.id), info) }
         }
         a.right_tabs.flush()
+        if a.moved() { let _ = r.send(mut a, front, .LayoutMoved) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
+        desktop.tick(on_desktop(a))
         if widths != a.widths && a.cx.store is .Some(s) {
             widths = a.widths
             let _ = try cn.app.platform.storage.save_file(s.dir, cn.app.WIDTHS_FILE, 8192, std.bytes.of_str(cn.app.encode_widths(widths)))
@@ -297,6 +294,20 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
         }
     }
     0
+}
+
+/// Puts a window where it was left, then notes where the user puts it.
+priv fn follow(mut w: cn.app.Win, host: u64, info: ui.WindowInfo) needs { cn.webview.Places } {
+    let now = cn.webview.standing(host)
+    if w.placed < 2 {
+        w.placed += 1
+        // Once more: a display with another scale changes the size on the way.
+        if w.stands is .Some(was) && now != w.stands && cn.webview.stand(host, was) { return }
+        w.placed = 2
+    }
+    w.stands = now
+    let usual = now is .None || (now is .Some(s) && !s.maximized)
+    if usual && info.w >= 360.0 && info.h >= 360.0 { w.size = .Some(ui.Size { w: info.w, h: info.h }) }
 }
 
 /// Opens a web address with the system's handler, without a shell to interpret it.

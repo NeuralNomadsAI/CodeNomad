@@ -1,0 +1,294 @@
+/// What the windows show, kept from one launch to the next: their place, their panels, and their tabs in order.
+///
+/// A tab that comes back is `away` until the server has a workspace for its folder. It gets one when the
+/// server lists it, else when the tab is on screen.
+namespace cn.app
+
+pub const LAYOUT_FILE: str = "windows.json"
+const LAYOUT_LIMIT: u64 = 1_048_576
+const MAX_SERVERS: u64 = 8
+const MAX_WINS: u64 = 16
+const MAX_TABS: u64 = 64
+/// Nothing is written while it still changes.
+const LAYOUT_MS: i64 = 500
+
+@derive(Eq)
+pub struct SavedTab { pub key: str, pub path: str, pub name: str, pub session: str = "" }
+
+@derive(Eq)
+pub struct SavedWin {
+    pub size: Option<ui.Size> = .None
+    pub stands: Option<cn.webview.Standing> = .None
+    pub wanted: [bool; 2] = [true, true]
+    pub panel: Area = .Status
+    pub tabs: Vec<SavedTab> = []
+    /// The tab on screen, or `tabs.len()` for the launcher.
+    pub at: u64 = 0
+}
+
+/// The windows of one server; `""` until it says who it is.
+@derive(Eq)
+pub struct Layout { pub server: str = "", pub wins: Vec<SavedWin> = [] }
+
+pub fn App.layout(a: App) -> Layout {
+    let out = Layout { server: a.server.clone() }
+    for w in a.wins {
+        if !w.is_main() { continue }
+        let s = SavedWin { size: w.size, stands: w.stands, wanted: w.panels.wanted, panel: w.panel, at: a.tabs.len() }
+        for t in a.tabs {
+            let p: view Project = t.project
+            if p.win != w.id { continue }
+            if p.tab == w.tab { s.at = s.tabs.len() }
+            s.tabs.push(SavedTab { key: p.key.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone() ?? p.data.wanted.clone() ?? "" })
+        }
+        s.at = std.num.min<u64>(s.at, s.tabs.len())
+        out.wins.push(s)
+    }
+    out
+}
+
+/// At launch, before the first window: shows what was there, on the server used last.
+pub fn App.reopen(mut a: App, move saved: Vec<Layout>) {
+    a.layouts = saved
+    if a.layouts.is_empty() { return }
+    a.server = a.layouts[0].server.clone()
+    a.show(a.layouts[0].clone(), true)
+    a.kept = a.layout()
+    a.noted = a.kept.clone()
+}
+
+/// Puts the tabs of `l` in the windows, `place` the windows too.
+priv fn App.show(mut a: App, move l: Layout, place: bool) {
+    for s in l.wins {
+        let free = a.wins.find_index { w => w.is_main() && a.tabs_in(w.id).is_empty() && !w.filled }
+        let i = free ?? {
+            let id = a.fresh()
+            a.wins.push(Win { id, panels: Panels { chosen: a.widths } })
+            a.wins.len() - 1
+        }
+        let win = a.wins[i].id
+        a.wins[i].filled = true
+        if place || free is .None {
+            a.wins[i].size = s.size
+            a.wins[i].stands = s.stands
+            a.wins[i].panel = s.panel
+            a.wins[i].panels.wanted = s.wanted
+        }
+        for k in 0..s.tabs.len() {
+            let t: view SavedTab = s.tabs[k]
+            if a.tabs.any({ x => x.project.key == t.key }) { continue }
+            let id = a.fresh()
+            let project = Project { tab: id, key: t.key.clone(), win, workspace: "", name: t.name.clone(), path: t.path.clone(), away: true }
+            project.data.wanted = .Some(t.session.clone())
+            a.tabs.push(Tab { project })
+            a.cx.keys.push(t.key.clone())
+            if k == s.at { a.wins[i].tab = id }
+        }
+    }
+    for w in mut a.wins { w.filled = false }
+}
+
+/// The server answers: each tab finds its workspace again. `projects` are those it has open.
+fn App.meet(mut a: App, who: Option<str>, projects: Vec<cn.app.link.Found>, mut cmds: ui.Cmds<Msg>) {
+    let server = who.clone() ?? a.server.clone()
+    if server != a.server {
+        if !a.server.is_empty() {
+            // The tabs of another server wait for it.
+            a.layouts = merge_layouts(a.layouts, a.layout())
+            while !a.tabs.is_empty() { part(mut a, 0) }
+            for w in mut a.wins { w.tab = 0; w.popups.clear() }
+        }
+        a.server = server.clone()
+        if a.tabs.is_empty() && a.layouts.find_index({ l => l.server == server }) is .Some(i) { a.show(a.layouts[i].clone(), false) }
+    }
+    let known = a.layouts.any { l => l.server == server }
+    if who == .Some("") || (a.tabs.is_empty() && !known) {
+        // Nothing is remembered of it, or it doesn't say who it is: what it has open is a start.
+        let first = a.wins.find_index { w => w.is_main() } ?? return
+        let tab = a.wins[first].tab
+        for p in projects { perform(mut a, tab, .Shell, .OpenProject { workspace: p.workspace.clone(), name: p.name.clone(), path: p.path.clone() }, mut cmds) }
+        return
+    }
+    for i in 0..a.tabs.len() {
+        let (workspace, path) = (a.tabs[i].project.workspace.clone(), a.tabs[i].project.path.clone())
+        let same = projects.find_index { p => p.workspace == workspace }
+        if same is .None { same = projects.find_index { p => cn.client.server_path.same(p.path, path) } }
+        if same is .Some(k) {
+            a.attach(i, projects[k].workspace, projects[k].name, projects[k].path, mut cmds)
+        } else {
+            a.tabs[i].project.away = true
+            a.tabs[i].project.opening = false
+            a.tabs[i].project.why = ""
+            a.tabs[i].project.backend = .None
+        }
+    }
+}
+
+fn App.attach(mut a: App, i: u64, workspace: str, name: str, path: str, mut cmds: ui.Cmds<Msg>) {
+    let was = a.tabs[i].project.away
+    a.tabs[i].project.away = false
+    a.tabs[i].project.opening = false
+    a.tabs[i].project.why = ""
+    a.tabs[i].project.workspace = workspace.clone()
+    a.tabs[i].project.name = name.clone()
+    a.tabs[i].project.path = path.clone()
+    a.tabs[i].project.backend = a.cx.backend_in(workspace)
+    if was && a.cx.link == .Online { tell_one(mut a, i, .Online, mut cmds) }
+}
+
+/// Asks for a workspace for the tabs on screen that have none.
+fn App.fetch_away(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    if a.cx.link != .Online { return }
+    for i in 0..a.tabs.len() {
+        let p: view Project = a.tabs[i].project
+        if !p.away || p.opening || !p.why.is_empty() || a.is_hidden(i) { continue }
+        let m: cn.app.link.Msg = .Reopen { tab: p.tab, path: p.path.clone(), name: p.name.clone() }
+        a.tabs[i].project.opening = true
+        cmds.send(.In { tab: 0, msg: .Link { msg: m } })
+    }
+}
+
+/// Writes the layout, unless it is what the disk has.
+fn App.keep_layout(mut a: App) {
+    let .Some(store) = a.cx.store else { return }
+    if a.noted == a.kept { return }
+    a.kept = a.noted.clone()
+    a.layouts = merge_layouts(a.layouts, a.kept)
+    a.work.push(Work { tab: 0, job: .State { job: .Layout { store: store.clone(), layout: a.kept.clone() } }, backend: .None })
+}
+
+/// Whether the layout changed since it was last looked at. It is written once it stops.
+pub fn App.moved(mut a: App) -> bool {
+    if a.leaves || a.cx.store is .None { return false }
+    let now = a.layout()
+    if now == a.noted { return false }
+    a.noted = now
+    true
+}
+
+/// What a tab without a workspace shows: its folder, and why it didn't open.
+fn draw_away(a: App, i: u64, mut v: ui.View<Msg>) {
+    let p: view Project = a.tabs[i].project
+    let t: view cn.theme.Theme = a.cx.theme
+    let tab = p.tab
+    v.col("away", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.text_box("name", p.name, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
+        v.text_box("path", p.path, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) }))
+        if p.why.is_empty() { cn.theme.spinner(mut v, "busy", 16.0, t.c.text_muted); return }
+        v.text_box("why", p.why, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.error) }))
+        v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            cn.app.launcher.button(mut v, t, "retry", t.tr("jobStatus.retry"), true, true, .Reopen { tab })
+            cn.app.launcher.button(mut v, t, "close", t.tr("instanceDisconnected.actions.closeInstance"), false, true, .CloseTab { tab })
+        }
+    }
+}
+
+pub fn read_layouts(s: cn.app.platform.storage.Store) -> Vec<Layout> needs { std.sys.Fs } {
+    let found: Option<Vec<u8>> = try { s.load(LAYOUT_FILE, LAYOUT_LIMIT)? } catch { _ => .None }
+    if found is .Some(bytes) { decode_layouts(bytes) } else { [] }
+}
+
+/// With restore off, only the place of the windows is kept: a window opens where it was, empty.
+pub fn write_layout(s: cn.app.platform.storage.Store, move mine: Layout) needs { std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    let all = s.restore_enabled()?
+    if !all { mine.wins.truncate(1); for w in mut mine.wins { w.tabs = []; w.at = 0 } }
+    s.update(LAYOUT_FILE, LAYOUT_LIMIT) { old =>
+        let before: Vec<Layout> = if old is .Some(bytes) && all { decode_layouts(bytes) } else { [] }
+        encode_layouts(merge_layouts(before, mine))
+    }?
+}
+
+/// The server used last comes first.
+pub fn merge_layouts(old: Vec<Layout>, mine: Layout) -> Vec<Layout> {
+    let out: Vec<Layout> = [mine.clone()]
+    for l in old { if out.len() < MAX_SERVERS && l.server != mine.server && !l.server.is_empty() { out.push(l.clone()) } }
+    out
+}
+
+pub fn encode_layouts(all: Vec<Layout>) -> Vec<u8> {
+    let servers: Vec<std.json.Value> = []
+    for l in all {
+        let wins: Vec<std.json.Value> = []
+        for w in l.wins {
+            let o = std.json.object()
+            if w.size is .Some(s) { o.push("size", numbers([s.w.to_i64(), s.h.to_i64()])) }
+            if w.stands is .Some(p) { o.push("place", numbers([p.x.to_i64(), p.y.to_i64(), p.width.to_i64(), p.height.to_i64(), if p.maximized { 1i64 } else { 0 }])) }
+            o.push("left", .Bool { value: w.wanted[0] })
+            o.push("right", .Bool { value: w.wanted[1] })
+            o.push("panel", cn.client.value.string(panel_name(w.panel)))
+            let tabs: Vec<std.json.Value> = []
+            for t in w.tabs {
+                let x = std.json.object()
+                x.push("key", cn.client.value.string(t.key))
+                x.push("path", cn.client.value.string(t.path))
+                x.push("name", cn.client.value.string(t.name))
+                x.push("session", cn.client.value.string(t.session))
+                tabs.push(x.finish())
+            }
+            o.push("tabs", cn.app.state.list_of(tabs))
+            o.push("at", cn.client.value.number(w.at))
+            wins.push(o.finish())
+        }
+        let o = std.json.object()
+        o.push("server", cn.client.value.string(l.server))
+        o.push("windows", cn.app.state.list_of(wins))
+        servers.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("servers", cn.app.state.list_of(servers))
+    std.bytes.of_str(o.finish().encode())
+}
+
+priv fn numbers(all: [i64]) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for n in all { items.push(std.json.Value.from_i64(n)) }
+    cn.app.state.list_of(items)
+}
+
+/// Whatever can't be read is left out: a damaged file opens fewer things, never none for good.
+pub fn decode_layouts(bytes: [u8]) -> Vec<Layout> {
+    let out: Vec<Layout> = []
+    let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { return out }
+    let .Some(.List { items }) = v.get_view("servers") else { return out }
+    for i in 0..items.len() {
+        if out.len() >= MAX_SERVERS { break }
+        let l = Layout { server: cn.client.value.text(items[i], "server") }
+        if items[i].get_view("windows") is .Some(.List { items: wins }) {
+            for j in 0..wins.len() { if l.wins.len() < MAX_WINS { l.wins.push(decode_win(wins[j])) } }
+        }
+        if !l.wins.is_empty() && !out.any({ x => x.server == l.server }) { out.push(l) }
+    }
+    out
+}
+
+priv fn decode_win(v: std.json.Value) -> SavedWin {
+    let w = SavedWin {}
+    let size = list_in(v, "size")
+    if size.len() == 2 && size[0] >= 360.0 && size[1] >= 360.0 && size[0] <= 16384.0 && size[1] <= 16384.0 { w.size = .Some(ui.Size { w: size[0].to_f32(), h: size[1].to_f32() }) }
+    let p = list_in(v, "place")
+    if p.len() == 5 && p[0..4].all({ n => n >= -100000.0 && n <= 100000.0 }) && p[2] >= 360.0 && p[3] >= 360.0 && p[2] <= 16384.0 && p[3] <= 16384.0 {
+        w.stands = .Some(cn.webview.Standing { x: p[0].to_i32(), y: p[1].to_i32(), width: p[2].to_i32(), height: p[3].to_i32(), maximized: p[4] != 0.0 })
+    }
+    w.wanted = [cn.client.bool_at(v, "left") ?? true, cn.client.bool_at(v, "right") ?? true]
+    let panel = cn.client.value.text(v, "panel")
+    for a in PANELS { if panel_name(a) == panel { w.panel = a } }
+    let at = cn.client.u64_at(v, "at") ?? 0
+    w.at = MAX_TABS
+    if v.get_view("tabs") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let t = SavedTab { key: cn.client.value.text(items[i], "key"), path: cn.client.value.text(items[i], "path"), name: cn.client.value.text(items[i], "name"), session: cn.client.value.text(items[i], "session") }
+            if t.key.is_empty() || !cn.client.apis.absolute(t.path) || w.tabs.len() >= MAX_TABS { continue }
+            if !cn.client.history.valid_id(t.session) { t.session = "" }
+            if i == at { w.at = w.tabs.len() }
+            w.tabs.push(t)
+        }
+    }
+    w.at = std.num.min<u64>(w.at, w.tabs.len())
+    w
+}
+
+priv fn list_in(v: std.json.Value, key: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if v.get_view(key) is .Some(.List { items }) { for i in 0..items.len() { out.push(items[i].as_f64() ?? return []) } }
+    out
+}

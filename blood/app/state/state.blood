@@ -32,6 +32,8 @@ pub struct Data {
     gone: Vec<str> = []
     /// The conversation opened again at launch, until the list says it still exists.
     reopened: Option<str> = .None
+    /// The conversation its tab showed when the application closed, "" for none, until what was saved is read.
+    pub wanted: Option<str> = .None
 }
 
 const RECENT: u64 = 256
@@ -100,6 +102,8 @@ pub enum Job {
     OneSession { id: str, since: u64 }
     Active { since: u64 }
     Recall { store: cn.app.platform.storage.Store, root: str }
+    /// What the windows show, for the next launch.
+    Layout { store: cn.app.platform.storage.Store, layout: cn.app.Layout }
     Save { store: cn.app.platform.storage.Store, generation: u64, server: str, root: str, mine: Vec<Saved>, gone: Vec<str>, opened: Opened }
 }
 
@@ -114,7 +118,10 @@ pub fn update(mut p: cn.app.Project, cx: cn.app.Cx, move msg: Msg, mut fx: cn.ap
         .Forward => step(mut p, false, mut fx)
         .Recalled { server, all, opened } => {
             p.data.recall(server, all)
-            let .Some(was) = opened else { return }
+            let wanted = std.mem.replace(mut p.data.wanted, .None)
+            let was = opened ?? Opened { server: p.data.server.clone() ?? "", root: p.path.clone() }
+            // Another tab of this project was saved last.
+            if wanted is .Some(id) && id != was.session { was.session = id.clone(); was.visits = Visits {} }
             // Something was opened meanwhile: that wins.
             if p.session is .Some(_) || !p.data.visits.ids.is_empty() { return }
             p.data.visits = was.visits.clone()
@@ -554,6 +561,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let found: Option<(str, Vec<Saved>, Option<Opened>)> = try read_saved(b, store, root)
             tell(if move found is .Some((server, all, opened)) { .Recalled { server, all, opened } } else { .NotRecalled })
         }
+        .Layout { store, layout } => { let _ = try cn.app.write_layout(store, layout) }
         .Save { store, generation, server, root, mine, gone, opened } => {
             let done = try store.merge(generation, cn.app.platform.storage.STATE_FILE, cn.app.platform.storage.STATE_LIMIT) { old =>
                 let before: Vec<Opened> = if old is .Some(bytes) { decode_opened(bytes) } else { [] }

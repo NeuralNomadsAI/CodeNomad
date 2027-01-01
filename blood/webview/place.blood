@@ -1,0 +1,23 @@
+/// Where a window stands on the displays, to put it back there at the next launch.
+namespace cn.webview
+
+pub extern service Places {
+    fn read(host: u64, mut out: [i32]) -> u32 = "cw_place_read"
+    fn place(host: u64, x: i32, y: i32, width: i32, height: i32, maximized: u32) -> u32 = "cw_place"
+}
+
+/// In the system's own coordinates, as the window stands when it isn't maximized.
+@derive(Copy, Eq, Show)
+pub struct Standing { pub x: i32, pub y: i32, pub width: i32, pub height: i32, pub maximized: bool }
+
+/// `.None` where the system doesn't say.
+pub fn standing(host: u64) -> Option<Standing> needs { Places } {
+    let out: Vec<i32> = Vec.filled(5, 0)
+    if Places.read(host, mut out) == 0 { return .None }
+    .Some(Standing { x: out[0], y: out[1], width: out[2], height: out[3], maximized: out[4] != 0 })
+}
+
+/// False when no display shows that place any more: the window stays where it is.
+pub fn stand(host: u64, s: Standing) -> bool needs { Places } {
+    Places.place(host, s.x, s.y, s.width, s.height, if s.maximized { 1 } else { 0 }) != 0
+}

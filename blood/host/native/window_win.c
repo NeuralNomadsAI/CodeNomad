@@ -1,4 +1,4 @@
-// This process's window: raise, place, taskbar badge, own caption.
+// This process's window: raise, taskbar badge, own caption.
 #include <windows.h>
 #include <shobjidl.h>
 #include <stdbool.h>
@@ -43,32 +43,6 @@ bool cnh_window_raise(const uint8_t *title, size_t len) {
     if (!w) return false;
     if (IsIconic(w)) ShowWindowAsync(w, SW_RESTORE);
     return SetForegroundWindow(w);
-}
-
-// out: left, top, width, height, maximized, in the coordinates SetWindowPlacement takes back.
-bool cnh_window_placement(const uint8_t *title, size_t len, int32_t *out, size_t n) {
-    HWND w = window(title, len);
-    WINDOWPLACEMENT p = {.length = sizeof p};
-    if (!w || n < 5 || !GetWindowPlacement(w, &p)) return false;
-    RECT r = p.rcNormalPosition;
-    out[0] = r.left;
-    out[1] = r.top;
-    out[2] = r.right - r.left;
-    out[3] = r.bottom - r.top;
-    out[4] = p.showCmd == SW_SHOWMAXIMIZED || (p.showCmd == SW_SHOWMINIMIZED && (p.flags & WPF_RESTORETOMAXIMIZED));
-    return true;
-}
-
-// Refused when no display shows the rectangle any more.
-bool cnh_window_place(const uint8_t *title, size_t len, int32_t x, int32_t y, int32_t width, int32_t height, bool maximized) {
-    HWND w = window(title, len);
-    WINDOWPLACEMENT p = {.length = sizeof p};
-    RECT r = {x, y, x + width, y + height};
-    if (!w || !MonitorFromRect(&r, MONITOR_DEFAULTTONULL) || !GetWindowPlacement(w, &p)) return false;
-    p.flags = 0;
-    p.showCmd = maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
-    p.rcNormalPosition = r;
-    return SetWindowPlacement(w, &p);
 }
 
 // A window that draws its own caption keeps the system's resizing, moving, snapping and Snap Layouts.

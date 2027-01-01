@@ -88,10 +88,12 @@ pub struct Project {
     /// Sessions whose deletion is on its way: no list offers them.
     pub deleting: Vec<str> = []
     pub backend: Option<cn.client.Backend> = .None
+    /// The server has no workspace for its folder: none was asked for yet, it is being opened, or `why` says what failed.
+    pub away: bool = false
+    pub opening: bool = false
+    pub why: str = ""
     /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
     pub data: cn.app.state.Data = cn.app.state.Data {}
-    /// Its place among the tabs put back from the last launch.
-    pub rank: Option<u64> = .None
 }
 
 /// The block kinds of a transcript, as the timeline marks them.
@@ -178,10 +180,6 @@ pub enum Act {
     /// Focuses the node at `path` inside this area's popup `name`.
     FocusPopup { name: str, path: Vec<str> }
     OpenProject { workspace: str, name: str, path: str }
-    /// The server answers, with the projects it has open.
-    Arrived { server: str, projects: Vec<cn.app.link.Found> }
-    /// A folder of the last launch has its workspace; `gone`, the server refuses the folder.
-    Returned { path: str, workspace: Option<str>, gone: bool }
     /// The user named a folder: its tabs show it.
     NameProject { path: str, name: str }
     CloseTab { tab: u64 }
@@ -214,8 +212,6 @@ pub enum Act {
     OpenUrl { url: str }
     /// Shows the conversation of a folder, when its project is open.
     OpenConversation { directory: str, session: str }
-    /// The tab's folder has another workspace on a server that replaced the lost one.
-    Rebind { tab: u64, workspace: str }
     /// Ends the job the area follows under this key.
     Leave { key: str }
     /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
@@ -227,6 +223,10 @@ pub enum Act {
     Toast { id: u64, title: str, body: str }
     /// Brings the window of `tab` forward, or the first one, and shows the tab and `session` there.
     Reveal { tab: u64, session: Option<str> = .None }
+    /// The server answered: who it is, `.None` for the same one, and the projects it has open.
+    Meet { server: Option<str>, projects: Vec<cn.app.link.Found> }
+    /// What became of a tab's folder: its workspace, or why it didn't open.
+    Attach { tab: u64, opened: Option<cn.app.launcher.Opened>, why: str }
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
     SetAppearance { appearance: std.json.Value }

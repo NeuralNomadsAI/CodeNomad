@@ -1,0 +1,149 @@
+/// What comes back at the next launch, and what the server makes of it.
+namespace cn.app
+
+fn up(mut r: cn.app.testing.Rig, server: str, projects: Vec<cn.app.link.Found>) {
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test", server: server.clone() }
+    r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: projects.clone() } })
+    r.tell(0, .Link { msg: .Stream { up: true } })
+}
+
+fn found(workspace: str, name: str) -> cn.app.link.Found { cn.app.link.Found { workspace: workspace.clone(), name: name.clone(), path: "/repo/$name" } }
+
+/// The folders being opened.
+fn asked(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work { if w.job is .Link { job: .Reopen { path, .. } } { out.push(path.clone()) } }
+    out
+}
+
+fn names(a: App, win: u64) -> Vec<str> { [a.tabs[a.tab_at(t) ?? 0].project.name.clone() for t in a.tabs_in(a.wins[win].id)] }
+
+/// The next launch on what this one wrote.
+fn relaunch(r: cn.app.testing.Rig) -> cn.app.testing.Rig {
+    let next = cn.app.testing.Rig.new(1400.0, 900.0)
+    next.app = App.new(cn.theme.Theme.built_in("", true, false, false, .En))
+    next.app.reopen(decode_layouts(encode_layouts([r.app.noted.clone()])))
+    next.draw()
+    next
+}
+
+/// Two windows: `tools`, `demo` on screen and `site` in one, `demo` again in the other.
+fn busy() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1400.0, 900.0)
+    up(mut r, "srv_1", [found("ws1", "demo")])
+    let first = r.app.tabs[0].project.tab
+    for p in [found("ws2", "site"), found("ws3", "tools")] { r.tell(0, .Launcher { msg: .Opened { opened: cn.app.launcher.Opened { workspace: p.workspace.clone(), name: p.name.clone(), path: p.path.clone() } } }) }
+    r.send(.MoveTab { tab: r.app.tabs[2].project.tab, to: 0 })
+    r.send(.SelectTab { win: r.app.wins[0].id, tab: first })
+    r.tell(first, .State { msg: cn.app.state.Msg.Recalled { server: "srv_1", all: [], opened: .None } })
+    r.tell(first, .Sidebar { msg: .Open { id: "ses_a" } })
+    r.send(.NewWindow)
+    let second = r.app.wins[1].id
+    r.app.tabs.push(Tab { project: Project { tab: r.app.fresh(), key: "other", win: second, workspace: "ws1", name: "demo", path: "/repo/demo" } })
+    r.app.wins[1].tab = r.app.tabs[3].project.tab
+    r.app.wins[1].stands = .Some(cn.webview.Standing { x: -1600, y: 20, width: 1280, height: 800, maximized: true })
+    r.app.wins[1].size = .Some(ui.Size { w: 1000.0, h: 700.0 })
+    r.send(.Panel { win: r.app.wins[0].id, area: .Git })
+    r.send(.TogglePanel { win: second, side: .Left })
+    r.app.cx.store = .Some(cn.app.platform.storage.Store { dir: "/none" })
+    let _ = r.app.moved()
+    r
+}
+
+test "windows, tabs in order, the one on screen and panels come back before the server answers" {
+    let was = busy()
+    let r = relaunch(was)
+    assert r.app.wins.len() == 2 && names(r.app, 0) == ["tools", "demo", "site"] && names(r.app, 1) == ["demo"]
+    assert r.app.layout() == was.app.noted
+    // Their drafts are theirs again, and nobody else takes them.
+    assert r.app.tabs[1].project.key == was.app.tabs[1].project.key && r.app.cx.keys.len() == 4
+}
+
+test "a tab gets a workspace when the server has one, else when it is seen" {
+    let r = relaunch(busy())
+    up(mut r, "srv_1", [found("ws9", "site")])
+    let (tools, demo, site) = (r.app.tabs[0].project.tab, r.app.tabs[1].project.tab, r.app.tabs[2].project.tab)
+    // The server restarted: the folder is the same, its workspace isn't.
+    assert !r.app.tabs[2].project.away && r.app.tabs[2].project.workspace == "ws9"
+    // `demo` is on screen in both windows, `tools` in none.
+    assert asked(r) == ["/repo/demo", "/repo/demo"] && r.app.tabs.len() == 4
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Reopened { tab: demo, opened: cn.app.launcher.Opened { workspace: "ws8", name: "demo", path: "/repo/demo" } } })
+    assert !r.app.tabs[1].project.away && r.app.tabs[1].project.backend is .Some(b) && b.workspace == "ws8"
+    // It opens on the conversation it showed.
+    r.tell(demo, .State { msg: cn.app.state.Msg.Recalled { server: "srv_1", all: [], opened: .None } })
+    assert r.app.tabs[1].project.session == .Some("ses_a")
+    // A folder that is gone says so, once, and is tried again when asked.
+    let win = r.app.wins[0].id
+    r.app.work.clear()
+    r.send(.SelectTab { win, tab: tools })
+    assert asked(r) == ["/repo/tools"]
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .NotReopened { tab: tools, error: .Status { status: 400, body: "OpenCode location is unavailable" } } })
+    let retry = ui.key("window").child("frame").child("body").child("start").child("away").child("actions").child("retry")
+    assert asked(r).is_empty() && r.shows(retry)
+    r.click(retry)
+    assert asked(r) == ["/repo/tools"] && !r.shows(retry)
+    r.send(.CloseTab { tab: tools })
+    assert r.app.wins[0].tab == demo && r.app.tab_at(site) is .Some(_)
+}
+
+test "a server that restarts under an open tab changes nothing on screen" {
+    for replaced in [false, true] {
+        let r = busy()
+        let demo = r.app.tabs[1].project.tab
+        r.app.work.clear()
+        r.tell(0, .Link { msg: .Stream { up: false } })
+        if replaced {
+            r.tell(0, .Link { msg: .Replaced { backend: cn.client.Backend { conn: 2, base: "http://127.0.0.1:2/", client_id: "test" } } })
+            r.tell(0, .Link { msg: .Stream { up: true } })
+        } else { up(mut r, "srv_1", []) }
+        assert r.app.tabs.len() == 4 && asked(r) == ["/repo/demo", "/repo/demo"]
+        assert r.shows(centre_id().child("prompt")) && r.app.tabs[1].project.session == .Some("ses_a")
+        r.tell(0, .Link { msg: .Reopened { tab: demo, opened: cn.app.launcher.Opened { workspace: "ws7", name: "demo", path: "/repo/demo" } } })
+        assert r.app.tabs[1].project.workspace == "ws7" && r.app.tabs[1].project.session == .Some("ses_a")
+    }
+}
+
+test "the last window closed comes back, one closed before it doesn't" {
+    let r = busy()
+    r.send(.CloseWindow { win: r.app.wins[1].id })
+    assert r.app.moved() && r.app.noted.wins.len() == 1
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut r.app, .CloseWindow { win: r.app.wins[0].id }, mut cmds)
+    assert !r.app.moved() && r.app.noted.wins.len() == 1 && r.app.noted.wins[0].tabs.len() == 3
+}
+
+test "each server has its own tabs" {
+    let r = relaunch(busy())
+    up(mut r, "srv_2", [found("ws1", "other")])
+    assert names(r.app, 0) == ["other"] && r.app.tabs.len() == 1
+    up(mut r, "srv_1", [])
+    assert names(r.app, 0) == ["tools", "demo", "site"]
+}
+
+test "a damaged layout opens what can be read of it" {
+    let text = "{\"servers\":[{\"server\":\"s\",\"windows\":[{\"size\":[10,10],\"place\":[0,0,99999,800,0],\"panel\":\"?\",\"at\":1,\"tabs\":[{\"key\":\"a\",\"path\":\"relative\"},{\"key\":\"b\",\"path\":\"/b\",\"name\":\"b\",\"session\":\"../x\"},3]},7]},4]}"
+    let all = decode_layouts(std.bytes.of_str(text))
+    assert all.len() == 1 && all[0].wins.len() == 2
+    let w = all[0].wins[0].clone()
+    assert w.size is .None && w.stands is .None && w.panel == .Status
+    assert w.tabs == [SavedTab { key: "b", path: "/b", name: "b" }] && w.at == 0
+    for bad in ["", "[]", "{\"servers\":3}"] { assert decode_layouts(std.bytes.of_str(bad)).is_empty() }
+}
+
+test "with restore off, only the place of a window is kept" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-layout")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = cn.app.platform.storage.Store.open(dir.path())?
+        let mine = busy().app.noted.clone()
+        write_layout(store, mine.clone())?
+        assert read_layouts(store) == [mine.clone()]
+        let _ = store.set_restore_enabled(false)?
+        assert read_layouts(store).is_empty()
+        write_layout(store, mine.clone())?
+        let kept = read_layouts(store)
+        assert kept.len() == 1 && kept[0].wins.len() == 1 && kept[0].wins[0].tabs.is_empty()
+    }
+}

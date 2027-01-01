@@ -3,8 +3,6 @@ namespace cn.host.window
 
 pub shareable extern service WindowSys {
     fn raise(title: [u8]) -> bool = "cnh_window_raise"
-    fn placement(title: [u8], mut out: [i32]) -> bool = "cnh_window_placement"
-    fn place(title: [u8], x: i32, y: i32, width: i32, height: i32, maximized: bool) -> bool = "cnh_window_place"
     fn badge(title: [u8], count: u32, label: [u8]) -> bool = "cnh_window_badge"
     fn frame(window: u64, rects: [i32]) -> bool = "cnh_window_frame"
     fn command(window: u64, command: u32) -> bool = "cnh_window_command"
@@ -37,30 +35,8 @@ pub fn command(window: u64, ask: Command) -> bool needs { WindowSys } {
 
 pub fn is_maximized(window: u64) -> bool needs { WindowSys } { WindowSys.maximized(window) }
 
-/// Where a window stands when it isn't maximized.
-@derive(Copy, Eq, Show)
-pub struct Placement {
-    pub x: i32
-    pub y: i32
-    pub width: i32
-    pub height: i32
-    pub maximized: bool
-}
-
 /// Brings the window to the front, restoring it when minimized.
 pub fn raise_window(title: str) -> bool needs { WindowSys } { WindowSys.raise(std.bytes.of_str(title)) }
-
-/// `.None` while this process shows no window of that title.
-pub fn placement(title: str) -> Option<Placement> needs { WindowSys } {
-    let out: Vec<i32> = Vec.filled(5, 0)
-    if !WindowSys.placement(std.bytes.of_str(title), mut out) { return .None }
-    .Some(Placement { x: out[0], y: out[1], width: out[2], height: out[3], maximized: out[4] != 0 })
-}
-
-/// False when there is no such window or no display shows that place any more.
-pub fn place(title: str, p: Placement) -> bool needs { WindowSys } {
-    WindowSys.place(std.bytes.of_str(title), p.x, p.y, p.width, p.height, p.maximized)
-}
 
 /// The count over the taskbar icon, which zero removes; `label` is what a screen reader says.
 pub fn set_badge(title: str, count: u32, label: str) -> bool needs { WindowSys } {

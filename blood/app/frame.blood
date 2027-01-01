@@ -17,7 +17,10 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
     let .Some(w) = a.win_at(win) else { return cn.app.preview.floating_window(a, win, mut v) }
     let w: view Win = a.wins[w]
     let c = a.cx.theme.c
-    let docked = if w.tab == 0 { [Option<f32>.None, .None] } else { w.panels.docked(v.width()) }
+    // A tab without a workspace has nothing to show yet.
+    let away: Option<u64> = if a.tab_at(w.tab) is .Some(i) && a.tabs[i].project.away && (a.tabs[i].project.workspace.is_empty() || !a.tabs[i].project.why.is_empty()) { .Some(i) } else { .None }
+    let start = w.tab == 0 || away is .Some(_)
+    let docked = if start { [Option<f32>.None, .None] } else { w.panels.docked(v.width()) }
     let base = v.style(ui.Style { bg: .Some(c.surface_canvas), direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } })
     v.stack("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("frame", ui.Box.fill()) { mut v =>
@@ -28,8 +31,9 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
             if w.float is .Some(f) { float(a, f.0, f.1, mut v); return }
             title_bar(a, w, mut v)
             v.row("body", ui.Box.fill()) { mut v =>
-                if w.tab == 0 {
-                    v.col("start", ui.Box.fill()) { mut v => draw_area(a, 0, .Launcher, mut v) }
+                if start {
+                    // Without a server, the launcher is where one connects.
+                    v.col("start", ui.Box.fill()) { mut v => if away is .Some(i) && a.cx.backend is .Some(_) { draw_away(a, i, mut v) } else { draw_area(a, 0, .Launcher, mut v) } }
                 } else {
                     if docked[0] is .Some(width) && w.panels.over != .Some(.Left) {
                         left(a, w, .Fixed(width), mut v)
@@ -61,7 +65,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if w.tab != 0 && !w.settings {
+        if !start && !w.settings {
             if w.panels.over is .Some(side) { over(a, w, side, mut v) }
             corners(a, w, mut v)
         }

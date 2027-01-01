@@ -21,12 +21,21 @@ pub struct Win {
     pub settings: bool = false
     /// The system window is maximized: its caption button restores it.
     pub maximized: bool = false
+    /// Where it stands, and the size to open it with.
+    pub stands: Option<cn.webview.Standing> = .None
+    pub size: Option<ui.Size> = .None
+    /// Times it was put there.
+    pub placed: u64 = 0
+    filled: bool = false
     pub popups: Vec<Popup> = []
     pub hint: cn.theme.Hint = cn.theme.Hint {}
     strip: cn.theme.TabsState = cn.theme.TabsState {}
     panel_strip: cn.theme.TabsState = cn.theme.TabsState {}
     pub palette: Option<Palette> = .None
 }
+
+/// Settings and a panel on its own are windows too.
+pub fn Win.is_main(w: Win) -> bool { !w.settings && w.float is .None }
 
 pub struct App {
     /// The widths the user gave the side panels last.
@@ -37,14 +46,16 @@ pub struct App {
     pub own: Own = Own {}
     pub tabs: Vec<Tab> = []
     pub wins: Vec<Win> = []
-    /// The server the tabs belong to, once it said who it is.
-    pub server: str = ""
-    /// What each server's windows and tabs were, from the last launch.
-    pub kept: Map<str, Vec<KeptWin>> = Map.new<str, Vec<KeptWin>>()
-    /// Tabs of the last launch whose workspace is not there yet.
-    missing: Vec<Want> = []
     /// Tabs closed while a prompt was on its way: its answer still says what to keep of it.
     leaving: Vec<Tab> = []
+    /// The server the tabs belong to, and what is kept of each one.
+    server: str = ""
+    layouts: Vec<Layout> = []
+    /// What the windows show, and what of it is written.
+    noted: Layout = Layout {}
+    kept: Layout = Layout {}
+    /// The last window closed: what it showed is what comes back.
+    leaves: bool = false
     /// When the application started, in Unix milliseconds: it makes the keys of its tabs unique.
     pub launch: u64 = 0
     pub next: u64 = 1
@@ -117,6 +128,11 @@ pub enum Msg {
     /// The tabs of the right panel.
     PanelStrip { win: u64, e: cn.theme.TabEvent }
     Focus { id: ui.Id }
+    /// The layout changed; it is written if it still is the same after a moment.
+    LayoutMoved
+    LayoutDue { noted: Layout }
+    /// Tries again to open a tab's folder.
+    Reopen { tab: u64 }
 }
 
 pub struct Work {
@@ -254,9 +270,10 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         } else if a.win_at(win) is .Some(w) && a.wins[w].float is .Some(f) {
             cmds.send(.In { tab: f.0, msg: .Panels { msg: .Dock { id: f.1.clone() } } })
         } else {
+            if a.wins.count({ w => w.is_main() }) == 1 { let _ = a.moved(); a.leaves = true }
             while a.tabs.find_index({ t => t.project.win == win }) is .Some(i) { part(mut a, i) }
             a.wins.retain { w => w.id != win && (w.float is .None || a.tabs.any({ t => w.float is .Some(f) && f.0 == t.project.tab })) }
-            if a.wins.find_index({ w => !w.settings && w.float is .None }) is .None { cmds.quit() }
+            if a.wins.find_index({ w => w.is_main() }) is .None { cmds.quit() }
         }
         .TogglePreferences { win } => toggle_preferences(mut a, win, mut cmds)
         .Remote { win } => {
@@ -270,7 +287,11 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if e is .Pick { at } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
         }
         .Caption { win, ask } => a.caption = .Some((win, ask))
+        .LayoutMoved => cmds.after(std.time.millis(LAYOUT_MS), .LayoutDue { noted: a.noted.clone() })
+        .LayoutDue { noted } => if noted == a.noted { a.keep_layout() }
+        .Reopen { tab } => if a.tab_at(tab) is .Some(i) { a.tabs[i].project.why = "" }
     }
+    a.fetch_away(mut cmds)
     // A project that closed takes its settings with it.
     if a.cx.front is .Some(_) && a.tab_at(a.opener) is .None {
         a.cx.front = .None
@@ -443,7 +464,7 @@ priv fn trim(mut a: App) {
     for i in 0..a.tabs.len() { if a.is_hidden(i) { a.tabs[i].project.data.shrink() } }
 }
 
-priv fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i].project.tab }) }
+fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i].project.tab }) }
 
 /// Applies what was typed, which takes the window's text measures. Follows every `update`, before the picture.
 pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
@@ -486,7 +507,11 @@ pub fn App.late(mut a: App, move msg: Msg) {
 }
 
 /// The application stops: every tab closes.
-pub fn App.stop(mut a: App) { while !a.tabs.is_empty() { part(mut a, 0) } }
+pub fn App.stop(mut a: App) {
+    let _ = a.moved()
+    a.keep_layout()
+    while !a.tabs.is_empty() { part(mut a, 0) }
+}
 
 /// Tells an event to every area, or to those of the project it is about.
 pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
@@ -503,6 +528,8 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
         }
     }
     for i in 0..a.tabs.len() {
+        // It hears of it once it has a workspace.
+        if event is .Online && a.tabs[i].project.away { continue }
         if event is .Server { workspace, .. } && !workspace.is_empty() && workspace != a.tabs[i].project.workspace { continue }
         tell_one(mut a, i, event, mut cmds)
     }
@@ -576,10 +603,21 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             }
         }
         .OpenProject { workspace, name, path } => {
-            open_tab(mut a, w, .None, workspace, name, path, true, mut cmds)
+            let win = a.wins[w].id
+            let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.win == win }
+            if found is .None { found = a.tabs.find_index { t => t.project.away && t.project.win == win && cn.client.server_path.same(t.project.path, path) } }
+            if found is .Some(i) {
+                if a.tabs[i].project.away { a.attach(i, workspace, name, path, mut cmds) }
+                a.wins[w].tab = a.tabs[i].project.tab
+                return
+            }
+            let id = a.fresh()
+            let backend = a.cx.backend_in(workspace)
+            a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace, name, path, backend } })
+            a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
+            a.wins[w].tab = id
+            if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
         }
-        .Arrived { server, projects } => arrive(mut a, server, projects, mut cmds)
-        .Returned { path, workspace, gone } => returned(mut a, path, workspace, gone, mut cmds)
         .NameProject { path, name } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path { a.tabs[i].project.name = name.clone() } }
         .OpenSideCar { car } => {
             let i = a.tab_at(a.opener) ?? return
@@ -672,20 +710,19 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             perform(mut a, target, area, .OpenSession { tab: target, session: .Some(session) }, mut cmds)
         }
         .Prefill { text } => if a.tab_at(tab) is .Some(i) { tell_one(mut a, i, .Prefill { text }, mut cmds) }
-        .Rebind { tab: target, workspace } => {
-            let .Some(i) = a.tab_at(target) else { return }
-            a.tabs[i].project.workspace = workspace
-            a.tabs[i].project.backend = a.cx.backend_in(a.tabs[i].project.workspace)
-        }
         .SetLink { link, backend } => {
             let was = a.cx.link == .Online
             a.cx.link = link
             a.cx.backend = backend
             for i in 0..a.tabs.len() {
-                a.tabs[i].project.backend = a.cx.backend_in(a.tabs[i].project.workspace)
+                a.tabs[i].project.backend = if a.tabs[i].project.away { .None } else { a.cx.backend_in(a.tabs[i].project.workspace) }
             }
             let is = a.cx.link == .Online
             if was != is { tell(mut a, if is { .Online } else { .Offline }, mut cmds) }
+        }
+        .Meet { server, projects } => a.meet(server, projects, mut cmds)
+        .Attach { tab: target, opened, why } => if a.tab_at(target) is .Some(i) {
+            if opened is .Some(o) { a.attach(i, o.workspace, o.name, o.path, mut cmds) } else { a.tabs[i].project.opening = false; a.tabs[i].project.why = why.clone() }
         }
         .Trim => trim(mut a)
         .Announce { event } => tell(mut a, event, mut cmds)

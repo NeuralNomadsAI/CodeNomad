@@ -72,7 +72,7 @@ pub enum AreaJob {
 /// Writes to the profile's folder: the last one asked for must be the last one done, whatever happens.
 pub fn AreaJob.in_order(j: AreaJob) -> bool {
     match j {
-        .State { job } => job is .Save { .. }
+        .State { job } => job is .Save { .. } || job is .Layout { .. }
         .Composer { job } => job is .Save { .. } || job is .Recall { .. }
         _ => false
     }

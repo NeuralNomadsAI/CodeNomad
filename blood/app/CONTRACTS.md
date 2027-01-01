@@ -71,6 +71,8 @@ A conversation that must check what it reads against the events keeps a listener
 
 `App.wins` lists them; a tab belongs to one through `Project.win`. An area never needs to know which one it is in.
 
+`layout.blood` keeps what they show for the next launch. Something of a window or a tab that must come back is a field of `SavedWin` or `SavedTab`. A tab that comes back, or whose server restarted, is `Project.away` until the server has a workspace for its folder: its `backend` is `.None`, and it hears `.Online` once it has one. `Project.workspace` can therefore change while a tab is open.
+
 ## Tests and pictures
 
 - `cn.app.testing.Rig` is the whole application without a window or a server: `tell`, `click`, `key`, `input`, `shows`, and `r.app.work` for the jobs asked for. `testing.at(.Sidebar)` gives the id your nodes are under. Test `work` with the `http` stub, as `client/README.md` shows.
