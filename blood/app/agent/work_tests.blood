@@ -1,0 +1,141 @@
+/// What the dock's jobs ask the server, and what they say came of it. From the click to the answer.
+namespace cn.app.agent.tests
+
+priv const BASE: str = "workspaces/ws1/instance/api/session/ses_a"
+priv const ASK: str = r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["ls"],"save":["ls *"]}"#
+priv const CHANGED: str = r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["rm -rf /"],"save":["ls *"]}"#
+
+priv fn form_of(field: str) -> str {
+    "{\"id\":\"frm_1\",\"sessionID\":\"ses_a\",\"title\":\"Pick\",\"fields\":[$field]}"
+}
+
+/// A conversation with these pending, as a server which speaks the first review protocol lists them.
+priv fn asking(permission: str, form: str) -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 900.0)
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    let list = cn.client.agent_permissions.parse_page("{\"data\":[$permission]}", "ses_a") catch { _ => cn.client.agent_permissions.PermissionList {} }
+    let value = std.json.Value.parse("{\"data\":[$form]}") catch { _ => std.json.Value.Null }
+    let forms = cn.client.agent_api.forms(value, "ses_a") catch { _ => [] }
+    let snapshot = cn.client.agent_api.FormsSnapshot { forms, external_permissions_known: true, external_permissions_complete: true }
+    let read = r.tab().agent.read
+    r.tell(tab, .Agent { msg: .Loaded { read, loaded: cn.app.agent.Loaded { permissions: .Some(list.rows), forms: .Some(move snapshot) } } })
+    r.app.work.clear()
+    r
+}
+
+/// Runs what the dock asked for against `steps`: how each reply ended, and the calls made.
+priv fn served(mut r: cn.app.testing.Rig, move steps: Vec<cn.client.scripted.Step>) -> (Vec<cn.app.agent.Outcome>, Vec<str>) {
+    provide { cn.client.scripted.Script(move steps), std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let ended: Vec<cn.app.agent.Outcome> = []
+        for w in move std.mem.take(mut r.app.work) {
+            let cn.app.Work { job, backend, tab: _ } = move w
+            let .Some(b) = backend else { continue }
+            if move job is .Agent { job } {
+                cn.app.agent.work(move job, b, { move m => if m is .Replied { outcome, .. } { ended.push(outcome.clone()) } })
+            }
+        }
+        (ended, cn.client.scripted.Seen.calls())
+    }
+}
+
+priv fn press_button(mut r: cn.app.testing.Rig, row: str, key: str) {
+    let request = cn.app.testing.at(.Agent).child("req").index(r.tab().agent.serial)
+    r.click(request.child(row).child(key))
+}
+
+priv fn listed(call: str, row: str) -> cn.client.scripted.Step { cn.client.scripted.step("GET $BASE/$call", 200, "{\"data\":[$row]}") }
+
+priv fn detail(row: str) -> cn.client.scripted.Step { cn.client.scripted.step("GET $BASE/permission/per_1", 200, "{\"data\":$row}") }
+
+test "an approval reads the request again and leaves once, or not at all if it changed" {
+    let reply = "POST $BASE/permission/per_1/reply"
+    let cases: [(str, u16, str, u64); 3] = [
+        (ASK, 200, "done", 3)
+        (ASK, 502, "failed", 3)
+        (CHANGED, 200, "failed", 2)
+    ]
+    for (now, status, wanted, made) in cases {
+        let r = asking(ASK, "")
+        press_button(mut r, "decisions", "once")
+        let posted = cn.client.scripted.Step { call: reply.clone(), body: r#"{"decision":"once","message":""}"#, status }
+        let (ended, calls) = served(mut r, [listed("permission", now), detail(now), posted])
+        let said = if ended.len() == 1 && ended[0] == .Done { "done" } else if ended.len() == 1 && ended[0] == .Failed { "failed" } else { "?" }
+        assert said == wanted
+        assert calls.len() == made
+    }
+}
+
+test "a denial is posted without reading anything first" {
+    let r = asking(ASK, "")
+    press_button(mut r, "decisions", "reject")
+    let reply = "POST $BASE/permission/per_1/reply"
+    let (ended, calls) = served(mut r, [cn.client.scripted.ok(reply, r#"{"decision":"reject","message":""}"#, "{}")])
+    assert ended.len() == 1 && ended[0] == .Done
+    assert calls == [reply]
+}
+
+/// Answers the question `shown` while the server lists `now` and ends the post with `status`: what
+/// came of it, and how many calls were made.
+priv fn answered(shown: str, now: str, status: u16) -> (str, u64) {
+    let r = asking("", shown)
+    r.tell(r.tab().project.tab, .Agent { msg: .Text { serial: r.tab().agent.serial, field: "name", text: "Ada" } })
+    press_button(mut r, "answers", "submit")
+    let posted = cn.client.scripted.Step { call: "POST $BASE/form/frm_1/reply", body: r#"{"answer":{"name":"Ada"}}"#, status, reply: "nope: name" }
+    let (ended, calls) = served(mut r, [listed("form", now), posted])
+    let said = if ended.len() != 1 { "?" } else {
+        match ended[0] {
+            .Done => "done"
+            .Failed => "failed"
+            .Rejected { why } => "refused: $why"
+        }
+    }
+    (said, calls.len())
+}
+
+priv fn name_field() -> str { form_of(r#"{"key":"name","type":"string"}"#) }
+
+test "a refused answer keeps the server's words" {
+    assert answered(name_field(), name_field(), 400) == ("refused: nope: name", 2)
+}
+
+test "an answer the server does not confirm is not posted again" {
+    assert answered(name_field(), name_field(), 500) == ("failed", 2)
+}
+
+test "an answer is not posted to a question which changed" {
+    assert answered(name_field(), form_of(r#"{"key":"name","type":"string","maxLength":1}"#), 200) == ("failed", 1)
+}
+test "a cancellation deletes the question, and a local date and time is sent as an instant" {
+    let shown = form_of(r#"{"key":"at","type":"string","format":"date-time"}"#)
+    let r = asking("", shown)
+    press_button(mut r, "answers", "cancel")
+    let delete = "DELETE $BASE/form/frm_1"
+    let (ended, calls) = served(mut r, [listed("form", shown), cn.client.scripted.step(delete, 204, "")])
+    assert ended.len() == 1 && ended[0] == .Done
+    assert calls.len() == 2
+
+    let r = asking("", shown)
+    r.tell(r.tab().project.tab, .Agent { msg: .Text { serial: r.tab().agent.serial, field: "at", text: "2026-11-26 14:30" } })
+    press_button(mut r, "answers", "submit")
+    let sent = cn.client.scripted.ok("POST $BASE/form/frm_1/reply", r#"{"answer":{"at":"2026-11-26T14:30:00.000Z"}}"#, "{}")
+    let (ended, _) = served(mut r, [listed("form", shown), sent])
+    assert ended.len() == 1 && ended[0] == .Done
+}
+
+test "a queue that cannot be read is reported as unread, not as empty" {
+    provide { cn.client.scripted.Script([
+        cn.client.scripted.step("GET workspaces/ws/instance/api/session/ses_a/permission", 200, "{\"data\":[$ASK]}"),
+        cn.client.scripted.step("GET workspaces/ws/instance/api/session/ses_a/form", 500, "{}"),
+    ]), std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let got: Vec<(u64, u64)> = []
+        let job: cn.app.agent.Job = .Read { read: 1, session: "ses_a", scan: cn.client.agent_api.ScanState {} }
+        cn.app.agent.work(move job, cn.client.scripted.backend(), { move m =>
+            if m is .Loaded { loaded, .. } {
+                let permissions = if loaded.permissions is .Some(rows) { rows.len() } else { 99 }
+                got.push((permissions, if loaded.forms.is_none() { 1 } else { 0 }))
+            }
+        })
+        assert got.len() == 1 && got[0].0 == 1 && got[0].1 == 1
+    }
+}
