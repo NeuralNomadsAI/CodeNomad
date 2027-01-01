@@ -5,7 +5,7 @@
 // Each call is numbered, so that the repository tells what ran: a commit "trial-N", a file "trial-N.txt".
 // A Mission whose objective holds the word "mission" gets three steps, the third waiting for the two others, each run by a
 // subagent that answers in a line ("slow" in the objective: after 40 s), then is finished. Without the word, or for the
-// Compare playbook without it, the coordinator only answers.
+// Compare playbook without it, the coordinator only answers. "loop" in the objective adds a review of two rounds.
 import http from "node:http"
 import fs from "node:fs"
 
@@ -59,14 +59,16 @@ const textOf = (m) => typeof m?.content === "string" ? m.content : (m?.content ?
 const objectiveHas = (all, word) => new RegExp(`<mission-objective>(?:(?!</mission-objective>)[\\s\\S])*?\\b${word}\\b`, "i").test(all)
 
 // The coordinator decides from the Mission alone: report the workers that ended, then start what is ready.
-const advance = (ended, roles) => `const ended = ${JSON.stringify(ended)}
+const advance = (ended, roles, loop) => `const ended = ${JSON.stringify(ended)}
 let m = await tools.missions.read({})
 if (!m.steps.length) {
   await tools.missions.plan({ set: [
     { key: "survey", title: "Survey the repository", role: ${JSON.stringify(roles[0])}, brief: "List what the repository holds." },
     { key: "history", title: "Read the history", role: ${JSON.stringify(roles[1])}, brief: "Say what the commits changed." },
     { key: "note", title: "Write the note", role: ${JSON.stringify(roles[2])}, brief: "Write a short note from both.", blocked_by: ["survey", "history"] },
-  ] })
+  ] })${loop ? `
+  await tools.missions.plan({ set: [1, 2].map((round) => ({ key: "review-" + round, title: "Review round " + round, role: ${JSON.stringify(roles[2])},
+    brief: "Read the note again.", stage: "review", round, blocked_by: [round === 1 ? "note" : "review-1"] })) })` : ""}
   m = await tools.missions.read({})
 }
 for (const step of m.steps) {
@@ -123,7 +125,7 @@ function coordinate(ask, all) {
   }
   // Several workers may end at once: read every notice since the model last spoke.
   const notices = messages.slice(messages.findLastIndex((m) => m.role !== "user") + 1).map(textOf).join("\n")
-  return run(advance((notices.match(/ses_\w+/g) ?? []).map((session) => ({ session, summary: "The step is done." })), roles))
+  return run(advance((notices.match(/ses_\w+/g) ?? []).map((session) => ({ session, summary: "The step is done." })), roles, objectiveHas(all, "loop")))
 }
 
 const server = http.createServer(async (req, res) => {
