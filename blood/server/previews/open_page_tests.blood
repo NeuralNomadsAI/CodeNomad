@@ -1,0 +1,29 @@
+namespace cn.server.previews
+
+/// A window that shows one page, asked once.
+priv fn shows(holds: cn.server.native_browser.Holds, window: u64, page: str) needs { std.sys.Clock } {
+    for _ in 0..1000 {
+        if holds.take_request(window) is .Request { value } {
+            let id = cn.server.settings.text_of(value, "id") ?? ""
+            let _ = holds.answer(window, id, .Ok { value: cn.server.settings.json(page) })
+            return
+        }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+test "a preview opens on the page this computer's application shows" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{})
+        defer app.close()
+        let target = cn.server.native_browser.Target { workspace: "w", session: "s", desktop: cn.server.native_browser.Desktop {}, local: true }
+        let _ = app.native_browser.acquire("a", target, std.sys.Clock.now())
+        let window = app.native_browser.channel("a", std.sys.Clock.now()) ?? 0
+        scope {
+            let window_task = fork { shows(app.native_browser, window, r#"{"available":true,"proxied":false,"url":"http://127.0.0.1:1234/app"}"#) }
+            let made = cn.server.call(app, "POST", "/api/previews", [("content-type", "application/json")], r#"{"sessionId":"s","url":"http://127.0.0.1:9999/","openPage":true}"#)
+            window_task.join_ok()
+            assert made.status == 200 && made.body.contains("\"targetUrl\":\"http://127.0.0.1:1234/app\"")
+        }
+    }
+}

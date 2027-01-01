@@ -7,6 +7,8 @@ priv fn bad(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refus
 pub struct Create {
     session: str
     url: str
+    /// Prefer the page this computer's application already shows for the session.
+    open_page: bool
 }
 
 /// The creation body; a refusal carries the reference's `ZodError` message.
@@ -32,7 +34,8 @@ pub fn parse_create(body: std.json.Value) -> Create fails { cn.server.fs_util.Re
         }
     }
     if !issues.is_empty() { fail bad(cn.server.sidecars.render(issues)) }
-    Create { session, url }
+    let open_page = if body.get_view("openPage") is .Some(v) { v.as_bool() == .Some(true) } else { false }
+    Create { session, url, open_page }
 }
 
 priv fn has_uri_scheme(input: str) -> bool {

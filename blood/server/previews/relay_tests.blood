@@ -132,8 +132,8 @@ test "chunked and compressed answers cross the relay, and a preview.localhost or
             let page = through(port, upstream, ask, "\r\n\r\n", html).0
             assert page.contains(rewritten) && page.contains("content-length: ") && !page.contains("transfer-encoding")
 
-            for coding in ["gzip", "deflate"] {
-                let packed = if coding == "gzip" { std.compress.gzip.compress(PAGE) } else { std.compress.deflate.deflate_zlib(PAGE) }
+            for coding in ["gzip", "deflate", "br"] {
+                let packed = if coding == "gzip" { std.compress.gzip.compress(PAGE) } else if coding == "br" { brotli.compress(PAGE) } else { std.compress.deflate.deflate_zlib(PAGE) }
                 let zipped = answer_of("content-type: text/html\r\ncontent-encoding: $coding\r\ncontent-length: ${packed.len()}", packed.view_of())
                 let opened = through(port, upstream, ask, "\r\n\r\n", zipped).0
                 assert opened.contains(rewritten) && !opened.contains("content-encoding")

@@ -159,6 +159,11 @@ priv fn create(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machi
     if ex.channel.is_some() { fail cn.server.fs_util.refusal(404, "Not found") }
     let request = parse_create(create_body(mut ex)?)?
     let url = target(request.url)?
+    if request.open_page {
+        if app.native_browser.open_page(request.session) is .Some(page) {
+            try { url = target(page)? } catch { cn.server.fs_util.Refusal { .. } => () }
+        }
+    }
     let token = new_token()?
     let fragment = if url.fragment is .Some(f) && !f.is_empty() { "#$f" } else { "" }
     let query = if url.query is .Some(q) && !q.is_empty() { "?$q" } else { "" }

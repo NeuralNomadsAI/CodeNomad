@@ -1,5 +1,4 @@
-/// `GET /api/sidecars` and the `/sidecars/:id/*` relay. Records come from `config.yaml`; editing them
-/// waits for the settings owner (`blood/gaps/sidecars.md`).
+/// `GET /api/sidecars` and the `/sidecars/:id/*` relay. Records come from `config.yaml`.
 namespace cn.server.sidecars
 
 const BODY_MAX: u64 = 1024 * 1024
@@ -9,15 +8,14 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         ex.json(200, list_document(app))
         return true
     }
+    if edits(app, mut ex)? { return true }
     if ex.path == "/sidecars" || !ex.path.starts_with("/sidecars/") { return false }
     relay(app, mut ex)?
     true
 }
 
 priv fn records(app: cn.server.App) -> Vec<SideCar> needs { std.sys.Fs, std.sys.Clock } {
-    let text = try { std.sys.Fs.read_text("${app.launch.data}/config.yaml")? } catch { _ => return [] }
-    let config = try { cn.server.settings.parse_yaml(text, false)? } catch { cn.server.settings.BadYaml { .. } => return [] }
-    let server = if config.get_view("server") is .Some(v) { v.to_owned() } else { std.json.Value.Null }
+    let server = try { app.settings.raw_config_owner("server")? } catch { _ => return [] }
     load(server, cn.server.workspaces.iso_millis(std.sys.Clock.wall()))
 }
 

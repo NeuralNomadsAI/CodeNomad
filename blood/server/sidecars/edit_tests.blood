@@ -1,0 +1,29 @@
+namespace cn.server.sidecars
+
+test "a SideCar is created, updated and removed in the settings, leaving the other entries" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { cn.server.Machine } {
+            let dir = std.r#test.TempDir.with_prefix("cn-sidecar-edit")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let file = "${dir.path()}/config.yaml"
+            std.sys.Fs.write_atomic(file, "server:\n  sidecars:\n    - id: keep\n      kind: port\n      name: Keep\n      port: 9\n      extra: kept\n")?
+            let app = cn.server.App.new(.{ data: dir.path().clone() })
+            defer app.close()
+            let json = ("content-type", "application/json")
+            let body = "{\"kind\":\"port\",\"name\":\"My Docs\",\"port\":3000}"
+            let made = cn.server.call(app, "POST", "/api/sidecars", [json.clone()], body)
+            assert made.status == 201 && made.body.contains("\"id\":\"my-docs\"")
+            let again = cn.server.call(app, "POST", "/api/sidecars", [json.clone()], body)
+            assert again.status == 400 && again.body.contains("already exists")
+            let changed = cn.server.call(app, "PUT", "/api/sidecars/my-docs", [json.clone()], "{\"port\":3001,\"insecure\":true}")
+            assert changed.status == 200 && changed.body.contains("\"port\":3001") && changed.body.contains("\"insecure\":true")
+            let saved = std.sys.Fs.read_text(file)?
+            assert saved.contains("extra: kept") && saved.contains("port: 3001")
+            assert cn.server.call(app, "DELETE", "/api/sidecars/my-docs", [], "").status == 204
+            assert cn.server.call(app, "DELETE", "/api/sidecars/my-docs", [], "").status == 404
+            assert cn.server.call(app, "PUT", "/api/sidecars/my-docs", [json.clone()], "{}").status == 400
+            let left = std.sys.Fs.read_text(file)?
+            assert !left.contains("my-docs") && left.contains("id: keep")
+        }
+    }
+}

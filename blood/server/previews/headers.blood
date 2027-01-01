@@ -145,7 +145,6 @@ pub fn upstream_url(preview: std.url.Url, path: str, query: Option<str>) -> std.
 }
 
 /// A document decoded for rewriting, within `REWRITE_LIMIT`. `.None` refuses it.
-// Brotli has no Blood decoder; upstream is asked for `identity`.
 pub fn decoded_document(bytes: [u8], encoding: str) -> Option<Vec<u8>> {
     let name = cn.server.sidecars.js_trim(encoding.clone()).lower()
     let out: Vec<u8> = []
@@ -156,6 +155,8 @@ pub fn decoded_document(bytes: [u8], encoding: str) -> Option<Vec<u8>> {
         try { out = std.compress.gzip.decompress(bytes, REWRITE_LIMIT)? } catch { _ => return .None }
     } else if name == "deflate" {
         try { let _ = std.compress.deflate.inflate_zlib_into(bytes, std.compress.deflate.Options { max_out: REWRITE_LIMIT }, mut out)? } catch { _ => return .None }
+    } else if name == "br" {
+        try { out = brotli.decompress(bytes, REWRITE_LIMIT)? } catch { _ => return .None }
     } else {
         return .None
     }

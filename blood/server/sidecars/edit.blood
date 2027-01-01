@@ -1,0 +1,58 @@
+/// `POST /api/sidecars`, `PUT` and `DELETE /api/sidecars/:id`. The settings merge replaces arrays, so an
+/// edit changes one id of a fresh snapshot and commits only while the list is still the one it read.
+namespace cn.server.sidecars
+
+const STALE: str = "SideCars changed; reload before saving"
+
+/// The `server.sidecars` of a `server` mapping, as text to compare.
+priv fn listed(server: std.json.Value) -> str { cn.server.settings.at(server, "sidecars").encode() }
+
+priv fn submitted(mut ex: cn.server.Ex) -> std.json.Value needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+    match cn.server.settings.request_body(mut ex, cn.server.BODY)? {
+        .Text(text) => .Str(text),
+        .Json(value) => if value.is_null() { cn.server.settings.json("{}") } else { value },
+        .Absent => cn.server.settings.json("{}"),
+    }
+}
+
+/// Commits `edit`, publishes its event and returns the saved record, probed; `.None` once removed.
+priv fn mutate(app: cn.server.App, move edit: Edit) -> Option<SideCar> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let server = try { app.settings.raw_config_owner("server")? } catch {
+        _ => fail cn.server.fs_util.refusal(400, cn.server.settings.Failure.Unreadable.message())
+    }
+    let expected = listed(server)
+    let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
+    let edited = edit_list(server, mut_status(load(server, now)), move edit, now)?
+    let patch = std.json.object()
+    patch.push("sidecars", edited.list.clone())
+    try {
+        let _ = app.settings.patch_checked(.Config, "server", patch.finish(), { before, _ =>
+            if listed(cn.server.settings.at(before, "server")) == expected { .None } else { .Some(.Invalid(STALE)) }
+        }, { _ => () })?
+    } catch { e => fail cn.server.fs_util.refusal(400, e.message()) }
+    cn.server.publish(app, stringify(edited.event))
+    let saved = mut_status(edited.records)
+    for r in saved { if r.id == edited.id { return .Some(r.clone()) } }
+    .None
+}
+
+priv fn edits(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Post, "/api/sidecars") {
+        let input = parse_input(submitted(mut ex)?, true)?
+        if mutate(app, .Create { input })? is .Some(saved) { ex.json(201, stringify(to_json(saved, true))) }
+        return true
+    }
+    if ex.on(.Put, "/api/sidecars/:id") {
+        let id = ex.params[0].clone()
+        let input = parse_input(submitted(mut ex)?, false)?
+        if mutate(app, .Update { id, input })? is .Some(saved) { ex.json(200, stringify(to_json(saved, true))) }
+        return true
+    }
+    if ex.on(.Delete, "/api/sidecars/:id") {
+        let id = ex.params[0].clone()
+        let _ = mutate(app, .Remove { id })?
+        ex.send(204, "", "")
+        return true
+    }
+    false
+}
