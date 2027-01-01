@@ -228,8 +228,15 @@ pub(super) async fn prepare_relay(
                 } else {
                     false
                 };
-                ctx_verified
-                    || crate::worktrees::owns_location(&app, &workspace, ctx_dir, is_read && !session_list).await
+                if ctx_verified {
+                    return true;
+                }
+                if is_read && session_list {
+                    if let Some(owned) = crate::worktrees::owns_registered_checkout(&app, &workspace, ctx_dir).await {
+                        return owned;
+                    }
+                }
+                crate::worktrees::owns_location(&app, &workspace, ctx_dir, is_read && !session_list).await
             };
             let owned = if enforce_proof_budget {
                 tokio::time::timeout_at(proof_budget.deadline, check).await.map_err(|_| upstream_error())?

@@ -53,7 +53,7 @@ pub(in crate::worktrees) fn git_unusable(app: &App, id: Uuid) -> bool {
             matches!(entry.value, Some(HttpSnapshot::NonGit | HttpSnapshot::MissingGit))
                 && !entry.expired
                 && !entry.require_validation
-                && entry.at.elapsed() < MAX_AGE
+                && entry.at.elapsed() < entry.ttl
                 && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
         })
     })
@@ -74,13 +74,13 @@ pub(in crate::worktrees) fn last_known_catalogue(
         return LastKnownLookup::None;
     }
     let cache = app.linked_events.lock().unwrap();
-    // Refuses only while the last probe is younger than `MAX_AGE` (10 s); after that, reads are no longer held back.
+    // Refuses only while the last probe is younger than `entry.ttl`; after that, reads are no longer held back.
     let missing_git = [HttpLane::Discovery, HttpLane::Registered].into_iter().any(|lane| {
         cache.http_entries.get(&(w.id, lane)).is_some_and(|entry| {
             matches!(entry.value, Some(HttpSnapshot::MissingGit))
                 && !entry.expired
                 && !entry.require_validation
-                && entry.at.elapsed() < MAX_AGE
+                && entry.at.elapsed() < entry.ttl
                 && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
         })
     });

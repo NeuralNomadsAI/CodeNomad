@@ -1,27 +1,48 @@
 //! Single HTTP worktree-inventory scan execution (cached-proof fast path and cold probe).
 use super::super::{
     CatalogueRead, Physical, PrecheckedScan, PrefetchedLocation, RootCheckout, SCAN_TIMEOUT, ScanContext,
-    catalogue_in_at_timed_with_prefetch, inventory_read, precheck_root, probe_root_checkout_with_pre,
-    start_prefetched_location,
+    catalogue_in_at_shared, inventory_read, precheck_root, probe_root_checkout_with_pre, start_prefetched_location,
     timing::{Phase, ScanPhases},
 };
-use super::{CachedRootProof, HttpLane, HttpScanSuccess, HttpSnapshot, next_observation};
+use super::{CachedRootProof, HttpLane, HttpScanSuccess, HttpSnapshot, adaptive_ttl, next_observation};
 use crate::{Error, Workspace};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-pub(super) type HttpScanOutcome = Result<HttpScanSuccess, (Error, Option<Arc<crate::opencode_wire::Endpoint>>, u64)>;
+pub(super) type HttpScanOutcome =
+    Result<HttpScanSuccess, (Error, bool, Option<Arc<crate::opencode_wire::Endpoint>>, u64, Duration)>;
+
+fn scan_err(
+    err: Error,
+    ep: Option<Arc<crate::opencode_wire::Endpoint>>,
+    obs: u64,
+    elapsed: Duration,
+) -> (Error, bool, Option<Arc<crate::opencode_wire::Endpoint>>, u64, Duration) {
+    (err, !crate::diagnostics::is_suppressed(), ep, obs, elapsed)
+}
 
 async fn acquire_scan_endpoint<E>(
     ctx: &ScanContext,
     pinned_endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     pre_acquired: Option<Result<Arc<crate::opencode_wire::Endpoint>, E>>,
     deadline: tokio::time::Instant,
+    started: Instant,
     phases: &mut ScanPhases,
-) -> Result<Arc<crate::opencode_wire::Endpoint>, (Error, Option<Arc<crate::opencode_wire::Endpoint>>, u64)> {
+) -> Result<
+    Arc<crate::opencode_wire::Endpoint>,
+    (Error, bool, Option<Arc<crate::opencode_wire::Endpoint>>, u64, Duration),
+> {
     match pinned_endpoint {
         Some(ep) => {
             if !ctx.native().current(ep) {
-                return Err((crate::opencode_wire::upstream_error(), Some(Arc::clone(ep)), 0));
+                return Err(scan_err(
+                    crate::opencode_wire::upstream_error(),
+                    Some(Arc::clone(ep)),
+                    0,
+                    started.elapsed(),
+                ));
             }
             Ok(Arc::clone(ep))
         }
@@ -35,7 +56,7 @@ async fn acquire_scan_endpoint<E>(
                     res
                 }
             };
-            acquired.map_err(|_| (crate::opencode_wire::upstream_error(), None, 0))
+            acquired.map_err(|_| scan_err(crate::opencode_wire::upstream_error(), None, 0, started.elapsed()))
         }
     }
 }
@@ -47,6 +68,7 @@ pub(super) async fn run_http_scan(
     lane: HttpLane,
     prechecked_local: Option<&Arc<Physical>>,
     cached_proof: Option<CachedRootProof>,
+    force_fresh: bool,
 ) -> HttpScanOutcome {
     let started = Instant::now();
     let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
@@ -71,37 +93,51 @@ pub(super) async fn run_http_scan(
                 phases.leave();
                 if live {
                     let endpoint =
-                        acquire_scan_endpoint::<()>(ctx, pinned_endpoint, None, deadline, &mut phases).await?;
+                        acquire_scan_endpoint::<()>(ctx, pinned_endpoint, None, deadline, started, &mut phases).await?;
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;
-                        return Err((crate::opencode_wire::upstream_error(), Some(endpoint), 0));
+                        return Err(scan_err(
+                            crate::opencode_wire::upstream_error(),
+                            Some(endpoint),
+                            0,
+                            started.elapsed(),
+                        ));
                     }
-                    match Box::pin(catalogue_in_at_timed_with_prefetch(
+                    match Box::pin(catalogue_in_at_shared(
                         ctx,
                         w,
                         read,
                         true,
-                        Some(&endpoint),
+                        &endpoint,
                         remaining,
                         Some(PrecheckedScan::from_proof(&proof)),
                         None,
+                        force_fresh,
                         &mut phases,
                     ))
                     .await
                     {
-                        Ok((cat, root_proof)) => {
+                        Ok((cat, root_proof, at, scan_duration, observed_epoch)) => {
                             return Ok(HttpScanSuccess {
                                 observation: cat.observation,
-                                snapshot: HttpSnapshot::Git(Arc::new(cat)),
+                                snapshot: HttpSnapshot::Git(cat),
                                 endpoint: Some(endpoint),
-                                observed_epoch: ctx.observed_epoch(),
+                                observed_epoch,
                                 git_probed: Some(true),
                                 root_proof,
+                                at,
+                                ttl: adaptive_ttl(scan_duration),
                             });
                         }
-                        Err(err) if crate::git_exec::is_missing_git(&err) => {}
-                        Err(err) => return Err((err, Some(endpoint), ctx.observed_epoch())),
+                        Err(((status, body, _), ep, obs, elapsed))
+                            if crate::git_exec::is_missing_git(&(status, axum::Json(body.clone()))) =>
+                        {
+                            let _ = (ep, obs, elapsed);
+                        }
+                        Err(((status, body, recorded), ep, obs, elapsed)) => {
+                            return Err(((status, axum::Json(body)), recorded, ep, obs, elapsed));
+                        }
                     }
                 }
             }
@@ -130,12 +166,12 @@ pub(super) async fn run_http_scan(
                     Ok(Ok(pre)) => pre,
                     Ok(Err(err)) => {
                         phases.leave();
-                        return Err((err, None, 0));
+                        return Err(scan_err(err, None, 0, started.elapsed()));
                     }
                     Err(_) => {
                         phases.leave();
                         phases.timed_out = true;
-                        return Err((crate::opencode_wire::upstream_error(), None, 0));
+                        return Err(scan_err(crate::opencode_wire::upstream_error(), None, 0, started.elapsed()));
                     }
                 };
                 if let Some(ep) = pinned_endpoint
@@ -262,10 +298,11 @@ pub(super) async fn run_http_scan(
                 Ok(res) => res,
                 Err(_) => {
                     phases.timed_out = true;
-                    return Err((crate::opencode_wire::upstream_error(), None, 0));
+                    return Err(scan_err(crate::opencode_wire::upstream_error(), None, 0, started.elapsed()));
                 }
             };
             let non_git = |snapshot, git_probed| {
+                let elapsed = started.elapsed();
                 Ok(HttpScanSuccess {
                     snapshot,
                     endpoint: None,
@@ -273,47 +310,60 @@ pub(super) async fn run_http_scan(
                     observed_epoch: 0,
                     git_probed,
                     root_proof: None,
+                    at: Instant::now(),
+                    ttl: adaptive_ttl(elapsed),
                 })
             };
             match probed {
-                Err(err) => Err((err, None, 0)),
+                Err(err) => Err(scan_err(err, None, 0, started.elapsed())),
                 Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
-                    Err((crate::opencode_wire::upstream_error(), None, 0))
+                    Err(scan_err(crate::opencode_wire::upstream_error(), None, 0, started.elapsed()))
                 }
                 Ok(RootCheckout::NonGit) => non_git(HttpSnapshot::NonGit, Some(true)),
                 Ok(RootCheckout::FallbackNonGit) => non_git(HttpSnapshot::NonGit, None),
                 Ok(RootCheckout::MissingGit) => non_git(HttpSnapshot::MissingGit, Some(false)),
-                Ok(RootCheckout::Git(Err(err))) => Err((err, None, 0)),
+                Ok(RootCheckout::Git(Err(err))) => Err(scan_err(err, None, 0, started.elapsed())),
                 Ok(RootCheckout::Git(Ok(local))) => {
                     let endpoint =
-                        acquire_scan_endpoint(ctx, pinned_endpoint, pre_acquired, deadline, &mut phases).await?;
+                        acquire_scan_endpoint(ctx, pinned_endpoint, pre_acquired, deadline, started, &mut phases)
+                            .await?;
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;
-                        return Err((crate::opencode_wire::upstream_error(), Some(endpoint), 0));
+                        return Err(scan_err(
+                            crate::opencode_wire::upstream_error(),
+                            Some(endpoint),
+                            0,
+                            started.elapsed(),
+                        ));
                     }
-                    match Box::pin(catalogue_in_at_timed_with_prefetch(
+                    match Box::pin(catalogue_in_at_shared(
                         ctx,
                         w,
                         read,
                         true,
-                        Some(&endpoint),
+                        &endpoint,
                         remaining,
                         Some(PrecheckedScan::local_only(*local)),
                         prefetched_location,
+                        force_fresh,
                         &mut phases,
                     ))
                     .await
                     {
-                        Ok((cat, root_proof)) => Ok(HttpScanSuccess {
+                        Ok((cat, root_proof, at, scan_duration, observed_epoch)) => Ok(HttpScanSuccess {
                             observation: cat.observation,
-                            snapshot: HttpSnapshot::Git(Arc::new(cat)),
+                            snapshot: HttpSnapshot::Git(cat),
                             endpoint: Some(endpoint),
-                            observed_epoch: ctx.observed_epoch(),
+                            observed_epoch,
                             git_probed: Some(true),
                             root_proof,
+                            at,
+                            ttl: adaptive_ttl(scan_duration),
                         }),
-                        Err(err) => Err((err, Some(endpoint), ctx.observed_epoch())),
+                        Err(((status, body, recorded), ep, obs, elapsed)) => {
+                            Err(((status, axum::Json(body)), recorded, ep, obs, elapsed))
+                        }
                     }
                 }
             }

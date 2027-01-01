@@ -266,9 +266,36 @@ pub(crate) async fn root_supported_with(
 }
 
 pub(crate) enum ScopeRoot {
-    Git(String, Arc<Physical>),
+    Git { project: String, local: Arc<Physical>, main: Arc<Physical> },
     NonGit,
+    FallbackNonGit,
     MissingGit,
+}
+
+/// Reads the native registered worktree directory strings for `project` without refreshing.
+pub(crate) async fn list_registered_directories(
+    app: &App,
+    w: &Workspace,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
+    project: &str,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<String>, Error> {
+    let ctx = ScanContext::from_app(app, w.id);
+    let remaining = remaining_budget(deadline)?;
+    let value = catalogue_native(
+        &ctx,
+        w,
+        Some(endpoint),
+        Method::GET,
+        "/api/worktree",
+        &[("projectID", project)],
+        None,
+        4 << 20,
+        remaining,
+    )
+    .await?;
+    let entries = value.as_array().ok_or_else(|| native_error())?;
+    entries.iter().map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error())).collect()
 }
 
 /// Validates only the opened workspace root for scoped catalogue queries when no warm
@@ -297,9 +324,10 @@ pub(crate) async fn scope_root(
             .await
             .map_err(|_| ())?
             .map_err(|_| ())?;
-            Ok(ScopeRoot::Git(root.project, Arc::new(root.local)))
+            Ok(ScopeRoot::Git { project: root.project, local: Arc::new(root.local), main: Arc::new(root.main) })
         }
-        RootCheckout::NonGit | RootCheckout::FallbackNonGit => Ok(ScopeRoot::NonGit),
+        RootCheckout::NonGit => Ok(ScopeRoot::NonGit),
+        RootCheckout::FallbackNonGit => Ok(ScopeRoot::FallbackNonGit),
         RootCheckout::MissingGit => Ok(ScopeRoot::MissingGit),
         RootCheckout::Git(Err(_)) => Err(()),
     }

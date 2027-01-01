@@ -24,6 +24,8 @@ use std::{
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+#[path = "cache_tests/adaptive_and_shared.rs"]
+mod adaptive_and_shared;
 #[path = "cache_tests/authority_and_registration.rs"]
 mod authority_and_registration;
 #[path = "cache_tests/catalogue_and_config.rs"]

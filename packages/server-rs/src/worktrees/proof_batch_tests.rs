@@ -209,6 +209,7 @@ async fn verify_session_list_batch_git_to_non_git_after_unresolved_handles_proje
             .unwrap();
         assert_eq!(warm.get(&root_s), Some(&true));
         assert_eq!(warm.get(&linked_a_s), Some(&true));
+        let _ = http_read(&fx.app, &fx.ws, ReadMode::Validated).await.unwrap();
 
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -245,6 +246,7 @@ async fn verify_session_list_batch_git_to_non_git_after_unresolved_handles_proje
             .unwrap();
         assert_eq!(warm.get(&root_s), Some(&true));
         assert_eq!(warm.get(&linked_a_s), Some(&true));
+        let _ = http_read(&fx.app, &fx.ws, ReadMode::Validated).await.unwrap();
 
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -295,6 +297,7 @@ async fn verify_session_list_batch_has_stale_reclassifies_pass1_linked_dirs_agai
         assert_eq!(warm.get(&root_s), Some(&true));
         assert_eq!(warm.get(&linked_a_s), Some(&true));
         assert_eq!(warm.get(&linked_b_s), Some(&true));
+        let _ = http_read(&fx.app, &fx.ws, ReadMode::Validated).await.unwrap();
 
         // Make linked_b stale on disk while root and linked_a stay live for pass 1.
         std::fs::remove_file(linked_b.join(".git")).unwrap();
@@ -341,6 +344,7 @@ async fn verify_session_list_batch_has_stale_reclassifies_pass1_linked_dirs_agai
         .await
         .unwrap();
         assert_eq!(warm.get(&linked_a_s), Some(&true));
+        let _ = http_read(&fx.app, &fx.ws, ReadMode::Validated).await.unwrap();
         let refreshes_before = fx.mock.refreshes.load(Ordering::Relaxed);
 
         std::fs::remove_file(linked_b.join(".git")).unwrap();
@@ -390,4 +394,41 @@ async fn verify_session_list_batch_lists_plain_subfolders_without_a_rescan() {
     for folder in &foreign {
         assert_eq!(owned.get(folder), Some(&false), "{folder}");
     }
+}
+
+#[tokio::test]
+async fn cold_verify_session_list_batch_skips_full_refresh_and_still_rejects_unregistered_or_foreign() {
+    let _git = crate::git::test_git_serial().await;
+    let fx = BatchFixture::new("batch-cold-targeted", false).await;
+    let foreign = fx.dir.0.join("foreign-repo");
+    std::fs::create_dir(&foreign).unwrap();
+    git_run(&foreign, &["init"]).await;
+    let root_s = fx.root.to_string_lossy().into_owned();
+    let linked_a_s = fx.linked_a.to_string_lossy().into_owned();
+    let foreign_s = foreign.to_string_lossy().into_owned();
+
+    let batch = verify_session_list_batch(
+        &fx.app,
+        &fx.ws,
+        "proj_owned",
+        &[root_s.clone(), linked_a_s.clone(), foreign_s.clone()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(batch.get(&root_s), Some(&true));
+    assert_eq!(batch.get(&linked_a_s), Some(&true));
+    assert_eq!(batch.get(&foreign_s), Some(&false));
+    assert_eq!(
+        fx.mock.refreshes.load(Ordering::Relaxed),
+        0,
+        "cold small batch with registered linked checkout must not trigger POST /api/worktree/refresh"
+    );
+
+    let miss_s = fx.miss_dir.to_string_lossy().into_owned();
+    let fallback = verify_session_list_batch(&fx.app, &fx.ws, "proj_owned", &[miss_s.clone()]).await.unwrap();
+    assert_eq!(fallback.get(&miss_s), Some(&false));
+    assert!(
+        fx.mock.refreshes.load(Ordering::Relaxed) >= 1,
+        "unregistered same-repo directory must fall back to a validated inventory refresh"
+    );
 }

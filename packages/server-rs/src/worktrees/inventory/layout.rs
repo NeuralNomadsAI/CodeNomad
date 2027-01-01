@@ -10,9 +10,9 @@ pub(super) type PreConfigStamps = (PathBuf, PathBuf, [Option<ConfigStamp>; 2]);
 
 #[derive(Clone, Debug, Hash, PartialEq)]
 pub(crate) struct Physical {
-    pub(in crate::worktrees) root: PathBuf,
-    pub(super) common: PathBuf,
-    pub(super) admin: PathBuf,
+    pub(crate) root: PathBuf,
+    pub(in crate::worktrees) common: PathBuf,
+    pub(in crate::worktrees) admin: PathBuf,
     pub(super) root_id: String,
     pub(in crate::worktrees) common_id: String,
     pub(super) admin_id: String,
