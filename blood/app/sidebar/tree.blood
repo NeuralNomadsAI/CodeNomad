@@ -67,6 +67,18 @@ pub fn lines(rows: [Row], open: Set<str>, selected: Option<str>, sort: Sort) -> 
     out
 }
 
+/// One level, for a filtered list: what asks first, then favorites, then the latest.
+pub fn flat(rows: [Row], keep: |Row| -> bool, sort: Sort) -> Vec<Line> {
+    let top: Vec<Node> = []
+    for i in 0..rows.len() {
+        if !rows[i].id.starts_with("ses_cn_schedule_") && keep(rows[i]) { top.push(Node { row: i, depth: 0, live: false, asks: rows[i].status == .Asks, below: .Quiet, kids: [] }) }
+    }
+    order(rows, mut top, sort)
+    let out: Vec<Line> = []
+    for n in top { flatten(rows, n, Set.new<str>(), mut out) }
+    out
+}
+
 priv fn keeps(rows: [Row], n: Node) -> bool { n.live || !rows[n.row].archived }
 
 priv fn node(rows: [Row], kids: Map<str, Vec<u64>>, selected: Option<str>, sort: Sort, i: u64, depth: u64, archived: bool) -> Option<Node> {

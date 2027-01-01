@@ -1,0 +1,187 @@
+/// The list's filters, favorites and selection. Deleting the selection is confirmed and followed by
+/// the status area, as a single deletion is.
+namespace cn.app.sidebar
+
+@derive(Copy, Eq, Show)
+pub enum Shows { Active, Archived, All }
+
+const FAVORITE_TRIES: u64 = 4
+
+pub struct Tools {
+    open: bool = false
+    shows: Shows = .Active
+    favorites_only: bool = false
+    selected: Vec<str> = []
+    favorites: Set<str> = Set.new<str>()
+    /// The server's copy they were read from and how old it is; empty until they are read.
+    source: str = ""
+    revision: u64 = 0
+    /// Copies replaced since: a late answer of theirs is ignored.
+    retired: Vec<str> = []
+    tries: u64 = 0
+    saving: Vec<str> = []
+}
+
+pub enum ToolsMsg {
+    Toggle
+    Show { shows: Shows }
+    FavoritesOnly
+    Select { id: str }
+    SelectAll
+    Clear
+    DeleteSelected
+    Favorite
+    Read
+    Favorites { snapshot: cn.client.session_actions.FavoritesSnapshot }
+    NoFavorites { again: bool }
+    Saved { session: str, snapshot: Option<cn.client.session_actions.FavoritesSnapshot> }
+}
+
+fn Tools.ready(t: Tools) -> bool { !t.source.is_empty() }
+
+fn Tools.filtered(t: Tools) -> bool { t.open && (t.shows != .Active || t.favorites_only) }
+
+priv fn Tools.apply(mut t: Tools, move snapshot: cn.client.session_actions.FavoritesSnapshot) {
+    let cn.client.session_actions.FavoritesSnapshot { source, revision, records } = move snapshot
+    if t.retired.contains(source) || (source == t.source && revision <= t.revision) { return }
+    if t.ready() && source != t.source { t.retired.push(t.source.clone()) }
+    t.source = source
+    t.revision = revision
+    t.favorites = records
+}
+
+/// The rows, as the filters show them.
+fn State.shown(s: State, p: cn.app.Project) -> Vec<Line> {
+    if !s.tools.filtered() { return lines(s.rows, s.unfolded, p.session, s.sort) }
+    let shows = s.tools.shows
+    let only = s.tools.favorites_only
+    flat(s.rows, { r => (shows == .All || r.archived == (shows == .Archived)) && (!only || r.favorite) }, s.sort)
+}
+
+/// The session `id` and those above it.
+priv fn State.line_of(s: State, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    let at = id.clone()
+    for _ in 0..MAX_DEPTH {
+        let i = s.at(at) ?? break
+        let .Some(up) = s.rows[i].parent.clone() else { break }
+        if out.contains(up) { break }
+        out.push(up.clone())
+        at = up
+    }
+    out
+}
+
+/// A favorite is this session or one under it: deleting it loses the mark.
+fn State.holds_favorite(s: State, id: str) -> bool {
+    s.rows.any({ r => r.favorite && s.line_of(r.id).contains(id) })
+}
+
+/// The selection as a bulk deletion takes it: sub-conversations before the ones above them.
+priv fn State.targets(s: State) -> Vec<cn.app.status.sessions.Target> {
+    let picked: Vec<(u64, cn.app.status.sessions.Target)> = []
+    for r in s.rows {
+        if !s.tools.selected.contains(r.id) { continue }
+        let above = s.line_of(r.id)
+        let family = r.id.clone()
+        for up in above { if s.tools.selected.contains(up) { family = up.clone() } }
+        picked.push((above.len(), cn.app.status.sessions.Target { id: r.id.clone(), title: r.title.clone(), directory: r.directory.clone(), archived: r.archived, family }))
+    }
+    let out: Vec<cn.app.status.sessions.Target> = []
+    for depth in 0..=MAX_DEPTH {
+        for x in picked { if x.0 == MAX_DEPTH + 1 - depth { out.push(x.1.clone()) } }
+    }
+    out
+}
+
+fn State.listed(s: State, p: cn.app.Project) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in s.lines { let id: str = s.rows[l.row].id.clone(); if !p.deleting.contains(id) { out.push(id) } }
+    out
+}
+
+fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => {
+            s.tools.open = !s.tools.open
+            s.tools.selected.clear()
+            s.arrange(p)
+        }
+        .Show { shows } => {
+            s.tools.shows = shows
+            s.arrange(p)
+        }
+        .FavoritesOnly => {
+            s.tools.favorites_only = !s.tools.favorites_only
+            if s.tools.favorites_only && !s.tools.ready() { fx.send(.Tools { msg: .Read }) }
+            s.arrange(p)
+        }
+        .Select { id } => {
+            if s.tools.selected.contains(id) { s.tools.selected.retain { x => x != id } } else { s.tools.selected.push(id) }
+        }
+        .SelectAll => {
+            let all = s.listed(p)
+            let every = all.len() > 0 && s.tools.selected.len() == all.len()
+            s.tools.selected = if every { [] } else { all }
+        }
+        .Clear => s.tools.selected.clear()
+        .DeleteSelected => {
+            let targets = s.targets()
+            if targets.is_empty() { return }
+            let favorite = targets.any({ t => s.holds_favorite(t.id) })
+            fx.act(.Tell { msg: .Status { msg: .Sessions { msg: .AskDeleteMany { targets, favorite } } } })
+        }
+        .Favorite => {
+            fx.act(.ClosePopup)
+            let id = s.menu.clone()
+            if !s.tools.ready() || s.tools.saving.contains(id) { return }
+            s.tools.saving.push(id.clone())
+            fx.run(.SaveFavorite { session: id.clone(), favorite: !s.tools.favorites.contains(id) })
+        }
+        .Read => fx.run(.Favorites { reconcile: !s.tools.ready() })
+        .Favorites { snapshot } => {
+            s.tools.tries = 0
+            s.tools.apply(snapshot)
+            s.arrange(p)
+        }
+        .NoFavorites { again } => {
+            if !again || s.tools.tries >= FAVORITE_TRIES { return }
+            s.tools.tries += 1
+            fx.after(1000i64 << s.tools.tries.to_i64(), .Tools { msg: .Read })
+        }
+        .Saved { session, snapshot } => {
+            s.tools.saving.retain { x => x != session }
+            if snapshot is .Some(now) {
+                s.tools.apply(now.clone())
+                s.arrange(p)
+            } else {
+                fx.act(.Notify { text: cx.theme.tr("sessionList.favorite.error").to_owned() })
+            }
+        }
+    }
+}
+
+/// The toggle, and under it the filters and what the selection can do.
+fn tools_bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    v.row("tools", ui.Box { justify: .End, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+        cn.theme.icon_button(mut v, t, "filter", t.tr("sessionList.filter.ariaLabel"), .Search, cn.theme.IconButtonLook { on: .Some(s.tools.open) }, .Tools { msg: .Toggle })
+    }
+    if !s.tools.open { return }
+    v.col("filters", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+        let chosen: u64 = match s.tools.shows { .Active => 0, .Archived => 1, .All => 2 }
+        let labels: Vec<str> = [t.tr("sessionList.archiveFilter.active").to_owned(), t.tr("sessionList.archiveFilter.archived").to_owned(), t.tr("sessionList.archiveFilter.all").to_owned()]
+        cn.theme.segmented(mut v, t, "shows", t.tr("sessionList.archiveFilter.ariaLabel"), labels, chosen, { i => .Tools { msg: .Show { shows: if i == 1 { Shows.Archived } else if i == 2 { Shows.All } else { Shows.Active } } } })
+        cn.theme.checkbox(mut v, t, "favorites", t.tr("sessionList.favorite.only"), s.tools.favorites_only, cn.theme.ChoiceLook {}, .Tools { msg: .FavoritesOnly })
+        let all = s.listed(p)
+        cn.theme.checkbox(mut v, t, "all", t.tr("sessionList.selection.selectAllLabel"), all.len() > 0 && s.tools.selected.len() == all.len(), cn.theme.ChoiceLook { mixed: s.tools.selected.len() > 0 && s.tools.selected.len() < all.len() }, .Tools { msg: .SelectAll })
+        let n = s.tools.selected.len()
+        if n > 0 {
+            v.row("bulk", ui.Box { gap: 6.0 }) { mut v =>
+                let off = !s.tools.selected.any({ id => !cn.app.status.sessions.blocks(p, id) })
+                cn.theme.button(mut v, t, "delete", t.fill("sessionList.bulkDelete.button", [("count", "$n")]), cn.theme.ButtonLook { kind: .Danger, size: .Small, disabled: off }, .Tools { msg: .DeleteSelected })
+                cn.theme.button(mut v, t, "clear", t.tr("sessionList.selection.clearLabel"), cn.theme.ButtonLook { size: .Small }, .Tools { msg: .Clear })
+            }
+        }
+    }
+}

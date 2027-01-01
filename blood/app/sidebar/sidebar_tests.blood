@@ -84,3 +84,21 @@ test "the menu of a session opens on it, copies its ID and closes; Escape closes
     r.click(copy)
     assert !r.shows(copy) && r.app.clip == .Some("ses_b")
 }
+
+test "the filters reach archived sessions, and a selection takes sub-conversations first" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    let list = cn.app.testing.at(.Sidebar).child("rows")
+    r.tell(tab, .Sidebar { msg: .Tools { msg: .Toggle } })
+    r.tell(tab, .Sidebar { msg: .Tools { msg: .Show { shows: .Archived } } })
+    assert r.shows(list.child("ses_old")) && !r.shows(list.child("ses_b"))
+    r.tell(tab, .Sidebar { msg: .Tools { msg: .Show { shows: .All } } })
+    for id in ["ses_a", "ses_child"] { r.tell(tab, .Sidebar { msg: .Tools { msg: .Select { id: id.clone() } } }) }
+    r.tell(tab, .Sidebar { msg: .Tools { msg: .DeleteSelected } })
+    assert !r.app.work.any { w => w.job is .Status { job: .Sessions { job: .DeleteMatching { .. } } } }
+    r.tell(tab, .Status { msg: .Sessions { msg: .Delete } })
+    // The parent waits behind its sub-conversation, and both leave the list.
+    assert r.app.work.any { w => w.job is .Status { job: .Sessions { job: .DeleteMatching { target } } } && target.id == "ses_child" }
+    assert !r.app.work.any { w => w.job is .Status { job: .Sessions { job: .DeleteMatching { target } } } && target.id == "ses_a" }
+    assert !r.shows(list.child("ses_a")) && !r.shows(list.child("ses_child"))
+}

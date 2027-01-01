@@ -1,21 +1,42 @@
-/// What a conversation's row does: rename, archive and delete. A confirmed deletion is followed until
-/// OpenCode's word on it, and meanwhile the conversation is in no list of its project.
+/// What the session list's rows do: rename, archive, restore, and delete one or several. A confirmed
+/// deletion is followed until OpenCode's word on it, and meanwhile the conversation, with those under
+/// it, is in no list of its project.
 namespace cn.app.status.sessions
 
 const FIRST_ASK_MS: i64 = 3_000
 /// A conversation nobody can tell about is read again this far apart at most.
 const LAST_ASK_MS: i64 = 30_000
+/// Unrelated conversations of a bulk deletion deleted at once.
+const LANES: u64 = 3
+
+/// A conversation picked for a bulk deletion, as it was when picked.
+@derive(Eq)
+pub struct Target {
+    pub id: str
+    pub title: str
+    pub directory: str
+    pub archived: bool
+    /// The picked conversation heading its family: a family goes one at a time.
+    pub family: str
+}
 
 pub enum Asking {
     Nothing
     Rename { id: str, text: str, saving: bool, error: str }
-    Delete { id: str, title: str }
+    Delete { id: str, title: str, favorite: bool }
+    DeleteMany { targets: Vec<Target>, favorite: bool }
 }
 
 pub struct State {
     asking: Asking = .Nothing
     /// Confirmed and not settled.
     pub pending: Vec<str> = []
+    /// Sub-conversations which go with a pending one, as (it, them).
+    under: Vec<(str, str)> = []
+    /// Of a bulk deletion: those not sent yet, those sent with their family, and how many failed.
+    queue: Vec<Target> = []
+    sent: Vec<(str, str)> = []
+    failed: u64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -23,26 +44,79 @@ pub enum Outcome { Gone, Refused, Unknown }
 
 pub enum Msg {
     AskRename { id: str, title: str }
-    AskDelete { id: str, title: str }
-    Archive { id: str }
+    /// `favorite`: a favorite goes with it.
+    AskDelete { id: str, title: str, favorite: bool }
+    AskDeleteMany { targets: Vec<Target>, favorite: bool }
+    Archive { id: str, archived: bool }
     Text { text: str }
     Rename
     Renamed { id: str, ok: bool }
     Delete
     Deleted { id: str, outcome: Outcome, wait_ms: i64 }
     Ask { id: str, wait_ms: i64 }
-    Archived { ok: bool }
+    Archived { ok: bool, archived: bool }
     Close
 }
 
 pub enum Job {
     Rename { id: str, title: str }
-    Archive { id: str }
+    Archive { id: str, archived: bool }
     Delete { id: str }
+    DeleteMatching { target: Target }
     Check { id: str, wait_ms: i64 }
 }
 
-pub fn State.deleting(s: State, id: str) -> bool { s.pending.contains(id) }
+pub fn State.deleting(s: State, id: str) -> bool { s.pending.contains(id) || s.under.any({ x => x.1 == id }) }
+
+/// What no list offers.
+pub fn State.hidden(s: State) -> Vec<str> {
+    let out = s.pending.clone()
+    for x in s.under { out.push(x.1.clone()) }
+    out
+}
+
+/// The conversation on screen and those above it can't be deleted while it works.
+pub fn blocks(p: cn.app.Project, id: str) -> bool {
+    let .Some(open) = p.session else { return false }
+    p.data.sessions.is_busy(open) && (open == id || below(p, id).contains(open))
+}
+
+/// Every conversation under `id`.
+priv fn below(p: cn.app.Project, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let next: u64 = 0
+    let at = id.clone()
+    loop {
+        for r in p.data.sessions.rows {
+            if r.parent == .Some(at.clone()) && r.id != id && !out.contains(r.id) { out.push(r.id.clone()) }
+        }
+        if next >= out.len() { return out }
+        at = out[next].clone()
+        next += 1
+    }
+}
+
+/// Hides what is confirmed and leaves the conversation on screen when it goes.
+priv fn State.take(mut s: State, p: cn.app.Project, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let children = below(p, id)
+    if p.session is .Some(open) && (open == id || children.contains(open)) { fx.act(.OpenSession { tab: p.tab, session: .None }) }
+    s.pending.push(id.clone())
+    for child in children { s.under.push((id.clone(), child.clone())) }
+}
+
+priv fn State.settle(mut s: State, id: str) {
+    s.pending.retain { x => x != id }
+    s.under.retain { x => x.0 != id }
+}
+
+priv fn State.send(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    while s.sent.len() < LANES {
+        let .Some(i) = s.queue.find_index({ t => !s.sent.any({ x => x.1 == t.family }) }) else { return }
+        let target = s.queue.remove(i) ?? return
+        s.sent.push((target.id.clone(), target.family.clone()))
+        fx.run(.DeleteMatching { target })
+    }
+}
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
@@ -50,13 +124,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.asking = .Rename { id, text: title, saving: false, error: "" }
             fx.popup("rename-session", .Dialog)
         }
-        .AskDelete { id, title } => if !s.pending.contains(id) {
-            s.asking = .Delete { id, title }
+        .AskDelete { id, title, favorite } => if !s.deleting(id) && !blocks(p, id) {
+            s.asking = .Delete { id, title, favorite }
             fx.popup("delete-session", .Dialog)
         }
-        .Archive { id } => fx.run(.Archive { id })
-        .Archived { ok } => {
-            if !ok { fx.act(.Notify { text: cx.theme.tr("sessionList.rename.error").to_owned() }) }
+        .AskDeleteMany { targets, favorite } => {
+            let free: Vec<Target> = []
+            for t in targets { if !s.deleting(t.id) && !blocks(p, t.id) { free.push(t.clone()) } }
+            if !free.is_empty() {
+                s.asking = .DeleteMany { targets: free, favorite }
+                fx.popup("delete-session", .Dialog)
+            }
+        }
+        .Archive { id, archived } => fx.run(.Archive { id, archived })
+        .Archived { ok, archived } => {
+            let key = if archived { "sessionList.archive.error" } else { "sessionList.restore.error" }
+            if !ok { fx.act(.Notify { text: cx.theme.tr(key).to_owned() }) }
             refresh(mut fx)
         }
         .Text { text } => {
@@ -87,11 +170,24 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             refresh(mut fx)
         }
         .Delete => {
-            let .Delete { id, title: _ } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            let asked = std.mem.replace(mut s.asking, .Nothing)
             fx.act(.ClosePopup)
-            s.pending.push(id.clone())
-            if p.session is .Some(open) && open == id { fx.act(.OpenSession { tab: p.tab, session: .None }) }
-            fx.run(.Delete { id })
+            match move asked {
+                // It may have started working since it was asked.
+                .Delete { id, .. } => if !blocks(p, id) {
+                    s.take(p, id, mut fx)
+                    fx.run(.Delete { id })
+                }
+                .DeleteMany { targets, .. } => {
+                    for t in targets {
+                        if blocks(p, t.id) || s.deleting(t.id) { continue }
+                        s.take(p, t.id, mut fx)
+                        s.queue.push(t.clone())
+                    }
+                    s.send(mut fx)
+                }
+                other => s.asking = other
+            }
         }
         .Deleted { id, outcome, wait_ms } => {
             if !s.pending.contains(id) { return }
@@ -99,8 +195,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 fx.after(wait_ms, .Ask { id, wait_ms: std.num.min<i64>(wait_ms * 2, LAST_ASK_MS) })
                 return
             }
-            s.pending.retain { x => x != id }
-            if outcome == .Refused { fx.act(.Notify { text: cx.theme.tr("sessionList.delete.error").to_owned() }) }
+            s.settle(id)
+            if (s.sent.find_index { x => x.0 == id }) is .Some(i) {
+                let family = s.sent[i].1.clone()
+                let _ = s.sent.remove(i) ?? return
+                if outcome == .Refused {
+                    s.failed += 1
+                    // What waited behind it is not sent: its row comes back.
+                    for t in s.queue { if t.family == family { s.settle(t.id) } }
+                    s.queue.retain { t => t.family != family }
+                }
+                s.send(mut fx)
+                if s.sent.is_empty() && s.queue.is_empty() && s.failed > 0 {
+                    fx.act(.Notify { text: cx.theme.count("sessionList.bulkDelete.error", s.failed) })
+                    s.failed = 0
+                }
+            } else if outcome == .Refused { fx.act(.Notify { text: cx.theme.tr("sessionList.delete.error").to_owned() }) }
             refresh(mut fx)
         }
         .Ask { id, wait_ms } => if s.pending.contains(id) { fx.run(.Check { id, wait_ms }) }
@@ -130,13 +240,23 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     cn.app.status.button(cx, mut v, "rename", cx.theme.tr(name), !saving && !text.trim().is_empty(), .Rename)
                 }
             }
-            .Delete { id: _, title } => {
+            .Delete { id: _, title, favorite } => {
                 v.text("title", cx.theme.tr("sessionList.delete.title"), label)
                 let name = if title.is_empty() { cx.theme.tr("sessionList.session.untitled").to_owned() } else { title.clone() }
                 v.text_box("message", cx.theme.fill("sessionList.delete.confirmMessage", [("label", name)]), .Fill, .Hug, muted)
+                if favorite { v.text_box("favorite", cx.theme.tr("sessionList.favorite.deleteWarning"), .Fill, .Hug, bad) }
                 v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                     cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.delete.cancelLabel"), true, .Close)
                     cn.app.status.button(cx, mut v, "delete", cx.theme.tr("sessionList.delete.confirmLabel"), true, .Delete)
+                }
+            }
+            .DeleteMany { targets, favorite } => {
+                v.text("title", cx.theme.tr("sessionList.bulkDelete.title"), label)
+                v.text_box("message", cx.theme.count("sessionList.bulkDelete.confirmMessage", targets.len()), .Fill, .Hug, muted)
+                if favorite { v.text_box("favorite", cx.theme.tr("sessionList.favorite.deleteWarning"), .Fill, .Hug, bad) }
+                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.bulkDelete.cancelLabel"), true, .Close)
+                    cn.app.status.button(cx, mut v, "delete", cx.theme.tr("sessionList.bulkDelete.confirmLabel"), true, .Delete)
                 }
             }
         }
@@ -158,15 +278,28 @@ priv fn delete(b: cn.client.Backend, id: str) -> Outcome needs { cn.client.Api }
     .Gone
 }
 
+/// Sent only while the conversation is still the one which was picked.
+priv fn delete_matching(b: cn.client.Backend, t: Target) -> Outcome needs { cn.client.Api } {
+    cn.client.session_actions.delete_matching(b, b.workspace, t.id, t.directory, t.title, t.archived) catch {
+        cn.client.session_actions.DeleteRefused { .. } => return .Refused,
+        e => return if e.status() == 401 { .Refused } else { check(b, t.id) },
+    }
+    .Gone
+}
+
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
         .Rename { id, title } => {
             let ok = try { cn.client.session_actions.rename(b, b.workspace, id, title)? } is .Ok(_)
             tell(.Renamed { id, ok })
         }
-        .Archive { id } => {
-            let ok = try { cn.client.session_actions.set_archived(b, b.workspace, id, true)? } is .Ok(_)
-            tell(.Archived { ok })
+        .Archive { id, archived } => {
+            let ok = try { cn.client.session_actions.set_archived(b, b.workspace, id, archived)? } is .Ok(_)
+            tell(.Archived { ok, archived })
+        }
+        .DeleteMatching { target } => {
+            let outcome = delete_matching(b, target)
+            tell(.Deleted { id: target.id, outcome, wait_ms: FIRST_ASK_MS })
         }
         .Delete { id } => {
             let outcome = delete(b, id)

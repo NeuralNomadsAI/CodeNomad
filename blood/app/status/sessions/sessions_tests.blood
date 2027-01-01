@@ -10,10 +10,10 @@ priv fn asked(mut s: State, move m: Msg) -> u64 {
 
 test "nothing is deleted unconfirmed, and it stays hidden until OpenCode's word" {
     let s = State {}
-    assert asked(mut s, .AskDelete { id: "ses_1", title: "a" }) == 0 && !s.deleting("ses_1")
+    assert asked(mut s, .AskDelete { id: "ses_1", title: "a", favorite: false }) == 0 && !s.deleting("ses_1")
     let _ = asked(mut s, .Close)
     assert asked(mut s, .Delete) == 0
-    let _ = asked(mut s, .AskDelete { id: "ses_1", title: "a" })
+    let _ = asked(mut s, .AskDelete { id: "ses_1", title: "a", favorite: false })
     assert asked(mut s, .Delete) == 1 && s.deleting("ses_1")
     let _ = asked(mut s, .Deleted { id: "ses_1", outcome: .Unknown, wait_ms: 3000 })
     assert s.deleting("ses_1")
@@ -36,6 +36,43 @@ test "a lost answer is settled by reading the conversation" {
         assert delete(b, "ses_1") == .Gone
         assert delete(b, "ses_1") == .Refused
         assert delete(b, "ses_1") == .Unknown
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+priv fn target(id: str, family: str) -> Target { Target { id: id.clone(), title: "t", directory: "/p", archived: false, family: family.clone() } }
+
+priv fn sent(fx: cn.app.Fx<Msg, Job>) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in fx.jobs { if j is .DeleteMatching { target } { out.push(target.id.clone()) } }
+    out
+}
+
+test "a bulk deletion goes three families at once, one of a family at a time, and a refusal stops its family" {
+    let s = State {}
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p" }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    let targets: Vec<Target> = [target("ses_kid", "ses_a"), target("ses_a", "ses_a"), target("ses_b", "ses_b"), target("ses_c", "ses_c"), target("ses_d", "ses_d")]
+    update(mut s, cx, p, .AskDeleteMany { targets, favorite: false }, mut fx)
+    assert sent(fx).is_empty() && !s.deleting("ses_a")
+    update(mut s, cx, p, .Delete, mut fx)
+    let first = sent(fx)
+    assert first.len() == 3 && first.contains("ses_kid") && first.contains("ses_b") && first.contains("ses_c")
+    assert s.deleting("ses_a") && s.deleting("ses_d")
+    let next = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx, p, .Deleted { id: "ses_kid", outcome: .Refused, wait_ms: 0 }, mut next)
+    // Its parent is not sent, and comes back; the next family takes the lane.
+    assert sent(next).len() == 1 && sent(next).contains("ses_d") && !s.deleting("ses_a")
+    for id in ["ses_b", "ses_c", "ses_d"] { update(mut s, cx, p, .Deleted { id: id.clone(), outcome: .Gone, wait_ms: 0 }, mut next) }
+    assert s.hidden().is_empty() && next.acts.any({ a => a is .Notify { .. } })
+}
+
+test "a bulk deletion is refused by OpenCode's side when the conversation changed since it was picked" {
+    let route = "workspaces/ws_1/instance/api/session/ses_1"
+    let steps: Vec<cn.client.scripted.Step> = [cn.client.scripted.step("GET $route", 200, r#"{"data":{"id":"ses_1","title":"renamed","location":{"directory":"/p"}}}"#)]
+    provide { cn.client.scripted.Script(move steps) } {
+        assert delete_matching(cn.client.scripted.backend().in_workspace("ws_1"), target("ses_1", "ses_1")) == .Refused
         assert cn.client.scripted.Seen.left() == 0
     }
 }

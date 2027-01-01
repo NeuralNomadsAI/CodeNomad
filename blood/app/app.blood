@@ -341,7 +341,7 @@ priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
         let .Some(i) = a.tab_at(tab) else { return }
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
-        if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.pending.clone() }
+        if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden() }
     }
     settle(mut a, tab, area, move out, mut cmds)
 }

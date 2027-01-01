@@ -278,6 +278,12 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
     jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
 }
 
+/// The cleanup of empty sessions, from the palette or its shortcut.
+pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
+    let off = cx.link != .Online || p.backend is .None || s.cleanup.sweeping()
+    [cn.app.Command { id: "cleanup-blank-sessions", group: .Session, label: "commands.scrubSessions.label", off, msg: .Cleanup { msg: .Open } }]
+}
+
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Session => {

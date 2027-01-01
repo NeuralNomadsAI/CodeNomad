@@ -201,6 +201,7 @@ pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
         let t: view Tab = a.tabs[i]
         let tab = t.project.tab
         take_commands(mut out, cn.app.sidebar.commands(t.sidebar, a.cx, t.project), tab, { move m => .Sidebar { msg: m } })
+        take_commands(mut out, cn.app.status.commands(t.status, a.cx, t.project), tab, { move m => .Status { msg: m } })
     }
     out
 }
