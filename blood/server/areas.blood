@@ -336,32 +336,57 @@ pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
     if move none is .Some(h) { h.close() }
 }
 
+/// How long the background tasks have to end once the server stops, before those left are named.
+const STOP_NS: u64 = 10_000_000_000
+
+/// Waits for every task. Those still running `most` after the server stopped are named in the log and on stderr, once.
+fn join_named(app: App, move tasks: Vec<(str, std.tasks.Task<(), std.tasks.NoError>)>, most: u64) needs { Machine } {
+    let _ = app.stopping.wait_cancel(.None)
+    let until = std.sys.Clock.now() + most
+    loop {
+        let left: Vec<str> = []
+        for one in tasks { if !one.1.is_finished() { left.push(one.0.clone()) } }
+        if left.is_empty() { break }
+        if std.sys.Clock.now() >= until {
+            let text = "Shutdown still waits for: ${std.text.join(left, ", ")}"
+            app.log.write(.Warn, "app", text)
+            std.sys.Stdio.eprintln(text)
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    for one in move tasks {
+        let (_, task) = move one
+        task.join_ok()
+    }
+}
+
 /// Runs until `App.stop`. A background task returns as soon as `app.pause` is false.
 fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { Machine } {
     scope {
-        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        tasks.push_linear(fork { listen_plain(app, listener) })
-        tasks.push_linear(fork { meta.watch(app) })
-        tasks.push_linear(fork { worktrees.refresh(app) })
-        tasks.push_linear(fork { auth.sweep(app) })
-        tasks.push_linear(fork { devices.sweep(app) })
-        tasks.push_linear(fork { host.stay_awake(app) })
-        tasks.push_linear(fork { cn.server.remote_control.run_tunnels(app) })
-        tasks.push_linear(fork { extensions.publish_extension_files(app) })
-        tasks.push_linear(fork { app.feed.run(app) })
-        tasks.push_linear(fork { app.direct.run(app) })
-        tasks.push_linear(fork { session_instructions.follow(app) })
-        tasks.push_linear(fork { sessions.run(app) })
-        tasks.push_linear(fork { agent_tools.run(app) })
-        tasks.push_linear(fork { if app.launch.background { opencode.login.refresh(app) } })
-        tasks.push_linear(fork { cn.server.push.watch(app) })
-        tasks.push_linear(fork { app.bridges.run(app) })
-        tasks.push_linear(fork { native_browser.run(app) })
-        tasks.push_linear(fork { app.watches.run(app) })
-        tasks.push_linear(fork { missions.run(app) })
-        tasks.push_linear(fork { sidecars.probe(app) })
+        let tasks = Vec.new_linear<(str, std.tasks.Task<(), std.tasks.NoError>)>()
+        tasks.push_linear(("listener", fork { listen_plain(app, listener) }))
+        tasks.push_linear(("meta.watch", fork { meta.watch(app) }))
+        tasks.push_linear(("worktrees.refresh", fork { worktrees.refresh(app) }))
+        tasks.push_linear(("auth.sweep", fork { auth.sweep(app) }))
+        tasks.push_linear(("devices.sweep", fork { devices.sweep(app) }))
+        tasks.push_linear(("host.stay_awake", fork { host.stay_awake(app) }))
+        tasks.push_linear(("remote_control.run_tunnels", fork { cn.server.remote_control.run_tunnels(app) }))
+        tasks.push_linear(("extensions.publish_extension_files", fork { extensions.publish_extension_files(app) }))
+        tasks.push_linear(("feed.run", fork { app.feed.run(app) }))
+        tasks.push_linear(("direct.run", fork { app.direct.run(app) }))
+        tasks.push_linear(("session_instructions.follow", fork { session_instructions.follow(app) }))
+        tasks.push_linear(("sessions.run", fork { sessions.run(app) }))
+        tasks.push_linear(("agent_tools.run", fork { agent_tools.run(app) }))
+        tasks.push_linear(("login", fork { if app.launch.background { opencode.login.refresh(app) } }))
+        tasks.push_linear(("push.watch", fork { cn.server.push.watch(app) }))
+        tasks.push_linear(("bridges.run", fork { app.bridges.run(app) }))
+        tasks.push_linear(("native_browser.run", fork { native_browser.run(app) }))
+        tasks.push_linear(("watches.run", fork { app.watches.run(app) }))
+        tasks.push_linear(("missions.run", fork { missions.run(app) }))
+        tasks.push_linear(("sidecars.probe", fork { sidecars.probe(app) }))
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) }
-        for t in move tasks { t.join_ok() }
+        join_named(app, move tasks, STOP_NS)
     }
 }

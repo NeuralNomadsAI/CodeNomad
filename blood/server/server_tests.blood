@@ -38,11 +38,14 @@ test "the shutdown route answers, then the listener ends" {
         let door = listen_local(0)?
         defer std.sys.Net.close_quiet(move door)
         let port = std.sys.Net.local_port(door)?
+        let own = "127.0.0.1:${app.launch.port}"
         let (meta, stopped) = scope {
             let served = fork { run(app, door) }
             // Two requests on one connection, then the second closes it.
-            let meta = local(app, port, "GET /api/meta HTTP/1.1\r\nhost: 127.0.0.1:9898\r\n\r\nGET /api/nothing HTTP/1.1\r\nhost: 127.0.0.1:9898\r\nconnection: close\r\n\r\n")
-            let stopped = local(app, port, "POST /api/host/shutdown HTTP/1.1\r\nhost: 127.0.0.1:9898\r\ncontent-length: 0\r\n\r\n")
+            let meta = local(app, port, "GET /api/meta HTTP/1.1\r\nhost: $own\r\n\r\nGET /api/nothing HTTP/1.1\r\nhost: $own\r\nconnection: close\r\n\r\n")
+            let stopped = local(app, port, "POST /api/host/shutdown HTTP/1.1\r\nhost: $own\r\ncontent-length: 0\r\n\r\n")
+            // A refused shutdown fails below instead of waiting for ever.
+            if !stopped.starts_with("HTTP/1.1 200") { app.stop() }
             served.join_ok()
             (meta, stopped)
         }
@@ -50,6 +53,25 @@ test "the shutdown route answers, then the listener ends" {
         assert meta.contains("HTTP/1.1 501")
         assert stopped.starts_with("HTTP/1.1 200")
         assert stopped.contains("\"stopping\":true")
+    }
+}
+
+test "a background task still running after the delay of a shutdown is named" {
+    provide { Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-shutdown")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = std.path.join(dir.path(), "server.log")
+        let app = App.new(.{ log: host.LogTo { file: file.clone() } })
+        defer app.close()
+        app.stop()
+        scope {
+            let tasks = Vec.new_linear<(str, std.tasks.Task<(), std.tasks.NoError>)>()
+            tasks.push_linear(("quick", fork { () }))
+            tasks.push_linear(("stuck", fork { std.sys.Clock.sleep(std.time.millis(400)) }))
+            join_named(app, move tasks, 100_000_000)
+        }
+        let said = std.sys.Fs.read_text(file)?
+        assert said.contains("Shutdown still waits for: stuck\n")
     }
 }
 

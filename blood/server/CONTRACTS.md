@@ -64,7 +64,7 @@ ex.relay(move up)                     // answers 101 with the headers set, then 
 
 ## Background work and shutdown
 
-- `tasks.push_linear(fork { things.sweep(app) })` in `run`. Loop on `while app.pause(ns) { … }` and return when it is false.
+- `tasks.push_linear(("things.sweep", fork { things.sweep(app) }))` in `run_with`. Loop on `while app.pause(ns) { … }` and return when it is false. A task still running 10 s after the server stops is named in the log and on stderr.
 - Work a request starts but does not wait for goes into the area's channel, for its background task. A task cannot outlive its scope.
 - `app.stop()` ends pauses, streams and the listener; requests under way get 5 seconds, then `ex.live()` is false. `app.dismiss(who)` does the same to one session.
 
