@@ -15,6 +15,10 @@ uint32_t cnh_window_digit_row(void) { return 0; }
 
 uint32_t cnh_layout_digit_row(const uint8_t *id, size_t len) { return (void)id, (void)len, 0; }
 
+uint32_t cnh_window_bracket_keys(void) { return 0; }
+
+uint32_t cnh_layout_bracket_keys(const uint8_t *id, size_t len) { return (void)id, (void)len, 0; }
+
 bool cnh_window_raise(const uint8_t *title, size_t len) { return (void)title, (void)len, false; }
 
 bool cnh_window_frame(uint64_t window, const int32_t *rects, size_t n) { return (void)window, (void)rects, (void)n, false; }

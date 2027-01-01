@@ -5,6 +5,8 @@ pub shareable extern service WindowSys {
     fn prefer_x11() = "cnh_window_prefer_x11"
     fn digit_row() -> u32 = "cnh_window_digit_row"
     fn layout_digit_row(id: [u8]) -> u32 = "cnh_layout_digit_row"
+    fn bracket_keys() -> u32 = "cnh_window_bracket_keys"
+    fn layout_bracket_keys(id: [u8]) -> u32 = "cnh_layout_bracket_keys"
     fn raise(title: [u8]) -> bool = "cnh_window_raise"
     fn badge(title: [u8], count: u32, label: [u8]) -> bool = "cnh_window_badge"
     fn frame(window: u64, rects: [i32]) -> bool = "cnh_window_frame"
@@ -46,6 +48,12 @@ pub fn prefer_x11() needs { WindowSys } { WindowSys.prefer_x11() }
 /// The digit keys (bit `n - 1` for key `n`) which type AZERTY's `&é"'(-è_ç` unshifted in the
 /// window's keyboard layout: none in QWERTY, and none outside Windows. It changes with the layout.
 pub fn digit_row() -> u32 needs { WindowSys } { WindowSys.digit_row() }
+
+/// What the keys at the place of QWERTY's `[` and `]` type in the window's keyboard layout: `^` and `$` in
+/// AZERTY. None outside Windows.
+pub fn bracket_keys() -> Option<(u32, u32)> needs { WindowSys } { pair(WindowSys.bracket_keys()) }
+
+fn pair(keys: u32) -> Option<(u32, u32)> { if keys == 0 { .None } else { .Some((keys & 0xFFFF, keys >> 16)) } }
 
 /// Where the pointer is on the displays, and the window of this process under it, else 0. `.None` when unknown.
 pub fn pointed() -> Option<(i32, i32, u64)> needs { WindowSys } {

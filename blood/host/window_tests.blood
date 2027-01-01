@@ -8,3 +8,11 @@ test "AZERTY's unshifted characters are digit keys in an AZERTY layout only" {
         assert WindowSys.layout_digit_row(std.bytes.of_str("00000409")) == 0
     }
 }
+
+@target(os: "windows")
+test "the keys at the place of the brackets are named after what the layout types" {
+    provide { WindowSys } {
+        assert pair(WindowSys.layout_bracket_keys(std.bytes.of_str("0000040C"))) == .Some((94, 36))
+        assert pair(WindowSys.layout_bracket_keys(std.bytes.of_str("00000409"))) == .Some((91, 93))
+    }
+}

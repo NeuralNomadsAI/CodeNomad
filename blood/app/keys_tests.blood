@@ -6,3 +6,11 @@ test "a shortcut on a named key reads as the key" {
     assert !Chord { key: .Enter, mods }.text().contains("KeyIn")
     assert !Chord { key: .Delete, mods }.text().contains("KeyIn")
 }
+
+test "a shortcut on a bracket is on the key at its place, and named after what that key types" {
+    let cx = Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let french = Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), bracket_open: 94, bracket_close: 36 }
+    assert cx.chords("instance-next")[0].key == .Char { ch: ']' }
+    assert french.chords("instance-next")[0].key == .Char { ch: '$' } && french.keys("instance-next").ends_with("$$")
+    assert french.chords("session-prev")[0].mods == cx.chords("session-prev")[0].mods
+}

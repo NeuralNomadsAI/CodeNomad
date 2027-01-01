@@ -105,7 +105,7 @@ pub enum Msg {
     /// The desktop changed its appearance.
     Look { look: cn.host.look.Look }
     /// The keyboard layout changed.
-    Layout { digit_row: u32 }
+    Layout { digit_row: u32, bracket_open: u32 = 91, bracket_close: u32 = 93 }
     SelectTab { win: u64, tab: u64 }
     Caption { win: u64, ask: cn.host.window.Command }
     CloseTab { tab: u64 }
@@ -248,7 +248,11 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)
-        .Layout { digit_row } => a.cx.digit_row = digit_row
+        .Layout { digit_row, bracket_open, bracket_close } => {
+            a.cx.digit_row = digit_row
+            a.cx.bracket_open = bracket_open
+            a.cx.bracket_close = bracket_close
+        }
         .Look { look } => {
             a.cx.look = look
             restyle(mut a)

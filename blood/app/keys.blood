@@ -21,7 +21,7 @@ pub struct Action {
 pub fn Cx.chords(cx: Cx, id: str) -> Vec<Chord> {
     let out: Vec<Chord> = []
     if chosen(cx, id) is .Some(rules) {
-        for r in rules { add(mut out, r) }
+        for r in rules { add(mut out, placed(cx, r)) }
         return out
     }
     let i = ACTIONS.find_index { a => a.id == id } ?? return out
@@ -31,8 +31,16 @@ pub fn Cx.chords(cx: Cx, id: str) -> Vec<Chord> {
     if id == "session-new" && std.os.target() is .Windows { return [Chord { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true, opt: true } }] }
     let soft = !cx.pref_bool("promptSubmitOnEnter", true)
     let keys = if mac && a.mac is .Some(m) { m.clone() } else if soft && a.soft is .Some(s) { s.clone() } else { a.keys.clone() }
-    for one in keys.split(" ") { if parse(one) is .Some(c) { add(mut out, c) } }
+    for one in keys.split(" ") { if parse(one) is .Some(c) { add(mut out, placed(cx, c)) } }
     out
+}
+
+/// Where the layout types no bracket without AltGr, the shortcut is on the key at the bracket's place.
+priv fn placed(cx: Cx, c: Chord) -> Chord {
+    match c.key {
+        .Char { ch } => if ch == '[' { Chord { key: .Char { ch: cx.bracket_open }, mods: c.mods } } else if ch == ']' { Chord { key: .Char { ch: cx.bracket_close }, mods: c.mods } } else { c }
+        _ => c
+    }
 }
 
 priv fn add(mut v: Vec<Chord>, c: Chord) {

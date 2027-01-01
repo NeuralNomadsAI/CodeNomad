@@ -116,7 +116,7 @@ priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
 /// Says how the desktop looks and what the keyboard layout types, then again each time that changes.
 priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, cn.host.window.WindowSys, std.sys.Clock } {
     let said: Option<cn.host.look.Look> = .None
-    let typed = 0u32
+    let typed = (0u32, (91u32, 93u32))
     let last = std.sys.Clock.wall().ns
     while !bus.closed() {
         // The computer slept. Without this the streams would only notice at their next check, up to 15 s later.
@@ -128,10 +128,10 @@ priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, 
             said = .Some(look)
             bus.say(.Look { look })
         }
-        let digit_row = cn.host.window.digit_row()
-        if typed != digit_row {
-            typed = digit_row
-            bus.say(.Layout { digit_row })
+        let now_typed = (cn.host.window.digit_row(), cn.host.window.bracket_keys() ?? (91, 93))
+        if typed != now_typed {
+            typed = now_typed
+            bus.say(.Layout { digit_row: typed.0, bracket_open: typed.1.0, bracket_close: typed.1.1 })
         }
         // Short enough that no key follows a change of layout before it is read.
         std.sys.Clock.sleep(std.time.millis(100))
