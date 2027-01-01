@@ -190,6 +190,7 @@ priv fn held_enter(mut r: cn.app.testing.Rig) {
 
 test "digits and Enter on a card move through the questions, and Enter on the last one sends" {
     let r = two()
+    r.send(.Layout { digit_row: 0x1FF })
     press(mut r, '1')
     assert r.tab().agent.drafts.get_view("frm_2\nq0") is .Some(d) && d.choice.is_none()
     r.input(.Focus { id: card(r, 0, 0) })
