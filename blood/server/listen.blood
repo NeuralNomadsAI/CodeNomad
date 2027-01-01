@@ -2,8 +2,11 @@
 /// holds none, so that idle ones are never what the server runs out of.
 namespace cn.server
 
-/// Below the pool's task limit, so that background tasks and handlers keep theirs.
-const TASKS: u64 = 200
+/// The pool runs 254 tasks at once on a computer of 16 processors or fewer, and 16 more for each one past that.
+const POOL: u64 = 254
+/// For the 70 background tasks, those of bridges and tunnels, and the second one some handlers take. With fewer, a request
+/// could have a place and no thread.
+const KEPT: u64 = 104
 const DRAIN_NS: u64 = 5_000_000_000
 /// How long a request's head may take, from the end of the previous one.
 const HEAD_NS: u64 = 60_000_000_000
@@ -13,8 +16,18 @@ const HANDSHAKE_NS: u64 = 5_000_000_000
 /// How long a task waits for a connection's next request before the listener does, while `SPARE` places are free.
 const GRACE_NS: u64 = 1_000_000_000
 const SPARE: u64 = 50
+/// How long a request waits for a place before it is told to come back: no answer at all would look like a dead server.
+const BUSY_NS: u64 = 10_000_000_000
+/// How many are told so at once, beside the places.
+const DESKS: u64 = 4
 const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
 const BELL: std.sys.Token = std.sys.Token { raw: 2 }
+
+/// How many requests can be under way at once.
+fn places() -> u64 needs { std.tasks.Tasks } { std.num.max(std.tasks.Tasks.carrier_limit(), POOL) - KEPT }
+
+/// How many event streams can be open at once: the others' requests, and the answers to their own pings, need places too.
+pub fn App.streams(app: App) -> u64 { app.places - SPARE }
 
 /// The loopback listener.
 pub fn listen_local(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
@@ -119,7 +132,10 @@ fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option
     let inbox = std.sync.Channel.unbounded<Visitor>()
     let back = std.sync.Channel.unbounded<Visitor>()
     let events: Vec<std.sys.PollEvent> = []
-    let ready = Vec.new_linear<Visitor>()
+    // With the time each is told to come back.
+    let ready = Vec.new_linear<(u64, Visitor)>()
+    let away = std.sync.Channel.unbounded<Visitor>()
+    let desk = std.sync.Semaphore.new(DESKS)
     let idle = Vec.new_linear<Visitor>()
     scope {
         let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -144,16 +160,22 @@ fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option
                     .Err(_) => break,
                 }
             }
-            let waiting = Vec.new_linear<Visitor>()
-            for c in move ready {
-                if app.tasks.try_acquire_one() {
-                    hand(app, inbox, move c)
-                    crew.push_linear(fork { serve(app, channel, inbox, back, bell) { a, mut x => answer(a, mut x) } })
-                } else { waiting.push_linear(move c) }
+            let now = std.sys.Clock.now()
+            let waiting = Vec.new_linear<(u64, Visitor)>()
+            for one in move ready {
+                let (late, c) = move one
+                let placed = app.tasks.try_acquire_one()
+                if placed || now >= late && desk.try_acquire_one() {
+                    if placed { hand(app, inbox, move c) } else { hand(app, away, move c) }
+                    // One `fork` for both: the compiler refuses a second one over the same names.
+                    crew.push_linear(fork {
+                        if placed { serve(app, channel, inbox, back, bell, app.tasks) { a, mut x => answer(a, mut x) } }
+                        else { serve(app, channel, away, back, bell, desk) { _, mut x => busy(mut x) } }
+                    })
+                } else { waiting.push_linear((late, move c)) }
             }
             ready = move waiting
             // Late ones, and those cut meanwhile.
-            let now = std.sys.Clock.now()
             let due: Option<u64> = .None
             let kept = Vec.new_linear<Visitor>()
             for c in move idle {
@@ -181,12 +203,12 @@ fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option
                 for i in 0..idle.len_linear() { if token(idle.view_linear()[i].id()) == e.token { at = i } }
                 let found = try idle.swap_remove(at)
                 match move found {
-                    .Ok(c) => { std.sys.Poll.deregister(mut poller, c.socket()) ?? (); ready.push_linear(move c) }
+                    .Ok(c) => { std.sys.Poll.deregister(mut poller, c.socket()) ?? (); ready.push_linear((std.sys.Clock.now() + BUSY_NS, move c)) }
                     .Err(_) => (),
                 }
             }
         }
-        for c in move ready { c.dismiss(app) }
+        for one in move ready { let (_, c) = move one; c.dismiss(app) }
         for c in move idle { c.dismiss(app) }
         let until = std.sys.Clock.now() + DRAIN_NS
         while crew.len_linear() > 0 && std.sys.Clock.now() < until {
@@ -198,6 +220,7 @@ fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option
         for t in move crew { t.join_ok() }
     }
     inbox.close_drain({ move c => c.dismiss(app) })
+    away.close_drain({ move c => c.dismiss(app) })
     back.close_drain({ move c => c.dismiss(app) })
     app.leave(id)
     bell.release()
@@ -234,9 +257,9 @@ pub fn reaped(move crew: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.
     left
 }
 
-/// Serves a connection until it is over, or gives it back when it has nothing to say.
-fn serve(app: App, channel: Option<Channel>, inbox: std.sync.Channel<Visitor>, back: std.sync.Channel<Visitor>, bell: std.sys.Waker, answer: (App, mut Ex) -> () from { answer }) needs { Machine } {
-    defer { app.tasks.release(1); bell.wake() }
+/// Serves a connection until it is over, or gives it back when it has nothing to say; then frees its place in `held`.
+fn serve(app: App, channel: Option<Channel>, inbox: std.sync.Channel<Visitor>, back: std.sync.Channel<Visitor>, bell: std.sys.Waker, held: std.sync.Semaphore, answer: (App, mut Ex) -> () from { answer }) needs { Machine } {
+    defer { held.release(1); bell.wake() }
     let caller = inbox.recv() ?? return
     let seated: Option<Ex> = match move caller { .Known { ex } => .Some(move ex), .New { it } => it.seat(app) }
     let .Some(ex) = move seated else { return }
@@ -246,6 +269,12 @@ fn serve(app: App, channel: Option<Channel>, inbox: std.sync.Channel<Visitor>, b
         .Over => part(app, move ex, false),
         .Whole => part(app, move ex, true),
     }
+}
+
+fn busy(mut ex: Ex) needs { Machine } {
+    ex.set("retry-after", "1")
+    ex.last()
+    ex.refuse(fs_util.refusal(503, "The server is busy"))
 }
 
 /// Answers requests until the connection has nothing to say, `Later`, was `Whole` and may end, or is `Over`.

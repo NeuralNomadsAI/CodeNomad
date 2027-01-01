@@ -56,6 +56,31 @@ test "the shutdown route answers, then the listener ends" {
     }
 }
 
+test "with every place taken, a request is told to come back, then served" {
+    provide { Machine } {
+        let app = App.new(.{ auth: auth.Settings { skip: true } })
+        defer app.close()
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let ask = "GET /api/meta HTTP/1.1\r\nhost: 127.0.0.1:${app.launch.port}\r\n"
+        app.tasks.acquire(app.places)
+        let (busy, served) = scope {
+            let listening = fork { listen_plain(app, door) { a, mut x => answer(a, mut x) } }
+            let busy = local(app, port, "$ask\r\n")
+            app.tasks.release(app.places)
+            let served = local(app, port, "${ask}connection: close\r\n\r\n")
+            app.stop()
+            listening.join_ok()
+            (busy, served)
+        }
+        assert busy.starts_with("HTTP/1.1 503")
+        assert busy.contains("retry-after: 1")
+        assert served.starts_with("HTTP/1.1 200")
+        assert app.tasks.available_permits() == app.places
+    }
+}
+
 test "a background task still running after the delay of a shutdown is named" {
     provide { Machine, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("cn-shutdown")?

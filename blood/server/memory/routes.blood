@@ -63,7 +63,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         let body = cn.server.settings.request_body(mut ex, 32_768)?
         let outcome: Result<std.json.Value, MemoryError> = try {
             let .Some((operation, context)) = request_of(body) else { fail refuse(.Invalid, "Invalid memory request") }
-            let call = Call { settings: app.settings.clone(), store: store_of(app), target: .Ui(context) }
+            let call = Call { settings: cn.server.settings.Settings.new(app.settings.location.clone()), store: store_of(app), target: .Ui(context) }
             let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
             let done: Result<std.json.Value, MemoryError> = provide { OpenedProjects(app) } { try call.execute_ui(operation, now, { => !ex.live() }) }
             if writes(operation) { changed(app) }

@@ -80,7 +80,7 @@ pub fn tool_call(settings: cn.server.settings.Settings, store: Store, session: s
     }
     let action = cn.server.settings.text_of(operation, "action") ?? ""
     let mutation = action == "save" || action == "delete"
-    let call = Call { settings: settings.clone(), store: store.clone(), target: .Session(session.clone()) }
+    let call = Call { settings: cn.server.settings.Settings.new(settings.location.clone()), store: store.clone(), target: .Session(session.clone()) }
     try {
         let text = call.execute(operation, now, cancelled)?.encode()
         if text.len() > MAX_RESULT {

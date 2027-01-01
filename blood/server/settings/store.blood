@@ -2,9 +2,14 @@
 /// into the document on disk under its file lock, so concurrent writers keep each other's keys.
 namespace cn.server.settings
 
+/// Nobody writes a settings file for an hour.
+const LEFT_NS: i64 = 3_600_000_000_000
+
 pub struct Settings {
     pub location: Location,
     pub env: SpeechEnv,
+    /// This server's own writers queue here: the file lock only waits for a short write of another process.
+    priv turn: std.sync.Semaphore,
 }
 
 @derive(Copy, Eq)
@@ -13,17 +18,37 @@ pub enum Kind {
     State,
 }
 
-pub fn Settings.new(move location: Location, move env: SpeechEnv = SpeechEnv {}) -> Settings { Settings { location, env } }
+pub fn Settings.new(move location: Location, move env: SpeechEnv = SpeechEnv {}) -> Settings { Settings { location, env, turn: std.sync.Semaphore.new(1) } }
 
 /// Migrates an older layout, then answers for `location`.
 pub fn Settings.open(move location: Location, move env: SpeechEnv = SpeechEnv {}) -> Settings
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
     migrate_layout(location)?
+    for file in [location.config.clone(), location.state.clone()] { sweep(file, std.sys.Clock.wall().ns) }
     Settings.new(move location, move env)
+}
+
+/// What writes cut short by a crash left beside `file`: a copy of the settings each. A recent one may still be written.
+fn sweep(file: str, now: i64) needs { std.sys.Fs } {
+    let target = destination(file) catch { _ => return }
+    let folder = parent_of(target)
+    let .Some(leaf) = cn.server.fs_util.split_leaf(target) else { return }
+    let entries = std.sys.Fs.list(folder) ?? return
+    for entry in entries {
+        if !entry.name.starts_with(".${leaf.1}.blood-tmp-") { continue }
+        let path = host_join(folder, entry.name)
+        let stat = std.sys.Fs.stat(path) ?? continue
+        if now - stat.modified.ns > LEFT_NS { std.sys.Fs.remove(path) ?? () }
+    }
 }
 
 pub fn Settings.file(s: Settings, kind: Kind) -> str {
     if kind == .Config { s.location.config.clone() } else { s.location.state.clone() }
+}
+
+/// Waits for this server's earlier writes; the caller gives its turn back with `turn.release(1)`.
+priv fn Settings.queue(s: Settings) fails { Failure } {
+    if !s.turn.acquire_timeout(1, std.time.Duration { ns: 10_000_000_000 }) { fail .Unreadable }
 }
 
 /// `getAuthoritativeOwner`: a present owner that is not a mapping is unreadable.
@@ -43,6 +68,8 @@ priv fn compacted(move doc: std.json.Value) -> std.json.Value {
 /// `getServerId`: the persisted `server.serverId`, else a claimed identity saved there.
 pub fn Settings.server_id(s: Settings) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
     if stored_id(read_document(s.location.config)?)? is .Some(id) { return id }
+    s.queue()?
+    defer s.turn.release(1)
     let lock = lock_for_write(s.location.config)?
     defer lock.release()
     let id = claim_identity(s.location.config)?
@@ -72,6 +99,9 @@ pub fn Settings.document(s: Settings, kind: Kind) -> std.json.Value needs { std.
     if kind == .State { return compacted(move current) }
     let normalized = normalize_config(current)
     if same(normalized, current) { return normalized }
+    // A write under way repairs it too, and can be the one reading this.
+    if !s.turn.try_acquire_one() { return normalized }
+    defer s.turn.release(1)
     try {
         let lock = lock_for_write(file)?
         defer lock.release()
@@ -93,6 +123,8 @@ pub fn Settings.owner(s: Settings, kind: Kind, name: str) -> std.json.Value need
 /// Runs `f` on the normalized `server` owner while no other write can commit, so derived state (such
 /// as the release feed monitor) follows commit order.
 pub fn Settings.with_server_owner_locked(s: Settings, f: (std.json.Value) -> ()) needs { std.sys.Fs, std.sys.Clock } {
+    let turn = try { s.queue()?; true } catch { _ => false }
+    defer if turn { s.turn.release(1) }
     let lock: Option<WriteLock> = try lock_for_write(s.location.config)
     let current = try { read_document(s.location.config)? } catch { _ => obj() }
     let normalized = normalize_config(current)
@@ -115,6 +147,8 @@ pub fn Settings.private_state_owner(s: Settings, name: str) -> std.json.Value ne
 /// Writes `state.<name>.<key>` only while it still holds `expected`.
 pub fn Settings.replace_private_state(s: Settings, name: str, key: str, expected: Option<std.json.Value>,
     value: Option<std.json.Value>) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    s.queue()?
+    defer s.turn.release(1)
     let lock = try { lock_for_write(s.location.state)? } catch { _ => fail .Unreadable }
     defer lock.release()
     let doc = compacted(read_document(s.location.state)?)
@@ -162,6 +196,8 @@ pub fn Settings.patch_checked(s: Settings, kind: Kind, name: str, patch: std.jso
     needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
     if !patch.is_object() { fail .Invalid("Patch must be a JSON object") }
     let file = s.file(kind)
+    s.queue()?
+    defer s.turn.release(1)
     let lock = try { lock_for_write(file)? } catch { _ => fail .Unreadable }
     defer lock.release()
     let before = read_document(file)?

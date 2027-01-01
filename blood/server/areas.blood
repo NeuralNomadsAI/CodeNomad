@@ -18,8 +18,9 @@ pub struct App {
     pub remote_control: cn.server.remote_control.Service
     pub push: cn.server.push.Service
     priv peers: std.sync.Mutex<Vec<Peer>>
-    /// The places of the requests under way, on both listeners.
+    /// The places of the requests under way, on both listeners, and how many there are.
     tasks: std.sync.Semaphore
+    places: u64
     pub open: cn.server.workspaces.Open
     pub opencode: cn.server.opencode.Connection
     pub feed: cn.server.events.Feed
@@ -63,6 +64,7 @@ pub struct App {
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
     let provider_usage = cn.server.provider_usage.Memory.new()
+    let places = places()
     App {
         auth: cn.server.auth.Auth.new(launch.auth),
         devices: cn.server.devices.Devices.new(launch.devices, launch.data),
@@ -77,7 +79,8 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         remote_control: cn.server.remote_control.Service.new(),
         push: cn.server.push.Service.new(launch.data),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
-        tasks: std.sync.Semaphore.new(TASKS),
+        tasks: std.sync.Semaphore.new(places),
+        places,
         open: cn.server.workspaces.Open.new(),
         opencode: cn.server.opencode.Connection.new(cn.server.opencode.Host.of(launch), launch.opencode, !launch.opencode.is_empty()),
         feed: cn.server.events.Feed.new(),

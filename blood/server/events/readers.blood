@@ -64,7 +64,7 @@ priv fn Feed.stream(f: Feed, app: cn.server.App, mut ex: cn.server.Ex, owner: st
         let used = 0u64
         let again = false
         for r in b.readers.view_linear() { if r.owner == owner && !r.replaced { if r.key == key { again = true } else { used += 1 } } }
-        if used >= limit && !again { bell.release(); 0 } else {
+        if (used >= limit || b.readers.len_linear() >= app.streams()) && !again { bell.release(); 0 } else {
             for r in mut b.readers { if r.key == key { r.replaced = true; r.bell.wake() } }
             // Under the same lock as the statuses it starts with: they precede every later one.
             let id = b.hub.subscribe(references)

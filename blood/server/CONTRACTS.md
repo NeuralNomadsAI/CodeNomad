@@ -94,4 +94,4 @@ provide { cn.server.Machine } {
 
 ## Limits
 
-At most 200 requests, streams and WebSockets under way at once, on both listeners together: each holds a task, and the pool allows about 254. More of them wait. A silent connection holds none. Over HTTPS, 128 connections may belong to nobody yet, 64 per address; past that the oldest is cut.
+At most `places()` requests, streams and WebSockets under way at once, on both listeners together: each holds a task. That is 150 on a computer of 16 processors or fewer, and more above. More of them wait, 10 seconds at most, then are answered 503 with `Retry-After: 1`. Event streams leave 50 places to the rest. A silent connection holds none. Over HTTPS, 128 connections may belong to nobody yet, 64 per address; past that the oldest is cut.

@@ -114,6 +114,45 @@ test "a writer that keeps the lock refuses the save instead of blocking it" {
     }
 }
 
+test "what a crash left of an earlier write is removed once it is old" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let left = std.path.join(base, ".config.yaml.blood-tmp-1-2")
+        put_file(left, "half")
+        let now = std.sys.Clock.wall().ns
+        sweep(std.path.join(base, "config.yaml"), now)
+        assert read(left) == "half"
+        sweep(std.path.join(base, "config.yaml"), now + 2 * LEFT_NS)
+        assert read(left) == ""
+    }
+}
+
+test "writes of this server wait for each other, however many" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        // Longer together than the file lock is waited for.
+        let count = std.sync.Atomic.new<u64>(0)
+        scope {
+            let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for i in 0..10 {
+                tasks.push_linear(fork {
+                    let done = try s.patch_checked(.State, "ui", json("{\"trial$i\":$i}"), { _, _ => .None },
+                        { _ => std.sys.Clock.sleep(std.time.millis(60)) })
+                    if done is .Ok(_) { let _ = count.fetch_add(1, .AcqRel) }
+                })
+            }
+            for t in move tasks { t.join_ok() }
+        }
+        assert count.load(.Acquire) == 10
+        let saved = at(read_document(s.location.state)?, "ui")
+        for i in 0..10 { assert at(saved, "trial$i").as_u64() == .Some(i) }
+    }
+}
 test "environment edits stay within the session admission limit" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("settings")?

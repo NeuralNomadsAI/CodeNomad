@@ -1,4 +1,5 @@
-- At most 200 requests, streams and WebSockets under way at once, where the Rust server has no limit: each holds a task, and `std.tasks.PoolTasks` allows about 254. Silent connections do not count.
+- At most 150 requests, streams and WebSockets under way at once on a computer of 16 processors or fewer (406 on 32), where the Rust server has no limit: each holds a task, and `std.tasks.PoolTasks` runs 254 (16 per processor past 16). One that finds no place for 10 seconds is answered 503 with `Retry-After`. Silent connections do not count.
+- Each thread that made one `str` keeps 2 MB of committed memory, and the pool gives its threads back one every few seconds: after 250 requests at once the server holds 600 MB of commit for minutes, though 50 to 70 MB of RAM. `std.mem.trim_heap` does nothing to it. Needs smaller thread heaps from Blood.
 - `--upgrade`, `--remove-login-entry` and `/api/server/update` answer that they are not ported: there is no Blood server archive to install yet.
 - `codenomad pair` does not check the Windows owner of the registration it reads.
 - `/api/meta` lists only the capabilities whose routes work.
