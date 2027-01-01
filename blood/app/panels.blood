@@ -99,6 +99,33 @@ fn Panels.reset(mut p: Panels, side: Side) {
     p.chosen[side.at()] = .None
 }
 
+/// The widths are kept in the file of the Rust application, as it writes them.
+pub const WIDTHS_FILE: str = "panel-layout.json"
+const WIDTH_KEYS: [str; 2] = ["opencode-session-sidebar-width-v8", "opencode-session-right-drawer-width-v1"]
+
+pub fn encode_widths(widths: [Option<f32>; 2]) -> str {
+    let layout = std.json.object()
+    for i in 0..2 { if widths[i] is .Some(w) { layout.push(WIDTH_KEYS[i], .Str("${w.to_u64()}")) } }
+    let root = std.json.object()
+    root.push("version", std.json.Value.from_f64(1.0))
+    root.push("layout", layout.finish())
+    "${root.finish()}"
+}
+
+pub fn decode_widths(bytes: [u8]) -> [Option<f32>; 2] {
+    let out: [Option<f32>; 2] = [.None, .None]
+    let root = std.json.Value.parse_bytes(bytes) catch { _ => return out }
+    let layout = root.get_view("layout") ?? return out
+    for i in 0..2 {
+        let w = std.num.parse_u64(cn.client.str_at(layout, WIDTH_KEYS[i]) ?? continue) catch { _ => continue }
+        if w.to_f32() >= PANEL_MIN[i] && w.to_f32() <= PANEL_MAX { out[i] = .Some(w.to_f32()) }
+    }
+    out
+}
+
+/// A panel took the width the user wanted: the next windows and launches open with it.
+fn App.keep_widths(mut a: App, w: u64) { if a.wins[w].panels.split.from is .None { a.widths = a.wins[w].panels.chosen } }
+
 /// The line between a panel and the conversation.
 fn grip(a: App, w: Win, side: Side, width: f32, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme

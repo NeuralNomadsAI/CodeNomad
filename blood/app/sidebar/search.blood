@@ -5,6 +5,7 @@ const SORTS: [(Sort, str, str); 4] = [
     (.Activity, "activity", "sessionList.sort.activity"), (.Created, "created", "sessionList.sort.created")
     (.Name, "name", "sessionList.sort.name"), (.Worktree, "worktree", "sessionList.sort.worktree")
 ]
+const ARCHIVES: [(Archive, str); 3] = [(.Active, "sessionList.archiveFilter.active"), (.Archived, "sessionList.archiveFilter.archived"), (.All, "sessionList.archiveFilter.all")]
 
 /// The order the user chose, in `Cx.prefs`.
 fn sort_of(cx: cn.app.Cx) -> Sort {
@@ -26,9 +27,7 @@ fn search_bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             choice(t, "folder", "sessionList.worktreeFilter.ariaLabel", if f.folder.is_empty() { t.tr("sessionList.worktreeFilter.all").to_owned() } else { cn.client.server_path.basename(f.folder) }, mut v)
         }
     }
-    let labels: Vec<str> = [t.tr("sessionList.archiveFilter.active").to_owned(), t.tr("sessionList.archiveFilter.archived").to_owned(), t.tr("sessionList.archiveFilter.all").to_owned()]
-    let chosen: u64 = match f.archive { .Active => 0, .Archived => 1, .All => 2 }
-    cn.theme.segmented(mut v, t, "archive", t.tr("sessionList.archiveFilter.ariaLabel"), labels, chosen, { i => to(Filter { archive: if i == 1 { Archive.Archived } else if i == 2 { Archive.All } else { Archive.Active }, ..f.to_owned() }) })
+    for x in ARCHIVES { if x.0 == f.archive { choice(t, "archive", "sessionList.archiveFilter.ariaLabel", t.tr(x.1), mut v) } }
     cn.theme.checkbox(mut v, t, "mains", t.tr("sessionList.filter.includeMainSessions"), f.mains, cn.theme.ChoiceLook {}, to(Filter { mains: !f.mains, ..f.to_owned() }))
     cn.theme.checkbox(mut v, t, "kids", t.tr("sessionList.filter.includeSubsessions"), f.kids, cn.theme.ChoiceLook {}, to(Filter { kids: !f.kids, ..f.to_owned() }))
     v.row("more", ui.Box { gap, align: .Center }) { mut v =>
@@ -54,6 +53,8 @@ fn choices(s: State, cx: cn.app.Cx, p: cn.app.Project, what: str, mut v: ui.View
     v.scroll("list", ui.Box { w: .Fixed(220.0), h: .Hug, pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
         if what == "sort" {
             for x in SORTS { line(mut v, t, x.1, t.tr(x.2), x.0 == s.sort, .Tools { msg: .SortBy { sort: x.0 } }) }
+        } else if what == "archive" {
+            for x in ARCHIVES { line(mut v, t, x.1, t.tr(x.1), x.0 == f.archive, to(Filter { archive: x.0, ..f.to_owned() })) }
         } else {
             line(mut v, t, "all", t.tr("sessionList.worktreeFilter.all"), f.folder.is_empty(), to(Filter { folder: "", ..f.to_owned() }))
             for path in p.data.sessions.folders { line(mut v, t, path, cn.client.server_path.basename(path), f.folder == path, to(Filter { folder: path.clone(), ..f.to_owned() })) }

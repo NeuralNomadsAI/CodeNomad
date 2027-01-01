@@ -176,6 +176,8 @@ pub enum Act {
     /// Focuses the node at `path` inside this area's popup `name`.
     FocusPopup { name: str, path: Vec<str> }
     OpenProject { workspace: str, name: str, path: str }
+    /// The user named a folder: its tabs show it.
+    NameProject { path: str, name: str }
     CloseTab { tab: u64 }
     OpenSession { tab: u64, session: Option<str> }
     /// Shows an area in the right panel of the window.

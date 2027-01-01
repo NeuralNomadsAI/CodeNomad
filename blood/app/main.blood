@@ -130,6 +130,11 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     let profile = profile()
     a.cx.store = if profile is .Some(p) { try cn.app.platform.storage.Store.open(p.state_dir()) } else { .None }
     if a.cx.store is .Some(s) { a.cx.generation = s.generation() catch { _ => 0 } }
+    if a.cx.store is .Some(s) && (cn.app.platform.storage.read_file(s.dir, cn.app.WIDTHS_FILE, 8192) catch { _ => Option<Vec<u8>>.None }) is .Some(bytes) {
+        a.widths = cn.app.decode_widths(bytes)
+        a.wins[0].panels = cn.app.Panels { chosen: a.widths }
+    }
+    let widths = a.widths
     a.launch = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     // Each profile is a sender of its own, as in the Rust application.
     let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
@@ -230,6 +235,10 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
             }
         }
         desktop.tick(on_desktop(a), a.cx.now)
+        if widths != a.widths && a.cx.store is .Some(s) {
+            widths = a.widths
+            let _ = try cn.app.platform.storage.save_file(s.dir, cn.app.WIDTHS_FILE, 8192, std.bytes.of_str(cn.app.encode_widths(widths)))
+        }
         if owner is .Some(o) { o.set_focus_existing(a.cx.pref_bool("focusExistingWindowOnSecondLaunch", false)) }
     }
     Vec.drain_with(move posted) { move shown => shown.hide() }

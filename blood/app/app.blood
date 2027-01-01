@@ -21,6 +21,8 @@ pub struct Win {
 }
 
 pub struct App {
+    /// The widths the user gave the side panels last.
+    pub widths: [Option<f32>; 2] = [.None, .None]
     pub cx: Cx
     /// The areas that exist once.
     pub own: Own = Own {}
@@ -69,6 +71,7 @@ pub enum Msg {
     PaletteRun { win: u64, at: u64 }
     /// Opens a popup of the shell itself.
     ShellPopup { win: u64, name: str, at: ui.Id }
+    RenameTab { tab: u64 }
     /// A line of the menu that stands for the title bar's buttons.
     Bar { win: u64, area: Area }
     TogglePanel { win: u64, side: Side }
@@ -174,6 +177,10 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ShellPopup { win, name, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab: 0, area: .Shell, name, place: .At { id: at } }) }
+        .RenameTab { tab } => if a.tab_at(tab) is .Some(i) {
+            if a.win_at(a.tabs[i].project.win) is .Some(w) { if !a.wins[w].popups.is_empty() { close_popup(mut a, w, mut cmds) } }
+            cmds.send(.In { tab: 0, msg: .Launcher { msg: .RenameProject { path: a.tabs[i].project.path.clone(), name: a.tabs[i].project.name.clone() } } })
+        }
         .Bar { win, area } => if a.win_at(win) is .Some(w) {
             close_popup(mut a, w, mut cmds)
             cmds.send(match area {
@@ -184,8 +191,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .TogglePanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.toggle(side); shown(mut a, w, mut cmds) }
         .PanelsMoved { win } => if a.win_at(win) is .Some(w) { shown(mut a, w, mut cmds) }
-        .Split { win, side, e } => if a.win_at(win) is .Some(w) { a.wins[w].panels.drag(side, e) }
-        .ResetPanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.reset(side) }
+        .Split { win, side, e } => if a.win_at(win) is .Some(w) { a.wins[w].panels.drag(side, e); a.keep_widths(w) }
+        .ResetPanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.reset(side); a.keep_widths(w) }
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
             a.wins[w].panel = area
             a.wins[w].panels.show(.Right)
@@ -195,7 +202,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePopup { win } => if a.win_at(win) is .Some(w) { close_popup(mut a, w, mut cmds) }
         .NewWindow => {
             let id = a.fresh()
-            a.wins.push(Win { id })
+            a.wins.push(Win { id, panels: Panels { chosen: a.widths } })
         }
         .CloseWindow { win } => if a.win_at(win) is .Some(w) && a.wins[w].settings {
             // Settings decides: a draft may need its owner's word first.
@@ -251,7 +258,7 @@ priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     a.wins[w].popups.truncate(n - 1)
 }
 
-priv fn Place.anchor(p: Place) -> Option<ui.Id> {
+fn Place.anchor(p: Place) -> Option<ui.Id> {
     match p {
         .At { id } | .Hover { id } => .Some(id)
         .Dialog | .Float => .None
@@ -491,6 +498,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             a.wins[w].tab = id
             if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
         }
+        .NameProject { path, name } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path { a.tabs[i].project.name = name.clone() } }
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }
             // A temporary folder first says whether it stays.

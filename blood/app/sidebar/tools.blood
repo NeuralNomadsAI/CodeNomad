@@ -117,7 +117,7 @@ fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut
             s.arrange(p)
         }
         .Narrow { filter } => {
-            fx.act(.Dismiss { name: "folder" })
+            for name in ["folder", "archive"] { fx.act(.Dismiss { name: name.clone() }) }
             if filter.favorites && !s.tools.ready() { fx.send(.Tools { msg: .Read }) }
             s.tools.filter = filter
             s.arrange(p)

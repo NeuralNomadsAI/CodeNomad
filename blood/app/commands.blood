@@ -17,6 +17,7 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     out.push(Command { id: "open-command-palette", group: .System, label: "hotkeys.action.open-command-palette", quiet: true, msg: .Palette { win } })
     out.push(Command { id: "new-instance", group: .Instance, label: "commands.newInstance.label", off: w.tab == 0, msg: .SelectTab { win, tab: 0 } })
     out.push(Command { id: "close-instance", group: .Instance, label: "commands.closeInstance.label", off: at is .None, msg: .CloseTab { tab: w.tab } })
+    if at is .Some(_) { out.push(Command { id: "rename-tab", group: .Instance, label: "instanceTab.actions.rename", msg: .RenameTab { tab: w.tab } }) }
     out.push(Command { id: "instance-next", group: .Instance, label: "commands.nextInstance.label", off: still, msg: nth(w, tabs, next) })
     out.push(Command { id: "instance-prev", group: .Instance, label: "commands.previousInstance.label", off: still, msg: nth(w, tabs, back) })
     for i in 0..std.num.min(n, 9) {

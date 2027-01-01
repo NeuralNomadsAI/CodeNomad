@@ -200,3 +200,29 @@ test "dragging the line of a panel resizes it within limits; a double click undo
     r.send(.ResetPanel { win, side: .Left })
     assert left(r) == was
 }
+
+test "the widths given to the panels come back" {
+    let r = three(1280.0)
+    let win = r.app.wins[0].id
+    r.send(.Split { win, side: .Left, e: .Step { by: 24.0 } })
+    assert r.app.widths == [.Some(364.0), .None]
+    assert cn.app.decode_widths(std.bytes.of_str(cn.app.encode_widths(r.app.widths))) == r.app.widths
+    // A width no panel can have is dropped.
+    assert cn.app.decode_widths(std.bytes.of_str("{\"layout\":{\"opencode-session-sidebar-width-v8\":\"12\"}}")) == [.None, .None]
+    r.send(.NewWindow)
+    assert r.app.wins[1].panels.docked(1280.0)[0] == .Some(364.0)
+}
+
+test "a tab is renamed from its menu" {
+    let r = three(1280.0)
+    let tab = ui.key("window").child("frame").child("bar").child("tabs").child("tab").index(r.app.tabs[1].project.tab)
+    r.send(.ShellPopup { win: r.app.wins[0].id, name: "tab", at: tab })
+    r.click(cn.app.testing.popup(0, "menu").child("rename"))
+    r.tell(0, .Launcher { msg: .Name { text: " Website " } })
+    r.tell(0, .Launcher { msg: .SaveName })
+    assert names(r) == "demo Website tools" && r.app.wins[0].popups.is_empty()
+    r.send(.RenameTab { tab: r.app.tabs[1].project.tab })
+    r.tell(0, .Launcher { msg: .Name { text: "" } })
+    r.tell(0, .Launcher { msg: .SaveName })
+    assert names(r) == "demo site tools"
+}

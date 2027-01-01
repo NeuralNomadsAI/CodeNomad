@@ -198,6 +198,7 @@ priv fn one_tab(a: App, w: Win, tab: Tab, at: u64, widths: Vec<f32>, mut v: ui.V
                 v.on_click(.SelectTab { win, tab: id })
                 v.describe_label(tab.project.name)
                 v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), tab.project.path)
+                for k in a.cx.chords("instance-rename") { v.key(k.key, k.mods, .RenameTab { tab: id }) }
                 let screen = v.vp().w
                 v.on_drag { e =>
                     if e.kind != .Move || std.f32.abs(e.dx) < DRAG_FROM { return .None }
@@ -216,7 +217,11 @@ priv fn one_tab(a: App, w: Win, tab: Tab, at: u64, widths: Vec<f32>, mut v: ui.V
                     cn.theme.IconButtonLook { kind: .Danger, side: 20.0, glyph: 12.0 }, .CloseTab { tab: id })
             }
         }
-        v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { button: .Middle, .. } { .Send(.CloseTab { tab: id }) } else { .Pass } }
+        let here = v.scope_id()
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            if e.kind is .Down { button: .Middle, .. } { .Send(.CloseTab { tab: id }) }
+            else if e.kind is .Down { button: .Right, .. } { .Send(.ShellPopup { win, name: "tab", at: here }) } else { .Pass }
+        }
         v.rect("end", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
     }
 }
@@ -248,6 +253,19 @@ priv fn picker(a: App, w: Win, mut v: ui.View<Msg>) {
 fn shell_popup(a: App, w: Win, name: str, mut v: ui.View<Msg>) {
     if name == "actions" { return actions(a, w.id, mut v) }
     let t: view cn.theme.Theme = a.cx.theme
+    if name == "tab" {
+        // Opened from the tab it is attached to.
+        let bar = ui.key("window").child("frame").child("bar").child("tabs").child("tab")
+        for tab in a.tabs {
+            let id = tab.project.tab
+            if w.popups.is_empty() || w.popups[0].place.anchor() != .Some(bar.index(id)) { continue }
+            v.col("menu", ui.Box { w: .Fixed(220.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
+                cn.theme.menu_item(mut v, t, "rename", cn.theme.MenuItem { label: t.tr("instanceTab.actions.rename").to_owned(), icon: .Some(.Pencil), shortcut: a.cx.keys("instance-rename") }, false, .RenameTab { tab: id })
+                cn.theme.menu_item(mut v, t, "close", cn.theme.MenuItem { label: t.tr("instanceTab.actions.close.ariaLabel").to_owned(), icon: .Some(.XMark), shortcut: if id == w.tab { a.cx.keys("close-instance") } else { "" } }, false, .CloseTab { tab: id })
+            }
+        }
+        return
+    }
     v.scroll("tabs", ui.Box { w: .Fixed(std.f32.min(v.width() - 24.0, 320.0)), h: .Hug }) { mut v =>
         for tab in a.tabs {
             if tab.project.win != w.id { continue }

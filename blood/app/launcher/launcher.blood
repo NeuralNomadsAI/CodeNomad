@@ -51,6 +51,8 @@ pub enum Msg {
     CloseDialog
     Menu { path: str, at: ui.Id }
     Rename
+    /// From the tab of an open project.
+    RenameProject { path: str, name: str }
     Name { text: str }
     SaveName
     Remove
@@ -186,10 +188,17 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             fx.popup("rename", .Dialog)
         }
+        .RenameProject { path, name } => {
+            s.chosen = path
+            s.renaming = name
+            fx.popup("rename", .Dialog)
+        }
         .Name { text } => s.renaming = text
         .SaveName => {
             fx.act(.ClosePopup)
-            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name: s.renaming.trim().clone() } })
+            let name = s.renaming.trim().clone()
+            fx.act(.NameProject { path: s.chosen.clone(), name: if name.is_empty() { cn.client.server_path.basename(s.chosen) } else { name.clone() } })
+            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name } })
         }
         .Remove => {
             fx.act(.ClosePopup)
