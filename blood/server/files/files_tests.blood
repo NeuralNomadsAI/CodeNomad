@@ -16,7 +16,7 @@ fn write(dir: str, name: str, content: str) needs { std.sys.Fs } fails { std.sys
 }
 
 /// The new version, or the refusal as `status message`.
-fn saved(dir: str, data: str, path: str, content: str, expected: Option<str>) -> str needs { cn.server.git_exec.Machine, Publish } {
+fn saved(dir: str, data: str, path: str, content: str, expected: Option<str>) -> str needs { cn.server.git_exec.Machine, Publish, std.os.Libc } {
     try {
         put(dir, data, path, content, expected, yes)?
     } catch {
@@ -102,7 +102,7 @@ test "listing, preview and content read the project's files" {
 }
 
 test "a save replaces only the version it was given" {
-    provide { std.sys.Host, cn.server.fs_util.Native, Publish } {
+    provide { std.sys.Host, cn.server.fs_util.Native, Publish, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("save")?
         defer std.r#test.TempDir.close(move temp)?
         let dir = project(temp.path())?
@@ -132,7 +132,7 @@ test "a save replaces only the version it was given" {
 }
 
 test "a hard linked file is written in place through both names" {
-    provide { std.sys.Host, cn.server.fs_util.Native, Publish } {
+    provide { std.sys.Host, cn.server.fs_util.Native, Publish, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("links")?
         defer std.r#test.TempDir.close(move temp)?
         let dir = project(temp.path())?
@@ -158,4 +158,36 @@ test "the version selectors of a save" {
     assert chosen([], .None) == "none" && chosen([], .Some("\"v\"")) == "\"v\"" && chosen(["\"h\""], .None) == "\"h\""
     assert chosen(["h"], .Some("v")) == "Conflicting version selectors"
     for bad in [chosen(["a", "b"], .None), chosen([" "], .None), chosen([], .Some(""))] { assert bad == "Invalid file version" }
+}
+
+test "publishing never costs a file: an existing name is kept, a failed replacement leaves the original" {
+    provide { std.sys.Host, cn.server.fs_util.Native, Publish, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("published")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let (old, staged, backup) = (cn.server.fs_util.join(dir, "é old.txt"), cn.server.fs_util.join(dir, "staged"), cn.server.fs_util.join(dir, "backup"))
+        // A named stream: only a literal path reaches it.
+        let note = "\\\\?\\${old.replace("/", "\\")}:note"
+        write(dir, "é old.txt", "original")?
+        write(dir, "staged", "new")?
+        assert publish_new(staged, old) < 0 && publish_new(staged, "$old\0x") < 0
+        assert text(dir, "é old.txt") == "original" && text(dir, "staged") == "new"
+        assert replace_file(old, cn.server.fs_util.join(dir, "absent"), backup) < 0 && text(dir, "é old.txt") == "original"
+        if std.os.windows() {
+            let fd = std.sys.Fs.open(note, .ReadWriteCreate)?
+            defer std.sys.Fs.close(fd)?
+            std.sys.Fs.write_all(fd, std.bytes.of_str("kept").view_of())?
+        } else {
+            let _ = std.sys.Process.run_status(std.sys.Command { program: "chmod", args: ["751", old.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })?
+        }
+        assert keep_owner(old, staged) == 0 && replace_file(old, staged, backup) == 0
+        assert text(dir, "é old.txt") == "new" && text(dir, "staged") == "<none>"
+        if std.os.windows() {
+            assert (std.sys.Fs.read_text(note) ?? "") == "kept" && text(dir, "backup") == "original"
+        } else {
+            assert std.sys.Fs.lstat(old)?.mode & 0o777 == 0o751
+        }
+        write(dir, "staged", "first")?
+        assert publish_new(staged, cn.server.fs_util.join(dir, "fresh")) == 0 && text(dir, "fresh") == "first" && text(dir, "staged") == "<none>"
+    }
 }

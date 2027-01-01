@@ -21,7 +21,7 @@ pub fn expected_version(if_match: [str], body: Option<str>) -> Option<str> fails
 
 /// Writes `contents` to the project file `path` and answers its new version. `data` keeps the
 /// recovery copy of a write that cannot be staged; the caller serializes saves.
-pub fn put(folder: str, data: str, path: str, contents: str, expected: Option<str>, live: () -> bool) -> str needs { cn.server.git_exec.Machine, Publish } fails { cn.server.fs_util.Refusal } {
+pub fn put(folder: str, data: str, path: str, contents: str, expected: Option<str>, live: () -> bool) -> str needs { cn.server.git_exec.Machine, Publish, std.os.Libc } fails { cn.server.fs_util.Refusal } {
     let bytes = std.bytes.of_str(contents)
     if bytes.len() > MAX { fail large() }
     let key = workspace_path(folder, path, false)?

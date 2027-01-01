@@ -1,0 +1,54 @@
+/// Publishing a staged file over a project file without losing what the old one carried: Windows permissions and named
+/// streams, POSIX owner and mode. A negative result is minus the system's error code.
+namespace cn.server.files
+
+shareable extern service Publish {
+    @target(os: "windows") priv fn replace(@ptr target: [u16], @ptr staged: [u16], @ptr backup: [u16], flags: u32, exclude: u64, reserved: u64) -> i32 = "ReplaceFileW"
+    @target(os: "windows") priv fn move_file(@ptr from: [u16], @ptr to: [u16], flags: u32) -> i32 = "MoveFileExW"
+    @target(os: "windows") priv fn set_security(@ptr path: [u16], kind: i32, what: u32, owner: u64, group: u64, @ptr list: [u64], audit: u64) -> u32 = "SetNamedSecurityInfoW"
+    @target(os: "windows") priv fn last_error() -> u32 = "GetLastError"
+    @target(os: "linux", os: "macos") priv fn change_owner(@ptr path: [u8], user: u32, group: u32) -> i32 fails { std.os.Errno } = "lchown"
+    @target(os: "linux", os: "macos") priv fn change_mode(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+}
+
+/// ERROR_INVALID_NAME.
+const NO_NAME: i32 = -123
+
+/// Puts `staged` in place of `target` in one step. Windows keeps the original as `backup`.
+fn replace_file(target: str, staged: str, backup: str) -> i32 needs { Publish, std.os.Libc } {
+    if std.os.target() is .Windows {
+        let (to, from, old) = (cn.server.fs_util.wide(target) ?? return NO_NAME, cn.server.fs_util.wide(staged) ?? return NO_NAME, cn.server.fs_util.wide(backup) ?? return NO_NAME)
+        return if Publish.replace(to, from, old, 0, 0, 0) != 0 { 0 } else { 0 - Publish.last_error().to_i32() }
+    }
+    try { std.os.rename_bytes(std.bytes.of_str(staged), std.bytes.of_str(target))?; 0 } catch { std.os.Errno { code } => 0 - code }
+}
+
+/// Moves a new file into place, never over an existing name, then gives it the folder's permissions.
+fn publish_new(staged: str, target: str) -> i32 needs { Publish, std.os.Libc } {
+    if std.os.target() is .Windows {
+        let (from, to) = (cn.server.fs_util.wide(staged) ?? return NO_NAME, cn.server.fs_util.wide(target) ?? return NO_NAME)
+        if Publish.move_file(from, to, 0) == 0 { return 0 - Publish.last_error().to_i32() }
+        // An empty list (revision 2, 8 bytes), unprotected: only what the folder gives is left. FAT has no lists.
+        let _ = Publish.set_security(to, 1, 0x2000_0004, 0, 0, [0x0008_0002u64], 0)
+        return 0
+    }
+    try { std.os.link_bytes(std.bytes.of_str(staged), std.bytes.of_str(target))? } catch { std.os.Errno { code } => return 0 - code }
+    std.os.unlink_bytes_quiet(std.bytes.of_str(staged))
+    0
+}
+
+/// The staged file takes the owner and the mode a normal write of the original would keep.
+fn keep_owner(original: str, staged: str) -> i32 needs { Publish, std.os.Libc } {
+    if std.os.target() is .Windows { return 0 }
+    let name = cn.server.fs_util.terminated(staged) ?? return 0 - std.os.ENOENT
+    try {
+        let (old, new) = (std.os.lstat_bytes(std.bytes.of_str(original))?, std.os.lstat_bytes(std.bytes.of_str(staged))?)
+        let at = std.sys.stat_layout()
+        let (user, group) = (half(old, at.uid_at, at.uid_shift), half(old, at.gid_at, at.gid_shift))
+        if user != half(new, at.uid_at, at.uid_shift) || group != half(new, at.gid_at, at.gid_shift) { let _ = Publish.change_owner(name, user, group)? }
+        let _ = Publish.change_mode(name, std.sys.stat_mode(old).to_u32() & 0o1777)?
+        0
+    } catch { std.os.Errno { code } => 0 - code }
+}
+
+priv fn half(s: std.sys.CStat, word: u64, shift: u64) -> u32 { ((s.words[word].to_u64() >> shift) & 0xffff_ffff).to_u32() }

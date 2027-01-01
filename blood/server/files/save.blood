@@ -1,12 +1,6 @@
 /// Conditional saves: bytes are staged beside the physical target before replacing its name.
 namespace cn.server.files
 
-shareable extern service Publish {
-    fn replace_file(target: [u8], staged: [u8], backup: [u8]) -> i32 = "cn_replace_file"
-    fn publish_new(staged: [u8], target: [u8]) -> i32 = "cn_publish_new"
-    fn keep_owner(original: [u8], staged: [u8]) -> i32 = "cn_keep_owner"
-}
-
 const STAGED: str = "write.tmp"
 const BACKUP: str = "write.backup"
 const RECOVERY_TARGET: str = "original-path.json"
@@ -212,7 +206,7 @@ fn overwrite(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoErro
 
 /// Replaces `path`, the write target of `key` below `folder`, with `bytes`, only while it is still
 /// the file (and, with `expected`, the version) the request saw.
-pub fn replace(folder: str, key: str, path: str, recovery: str, expected: Option<str>, bytes: [u8], live: () -> bool) needs { cn.server.git_exec.Machine, Publish } fails { cn.server.fs_util.Refusal } {
+pub fn replace(folder: str, key: str, path: str, recovery: str, expected: Option<str>, bytes: [u8], live: () -> bool) needs { cn.server.git_exec.Machine, Publish, std.os.Libc } fails { cn.server.fs_util.Refusal } {
     let .Some(split) = cn.server.fs_util.split_leaf(path) else { fail cn.server.fs_util.unavailable() }
     let original = open_original(path, expected is .Some(_))?
     check_version(path, original, expected)?
@@ -242,7 +236,7 @@ pub fn replace(folder: str, key: str, path: str, recovery: str, expected: Option
     try {
         create_new(staged, bytes, if existing { 0o600u32 } else { 0o666u32 })?
         if existing {
-            let code = Publish.keep_owner(std.bytes.of_str(path), std.bytes.of_str(staged))
+            let code = keep_owner(path, staged)
             if code < 0i32 { fail native_error(code, path) }
         }
     } catch {
@@ -257,9 +251,9 @@ pub fn replace(folder: str, key: str, path: str, recovery: str, expected: Option
     if actual is .Some(a) && a.names != 1u64 { fail changed() }
     let backup = cn.server.fs_util.join(stage, BACKUP)
     let code = if existing {
-        Publish.replace_file(std.bytes.of_str(path), std.bytes.of_str(staged), std.bytes.of_str(backup))
+        replace_file(path, staged, backup)
     } else {
-        Publish.publish_new(std.bytes.of_str(staged), std.bytes.of_str(path))
+        publish_new(staged, path)
     }
     if code >= 0i32 {
         discard(backup)
