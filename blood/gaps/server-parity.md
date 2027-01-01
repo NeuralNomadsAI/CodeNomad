@@ -6,8 +6,9 @@ opening a project, sessions, messages, agents, models, files, Git and the OpenCo
 
 ## The application against Blood (`tools/journey.ps1 -Server`)
 
-With saved servers written, 16 of 17 steps pass, a saved server in its own tab and reopening among them. One fails, passing against Rust:
+With saved servers written, 15 of 17 steps pass, a saved server in its own tab and reopening among them. Two fail, passing against Rust:
 
+- The server's data, once the integration catalog was fetched · server-integrations · it writes `integration-catalog.json`, Rust `integrations-catalog.json`
 - A prompt that calls a tool: `Allow Once` shows "Control failed", and the conversation stays blocked · server-opencode · the relay answers 501 to `once` and `always`, only `reject` works (gaps/opencode.md)
 
 Refused on purpose until ported, and not met by the journey: a new conversation while the settings say Supervised, and a
