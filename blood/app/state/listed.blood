@@ -1,0 +1,157 @@
+/// The session list on disk: the main sessions used last and those with something to say, as they were, to show at
+/// once at the next launch. The server's answers replace it.
+namespace cn.app.state
+
+const LISTED_ROOTS: u64 = 200
+const LISTED_ROWS: u64 = 400
+const LISTED_PROJECTS: u64 = 8
+const LISTED_FILE: u64 = 1024 * 1024
+
+@derive(Eq)
+struct Listed {
+    /// The server's identity: its address can change.
+    server: str
+    root: str
+    folders: Vec<str> = []
+    rows: Vec<Session> = []
+    /// What some of them were doing: "w" working, "c" compacting, "u" unseen.
+    said: Vec<(str, str)> = []
+}
+
+fn Sessions.listing(s: Sessions, server: str, root: str) -> Listed {
+    let out = Listed { server: server.clone(), root: root.clone(), folders: s.folders.clone() }
+    let taken = Set.new<str>()
+    let roots: Vec<(u64, u64)> = []
+    if s.kids_of("") is .Some(l) {
+        for id in l { if s.place(id.clone()) is .Some(i) && !s.rows[i].archived { roots.push((s.rows[i].updated, i)) } }
+    }
+    roots.sort_by { (x: (u64, u64), y: (u64, u64)) -> Ordering => y.0.cmp(x.0) }
+    for i in 0..std.num.min<u64>(roots.len(), LISTED_ROOTS) {
+        let r: view Session = s.rows[roots[i].1]
+        if taken.insert(r.id.clone()) { out.rows.push(r.to_owned()) }
+    }
+    // Then what is at work or unseen, with what holds it.
+    for id in s.telling() {
+        let mark = if s.doing(id) is .Compacting { "c" } else if s.is_busy(id) { "w" } else if s.is_unseen(id) { "u" } else { "" }
+        if mark.is_empty() { continue }
+        let line = s.above(id)
+        if out.rows.len() + line.len() > LISTED_ROWS { break }
+        for one in line { if s.find(one) is .Some(r) && taken.insert(one.clone()) { out.rows.push(r.to_owned()) } }
+        out.said.push((id.clone(), mark))
+    }
+    out
+}
+
+/// Shows what was saved, under what has already been read.
+fn Sessions.show(mut s: Sessions, move list: Listed) {
+    if s.complete { return }
+    let Listed { folders, rows, said, .. } = move list
+    if s.folders.is_empty() {
+        s.roots = cn.client.server_path.Roots.of(folders)
+        s.folders = folders
+    }
+    for row in move rows {
+        if s.place(row.id) is .None && s.gone.get_view(row.id) is .None { s.put(row) }
+    }
+    for x in said {
+        if s.activity.contains(x.0) { continue }
+        let doing: Doing = if x.1 == "w" { .Working } else if x.1 == "c" { .Compacting } else { .Idle }
+        s.activity.insert(x.0.clone(), Activity { doing, unseen: x.1 == "u" })
+    }
+    s.rev += 1
+}
+
+fn encode_listed(all: Vec<Listed>) -> Vec<u8> {
+    let out = "["
+    for l in all {
+        let folders: Vec<std.json.Value> = []
+        for f in l.folders { folders.push(cn.client.value.string(f)) }
+        let rows: Vec<std.json.Value> = []
+        for r in l.rows {
+            let o = std.json.object()
+            o.push("id", cn.client.value.string(r.id))
+            o.push("title", cn.client.value.string(r.title))
+            if r.parent is .Some(p) { o.push("parent", cn.client.value.string(p)) }
+            o.push("directory", cn.client.value.string(r.directory))
+            o.push("created", cn.client.value.number(r.created))
+            o.push("updated", cn.client.value.number(r.updated))
+            if r.archived { o.push("archived", .Bool(true)) }
+            if r.interrupted is .Some(at) { o.push("interrupted", cn.client.value.number(at)) }
+            rows.push(o.finish())
+        }
+        let said: Vec<std.json.Value> = []
+        for x in l.said { said.push(list_of([cn.client.value.string(x.0), cn.client.value.string(x.1)])) }
+        let o = std.json.object()
+        o.push("server", cn.client.value.string(l.server))
+        o.push("root", cn.client.value.string(l.root))
+        o.push("folders", list_of(folders))
+        o.push("rows", list_of(rows))
+        o.push("said", list_of(said))
+        let line = o.finish().encode()
+        // The last ones used come first.
+        if out.len() + line.len() + 2 > LISTED_FILE { break }
+        if out.len() > 1 { out.push(",") }
+        out.push(line)
+    }
+    out.push("]")
+    std.bytes.of_str(out)
+}
+
+/// What the file holds; an entry which isn't right is left out.
+fn decode_listed(bytes: [u8]) -> Vec<Listed> {
+    let out: Vec<Listed> = []
+    let .Ok(.List { items }) = try std.json.Value.parse_bytes(bytes) else { return out }
+    for i in 0..items.len() {
+        let v: view std.json.Value = items[i]
+        let l = Listed { server: cn.client.value.text(v, "server"), root: cn.client.value.text(v, "root") }
+        if l.server.is_empty() || !cn.client.apis.absolute(l.root) || out.len() >= LISTED_PROJECTS { continue }
+        if v.get_view("folders") is .Some(.List { items: all }) {
+            for j in 0..all.len() { if all[j] is .Str(f) && cn.client.apis.absolute(f) { l.folders.push(f.clone()) } }
+        }
+        if v.get_view("rows") is .Some(.List { items: all }) {
+            for j in 0..std.num.min<u64>(all.len(), LISTED_ROWS) {
+                let x: view std.json.Value = all[j]
+                let .Some(id) = id_in(x, "id") else { continue }
+                let directory = cn.client.value.text(x, "directory")
+                if !cn.client.apis.absolute(directory) { continue }
+                l.rows.push(Session {
+                    id, title: cn.client.value.text(x, "title"), parent: id_in(x, "parent"), directory
+                    created: cn.client.u64_at(x, "created") ?? 0, updated: cn.client.u64_at(x, "updated") ?? 0
+                    archived: cn.client.bool_at(x, "archived") == .Some(true), interrupted: cn.client.u64_at(x, "interrupted")
+                })
+            }
+        }
+        if v.get_view("said") is .Some(.List { items: all }) {
+            for j in 0..std.num.min<u64>(all.len(), LISTED_ROWS) {
+                let id = cell(all[j], 0)
+                if cn.client.history.valid_id(id) { l.said.push((id, cell(all[j], 1))) }
+            }
+        }
+        out.push(l)
+    }
+    out
+}
+
+/// `mine` comes first and replaces what the file has of the same project.
+fn merge_listed(old: Option<Vec<u8>>, move mine: Listed) -> Vec<u8> {
+    let before: Vec<Listed> = if old is .Some(bytes) { decode_listed(bytes) } else { [] }
+    let server = mine.server.clone()
+    let root = mine.root.clone()
+    let out: Vec<Listed> = [mine]
+    for o in before {
+        if out.len() < LISTED_PROJECTS && !(o.server == server && cn.client.server_path.same(o.root, root)) { out.push(o.clone()) }
+    }
+    encode_listed(out)
+}
+
+/// What was saved of this project's list, unless restore is off.
+fn read_listed(store: cn.app.platform.storage.Store, server: str, root: str) -> Option<Listed> needs { std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    if !store.restore_enabled()? { return .None }
+    let .Some(bytes) = store.load(cn.app.platform.storage.SESSIONS_FILE, LISTED_FILE)? else { return .None }
+    for l in decode_listed(bytes) { if l.server == server && cn.client.server_path.same(l.root, root) { return .Some(l.clone()) } }
+    .None
+}
+
+fn save_listed(store: cn.app.platform.storage.Store, generation: u64, move list: Listed) needs { std.sys.Fs } {
+    let _ = try store.merge(generation, cn.app.platform.storage.SESSIONS_FILE, LISTED_FILE) { before => merge_listed(before, list.clone()) }
+}

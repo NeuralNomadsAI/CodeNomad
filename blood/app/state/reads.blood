@@ -87,36 +87,106 @@ fn read_project(b: cn.client.Backend, path: str) -> Option<str> needs { cn.clien
     if id_in(place, "project.id") is .Some(id) && id != "global" { .Some(id) } else { .None }
 }
 
-/// Reads every session of the project, giving each page as it comes.
-fn read_sessions(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api } fails { cn.client.Error } {
+/// The sessions a page holds.
+const PAGE: u64 = 1000
+/// Asked for again when so many don't fit in one answer.
+const SMALL_PAGE: u64 = 200
+
+/// One page of a list, and the size the next ones are asked at.
+fn read_list(b: cn.client.Backend, q: cn.client.Request, size: u64) -> (std.json.Value, u64) needs { cn.client.Api } fails { cn.client.Error } {
+    let ask = q.clone().query("limit", "$size").max(8 * 1024 * 1024)
+    let v = cn.client.ask_json(b, ask) catch {
+        e => {
+            // The server refuses an answer of more than 8 MB.
+            if size == SMALL_PAGE || e.status() != 502 { fail e }
+            return (cn.client.ask_json(b, q.clone().query("limit", "$SMALL_PAGE").max(8 * 1024 * 1024))?, SMALL_PAGE)
+        }
+    }
+    (v, size)
+}
+
+/// The main sessions of a folder or a project, the last used first: what is looked for first.
+fn read_roots(b: cn.client.Backend, q: cn.client.Request) -> Vec<Session> needs { cn.client.Api } fails { cn.client.Error } {
+    let (v, _) = read_list(b, q.clone().query("parentID", "null").query("order", "desc"), SMALL_PAGE)?
+    let (rows, _) = read_page(v)?
+    rows
+}
+
+/// Tells the checkouts being listed once they are there; `wait`: waits for them.
+fn tell_folders(mut listing: Vec<std.tasks.Task<Vec<str>, cn.client.Error>>, wait: bool, read: u64, tell: |move Msg| -> ()) needs { std.tasks.Tasks } fails { cn.client.Error } {
+    if listing.is_empty() || !(wait || listing[0].is_finished()) { return }
+    match move (try listing.swap_remove(0)) {
+        .Ok(t) => {
+            let folders = t.join()?
+            tell(.Folders { read, folders })
+        }
+        .Err(_) => ()
+    }
+}
+
+/// Reads every session of the project, giving each page as it comes. The checkouts, which Git can take seconds to
+/// list, are read beside the first roots.
+fn read_sessions(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api, std.tasks.Tasks } fails { cn.client.Error } {
+    scope {
+        let listing = Vec.new_linear<std.tasks.Task<Vec<str>, cn.client.Error>>()
+        listing.push_linear(fork {
+            let (owned, _) = read_folders(b, path)?
+            owned
+        })
+        let opened = fork { read_roots(b, cn.client.get(b.instance("session")).query("directory", path))? }
+        let rest: Result<(), cn.client.Error> = try {
+            let rows = opened.join()?
+            tell(.Sessions { read, rows })
+            read_rest(b, path, read, mut listing, tell)?
+        }
+        // Waited for whatever failed.
+        let checkouts: Result<(), cn.client.Error> = try tell_folders(mut listing, true, read, tell)
+        listing.drain_with { move t => std.tasks.Task.cancel(move t) }
+        rest?
+        checkouts?
+    }
+}
+
+/// The project's roots, then every page of its sessions.
+fn read_rest(b: cn.client.Backend, path: str, read: u64, mut listing: Vec<std.tasks.Task<Vec<str>, cn.client.Error>>, tell: |move Msg| -> ()) needs { cn.client.Api, std.tasks.Tasks } fails { cn.client.Error } {
     let list = cn.client.get(b.instance("session"))
-    // The project's own conversations first: they are what is looked for.
-    let (rows, _) = read_page(cn.client.ask_json(b, list.clone().query("directory", path).query("parentID", "null").query("limit", "200").query("order", "desc"))?)?
-    tell(.Sessions { read, rows })
-    let (owned, git) = read_folders(b, path)?
-    tell(.Folders { read, folders: owned })
-    let id: Option<str> = if git { read_project(b, path)? } else { .None }
+    let id = read_project(b, path)?
+    if id is .Some(id) {
+        let rows = read_roots(b, list.clone().query("project", id.clone()))?
+        tell(.Sessions { read, rows })
+    }
     let scopes: Vec<cn.client.Request> = if id is .Some(id) {
         // Those of the folder which OpenCode files under no project come after.
         [list.clone().query("project", id), list.clone().query("project", "global").query("directory", path)]
     } else { [list.clone().query("directory", path)] }
+    let size = PAGE
     for i in 0..scopes.len() {
-        let q = scopes[i].clone().query("limit", "200").query("order", "desc")
+        let q = scopes[i].clone().query("order", "desc")
         let seen = Set.new<str>()
         for _ in 0..1000 {
-            let reply = cn.client.ask_json(b, q) catch {
+            let (reply, fits) = read_list(b, q.clone(), size) catch {
                 // Older versions refuse the second scope.
                 e => if i > 0 && seen.is_empty() { break } else { fail e }
             }
+            size = fits
             let (rows, next) = read_page(reply)?
             tell(.Sessions { read, rows })
+            tell_folders(mut listing, false, read, tell)?
             let .Some(cursor) = next else { break }
             if !seen.insert(cursor.clone()) { fail cn.client.invalid("session pagination does not advance") }
-            q = list.clone().query("cursor", cursor).query("limit", "200")
+            q = list.clone().query("cursor", cursor)
         }
     }
 }
 
+/// The last used sessions: what may have appeared while the server was not yet following OpenCode.
+fn read_recent(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api } fails { cn.client.Error } {
+    let list = cn.client.get(b.instance("session"))
+    let scope = if read_project(b, path)? is .Some(id) { list.query("project", id) } else { list.query("directory", path) }
+    let (v, _) = read_list(b, scope.query("order", "desc"), SMALL_PAGE)?
+    let (rows, _) = read_page(v)?
+    tell(.Sessions { read, rows })
+}
 /// The running sessions, and whether they are all known.
 fn read_active(b: cn.client.Backend) -> (Vec<str>, bool) needs { cn.client.Api } fails { cn.client.Error } {
     let out: Vec<str> = []

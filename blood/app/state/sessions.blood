@@ -63,6 +63,10 @@ pub struct Sessions {
     read: u64 = 0
     /// The event count when the reading in progress began.
     since: u64 = 0
+    /// The last reading whose checkouts came.
+    foldered: u64 = 0
+    /// Another reading was asked for meanwhile: it starts once this one ends.
+    again: bool = false
 }
 
 pub fn Sessions.find(s: Sessions, id: str) -> Option<view Session> {
@@ -120,9 +124,15 @@ pub fn Sessions.summary(s: Sessions) -> (bool, u32) {
     (busy, unseen)
 }
 
+/// The checkouts of the reading in progress: what lies outside them is not the project's.
 fn Sessions.set_folders(mut s: Sessions, move folders: Vec<str>) {
     s.roots = cn.client.server_path.Roots.of(folders)
     s.folders = folders
+    s.foldered = s.read
+    let outside: Vec<str> = []
+    for r in s.rows { if !s.owns(r.directory) { outside.push(r.id.clone()) } }
+    for id in outside { s.take_out(id) }
+    s.rev += 1
 }
 
 pub fn Sessions.doing(s: Sessions, id: str) -> Doing {
@@ -219,7 +229,8 @@ fn Sessions.drop(mut s: Sessions, id: str, at: u64) {
 fn Sessions.take_page(mut s: Sessions, move rows: Vec<Session>) {
     for row in move rows {
         if s.gone.get_view(row.id) is .Some(at) && at > s.since { continue }
-        if !s.owns(row.directory) { continue }
+        // Until its checkouts came, a folder unknown before may be the project's.
+        if s.foldered == s.read && !s.owns(row.directory) { continue }
         row.listed = s.read
         if s.place(row.id) is .Some(i) {
             if s.rows[i].changed > s.since { s.rows[i].listed = s.read; continue }
@@ -244,6 +255,12 @@ fn Sessions.finish(mut s: Sessions) {
 
 /// The sessions running when the event count was `since`. Not `complete`: the others are unknown.
 fn Sessions.take_active(mut s: Sessions, ids: Vec<str>, complete: bool, since: u64) {
+    // What was saved at the last visit (`changed` 0) gives way to the first answer.
+    for id in s.activity.keys() {
+        let saved = if s.activity.get_view(id) is .Some(a) { a.changed == 0 && !(a.doing is .Idle) } else { false }
+        if !saved { continue }
+        if ids.contains(id) { let _ = s.activity.modify(id) { mut a => a.changed = since } } else { s.set_doing(id, .Idle, since) }
+    }
     if complete {
         for id in s.activity.keys() {
             if !s.is_busy(id) || ids.contains(id) { continue }
@@ -310,7 +327,7 @@ fn read_session(v: std.json.Value) -> Session fails { cn.client.Error } {
 /// A page of sessions and the cursor of the next one.
 fn read_page(v: std.json.Value) -> (Vec<Session>, Option<str>) fails { cn.client.Error } {
     let .Some(.List { items }) = v.get_view("data") else { fail cn.client.invalid("invalid session inventory") }
-    if items.len() > 200 { fail cn.client.invalid("invalid session inventory") }
+    if items.len() > PAGE { fail cn.client.invalid("invalid session inventory") }
     let rows: Vec<Session> = []
     for i in 0..items.len() {
         let row = read_session(items[i])?

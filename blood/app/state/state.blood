@@ -22,6 +22,8 @@ pub struct Data {
     scan_due: bool = false
     /// OpenCode was lost: what it said meanwhile is unknown.
     lost: bool = false
+    /// The server has followed OpenCode at least once.
+    followed: bool = false
     /// The server's identity, once what was saved is read: nothing is saved before.
     pub server: Option<str> = .None
     recalling: bool = false
@@ -91,6 +93,8 @@ pub enum Msg {
     SessionsDue { read: u64 }
     OneSession { since: u64, row: Session }
     Active { since: u64, ids: Vec<str>, complete: bool }
+    /// The list as it was when the application was last used.
+    Listed { list: Listed }
     Recalled { server: str, all: Vec<Saved>, opened: Option<Opened> }
     NotRecalled
     SaveDue { unsaved: u64 }
@@ -109,10 +113,11 @@ pub enum Job {
     Sessions { read: u64, path: str }
     OneSession { id: str, since: u64 }
     Active { since: u64 }
+    Recent { read: u64, path: str }
     Recall { store: cn.app.platform.storage.Store, root: str }
     /// What the windows show, for the next launch.
     Layout { store: cn.app.platform.storage.Store, layout: cn.app.Layout }
-    Save { store: cn.app.platform.storage.Store, generation: u64, server: str, root: str, mine: Vec<Saved>, gone: Vec<str>, opened: Opened }
+    Save { store: cn.app.platform.storage.Store, generation: u64, server: str, root: str, mine: Vec<Saved>, gone: Vec<str>, opened: Opened, list: Option<Listed> }
 }
 
 /// What another area asks of the conversation: `fx.act(state.ask(.Older))`.
@@ -268,13 +273,19 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             d.sessions.set_folders(folders)
             d.scan(path, mut fx)
         }
-        .AllSessions { read } => if read == d.sessions.read { d.sessions.finish() }
+        .AllSessions { read } => if read == d.sessions.read {
+            d.sessions.finish()
+            d.unsaved += 1
+            if std.mem.replace(mut d.sessions.again, false) { d.read_sessions(path, mut fx) }
+        }
         .NoSessions { read, why } => if read == d.sessions.read {
             d.sessions.loading = false
+            if std.mem.replace(mut d.sessions.again, false) { d.read_sessions(path, mut fx); return }
             d.sessions.failed = .Some(why)
             fx.after(again_ms(6), .SessionsDue { read })
             d.sessions.rev += 1
         }
+        .Listed { list } => d.sessions.show(list)
         .SessionsDue { read } => if read == d.sessions.read && !d.sessions.loading { d.read_sessions(path, mut fx) }
         .OneSession { since, row } => {
             let newer = d.sessions.find(row.id) is .Some(r) && r.changed > since
@@ -283,7 +294,12 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             row.changed = d.count
             d.sessions.put(row)
         }
-        .Active { since, ids, complete } => d.sessions.take_active(ids, complete, since)
+        .Active { since, ids, complete } => {
+            d.sessions.take_active(ids, complete, since)
+            // Only a running session waits for an answer: asking each one is quicker than reading every checkout's.
+            for i in 0..std.num.min<u64>(ids.len(), 32) { d.ask(ids[i].clone(), mut fx) }
+            d.unsaved += 1
+        }
         .At { place } => if d.talk.place != place {
             d.talk.place = place
             d.unsaved += 1
@@ -349,6 +365,8 @@ fn Data.refresh(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
 }
 
 fn Data.read_sessions(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    // Thousands of sessions: the reading under way is not thrown away.
+    if d.sessions.loading { d.sessions.again = true; return }
     d.sessions.read += 1
     d.sessions.since = d.count
     d.sessions.loading = true
@@ -422,7 +440,9 @@ fn Data.save(mut d: Data, store: cn.app.platform.storage.Store, root: str, sessi
     if d.talk.saved(server, root) is .Some(s) { mine.push(s) }
     for k in d.kept { if mine.len() < MAX_SAVED && k.saved(server, root) is .Some(s) { mine.push(s) } }
     let opened = Opened { server: server.clone(), root: root.clone(), session: session.clone(), visits: d.visits.clone() }
-    let job: Job = .Save { store: store.clone(), generation, server: server.clone(), root: root.clone(), mine, gone: std.mem.replace(mut d.gone, []), opened }
+    // A list still being read would replace the saved one with part of it.
+    let list: Option<Listed> = if d.sessions.complete { .Some(d.sessions.listing(server, root)) } else { .None }
+    let job: Job = .Save { store: store.clone(), generation, server: server.clone(), root: root.clone(), mine, gone: std.mem.replace(mut d.gone, []), opened, list }
     fx.run(job)
 }
 
@@ -482,7 +502,16 @@ fn Data.is_new(mut d: Data, id: str) -> bool {
 
 fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, Job>) {
     match cn.client.stream.change_of(v) {
-        .Status { connected, .. } => if std.mem.replace(mut d.lost, !connected) && connected { d.refresh(path, mut fx) }
+        .Status { connected, .. } => {
+            let back = std.mem.replace(mut d.lost, !connected) && connected
+            let first = connected && !std.mem.replace(mut d.followed, d.followed || connected)
+            if back && !first { d.refresh(path, mut fx) }
+            // A workspace just opened: only what appeared since its first reading is missing.
+            if back && first {
+                fx.run(.Active { since: d.count })
+                fx.run(.Recent { read: d.sessions.read, path: path.clone() })
+            }
+        }
         .Ended { .. } => d.lost = true
         .Relocated { .. } => d.read_sessions(path, mut fx)
         _ => ()
@@ -552,7 +581,7 @@ fn Talk.unread(mut t: Talk, why: Unread, mut fx: cn.app.Fx<Msg, Job>) {
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs, std.tasks.Tasks } {
     match move job {
         .Talk { session, read, history, since, at } => match move (try read_talk(b, session, at)) {
             .Ok(reading) => tell(.Read { session, read, history, since, reading })
@@ -589,12 +618,18 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             if move row is .Ok(row) { tell(.OneSession { since, row }) }
         }
         .Active { since } => if move (try read_active(b)) is .Ok((ids, complete)) { tell(.Active { since, ids, complete }) }
+        .Recent { read, path } => { let _ = try read_recent(b, path, read, tell) }
         .Recall { store, root } => {
-            let found: Option<(str, Vec<Saved>, Option<Opened>)> = try read_saved(b, store, root)
-            tell(if move found is .Some((server, all, opened)) { .Recalled { server, all, opened } } else { .NotRecalled })
+            let found: Option<(str, Vec<Saved>, Option<Opened>)> = try read_saved(b, store.clone(), root.clone())
+            if move found is .Some((server, all, opened)) {
+                // First: it is all there is to show until the server answers.
+                let before: Result<Option<Listed>, cn.app.platform.storage.Error> = try read_listed(store.clone(), server.clone(), root.clone())
+                if move before is .Ok(.Some(list)) { tell(.Listed { list }) }
+                tell(.Recalled { server, all, opened })
+            } else { tell(.NotRecalled) }
         }
         .Layout { store, layout } => { let _ = try cn.app.write_layout(store, layout) }
-        .Save { store, generation, server, root, mine, gone, opened } => {
+        .Save { store, generation, server, root, mine, gone, opened, list } => {
             let done = try store.merge(generation, cn.app.platform.storage.STATE_FILE, cn.app.platform.storage.STATE_LIMIT) { old =>
                 let before: Vec<Opened> = if old is .Some(bytes) { decode_opened(bytes) } else { [] }
                 encode_opened(merge_opened(before, opened))
@@ -603,6 +638,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 let before: Vec<Saved> = if old is .Some(bytes) { decode_saved(bytes) } else { [] }
                 encode_saved(merge_saved(before, mine, gone, server, root))
             }
+            if move list is .Some(snapshot) { save_listed(store.clone(), generation, snapshot) }
             if done == .Ok(false) && (try store.generation()) is .Ok(now) && now != generation { tell(.Refused { generation: now }) }
         }
     }

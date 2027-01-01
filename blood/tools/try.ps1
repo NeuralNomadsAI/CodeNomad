@@ -15,13 +15,14 @@
 #   -Rust     -App is the Rust application: it takes the address and the password from its environment
 #   -Log      request-log.mjs stands between the application and the server (requests.jsonl in the profile) and
 #             between the server and OpenCode (opencode-requests.jsonl)
+#   -Slow     the application reaches the first server through try-slow.mjs, whose worktree answers take this long (ms)
 param(
     [switch] $Visible, [switch] $Build, [switch] $Keep, [switch] $Rust, [switch] $Log, [string] $Fill, [switch] $Second, [switch] $Pair,
     [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
     [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
     [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
     [string] $Desktop = 'cn-try',
-    [string] $Root, [string] $Remote, [switch] $Inner
+    [string] $Root, [string] $Remote, [int] $Slow, [switch] $Inner
 )
 $ErrorActionPreference = 'Stop'
 
@@ -40,6 +41,7 @@ if (!$Inner) {
     if ($Rust) { $pass += '-Rust' }
     if ($Log) { $pass += '-Log' }
     if ($Fill) { $pass += '-Fill', $Fill }
+    if ($Slow) { $pass += '-Slow', $Slow }
     try { & (Get-Process -Id $PID).Path @pass; $code = $LASTEXITCODE }
     finally {
         if (!$Keep) {
@@ -188,6 +190,10 @@ if ($Log) {
     $relay = Free-Port
     $null = Start-Quiet $node "`"$PSScriptRoot\request-log.mjs`"", "$($first.port)", "$relay", "`"$Root\requests.jsonl`"" 'requests'
     $appUrl = "http://127.0.0.1:$relay"
+}
+if ($Slow) {
+    $null = Start-Quiet $node "`"$PSScriptRoot\try-slow.mjs`"", $appUrl, $Slow, "`"$Root\slow.port`"", "`"$Root\slow.log`"" 'slow'
+    $appUrl = "http://127.0.0.1:$((Wait-For 'the slow server' { Get-Content "$Root\slow.port" -Raw -ErrorAction SilentlyContinue }).Trim())"
 }
 if ($Rust) { $env:RUNE_BACKEND = "$appUrl/"; $env:RUNE_PASSWORD = $password; $env:RUNE_STATE_DIR = "$Root\rust-state" }
 $pairing = if ($Pair) { Pairing-Link "$Root\server\config.json" $address }

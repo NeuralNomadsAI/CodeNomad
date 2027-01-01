@@ -37,7 +37,7 @@ test "every session of a Git project is read, page after page, and an older serv
     let folders = "{\"isGitRepo\":true,\"gitAvailable\":true,\"worktrees\":[{\"directory\":\"/repo\"},{\"directory\":\"/tree\"}]}"
     for refused in [false, true] {
         let global: (u16, str) = if refused { (400, "{}") } else { (200, "{\"data\":[${row("ses_g", "global")}],\"cursor\":{}}") }
-        provide { std.sys.Host, Canned([
+        provide { std.sys.Host, std.tasks.PoolTasks, Canned([
             ("parentID=null", 200, "{\"data\":[${row("ses_1", "prj_1")}],\"cursor\":{\"next\":\"unused\"}}"),
             ("/worktrees", 200, folders.clone()),
             ("/location", 200, "{\"data\":{\"project\":{\"id\":\"prj_1\"}}}"),

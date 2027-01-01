@@ -178,7 +178,7 @@ fn Client.listen(mut c: Client) {
 }
 
 /// Any read under way reaches the server, in any order.
-fn Client.ask(mut c: Client, roll: u64) needs { cn.client.Api, std.sys.Fs } {
+fn Client.ask(mut c: Client, roll: u64) needs { cn.client.Api, std.sys.Fs, std.tasks.Tasks } {
     if c.jobs.is_empty() { return }
     let job = c.jobs.remove(roll % c.jobs.len()) ?? return
     for m in move cn.app.state.said(move job) { c.answers.push(m) }
@@ -208,7 +208,7 @@ fn Client.doubled(c: Client) -> bool {
 }
 
 /// Everything under way arrives, and nobody says anything more.
-fn Client.calm(mut c: Client) -> bool needs { cn.client.Api, std.sys.Fs } {
+fn Client.calm(mut c: Client) -> bool needs { cn.client.Api, std.sys.Fs, std.tasks.Tasks } {
     for _ in 0..5000 {
         if !c.stream.is_empty() { c.listen() }
         else if !c.jobs.is_empty() { c.ask(0) }
@@ -223,7 +223,7 @@ fn Client.calm(mut c: Client) -> bool needs { cn.client.Api, std.sys.Fs } {
 @timeout(ms: 120000)
 test "whatever the stream loses, the conversation ends up as the server has it" (seed: u64, mut t: std.Tape) {
     for _ in 0..8 {
-        provide { std.sys.Host, Server() } {
+        provide { std.sys.Host, std.tasks.PoolTasks, Server() } {
             let c = Client {
                 p: cn.app.Project { tab: 1, win: 1, workspace: "ws1", name: "demo", path: "/repo", session: .Some("ses_a") }
                 cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
@@ -256,7 +256,7 @@ test "whatever the stream loses, the conversation ends up as the server has it" 
 }
 
 /// The quickest of a few rounds of 200 words, in ns a word, after `rows` messages and `said` words.
-priv fn word_ns(rows: u64, said: u64) -> u64 needs { std.sys.Clock, std.sys.Fs, cn.client.Api, Talker, std.test.Asserts } {
+priv fn word_ns(rows: u64, said: u64) -> u64 needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks, cn.client.Api, Talker, std.test.Asserts } {
     Talker.fill(rows)
     let c = Client {
         p: cn.app.Project { tab: 1, win: 1, workspace: "ws1", name: "demo", path: "/repo", session: .Some("ses_a") }
@@ -288,7 +288,7 @@ priv fn word_ns(rows: u64, said: u64) -> u64 needs { std.sys.Clock, std.sys.Fs, 
 
 @timeout(ms: 120000)
 test "a word costs the same whatever the conversation's length and the answer's" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let short = provide { Server() } { word_ns(10, 0) }
         let long = provide { Server() } { word_ns(2000, 0) }
         let wordy = provide { Server() } { word_ns(10, 20_000) }

@@ -6,13 +6,13 @@ fn job_of(b: Bench, pick: |Job| -> bool) -> Option<Job> {
 }
 
 /// What a job answers.
-fn said(move job: Job) -> Vec<Msg> needs { cn.client.Api, std.sys.Fs } {
+fn said(move job: Job) -> Vec<Msg> needs { cn.client.Api, std.sys.Fs, std.tasks.Tasks } {
     let all = std.sync.Mutex.new(Vec.new<Msg>())
     work(move job, server()) { move m => all.with { mut all => all.push(m) } }
     all.into_inner()
 }
 
-fn Bench.does(mut b: Bench, move job: Job) needs { cn.client.Api, std.sys.Fs } {
+fn Bench.does(mut b: Bench, move job: Job) needs { cn.client.Api, std.sys.Fs, std.tasks.Tasks } {
     for m in move said(move job) {
         match move m {
             .Recalled { server, all, .. } => b.d.recall(server, all)
@@ -23,7 +23,7 @@ fn Bench.does(mut b: Bench, move job: Job) needs { cn.client.Api, std.sys.Fs } {
 
 test "a conversation shows its last words after a restart, then the server's" {
     let meta = "{\"serverId\":\"srv\",\"apiContract\":1}"
-    provide { std.sys.Host, Canned([("api/meta", 200, meta)]) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Canned([("api/meta", 200, meta)]) } {
         let dir = std.r#test.TempDir.with_prefix("cn-state")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let store = cn.app.platform.storage.Store.open(dir.path())?
