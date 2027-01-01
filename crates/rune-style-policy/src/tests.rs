@@ -427,6 +427,7 @@ fn pinned_visual_api_manifest_is_complete() {
         "spellcheck_skip",
         "spellcheck_skip_range",
         "secure",
+        "private_input",
         "input_mode",
         "autofill",
         "max_len",
@@ -895,6 +896,7 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.text_stroke_range(0..1, stroke); }",
         "fn v(el: rune::El) { let _ = el.text_shadow_range(0..1, shadow); }",
         "fn v(el: rune::El) { let _ = el.wrap_trailing_spaces(true); }",
+        "fn v(el: rune::El) { let _ = el.calibrate_baseline(true); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
@@ -904,6 +906,7 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.modal_exempt(true).indent_with_tab(false).writing_tools(mode); }",
         "fn v(el: rune::El) { let _ = el.modal_escape_dismiss(false).modal_wheel_through(true).preview_drop_uris(4096); }",
         "fn v(el: rune::El) { let _ = el.a11y_text_actions(&[]); }",
+        "fn v(el: rune::El) { let _ = el.private_input(true); }",
         "fn v(url: &url::Url) { let _ = url.origin(); }",
         "fn v<'a>(change: &'a rune::SelectionChange, tx: &'a rune::Tx) -> Option<&'a rune::TextSelection> { change.selection().or_else(|| tx.text_selection()) }",
     ] {

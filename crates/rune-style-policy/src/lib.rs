@@ -281,6 +281,8 @@ fn forbidden(name: &str) -> bool {
             "text_shadow_range",
             "text_shadow_ranges",
             "wrap_trailing_spaces",
+            "calibrate_baseline",
+            "set_calibrate_baseline",
         ]
         .contains(&name)
 }
