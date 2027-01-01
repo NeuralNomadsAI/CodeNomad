@@ -1,0 +1,171 @@
+/// Settings > Shortcuts: every action with its keys, recorded from the keyboard.
+namespace cn.app.settings.shortcuts
+
+/// Under this width a row's keys and buttons go below its name.
+const STACKED: f32 = 640.0
+
+pub struct State {
+    pub filter: str = ""
+    /// The action waiting for its keys.
+    pub recording: Option<str> = .None
+    pub refused: bool = false
+}
+
+pub enum Msg {
+    Filter { text: str }
+    /// `node` is the button that will hear the keys.
+    Start { id: str, node: ui.Id }
+    Press { press: Press }
+    /// `value` is the new list of rules; none restores the default.
+    Save { id: str, value: std.json.Value }
+    ResetAll
+}
+
+pub enum Job { Nothing }
+
+priv fn patch(value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("hotkeyOverrides", value)
+    out.finish()
+}
+
+priv fn one(key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push(key.clone(), value)
+    out.finish()
+}
+
+/// The list of rules of one action: one, or none to leave it without a shortcut.
+priv fn rules(rule: Option<std.json.Value>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    if rule is .Some(r) { out.push(r.clone()) }
+    .List { items: out.items }
+}
+
+priv fn stop(mut s: State) {
+    s.recording = .None
+    s.refused = false
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Filter { text } => {
+            stop(mut s)
+            s.filter = text
+        }
+        .Start { id, node } => {
+            s.recording = .Some(id)
+            s.refused = false
+            fx.focus(node)
+        }
+        .Press { press } => match move press {
+            .Record { rule } => {
+                if s.recording is .Some(id) { fx.act(.PatchPrefs { patch: patch(one(id, rules(.Some(rule)))) }) }
+                stop(mut s)
+            }
+            .Refused => s.refused = true
+            .Cancel | .Leave => stop(mut s)
+            .Ignored => ()
+        }
+        .Save { id, value } => {
+            stop(mut s)
+            fx.act(.PatchPrefs { patch: patch(one(id, value)) })
+        }
+        .ResetAll => {
+            stop(mut s)
+            fx.act(.PatchPrefs { patch: patch(.Null) })
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {
+    if e is .Online { stop(mut s) }
+}
+
+/// Hears the keys for the button just declared.
+priv fn listen(mut v: ui.View<Msg>) {
+    v.on_input({ move e =>
+        let press = match e.kind {
+            .Key { key, repeat } => {
+                if repeat { return .Take }
+                press(key, e.mods)
+            }
+            .Text { text } => typed(text, e.mods)
+            .Blur => return .Send(.Press { press: .Cancel })
+            _ => return .Pass
+        }
+        match move press {
+            .Leave => .Send(.Press { press: .Cancel })
+            .Ignored => .Take
+            other => .Send(.Press { press: other })
+        }
+    })
+}
+
+/// An action's shortcut and its buttons.
+priv fn keys(cx: cn.app.Cx, r: Row, editing: bool, node: ui.Id, mut v: ui.View<Msg>) {
+    let t = cx.theme
+    v.row("keys", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let none: view str = t.tr("hotkeys.empty")
+        let ink = v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(t.c.text_muted) })
+        v.text_box("binding", if r.binding.is_empty() { none.to_owned() } else { r.binding.clone() }, .Hug, .Hug, ink)
+        let clear: view str = t.tr("hotkeys.clear")
+        cn.theme.icon_button(mut v, t, "clear", clear, .XMark, cn.theme.IconButtonLook { disabled: !r.active || r.binding.is_empty() }, .Save { id: r.id.clone(), value: rules(.None) })
+        if !r.active { return }
+        let text: view str = t.tr(if editing { "hotkeys.capture" } else { "hotkeys.edit" })
+        cn.theme.button(mut v, t, "edit", text, cn.theme.ButtonLook { size: t.sized(.Regular) }, .Start { id: r.id.clone(), node })
+        v.describe_label(t.fill("hotkeys.captureFor", [("action", r.label.clone())]))
+        if editing { listen(mut v) }
+        let reset: view str = t.tr("hotkeys.reset")
+        cn.theme.button(mut v, t, "reset", reset, cn.theme.ButtonLook { size: t.sized(.Regular), disabled: !r.overridden }, .Save { id: r.id.clone(), value: .Null })
+    }
+}
+
+priv fn row(s: State, cx: cn.app.Cx, r: Row, mut v: ui.View<Msg>) {
+    let t = cx.theme
+    let editing = s.recording == .Some(r.id.clone())
+    v.col(r.id, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        let node = v.scope_id().child("line").child("keys").child("edit")
+        let name = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(if r.active { t.c.text_primary } else { t.c.text_muted }) })
+        if v.width() <= STACKED {
+            v.text_box("name", r.label, .Fill, .Hug, name)
+            v.col("line", ui.Box {}) { mut v => keys(cx, r, editing, node, mut v) }
+        } else {
+            v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text_box("name", r.label, .Fill, .Hug, name)
+                keys(cx, r, editing, node, mut v)
+            }
+        }
+        if editing && s.refused { cn.app.settings.problem(mut v, t, "reserved", t.tr("hotkeys.reserved")) }
+        for i in 0..r.conflicts.len() {
+            let c: view Conflict = r.conflicts[i]
+            cn.app.settings.problem(mut v, t, "conflict-$i", t.fill("hotkeys.conflict", [("shortcut", c.shortcut.clone()), ("actions", c.actions.clone())]))
+        }
+        if !r.active { cn.app.settings.note(mut v, t, "why", t.tr("hotkeys.unavailable")) }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t = cx.theme
+    v.col("shortcuts", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("filter", ui.Box { w: .Fill }) { mut v =>
+                cn.app.settings.field(mut v, t, "text", t.tr("hotkeys.filter"), s.filter, true, { move text => .Filter { text } })
+                if !s.filter.is_empty() { v.on_key(.Escape, ui.Mods {}, .Filter { text: "" }) }
+            }
+            cn.app.settings.button(mut v, t, "reset-all", t.tr("hotkeys.resetAll"), .Plain, true, .ResetAll)
+        }
+        let rows = rows(cx, s.filter)
+        if rows.is_empty() { cn.app.settings.note(mut v, t, "none", t.tr("hotkeys.noResults")) }
+        for i in 0..rows.len() {
+            let r: view Row = rows[i]
+            row(s, cx, r, mut v)
+        }
+    }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match job { .Nothing => () }
+}

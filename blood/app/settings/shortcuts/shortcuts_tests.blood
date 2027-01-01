@@ -1,0 +1,24 @@
+namespace cn.app.settings.shortcuts.tests
+
+priv fn doc(json: str) -> std.json.Value { std.json.Value.parse(json) catch { _ => .Null } }
+
+test "two actions on one key say so, and a recorded key is saved in the shared form" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.tell(0, .Settings { msg: .Store { msg: .Saved { owner: .Config, doc: doc(r#"{"settings":{"hotkeyOverrides":{"close-instance":[{"key":"n","mod":true}]}}}"#) } } })
+    r.settings(.Shortcuts)
+    let clash = false
+    for row in cn.app.settings.shortcuts.rows(r.app.cx, "") {
+        if row.id == "new-instance" { clash = !row.conflicts.is_empty() }
+    }
+    assert clash
+    let keys = cn.app.testing.page(.Shortcuts, "shortcuts").child("shortcuts").child("close-instance").child("line").child("keys")
+    r.click(keys.child("edit"))
+    r.key(.F { n: 6 }, ui.Mods {})
+    assert r.app.own.settings.pages.shortcuts.refused
+    r.app.work.clear()
+    r.key(.Char { ch: 'k' }, ui.Mods { cmd: true, shift: true })
+    assert r.app.own.settings.pages.shortcuts.recording is .None
+    assert r.app.cx.chords("close-instance") == [cn.app.Chord { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true, shift: true } }]
+    r.click(keys.child("reset"))
+    assert r.app.cx.chords("close-instance") == [cn.app.Chord { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }]
+}

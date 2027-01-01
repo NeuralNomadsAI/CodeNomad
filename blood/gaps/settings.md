@@ -4,6 +4,6 @@
 - Appearance: custom palettes (editing colors, presets, the 1.x theme selection) and interface fonts are not ported (`ui` takes no font family from the app).
 - Advanced: the environment variables editor is not ported (the `server` document is not read here yet).
 - Behavior and Advanced always change this server's preferences: the server picker's split (permissions, keep awake, respect .gitignore on a remote) is not ported.
-- Shortcuts page: not ported (list, recorder and saved overrides over `app/keys.blood`).
+- Shortcuts: only what the application binds through `Cx.chords` can be edited; the composer, search, files and conversation keys are fixed in their areas and show as unavailable (`shortcuts/table.blood` `bound`).
 - Transcript: the preset logic is ported (`cn.app.settings.transcript`) but nothing calls it: the filters popup of the conversation header and the command palette's quick preferences are not ported.
 - Theme "system" and contrast "auto" follow Windows and macOS; on Linux they mean dark and normal contrast (needs the settings portal). The system language is not read.

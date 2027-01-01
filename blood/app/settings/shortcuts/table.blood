@@ -1,0 +1,152 @@
+/// The rows of the Shortcuts page, their conflicts and what a key press records.
+namespace cn.app.settings.shortcuts
+
+/// Whether the application binds the action through `Cx.chords`; the others cannot be edited.
+priv fn bound(id: str) -> bool {
+    if id.starts_with("app-tab-") || id.starts_with("session-tab-") || id.starts_with("open-workspace-") { return true }
+    match id[..] {
+        "open-command-palette" | "new-instance" | "close-instance" | "instance-prev" | "instance-next" => true
+        "session-new" | "session-prev" | "session-next" | "close-session" | "cleanup-blank-sessions" => true
+        _ => false
+    }
+}
+
+@derive(Eq, Show)
+pub struct Conflict { pub shortcut: str, pub actions: str }
+
+pub struct Row {
+    pub id: str
+    pub scope: str
+    pub label: str
+    pub chords: Vec<cn.app.Chord>
+    pub binding: str
+    pub active: bool
+    pub overridden: bool
+    pub conflicts: Vec<Conflict>
+}
+
+priv fn label(cx: cn.app.Cx, id: str, key: str) -> str {
+    let index = if id.starts_with("app-tab-") || id.starts_with("session-tab-") { id[id.len() - 1..id.len()].clone() } else { "" }
+    let editor = match id {
+        "open-workspace-editor-vscode" => "VS Code"
+        "open-workspace-editor-cursor" => "Cursor"
+        "open-workspace-editor-zed" => "Zed"
+        "open-workspace-editor-vscodium" => "VSCodium"
+        _ => ""
+    }
+    cx.theme.fill(key, [("index", index), ("editor", editor)])
+}
+
+priv fn at_home(scope: str) -> bool { scope == "home" || scope == "app" || scope == "instance-tab" }
+priv fn focused(scope: str) -> bool { scope == "composer" || scope == "aside" || scope == "search" || scope == "files" || scope == "instance-tab" }
+priv fn escapes(id: str) -> bool { id == "session-abort" || id == "prompt-blur" || id == "prompt-exit-shell" }
+
+/// Two actions can both be listening for one key.
+priv fn overlap(a: str, a_scope: str, b: str, b_scope: str) -> bool {
+    if a == b { return false }
+    if a_scope == "home" || b_scope == "home" { return at_home(a_scope) && at_home(b_scope) }
+    !(a_scope != b_scope && focused(a_scope) && focused(b_scope) || escapes(a) && escapes(b))
+}
+
+/// The actions matching `filter`, those that can be edited first.
+pub fn rows(cx: cn.app.Cx, filter: str) -> Vec<Row> {
+    let all: Vec<Row> = []
+    let overrides = cx.prefs.get_view("hotkeyOverrides")
+    for i in 0..cn.app.ACTIONS.len() {
+        let a: view cn.app.Action = cn.app.ACTIONS[i]
+        let chords = cx.chords(a.id)
+        let overridden = if overrides is .Some(o) { o.get_view(a.id) is .Some(_) } else { false }
+        all.push(Row {
+            id: a.id.clone(), scope: a.scope.clone(), label: label(cx, a.id, a.label), chords, binding: cx.keys(a.id)
+            active: bound(a.id), overridden, conflicts: []
+        })
+    }
+    let found: Vec<Row> = []
+    let needle = filter.trim().lower()
+    for active in [true, false] {
+        for i in 0..all.len() {
+            let r: view Row = all[i]
+            if r.active != active { continue }
+            if !needle.is_empty() && !r.label.lower().contains(needle) && !r.binding.lower().contains(needle) { continue }
+            let conflicts: Vec<Conflict> = []
+            if r.active {
+                for c in r.chords {
+                    let names: Vec<str> = []
+                    for j in 0..all.len() {
+                        let o: view Row = all[j]
+                        if o.active && overlap(r.id, r.scope, o.id, o.scope) && o.chords.contains(c) { names.push(o.label.clone()) }
+                    }
+                    if !names.is_empty() { conflicts.push(Conflict { shortcut: c.text(), actions: std.text.join(names, ", ") }) }
+                }
+            }
+            found.push(Row {
+                id: r.id.clone(), scope: r.scope.clone(), label: r.label.clone(), chords: r.chords.clone(), binding: r.binding.clone()
+                active: r.active, overridden: r.overridden, conflicts
+            })
+        }
+    }
+    found
+}
+
+/// A key press while an action waits for its new shortcut.
+@derive(Eq, Show)
+pub enum Press {
+    /// The saved form, as `hotkeyOverrides` holds it.
+    Record { rule: std.json.Value }
+    Cancel
+    /// The application keeps this key.
+    Refused
+    /// The focus moves on, and recording ends.
+    Leave
+    Ignored
+}
+
+priv fn named(key: ui.KeyIn) -> Option<str> {
+    .Some(match key {
+        .Enter => "enter"
+        .Escape => "escape"
+        .Tab => "tab"
+        .Backspace => "backspace"
+        .Delete => "delete"
+        .Insert => "insert"
+        .Home => "home"
+        .End => "end"
+        .PageUp => "pageup"
+        .PageDown => "pagedown"
+        .Up => "arrowup"
+        .Down => "arrowdown"
+        .Left => "arrowleft"
+        .Right => "arrowright"
+        .Space => "space"
+        .F { n } => "f$n"
+        .Char { ch } => std.text.from_scalar(ch).lower()
+        .Hotkey { .. } => return .None
+    })
+}
+
+priv fn saved(name: str, mods: ui.Mods) -> Press {
+    let mac = std.os.macos()
+    let rule = std.json.object()
+    rule.push("key", std.json.Value.Str { value: name.clone() })
+    for (modifier, held) in [("mod", mods.cmd), ("ctrl", mac && mods.ctrl), ("meta", !mac && mods.ctrl), ("shift", mods.shift), ("alt", mods.opt)] {
+        if held { rule.push(modifier.clone(), .Bool { value: true }) }
+    }
+    .Record { rule: rule.finish() }
+}
+
+/// What a key or a chord does while recording.
+pub fn press(key: ui.KeyIn, mods: ui.Mods) -> Press {
+    let chorded = mods.cmd || mods.ctrl || mods.opt
+    if key == .Escape { return .Cancel }
+    if key == .Tab && !chorded { return .Leave }
+    // F6 moves between the window's regions.
+    if key == (.F { n: 6 }) && !chorded { return .Refused }
+    if named(key) is .Some(name) { saved(name, mods) } else { .Ignored }
+}
+
+/// A character typed without a chord arrives as text.
+pub fn typed(text: str, mods: ui.Mods) -> Press {
+    let count = 0u64
+    for _ in text.chars() { count = count + 1 }
+    if count == 1 { saved(text.lower(), mods) } else { .Ignored }
+}
