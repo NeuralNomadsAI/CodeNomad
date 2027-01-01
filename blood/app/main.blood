@@ -136,6 +136,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     }
     let widths = a.widths
     if a.cx.store is .Some(s) && (s.restore_enabled() catch { _ => false }) && (s.load(cn.app.WINDOWS_FILE, cn.app.WINDOWS_LIMIT) catch { _ => Option<Vec<u8>>.None }) is .Some(bytes) { a.kept = cn.app.decode_windows(bytes) }
+    a.right_tabs.load()
     a.launch = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     // Each profile is a sender of its own, as in the Rust application.
     let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
@@ -276,6 +277,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                 let _ = try s.save(a.cx.generation, cn.app.WINDOWS_FILE, cn.app.WINDOWS_LIMIT, cn.app.encode_windows(a.kept))
             }
         }
+        a.right_tabs.flush()
         if widths != a.widths && a.cx.store is .Some(s) {
             widths = a.widths
             let _ = try cn.app.platform.storage.save_file(s.dir, cn.app.WIDTHS_FILE, 8192, std.bytes.of_str(cn.app.encode_widths(widths)))

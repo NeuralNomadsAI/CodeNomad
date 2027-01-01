@@ -1,6 +1,6 @@
 # Gaps: preview
 
-- The agents' browser bridge (holds, channel, page actions, probe and navigation) is not ported: agents cannot drive a preview yet.
-- Right-panel widths, tab order and customization are not ported.
+- Agents can probe, open, navigate and screenshot a preview. Missing: semantic page actions (snapshot, click, type, upload, evaluate), console and network diagnostics, popups; they need Rune's page engine over `cn.webview` `page_op`.
+- The bridge and the native view are tested against the fake engine only: never tried in a real window or with a real server.
 - The floating preview's window has no remembered size or place.
-- Not tried in a real window: placement, zoom and sign-ins of the native view are tested against the fake engine only.
+- The right panel's tab order and hidden tabs do not cover extension tabs, and those saved by the Solid application are not imported.

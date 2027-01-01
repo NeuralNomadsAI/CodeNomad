@@ -1,0 +1,104 @@
+/// The right panel's tab order and hidden tabs, kept in the file whose sections the Status panel keeps.
+namespace cn.app
+
+pub struct RightTabs {
+    order: Vec<str> = []
+    hidden: Vec<str> = []
+    unsaved: bool = false
+}
+
+/// The name a tab has in the saved file.
+priv fn tab_id(area: Area) -> str {
+    match area {
+        .Files => "files"
+        .Git => "git"
+        .Missions => "missions"
+        _ => "status"
+    }
+}
+
+fn RightTabs.shows(l: RightTabs, area: Area) -> bool { area == .Status || !l.hidden.contains(tab_id(area)) }
+
+/// The chosen order first, then what it doesn't name.
+fn RightTabs.ordered(l: RightTabs, all: Vec<Area>) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for id in l.order { for area in all { if tab_id(area) == id && !out.contains(area) { out.push(area) } } }
+    for area in all { if !out.contains(area) { out.push(area) } }
+    out
+}
+
+fn RightTabs.shift(mut l: RightTabs, all: Vec<Area>, area: Area, down: bool) {
+    let order = l.ordered(all)
+    let .Some(i) = order.find_index({ x => x == area }) else { return }
+    if (down && i + 1 >= order.len()) || (!down && i == 0) { return }
+    let j = if down { i + 1 } else { i - 1 }
+    let other = order[j]
+    order[j] = area
+    order[i] = other
+    let ids: Vec<str> = []
+    for a in order { ids.push(tab_id(a)) }
+    // The other applications' tabs keep their names in the file.
+    for id in l.order { if !ids.contains(id) { ids.push(id.clone()) } }
+    l.order = move ids
+    l.unsaved = true
+}
+
+fn RightTabs.show(mut l: RightTabs, area: Area, on: bool) {
+    let id = tab_id(area)
+    if on { l.hidden.retain { x => x != id } } else if l.shows(area) && area != .Status { l.hidden.push(move id) }
+    l.unsaved = true
+}
+
+fn RightTabs.reset(mut l: RightTabs) {
+    l.order.clear()
+    l.hidden.clear()
+    l.unsaved = true
+}
+
+pub fn RightTabs.load(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = cn.app.status.layout_file() else { return }
+    let saved = cn.app.status.layout_text(path)
+    l.order = cn.app.status.strings(saved, "tabOrder")
+    l.hidden = cn.app.status.strings(saved, "hiddenTabIds")
+}
+
+/// Writes a change. A file that cannot be written is tried again at the next one.
+pub fn RightTabs.flush(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
+    if !std.mem.replace(mut l.unsaved, false) { return }
+    let .Some(path) = cn.app.status.layout_file() else { return }
+    // The Status panel's sections share the file: they are kept.
+    let saved = cn.app.status.layout_text(path)
+    let order = cn.app.status.strings(saved, "statusSectionOrder")
+    let hidden = cn.app.status.strings(saved, "hiddenStatusSectionIds")
+    let text = "{\"tabOrder\":${std.json.encode(l.order)},\"hiddenTabIds\":${std.json.encode(l.hidden)},\"statusSectionOrder\":${std.json.encode(order)},\"hiddenStatusSectionIds\":${std.json.encode(hidden)}}"
+    let _ = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? return)?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+    }
+}
+
+/// The right panel's tabs as the user arranged them.
+fn App.shown_panels(a: App) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for area in a.right_tabs.ordered(panel_areas()) { if a.right_tabs.shows(area) { out.push(area) } }
+    out
+}
+
+/// Which tabs show, and in which order.
+fn customize(a: App, ids: Vec<Area>, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    v.col("customize", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        for i in 0..ids.len() {
+            let area = ids[i]
+            let name: str = t.tr(panel_name(area)).to_owned()
+            let on = a.right_tabs.shows(area)
+            v.row_at("tab", i, ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                cn.theme.checkbox(mut v, t, "on", name, on, cn.theme.ChoiceLook { disabled: area == .Status }, .ShowPanelTab { area, on: !on })
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                cn.theme.icon_button(mut v, t, "up", "↑ $name", .ArrowUp, cn.theme.IconButtonLook { disabled: i == 0 }, .MovePanelTab { area, down: false })
+                cn.theme.icon_button(mut v, t, "down", "↓ $name", .ArrowDown, cn.theme.IconButtonLook { disabled: i + 1 == ids.len() }, .MovePanelTab { area, down: true })
+            }
+        }
+        cn.theme.button(mut v, t, "reset", t.tr("instanceShell.rightPanel.customize.reset"), cn.theme.ButtonLook { size: .Small }, .ResetPanelTabs)
+    }
+}

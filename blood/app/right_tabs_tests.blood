@@ -1,0 +1,20 @@
+namespace cn.app
+
+test "a tab moves and hides, the others' tabs keep their names and Status stays" {
+    let l = RightTabs { order: ["git", "pkg.other"] }
+    let all: Vec<Area> = [.Status, .Files, .Git]
+    assert l.ordered(all.clone()) == [.Git, .Status, .Files]
+    l.shift(all.clone(), .Files, false)
+    assert l.ordered(all.clone()) == [.Git, .Files, .Status] && l.order.contains("pkg.other")
+    l.show(.Status, false)
+    l.show(.Files, false)
+    assert l.shows(.Status) && !l.shows(.Files)
+}
+
+test "hiding the tab a window shows goes back to Status" {
+    let r = cn.app.testing.Rig.new(1400.0, 800.0)
+    let win = r.app.wins[0].id
+    r.send(.Panel { win, area: .Files })
+    r.send(.ShowPanelTab { area: .Files, on: false })
+    assert r.app.wins[0].panel == .Status
+}

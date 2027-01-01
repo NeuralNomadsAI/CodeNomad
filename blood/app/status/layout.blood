@@ -142,21 +142,21 @@ fn tip_popup(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn layout_file() -> Option<str> needs { std.sys.Env } {
+pub fn layout_file() -> Option<str> needs { std.sys.Env } {
     let name = "right-panel-customization.json"
     if std.sys.Env.var_non_empty("RUNE_STATE_DIR") is .Some(dir) { return .Some(cn.app.platform.join(dir, name)) }
     let home = cn.app.platform.data_profiles.home_directory() ?? return .None
     .Some(cn.app.platform.join(cn.app.platform.join(cn.app.platform.join(home, ".config"), "codenomad"), name))
 }
 
-priv fn layout_text(path: str) -> std.json.Value needs { std.sys.Fs } {
+pub fn layout_text(path: str) -> std.json.Value needs { std.sys.Fs } {
     try {
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, LAYOUT_BYTES)?
         std.json.Value.parse(bytes.to_str()?)?
     } catch { _ => .Null }
 }
 
-priv fn strings(v: std.json.Value, key: str) -> Vec<str> {
+pub fn strings(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(list) = v.get_view(key) else { return out }
     for i in 0..list.len() {

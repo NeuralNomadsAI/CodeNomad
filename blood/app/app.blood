@@ -13,6 +13,8 @@ pub struct Win {
     pub panels: Panels = Panels {}
     /// What the right panel shows.
     pub panel: Area = .Status
+    /// The right panel shows its tabs' settings instead.
+    pub customizing: bool = false
     /// A panel extension in a window of its own: its tab and its id.
     pub float: Option<(u64, str)> = .None
     /// The Settings window: it shows that area alone.
@@ -30,6 +32,7 @@ pub struct App {
     /// The widths the user gave the side panels last.
     pub widths: [Option<f32>; 2] = [.None, .None]
     pub cx: Cx
+    pub right_tabs: RightTabs = RightTabs {}
     /// The areas that exist once.
     pub own: Own = Own {}
     pub tabs: Vec<Tab> = []
@@ -98,6 +101,10 @@ pub enum Msg {
     /// The line of a panel is dragged.
     Split { win: u64, side: Side, e: cn.theme.SplitEvent }
     ResetPanel { win: u64, side: Side }
+    Customize { win: u64 }
+    ShowPanelTab { area: Area, on: bool }
+    MovePanelTab { area: Area, down: bool }
+    ResetPanelTabs
     /// The window grew and shows its right panel again.
     PanelsMoved { win: u64 }
     Panel { win: u64, area: Area }
@@ -222,7 +229,15 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PanelsMoved { win } => if a.win_at(win) is .Some(w) { shown(mut a, w, mut cmds) }
         .Split { win, side, e } => if a.win_at(win) is .Some(w) { a.wins[w].panels.drag(side, e); a.keep_widths(w) }
         .ResetPanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.reset(side); a.keep_widths(w) }
+        .Customize { win } => if a.win_at(win) is .Some(w) { a.wins[w].customizing = !a.wins[w].customizing }
+        .ShowPanelTab { area, on } => {
+            a.right_tabs.show(area, on)
+            for i in 0..a.wins.len() { if !on && a.wins[i].panel == area && !a.right_tabs.shows(area) { a.wins[i].panel = .Status } }
+        }
+        .MovePanelTab { area, down } => a.right_tabs.shift(panel_areas(), area, down)
+        .ResetPanelTabs => a.right_tabs.reset()
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
+            a.wins[w].customizing = false
             a.wins[w].panel = area
             a.wins[w].panels.show(.Right)
             shown(mut a, w, mut cmds)
@@ -251,7 +266,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .PanelStrip { win, e } => if a.win_at(win) is .Some(w) {
             a.wins[w].panel_strip.apply(e, mut cmds)
-            let all = panel_areas()
+            let all = a.shown_panels()
             if e is .Pick { at } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
         }
         .Caption { win, ask } => a.caption = .Some((win, ask))
@@ -326,7 +341,7 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("head").child("tabs")
     let panel = a.wins[w].panel
-    if a.wins[w].panel_strip.follow(scene, side, panel_areas().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
+    if a.wins[w].panel_strip.follow(scene, side, a.shown_panels().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
     // The dock's shortcuts step aside while a field or the composer has the keyboard; `ui` does not
     // know the composer for a field.
     if a.tab_at(a.wins[w].tab) is .Some(i) {

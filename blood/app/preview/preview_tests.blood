@@ -64,6 +64,7 @@ test "a note on an element goes to the prompt and returns to the conversation" {
     send(mut r, .Note { text: "Use the primary colour" })
     send(mut r, .AddNote)
     assert r.app.wins[0].popups.is_empty() && !r.tab().preview.covers(.Some("ses_a"))
+    assert r.tab().composer.inserts.view_of().any({ x => x.0.contains("Use the primary colour") })
 }
 
 test "the quote cannot be left by what the page says" {
