@@ -11,6 +11,11 @@ priv fn site(door: std.os.Fd, answer: str) -> str needs { std.sys.Net, std.sys.C
                 while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") {
                     if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
                 }
+                // A status probe connects and says nothing.
+                if got.len() == 0 {
+                    std.sys.Net.close_quiet(move fd)
+                    continue
+                }
                 std.sys.Net.send(fd, answer) ?? ()
                 std.sys.Net.close_quiet(move fd)
                 break

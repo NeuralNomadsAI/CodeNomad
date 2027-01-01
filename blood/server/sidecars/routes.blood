@@ -14,21 +14,9 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     true
 }
 
-priv fn records(app: cn.server.App) -> Vec<SideCar> needs { std.sys.Fs, std.sys.Clock } {
-    let server = try { app.settings.raw_config_owner("server")? } catch { _ => return [] }
-    load(server, cn.server.workspaces.iso_millis(std.sys.Clock.wall()))
-}
-
-priv fn list_document(app: cn.server.App) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
-    let items = [stringify(to_json(r, true)) for r in mut_status(records(app))]
+priv fn list_document(app: cn.server.App) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let items = [stringify(to_json(r, true)) for r in records(app)]
     "{\"sidecars\":[${std.text.join(items, ",")}]}"
-}
-
-priv fn mut_status(move records: Vec<SideCar>) -> Vec<SideCar> needs { std.sys.Net } {
-    for r in mut records {
-        if listening(r.port) { r.status = "running" }
-    }
-    records
 }
 
 /// The body re-encoded as the reference's reply-from forwards it, `.None` when it sends none.
@@ -77,8 +65,7 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machin
         .Invalid => fail cn.server.fs_util.refusal(400, "Invalid request"),
         .Relay { id, request_path } => (id.clone(), request_path.clone()),
     }
-    let found = records(app).find({ r => r.id == id })
-    let .Some(record) = found else { fail cn.server.fs_util.refusal(404, "SideCar not found") }
+    let .Some(record) = probed(app, id) else { fail cn.server.fs_util.refusal(404, "SideCar not found") }
     let query: Option<str> = if ex.query.is_empty() { .None } else { .Some(ex.query.clone()) }
     let target = target_url(record, request_path, query)?
     if own_listener(listeners(app), target) is .Some(refused) { fail refused }
@@ -132,8 +119,7 @@ priv fn socket(app: cn.server.App, mut ex: cn.server.Ex, source: http.ClientHead
         reject(mut ex, 400)
         return
     }
-    let found = records(app).find({ r => r.id == id })
-    let .Some(record) = found else {
+    let .Some(record) = probed(app, id) else {
         reject(mut ex, 404)
         return
     }

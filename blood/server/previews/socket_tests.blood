@@ -12,6 +12,11 @@ priv fn echo(door: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
                 while !std.text.from_utf8_lossy(head.view_of()).contains("\r\n\r\n") {
                     if (std.sys.Net.recv(fd, mut head) ?? 0u64) == 0 { break }
                 }
+                // A status probe connects and says nothing.
+                if head.len() == 0 {
+                    std.sys.Net.close_quiet(move fd)
+                    continue
+                }
                 std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-accept: ok\r\nset-cookie: codenomad_session=x\r\n\r\n") ?? ()
                 let got = std.bytes.Bytes.new()
                 while (std.sys.Net.recv(fd, mut got) ?? 0u64) > 0 {
@@ -106,9 +111,10 @@ test "a SideCar joins WebSockets without the application's cookie, until the ser
     }
 }
 
-/// One TLS visitor of `listener`, answered with `answer`; true once it sent a whole request.
+/// The first TLS visitor of `listener` within 5 seconds, answered with `answer`; true once it sent a whole
+/// request. Status probes and refused handshakes are passed over.
 priv fn serve_tls(listener: std.os.Fd, keys: tls.Server, answer: str) -> bool needs { cn.server.Machine } {
-    let until = std.sys.Clock.now() + 10_000_000_000
+    let until = std.sys.Clock.now() + 5_000_000_000
     while std.sys.Clock.now() < until {
         let found = try std.sys.Net.accept_nonblocking(listener)
         match move found {
@@ -126,7 +132,7 @@ priv fn serve_tls(listener: std.os.Fd, keys: tls.Server, answer: str) -> bool ne
                 }
                 if asked { let _ = wire.push(answer) }
                 wire.finish()
-                return asked
+                if ready { return asked }
             },
             .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
         }

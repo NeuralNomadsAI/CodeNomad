@@ -1,0 +1,58 @@
+/// What the last probe of each SideCar found, in memory only: the list answers from it, and a change is
+/// published (`refreshPortSideCar`).
+namespace cn.server.sidecars
+
+pub struct Statuses { priv probed: std.sync.Mutex<Vec<SideCar>> }
+
+pub fn Statuses.new() -> Statuses { Statuses { probed: std.sync.Mutex.new<Vec<SideCar>>([]) } }
+pub fn Statuses.close(move s: Statuses) { let _ = s.probed.into_inner() }
+
+/// `records` with what the probes found of each on its port.
+fn Statuses.onto(s: Statuses, move records: Vec<SideCar>) -> Vec<SideCar> {
+    s.probed.with({ mut probed =>
+        for r in mut records {
+            for p in probed {
+                if p.id == r.id && p.port == r.port {
+                    r.status = p.status.clone()
+                    if p.updated_at > r.updated_at { r.updated_at = p.updated_at.clone() }
+                }
+            }
+        }
+    })
+    records
+}
+
+/// Keeps what a probe of `record` found; the event to publish when its status changed.
+priv fn Statuses.note(s: Statuses, record: SideCar, running: bool, now: str) -> (SideCar, Option<str>) {
+    let one: Vec<SideCar> = [record.clone()]
+    let event: Option<str> = match apply_probe(mut one, record.id, record.port, running, now) { .Some(e) => .Some(stringify(e)), .None => .None }
+    let kept = one[0].clone()
+    let entry = kept.clone()
+    s.probed.with({ mut probed =>
+        probed.retain({ p => p.id != entry.id })
+        probed.push(entry.clone())
+    })
+    (kept, event)
+}
+
+priv fn records(app: cn.server.App) -> Vec<SideCar> needs { std.sys.Fs, std.sys.Clock } {
+    let server = try { app.settings.raw_config_owner("server")? } catch { _ => return [] }
+    app.sidecar_status.onto(load(server, cn.server.workspaces.iso_millis(std.sys.Clock.wall())))
+}
+
+/// `SideCarManager.get`: the record, its port probed first.
+priv fn probed(app: cn.server.App, id: str) -> Option<SideCar> needs { cn.server.Machine } {
+    let record = records(app).find({ r => r.id == id })?
+    let running = listening(record.port)
+    let (kept, event) = app.sidecar_status.note(record, running, cn.server.workspaces.iso_millis(std.sys.Clock.wall()))
+    if event is .Some(text) { cn.server.publish(app, text) }
+    .Some(kept)
+}
+
+/// The startup probe of every configured SideCar.
+pub fn probe(app: cn.server.App) needs { cn.server.Machine } {
+    for record in records(app) {
+        if !app.pause(0) { return }
+        let _ = probed(app, record.id)
+    }
+}

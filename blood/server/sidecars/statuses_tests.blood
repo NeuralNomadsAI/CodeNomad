@@ -1,0 +1,27 @@
+namespace cn.server.sidecars
+
+priv fn listed_now(app: cn.server.App) -> str needs { cn.server.Machine } { cn.server.call(app, "GET", "/api/sidecars", [], "").body }
+
+test "the list answers from the last probe, made at startup and when a SideCar is visited" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { cn.server.Machine } {
+            let dir = std.r#test.TempDir.with_prefix("cn-sidecar-probe")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let open = cn.server.listen_local(0)?
+            let there = std.sys.Net.local_port(open) ?? 0
+            std.sys.Fs.write_atomic("${dir.path()}/config.yaml", "server:\n  sidecars:\n    - id: docs\n      kind: port\n      name: Docs\n      port: $there\n      insecure: true\n") ?? ()
+            let app = cn.server.App.new(.{ data: dir.path().clone() })
+            defer app.close()
+            let reader = app.feed.both.with({ mut b => b.hub.subscribe(true) })
+            assert listed_now(app).contains("\"status\":\"stopped\"")
+            probe(app)
+            assert listed_now(app).contains("\"status\":\"running\"")
+            let told = match app.feed.both.with({ mut b => b.hub.pop(reader) }) { .Frame(t) => t.clone(), _ => "" }
+            assert told.contains("sidecar.updated") && told.contains("\"status\":\"running\"")
+            std.sys.Net.close_quiet(move open)
+            assert listed_now(app).contains("\"status\":\"running\"")
+            assert cn.server.call(app, "GET", "/sidecars/docs/", [], "").status == 502
+            assert listed_now(app).contains("\"status\":\"stopped\"")
+        }
+    }
+}

@@ -22,7 +22,7 @@ priv fn mutate(app: cn.server.App, move edit: Edit) -> Option<SideCar> needs { c
     }
     let expected = listed(server)
     let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
-    let edited = edit_list(server, mut_status(load(server, now)), move edit, now)?
+    let edited = edit_list(server, app.sidecar_status.onto(load(server, now)), move edit, now)?
     let patch = std.json.object()
     patch.push("sidecars", edited.list.clone())
     try {
@@ -31,9 +31,7 @@ priv fn mutate(app: cn.server.App, move edit: Edit) -> Option<SideCar> needs { c
         }, { _ => () })?
     } catch { e => fail cn.server.fs_util.refusal(400, e.message()) }
     cn.server.publish(app, stringify(edited.event))
-    let saved = mut_status(edited.records)
-    for r in saved { if r.id == edited.id { return .Some(r.clone()) } }
-    .None
+    probed(app, edited.id)
 }
 
 priv fn edits(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
