@@ -103,7 +103,7 @@ priv fn update_call(mut s: State, move msg: CallMsg, mut fx: cn.app.Fx<Msg, Job>
             s.agreed.push(c.consent.clone())
             return connect(mut s, move c, mut fx)
         }
-        .Said { id, event } => if id == c.id && c.running() {
+        .Said { id, event } => if id == c.id && c.running() && !(event is .Heard(_)) {
             if event == .Ready { c.phase = .Live }
             if event == .Deaf {
                 ended(mut c, "voice.live.status.device", true)
@@ -138,7 +138,8 @@ priv fn ended(mut c: Call, status: str, failed: bool) {
     c.failed = failed
 }
 
-priv fn end_key(reason: cn.client.live_voice.CloseReason) -> str {
+/// What the status line says of a call that ended.
+pub fn end_key(reason: cn.client.live_voice.CloseReason) -> str {
     match reason {
         .Stopped => "voice.live.status.stopped"
         .Idle => "voice.live.status.idle"
@@ -152,20 +153,21 @@ priv fn end_key(reason: cn.client.live_voice.CloseReason) -> str {
     }
 }
 
+/// What the user chose to talk with, kept by the server or by this computer.
+pub fn chosen_engine(b: cn.client.Backend, caps: cn.client.settings.speech.Capabilities) -> Option<cn.client.settings.speech.Engine> needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+    if caps.desktop_voice_conversation_engine { return match move try { cn.client.settings.speech.read_engine(b, b.host_base())? } { .Ok(e) => e, .Err(_) => .None } }
+    let .Some(dir) = cn.app.settings.speech.data_base() else { return .None }
+    let origin = b.base.clone()
+    while origin.ends_with("/") { origin = origin[0..origin.len() - 1].clone() }
+    cn.client.settings.speech.engine_of(cn.app.settings.speech.read_engine(dir, origin).name())
+}
+
 /// The server's speech settings, the provider to call and whether the user already agreed.
 priv fn find(b: cn.client.Backend) -> Found needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
     let read = try { cn.client.settings.speech.read_capabilities(b)? }
     let .Ok(found) = move read else { return .Failed }
     let .Some(caps) = move found else { return .Unconfigured }
-    let chosen: Option<cn.client.settings.speech.Engine> = if caps.desktop_voice_conversation_engine {
-        match move try { cn.client.settings.speech.read_engine(b, b.host_base())? } { .Ok(e) => e, .Err(_) => .None }
-    } else if cn.app.settings.speech.data_base() is .Some(dir) {
-        let origin = b.base.clone()
-        while origin.ends_with("/") { origin = origin[0..origin.len() - 1].clone() }
-        cn.client.settings.speech.engine_of(cn.app.settings.speech.read_engine(dir, origin).name())
-    } else {
-        .None
-    }
+    let chosen = chosen_engine(b, caps)
     // The chosen one, else whichever has a key.
     let (gemini, openai) = caps.voice_conversation ?? (false, false)
     let openai_first = chosen == .Some(.OpenAiRealtime)
@@ -186,7 +188,7 @@ pub fn call_work(move job: CallJob, b: cn.client.Backend, tell: |move CallMsg| -
         .Find { id } => tell(.Found { id, found: find(b) })
         .Run { id, engine, keep } => {
             if keep is .Some(consent) { let _ = try { cn.client.speech.save_live_voice_consent(b, consent)? } }
-            let reason = cn.app.speech.Calls.run(id, b, engine) { move event => tell(.Said { id, event }) }
+            let reason = cn.app.speech.Calls.run(id, b, engine, .Start(.Direct { conversation: .None, memory: .None })) { move event => tell(.Said { id, event }) }
             tell(.Over { id, reason })
         }
         .Mute { id, on } => cn.app.speech.Calls.mute(id, on)

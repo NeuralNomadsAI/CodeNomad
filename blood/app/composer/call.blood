@@ -1,0 +1,518 @@
+/// A live voice conversation about the open session. The provider hears the microphone and speaks;
+/// what it asks of the agent is done here, as the user's own prompts are.
+namespace cn.app.composer
+
+/// The call's job.
+const CALL: str = "call"
+/// Between the dictations' ids and Direct's.
+const CALL_IDS: u64 = 3 << 60
+const MAX_REMARKS: u64 = 96
+const MAX_WORDS: u64 = 4096
+const HISTORY_BYTES: u64 = 12 * 1024
+/// How long the next call is told what this one said.
+const MEMORY_MS: u64 = 45 * 60_000
+/// Before each new attempt after a cut, until someone is heard again.
+const WAITS: [i64; 6] = [0, 1000, 2000, 4000, 8000, 15000]
+
+@derive(Copy, Eq, Show)
+pub enum Who { User, Assistant, Sent, Cut }
+
+@derive(Eq)
+pub struct Remark { n: u64, who: Who, text: str, done: bool = false, item: str = "" }
+
+pub struct Call {
+    id: u64
+    session: str
+    phase: cn.app.direct.CallPhase = .Setup
+    engine: cn.client.live_voice.Engine = .GeminiLive
+    consent: str = ""
+    on_host: bool = false
+    /// The server takes what the last call said.
+    updates: bool = false
+    muted: bool = false
+    /// The status line's message.
+    status: str = "voice.live.status.connecting"
+    failed: bool = false
+    lines: Vec<Remark> = []
+    n: u64 = 0
+    /// The provider's order of its items: it can come before or after their words.
+    order: Vec<str> = []
+    /// Requests already answered or withdrawn.
+    asked: Vec<str> = []
+    /// It was connected once: a cut is mended.
+    held: bool = false
+    tries: u64 = 0
+    /// When someone was last heard.
+    heard: u64 = 0
+}
+
+pub enum Found {
+    Ready { engine: cn.client.live_voice.Engine, agreed: bool, on_host: bool, updates: bool, consent: str }
+    /// A message key.
+    Cannot { why: str }
+}
+
+pub enum CallMsg {
+    /// Turns the conversation mode on or off: it shows the button.
+    Mode
+    /// The button: starts a call, or ends it.
+    Toggle
+    Found { id: u64, found: Found }
+    Agree
+    Said { id: u64, event: cn.app.speech.CallEvent }
+    Over { id: u64, reason: cn.client.live_voice.CloseReason }
+    Again { id: u64 }
+    Mute
+    Interrupt
+    Close
+}
+
+pub enum CallJob {
+    Find { id: u64 }
+    /// `keep` is the consent the server has to remember.
+    Run { id: u64, engine: cn.client.live_voice.Engine, opening: cn.client.live_voice.ClientMessage, keep: Option<str> }
+    Answer { id: u64, call: str, output: str }
+    Mute { id: u64, on: bool }
+    Interrupt { id: u64 }
+}
+
+pub fn converses(cx: cn.app.Cx) -> bool { cn.client.is_at(cx.ui_state, "composerVoiceMode", "conversation") }
+
+pub fn State.calling(s: State) -> bool { s.call is .Some(c) && c.phase != .Ended }
+
+fn cut_at(text: str, max: u64) -> str { if text.len() <= max { text.clone() } else { text[..std.text.floor_char_boundary(text, max)].clone() } }
+
+fn State.call_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: CallMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match msg {
+        .Mode => {
+            let on = !converses(cx)
+            s.hush(mut fx)
+            s.hang_up(cx, mut fx)
+            fx.act(voice_mode(if on { "conversation" } else { "off" }))
+            return
+        }
+        .Toggle => {
+            if s.calling() { return s.hang_up(cx, mut fx) }
+            return s.ring(cx, p, mut fx)
+        }
+        .Close => {
+            s.call = .None
+            fx.focus(field_id())
+            return
+        }
+        _ => ()
+    }
+    let taken = std.mem.replace(mut s.call, .None)
+    let .Some(c) = move taken else { return }
+    match move msg {
+        .Found { id, found } => if id == c.id && c.phase == .Setup {
+            match move found {
+                .Ready { engine, agreed, on_host, updates, consent } => {
+                    c.engine = engine
+                    c.on_host = on_host
+                    c.updates = updates
+                    c.consent = consent
+                    if agreed || s.agreed.contains(agreed_as(cx, c)) { return s.connect(cx, p, move c, mut fx) }
+                    c.phase = .Consent
+                }
+                .Cannot { why } => {
+                    s.why = cx.theme.tr(why).to_owned()
+                    if why != "voice.command.device" { set_up(mut fx) }
+                    return
+                }
+            }
+        }
+        .Agree => if c.phase == .Consent {
+            s.agreed.push(agreed_as(cx, c))
+            return s.connect(cx, p, move c, mut fx)
+        }
+        .Said { id, event } => if id == c.id && (c.phase == .Starting || c.phase == .Live) { s.spoke(cx, p, mut c, move event, mut fx) }
+        .Over { id, reason } => if id == c.id && (c.phase == .Starting || c.phase == .Live) {
+            let broken = reason == .Connection || reason == .SetupTimeout || reason == .ProviderDisconnected
+            if broken && c.held && cx.now - std.num.min(cx.now, c.heard) >= cn.client.live_voice.WORK_IDLE_MS {
+                s.finish(cx, mut c, "voice.live.status.idle", false)
+            } else if broken && c.held && c.tries < WAITS.len() {
+                fx.after(WAITS[c.tries], .Call { msg: .Again { id } })
+                c.tries += 1
+                c.phase = .Starting
+                c.status = "voice.live.status.connecting"
+                c.order.clear()
+                c.asked.clear()
+                // The next connection may use the same names for other sentences.
+                for l in mut c.lines {
+                    l.item = ""
+                    l.done = true
+                }
+            } else {
+                s.finish(cx, mut c, cn.app.direct.end_key(reason), !(reason == .Stopped || reason == .Idle || reason == .Duration))
+            }
+        }
+        .Again { id } => if id == c.id && c.phase == .Starting { return s.connect(cx, p, move c, mut fx) }
+        .Mute => if c.phase == .Live {
+            c.muted = !c.muted
+            fx.run(.Call { job: .Mute { id: c.id, on: c.muted } })
+        }
+        .Interrupt => if c.phase == .Live {
+            if c.status == "voice.live.status.speaking" { c.add(.Cut, "", true, "") }
+            c.status = "voice.live.status.listening"
+            fx.run(.Call { job: .Interrupt { id: c.id } })
+        }
+        _ => ()
+    }
+    s.call = .Some(move c)
+}
+
+/// Where the agreement is remembered while the application runs.
+priv fn agreed_as(cx: cn.app.Cx, c: Call) -> str { "${if cx.backend is .Some(b) { b.base.clone() } else { "" }}#${c.consent}" }
+
+priv fn State.ring(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    s.why = ""
+    let .Some(session) = p.session else {
+        s.why = cx.theme.tr("voice.command.noSession").to_owned()
+        return
+    }
+    if cx.link != .Online { return }
+    s.calls += 1
+    let id = CALL_IDS + (p.tab << 24) + s.calls
+    s.call = .Some(Call { id, session: session.clone() })
+    fx.run(.Call { job: .Find { id } })
+}
+
+/// Ends the call; its last words stay until it is closed.
+fn State.hang_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let taken = std.mem.replace(mut s.call, .None)
+    let .Some(c) = move taken else { return }
+    if c.phase == .Setup || c.phase == .Consent { return }
+    if c.phase != .Ended {
+        fx.leave(CALL)
+        s.finish(cx, mut c, "voice.live.status.stopped", false)
+    }
+    s.call = .Some(move c)
+}
+
+/// Another conversation: nothing of the call stays on screen.
+fn State.drop_call(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    s.hang_up(cx, mut fx)
+    s.call = .None
+}
+
+priv fn State.finish(mut s: State, cx: cn.app.Cx, mut c: Call, status: str, failed: bool) {
+    c.phase = .Ended
+    c.status = status.clone()
+    c.failed = failed
+    let said = told(c.lines, cn.client.live_voice.MEMORY_BYTES)
+    if c.updates && !said.is_empty() { s.said = .Some((c.session.clone(), said, cx.now)) }
+}
+
+priv fn State.connect(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move call: Call, mut fx: cn.app.Fx<Msg, Job>) {
+    let c = move call
+    // One voice at a time.
+    s.hush(mut fx)
+    fx.act(.Tell { msg: .Direct { msg: .Call { msg: .HangUp } } })
+    let context = cn.client.live_voice.Context {
+        project: p.name.clone()
+        worktree: if s.folder(p) == p.path { "" } else { cn.client.server_path.basename(s.folder(p)) }
+        title: title_of(cx, p)
+        status: doing_of(p)
+        session_id: if c.updates { .Some(c.session.clone()) } else { .None }
+    }
+    let memory: Option<str> = .None
+    if !c.held && c.updates && s.said is .Some(m) && m.0 == c.session && cx.now - std.num.min(cx.now, m.2) <= MEMORY_MS { memory = .Some(m.1.clone()) }
+    let start: cn.client.live_voice.Start = .Conversation { context, memory }
+    let opening: cn.client.live_voice.ClientMessage = if c.held { .Resume { start, history: told(c.lines, HISTORY_BYTES) } } else { .Start(start) }
+    if !c.held { c.heard = cx.now }
+    c.phase = .Starting
+    c.status = "voice.live.status.connecting"
+    let keep: Option<str> = if c.on_host && !c.held { .Some(c.consent.clone()) } else { .None }
+    fx.follow(CALL, .Call { job: .Run { id: c.id, engine: c.engine, opening, keep } })
+    s.call = .Some(move c)
+}
+
+/// What the call itself reports.
+priv fn State.spoke(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut c: Call, move event: cn.app.speech.CallEvent, mut fx: cn.app.Fx<Msg, Job>) {
+    match move event {
+        .Deaf => s.finish(cx, mut c, "voice.live.status.device", true)
+        .Ready => {
+            c.phase = .Live
+            c.held = true
+            c.status = "voice.live.status.listening"
+        }
+        .Listening => c.status = "voice.live.status.listening"
+        .Thinking => c.status = "voice.live.status.thinking"
+        .Speaking => c.status = "voice.live.status.speaking"
+        .Waiting => c.status = "voice.live.status.waiting"
+        .Heard(.Transcript { role, text, finalized, item_id, replace }) => {
+            c.tries = 0
+            if role == .User { c.heard = cx.now }
+            c.write(if role == .User { .User } else { .Assistant }, text, finalized, item_id ?? "", replace)
+        }
+        .Heard(.ItemOrder { item_id, previous_item_id }) => c.place(item_id, previous_item_id)
+        .Heard(.Activity) => c.heard = cx.now
+        .Heard(.ToolCancel { id }) => c.asked.push(id)
+        .Heard(.ToolCall { id, tool, .. }) => if !c.asked.contains(id) && c.asked.len() < cn.client.live_voice.MAX_CALLS {
+            c.asked.push(id.clone())
+            let out = std.json.object()
+            match tool {
+                .GetSessionStatus => {
+                    out.push("title", .Str(title_of(cx, p)))
+                    out.push("status", .Str(doing_of(p)))
+                }
+                .GetLastReply => out.push("text", .Str(last_reply(p)))
+                .GetRecentErrors => {
+                    let rows = std.buf.new<std.json.Value>()
+                    for e in recent_errors(p) { std.buf.push(mut rows, .Str(e.clone())) }
+                    out.push("errors", .List(rows))
+                }
+                .SendToAgent { text } => match s.send_for(cx, p, text, mut fx) {
+                    .Ok(how) => {
+                        out.push("delivery", .Str(how.clone()))
+                        c.add(.Sent, text, true, "")
+                    }
+                    .Err(why) => out.push("error", .Str(why.clone()))
+                }
+            }
+            fx.run(.Call { job: .Answer { id: c.id, call: id, output: out.finish().encode() } })
+        }
+        .Heard(_) => ()
+    }
+}
+
+/// Sends what the user said to the agent. The draft in the field stays as it is, and the prompt is
+/// followed like any other: one that fails comes back as a text.
+priv fn State.send_for(mut s: State, cx: cn.app.Cx, p: cn.app.Project, text: str, mut fx: cn.app.Fx<Msg, Job>) -> Result<str, str> {
+    let words = text.trim().clone()
+    if words.is_empty() { return .Err("Empty message.") }
+    let session = here(p)
+    let i = s.slot(session)
+    if session.is_empty() || cx.link != .Online || s.ctl.changing || s.compacting || s.slots[i].blocks(.Prompt) { return .Err("This conversation cannot accept a message now.") }
+    s.n += 1
+    let draft = Draft { text: words.clone(), literal: [Span { a: 0, z: words.len() }] }
+    let folder = s.folder(p)
+    s.past.add(folder, session, draft)
+    s.past.due.push((folder, words))
+    s.slots[i].out = .Some(Out { n: s.n, kind: .Prompt, draft: draft.clone() })
+    s.slots[i].rev += 1
+    let delivery = follow_up(cx, p, false)
+    fx.run(.Send { session, n: s.n, last: s.last, draft, kind: .Prompt, delivery, fresh: .None })
+    .Ok(if delivery == .Queue { "queued" } else { "submitted" })
+}
+
+// ------------------------------------------------- what the assistant asks
+
+priv fn title_of(cx: cn.app.Cx, p: cn.app.Project) -> str {
+    if p.data.sessions.find(here(p)) is .Some(x) && !x.title.trim().is_empty() { x.title.trim().clone() } else { cx.theme.tr("voice.command.activeSession").to_owned() }
+}
+
+priv fn doing_of(p: cn.app.Project) -> str {
+    let id = here(p)
+    if p.data.pending.permissions.any({ x => x.session_id == id }) { "waiting_permission" } else if p.data.pending.forms.any({ f => f.owner.session_id("") == id }) { "waiting_question" } else if running(p) { "running" } else { "idle" }
+}
+
+priv fn last_reply(p: cn.app.Project) -> str {
+    let t: view cn.app.state.Talk = p.data.talk
+    if t.session != here(p) { return "" }
+    for k in 0..t.rows.len() {
+        let m: view cn.client.Message = t.rows[t.rows.len() - 1 - k]
+        if m.role != "assistant" || !m.completed { continue }
+        let out: Vec<str> = []
+        for x in m.parts { if x is .Text(w) && !w.text.trim().is_empty() { out.push(w.text.clone()) } }
+        return cut_at(if out.is_empty() { m.body.clone() } else { std.text.join(out, "\n\n") }, 2000)
+    }
+    ""
+}
+
+/// The error it is trying again after, then those of the last answers: three at most.
+priv fn recent_errors(p: cn.app.Project) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.data.sessions.doing(here(p)) is .Retrying { message, .. } && !message.is_empty() { out.push(cut_at(message, 500)) }
+    let t: view cn.app.state.Talk = p.data.talk
+    if t.session != here(p) { return out }
+    let seen: u64 = 0
+    for k in 0..t.rows.len() {
+        let m: view cn.client.Message = t.rows[t.rows.len() - 1 - k]
+        if m.role == "user" || seen >= 30 || out.len() >= 3 { continue }
+        seen += 1
+        if m.meta.fault is .Some(.Failed { why }) {
+            let short = cut_at(why.clone(), 500)
+            if !short.is_empty() && !out.contains(short) { out.push(short.clone()) }
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------- what was said
+
+priv fn Call.add(mut c: Call, who: Who, text: str, done: bool, item: str) {
+    c.n += 1
+    c.lines.push(Remark { n: c.n, who, text: cut_at(text, MAX_WORDS), done, item: item.clone() })
+    if c.lines.len() > MAX_REMARKS { let _ = try c.lines.remove(0) }
+}
+
+fn Call.write(mut c: Call, who: Who, text: str, done: bool, item: str, replace: bool) {
+    let at: Option<u64> = .None
+    for i in 0..c.lines.len() {
+        let l: view Remark = c.lines[i]
+        if l.who != who { continue }
+        if (!item.is_empty() && l.item == item) || (item.is_empty() && i + 1 == c.lines.len() && !l.done && l.item.is_empty()) { at = .Some(i) }
+    }
+    if at is .Some(i) {
+        c.lines[i].text = cut_at(if replace { text.clone() } else { "${c.lines[i].text}$text" }, MAX_WORDS)
+        if done { c.lines[i].done = true }
+        return
+    }
+    if text.trim().is_empty() && done { return }
+    c.add(who, text, done, item)
+    c.sort()
+}
+
+/// `previous`: nothing is said of it, it is the first, or it follows that one.
+fn Call.place(mut c: Call, item: str, previous: Option<Option<str>>) {
+    let now = c.order.find_index { x => x == item }
+    if now is .Some(i) {
+        if previous is .None { return }
+        let _ = try c.order.remove(i)
+    }
+    let at = c.order.len()
+    if previous is .Some(before) {
+        at = 0
+        if before is .Some(b) {
+            if c.order.find_index({ x => x == b }) is .Some(i) { at = i + 1 } else {
+                let i = now ?? c.order.len()
+                let _ = try c.order.insert(i, b.clone())
+                at = i + 1
+            }
+        }
+    }
+    let _ = try c.order.insert(at, item.clone())
+    if c.order.len() > MAX_REMARKS { let _ = try c.order.remove(0) }
+    c.sort()
+}
+
+/// Puts the lines the provider ordered in that order. The others stay where they are.
+priv fn Call.sort(mut c: Call) {
+    let before = c.lines.len()
+    for k in 0..c.order.len() {
+        let name = c.order[c.order.len() - 1 - k].clone()
+        if c.lines.find_index({ l => l.item == name }) is .Some(i) {
+            if i > before {
+                let l = c.lines.remove(i) ?? continue
+                let _ = try c.lines.insert(before, l)
+            } else { before = i }
+        }
+    }
+}
+
+/// The end of what was said, for the model that takes it over.
+fn told(lines: [Remark], max: u64) -> str {
+    let out = ""
+    for k in 0..lines.len() {
+        let l: view Remark = lines[lines.len() - 1 - k]
+        let who = match l.who {
+            .User => "User"
+            .Assistant => "Assistant"
+            .Sent => "Sent to the agent"
+            .Cut => ""
+        }
+        if who.is_empty() || l.text.trim().is_empty() { continue }
+        let line = "$who: ${l.text.trim()}"
+        if out.is_empty() { out = cut_at(line, max) } else if out.len() + line.len() + 1 > max { break } else { out = "$line\n$out" }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- work
+
+fn call_work(move job: CallJob, b: cn.client.Backend, tell: |move CallMsg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Calls, std.sys.Env, std.sys.Fs } {
+    match move job {
+        .Find { id } => tell(.Found { id, found: find_call(b) })
+        .Run { id, engine, opening, keep } => {
+            if keep is .Some(consent) { let _ = try { cn.client.speech.save_live_voice_consent(b, consent)? } }
+            let reason = cn.app.speech.Calls.run(id, b, engine, opening) { move event => tell(.Said { id, event }) }
+            tell(.Over { id, reason })
+        }
+        .Answer { id, call, output } => cn.app.speech.Calls.answer(id, call, output)
+        .Mute { id, on } => cn.app.speech.Calls.mute(id, on)
+        .Interrupt { id } => cn.app.speech.Calls.interrupt(id)
+    }
+}
+
+/// The engine the user chose, when the server and this computer can run it.
+priv fn find_call(b: cn.client.Backend) -> Found needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    let read = try { cn.client.settings.speech.read_capabilities(b)? }
+    let .Ok(found) = move read else { return .Cannot { why: "voice.command.capabilitiesError" } }
+    let .Some(caps) = move found else { return .Cannot { why: "voice.command.setupGemini" } }
+    let chosen = cn.app.direct.chosen_engine(b, caps)
+    let (gemini, openai) = caps.voice_conversation ?? (false, false)
+    let engine: cn.client.live_voice.Engine = match chosen ?? .Classic {
+        .GeminiLive => if gemini { .GeminiLive } else { return .Cannot { why: "voice.command.setupGemini" } }
+        .OpenAiRealtime => if openai { .OpenAiRealtime } else { return .Cannot { why: "voice.command.setupOpenAI" } }
+        // Answers read aloud: the transcript does not do it yet.
+        .Classic => return .Cannot { why: "voice.command.setupGemini" }
+    }
+    if !cn.app.settings.speech.Audio.devices().microphone { return .Cannot { why: "voice.command.device" } }
+    let stored = chosen ?? .Classic
+    let on_host = caps.desktop_voice_conversation_engine
+    .Ready { engine, on_host, updates: caps.live_voice_updates, agreed: on_host && caps.has_live_voice_consent(stored, false), consent: cn.client.settings.speech.consent_key(stored, false, false) }
+}
+
+// ---------------------------------------------------------------- picture
+
+/// Over the field: what has to be agreed to, then what the call does and what was said.
+fn State.draw_call(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let .Some(c) = s.call else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let (provider, company) = match c.engine {
+        .GeminiLive => (t.tr("voice.live.provider.gemini").to_owned(), "Google")
+        .OpenAiRealtime => (t.tr("voice.live.provider.openai").to_owned(), "OpenAI")
+    }
+    let strong = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
+    let small = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    // A request that waits for an answer stands over it: together they must leave the field and its bar in the window.
+    let asked = doing_of(p).starts_with("waiting")
+    let room: f32 = if asked { 64.0 } else { 160.0 }
+    v.col("call", ui.Box { gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.c.surface_secondary) }) }) { mut v =>
+        if c.phase == .Consent {
+            v.text_box("title", t.fill("voice.live.consent.title", [("provider", provider.clone())]), .Fill, .Hug, strong)
+            v.scroll("terms", ui.Box { gap: 6.0, max_h: if asked { room } else { 220.0 } }) { mut v =>
+                v.text_box("about", "${t.tr("voice.live.target")}: ${title_of(cx, p)}", .Fill, .Hug, small)
+                v.text_box("audio", t.fill("voice.live.consent.audio", [("provider", provider.clone()), ("company", company.clone())]), .Fill, .Hug, small)
+                v.text_box("text", t.tr("voice.live.consent.text"), .Fill, .Hug, small)
+                v.text_box("send", t.tr("voice.live.consent.send"), .Fill, .Hug, small)
+                v.text_box("billing", t.fill("voice.live.consent.billing", [("company", company.clone())]), .Fill, .Hug, small)
+            }
+            v.row("choose", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                cn.theme.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), cn.theme.ButtonLook { size: .Small }, .Call { msg: .Toggle })
+                cn.theme.button(mut v, t, "agree", t.tr("voice.live.consent.start"), cn.theme.ButtonLook { kind: .Primary, size: .Small }, .Call { msg: .Agree })
+            }
+            return
+        }
+        if !c.lines.is_empty() {
+            v.col("said", ui.Box { max_h: room, gap: 4.0, justify: .End, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.describe_label(t.tr("voice.live.transcript.label"))
+                for l in c.lines {
+                    let who = t.tr(match l.who {
+                        .User => "voice.live.transcript.user"
+                        .Assistant => "voice.live.transcript.assistant"
+                        .Sent => "voice.live.transcript.sent"
+                        .Cut => "voice.live.transcript.interrupted"
+                    })
+                    let words = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(if l.who == .User || l.who == .Assistant { t.c.text_primary } else { t.c.text_muted }) })
+                    v.text_box("line${l.n}", if l.text.is_empty() { who.to_owned() } else { "$who: ${l.text}" }, .Fill, .Hug, words)
+                }
+            }
+        }
+        let narrow = s.field.width < COMPACT_W
+        let status = t.tr(if c.muted && c.phase == .Live { "voice.live.status.muted" } else { c.status[..] })
+        let line = "${t.fill("voice.live.title", [("provider", provider.clone())])} · $status"
+        let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(if c.failed { t.c.error } else { t.c.text_secondary }) })
+        if narrow { v.text_box("status", line, .Fill, .Hug, ink) }
+        v.row("bar", ui.Box { gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            if !narrow { v.text_box("status", line, .Fill, .Hug, ink) }
+            if c.phase == .Live {
+                if c.status == "voice.live.status.speaking" { cn.theme.button(mut v, t, "interrupt", t.tr(if c.engine == .GeminiLive { "voice.live.stopPlayback" } else { "voice.live.interrupt" }), cn.theme.ButtonLook { size: .Small }, .Call { msg: .Interrupt }) }
+                cn.theme.button(mut v, t, "mute", t.tr("voice.live.mute"), cn.theme.ButtonLook { kind: if c.muted { .Primary } else { .Secondary }, size: .Small }, .Call { msg: .Mute })
+            }
+            if c.phase == .Ended { cn.theme.close_button(mut v, t, "close", t.tr("toastHistory.close"), .Call { msg: .Close }) } else { cn.theme.button(mut v, t, "stop", t.tr("voice.live.stop"), cn.theme.ButtonLook { size: .Small }, .Call { msg: .Toggle }) }
+        }
+    }
+}

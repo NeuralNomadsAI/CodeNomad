@@ -81,7 +81,7 @@ test "the More menu clears, and a server to set up opens Settings instead of lis
         write(mut r, "text")
         r.click(button("more"))
         // Queue, dictation, files, clear: nothing was sent from here yet.
-        say(mut r, .More { e: .Pick { at: 3 } })
+        say(mut r, .More { e: .Pick { at: 6 } })
         assert shown(r).is_empty()
         ear(mut r, .Checked { problem: "voice.command.setupDictation" })
         assert r.tab().composer.deaf(r.app.cx, r.tab().project) == "voice.command.setupDictation"

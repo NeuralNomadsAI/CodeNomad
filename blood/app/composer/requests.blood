@@ -28,6 +28,7 @@ pub enum Job {
     /// Records and writes down until `EndEar`.
     Ear { id: u64 }
     EndEar { id: u64, keep: bool }
+    Call { job: CallJob }
     ReadLines { session: str, directory: str, lines: Lines }
     Remember { folder: str, texts: Vec<str> }
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
@@ -51,6 +52,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .CheckEar => tell(.Ear { msg: .Checked { problem: ear_problem(b) } })
         .Ear { id } => listen(id, b, tell)
         .EndEar { id, keep } => cn.app.settings.speech.Audio.finish(id, keep)
+        .Call { job } => call_work(move job, b, { move m => tell(.Call { msg: m }) })
         rest => ask(move rest, b, tell)
     }
 }
@@ -58,7 +60,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
 /// The jobs that need the server and the saved drafts only.
 pub fn ask(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     match move job {
-        .ChooseFiles { .. } | .PasteFiles { .. } | .CheckEar | .Ear { .. } | .EndEar { .. } => ()
+        .ChooseFiles { .. } | .PasteFiles { .. } | .CheckEar | .Ear { .. } | .EndEar { .. } | .Call { .. } => ()
         .Save { store, admitted, server, root, name, slot } => tell(save(store, admitted, server, root, name, slot))
         .Recall { store, server, root, key, open, mine } => tell(match move (try take_saved(store, server, root, key, open, mine)) {
             .Ok(slots) => .Recalled { slots }
@@ -208,6 +210,8 @@ priv fn end_of(e: cn.client.prompt.PromptError) -> Outcome {
 
 /// Sends the attempt once. A command that is refused says why.
 priv fn send(b: cn.client.Backend, d: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, id: str) -> (Outcome, Option<str>) needs { cn.client.Api } {
+    // OpenCode holds the project's rule first. Without it nothing leaves, and the text comes back.
+    if (try cn.client.session_instructions.sync(b, cn.client.session_instructions.SessionInstructions {})) is .Err(_) { return (.Rejected, .None) }
     match kind {
         .Prompt => {
             let .Some(p) = d.prompt(id, delivery) else { return (.Rejected, .None) }

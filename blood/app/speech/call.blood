@@ -3,7 +3,7 @@
 namespace cn.app.speech
 
 /// What the call is doing.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum CallEvent {
     Ready
     Listening
@@ -13,6 +13,8 @@ pub enum CallEvent {
     Waiting
     /// The microphone failed; the call ends.
     Deaf
+    /// A conversation: its words, and what the assistant asks of the agent.
+    Heard(cn.client.live_voice.ServerMessage)
 }
 
 /// What a server message asks of the call.
@@ -29,6 +31,8 @@ pub struct Session {
     response: Option<str> = .None
     /// The user cut this reply: the rest of it is not played.
     discard: bool = false
+    /// The replies that were cut: what they still ask is not done.
+    cut: Vec<str> = []
 }
 
 pub fn Session.receive(mut s: Session, message: cn.client.live_voice.ServerMessage) -> Effect {
@@ -55,8 +59,8 @@ pub fn Session.receive(mut s: Session, message: cn.client.live_voice.ServerMessa
         }
         .Interrupted => Effect { flush: true, event: .Some(.Listening) }
         .Waiting { active } => Effect { event: .Some(if active { .Waiting } else { .Listening }) }
-        // A Direct call's tools run on the server; transcripts are not shown.
-        _ => Effect {}
+        .ToolCall { response_id, .. } => if response_id is .Some(id) && s.cut.contains(id) { Effect {} } else { Effect { event: .Some(.Heard(message.clone())) } }
+        _ => Effect { event: .Some(.Heard(message.clone())) }
     }
 }
 
@@ -66,17 +70,21 @@ pub fn Session.interrupt(mut s: Session) -> Option<cn.client.live_voice.ClientMe
     s.discard = true
     if s.engine != .OpenAiRealtime { return .None }
     let .Some(id) = std.mem.replace(mut s.response, .None) else { return .None }
+    s.cut.push(id.clone())
+    if s.cut.len() > cn.client.live_voice.MAX_CALLS { let _ = try s.cut.remove(0) }
     .Some(.Interrupt { response_id: id })
 }
 
 pub service Calls {
     /// Runs one call until the server ends it or the job is cancelled, and says why it ended.
-    fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason;
+    fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, opening: cn.client.live_voice.ClientMessage, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason;
     fn mute(id: u64, on: bool);
     /// Cuts the reply being played.
     fn interrupt(id: u64);
     /// A call is under way, in this window or another.
     fn running() -> bool;
+    /// What the assistant asked for.
+    fn answer(id: u64, call: str, output: str);
 }
 
 /// Bytes of the server's 24 kHz mono PCM16 in a millisecond.
@@ -88,21 +96,22 @@ pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
     needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, Device, std.tasks.Tasks } {
     defer drop_switch(move switch)
 
-    fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason {
+    fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, opening: cn.client.live_voice.ClientMessage, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason {
         let deaf = std.sync.Atomic.new<u64>(0)
-        let reason = converse(switch, id, b, engine, tell, deaf)
+        let reason = converse(switch, id, b, engine, opening, tell, deaf)
         if deaf.load(.Acquire) == 1 { tell(.Deaf) }
         reason
     }
 
     fn mute(id: u64, on: bool) { switch.with { s => s.muted.store(if on { id } else { 0 }, .Release) } }
+    fn answer(id: u64, call: str, output: str) { switch.with { s => s.answers.with { mut all => all.push((id, call.clone(), output.clone())) } } }
     fn interrupt(id: u64) { let _ = switch.with { s => s.interrupts.fetch_add(1, .AcqRel) } }
     fn running() -> bool { switch.with { s => s.calls.load(.Acquire) > 0 } }
 }
 
 /// The call itself. It is apart because the session's closure would otherwise take the `tell` that `run` still needs.
 priv fn converse(
-    switch: std.sync.Shared<Switch>, id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> (), deaf: std.sync.Atomic<u64>,
+    switch: std.sync.Shared<Switch>, id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, opening: cn.client.live_voice.ClientMessage, tell: |move CallEvent| -> (), deaf: std.sync.Atomic<u64>,
 ) -> cn.client.live_voice.CloseReason
     needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, Device, std.tasks.Tasks } {
         let commands = std.sync.Channel.new<cn.client.live_voice.Command>(cn.client.live_voice.COMMAND_QUEUE)
@@ -119,6 +128,8 @@ priv fn converse(
             let mic = fork {
                 let heard = Device.stream(engine.input_rate().to_u32(), { pcm =>
                     if std.tasks.scope_cancelled() || over.load(.Acquire) == 1 { false } else {
+                        // It comes ten times a second: what the assistant asked for leaves with it.
+                        for (call, output) in switch.with({ s => s.take_answers(id) }) { let _ = cn.client.live_voice.send(commands, .ToolResult { id: call.clone(), output: output.clone() }) }
                         let muted = switch.with { s => s.muted.load(.Acquire) == id }
                         let echo = timer.elapsed_ms() < until.load(.Acquire)
                         if ready.load(.Acquire) == 1 && !muted && !echo && !pcm.is_empty() {
@@ -135,7 +146,7 @@ priv fn converse(
             let seen = switch.with { s => s.interrupts.load(.Acquire) }
             let reason = cn.client.live_voice.run(b, "engine=${engine.key()}", true, commands) { received =>
                 match received {
-                    .Connected => cn.client.live_voice.send(commands, .Start(.Direct { conversation: .None, memory: .None }))
+                    .Connected => cn.client.live_voice.send(commands, opening)
                     .Text(raw) => {
                         let cut = switch.with { s => s.interrupts.load(.Acquire) }
                         if cut != seen {

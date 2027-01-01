@@ -19,14 +19,31 @@ pub struct Switch {
     interrupts: std.sync.Atomic<u64>
     /// The calls under way.
     calls: std.sync.Atomic<u64>
+    /// Answers for a call: whose, to which request, and what.
+    answers: std.sync.Mutex<Vec<(u64, str, str)>>
+}
+
+/// The answers waiting for this call. Those of a call that is over go.
+fn Switch.take_answers(s: Switch, id: u64) -> Vec<(str, str)> {
+    s.answers.with { mut all =>
+        let out: Vec<(str, str)> = []
+        for a in all { if a.0 == id { out.push((a.1.clone(), a.2.clone())) } }
+        all.clear()
+        out
+    }
 }
 
 // The layers hold a shared handle: Blood type-checks a layer with borrowed state but cannot lower it.
 pub fn Switch.shared() -> std.sync.Shared<Switch> {
-    std.sync.Shared.new(Switch { ended: std.sync.Atomic.new<u64>(0), kept: std.sync.Atomic.new<u64>(0), cut: std.sync.Atomic.new<u64>(0), playing: std.sync.Atomic.new<u64>(0), muted: std.sync.Atomic.new<u64>(0), interrupts: std.sync.Atomic.new<u64>(0), calls: std.sync.Atomic.new<u64>(0) })
+    std.sync.Shared.new(Switch { ended: std.sync.Atomic.new<u64>(0), kept: std.sync.Atomic.new<u64>(0), cut: std.sync.Atomic.new<u64>(0), playing: std.sync.Atomic.new<u64>(0), muted: std.sync.Atomic.new<u64>(0), interrupts: std.sync.Atomic.new<u64>(0), calls: std.sync.Atomic.new<u64>(0), answers: std.sync.Mutex.new<Vec<(u64, str, str)>>([]) })
 }
 
-pub fn drop_switch(move s: std.sync.Shared<Switch>) { std.sync.Shared.release(move s) }
+pub fn drop_switch(move s: std.sync.Shared<Switch>) {
+    std.sync.Shared.release_with(move s) { move all =>
+        let Switch { answers, .. } = move all
+        let _ = std.sync.Mutex.into_inner(move answers)
+    }
+}
 
 /// The sound devices themselves: what a test or a trial stands in for.
 pub service Device {

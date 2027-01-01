@@ -32,3 +32,22 @@ pub fn models(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
     r.tell(tab, .Composer { msg: .Open { pick: .Model, at: cn.app.testing.at(.Composer).child("area").child("bar").child("choices").child("model") } })
     r.lay()
 }
+
+/// A voice call: what has to be agreed to, or the call with what was said.
+pub fn call(mut r: cn.app.testing.Rig, agreed: bool) needs { ui.WindowHost } {
+    let tab = r.tab().project.tab
+    r.key(.Escape, ui.Mods {})
+    r.app.cx.ui_state = std.json.Value.parse("{\"composerVoiceMode\":\"conversation\"}") catch { _ => std.json.Value.Null }
+    r.app.cx.link = .Online
+    r.tell(tab, .Composer { msg: .Call { msg: .Toggle } })
+    let id = if r.tab().composer.call is .Some(c) { c.id } else { 0 }
+    r.tell(tab, .Composer { msg: .Call { msg: .Found { id, found: .Ready { engine: .GeminiLive, agreed, on_host: true, updates: true, consent: "gemini-live" } } } })
+    if agreed {
+        r.tell(tab, .Composer { msg: .Call { msg: .Said { id, event: .Ready } } })
+        for (role, text) in [(cn.client.live_voice.Role.User, "Where are we with the tests?"), (.Assistant, "Two of them fail. Both are about the order of the messages, and the agent is looking at the second one right now."), (.User, "Ask it to start with the list."), (.Assistant, "I asked it. It will tell us when the list is done.")] {
+            r.tell(tab, .Composer { msg: .Call { msg: .Said { id, event: .Heard(.Transcript { role, text: text.clone(), finalized: true, item_id: .None, replace: false }) } } })
+        }
+        r.tell(tab, .Composer { msg: .Call { msg: .Said { id, event: .Speaking } } })
+    }
+    r.lay()
+}

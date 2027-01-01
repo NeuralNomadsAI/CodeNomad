@@ -1,4 +1,3 @@
-- Prompt, command and Shell sends don't call `session_instructions.sync` yet: the prompt module has to, before each send.
 - `message_actions.stage_revert` and `clear_revert` don't record the undo in the stream: the caller calls `stream.Revisions.put_undo`.
 - Message actions don't hold the history fence themselves: the caller passes `current: () -> bool`.
 - Rename, archive and delete update no cached session tree (`http/session_cache.rs`, see `client-catalog.md`): the caller reads again.

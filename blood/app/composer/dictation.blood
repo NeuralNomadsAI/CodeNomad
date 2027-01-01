@@ -41,15 +41,17 @@ pub enum EarMsg {
 
 fn Ear.busy(e: Ear) -> bool { e.step != .Idle }
 
-/// The microphone records, or is about to.
-pub fn State.mic_open(s: State) -> bool { s.ear.step == .Opening || s.ear.step == .Recording }
+/// The microphone is open, or about to be: for a dictation or a call.
+pub fn State.mic_open(s: State) -> bool { s.records() || s.calling() }
+
+priv fn State.records(s: State) -> bool { s.ear.step == .Opening || s.ear.step == .Recording }
 
 /// The mode is the same in every window.
 pub fn dictates(cx: cn.app.Cx) -> bool { cn.client.is_at(cx.ui_state, "composerVoiceMode", "dictation") }
 
-fn voice_mode(on: bool) -> cn.app.Act {
+fn voice_mode(mode: str) -> cn.app.Act {
     let o = std.json.object()
-    o.push("composerVoiceMode", .Str(if on { "dictation" } else { "off" }))
+    o.push("composerVoiceMode", .Str(mode.clone()))
     .PatchState { patch: o.finish() }
 }
 
@@ -77,18 +79,22 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
         .Mode => {
             let on = !dictates(cx)
             s.hush(mut fx)
-            fx.act(voice_mode(on))
+            s.hang_up(cx, mut fx)
+            fx.act(voice_mode(if on { "dictation" } else { "off" }))
             if on { fx.run(.CheckEar) }
         }
         .Press => s.pressed(cx, p, mut fx)
         .Shortcut => {
-            if !s.ear.busy() && !dictates(cx) { fx.act(voice_mode(true)) }
+            if !s.ear.busy() && !dictates(cx) { fx.act(voice_mode("dictation")) }
             s.pressed(cx, p, mut fx)
             fx.focus(field_id())
         }
         .Recheck => fx.run(.CheckEar)
         // Words already on their way still reach their draft.
-        .Hidden => if s.mic_open() { s.hush(mut fx) }
+        .Hidden => {
+            if s.records() { s.hush(mut fx) }
+            s.hang_up(cx, mut fx)
+        }
         .Checked { problem } => s.ear.problem = .Some(problem)
         .Opened { id } => if id == s.ear.id && s.ear.step == .Opening { s.ear.step = .Recording }
         // The longest recording ends by itself.

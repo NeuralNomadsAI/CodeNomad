@@ -60,6 +60,12 @@ pub struct State {
     /// The dialog that chooses files is open.
     choosing: bool = false
     ear: Ear = Ear {}
+    call: Option<Call> = .None
+    calls: u64 = 0
+    /// The providers and servers the user agreed to call.
+    agreed: Vec<str> = []
+    /// What the last call said: its conversation, the words and when it ended.
+    said: Option<(str, str, u64)> = .None
     more_at: Option<u64> = .None
     /// What Keep as draft found, for an attempt.
     check: Option<(str, Check)> = .None
@@ -98,6 +104,11 @@ pub enum Msg {
     Star { key: str }
     /// Lists the favorites only, or all the models again.
     Only
+    /// Opens the providers' page of Settings.
+    Providers
+    /// The user's own shortcuts for the history and for leaving Shell mode.
+    Past { older: bool }
+    ExitShell
     Clear
     Focus
     /// Runs one of `State.command` without the field.
@@ -130,6 +141,7 @@ pub enum Msg {
     /// Text at the caret. A literal one starts its own line and names no file nor paste.
     Insert { text: str, literal: bool = false }
     Ear { msg: EarMsg }
+    Call { msg: CallMsg }
     File { msg: FileMsg }
     OpenMore { at: ui.Id }
     More { e: cn.theme.ListEvent }
@@ -348,6 +360,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.focus(field_id())
         }
         .Focus => fx.focus(field_id())
+        .Providers => {
+            fx.act(.ClosePopup)
+            fx.act(.Tell { msg: .Settings { msg: .Select { section: .Providers } } })
+            fx.act(.TogglePreferences)
+        }
+        .Past { older } => s.step(p, older)
+        .ExitShell => if s.find(here(p)) is .Some(i) && s.slots[i].draft.shell {
+            s.slots[i].draft.shell = false
+            s.slots[i].rev += 1
+        }
         .Command { name } => { let _ = s.command(cx, p, name, mut fx) }
         .Wrote { folder, n, ok } => {
             s.past.wrote(folder, n, ok)
@@ -382,6 +404,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.focus(field_id())
         }
         .File { msg } => s.filed(cx, p, move msg, mut fx)
+        .Call { msg } => s.call_said(cx, p, move msg, mut fx)
         .Ear { msg } => s.hear(cx, p, move msg, mut fx)
         .OpenMore { at } => {
             s.more_at = .None
@@ -455,6 +478,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.compacting = false
             s.escape = 0
             s.hush(mut fx)
+            s.drop_call(cx, mut fx)
             s.menu.close()
             // What an event asks for is not in this area's name.
             fx.send(.Aside { msg: .Forget })
@@ -501,6 +525,11 @@ priv fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Jo
     fx.run(.Read { read: s.read, session: here(p), directory: p.path.clone(), known: if s.dated { "" } else { s.ctl.directory.clone() }, ids })
 }
 
+/// How a prompt joins an answer under way.
+fn follow_up(cx: cn.app.Cx, p: cn.app.Project, other: bool) -> cn.client.prompt.Delivery {
+    if running(p) && cn.client.is_at(cx.prefs, "followUpBehavior", "queue") != other { .Queue } else { .Steer }
+}
+
 fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if s.send_heard(other, mut fx) || !s.can_send(cx, p) { return }
     let session = here(p)
@@ -535,8 +564,7 @@ fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut f
     // What only a prompt carries waits for the next one.
     if kind != .Prompt { for x in draft.parts { if !(x is .Pasted { .. }) { s.slots[i].draft.parts.push(x.clone()) } } }
     s.menu.close()
-    let queues = cn.client.is_at(cx.prefs, "followUpBehavior", "queue")
-    let delivery: cn.client.prompt.Delivery = if running(p) && queues != other { .Queue } else { .Steer }
+    let delivery = follow_up(cx, p, other)
     let fresh: Option<Fresh> = if session.is_empty() { .Some(Fresh { directory: p.path.clone(), agent: s.agent.clone(), model: s.model.clone() }) } else { .None }
     fx.run(.Send { session, n: s.n, last: s.last, draft, kind, delivery, fresh })
 }
@@ -592,7 +620,7 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
         s.slots[i].draft = Draft { shell: s.slots[i].draft.shell }
         s.slots[i].touched()
         s.slots[i].reset += 1
-    } else if s.slots[i].draft.shell {
+    } else if s.slots[i].draft.shell && cx.chords("prompt-exit-shell").contains(ESCAPE) {
         s.slots[i].draft.shell = false
         s.slots[i].rev += 1
     } else if cx.chords("session-abort").contains(ESCAPE) { s.abort(cx, p, mut fx) }
@@ -670,7 +698,7 @@ priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.Inpu
     }
     let caret = s.field.sel
     match s.field.input(f, ev) {
-        .Edge { down } => s.step(p, !down)
+        .Edge { down } => if cx.chords(if down { "prompt-history-next" } else { "prompt-history-prev" }).contains(cn.app.Chord { key: if down { .Down } else { .Up }, mods: ui.Mods {} }) { s.step(p, !down) }
         .Changed => s.edited(i, cx, p, mut fx)
         .Copy { text, cut } => {
             fx.act(.CopyText { text })

@@ -1,0 +1,138 @@
+/// The voice conversation as the composer runs it. The sound and the socket are the `Calls` service's.
+namespace cn.app.composer.tests
+
+priv fn call(mut r: cn.app.testing.Rig, move m: cn.app.composer.CallMsg) needs { ui.WindowHost } { say(mut r, .Call { msg: move m }) }
+priv fn heard(mut r: cn.app.testing.Rig, move m: cn.client.live_voice.ServerMessage) needs { ui.WindowHost } {
+    let id = ringing(r)
+    call(mut r, .Said { id, event: .Heard(move m) })
+}
+priv fn ringing(r: cn.app.testing.Rig) -> u64 { if r.tab().composer.call is .Some(c) { c.id } else { 0 } }
+priv fn status(r: cn.app.testing.Rig) -> str { if r.tab().composer.call is .Some(c) { c.status.clone() } else { "" } }
+
+/// What the call's job was asked, in order.
+priv fn asked(mut r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work {
+        if w.job is .Composer { job: .Call { job } } {
+            match job {
+                .Find { .. } => out.push("find")
+                .Run { opening, keep, .. } => out.push(match opening {
+                    .Resume { history, .. } => "resume $history"
+                    .Start(.Conversation { memory, .. }) => "run ${keep ?? ""} ${memory ?? ""}".trim().clone()
+                    _ => "other"
+                })
+                .Answer { call, output, .. } => out.push("$call $output")
+                .Mute { on, .. } => out.push("mute $on")
+                .Interrupt { .. } => out.push("interrupt")
+            }
+        }
+    }
+    r.app.work.clear()
+    out
+}
+
+priv fn word(role: cn.client.live_voice.Role, text: str, done: bool, item: str = "") -> cn.client.live_voice.ServerMessage {
+    .Transcript { role, text: text.clone(), finalized: done, item_id: if item.is_empty() { .None } else { .Some(item.clone()) }, replace: false }
+}
+
+/// A call under way about ses_a, agreed to.
+priv fn talking() -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = open("ses_a")
+    call(mut r, .Mode)
+    r.click(button("call"))
+    assert asked(mut r) == ["find"]
+    let id = ringing(r)
+    call(mut r, .Found { id, found: .Ready { engine: .GeminiLive, agreed: false, on_host: true, updates: true, consent: "gemini-live" } })
+    assert asked(mut r).is_empty()
+    r.click(node("call").child("choose").child("agree"))
+    assert asked(mut r) == ["run gemini-live"]
+    call(mut r, .Said { id, event: .Ready })
+    r
+}
+
+test "what is said to the agent leaves once and the draft stays" {
+    provide { ui.WindowHost } {
+        let r = talking()
+        write(mut r, "my draft")
+        heard(mut r, .ToolCall { id: "t1", response_id: .None, tool: .SendToAgent { text: " fix @the test " } })
+        assert sent(r) == ["fix @the test"] && shown(r) == "my draft"
+        assert asked(mut r) == ["t1 {\"delivery\":\"submitted\"}"]
+        // Asked again, or while the first has no answer: nothing more leaves.
+        heard(mut r, .ToolCall { id: "t1", response_id: .None, tool: .SendToAgent { text: "fix the test" } })
+        assert asked(mut r).is_empty()
+        heard(mut r, .ToolCall { id: "t2", response_id: .None, tool: .SendToAgent { text: "another" } })
+        press(mut r, .Enter)
+        assert sent(r).is_empty() && shown(r) == "my draft"
+        assert asked(mut r)[0].starts_with("t2 {\"error\":")
+        // Withdrawn before it came.
+        heard(mut r, .ToolCancel { id: "t3" })
+        heard(mut r, .ToolCall { id: "t3", response_id: .None, tool: .GetSessionStatus })
+        assert asked(mut r).is_empty()
+
+        // It may have arrived: the field keeps its draft, the words are kept with the attempt.
+        let n = r.tab().composer.n
+        say(mut r, .Done { session: "ses_a", n, outcome: .Unconfirmed })
+        assert shown(r) == "my draft" && r.tab().composer.slots[0].holds.len() == 1
+        assert r.tab().composer.slots[0].holds[0].spare is .Some(d) && d.text == "fix @the test"
+    }
+}
+
+test "a cut is mended with what was said, and the next call is told it" {
+    provide { ui.WindowHost } {
+        let r = talking()
+        heard(mut r, word(.User, "Is it ", false))
+        heard(mut r, word(.User, "done?", true))
+        heard(mut r, word(.Assistant, "Yes.", true))
+        let id = ringing(r)
+        let said = "User: Is it done?\nAssistant: Yes."
+        call(mut r, .Over { id, reason: .ProviderDisconnected })
+        assert status(r) == "voice.live.status.connecting"
+        call(mut r, .Again { id })
+        assert asked(mut r) == ["resume $said"]
+        call(mut r, .Said { id, event: .Ready })
+        r.click(button("call"))
+        assert !r.tab().composer.calling() && status(r) == "voice.live.status.stopped" && r.app.left.len() > 0
+        // Late words of the ended call change nothing.
+        call(mut r, .Over { id, reason: .Connection })
+        assert status(r) == "voice.live.status.stopped"
+
+        r.click(button("call"))
+        let next = ringing(r)
+        assert next != id
+        let _ = asked(mut r)
+        call(mut r, .Found { id: next, found: .Ready { engine: .GeminiLive, agreed: true, on_host: true, updates: true, consent: "gemini-live" } })
+        assert asked(mut r) == ["run gemini-live $said"]
+
+        // Another conversation ends it and shows nothing of it.
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
+        assert r.tab().composer.call is .None
+    }
+}
+
+priv fn words(c: cn.app.composer.Call) -> str { std.text.join([l.text.clone() for l in c.lines], "|") }
+
+test "what was said is ordered as the provider says, before or after the words" {
+    let c = cn.app.composer.Call { id: 1, session: "ses_a" }
+    c.write(.Assistant, "Four", false, "b", false)
+    c.write(.User, "Two and two?", true, "a", false)
+    c.place("a", .Some(.None))
+    c.place("b", .Some(.Some("a")))
+    assert words(c) == "Two and two?|Four"
+    c.write(.Assistant, ".", true, "b", false)
+    c.place("c", .Some(.Some("b")))
+    c.write(.User, "Thanks", true, "c", false)
+    c.write(.User, "Two plus two?", true, "a", true)
+    assert words(c) == "Two plus two?|Four.|Thanks"
+    assert cn.app.composer.told(c.lines, 20) == "User: Thanks"
+}
+
+test "a call ends when its tab is hidden" {
+    provide { ui.WindowHost } {
+        let r = talking()
+        r.app.left.clear()
+        r.send(.SelectTab { win: r.app.wins[0].id, tab: 0 })
+        r.lay()
+        assert r.app.left.len() == 1
+        for t in r.app.tabs { assert !t.composer.calling() }
+    }
+}

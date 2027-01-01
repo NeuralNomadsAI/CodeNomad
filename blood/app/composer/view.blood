@@ -43,8 +43,13 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         // The field keeps Enter for itself, but with Alt.
         for c in cx.chords("prompt-send") { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other: false }) } }
         for c in cx.chords("prompt-alternate-send") { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other: true }) } }
+        for (name, older, usual) in [("prompt-history-prev", true, ui.KeyIn.Up), ("prompt-history-next", false, .Down)] {
+            for c in cx.chords(name) { if c != (cn.app.Chord { key: usual, mods: ui.Mods {} }) { v.key(c.key, c.mods, .Past { older }) } }
+        }
+        for c in cx.chords("prompt-exit-shell") { if c != ESCAPE { v.key(c.key, c.mods, .ExitShell) } }
         for c in cx.chords("session-abort") { if c != ESCAPE { v.key(c.key, c.mods, .Abort) } }
         list(s, t, mut v)
+        s.draw_call(cx, p, mut v)
         notice(s, slot, t, mut v)
         parts(slot.draft, t, s.field.width, mut v)
         let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if slot.draft.shell { t.c.warning } else if s.field.focused { t.c.accent } else { t.c.border_base }) })
@@ -157,6 +162,11 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         if dictates(cx) {
             upright(t, "before-mic", mut v)
             microphone(s, cx, p, mut v)
+        }
+        if converses(cx) || s.calling() {
+            upright(t, "before-call", mut v)
+            let on = s.calling()
+            plain(t, "call", t.tr(if on { "promptInput.conversationMode.disable.title" } else { "promptInput.conversationMode.enable.title" }), .Volume2, if on { .Some(t.c.accent) } else { .None }, p.session is .None, .Call { msg: .Toggle }, mut v)
         }
         upright(t, "before-more", mut v)
         plain(t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, .None, false, .Nothing, mut v)
@@ -285,5 +295,9 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
                 if r.star is .Some(on) { cn.theme.icon_button(mut v, t, "star", t.tr(if on { "modelSelector.favorite.remove" } else { "modelSelector.favorite.add" }), if on { .StarFilled } else { .Star }, cn.theme.IconButtonLook { side: t.target(24.0), ink: if on { .Some(t.c.accent) } else { .None } }, .Star { key: r.key.clone() }) }
             }
         }
+    }
+    if s.pick == .Model {
+        cn.theme.divider(mut v, t, "after")
+        v.row("foot", ui.Box { pad: ui.Insets.all(6.0) }) { mut v => cn.theme.button(mut v, t, "providers", t.tr("modelSelector.manageProviders"), cn.theme.ButtonLook { kind: .Ghost, size: .Small, icon: .Some(.Settings) }, .Providers) }
     }
 }
