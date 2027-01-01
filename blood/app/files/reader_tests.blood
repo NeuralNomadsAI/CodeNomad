@@ -31,6 +31,13 @@ test "a file takes the conversation's place, drawn or numbered, and stays put wh
     }
 }
 
+test "the open file goes into the prompt" {
+    let r = opened()
+    r.click(row("zeta.txt"))
+    r.click(centre("reader").child("files").child("reader").child("head").child("attach"))
+    assert r.tab().composer.slots[0].draft.parts == [cn.app.composer.Part.Project { name: "zeta.txt", path: "./zeta.txt", uri: "file:///repo/demo/zeta.txt", directory: false }]
+}
+
 test "a file and a diff replace each other" {
     let r = opened()
     let tab = r.tab().project.tab

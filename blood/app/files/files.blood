@@ -45,6 +45,8 @@ pub enum Msg {
     Retry { path: str }
     Open { path: str }
     CloseFile
+    /// Puts the open file in the prompt.
+    Attach
     /// `disk` is the file as written; `version` is empty when it can't be written over.
     Read { read: u64, disk: str, version: str }
     Edit { msg: EditMsg }
@@ -158,6 +160,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Retry { path } => s.list(path, mut fx)
         .Open { path } => s.open(path, mut fx)
         .CloseFile => s.close_file()
+        .Attach => fx.act(.Tell { msg: .Composer { msg: .Mention { path: s.reader.path.clone(), folder: false } } })
         .Read { read, disk, version } => if read == s.reader.read {
             s.reader.loading = false
             // An unchanged file keeps its page, its place and the selection.
