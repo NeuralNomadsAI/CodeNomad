@@ -1,0 +1,105 @@
+/// One image a `read` tool returned (`readGalleryImage` of `assets-gallery.ts`), named by message, part,
+/// content index and URI digest.
+namespace cn.server.sessions.history
+
+const ASSET_URI_LIMIT: u64 = 8 * 1024 * 1024
+const POSITION_LIMIT: u64 = 100000
+
+/// What a client asks an image or a generation by. `call` is a place in a Code Mode part's calls.
+pub struct GalleryTarget { pub message: str, pub part: u64, pub index: Option<u64> = .None, pub call: Option<u64> = .None, pub digest: str }
+
+priv fn position_at(n: std.json.DocNode, key: str) -> Option<u64> {
+    let at = (n.get(key) ?? return .None).as_u64() ?? return .None
+    if at <= POSITION_LIMIT { .Some(at) } else { .None }
+}
+
+/// `.None` for what the plugin's input schema refuses.
+pub fn GalleryTarget.from_json(input: std.json.DocNode) -> Option<GalleryTarget> {
+    let n = input.get("target") ?? return .None
+    let t = GalleryTarget { message: str_at(n, "messageID") ?? return .None, part: position_at(n, "part") ?? return .None, digest: str_at(n, "digest") ?? return .None }
+    let units = utf16_len(t.message)
+    if units == 0 || units > 256 || !is_hex64(t.digest) { return .None }
+    let fields: u64 = 3
+    for key in ["index", "call"] {
+        if n.get(key) is .None { continue }
+        let at = position_at(n, key) ?? return .None
+        if key == "index" { t.index = .Some(at) } else { t.call = .Some(at) }
+        fields += 1
+    }
+    if n.len() != fields || fields == 5 { .None } else { .Some(t) }
+}
+
+pub fn is_mime(mime: str) -> bool {
+    let slash = mime.find("/") ?? return false
+    mime.len() <= 128 && is_mime_token(mime[..slash]) && is_mime_token(mime[slash + 1..])
+}
+
+priv fn is_mime_token(part: str) -> bool { !part.is_empty() && std.bytes.of_str(part).all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '+' || b == '-' }) }
+
+/// The images a gallery shows.
+pub fn is_gallery_mime(mime: str) -> bool { ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].any({ m => m == mime }) }
+
+pub fn blocked_json(reason: str) -> str { "{\"status\":\"blocked\",\"reason\":\"$reason\"}" }
+
+/// The blob under `hash`, whoever owns it, of at most `limit` bytes.
+priv fn blob_by_hash(db: cn.sqlite.Db, dir: Option<str>, hash: str, limit: u64) -> Option<Vec<u8>>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let store = BlobStore.inspect(db, dir)?
+    if store.unknown || !(store.v2 || store.legacy) { return .None }
+    store.check()?
+    let found = store.find(db, [hash.clone()])?
+    let blob = found.get_cloned(hash) ?? return .None
+    if blob.size() > limit { .None } else { .Some(store.read(db, hash, blob)?) }
+}
+
+/// The visible assistant row `id`, `.None` when there is none.
+priv fn assistant_row(db: cn.sqlite.Db, scope: Scope, id: str) -> Option<Selected> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.first("SELECT seq, ${bytes_sql(scope.split)} FROM session_message raw WHERE ${scope.where_sql()} AND type='assistant' AND id=?", scope.args([.Text(id.clone())])) { r =>
+        Selected { id: id.clone(), kind: "assistant", seq: r.int(0)?, bytes: r.int(1)? }
+    }?
+}
+
+/// The JSON of an assistant row, split parts included.
+priv fn assistant_json(db: cn.sqlite.Db, r: Reader, session: str, id: str) -> str
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    r.raw.bind([.Text(session.clone()), .Text(id.clone())])?
+    if !r.raw.step()? { fail Stop.Fallback("gallery_conflict") }
+    merged(db, r, session, "assistant", id, r.raw.opt_text(0)?) catch { Stop.Blocked { .. } => fail Stop.Fallback("gallery_conflict"), _ => ? }
+}
+
+/// The file a target names, `hash` being that of the blob its stored URI refers to.
+struct TargetFile { tool: Option<str>, mime: str, uri: str, hash: Option<str> }
+
+/// The file `t` names, when it is still what it was.
+priv fn target_file(root: std.json.DocNode, t: GalleryTarget) -> Option<TargetFile> {
+    let tool = (root.get("content") ?? return .None).at(t.part) ?? return .None
+    let file = ((tool.get("state") ?? return .None).get("content") ?? return .None).at(t.index ?? return .None) ?? return .None
+    let uri = str_at(file, "uri") ?? return .None
+    let mime = str_at(file, "mime") ?? return .None
+    if str_at(tool, "type") != .Some("tool") || str_at(file, "type") != .Some("file") || !is_mime(mime) || sha_hex(uri) != t.digest { return .None }
+    .Some(TargetFile { tool: str_at(tool, "name"), hash: if has_ended(tool) { referenced(file, true) } else { .None }, mime, uri })
+}
+
+/// The answer to `imageRead`.
+pub fn read_gallery_image(db: cn.sqlite.Db, scope: Scope, t: GalleryTarget, blobs: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let row = assistant_row(db, scope, t.message)? ?? return blocked_json("missing")
+    if row.bytes > MESSAGE_LIMIT { return blocked_json("limit") }
+    let r = Reader.open(db, scope.split)?
+    defer r.close()
+    let json = assistant_json(db, r, scope.session, row.id)?
+    let doc = parse_doc(json) catch { _ => fail Stop.Fallback("image_json") }
+    let file = target_file(doc.root(), t) ?? return blocked_json("unavailable")
+    let (uri, mime) = (file.uri.clone(), file.mime.clone())
+    if file.tool != .Some("read") || !is_gallery_mime(mime) { return blocked_json("not-gallery") }
+    let head = "data:$mime;base64,"
+    if file.hash is .Some(hash) {
+        // Encoded here from the blob: canonical and within the limit, unless it is empty.
+        let bytes = blob_by_hash(db, blobs, hash, (ASSET_URI_LIMIT - head.len()) / 4 * 3)? ?? return blocked_json("unavailable")
+        if bytes.is_empty() { return blocked_json("unavailable") }
+        uri = "$head${std.enc.base64_str(bytes, .Standard)}"
+    } else if uri.len() > ASSET_URI_LIMIT || !uri.starts_with(head) || (base64_decoded_len(uri[head.len()..]) ?? 0) == 0 {
+        return blocked_json("unavailable")
+    }
+    "{\"status\":\"asset\",\"mime\":\"$mime\",\"uri\":${json_str(uri)}}"
+}

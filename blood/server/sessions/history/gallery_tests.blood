@@ -1,0 +1,138 @@
+/// A path given for the wrong file, or an image said to come from a generation that did not write it, shows
+/// nowhere else: these transcripts say who wrote what.
+namespace cn.server.sessions.history
+
+priv fn gallery_store() -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = memory_store(false)?
+    errdefer db.close()
+    db.exec("ALTER TABLE session_v2 ADD COLUMN parent_id TEXT; ALTER TABLE session_v2 ADD COLUMN metadata TEXT;
+        INSERT INTO session_v2 VALUES('s','p',NULL,'$HERE',NULL,1,1,NULL,'{\"codenomad.companion\":\"design\"}')")?
+    db
+}
+
+const HERE: str = "/repo"
+
+priv fn gallery_of() -> Gallery fails { Stop } {
+    Gallery.new(Scope { session: "s", boundary: .None, split: false }, "p", if std.os.windows() { "C:/repo" } else { HERE }, .None)?
+}
+
+/// An assistant message `m<seq>` holding `parts`.
+priv fn assistant(db: cn.sqlite.Db, seq: i64, parts: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    insert_message(db, "s", "m$seq", "assistant", seq, 1, "{\"content\":[$parts]}")?
+}
+
+priv fn execute(id: str, path: str, ran: i64, images: str) -> str {
+    "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"execute\",\"time\":{\"ran\":$ran,\"completed\":${ran + 5}},\"state\":{\"status\":\"completed\",\"metadata\":{\"toolCalls\":[{\"tool\":\"generate_image\",\"status\":\"completed\",\"input\":{\"path\":\"$path\",\"prompt\":\"a cat\",\"images\":[$images]}}]}}}"
+}
+
+/// The notice that a job saved `out/<name>.png`, created at `100 + seq` by `insert_message`.
+priv fn saved(db: cn.sqlite.Db, seq: i64, job: str, name: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let g = gallery_of()?
+    let file = json_str(g.paths.resolve("out/$name.png") ?? "")
+    let stem = json_str(g.paths.resolve("out/$name") ?? "")
+    let text = "Saved image: ${file[1..file.len() - 1]} (gpt-image)"
+    insert_message(db, "s", "n$seq", "synthetic", seq, 1, "{\"text\":\"$text\",\"metadata\":{\"source\":\"generate_image\",\"jobID\":\"$job\",\"state\":\"completed\",\"path\":$stem}}")?
+}
+
+priv fn read_part(id: str, name: str, ran: i64) -> str {
+    "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"read\",\"time\":{\"ran\":$ran,\"completed\":${ran + 1}},\"state\":{\"status\":\"completed\",\"content\":[{\"type\":\"file\",\"name\":\"$name\",\"mime\":\"image/png\",\"uri\":\"data:image/png;base64,AAAA\"}]}}"
+}
+
+test "a gallery proves who wrote the images it lists" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = gallery_store()?
+        defer db.close()
+        assistant(db, 1, execute("e1", "out/cat", 50, "\"https://x/y.png\",\"in.png\""))?
+        saved(db, 2, "job1", "cat")?
+        assistant(db, 3, "${read_part("r1", "out/cat.png", 200)},${read_part("r2", "other.png", 200)}")?
+        let g = gallery_of()?
+        let page = list_gallery(db, g, true, .None)?
+        let doc = parse_doc(page)?
+        let entries = doc.root().get("entries") ?? fail Stop.Fallback("entries")
+        assert entries.len() == 3 && str_at(doc.root(), "cursor") == .None
+        let shown: Vec<str> = []
+        let it = entries.elems()
+        while it.next(entries) is .Some(e) {
+            shown.push(std.text.join([str_at(e, key) ?? "-" for key in ["kind", "origin", "label", "outcome", "prompt", "model"]], " "))
+        }
+        assert shown == ["image proven cat - a cat gpt-image", "image unverifiable other - - -", "generation - - completed a cat gpt-image"]
+        let (image, made) = (entries.at(0) ?? fail Stop.Fallback("0"), entries.at(2) ?? fail Stop.Fallback("2"))
+        assert str_at(image, "generationKey") == str_at(made, "key") && str_at(made, "key") == .Some(gallery_key(["s", "job1"]))
+        assert (image.get("otherRefs") ?? image).as_u64() == .Some(2)
+        // Prompts show only when the host grants them, and in the Design conversation.
+        assert !list_gallery(db, g, false, .None)?.contains("a cat")
+
+        // Both targets lead to the file while nothing later may have written it.
+        for entry in [image, made] {
+            let t = GalleryTarget.from_json(entry) ?? fail Stop.Fallback("target")
+            assert gallery_reference(db, g, t)? == "{\"status\":\"path\",\"path\":\"out/cat.png\"}"
+        }
+        let t = GalleryTarget.from_json(image) ?? fail Stop.Fallback("target")
+        assert read_gallery_image(db, g.scope, t, .None)? == "{\"status\":\"asset\",\"mime\":\"image/png\",\"uri\":\"data:image/png;base64,AAAA\"}"
+        let wrong = t.clone()
+        wrong.digest = std.text.repeat("0", 64)
+        assert read_gallery_image(db, g.scope, wrong, .None)? == blocked_json("unavailable")
+        assert gallery_reference(db, g, wrong)? == "{\"status\":\"refused\",\"reason\":\"changed\"}"
+        // A later write of the same file, then a later one that may write any file.
+        assistant(db, 400, execute("e2", "out/cat", 450, ""))?
+        assert gallery_reference(db, g, t)? == "{\"status\":\"refused\",\"reason\":\"changed\"}"
+        assistant(db, 401, execute("e3", "~/cat", 460, ""))?
+        assert gallery_reference(db, g, t)? == "{\"status\":\"refused\",\"reason\":\"unverifiable\"}"
+    }
+}
+
+test "a file two generations may have written is nobody's" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        for second in ["out/cat", "~/anywhere"] {
+            let db = gallery_store()?
+            defer db.close()
+            assistant(db, 1, execute("e1", "out/cat", 50, ""))?
+            saved(db, 2, "job1", "cat")?
+            assistant(db, 3, "${execute("e2", second, 60, "")},${read_part("r1", "out/cat.png", 200)}")?
+            let page = list_gallery(db, gallery_of()?, true, .None)?
+            assert page.contains("\"origin\":\"unverifiable\"") && !page.contains("proven\"")
+        }
+    }
+}
+
+test "a gallery goes on from its cursor, in its own session" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = gallery_store()?
+        defer db.close()
+        for seq in 1i64..41 { assistant(db, seq, "${read_part("a", "a.png", 1)},${read_part("b", "b.png", 1)}")? }
+        let g = gallery_of()?
+        let (found, pages): (u64, u64) = (0, 0)
+        let cursor: Option<str> = .None
+        let first: Option<str> = .None
+        loop {
+            let page = list_gallery(db, g, false, cursor)?
+            found += page.count("\"kind\":\"image\"")
+            pages += 1
+            cursor = cursor_of(page)?
+            if first.is_none() { first = cursor.clone() }
+            if cursor.is_none() { break }
+        }
+        assert found == 80 && pages == 2
+        let undone = gallery_of()?
+        undone.scope.boundary = .Some("m5")
+        assert list_gallery(db, undone, false, first)? == blocked_json("conflict")
+        assert list_gallery(db, undone, false, .None)?.count("\"kind\":\"image\"") == 8
+        let foreign: Option<str> = try list_gallery(db, g, false, .Some("nonsense"))
+        assert foreign == .None
+    }
+}
+
+test "names are resolved as Node resolves them in the daemon's style" {
+    for (windows, name, file, stem, inside) in [
+        (false, "a/../b.tar.gz", "/repo/b.tar.gz", "/repo/b.tar", "b.tar.gz"), (false, "../x.png", "/x.png", "/x", "-"), (false, "/repo/./A.png", "/repo/A.png", "/repo/A", "A.png"),
+        (true, "a/B.png", "C:\\Repo\\a\\B.png", "c:\\repo\\a\\b", "a\\B.png"), (true, "c:/repo/x", "c:\\repo\\x", "c:\\repo\\x", "x"), (true, "\\\\srv\\share\\x.png", "\\\\srv\\share\\x.png", "\\\\srv\\share\\x", "-"),
+        (true, "a:b", "-", "-", "-"), (false, "dir/", "-", "-", "-"), (false, "", "-", "-", "-"),
+    ] {
+        let p = GalleryPaths.new(if windows { "C:\\Repo" } else { "/repo/" }, windows)?
+        let found = p.resolve(name)
+        assert (found ?? "-") == file
+        if found is .Some(f) { assert p.stem(f) == .Some(stem.clone()) && (p.inside(f) ?? "-") == inside }
+    }
+    assert saved_image("x\nSaved image: /a (b)/c.png (gpt (x) (m1)", true) == .Some(("/a (b)/c.png (gpt (x)", "m1"))
+    assert saved_image("Saved image: /a.png (", false) == .Some(("/a.png", "")) && saved_image("Saved image: /a.png", false) == .None
+}

@@ -1,0 +1,17 @@
+namespace cn.server.sessions.contracts
+
+test "the pinned contracts take what clients send and nothing else" {
+    let digest = std.text.repeat("a", 64)
+    for (contract, body, expected) in [
+        (OUTLINE, r#"{"sessionID":"s","cursor":{"after":0,"through":4},"after":-1}"#, true), (OUTLINE, r#"{"sessionID":"s","after":-2}"#, false),
+        (OUTLINE, "{\"sessionID\":\"s\",\"known\":[{\"after\":-1,\"through\":3,\"digest\":\"$digest\"}]}", true),
+        (OUTLINE, r#"{"sessionID":"s","known":[{"after":-1,"through":3,"digest":"A"}]}"#, false), (OUTLINE, r#"{"sessionID":"s","cursor":{"after":0}}"#, false),
+        (PREVIEWS, r#"{"sessionID":"s","messageIDs":["a"]}"#, true), (PREVIEWS, r#"{"sessionID":"s","messageIDs":[]}"#, false),
+        (WINDOW, r#"{"sessionID":"s","target":{"kind":"latest"}}"#, true), (WINDOW, r#"{"sessionID":"s","target":{"kind":"latest","unknown":true}}"#, false),
+        (WINDOW, r#"{"sessionID":"s","target":{"kind":"around"}}"#, false), (WINDOW, r#"{"sessionID":"","target":{"kind":"oldest"}}"#, false),
+        (QUERY, r#"{}"#, true), (QUERY, r#"{"purpose":"other"}"#, false), (QUERY, "{\"cursor\":\"${std.text.repeat("a", 4097)}\"}", false), (QUERY, "[]", false),
+        (RANKED, r#"{"version":1.0,"query":"q","limit":40}"#, true), (RANKED, r#"{"version":2,"query":"q"}"#, false), (RANKED, r#"{"version":1,"query":"q","limit":1.5}"#, false),
+        // 200 UTF-16 units, then 202.
+        (RANKED, "{\"version\":1,\"query\":\"${std.text.repeat("😀", 100)}\"}", true), (RANKED, "{\"version\":1,\"query\":\"${std.text.repeat("😀", 101)}\"}", false),
+    ] { assert accepts(contract, std.json.Doc.parse(body)?.root()) == expected }
+}

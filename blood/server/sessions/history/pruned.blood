@@ -1,0 +1,35 @@
+/// Tells of a committed cleanup: this server's windows at once, and the other CodeNomad servers on the
+/// same OpenCode through one of its spaces, which each follows on its event stream.
+namespace cn.server.sessions.history
+
+/// One key, so that a database keeps one row.
+pub const PRUNED_SPACE: str = "codenomad.session-pruning"
+pub const PRUNED_KEY: str = "pruned"
+
+/// What other servers and windows are told of `done`.
+pub fn pruned_data(session: str, done: Pruned) -> str {
+    "{\"sessionID\":${json_str(session)},\"messageID\":${json_str(done.message)},\"revision\":${json_str(done.revision)}}"
+}
+
+/// The event windows follow for a committed cleanup; `id` is a new one and `now` in milliseconds.
+pub fn pruned_event(id: str, now: i64, directory: str, data: str) -> str {
+    "{\"id\":\"evt_$id\",\"created\":$now,\"type\":\"rpc.codenomad.session-pruning.pruned\",\"location\":{\"directory\":${json_str(directory)}},\"data\":$data}"
+}
+
+/// What `server` writes in the space; it names itself to ignore its own.
+pub fn pruned_value(server: str, directory: str, data: str) -> str {
+    "{\"server\":${json_str(server)},\"directory\":${json_str(directory)},\"data\":$data}"
+}
+
+/// The folder and data of a change of the space that a server other than `server` wrote.
+pub fn heard(change: std.json.DocNode, server: str) -> Option<(str, str)> {
+    let of = change.get("data") ?? return .None
+    if str_at(change, "type") != .Some("experimental.space.updated") || str_at(of, "key") != .Some(PRUNED_KEY) { return .None }
+    let text = str_at(of, "value") ?? return .None
+    let doc = parse_doc(text) ?? return .None
+    let data = doc.root().get("data") ?? return .None
+    if str_at(doc.root(), "server") == .Some(server.clone()) || str_at(data, "sessionID").is_none() { return .None }
+    let out = std.bytes.Bytes.new()
+    wire(data, mut out)
+    .Some((str_at(doc.root(), "directory") ?? return .None, out.into_str_lossy()))
+}

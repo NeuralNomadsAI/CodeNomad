@@ -1,0 +1,218 @@
+/// The favorite conversations of each folder, under `sessionFavorites` in `state.yaml`: for each
+/// workspace, a favorite and the conversations it descends from, which cleanup must leave.
+namespace cn.server.sessions.favorites
+
+const OWNER: str = "sessionFavorites"
+/// Where the former versions kept them.
+const LEGACY: str = "session-favorites.json"
+const MAX_FILE: u64 = 8 * 1024 * 1024
+const MAX_FAVORITES: u64 = 512
+const MAX_PARENTS: u64 = 64
+
+/// The status of a refusal, sent without a body.
+struct Denied { status: u16 }
+
+pub struct Favorites {
+    /// Counts the writes, and is held over each: a read never falls between a write and its number.
+    writes: std.sync.Mutex<u64>
+    /// Names this server, whose numbers start again with it.
+    source: str
+}
+
+pub fn Favorites.new() -> Favorites needs { std.sys.Random } {
+    Favorites { writes: std.sync.Mutex.new(0u64), source: (std.Uuid.v4() ?? std.Uuid.nil()).text() }
+}
+
+pub fn Favorites.close(move f: Favorites) { let _ = f.writes.into_inner() }
+
+/// The favorites of every folder, and the number of the write they come from.
+pub struct Snapshot { records: std.json.Value, revision: u64 }
+
+priv fn is_session(id: str) -> bool {
+    id.starts_with("ses") && id.len() >= 4 && id.len() <= 514 && std.bytes.of_str(id).all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' })
+}
+
+/// A conversation a user can choose: not the carrier of a schedule.
+priv fn is_choice(id: str) -> bool { is_session(id) && !id.starts_with("ses_cn_schedule_") }
+
+/// The folder's place among the favorites.
+pub fn scope_of(path: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(cn.server.worktrees.worktree_identity(path)))) }
+
+/// `value` when all of it is favorites: what cannot be read must not be written over.
+priv fn checked(value: std.json.Value) -> std.json.Value fails { Denied } {
+    if !value.is_object() { fail Denied { status: 503 } }
+    for scope in cn.server.settings.keys_of(value) {
+        let entries = cn.server.settings.at(value, scope)
+        if scope.len() != 64 || !std.enc.is_lower_hex(scope) || !entries.is_object() { fail Denied { status: 503 } }
+        for id in cn.server.settings.keys_of(entries) {
+            let parents = cn.server.settings.at(entries, id)
+            if !is_session(id) || !parents.is_array() || parents.len() > MAX_PARENTS || !cn.server.settings.items_of(parents).all({ p => is_session(p.as_str() ?? "") }) { fail Denied { status: 503 } }
+        }
+    }
+    value.clone()
+}
+
+priv fn saved(s: cn.server.settings.Settings) -> Option<std.json.Value> needs { std.sys.Fs } fails { Denied } {
+    let doc = cn.server.settings.read_document(s.location.state) catch { _ => fail Denied { status: 503 } }
+    let .Some(value) = cn.server.settings.field(doc, OWNER) else { return .None }
+    .Some(checked(value)?)
+}
+
+/// The file of the former versions. A link is followed, never removed.
+priv fn former(path: str) -> Option<(std.json.Value, bool)> needs { std.sys.Fs } fails { Denied } {
+    let entry = std.sys.Fs.lstat(path) catch { e => if e.kind is .NotFound { return .None } else { fail Denied { status: 503 } } }
+    let raw = std.sys.Fs.read(path) catch { _ => fail Denied { status: 503 } }
+    if raw.len() > MAX_FILE { fail Denied { status: 503 } }
+    let value = std.json.Value.parse_bytes(raw) catch { _ => fail Denied { status: 503 } }
+    .Some((checked(value)?, entry.kind is .Symlink))
+}
+
+priv fn load(app: cn.server.App, mut writes: u64) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+    if saved(app.settings)? is .Some(found) { return found }
+    let path = cn.server.settings.host_join(app.launch.data, LEGACY)
+    let .Some(old) = former(path)? else { return cn.server.settings.obj() }
+    if old.0.len() > 0 {
+        let done = try app.settings.patch_checked(.State, OWNER, old.0, { before, after =>
+            // Another writer stored some meanwhile: those win.
+            if cn.server.settings.has(before, OWNER) || too_long(after) { .Some(cn.server.settings.Failure.Conflict) } else { .None }
+        }, { _ => () })
+        if done is .Err(e) {
+            if e is .Conflict { return saved(app.settings)? ?? cn.server.settings.obj() }
+            fail Denied { status: 503 }
+        }
+        writes += 1
+    }
+    if !old.1 { let _ = try std.sys.Fs.remove(path) }
+    old.0
+}
+
+priv fn too_long(doc: std.json.Value) -> bool { cn.server.settings.at(doc, OWNER).encode().len() > MAX_FILE }
+
+pub fn read(app: cn.server.App) -> Snapshot needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+    app.sessions.favorites.writes.with { mut writes =>
+        let records = load(app, mut writes)?
+        Snapshot { records, revision: writes }
+    }
+}
+
+/// Merges `patch` unless `refuse` says no to the favorites it would change.
+priv fn change(app: cn.server.App, patch: std.json.Value, refuse: (std.json.Value) -> bool) -> Snapshot
+    needs { cn.server.Machine } fails { Denied } {
+    let now = app.sessions.favorites.writes.with { mut writes =>
+        let done = try app.settings.patch_checked(.State, OWNER, patch, { before, after =>
+            let current = try checked(cn.server.settings.field(before, OWNER) ?? cn.server.settings.obj())
+            match current {
+                .Err(_) => .Some(cn.server.settings.Failure.Unreadable)
+                .Ok(held) => if refuse(held) || too_long(after) { .Some(cn.server.settings.Failure.Conflict) } else { .None }
+            }
+        }, { _ => () })
+        match done {
+            .Ok(s) => {
+                writes += 1
+                Snapshot { records: checked(s.value)?, revision: writes }
+            }
+            .Err(e) => fail Denied { status: if e is .Conflict { 409 } else { 503 } }
+        }
+    }
+    cn.server.publish(app, cn.server.settings.change_event(.State, OWNER, cn.server.settings.obj()).encode())
+    now
+}
+
+priv fn one(scope: str, id: str, parents: std.json.Value) -> std.json.Value {
+    let (entry, patch) = (cn.server.settings.obj(), cn.server.settings.obj())
+    cn.server.settings.put(mut entry, id, parents.clone())
+    cn.server.settings.put(mut patch, scope, entry)
+    patch
+}
+
+/// A folder's favorites. Their ancestors are this server's business.
+pub fn shown(app: cn.server.App, s: Snapshot, scope: str) -> str {
+    let records = cn.server.settings.obj()
+    for id in cn.server.settings.keys_of(cn.server.settings.at(s.records, scope)) { cn.server.settings.put(mut records, id, cn.server.settings.jlist([])) }
+    "{\"records\":${records.encode()},\"source\":\"${app.sessions.favorites.source}\",\"revision\":${s.revision}}"
+}
+
+/// Whether a cleanup must leave `session`: a favorite or what one descends from, or anything at all
+/// while the favorites cannot be read.
+pub fn is_protected(app: cn.server.App, session: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let held = read(app) catch { _ => return true }
+    !naming(held.records, session).is_empty()
+}
+
+/// The favorites, by folder, that are `session` or descend from it.
+priv fn naming(records: std.json.Value, session: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for scope in cn.server.settings.keys_of(records) {
+        let entries = cn.server.settings.at(records, scope)
+        for id in cn.server.settings.keys_of(entries) {
+            if id == session || cn.server.settings.items_of(cn.server.settings.at(entries, id)).any({ p => p.as_str() == .Some(session.clone()) }) { out.push((scope.clone(), id.clone())) }
+        }
+    }
+    out
+}
+
+/// OpenCode deleted `session`: what named it goes.
+pub fn deleted(app: cn.server.App, session: str) needs { cn.server.Machine } {
+    if !is_choice(session) { return }
+    let held = read(app) catch { _ => return }
+    let patch = cn.server.settings.obj()
+    for (scope, id) in naming(held.records, session) {
+        let entries = cn.server.settings.at(patch, scope)
+        if !entries.is_object() { entries = cn.server.settings.obj() }
+        cn.server.settings.put(mut entries, id, .Null)
+        cn.server.settings.put(mut patch, scope, entries)
+    }
+    if patch.len() > 0 { let _ = try change(app, patch, { _ => false }) }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    let lists = ex.on(.Get, "/api/workspaces/:id/session-favorites")
+    if !lists && !ex.on(.Put, "/api/workspaces/:id/session-favorites/:session") { return false }
+    let answer = try {
+        let id = ex.params[0].clone()
+        let path: Option<str> = app.open.state.with { mut tabs =>
+            if tabs.store.index(id) is .Some(i) { .Some(tabs.store.workspaces[i].path.clone()) } else { .None }
+        }
+        if lists {
+            let scope = scope_of(path ?? fail Denied { status: 404 })
+            shown(app, read(app)?, scope)
+        } else {
+            update(app, path, ex.params[1].clone(), wanted(mut ex)?)?
+        }
+    }
+    match answer {
+        .Ok(text) => {
+            if lists { ex.set("cache-control", "no-store") }
+            ex.json(200, text)
+        }
+        .Err(e) => ex.send(e.status, "", "")
+    }
+    true
+}
+
+/// `{"favorite": bool}` and nothing else.
+priv fn wanted(mut ex: cn.server.Ex) -> bool needs { cn.ws.Io } fails { Denied } {
+    let body = ex.json_body(cn.server.BODY) catch { _ => fail Denied { status: 400 } }
+    if body.len() != 1 { fail Denied { status: 400 } }
+    cn.server.settings.at(body, "favorite").as_bool() ?? fail Denied { status: 400 }
+}
+
+priv fn update(app: cn.server.App, path: Option<str>, session: str, favorite: bool) -> str needs { cn.server.Machine } fails { Denied } {
+    if !is_choice(session) { fail Denied { status: 400 } }
+    let scope = scope_of(path ?? fail Denied { status: 404 })
+    let held = read(app)?
+    if favorite {
+        // Its ancestors, and that it belongs to this folder, are read from OpenCode: `App` has no client yet.
+        fail Denied { status: 503 }
+    }
+    if !cn.server.settings.has(cn.server.settings.at(held.records, scope), session) { return shown(app, held, scope) }
+    shown(app, change(app, one(scope, session, .Null), { _ => false })?, scope)
+}
+
+/// Keeps `session` and its `parents`, read from OpenCode, unless the folder has no room left.
+pub fn keep(app: cn.server.App, scope: str, session: str, parents: Vec<str>) -> Snapshot needs { cn.server.Machine } fails { Denied } {
+    change(app, one(scope, session, cn.server.settings.jlist([cn.server.settings.jstr(p) for p in parents])), { held =>
+        let entries = cn.server.settings.at(held, scope)
+        !cn.server.settings.has(entries, session) && entries.len() >= MAX_FAVORITES
+    })?
+}

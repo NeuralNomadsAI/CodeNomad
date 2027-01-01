@@ -1,0 +1,184 @@
+/// What the gallery reads of one stored assistant message (`imageCalls` in `assets-gallery-proof.ts`,
+/// `listed` in `assets-store.ts`). Nothing else of it is kept.
+namespace cn.server.sessions.history
+
+const PROMPT_BYTES: u64 = 8192
+const LIST_LIMIT: u64 = 100000
+
+pub fn is_image_tool(name: Option<str>) -> bool { name == .Some("generate_image") || name == .Some("experimental_image_generate") }
+
+/// The times of a tool part. A missing one is NaN, which compares as the plugin's missing time does.
+@derive(Copy)
+pub struct ToolTimes { pub ran: f64, pub completed: f64, pub created: f64 }
+
+priv fn tool_time(tool: std.json.DocNode, key: str) -> f64 fails { Stop } {
+    let time = tool.get("time") ?? return std.f64.NAN
+    let at = time.get(key) ?? return std.f64.NAN
+    // The plugin's comparisons would coerce it.
+    at.as_f64() ?? fail Stop.Fallback("gallery_time")
+}
+
+pub fn ToolTimes.interval(t: ToolTimes) -> Option<(f64, f64)> { if t.ran <= t.completed { .Some((t.ran, t.completed)) } else { .None } }
+
+/// When the operation began, as JSON.
+pub fn ToolTimes.operation(t: ToolTimes) -> str {
+    let at = if std.f64.is_finite(t.ran) { t.ran } else { t.created }
+    if !std.f64.is_finite(at) { return "null" }
+    let out = std.bytes.Bytes.new()
+    push_number(at, mut out)
+    out.into_str_lossy()
+}
+
+/// One image generation: a direct tool part, or an entry of a Code Mode `execute` part.
+pub struct ImageCall {
+    pub seq: i64
+    pub part: u64
+    /// Its place in `toolCalls`; a direct tool part has none.
+    pub index: Option<u64> = .None
+    pub part_id: str
+    pub status: str
+    pub job: Option<str> = .None
+    pub stem: Option<str> = .None
+    pub prompt: Option<str> = .None
+    pub prompt_cut: bool = false
+    /// The `images` of its input, `.None` for those that name no file.
+    pub refs: Vec<Option<str>> = []
+    pub model: Option<str> = .None
+    pub times: ToolTimes
+}
+
+pub fn ImageCall.is_same(a: ImageCall, b: ImageCall) -> bool { a.seq == b.seq && a.part == b.part && a.index == b.index }
+
+/// One image file a `read` tool returned.
+pub struct ReadImage {
+    pub part: u64
+    pub index: u64
+    pub digest: str
+    pub mime: str
+    pub name: Option<str>
+    /// The hash of the blob its stored URI refers to.
+    pub blob: Option<str>
+    pub times: ToolTimes
+}
+
+pub struct GalleryMessage {
+    pub id: str
+    pub seq: i64
+    pub calls: Vec<ImageCall> = []
+    pub images: Vec<ReadImage> = []
+    /// The blobs any listed tool file refers to.
+    pub blobs: Vec<str> = []
+    /// Whether the plugin's projection of the image calls fits one notice row.
+    pub projectable: bool = true
+}
+
+/// `/^(https?|data):/i`
+priv fn is_url(name: str) -> bool {
+    let colon = name.find(":") ?? return false
+    let scheme = std.text.ascii_lower_str(name[..colon].clone())
+    scheme == "http" || scheme == "https" || scheme == "data"
+}
+
+/// What a call of `tool` takes from its input, whichever form the call has.
+priv fn image_call(tool: std.json.DocNode, seq: i64, part: u64, status: Option<str>, input: Option<std.json.DocNode>) -> ImageCall fails { Stop } {
+    let id = ""
+    if set_at(tool, "id") is .Some(n) { id = n.as_str() ?? fail Stop.Fallback("gallery_part_id") }
+    let status = status.clone() ?? ""
+    let known = ["streaming", "running", "completed", "error"].any({ s => s == status })
+    let call = ImageCall {
+        seq, part, part_id: id, status: if known { status } else { "unknown" },
+        times: ToolTimes { ran: tool_time(tool, "ran")?, completed: tool_time(tool, "completed")?, created: tool_time(tool, "created")? },
+    }
+    let .Some(input) = input else { return call }
+    if str_at(input, "prompt") is .Some(prompt) {
+        let end = std.text.floor_char_boundary(prompt, std.num.min(prompt.len(), PROMPT_BYTES))
+        call.prompt = .Some(prompt[..end].clone())
+        call.prompt_cut = end < prompt.len()
+    }
+    if input.get("images") is .Some(images) && images.is_array() {
+        let it = images.elems()
+        while it.next(images) is .Some(image) {
+            let name = image.as_str() ?? "data:"
+            call.refs.push(if is_url(name) { .None } else { .Some(name) })
+        }
+    }
+    call
+}
+
+priv fn image_calls(tool: std.json.DocNode, seq: i64, part: u64, paths: GalleryPaths, mut out: Vec<ImageCall>) fails { Stop } {
+    let name = str_at(tool, "name")
+    let .Some(state) = tool.get("state") else {
+        if is_image_tool(name) { out.push(image_call(tool, seq, part, .None, .None)?) }
+        return
+    }
+    let metadata = state.get("metadata")
+    if is_image_tool(name) {
+        let call = image_call(tool, seq, part, str_at(state, "status"), state.get("input"))?
+        if metadata is .Some(metadata) {
+            if call.status == "completed" && str_at(metadata, "path") is .Some(path) { call.stem = paths.norm(path) }
+            if str_at(metadata, "jobID") is .Some(job) && !js_trim(job).is_empty() { call.job = .Some(job) }
+            call.model = str_at(metadata, "model")
+        }
+        out.push(call)
+        return
+    }
+    if name != .Some("execute") { return }
+    let list = (metadata ?? return).get("toolCalls") ?? return
+    if !list.is_array() { return }
+    let index: u64 = 0
+    let it = list.elems()
+    while it.next(list) is .Some(entry) {
+        let at = index
+        index += 1
+        if !is_image_tool(str_at(entry, "tool")) { continue }
+        let input = entry.get("input")
+        let call = image_call(tool, seq, part, str_at(entry, "status"), input)?
+        call.index = .Some(at)
+        if input is .Some(input) {
+            call.model = str_at(input, "model")
+            let path = str_at(input, "path") ?? "~"
+            let home = path == "~" || path.starts_with("~/") || path.starts_with("~\\")
+            if call.status == "completed" && !home && paths.resolve(path) is .Some(file) { call.stem = paths.stem(file) }
+        }
+        out.push(call)
+    }
+}
+
+pub fn GalleryMessage.read(json: str, id: str, seq: i64, paths: GalleryPaths) -> GalleryMessage fails { Stop } {
+    let doc = parse_doc(json) catch { _ => fail Stop.Fallback("gallery_json") }
+    let out = GalleryMessage { id: id.clone(), seq }
+    let content = doc.root().get("content") ?? fail Stop.Fallback("gallery_content")
+    if !content.is_array() || content.len() > LIST_LIMIT { fail Stop.Fallback("gallery_content") }
+    let (part, files): (u64, u64) = (0, 0)
+    let it = content.elems()
+    while it.next(content) is .Some(tool) {
+        let at = part
+        part += 1
+        if str_at(tool, "type") != .Some("tool") { continue }
+        let name = str_at(tool, "name")
+        // The projection keeps only these parts; `Gallery.load` measures it when there is one.
+        if name == .Some("execute") || is_image_tool(name) { out.projectable = false }
+        image_calls(tool, seq, at, paths, mut out.calls)?
+        let list = (tool.get("state") ?? continue).get("content") ?? continue
+        if !list.is_array() { continue }
+        if list.len() > LIST_LIMIT { fail Stop.Fallback("gallery_content") }
+        let settled = has_ended(tool)
+        let index: u64 = 0
+        let each = list.elems()
+        while each.next(list) is .Some(file) {
+            let i = index
+            index += 1
+            let uri = str_at(file, "uri") ?? continue
+            let mime = str_at(file, "mime") ?? continue
+            if str_at(file, "type") != .Some("file") || !is_mime(mime) { continue }
+            files += 1
+            if files >= LIST_LIMIT { fail Stop.Fallback("gallery_content") }
+            let blob: Option<str> = if settled { referenced(file, true) } else { .None }
+            if blob is .Some(hash) && !out.blobs.contains(hash) { out.blobs.push(hash.clone()) }
+            if name != .Some("read") || !is_gallery_mime(mime) { continue }
+            let times = ToolTimes { ran: tool_time(tool, "ran")?, completed: tool_time(tool, "completed")?, created: tool_time(tool, "created")? }
+            out.images.push(ReadImage { part: at, index: i, digest: sha_hex(uri), mime, name: str_at(file, "name"), blob, times })
+        }
+    }
+    out
+}

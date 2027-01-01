@@ -1,0 +1,574 @@
+/// A wrong revision, part position or trim boundary removes the wrong history, and a write that goes
+/// through when it should not edits a history in use: the digests, rows and receipts below are what the
+/// plugin's functions give on `CLEAN_FIXTURE`.
+namespace cn.server.sessions.history
+
+const ANSWER: str = "3a5a2239ceb5a64e0d619eb9441a17b6ba32a173271bbf9775daf8efcb2eb5b1"
+const SPLIT: str = "c1044101135bbc675432897fbac5a5aea8e7d6de3f23f3f363e2d5b69d2772d1"
+const TRIM_BEFORE: str = "14fb322c6d440af7df44b9ea42876429c676b73765090b8ff781a5c45aa661f7"
+const TRIM_AFTER: str = "977f3949a203b0faea7e9a528c4b539b76f0191d379933ebb34b2a52d7141c78"
+
+layer Upstream.Steady(up: bool): Upstream {
+    fn alive(daemon: Daemon) -> bool { up }
+    fn write_space(daemon: Daemon, space: str, key: str, value: str) -> i64 fails { Stop } { fail Stop.Fallback(NO_ROUTE) }
+}
+
+priv fn clean_scope(session: str) -> CleanScope { CleanScope { session: session.clone(), directory: "/repo", project: "p", split: true, blobs: .None } }
+
+priv fn clean_marker() -> Marker needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    Marker { value: "fresh", revision: 7, daemon: Daemon { url: "u", pid: 1, version: "2.6.7", generation: 0 }, place: .None, layouts: audited_layouts()? }
+}
+
+const FENCE_DDL: str = "CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY, owner_id TEXT); CREATE TABLE event(aggregate_id TEXT);
+    CREATE TABLE space(space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL, PRIMARY KEY(space, key));
+    INSERT INTO space VALUES('codenomad.database-proof','write','fresh',7);"
+
+/// The fixture with what a write requires. The answer is spelled as `JSON.stringify` spells it, which is
+/// how OpenCode stores a message.
+priv fn clean_store() -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, std.json.Bad } {
+    let db = cn.sqlite.Db.open(":memory:", .Create)?
+    errdefer db.close()
+    build_clean(db)?
+    db
+}
+
+priv fn build_clean(db: cn.sqlite.Db) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, std.json.Bad } {
+    db.exec(CLEAN_FIXTURE)?
+    // Parts go with their message.
+    db.exec("CREATE TABLE held AS SELECT * FROM session_part; DROP TABLE session_part;
+        CREATE TABLE session_part(message_id TEXT NOT NULL REFERENCES session_message(id) ON DELETE CASCADE, session_id TEXT NOT NULL,
+          ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+          PRIMARY KEY(message_id, ordinal));
+        INSERT INTO session_part SELECT * FROM held; DROP TABLE held;
+        INSERT INTO session_part VALUES('old','t',0,'text',NULL,1,1,'{\"type\":\"text\",\"text\":\"gone\"}');
+        ALTER TABLE session_v2 ADD COLUMN time_suspended INTEGER; ALTER TABLE session_v2 ADD COLUMN time_compacting INTEGER;
+        CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER);")?
+    db.exec(FENCE_DDL)?
+    db.exec("INSERT INTO event_sequence VALUES('s', NULL),('t', NULL)")?
+    let stored = row_of(db, "answer")?
+    let masked = mask_lone_surrogates(stored) ?? stored
+    let out = std.bytes.Bytes.new()
+    stringify(parse_doc(masked)?.root(), mut out)
+    let _ = db.run("UPDATE session_message SET data=? WHERE id='answer'", [.Text(unmask_lone_surrogates(out.into_str_lossy()))])?
+}
+
+priv fn row_of(db: cn.sqlite.Db, id: str) -> str needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one("SELECT data FROM session_message WHERE id=?", [.Text(id.clone())]) { r => r.text(0)? }?
+}
+
+/// The first column of `sql`, joined.
+priv fn read_all(db: cn.sqlite.Db, sql: str) -> str needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    std.text.join(db.all(sql, []) { r => match r.value(0)? { .Text { v } => v.clone(), .Int { v } => "$v", _ => "-" } }?, ",")
+}
+
+/// The messages of the trimmed session, and every split part.
+priv fn left_of(db: cn.sqlite.Db) -> str needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    "${read_all(db, "SELECT id FROM session_message WHERE session_id='t' ORDER BY seq")?};${read_all(db, "SELECT message_id FROM session_part ORDER BY 1")?}"
+}
+
+priv fn prune_of(id: str, revision: str, pick: Pick) -> PruneRequest { PruneRequest { message: id.clone(), revision: revision.clone(), pick: pick.clone() } }
+
+test "previews, plans and lists are the plugin's" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = clean_store()?
+        defer db.close()
+        let s = clean_scope("s")
+        assert preview_answer(db, s, "answer")? == "{\"status\":\"preview\",\"revision\":\"$ANSWER\",\"liveMutation\":true,\"parts\":[{\"index\":1,\"type\":\"reasoning\",\"bytes\":119},{\"index\":2,\"type\":\"reasoning\",\"bytes\":71},{\"index\":3,\"type\":\"tool\",\"bytes\":205},{\"index\":4,\"type\":\"tool\",\"bytes\":242}]}"
+        assert preview_answer(db, s, "split")? == "{\"status\":\"preview\",\"revision\":\"$SPLIT\",\"liveMutation\":true,\"parts\":[{\"index\":0,\"type\":\"reasoning\",\"bytes\":51},{\"index\":1,\"type\":\"tool\",\"bytes\":94}]}"
+        assert preview_answer(db, s, "running")? == blocked_json("not_deletable") && preview_answer(db, s, "prompt")? == blocked_json("unavailable")
+        for (id, seen, pick, expected) in [
+            ("answer", ANSWER, Pick.All, "1,2,3,4 caaf633c78ec462a102bf24096be9dc48f68cd179dcc3c85a69e6faa2501ed3d"),
+            ("answer", ANSWER, .Only("tool"), "3,4 79cead2953b4e11f8c02ac0c3f227295e832f4a16194cf73394a25b47494aa9e"),
+            ("split", SPLIT, .Indexes([1]), "1 05615a775f2571778a3b55d7abe750a03be7c5eebc1779175d833cc383b7d861"),
+            ("split", ANSWER, .All, "conflict"), ("answer", ANSWER, .Indexes([0]), "not_deletable"), ("split", SPLIT, .Indexes([1, 1]), "not_deletable"),
+        ] { assert planned(db, s, prune_of(id, seen, pick)) == expected }
+
+        // Undone answers are cleaned too; a running tool, an oversized answer and a reply still arriving
+        // are skipped.
+        db.exec("UPDATE session_v2 SET revert='{\"messageID\":\"split\"}' WHERE id='s';
+            INSERT INTO session_message VALUES('plain','s','assistant',6,1,1,'{\"time\":{\"completed\":2},\"content\":[{\"type\":\"text\",\"text\":\"x\"}]}'),
+              ('streaming','s','assistant',7,1,1,'{\"time\":{},\"content\":[{\"type\":\"reasoning\",\"text\":\"so far\"}]}'),
+              ('huge','s','assistant',5,1,1,'{\"time\":{\"completed\":2},\"content\":[{\"type\":\"reasoning\",\"text\":\"' || printf('%.*c', 16777216, 'x') || '\"}]}')")?
+        let counts = "\"scanned\":6,\"tools\":4,\"reasoning\":4,\"skipped\":3"
+        assert list_cleanable(db, s, .None)? == "{\"status\":\"page\",$counts,\"hits\":[],\"candidates\":[{\"messageID\":\"answer\",\"revision\":\"$ANSWER\",\"toolCount\":2,\"reasoningCount\":2},{\"messageID\":\"split\",\"revision\":\"$SPLIT\",\"toolCount\":1,\"reasoningCount\":1}],\"cursor\":null,\"sessions\":[{\"sessionID\":\"s\",\"directory\":\"/repo\",$counts}]}"
+
+        // Neither would be hashed as the browser hashes it, and nothing would show it.
+        for (id, seq, part) in [("mark", 100i64, r#"{"type":"reasoning","text":"\ufdd0d800"}"#), ("key", 101, r#"{"type":"reasoning","text":"x","\ud800":1}"#)] {
+            insert_message(db, "s", id, "assistant", seq, 1, "{\"time\":{\"completed\":2},\"content\":[$part]}")?
+            let read: Option<str> = try preview_answer(db, s, id)
+            assert read == .None
+        }
+    }
+}
+
+priv fn planned(db: cn.sqlite.Db, s: CleanScope, r: PruneRequest) -> str needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } {
+    let plan = plan_prune(db, s, r) catch { Stop.Blocked { reason } => return reason.clone(), _ => return "failed" }
+    "${std.text.join(["$i" for i in plan.indexes], ",")} ${plan.revision}"
+}
+
+test "a prune's list goes on over pages up to where it began" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = clean_store()?
+        defer db.close()
+        let insert = "INSERT INTO session_message SELECT 'long'||i,'t','assistant',1000+i,1,1,'{\"time\":{\"completed\":2},\"content\":[{\"type\":\"reasoning\",\"text\":\"x\"}]}' FROM n"
+        db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1500) $insert")?
+        let (found, pages): (u64, u64) = (0, 0)
+        let cursor: Option<str> = .None
+        loop {
+            let page = list_cleanable(db, clean_scope("t"), cursor)?
+            assert page.len() < 256 * 1024 && page.count("\"messageID\"") <= 1024
+            found += page.count("\"messageID\":\"long")
+            pages += 1
+            if pages == 1 { db.exec("WITH n(i) AS (SELECT 1501) $insert")? }
+            cursor = cursor_of(page)?
+            if cursor.is_none() { break }
+        }
+        assert pages > 1 && found == 1500
+    }
+}
+
+test "a prune writes what the plugin writes" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let m = clean_marker()?
+        let s = clean_scope("s")
+        for (id, seen, pick, after, removed, key, parts) in [
+            ("answer", ANSWER, Pick.All, "caaf633c78ec462a102bf24096be9dc48f68cd179dcc3c85a69e6faa2501ed3d", 4u64, "e9fe0705dfb84247417f6ddd99621861f1c3dd7bd89ac0f4ec0fd8c908642202", "0,1"),
+            ("answer", ANSWER, .Indexes([3, 4]), "79cead2953b4e11f8c02ac0c3f227295e832f4a16194cf73394a25b47494aa9e", 2, "da57ffd83bf732e3e05ecbef5dac91b9595e1c38e57bba45b17ca4ab40aefd1f", "0,1"),
+            ("split", SPLIT, .Indexes([1]), "05615a775f2571778a3b55d7abe750a03be7c5eebc1779175d833cc383b7d861", 1, "6118fe8e86b583b0de2c481c717e4df47019496a79e864aa36243c475638f56a", "0"),
+            ("split", SPLIT, .Only("reasoning"), "f1d122f3be2ba5047c574521116d162ad51b22a677ae1b32d8b5af66475322b3", 1, "254ebc20034dab1e575a78a17456e3edb1abe3f151e2c9c2b9e0ce3041f1f115", "1"),
+        ] {
+            let db = clean_store()?
+            defer db.close()
+            let before = row_of(db, id)?
+            let done = Pruned { message: id.clone(), revision: after.clone(), removed }
+            let r = prune_of(id, seen, pick)
+            // A retry is answered from the receipt.
+            for _ in 0..2 { assert prune_message(db, mut m, s, r) == .Ok(done.clone()) }
+            assert read_all(db, "SELECT key||'='||value FROM kv")? == "$RECEIPTS$key=${pruned_json(.Ok(done))}"
+            assert read_all(db, "SELECT ordinal FROM session_part WHERE message_id='split' ORDER BY 1")? == parts
+            // What is kept comes back as it was stored.
+            let cut = if id == "split" { before.len() } else if removed == 4 { before.find(",{\"type\":\"reasoning\"") ?? 0 } else { before.find(",{\"type\":\"tool\"") ?? 0 }
+            assert row_of(db, id)? == if id == "split" { before } else { "${before[..cut]}]}" }
+            assert read_all(db, "SELECT count(*) FROM blob_ref")? == if id == "split" { "1" } else { "0" }
+        }
+        // A number past plain spelling and half a surrogate pair, both in parts that stay.
+        let db = clean_store()?
+        defer db.close()
+        let before = row_of(db, "answer")?
+        assert before.contains("1e+21") && before.contains("cut \\ud83d\"")
+        assert prune_message(db, mut m, s, prune_of("answer", ANSWER, .Indexes([2, 4]))) is .Ok(_)
+        let both = ",{\"type\":\"reasoning\",\"text\":\"both\",\"state\":{\"old\":1},\"native\":{\"new\":2}}"
+        let shot = before.find(",{\"type\":\"tool\",\"id\":\"t2\"") ?? 0
+        assert row_of(db, "answer")? == "${before[..shot].clone().replace(both, "")}]}"
+    }
+}
+
+test "a pruned answer stays searchable once" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let m = clean_marker()?
+        for layout in [AUDITED_COMPACT, AUDITED_TEXT] {
+            for answer in [
+                "INSERT INTO session_message VALUES('m','s','assistant',1,1,1,'{\"time\":{\"completed\":2},\"content\":[{\"type\":\"reasoning\",\"text\":\"gone\"},{\"type\":\"text\",\"text\":\"kept\"}]}')",
+                "INSERT INTO session_message VALUES('m','s','assistant',1,1,1,'{\"time\":{\"completed\":2},\"content\":[]}');
+                 INSERT INTO session_part VALUES('m','s',0,'reasoning',NULL,1,1,'{\"type\":\"reasoning\",\"text\":\"gone\"}'),('m','s',1,'text',NULL,1,1,'{\"type\":\"text\",\"text\":\"kept\"}')",
+            ] {
+                let db = indexed_store(layout)?
+                defer db.close()
+                db.exec(answer)?
+                let found = "SELECT count(*) FROM session_search WHERE session_search MATCH 'kept' UNION ALL SELECT count(*)+1 FROM session_search_document WHERE source_id='m'"
+                assert read_all(db, found)? == "1,2"
+                assert prune_message(db, mut m, clean_scope("s"), prune_of("m", "4a6fbc45b9b144b63cb806729e7ed65bdff5cb99482efd172d4076cb6dded2dd", .All)) is .Ok(_)
+                assert read_all(db, found)? == "1,2"
+            }
+        }
+    }
+}
+
+/// An audited layout, with one session a write may touch and the value OpenCode stored for it.
+priv fn indexed_store(layout: str) -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(":memory:", .Create)?
+    errdefer db.close()
+    db.exec(layout)?
+    db.exec(FENCE_DDL)?
+    db.exec("INSERT INTO session_v2(id, directory, project_id) VALUES('s','/repo','p'); INSERT INTO event_sequence VALUES('s', NULL)")?
+    db
+}
+
+/// Removes the user message as a job would; the refusal, and how many messages are left.
+priv fn attempt_delete(db: cn.sqlite.Db, mut m: Marker) -> str needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    let (done, _) = locked_for(db, mut m, clean_scope("s"), PRUNE_HELD_MS) {
+        if (try db.run("DELETE FROM session_message WHERE id='u'", [])) is .Err(e) { .Err(write_refusal(e)) } else { .Ok(()) }
+    }
+    let left = read_all(db, "SELECT count(*) FROM session_message") ?? "?"
+    "${match done { .Ok(_) => "ok", .Err(reason) => reason.clone() }} $left"
+}
+
+const USER_ROW: str = "INSERT INTO session_message VALUES('u','s','user',9,1,1,'{\"text\":\"kept words\"}')"
+
+test "a write goes through on an audited index only, and leaves the history when it is refused" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let m = clean_marker()?
+        for layout in [AUDITED_COMPACT, AUDITED_TEXT] {
+            let db = indexed_store(layout)?
+            defer db.close()
+            db.exec(USER_ROW)?
+            assert attempt_delete(db, mut m) == "ok 0" && !m.contended
+        }
+        for (change, reason) in [
+            // Another server wrote after us; then other databases, which never held this value.
+            ("UPDATE space SET value='other', revision=8", MAINTENANCE), ("UPDATE space SET value='other'", UNSUPPORTED),
+            ("UPDATE space SET revision=6", UNSUPPORTED), ("DELETE FROM space", UNSUPPORTED),
+            ("UPDATE session_v2 SET time_suspended=1", MAINTENANCE), ("UPDATE session_v2 SET time_compacting=1", MAINTENANCE),
+            ("UPDATE session_v2 SET revert='{}'", MAINTENANCE), ("UPDATE session_v2 SET directory='/other'", "not_deletable"),
+            ("UPDATE session_v2 SET workspace_id='w'", "not_deletable"), ("UPDATE event_sequence SET owner_id='peer'", UNSUPPORTED),
+            ("INSERT INTO event VALUES('s')", UNSUPPORTED), ("DELETE FROM event_sequence", UNSUPPORTED),
+            ("CREATE TRIGGER extra AFTER DELETE ON session_message BEGIN SELECT 1; END", UNSUPPORTED),
+            ("DROP TRIGGER session_search_message_delete", UNSUPPORTED), ("DROP VIEW session_search_source", UNSUPPORTED),
+            ("CREATE TABLE session_search_extra(id)", UNSUPPORTED), ("DROP TABLE codenomad_mission_head_v1", UNSUPPORTED),
+            ("ATTACH ':memory:' AS other", UNSUPPORTED),
+        ] {
+            let db = indexed_store(AUDITED_COMPACT)?
+            defer db.close()
+            db.exec(USER_ROW)?
+            db.exec(change)?
+            m.contended = false
+            assert "$change ${attempt_delete(db, mut m)} ${m.contended}" == "$change $reason 1 ${change.contains("revision=8")}"
+        }
+    }
+}
+
+test "a job that fails, loses its OpenCode or holds the lock too long is rolled back" {
+    provide { cn.sqlite.Sqlite, std.sys.Host } {
+        let db = indexed_store(AUDITED_COMPACT)?
+        defer db.close()
+        db.exec(USER_ROW)?
+        let m = clean_marker()?
+        let s = clean_scope("s")
+        provide { Upstream.Steady(false) } { assert attempt_delete(db, mut m) == "unavailable 1" }
+        provide { Upstream.Steady(true) } {
+            let clear = "DELETE FROM session_message"
+            let endless = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c"
+            // A caller that does not look at the failure still reports time.
+            for (then, reason) in [("SELECT 1", "conflict"), (endless.clone(), MAINTENANCE)] {
+                let (done, over): (Result<(), str>, bool) = locked_for(db, mut m, s, 200) {
+                    let _: Option<()> = try db.exec(clear)
+                    let _: Option<()> = try db.exec(then)
+                    .Err("conflict")
+                }
+                assert done == .Err(reason.clone()) && over == (then == endless)
+            }
+            // A reason found after the limit, by nothing the limit stopped, is kept; a success is not.
+            for (reason, expected) in [("not_deletable", "not_deletable"), ("", MAINTENANCE)] {
+                let (done, over): (Result<(), str>, bool) = locked_for(db, mut m, s, 50) {
+                    let _: Option<()> = try db.exec(clear)
+                    std.sys.Clock.sleep(std.time.millis(60))
+                    if reason.is_empty() { .Ok(()) } else { .Err(reason.clone()) }
+                }
+                assert done == .Err(expected.clone()) && over
+            }
+        }
+        assert read_all(db, "SELECT count(*) FROM session_message")? == "1"
+    }
+}
+
+/// Answers `write_space` by writing the database at `path`, as its OpenCode does.
+layer Upstream.Writing(path: str, later: bool): Upstream needs { cn.sqlite.Sqlite } {
+    fn alive(daemon: Daemon) -> bool { true }
+    fn write_space(daemon: Daemon, space: str, key: str, value: str) -> i64 fails { Stop } {
+        let db = cn.sqlite.Db.open(path, .Write) ?? fail Stop.Fallback("open")
+        defer db.close()
+        let text = "INSERT INTO space VALUES(?1,?2,?3,1) ON CONFLICT DO UPDATE SET value=?3, revision=revision+1 RETURNING revision"
+        let revision = db.one(text, [.Text(space.clone()), .Text(key.clone()), .Text(value.clone())], { r => r.int(0)? }) ?? fail Stop.Fallback("write")
+        // Another server writes just after.
+        if later { let _: Option<()> = try db.exec("UPDATE space SET value='other', revision=revision+1") }
+        revision
+    }
+}
+
+priv fn make_file(path: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(path, .Create)?
+    defer db.close()
+    db.exec("PRAGMA journal_mode=WAL")?
+    db.exec(AUDITED_COMPACT)?
+    db.exec(FENCE_DDL)?
+    db.exec("INSERT INTO session_v2(id, directory, project_id) VALUES('s','/repo','p'); INSERT INTO event_sequence VALUES('s', NULL)")?
+    db.exec(USER_ROW)?
+}
+
+priv fn delete_once(db: cn.sqlite.Db, mut m: Marker) -> Vec<Result<Pruned, str>> needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    let text = attempt_delete(db, mut m)
+    if text == "ok 0" { [.Ok(Pruned { message: "u", revision: "", removed: 1 })] } else { [.Err(text)] }
+}
+
+test "a file is written only while it is the one OpenCode writes" {
+    provide { cn.sqlite.Sqlite, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("clean-gate")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = std.path.join(dir.path(), "opencode.db")
+        make_file(path)?
+        let m = clean_marker()?
+        let file = file_identity(path) ?? ""
+        let bindings = std.sync.Mutex.new(Bindings.new())
+        defer { let _ = std.sync.Mutex.into_inner(move bindings) }
+        let daemon = m.daemon.clone()
+        let c = Candidate { path: path.clone(), blobs: .None, file: file.clone() }
+        // Only a write of the key after ours is worth another try.
+        for (revision, reason, again) in [(6i64, MAINTENANCE, true), (8, UNSUPPORTED, false), (7, "", false)] {
+            m.revision = revision
+            m.contended = false
+            assert opening(mut m, path, file, bindings) == reason && m.contended == again
+        }
+        provide { Upstream.Writing(path.clone(), false) } {
+            assert write_history(daemon, c, bindings, 1, { => false }, { db, mut m => delete_once(db, mut m) }) == [.Err("unavailable")]
+            assert write_history(daemon, c, bindings, 1, { => true }, { db, mut m => delete_once(db, mut m) }) == [.Ok(Pruned { message: "u", revision: "", removed: 1 })]
+        }
+        // Another server's value took the place of ours, until nobody waits any more.
+        provide { Upstream.Writing(path.clone(), true) } {
+            let asked: u64 = 0
+            let done = write_history(daemon, c, bindings, 2, { =>
+                asked += 1
+                asked < 5
+            }, { db, mut m => delete_once(db, mut m) })
+            assert done == [.Err("unavailable"), .Err("unavailable")] && asked == 5
+        }
+        // Another file, holding the same value, takes its place while the same daemon runs.
+        std.sys.Fs.rename(path, std.path.join(dir.path(), "moved.db"))?
+        make_file(path)?
+        m.revision = 7
+        assert opening(mut m, path, file_identity(path) ?? "", bindings) == UNSUPPORTED
+    }
+}
+
+priv fn opening(mut m: Marker, path: str, file: str, bindings: std.sync.Mutex<Bindings>) -> str needs { cn.sqlite.Sqlite, std.sys.Fs } {
+    let db = open_for_write(mut m, path, file, bindings) catch {
+        Stop.Blocked { reason } => return reason.clone()
+        Stop.Cancelled => return "cancelled"
+        Stop.Fallback { cause } => return cause.clone()
+        e => return "$e"
+    }
+    db.close()
+    ""
+}
+
+test "an earlier commit is not hidden, a slow slice is tried once more and two end the batch" {
+    provide { std.sys.Host } {
+        let ok: Result<Pruned, str> = .Ok(Pruned { message: "m", revision: "r", removed: 1 })
+        let busy: Result<Pruned, str> = .Err(MAINTENANCE)
+        assert keep_committed([ok.clone(), busy.clone()], [busy.clone(), busy.clone()]) == [ok.clone(), busy.clone()]
+        // Each letter is a slice: `t` out of time, `1` and `2` that many results, upper case past the limit,
+        // any other an immediate refusal.
+        for (script, expected) in [
+            ("t1t2", "ok,ok,ok"), ("tt", "$MAINTENANCE,$MAINTENANCE,$MAINTENANCE"), ("AA", "ok,ok,$MAINTENANCE"), ("x", "conflict,conflict,conflict"), ("1x", "ok,conflict,conflict"),
+        ] {
+            let at: u64 = 0
+            let done = in_slices(3) { _ =>
+                let step = script.byte(at)
+                at += 1
+                let results: Vec<Result<Pruned, str>> = if step == '2' { [ok.clone(), ok.clone()] } else { [ok.clone()] }
+                if step == 't' { (.Err(MAINTENANCE), true) } else if step == 'x' { (.Err("conflict"), true) } else { (.Ok(results), step == 'A') }
+            }
+            assert std.text.join([match r { .Ok(_) => "ok", .Err(reason) => reason.clone() } for r in done], ",") == expected && at == script.len()
+        }
+    }
+}
+
+test "a refused candidate leaves its message and not the others, and a lost receipt all of them" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let m = clean_marker()?
+        let s = clean_scope("s")
+        let db = clean_store()?
+        defer db.close()
+        let split = row_of(db, "split")?
+        let counted = prune_of("answer", ANSWER, .All)
+        counted.counts = .Some((2, 2))
+        let done = prune_batch(db, mut m, s, [prune_of("split", ANSWER, .All), counted])
+        assert done[0] == .Err("conflict") && done[1] is .Ok(_) && row_of(db, "split")? == split
+        assert read_all(db, "SELECT count(*) FROM session_part WHERE message_id='split'")? == "2"
+        assert prune_batch(db, mut m, s, [prune_of("split", SPLIT, .All), prune_of("split", SPLIT, .All)]) == [.Err("unavailable"), .Err("unavailable")]
+
+        for table in [
+            "CREATE TABLE kv(key TEXT, value TEXT, time_created INTEGER CHECK(0), time_updated INTEGER)",
+            "CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER, one INTEGER DEFAULT 1 UNIQUE ON CONFLICT IGNORE); INSERT INTO kv(key) VALUES('other')",
+        ] {
+            let db = clean_store()?
+            defer db.close()
+            db.exec("DROP TABLE kv; $table")?
+            let (answer, left) = (row_of(db, "answer")?, left_of(db)?)
+            assert prune_message(db, mut m, s, prune_of("answer", ANSWER, .All)) == .Err(UNSUPPORTED)
+            assert trim_history(db, mut m, clean_scope("t"), confirmed()) == .Err(UNSUPPORTED)
+            assert row_of(db, "answer")? == answer && left_of(db)? == left && read_all(db, "SELECT count(*) FROM blob_ref")? == "1"
+        }
+    }
+}
+
+const BLOB_V2_DDL: str = "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, session_id TEXT, hash TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL);
+    CREATE TABLE blob_ref_v2(session_id TEXT NOT NULL, message_id TEXT NOT NULL, blob_id TEXT NOT NULL REFERENCES blob_v2(id), seq INTEGER NOT NULL DEFAULT 0);"
+
+test "a blob file goes with its last reference only, or with a later write" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let m = clean_marker()?
+        let blob = std.text.repeat("a", 64)
+        for shared in [true, false] {
+            let dir = std.r#test.TempDir.with_prefix("clean-blob")?
+            defer std.r#test.TempDir.close(move dir)?
+            let s = clean_scope("s")
+            s.blobs = .Some(dir.path())
+            let file = std.path.join(dir.path(), blob)
+            let (left, back, stuck) = (std.text.repeat("1", 64), std.text.repeat("2", 64), std.text.repeat("3", 64))
+            for name in [blob.clone(), left.clone(), back.clone()] { std.sys.Fs.write(std.path.join(dir.path(), name), [0x89u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff])? }
+            if std.os.windows() {
+                let lock = std.sys.command("attrib")
+                lock.args = ["+R", file.replace("/", "\\")]
+                let _ = std.sys.Process.run(lock)?
+            }
+            // A folder that holds something cannot be deleted as a file.
+            std.sys.Fs.make_dir_all(std.path.join(std.path.join(dir.path(), stuck), "kept"))?
+            let db = clean_store()?
+            defer db.close()
+            db.exec("$BLOB_V2_DDL INSERT INTO blob_v2 VALUES('b','s','$blob','image/png',10),('back','t','$back','image/png',1); INSERT INTO blob_ref_v2 VALUES('s','answer','b',0)")?
+            if shared { db.exec("INSERT INTO blob_ref_v2 VALUES('s','other','b',0)")? }
+            for hash in [left.clone(), back.clone(), stuck.clone()] { db.exec("INSERT INTO kv VALUES('codenomad/freed-blob/$hash','true',1,1)")? }
+            assert prune_message(db, mut m, s, prune_of("answer", ANSWER, .All)) is .Ok(_)
+            assert std.sys.Fs.exists(file)? == shared && read_all(db, "SELECT count(*) FROM blob_v2 WHERE id='b'")? == if shared { "1" } else { "0" }
+            assert !std.sys.Fs.exists(std.path.join(dir.path(), left))? && std.sys.Fs.exists(std.path.join(dir.path(), back))?
+            assert read_all(db, "SELECT key FROM kv WHERE key LIKE 'codenomad/%'")? == "codenomad/freed-blob/$stuck"
+        }
+    }
+}
+
+priv fn confirmed() -> TrimRequest { TrimRequest { keep: "a", count: 3, revision: TRIM_BEFORE } }
+
+test "a trim's preview keeps what the plugin keeps" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = clean_store()?
+        defer db.close()
+        // The plugin's digests are those of the fixture alone.
+        db.exec("DELETE FROM session_part WHERE message_id='old'")?
+        for (change, revision, count, keep) in [
+            ("", "02208b24649b15424c19b340f35c9e7bf43a885fcdad53f1420448a92209a5c4", 3u64, "a"),
+            ("DELETE FROM session_message WHERE id='summary'", "47d4e82646a9deaa7c0e8555fd4b671e7d0199ecc8006b10845e61cb5f03ccf9", 5, "b"),
+            ("INSERT INTO session_message VALUES('idle','t','idle',45,1,1,'{}')", "10235dee2a8c0ea3ce208ffbd6567e3b1e1508e7ddafb1dee599efa23256b05b", 3, "a"),
+        ] {
+            db.exec(change)?
+            assert preview_trim(db, clean_scope("t"))? == "{\"status\":\"preview\",\"revision\":\"$revision\",\"count\":$count,\"keepID\":\"$keep\"}"
+        }
+        assert preview_trim(db, clean_scope("other"))? == blocked_json("unavailable")
+    }
+}
+
+test "a trim writes what the plugin writes, and a refused one leaves the history" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let m = clean_marker()?
+        let s = clean_scope("t")
+        provide { Upstream.Steady(true) } {
+            let db = clean_store()?
+            defer db.close()
+            let before = left_of(db)?
+            // The last check before `COMMIT`, after the deletes.
+            provide { Upstream.Steady(false) } { assert trim_history(db, mut m, s, confirmed()) == .Err("unavailable") }
+            assert left_of(db)? == before && read_all(db, "SELECT key FROM kv")? == ""
+            for _ in 0..2 { assert trim_history(db, mut m, s, confirmed()) == .Ok(Pruned { message: "a", revision: TRIM_AFTER, removed: 3 }) }
+            assert left_of(db)? == "shell,rules,a,reply,b,body80,body90,body100,body110,body120,body130,body140,body150,summary;reply,split,split"
+            assert read_all(db, "SELECT key||'='||value FROM kv")? == "${RECEIPTS}a5f3bd4bd3efad524f1aa065417ca67204819e689d4ec77f27bc3676252be6ff=\"$TRIM_AFTER\""
+            assert preview_trim(db, s)? == "{\"status\":\"preview\",\"revision\":\"$TRIM_AFTER\",\"count\":0,\"keepID\":null}"
+
+            for (change, keep, count, revision, reason) in [
+                ("", "b", 3u64, TRIM_BEFORE, "conflict"), ("", "a", 4, TRIM_BEFORE, "conflict"), ("", "a", 3, TRIM_AFTER, "conflict"),
+                ("", "a", 0, TRIM_BEFORE, "unavailable"), ("", "", 3, TRIM_BEFORE, "unavailable"), ("", "a", 3, "A", "unavailable"),
+                ("UPDATE session_message SET data='{\"content\":[1]}' WHERE id='reply'", "a", 3, TRIM_BEFORE, "conflict"),
+                // A key the plugin does not list; then parts that would stay behind their message.
+                ("CREATE TABLE extra(m TEXT REFERENCES session_message(id) ON DELETE CASCADE)", "a", 3, TRIM_BEFORE, UNSUPPORTED),
+                ("PRAGMA foreign_keys=OFF", "a", 3, TRIM_BEFORE, UNSUPPORTED),
+            ] {
+                let db = clean_store()?
+                defer db.close()
+                db.exec(change)?
+                let before = left_of(db)?
+                assert trim_history(db, mut m, s, TrimRequest { keep: keep.clone(), count, revision: revision.clone() }) == .Err(reason.clone())
+                assert left_of(db)? == before
+            }
+        }
+    }
+}
+
+test "idle markers go with the exchanges they close, without being counted" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never, Upstream.Steady(true) } {
+        let m = clean_marker()?
+        let s = clean_scope("t")
+        for (change, count) in [("", 2u64), ("DELETE FROM session_message WHERE id IN ('old','obsolete')", 0)] {
+            let db = clean_store()?
+            defer db.close()
+            db.exec("INSERT INTO session_message VALUES('done','t','idle',25,1,1,'{}'),('end','t','idle',210,1,1,'{}')")?
+            db.exec(change)?
+            let before = left_of(db)?
+            let preview = preview_trim(db, s)?
+            assert field_of(preview, "count")? == "$count"
+            let done = trim_history(db, mut m, s, TrimRequest { keep: "rules", count, revision: std.text.trim_matches(field_of(preview, "revision")?, "\"") })
+            if count == 0 { assert done == .Err("unavailable") && left_of(db)? == before } else {
+                assert done is .Ok(_) && left_of(db)?.starts_with("shell,rules,") && left_of(db)?.contains(",summary,end;")
+            }
+        }
+    }
+}
+
+/// A walk made before the lock must not be used once anything was committed after it.
+test "a commit made since the walk has it made again" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let dir = std.r#test.TempDir.with_prefix("clean-walk")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = std.path.join(dir.path(), "opencode.db")
+        let ours = cn.sqlite.Db.open(path, .Create)?
+        defer ours.close()
+        ours.exec("PRAGMA journal_mode=WAL")?
+        build_clean(ours)?
+        let m = clean_marker()?
+        let s = clean_scope("t")
+        let other = cn.sqlite.Db.open(path, .Write)?
+        defer other.close()
+        let before = left_of(ours)?
+        let walked = walk_history(ours, s)?
+        // A kept message changes: the rows the walk would remove are still the same.
+        other.exec("UPDATE session_message SET data='{\"content\":[1]}' WHERE id='reply'")?
+        assert trim_walked(ours, mut m, s, confirmed(), walked, false) == .None && left_of(ours)? == before
+        // The last attempt walks again under the lock: this walk still shows what was confirmed, so only a
+        // new one can see the change.
+        other.exec("UPDATE session_message SET data='{\"content\":[]}' WHERE id='reply'")?
+        let walked = walk_history(ours, s)?
+        other.exec("UPDATE session_message SET data='{\"content\":[2]}' WHERE id='reply'")?
+        assert trim_walked(ours, mut m, s, confirmed(), walked, true) == .Some(.Err("conflict")) && left_of(ours)? == before
+        // An uncommitted write of another holds the lock.
+        ours.busy_timeout(10)?
+        other.exec("BEGIN IMMEDIATE")?
+        assert trim_history(ours, mut m, s, confirmed()) == .Err(MAINTENANCE) && m.contended
+        other.exec("ROLLBACK")?
+        other.exec("UPDATE session_message SET data='{\"content\":[]}' WHERE id='reply'")?
+        assert trim_history(ours, mut m, s, confirmed()) is .Ok(_)
+    }
+}
+
+test "media still named elsewhere survives a trim" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Upstream.Steady(true) } {
+        let dir = std.r#test.TempDir.with_prefix("clean-media")?
+        defer std.r#test.TempDir.close(move dir)?
+        let s = clean_scope("t")
+        s.blobs = .Some(dir.path())
+        let db = clean_store()?
+        defer db.close()
+        db.exec("$BLOB_V2_DDL CREATE TABLE session_asset(session_id TEXT, message_id TEXT, blob_id TEXT REFERENCES blob_v2(id) ON DELETE SET NULL)")?
+        for (id, digit) in [("kept", "1"), ("shared", "2"), ("gone", "3")] {
+            let hash = std.text.repeat(digit, 64)
+            db.exec("INSERT INTO blob_v2 VALUES('$id','t','$hash','image/png',1)")?
+            std.sys.Fs.write(std.path.join(dir.path(), hash), [0u8])?
+        }
+        // `old` is removed, `a` is kept, `s` is another conversation; the same in the older tables.
+        let (legacy, gone) = (std.text.repeat("a", 64), std.text.repeat("3", 64))
+        db.exec("INSERT INTO blob_ref_v2 VALUES('t','old','kept',0),('t','a','kept',0),('t','old','shared',0),('s','answer','shared',0),('t','old','gone',0);
+            INSERT INTO session_asset VALUES('t','old','gone'),('t','a','kept');
+            INSERT INTO blob_ref VALUES('t','old','$legacy'),('t','old','$gone'); INSERT INTO blob VALUES('$gone', x'00')")?
+        let m = clean_marker()?
+        assert trim_history(db, mut m, s, confirmed()) is .Ok(_)
+        for (digit, there) in [("1", true), ("2", true), ("3", false)] { assert std.sys.Fs.exists(std.path.join(dir.path(), std.text.repeat(digit, 64)))? == there }
+        assert read_all(db, "SELECT id FROM blob_v2 ORDER BY 1")? == "kept,shared" && read_all(db, "SELECT message_id FROM session_asset")? == "a"
+        assert read_all(db, "SELECT message_id FROM blob_ref_v2 ORDER BY 1")? == "a,answer" && read_all(db, "SELECT hash FROM blob")? == legacy
+    }
+}

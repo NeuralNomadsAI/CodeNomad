@@ -1,0 +1,137 @@
+/// The lexical rules of Node's `path` that the gallery applies to stored file names, in the daemon's
+/// style. A name of a shape not reproduced here is left unnamed.
+namespace cn.server.sessions.history
+
+pub struct GalleryPaths { windows: bool, directory: str }
+
+/// `directory` is the location's, which every relative name starts from.
+pub fn GalleryPaths.new(directory: str, windows: bool) -> GalleryPaths fails { Stop } {
+    let p = GalleryPaths { windows, directory: directory.clone() }
+    if !p.is_rooted(directory) || p.segments(directory).any({ s => s == ".." }) { fail Stop.Fallback("gallery_path") }
+    p
+}
+
+priv fn GalleryPaths.is_sep(p: GalleryPaths, b: u8) -> bool { b == '/' || (p.windows && b == '\\') }
+
+priv fn GalleryPaths.joiner(p: GalleryPaths) -> str { if p.windows { "\\" } else { "/" } }
+
+/// The place of the first separator from `at`, or the end.
+priv fn GalleryPaths.next_sep(p: GalleryPaths, path: str, at: u64) -> u64 {
+    let i = at
+    while i < path.len() && !p.is_sep(path.byte(i)) { i += 1 }
+    i
+}
+
+priv fn GalleryPaths.segments(p: GalleryPaths, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < path.len() {
+        let end = p.next_sep(path, at)
+        let part = path[at..end].clone()
+        if !part.is_empty() && part != "." { out.push(part) }
+        at = end + 1
+    }
+    out
+}
+
+/// The `\\server\share\` a Windows name starts with, and what follows. `\\?\` and `\\.\` name devices.
+priv fn GalleryPaths.share(p: GalleryPaths, path: str) -> Option<(str, str)> {
+    if !p.windows || path.len() < 2 || !p.is_sep(path.byte(0)) || !p.is_sep(path.byte(1)) { return .None }
+    let server_end = p.next_sep(path, 2)
+    if server_end == path.len() { return .None }
+    let share_end = p.next_sep(path, server_end + 1)
+    let server = path[2..server_end].clone()
+    if ["", "?", "."].any({ s => s == server }) || share_end == server_end + 1 { return .None }
+    let rest = if share_end < path.len() { path[share_end + 1..].clone() } else { "" }
+    .Some(("\\\\$server\\${path[server_end + 1..share_end]}\\", rest))
+}
+
+/// Whether `path` starts at a drive or a share on Windows, at the root elsewhere.
+priv fn GalleryPaths.is_rooted(p: GalleryPaths, path: str) -> bool {
+    if !p.windows { return path.starts_with("/") }
+    p.share(path).is_some() || (path.len() >= 3 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && p.is_sep(path.byte(2)))
+}
+
+pub fn GalleryPaths.is_absolute(p: GalleryPaths, path: str) -> bool { (!path.is_empty() && p.is_sep(path.byte(0))) || p.is_rooted(path) }
+
+/// `path.normalize`; `.None` where it does something not reproduced here.
+pub fn GalleryPaths.normalize(p: GalleryPaths, path: str) -> Option<str> {
+    if path.is_empty() { return .Some(".") }
+    let (root, rest) = ("", path.clone())
+    if p.share(path) is .Some(share) {
+        root = share.0.clone()
+        rest = share.1.clone()
+    } else if p.windows && p.is_rooted(path) {
+        root = "${path[..2]}\\"
+        rest = path[3..].clone()
+    } else if p.is_sep(path.byte(0)) {
+        // A second separator starts a share or a device, and this one is not a share.
+        if p.windows && path.len() > 1 && p.is_sep(path.byte(1)) { return .None }
+        root = p.joiner()
+        rest = path[1..].clone()
+    }
+    // Node reads a colon as a drive or a device, and keeps a trailing separator.
+    if (p.windows && rest.contains(":")) || (!rest.is_empty() && p.is_sep(rest.byte(rest.len() - 1))) { return .None }
+    let parts: Vec<str> = []
+    for part in p.segments(rest) {
+        if part != ".." { parts.push(part.clone()) }
+        else if !parts.is_empty() && parts[parts.len() - 1] != ".." { let _ = parts.try_pop() }
+        else if root.is_empty() { parts.push(part.clone()) }
+    }
+    let joined = std.text.join(parts, p.joiner())
+    .Some(if root.is_empty() && joined.is_empty() { "." } else { "$root$joined" })
+}
+
+/// `resolveName`: the file a stored name designates.
+pub fn GalleryPaths.resolve(p: GalleryPaths, name: str) -> Option<str> {
+    if name.is_empty() { return .None }
+    // Node only normalizes an absolute name: without a drive it stays without one.
+    if p.is_absolute(name) { return p.normalize(name) }
+    let end = p.directory.len()
+    while end > 0 && p.is_sep(p.directory.byte(end - 1)) { end -= 1 }
+    p.normalize("${p.directory[..end]}${p.joiner()}$name")
+}
+
+/// The form two names of one file compare in.
+pub fn GalleryPaths.norm(p: GalleryPaths, path: str) -> Option<str> {
+    let path = p.normalize(path) ?? return .None
+    .Some(if p.windows { std.text.lower(path) } else { path })
+}
+
+/// Whether two normalized names are of one file.
+pub fn GalleryPaths.is_same(p: GalleryPaths, a: str, b: str) -> bool { a == b || (p.windows && std.text.lower(a) == std.text.lower(b)) }
+
+priv fn GalleryPaths.base_name(p: GalleryPaths, file: str) -> str {
+    let end = file.len()
+    while end > 0 && p.is_sep(file.byte(end - 1)) { end -= 1 }
+    let from = end
+    while from > 0 && !p.is_sep(file.byte(from - 1)) { from -= 1 }
+    file[from..end].clone()
+}
+
+/// The length of `path.extname`.
+priv fn GalleryPaths.extension(p: GalleryPaths, file: str) -> u64 {
+    let name = p.base_name(file)
+    let at = name.rfind(".") ?? 0
+    if at == 0 || name == ".." { 0 } else { name.len() - at }
+}
+
+/// The compared form of the file without its extension.
+pub fn GalleryPaths.stem(p: GalleryPaths, file: str) -> Option<str> {
+    if !file.is_empty() && p.is_sep(file.byte(file.len() - 1)) { return .None }
+    p.norm(file[..file.len() - p.extension(file)])
+}
+
+/// The file's name without its extension.
+pub fn GalleryPaths.label(p: GalleryPaths, file: str) -> str {
+    let name = p.base_name(file)
+    slice_utf16(name[..name.len() - p.extension(file)], 0, 128)
+}
+
+/// The path of a normalized file under the directory, when it is under it.
+pub fn GalleryPaths.inside(p: GalleryPaths, file: str) -> Option<str> {
+    let (parts, base) = (p.segments(file), p.segments(p.directory))
+    if parts.len() <= base.len() { return .None }
+    for i in 0..base.len() { if !p.is_same(parts[i], base[i]) { return .None } }
+    .Some(std.text.join([parts[i].clone() for i in base.len()..parts.len()], p.joiner()))
+}

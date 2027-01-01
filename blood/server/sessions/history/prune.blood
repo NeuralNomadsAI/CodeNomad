@@ -1,0 +1,287 @@
+/// The technical prune (`transaction.ts`): removes tool and reasoning parts of one answer, or of many in
+/// short locks, and leaves the plugin's receipts.
+namespace cn.server.sessions.history
+
+/// `storageKey("pruning/receipt/")`: the plugin's own rows, so a retry is answered whichever of the two
+/// did the work.
+const RECEIPTS: str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/"
+/// The blob files writes have freed and not deleted yet, one `kv` row each, so that none is lost.
+const FREED: str = "codenomad/freed-blob/"
+/// One lock of a batch.
+const SLICE_BYTES: i64 = 16 * 1024 * 1024
+const PRUNE_SLICE_NS: u64 = 40000000
+/// Lets a write OpenCode is waiting to make go between two locks.
+const BETWEEN_SLICES_MS: i64 = 30
+/// How long a batch leaves the lock free after a slow slice.
+const AFTER_SLOW_MS: i64 = 500
+/// `PRUNE_BATCH_MAX`.
+const PRUNE_BATCH: u64 = 512
+
+/// What the plugin's request schemas accept, checked before anything opens.
+priv fn is_valid(session: str, r: PruneRequest) -> bool {
+    let picked = match r.pick {
+        .Indexes { list } => {
+            let seen: Set<u64> = Set.new()
+            let distinct = true
+            for i in list { if i > 100000 || !seen.insert(i) { distinct = false } }
+            distinct && !list.is_empty()
+        }
+        .All => true
+        .Only { kind } => kind == "tool" || kind == "reasoning"
+    }
+    picked && is_clean_id(session) && is_clean_id(r.message) && is_hex64(r.revision)
+}
+
+/// The plugin's `prune` and `pruneAll` RPCs.
+pub fn prune_message(db: cn.sqlite.Db, mut m: Marker, s: CleanScope, r: PruneRequest) -> Result<Pruned, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    if !is_valid(s.session, r) { return .Err("unavailable") }
+    let (done, _) = locked_for(db, mut m, s, PRUNE_HELD_MS) { apply_prune(db, s, r) }
+    if done is .Ok(_) { reclaim_blobs(db, s.blobs) }
+    done
+}
+
+/// `pruneBoundBatchMessages`: one result per request, in order.
+pub fn prune_batch(db: cn.sqlite.Db, mut m: Marker, s: CleanScope, list: Vec<PruneRequest>) -> Vec<Result<Pruned, str>>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    let named: Set<str> = Set.new()
+    for r in list { let _ = named.insert(r.message.clone()) }
+    if list.len() > PRUNE_BATCH || named.len() != list.len() || !list.all({ r => is_valid(s.session, r) }) {
+        return [.Err("unavailable") for _ in list]
+    }
+    let done = in_slices(list.len()) { from => locked_for(db, mut m, s, PRUNE_HELD_MS) { prune_slice(db, s, list, from) } }
+    if done.any({ r => r is .Ok(_) }) { reclaim_blobs(db, s.blobs) }
+    done
+}
+
+/// Takes `total` requests slice by slice. `slice` is given how many are done, and returns the next
+/// results and whether it held the lock past its limit.
+pub fn in_slices(total: u64, slice: |u64| -> (Result<Vec<Result<Pruned, str>>, str>, bool)) -> Vec<Result<Pruned, str>> needs { std.sys.Clock } {
+    let out: Vec<Result<Pruned, str>> = []
+    // Slices in a row that held the lock past its limit. Two end the batch.
+    let slow: u64 = 0
+    while out.len() < total {
+        let ended: Option<str> = .None
+        if slow == 2 { ended = .Some(MAINTENANCE) } else {
+            // After a slow one, OpenCode's waiting writes pass first.
+            if slow > 0 { std.sys.Clock.sleep(std.time.millis(AFTER_SLOW_MS)) }
+            else if !out.is_empty() { std.sys.Clock.sleep(std.time.millis(BETWEEN_SLICES_MS)) }
+            let (done, over) = slice(out.len())
+            slow = if over { slow + 1 } else { 0 }
+            match done {
+                .Ok(list) => out.append_cloned(list)
+                // Out of time, so rolled back whole: once more.
+                .Err(reason) => if reason != MAINTENANCE || slow != 1 { ended = .Some(reason.clone()) }
+            }
+        }
+        if ended is .Some(reason) { while out.len() < total { out.push(.Err(reason.clone())) } }
+    }
+    out
+}
+
+/// Whole messages under one lock from the `from`th, each behind a savepoint so that a refused one rolls
+/// back alone.
+priv fn prune_slice(db: cn.sqlite.Db, s: CleanScope, list: Vec<PruneRequest>, from: u64) -> Result<Vec<Result<Pruned, str>>, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let started = std.sys.Clock.now()
+    let read: i64 = 0
+    let done: Vec<Result<Pruned, str>> = []
+    for i in from..list.len() {
+        let one = try { prune_saved(db, s, list[i], mut read)? } catch { e => return .Err(write_refusal(e)) }
+        // Busy or stopped: not this message's fault, so the slice ends. Without its transaction, later
+        // messages would be written unfenced.
+        if one is .Err(reason) && (reason == MAINTENANCE || db.is_autocommit()) { return .Err(reason.clone()) }
+        done.push(one)
+        if read >= SLICE_BYTES || std.sys.Clock.now() - started >= PRUNE_SLICE_NS { break }
+    }
+    .Ok(done)
+}
+
+priv fn prune_saved(db: cn.sqlite.Db, s: CleanScope, r: PruneRequest, mut read: i64) -> Result<Pruned, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.sqlite.Error } {
+    db.exec("SAVEPOINT prune_item")?
+    read += db.first("SELECT ${bytes_sql(s.split)} FROM session_message raw WHERE session_id=? AND id=?", [.Text(s.session.clone()), .Text(r.message.clone())]) { x => x.int(0)? }? ?? 0
+    let one = apply_prune(db, s, r)
+    if one is .Err(reason) {
+        if reason == MAINTENANCE || db.is_autocommit() { return one }
+        db.exec("ROLLBACK TO SAVEPOINT prune_item")?
+    }
+    db.exec("RELEASE SAVEPOINT prune_item")?
+    one
+}
+
+/// `canonicalContent` of the request, which names its receipt.
+priv fn receipt_key(session: str, r: PruneRequest) -> str {
+    let (message, tail) = (json_str(r.message), "\"revision\":${json_str(r.revision)},\"sessionID\":${json_str(session)}}")
+    let named = match r.pick {
+        .Indexes { list } => {
+            let sorted = list.clone()
+            sorted.sort()
+            "{\"indexes\":[${std.text.join(["$i" for i in sorted], ",")}],\"messageID\":$message,$tail"
+        }
+        .Only { kind } => "{\"messageID\":$message,\"only\":${json_str(kind)},$tail"
+        .All => "{\"allTechnical\":true,\"messageID\":$message,$tail"
+    }
+    "$RECEIPTS${sha_hex(named)}"
+}
+
+priv fn apply_prune(db: cn.sqlite.Db, s: CleanScope, r: PruneRequest) -> Result<Pruned, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    // Nobody can call a write back once it holds the lock.
+    let done = provide { Cancel.Never } { try { remove_parts_of(db, s, r)? } catch {
+        Stop.Blocked { reason } => return .Err(reason.clone())
+        Stop.Cancelled => return .Err(MAINTENANCE)
+        Stop.Fallback { .. } => return .Err(UNSUPPORTED)
+        e => return .Err(write_refusal(e))
+    } }
+    .Ok(done)
+}
+
+/// `applyPruneInTransaction`. The caller rolls back when it fails.
+priv fn remove_parts_of(db: cn.sqlite.Db, s: CleanScope, r: PruneRequest) -> Pruned
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Cancel } fails { cn.sqlite.Error, Stop } {
+    let key = receipt_key(s.session, r)
+    let receipt = db.first("SELECT value FROM kv WHERE key=?", [.Text(key.clone())]) { x => if x.kind(0) == .Text { x.text(0)? } else { "" } }?
+    if receipt is .Some(receipt) && !receipt.is_empty() { return read_receipt(receipt, r.message)? }
+    verify_schema(db)?
+    // Its layout may have changed since the scope was read.
+    let s = s.clone()
+    s.split = detect_split(db)?
+    let plan = plan_prune(db, s, r)?
+    let owner: Vec<cn.sqlite.Value> = [.Text(s.session.clone()), .Text(r.message.clone())]
+    let inline = db.first("SELECT data FROM session_message WHERE session_id=? AND id=?", owner) { x => x.text(0)? }? ?? fail refuse("conflict")
+    let in_parts = if s.split { remove_split_parts(db, s.session, r.message, plan.indexes)? } else { 0 }
+    // `json_remove` leaves what is kept as it is stored; later positions go first, so earlier ones hold.
+    let paths = [i - in_parts for i in plan.indexes if i >= in_parts]
+    paths.sort_by({ a, b => b.cmp(a) })
+    let content = if paths.is_empty() { "json_remove(data)" } else { "data" }
+    let from: u64 = 0
+    while from < paths.len() {
+        let to = std.num.min(from + 500, paths.len())
+        content = "json_remove($content${std.text.join([",'$$.content[${paths[i]}]'" for i in from..to], "")})"
+        from = to
+    }
+    // Written even when only split parts went: it reindexes the message.
+    owner.push(.Text(inline))
+    if db.run("UPDATE session_message SET data=$content WHERE session_id=? AND id=? AND data=?", owner)? != 1 { fail refuse("conflict") }
+    release_blobs(db, s, r.message, plan.freed)?
+    let out = Pruned { message: r.message.clone(), revision: plan.revision.clone(), removed: plan.indexes.len() }
+    // Hashes, counts and IDs only, never removed content.
+    store_receipt(db, key, pruned_json(.Ok(out.clone())))?
+    out
+}
+
+priv fn read_receipt(text: str, message: str) -> Pruned fails { Stop } {
+    let doc = parse_doc(text) catch { _ => fail unsupported() }
+    let n = doc.root()
+    let removed = (n.get("removedCount") ?? fail unsupported()).as_u64() ?? 0
+    let revision = str_at(n, "revision") ?? ""
+    if str_at(n, "status") != .Some("pruned") || !is_hex64(revision) || removed == 0 || str_at(n, "messageID") != .Some(message.clone()) { fail unsupported() }
+    Pruned { message: message.clone(), revision, removed }
+}
+
+/// A trigger's `RAISE(IGNORE)` would drop the row silently: a write never commits without it.
+priv fn store_receipt(db: cn.sqlite.Db, key: str, value: str) needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.sqlite.Error, Stop } {
+    let now = std.sys.Clock.wall().ns / 1000000
+    if db.run("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?1,?2,?3,?3)", [.Text(key.clone()), .Text(value.clone()), .Int(now)])? != 1 { fail unsupported() }
+}
+
+/// Removes the split parts at `indexes`; the others keep their ordinals. Returns how many content
+/// positions the split parts took.
+priv fn remove_split_parts(db: cn.sqlite.Db, session: str, message: str, indexes: Vec<u64>) -> u64
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let ordinals = db.all("SELECT ordinal FROM session_part WHERE message_id=? AND session_id=? ORDER BY ordinal LIMIT ${MAX_PARTS + 1}",
+        [.Text(message.clone()), .Text(session.clone())]) { r => r.int(0)? }?
+    if ordinals.len().to_i64() > MAX_PARTS { fail unsupported() }
+    for i in indexes {
+        if i >= ordinals.len() { continue }
+        if db.run("DELETE FROM session_part WHERE message_id=? AND session_id=? AND ordinal=?", [.Text(message.clone()), .Text(session.clone()), .Int(ordinals[i])])? != 1 { fail unsupported() }
+    }
+    ordinals.len()
+}
+
+/// The media tables a write releases from, refused where the plugin refuses them.
+priv fn writable_store(db: cn.sqlite.Db, blobs: Option<str>) -> BlobStore needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let store = BlobStore.inspect(db, blobs)?
+    if store.unknown || (store.v2 && blobs.is_none()) { fail unsupported() }
+    store
+}
+
+priv fn returned(db: cn.sqlite.Db, sql: str, args: [cn.sqlite.Value]) -> Vec<str> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.all(sql, args, { r => r.text(0)? })?
+}
+
+/// Drops the message's references to `hashes`, then the blobs nothing else keeps, as native `syncRefs`.
+priv fn release_blobs(db: cn.sqlite.Db, s: CleanScope, message: str, hashes: Vec<str>)
+    needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.sqlite.Error, Stop } {
+    if hashes.is_empty() { return }
+    let store = writable_store(db, s.blobs)?
+    for hash in hashes {
+        let args: Vec<cn.sqlite.Value> = [.Text(s.session.clone()), .Text(message.clone()), .Text(hash.clone())]
+        if store.v2 && store.v2_refs {
+            collect_v2(db, returned(db, "DELETE FROM blob_ref_v2 WHERE session_id=? AND message_id=? AND blob_id IN (SELECT id FROM blob_v2 WHERE hash=?) RETURNING blob_id", args)?)?
+        }
+        if store.legacy && store.legacy_refs {
+            let _ = db.run("DELETE FROM blob_ref WHERE session_id=? AND message_id=? AND hash=?", args)?
+            collect_legacy(db, hash)?
+        }
+    }
+}
+
+/// `releaseTrimmedMedia`: drops the references of the messages `removed` selects (session `?1`, before
+/// `?2`), then the blobs nothing else keeps.
+priv fn release_removed(db: cn.sqlite.Db, s: CleanScope, before: i64, removed: str)
+    needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.sqlite.Error, Stop } {
+    let store = writable_store(db, s.blobs)?
+    let args: Vec<cn.sqlite.Value> = [.Text(s.session.clone()), .Int(before)]
+    let gone = "WHERE session_id=?1 AND message_id IN (SELECT id FROM session_message WHERE $removed)"
+    if store.v2 && store.v2_refs { collect_v2(db, returned(db, "DELETE FROM blob_ref_v2 $gone RETURNING blob_id", args)?)? }
+    if store.legacy && store.legacy_refs {
+        for hash in returned(db, "DELETE FROM blob_ref $gone RETURNING hash", args)? { collect_legacy(db, hash)? }
+    }
+}
+
+priv fn collect_legacy(db: cn.sqlite.Db, hash: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let _ = db.run("DELETE FROM blob WHERE hash=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?1)", [.Text(hash.clone())])?
+}
+
+/// Deletes the blobs of `ids` that no reference keeps, and lists their files under `FREED`.
+priv fn collect_v2(db: cn.sqlite.Db, ids: Vec<str>) needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.sqlite.Error } {
+    let now = std.sys.Clock.wall().ns / 1000000
+    for id in ids {
+        for hash in returned(db, "DELETE FROM blob_v2 WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM blob_ref_v2 WHERE blob_id=?1) RETURNING hash", [.Text(id.clone())])? {
+            let _ = db.run("INSERT OR IGNORE INTO kv(key,value,time_created,time_updated) VALUES(?1,'true',?2,?2)", [.Text("$FREED$hash"), .Int(now)])?
+        }
+    }
+}
+
+/// Deletes the files listed under `FREED`, by this write or an earlier one, each under a brief lock and
+/// only while no row names it, as OpenCode's `BlobStore.reclaim` does. A file that stays is listed until a
+/// later write.
+priv fn reclaim_blobs(db: cn.sqlite.Db, blobs: Option<str>) needs { cn.sqlite.Sqlite, std.sys.Fs } {
+    let store = BlobStore.inspect(db, blobs) ?? return
+    let .Some(dir) = store.dir else { return }
+    if !store.v2 || store.unknown { return }
+    // `0` follows `/`: every key under the prefix.
+    let keys = returned(db, "SELECT key FROM kv WHERE key>? AND key<'codenomad/freed-blob0'", [.Text(FREED)]) ?? return
+    let done: Vec<str> = []
+    for key in keys {
+        if (try db.exec("BEGIN IMMEDIATE")) is .Err(_) { break }
+        let hash = key[FREED.len()..].clone()
+        // Checked under the lock: a reference that came back keeps its file.
+        let gone = match (try db.first("SELECT 1 FROM blob_v2 WHERE hash=?", [.Text(hash.clone())], { r => r.int(0)? })) {
+            .Ok(.Some(_)) => true
+            .Ok(.None) => !is_hex64(hash) || delete_blob_file(std.path.join(dir, hash))
+            .Err(_) => false
+        }
+        db.roll_back()
+        if gone { done.push(key.clone()) }
+    }
+    if done.is_empty() { return }
+    let _: Option<i64> = try db.run("DELETE FROM kv WHERE key IN (SELECT value FROM json_each(?))", [.Text("[${std.text.join([json_str(k) for k in done], ",")}]")])
+}
+
+/// Whether no file is left at `file`.
+priv fn delete_blob_file(file: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.remove(file)) { .Ok(_) => true, .Err(e) => e.kind == .NotFound }
+}

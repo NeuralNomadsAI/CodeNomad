@@ -1,0 +1,403 @@
+/// What a cleanup reads before it writes: the preview of one answer (`preview`, `planner.ts`), the plan
+/// of a prune (`planPrune`) and the answers of a session it can clean. Read only.
+namespace cn.server.sessions.history
+
+/// The session a cleanup may touch, which must still be where the caller owns it, and its storage.
+pub struct CleanScope { pub session: str, pub directory: str, pub project: str, pub split: bool, pub blobs: Option<str> }
+
+/// 1 to 256 UTF-16 units: the plugin's `id` schema.
+pub fn is_clean_id(id: str) -> bool {
+    let units = utf16_len(id)
+    units > 0 && units <= 256
+}
+
+/// The statements that read the answers of one session.
+pub linear struct AnswerReader { row: cn.sqlite.Stmt, reader: Reader }
+
+pub fn AnswerReader.open(db: cn.sqlite.Db, split: bool) -> AnswerReader needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let row = db.prepare("SELECT CASE WHEN octet_length(raw.data)<=$MESSAGE_LIMIT THEN raw.data END, ${bytes_sql(split)}
+        FROM session_message raw JOIN session_v2 s ON s.id=raw.session_id
+        WHERE raw.id=? AND raw.session_id=? AND raw.type='assistant' AND s.directory=? AND s.project_id=? AND s.workspace_id IS NULL")?
+    errdefer row.finalize()
+    AnswerReader { reader: Reader.open(db, split)?, row }
+}
+
+pub fn AnswerReader.close(move r: AnswerReader) needs { cn.sqlite.Sqlite } {
+    let AnswerReader { row, reader } = move r
+    row.finalize()
+    reader.close()
+}
+
+/// An answer as it is stored, its unpaired surrogates masked, with its stored size. `.None` when it is
+/// not there, not an answer of this session, or larger than cleanup reads.
+priv fn AnswerReader.stored(r: AnswerReader, db: cn.sqlite.Db, s: CleanScope, id: str) -> Option<(str, i64)>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    r.row.bind([.Text(id.clone()), .Text(s.session.clone()), .Text(storage_directory(s.directory, std.os.windows())), .Text(s.project.clone())])?
+    if !r.row.step()? { return .None }
+    let raw = r.row.opt_text(0)? ?? return .None
+    let bytes = r.row.int(1)?
+    if bytes > MESSAGE_LIMIT { return .None }
+    let text = merged(db, r.reader, s.session, "assistant", id, .Some(move raw)) catch {
+        Stop.Blocked { .. } => return .None
+        _ => ?
+    }
+    let masked = mask_for_writing(text) ?? text
+    let doc = parse_doc(masked) catch { _ => {
+        if refused_json(db, masked)? is .Blocked(_) { return .None }
+        fail Stop.Fallback("cleanup_json")
+    } }
+    // A repeated key, or text holding the mark itself, could not be written back.
+    let budget: u64 = 1 << 40
+    if !admit(doc.root(), mut budget) { fail Stop.Fallback("cleanup_json") }
+    if masked_key(doc.root()) { fail Stop.Fallback("cleanup_surrogate_key") }
+    .Some((masked.clone(), bytes))
+}
+
+/// An answer as native reads return it.
+enum Answer {
+    Read { json: str }
+    /// Absent, or too large once its media are inlined.
+    Missing
+    /// It names media this storage cannot give.
+    Unsupported
+}
+
+/// `projectStoredMedia` for an answer: each media reference of a tool becomes what native reads put
+/// there, within `MESSAGE_LIMIT`, which is checked before any blob is loaded.
+priv fn with_media(db: cn.sqlite.Db, s: CleanScope, text: str, stored: i64) -> Answer
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let doc = parse_doc(text) catch { _ => fail Stop.Fallback("cleanup_json") }
+    let content = doc.root().get("content")
+    let out = std.bytes.Bytes.new()
+    let refs: Vec<MediaRef> = []
+    let listed = if content is .Some(list) { list.is_array() } else { false }
+    if listed && content is .Some(list) {
+        out.push_str("{\"content\":")
+        let items = std.bytes.Bytes.new()
+        let base = out.len()
+        write_list(list, mut items, mut refs) { n, mut o, mut r => write_part(n, [], mut o, mut r) }
+        out.push_bytes(items)
+        for i in 0..refs.len() {
+            refs[i].start += base
+            refs[i].end += base
+        }
+        let rest = std.bytes.Bytes.new()
+        write_object(doc.root(), ["content"], [], mut rest)
+        out.push_byte(if rest.len() > 2 { ',' } else { '}' })
+        if rest.len() > 2 { out.push_bytes(rest.view_range(1, rest.len())) }
+    } else { wire(doc.root(), mut out) }
+    let bytes = std.num.max(unmask_lone_surrogates(std.text.from_utf8_lossy(out)).len(), stored.to_u64())
+    let limit = MESSAGE_LIMIT.to_u64()
+    if refs.is_empty() { return if bytes > limit { .Missing } else { .Read(out.into_str_lossy()) } }
+    let store = BlobStore.inspect(db, s.blobs)?
+    store.check() catch { Stop.Blocked { .. } => return .Unsupported, _ => ? }
+    let hashes: Vec<str> = []
+    for m in refs { if !hashes.contains(m.hash) { hashes.push(m.hash.clone()) } }
+    let found = store.find(db, hashes)?
+    for i in 0..refs.len() {
+        refs[i].blob = found.get_cloned(refs[i].hash)
+        bytes = (bytes + refs[i].len()).saturating_sub(refs[i].end - refs[i].start)
+    }
+    if bytes > limit { return .Missing }
+    let whole = std.bytes.Bytes.with_capacity(bytes)
+    let at: u64 = 0
+    for m in refs {
+        whole.push_bytes(out.view_range(at, m.start))
+        at = m.end
+        if m.blob is .Some(blob) {
+            whole.push_str(m.before)
+            whole.push_str(std.enc.base64_str(store.read(db, m.hash, blob)?, .Standard))
+            whole.push_str(m.after)
+        } else { whole.push_str(m.missing) }
+    }
+    whole.push_bytes(out.view_range(at, out.len()))
+    .Read(whole.into_str_lossy())
+}
+
+/// Whether this is a finished answer whose every part `previewContent` accepts.
+priv fn is_cleanable(root: std.json.DocNode) -> bool {
+    let completed = ((root.get("time") ?? return false).get("completed") ?? return false).as_f64() ?? return false
+    let content = root.get("content") ?? return false
+    if !std.f64.is_finite(completed) || completed <= 0.0 || !content.is_array() || content.len() > 100001 { return false }
+    let it = content.elems()
+    while it.next(content) is .Some(part) {
+        let kind = str_at(part, "type") ?? return false
+        if kind == "tool" { if !has_ended(part) { return false } }
+        else if kind != "text" && kind != "reasoning" { return false }
+    }
+    true
+}
+
+/// Whether a tool call has ended.
+priv fn has_ended(tool: std.json.DocNode) -> bool {
+    let status = str_at(tool.get("state") ?? return false, "status")
+    status == .Some("completed") || status == .Some("error")
+}
+
+/// Byte length of `JSON.stringify` of a masked value.
+priv fn written_len(n: std.json.DocNode) -> u64 {
+    let out = std.bytes.Bytes.new()
+    stringify(n, mut out)
+    unmask_lone_surrogates(out.into_str_lossy()).len()
+}
+
+/// `revision` of `planner.ts`: SHA-256 of the content as OpenCode projects it, keys sorted, without the
+/// parts at `removed`.
+priv fn revision_of(content: std.json.DocNode, removed: Set<u64>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    let at: u64 = 0
+    let it = content.elems()
+    while it.next(content) is .Some(part) {
+        if !removed.contains(at) {
+            if out.len() > 1 { out.push_byte(',') }
+            push_projected(part, mut out)
+        }
+        at += 1
+    }
+    out.push_byte(']')
+    sha_hex(unmask_lone_surrogates(out.into_str_lossy()))
+}
+
+priv fn canonical_field(key: str, value: std.json.DocNode) -> Field {
+    let out = std.bytes.Bytes.new()
+    canonical(value, mut out)
+    Field { key: key.clone(), json: out.into_str_lossy() }
+}
+
+priv fn push_sorted(fields: Vec<Field>, mut out: std.bytes.Bytes) {
+    out.push_byte('{')
+    let places = key_order([f.key.clone() for f in fields], true)
+    for i in 0..places.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, fields[places[i]].key)
+        out.push_byte(':')
+        out.push_str(fields[places[i]].json)
+    }
+    out.push_byte('}')
+}
+
+/// A part with the names OpenCode gives those written before 2.1 (`SessionLegacy.part`).
+priv fn push_projected(part: std.json.DocNode, mut out: std.bytes.Bytes) {
+    let kind = str_at(part, "type") ?? ""
+    let renamed = match kind { "text" | "reasoning" => "state", "tool" => "providerState", _ => "" }
+    let native = part.get("native")
+    if native.is_none() && !renamed.is_empty() { native = part.get(renamed) }
+    let result: Option<std.json.DocNode> = if kind == "tool" { part.get("providerResultState") } else { .None }
+    let fields: Vec<Field> = []
+    each_member(part) { key, value =>
+        if key != "native" && key != renamed && !(kind == "tool" && key == "providerResultState") { fields.push(canonical_field(key, value)) }
+    }
+    // A result's native data merges into the tool's.
+    if result is .Some(result) && result.is_object() {
+        let merged: Vec<Field> = []
+        if native is .Some(native) && native.is_object() {
+            each_member(native) { key, value => if result.get(key).is_none() { merged.push(canonical_field(key, value)) } }
+        }
+        each_member(result) { key, value => merged.push(canonical_field(key, value)) }
+        let json = std.bytes.Bytes.new()
+        push_sorted(merged, mut json)
+        fields.push(Field { key: "native", json: json.into_str_lossy() })
+    } else if native is .Some(native) { fields.push(canonical_field("native", native)) }
+    push_sorted(fields, mut out)
+}
+
+/// The reply of the plugin's `preview` RPC.
+pub fn preview_answer(db: cn.sqlite.Db, s: CleanScope, id: str) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let r = AnswerReader.open(db, s.split)?
+    defer r.close()
+    let (text, stored) = r.stored(db, s, id)? ?? return blocked_json("unavailable")
+    let json = match with_media(db, s, text, stored)? {
+        .Read { json } => json.clone()
+        .Missing => return blocked_json("unavailable")
+        .Unsupported => return blocked_json(UNSUPPORTED)
+    }
+    let doc = parse_doc(json) catch { _ => fail Stop.Fallback("cleanup_json") }
+    if !is_cleanable(doc.root()) { return blocked_json("not_deletable") }
+    let content = doc.root().get("content") ?? return blocked_json("not_deletable")
+    let parts: Vec<str> = []
+    let at: u64 = 0
+    let it = content.elems()
+    while it.next(content) is .Some(part) {
+        let kind = str_at(part, "type") ?? ""
+        if kind != "text" { parts.push("{\"index\":$at,\"type\":\"$kind\",\"bytes\":${written_len(part)}}") }
+        at += 1
+    }
+    "{\"status\":\"preview\",\"revision\":\"${revision_of(content, Set.new())}\",\"liveMutation\":true,\"parts\":[${std.text.join(parts, ",")}]}"
+}
+
+/// Which technical parts a prune removes.
+@derive(Eq)
+pub enum Pick {
+    Indexes { list: Vec<u64> }
+    All
+    /// Every `tool` or every `reasoning` part.
+    Only { kind: str }
+}
+
+/// What to remove from one answer.
+pub struct PruneRequest {
+    pub message: str
+    /// Revision of the content the user saw.
+    pub revision: str
+    pub pick: Pick
+    /// The tool and reasoning parts a batch candidate expects.
+    pub counts: Option<(u64, u64)> = .None
+}
+
+pub struct PrunePlan {
+    /// Positions in the message's content, split parts first.
+    pub indexes: Vec<u64>
+    /// Revision of the content once they are gone.
+    pub revision: str
+    /// The blobs only those parts name.
+    pub freed: Vec<str>
+}
+
+/// `applyPruneInTransaction` up to its writes. A refusal is `Blocked` with the plugin's reason.
+pub fn plan_prune(db: cn.sqlite.Db, s: CleanScope, req: PruneRequest) -> PrunePlan
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let r = AnswerReader.open(db, s.split)?
+    defer r.close()
+    let (text, stored) = r.stored(db, s, req.message)? ?? fail refuse("not_deletable")
+    let json = match with_media(db, s, text, stored)? {
+        .Read { json } => json.clone()
+        .Missing => fail refuse("not_deletable")
+        .Unsupported => fail unsupported()
+    }
+    let doc = parse_doc(json) catch { _ => fail Stop.Fallback("cleanup_json") }
+    if !is_cleanable(doc.root()) { fail refuse("not_deletable") }
+    let content = doc.root().get("content") ?? fail refuse("not_deletable")
+    let kinds: Vec<str> = []
+    let it = content.elems()
+    while it.next(content) is .Some(part) { kinds.push(str_at(part, "type") ?? "") }
+    if req.counts is .Some(want) {
+        let (tools, reasoning): (u64, u64) = (0, 0)
+        for k in kinds {
+            if k == "tool" { tools += 1 }
+            if k == "reasoning" { reasoning += 1 }
+        }
+        if want.0 != tools || want.1 != reasoning { fail refuse("conflict") }
+    }
+    let indexes: Vec<u64> = match req.pick {
+        .Indexes { list } => list.clone()
+        .All => [i for i in 0..kinds.len() if kinds[i] != "text"]
+        .Only { kind } => [i for i in 0..kinds.len() if kinds[i] == kind && kind != "text"]
+    }
+    if indexes.is_empty() { fail refuse("not_deletable") }
+    if revision_of(content, Set.new()) != req.revision { fail refuse("conflict") }
+    let removed: Set<u64> = Set.new()
+    for i in indexes { if i >= kinds.len() || kinds[i] == "text" || !removed.insert(i) { fail refuse("not_deletable") } }
+    PrunePlan { revision: revision_of(content, removed), freed: freed_blobs(text, removed)?, indexes }
+}
+
+/// The blobs a stored answer names only in the parts at `removed` (`releaseDroppedMedia`).
+priv fn freed_blobs(text: str, removed: Set<u64>) -> Vec<str> fails { Stop } {
+    let doc = parse_doc(text) catch { _ => fail Stop.Fallback("cleanup_json") }
+    let content = doc.root().get("content") ?? fail unsupported()
+    let kept = std.bytes.Bytes.new()
+    write_object(doc.root(), ["content"], [], mut kept)
+    let refs: Vec<MediaRef> = []
+    let at: u64 = 0
+    let it = content.elems()
+    while it.next(content) is .Some(part) {
+        let ignored = std.bytes.Bytes.new()
+        write_part(part, [], mut ignored, mut refs)
+        if !removed.contains(at) { stringify(part, mut kept) }
+        at += 1
+    }
+    let kept = kept.into_str_lossy()
+    let out: Vec<str> = []
+    for m in refs { if !out.contains(m.hash) && !kept.contains("media:${m.hash}") { out.push(m.hash.clone()) } }
+    out
+}
+
+/// Candidates a page lists at most, as the route's contract allows.
+const CLEAN_CANDIDATES: u64 = 1024
+/// Their bytes at most: the client reads 256 KiB of a reply, directory and cursor included.
+const CLEAN_BYTES: u64 = 192 * 1024
+/// How long a page reads: it holds one of the two read slots.
+const CLEAN_SLICE_NS: u64 = 500000000
+
+enum Listed { Clean, Skipped, Cleanable { revision: str } }
+
+/// Answer `id`, its tool and reasoning parts added to `found`.
+priv fn list_answer(db: cn.sqlite.Db, r: AnswerReader, s: CleanScope, id: str, mut found: PartCounts) -> Listed
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let (text, stored) = r.stored(db, s, id)? ?? return .Skipped
+    {
+        let doc = parse_doc(text) catch { _ => fail Stop.Fallback("cleanup_json") }
+        let content = doc.root().get("content") ?? return .Skipped
+        if !content.is_array() { return .Skipped }
+        let it = content.elems()
+        while it.next(content) is .Some(part) {
+            let kind = str_at(part, "type") ?? ""
+            if kind == "tool" { found.tools += 1 }
+            if kind == "reasoning" { found.reasoning += 1 }
+        }
+        if found.tools + found.reasoning == 0 { return .Clean }
+    }
+    let .Read { json } = with_media(db, s, text, stored)? else { return .Skipped }
+    let doc = parse_doc(json) catch { _ => fail Stop.Fallback("cleanup_json") }
+    if !is_cleanable(doc.root()) { return .Skipped }
+    let content = doc.root().get("content") ?? return .Skipped
+    .Cleanable(revision_of(content, Set.new()))
+}
+
+/// The answers a prune of a whole session can clean, undone ones included: the page of
+/// `queryHistoryPage` (`history-store.ts`) for `purpose: "prune"` after `token`. Rows are walked by
+/// `seq` up to the last one the first page saw, so that a reply in progress does not extend the walk.
+pub fn list_cleanable(db: cn.sqlite.Db, s: CleanScope, token: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Cancel } fails { cn.sqlite.Error, Stop } {
+    let from = "FROM session_message raw JOIN session_v2 s ON s.id=raw.session_id WHERE raw.session_id=? AND raw.type='assistant' AND s.directory=? AND s.project_id=? AND s.workspace_id IS NULL"
+    let directory = storage_directory(s.directory, std.os.windows())
+    let args: Vec<cn.sqlite.Value> = [.Text(s.session.clone()), .Text(directory.clone()), .Text(s.project.clone())]
+    let (after, through): (i64, i64) = (-1, 0)
+    if token is .Some(token) {
+        let colon = token.find(":") ?? fail Stop.Fallback("cleanup_cursor")
+        after = std.num.parse_i64(token[..colon]) ?? fail Stop.Fallback("cleanup_cursor")
+        through = std.num.parse_i64(token[colon + 1..]) ?? fail Stop.Fallback("cleanup_cursor")
+    } else { through = db.one("SELECT coalesce(max(raw.seq),0) $from", args) { r => r.int(0)? }? }
+    let r = AnswerReader.open(db, s.split)?
+    defer r.close()
+    let rows = db.prepare("SELECT raw.seq, raw.id $from AND raw.seq>? AND raw.seq<=? ORDER BY raw.seq")?
+    defer rows.finalize()
+    args.push(.Int(after))
+    args.push(.Int(through))
+    rows.bind(args)?
+    let started = std.sys.Clock.now()
+    let (scanned, skipped, bytes): (u64, u64, u64) = (0, 0, 0)
+    let sum = PartCounts {}
+    let candidates: Vec<str> = []
+    let more = false
+    while rows.step()? {
+        stop_if_cancelled()?
+        if candidates.len() == CLEAN_CANDIDATES || bytes >= CLEAN_BYTES || (scanned > 0 && std.sys.Clock.now() - started >= CLEAN_SLICE_NS) {
+            more = true
+            break
+        }
+        after = rows.int(0)?
+        let id = rows.text(1)?
+        scanned += 1
+        let found = PartCounts {}
+        // As the plugin, an answer that cannot be read does not end the walk.
+        let read = list_answer(db, r, s, id, mut found) catch { _ => Listed.Skipped }
+        stop_if_cancelled()?
+        sum.tools += found.tools
+        sum.reasoning += found.reasoning
+        match read {
+            .Clean => ()
+            .Skipped => skipped += 1
+            .Cleanable { revision } => {
+                let entry = "{\"messageID\":${json_str(id)},\"revision\":\"$revision\",\"toolCount\":${found.tools},\"reasoningCount\":${found.reasoning}}"
+                bytes += entry.len()
+                candidates.push(entry)
+            }
+        }
+    }
+    let counts = "\"scanned\":$scanned,\"tools\":${sum.tools},\"reasoning\":${sum.reasoning},\"skipped\":$skipped"
+    let sessions = if scanned > 0 { "{\"sessionID\":${json_str(s.session)},\"directory\":${json_str(directory)},$counts}" } else { "" }
+    let cursor = if more { "\"$after:$through\"" } else { "null" }
+    "{\"status\":\"page\",$counts,\"hits\":[],\"candidates\":[${std.text.join(candidates, ",")}],\"cursor\":$cursor,\"sessions\":[$sessions]}"
+}

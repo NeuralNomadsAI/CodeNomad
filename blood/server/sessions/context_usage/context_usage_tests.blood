@@ -1,0 +1,17 @@
+namespace cn.server.sessions.context_usage
+
+const UPSTREAM: str = r#"{"data":{"sessionID":"s","throughSeq":12,"compacted":true,"compactionCount":2,"estimatedTotal":42000,"window":{"measured":41500.0,"limit":200000,"compactionTrigger":180000,"reserve":null,"lastOutput":1200,"lastReasoning":300,"model":{"modelID":"secret"}},"cache":{"last":{"input":1,"cacheRead":2,"cacheWrite":3},"session":{"input":4,"cacheRead":5,"cacheWrite":6},"misses":3},"prompt":{"system":[{"text":"secret"}]},"buckets":[{"id":"files","tokens":15000,"count":4,"items":[{"label":"secret/path"}]}],"steps":[{"seq":12,"prompt":25000,"delta":-5000,"label":"secret title"}]}}"#
+
+priv fn status_of(body: str) -> u16 { if (try project(body, "s")) is .Err(e) { e.status } else { 200 } }
+
+test "only the numbers of a context leave the server" {
+    assert project(UPSTREAM, "s")? == r#"{"sessionId":"s","throughSeq":12,"compacted":true,"compactionCount":2,"estimatedTotal":42000,"window":{"measured":41500,"limit":200000,"compactionTrigger":180000,"lastOutput":1200,"lastReasoning":300},"cache":{"last":{"input":1,"cacheRead":2,"cacheWrite":3},"session":{"input":4,"cacheRead":5,"cacheWrite":6},"misses":3},"buckets":[{"id":"files","tokens":15000,"count":4}],"steps":[{"seq":12,"prompt":25000,"delta":-5000}]}"#
+    for (old, new, status) in [
+        ("\"s\"", "\"other\"", 502u16), ("42000", "-1", 502), ("42000", "1.5", 502), ("42000", "9007199254740992", 502), ("\"files\"", "\" files\"", 502), ("\"files\"", "\"a\\nb\"", 502),
+        ("\"reserve\":null", "\"reserve\":\"x\"", 502), ("{\"data\"", "[\"data\"", 502),
+        ("\"steps\":[", "\"steps\":[${std.text.repeat("{\"seq\":1,\"prompt\":1,\"delta\":0},", 256)}", 413), ("\"buckets\":[", "\"buckets\":[${std.text.repeat("{\"id\":\"b\",\"tokens\":1,\"count\":1},", 64)}", 413),
+    ] { assert status_of(UPSTREAM.replace(old, new)) == status }
+    for (body, missing) in [(r#"{"_tag":"SessionNotFoundError","sessionID":"s"}"#, true), (r#"{"_tag":"SessionNotFoundError"}"#, true), (r#"{"_tag":"SessionNotFoundError","sessionID":"t"}"#, false), (r#"{"_tag":"Other"}"#, false)] {
+        assert is_missing(body, "s") == missing
+    }
+}

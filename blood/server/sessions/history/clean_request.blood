@@ -1,0 +1,112 @@
+/// What the cleanup routes are asked, and what they reply.
+namespace cn.server.sessions.history
+
+@derive(Copy, Eq)
+pub enum CleanAction { Preview, Prune, Batch }
+
+/// One cleanup the user confirmed.
+pub enum CleanWrite { Prune { r: PruneRequest }, Trim { r: TrimRequest }, Batch { list: Vec<PruneRequest> } }
+
+pub enum CleanRequest {
+    /// Of one answer, or of a trim without a message.
+    Preview { session: str, message: Option<str> }
+    Write { session: str, write: CleanWrite }
+}
+
+priv fn id_at(n: std.json.DocNode, key: str) -> Option<str> {
+    let id = str_at(n, key) ?? return .None
+    if is_clean_id(id) { .Some(id) } else { .None }
+}
+
+priv fn revision_at(n: std.json.DocNode) -> Option<str> {
+    let revision = str_at(n, "revision") ?? return .None
+    if cn.server.sessions.contracts.is_digest(revision) { .Some(revision) } else { .None }
+}
+
+priv fn count_in(n: Option<std.json.DocNode>, min: i64, max: i64) -> Option<u64> {
+    let .Some(n) = n else { return .None }
+    let x = n.as_f64() ?? return .None
+    if !cn.server.sessions.contracts.is_whole(n) || x < min.to_f64() || x > max.to_f64() { return .None }
+    .Some(x.to_u64())
+}
+
+/// A body of `session-pruning/preview`, `session-pruning/prune` or `session-history/prune`. A choice it
+/// cannot read is refused: a narrower one must never pass for a whole answer.
+pub fn clean_request(action: CleanAction, body: std.json.DocNode) -> Option<CleanRequest> {
+    if !body.is_object() { return .None }
+    let session = id_at(body, "sessionID") ?? return .None
+    let older = str_at(body, "scope") == .Some("older")
+    if action == .Preview {
+        if body.len() != 2 { return .None }
+        if older { return .Some(.Preview { session, message: .None }) }
+        return .Some(.Preview { session, message: .Some(id_at(body, "messageID") ?? return .None) })
+    }
+    if action == .Batch { return .Some(.Write { session, write: .Batch(batch_of(body) ?? return .None) }) }
+    let revision = revision_at(body) ?? return .None
+    if older && body.len() == 5 {
+        let count = count_in(body.get("count"), 1, MAX_SAFE_INTEGER) ?? return .None
+        return .Some(.Write { session, write: .Trim(TrimRequest { keep: id_at(body, "keepID") ?? return .None, count, revision }) })
+    }
+    if body.len() != 4 { return .None }
+    let message = id_at(body, "messageID") ?? return .None
+    let list = body.get("indexes") ?? return .None
+    if !list.is_array() || list.len() == 0 || list.len() > MAX_PARTS.to_u64() { return .None }
+    let seen: Set<u64> = Set.new()
+    let indexes: Vec<u64> = []
+    let it = list.elems()
+    while it.next(list) is .Some(item) {
+        let index = count_in(.Some(item), 0, MAX_PARTS - 1) ?? return .None
+        if !seen.insert(index) { return .None }
+        indexes.push(index)
+    }
+    .Some(.Write { session, write: .Prune(PruneRequest { message, revision, pick: .Indexes(indexes) }) })
+}
+
+priv fn batch_of(body: std.json.DocNode) -> Option<Vec<PruneRequest>> {
+    let only: Option<str> = .None
+    if body.get("only") is .Some(n) {
+        only = n.as_str()
+        if only != .Some("tool") && only != .Some("reasoning") { return .None }
+    }
+    let list = body.get("candidates") ?? return .None
+    if body.len() != (if only.is_some() { 3 } else { 2 }) || !list.is_array() || list.len() == 0 || list.len() > PRUNE_BATCH { return .None }
+    let seen: Set<str> = Set.new()
+    let out: Vec<PruneRequest> = []
+    let it = list.elems()
+    while it.next(list) is .Some(c) {
+        let message = id_at(c, "messageID") ?? return .None
+        let tools = count_in(c.get("toolCount"), 0, MAX_SAFE_INTEGER) ?? return .None
+        let reasoning = count_in(c.get("reasoningCount"), 0, MAX_SAFE_INTEGER) ?? return .None
+        let nothing = (only == .Some("tool") && tools == 0) || (only == .Some("reasoning") && reasoning == 0)
+        if c.len() != 4 || nothing || !seen.insert(message.clone()) { return .None }
+        let pick: Pick = if only is .Some(kind) { .Only(kind.clone()) } else { .All }
+        out.push(PruneRequest { message, revision: revision_at(c) ?? return .None, pick, counts: .Some((tools, reasoning)) })
+    }
+    .Some(out)
+}
+
+/// How many results `run` gives.
+pub fn CleanWrite.results(w: CleanWrite) -> u64 { match w { .Batch { list } => list.len(), _ => 1 } }
+
+pub fn CleanWrite.run(w: CleanWrite, db: cn.sqlite.Db, mut m: Marker, s: CleanScope) -> Vec<Result<Pruned, str>>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    match w {
+        .Prune { r } => [prune_message(db, mut m, s, r)]
+        .Trim { r } => [trim_history(db, mut m, s, r)]
+        .Batch { list } => prune_batch(db, mut m, s, list)
+    }
+}
+
+/// The route's reply: a batch's has one result per candidate, in order.
+pub fn CleanWrite.reply(w: CleanWrite, done: Vec<Result<Pruned, str>>) -> str {
+    let list = match w { .Batch { list } => list, _ => return pruned_json(if done.is_empty() { .Err("unavailable") } else { done[0].clone() }) }
+    let results: Vec<str> = []
+    for i in 0..list.len() {
+        let result: Result<Pruned, str> = if i < done.len() { done[i].clone() } else { .Err("unavailable") }
+        results.push("{\"messageID\":${json_str(list[i].message)},\"result\":${pruned_json(result)}}")
+    }
+    "{\"results\":[${std.text.join(results, ",")}]}"
+}
+
+/// The reply when nothing was written.
+pub fn CleanWrite.refused(w: CleanWrite, reason: str) -> str { w.reply([.Err(reason.clone()) for _ in 0..w.results()]) }

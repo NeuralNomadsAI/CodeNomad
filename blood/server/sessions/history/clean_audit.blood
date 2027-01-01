@@ -1,0 +1,144 @@
+/// `hasUnknownTrigger` (`derived-triggers.ts`): a write may only fire the triggers of OpenCode's search
+/// index and of the Missions journal head, as audited. Anything else under their names, a missing index
+/// trigger or a cascade beyond them refuses.
+namespace cn.server.sessions.history
+
+const HEAD_TABLE: str = "codenomad_mission_head_v1"
+const SOURCE_VIEW: str = "session_search_source"
+
+/// What one audited layout looks like once this SQLite has built it: FTS5's shadow tables depend on
+/// its version.
+pub struct AuditedLayout {
+    index: Option<str>
+    view: Option<str>
+    search: Vec<str>
+    head: Vec<str>
+    /// Derived tables and indexes, the journal head's included.
+    schema: Vec<str>
+}
+
+/// Built before a write takes the lock.
+pub fn audited_layouts() -> Vec<AuditedLayout> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    [built_layout(sql)? for sql in [AUDITED_COMPACT, AUDITED_TEXT]]
+}
+
+priv fn built_layout(sql: str) -> AuditedLayout needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(":memory:", .Create)?
+    defer db.close()
+    db.exec(sql)?
+    AuditedLayout {
+        index: object_sql(db, "session_search")?, view: object_sql(db, SOURCE_VIEW)?,
+        search: triggers(db, "tbl_name<>'kv'")?, head: triggers(db, "tbl_name='kv'")?, schema: derived_schema(db)?,
+    }
+}
+
+priv fn object_sql(db: cn.sqlite.Db, name: str) -> Option<str> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let sql = db.first("SELECT sql FROM sqlite_schema WHERE type IN ('table','view') AND name=?", [.Text(name.clone())]) { r => r.opt_text(0)? ?? "" }?
+    canonical_sql(sql ?? return .None)
+}
+
+/// The triggers `which` selects. One whose text cannot be compared is an empty text, never audited.
+priv fn triggers(db: cn.sqlite.Db, which: str) -> Vec<str> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.all("SELECT sql FROM sqlite_schema WHERE type='trigger' AND $which", []) { r => canonical_sql(r.opt_text(0)? ?? "") ?? "" }?
+}
+
+/// Names compare case-insensitively, as SQLite resolves them.
+priv fn derived(column: str) -> str { "(lower($column) GLOB 'session_search*' OR lower($column) = '$HEAD_TABLE')" }
+
+/// The tables and indexes, implicit ones included, behind the derived names (in any case).
+priv fn derived_schema(db: cn.sqlite.Db) -> Vec<str> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let lines = db.all("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE type IN ('table','index') AND ${derived("tbl_name")}", []) { r =>
+        let sql = if r.opt_text(3)? is .Some(sql) { canonical_sql(sql) ?? "-" } else { "" }
+        "${r.text(0)?} ${r.text(1)?} ${r.text(2)?} $sql"
+    }?
+    lines.sort()
+    lines
+}
+
+/// Collapses SQLite's own token separators outside quoted literals and identifiers; `.None` for SQL
+/// with a comment, which could hide a line break.
+pub fn canonical_sql(sql: str) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(sql.len())
+    let quote: u8 = 0
+    let blank = true
+    let i: u64 = 0
+    while i < sql.len() {
+        let b = sql.byte(i)
+        let next: u8 = if i + 1 < sql.len() { sql.byte(i + 1) } else { 0 }
+        i += 1
+        if quote != 0 {
+            out.push_byte(b)
+            // A doubled quote is an escaped one and keeps the literal open.
+            if b == quote { if next == quote && quote != ']' {
+                out.push_byte(next)
+                i += 1
+            } else { quote = 0 } }
+        } else if b == ' ' || (b >= 9 && b <= 13 && b != 11) {
+            if !blank { out.push_byte(' ') }
+            blank = true
+            continue
+        } else if (b == '-' && next == '-') || (b == '/' && next == '*') {
+            return .None
+        } else {
+            out.push_byte(b)
+            if b == '\'' || b == '"' || b == '`' { quote = b } else if b == '[' { quote = ']' }
+        }
+        blank = false
+    }
+    // Only a separator collapsed above: a space ending a literal is part of it.
+    if blank && out.len() > 0 { out.truncate(out.len() - 1) }
+    .Some(out.into_str_lossy())
+}
+
+/// Whether the triggers and derived objects of `db` are the audited ones. A database without any passes.
+pub fn is_audited(db: cn.sqlite.Db, layouts: Vec<AuditedLayout>) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let index = db.first("SELECT sql FROM sqlite_schema WHERE type='table' AND name='session_search'", []) { r => canonical_sql(r.opt_text(0)? ?? "") ?? "" }?
+    // Both layouts share the head and, without an index, expect no search object.
+    let layout: u64 = 0
+    if index is .Some(_) {
+        while layout < layouts.len() && layouts[layout].index != index { layout += 1 }
+        if layout == layouts.len() { return false }
+    }
+    // The index's triggers read the source view; it exists exactly when the index does.
+    let view = db.first("SELECT name, sql FROM sqlite_schema WHERE type='view' AND name COLLATE NOCASE = ?", [.Text(SOURCE_VIEW)]) { r =>
+        (r.text(0)?, canonical_sql(r.opt_text(1)? ?? "") ?? "")
+    }?
+    if view is .Some(v) {
+        if index.is_none() || v.0 != SOURCE_VIEW || Option.Some(v.1.clone()) != layouts[layout].view { return false }
+    } else if index.is_some() { return false }
+    // The head's name belongs to its table: any other object under it, in any case, is refused.
+    let head = db.first("SELECT type, name FROM sqlite_schema WHERE lower(name)=? AND type<>'index'", [.Text(HEAD_TABLE)]) { r => (r.text(0)?, r.text(1)?) }?
+    if head is .Some(h) && (h.0 != "table" || h.1 != HEAD_TABLE) { return false }
+    let expected: Vec<str> = [line.clone() for line in layouts[layout].schema if if line.contains(HEAD_TABLE) { head.is_some() } else { index.is_some() }]
+    if derived_schema(db)? != expected { return false }
+    let found: Set<str> = Set.new()
+    for sql in triggers(db, "1")? {
+        if index.is_some() && layouts[layout].search.contains(sql) { let _ = found.insert(sql.clone()) }
+        // Head triggers write the head table, which must then exist.
+        else if head.is_none() || !layouts[layout].head.contains(sql) { return false }
+    }
+    // Without one of them, removed text would stay searchable or kept text would drop out.
+    if index.is_some() && found.len() != layouts[layout].search.len() { return false }
+    // A row a write or the audited triggers delete (split parts, FTS5 shadow rows included) must not
+    // cascade elsewhere; OpenCode declares no foreign key to them. Keys toward the message and blob
+    // tables are checked for a trim only (`trim_cascades`), as the plugin does: a prune follows
+    // OpenCode's own cascades. Do not refuse them for a prune.
+    db.first("SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f WHERE s.type='table' AND (${derived("f.\"table\"")} OR lower(f.\"table\") = 'session_part') LIMIT 1", []) { r => r.int(0)? }?.is_none()
+}
+
+/// `checkCascades` (`trim.ts`): only these keys may follow a message, media or asset deletion, and split
+/// parts must go with their message.
+pub fn trim_cascades(db: cn.sqlite.Db, split: bool) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let keys = db.all("SELECT s.name, f.\"table\", f.\"from\", f.\"to\", f.on_delete FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f
+        WHERE s.type='table' AND lower(f.\"table\") IN ('session_message','blob_ref','blob','blob_ref_v2','blob_v2','session_asset')", []) { r =>
+        let named: Vec<str> = []
+        for i in 0u64..5 { named.push(r.opt_text(i)? ?? "") }
+        std.text.join(named, " ")
+    }?
+    let parts = false
+    for key in keys {
+        if key == "session_part session_message message_id id CASCADE" { parts = true }
+        else if !key.starts_with("blob_ref blob hash hash ") && !key.starts_with("blob_ref_v2 blob_v2 blob_id id ") && key != "session_asset blob_v2 blob_id id SET NULL" { return false }
+    }
+    !split || (parts && db.one("PRAGMA foreign_keys", []) { r => r.bool(0)? }?)
+}

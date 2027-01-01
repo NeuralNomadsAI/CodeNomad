@@ -1,0 +1,80 @@
+/// The pinned request contracts of the session routes, and the part of JSON Schema they use.
+namespace cn.server.sessions.contracts
+
+/// Whether `value` keeps to `schema`. A rule this does not know refuses.
+pub fn valid(schema: std.json.DocNode, value: std.json.DocNode) -> bool {
+    if schema.as_bool() is .Some(b) { return b }
+    if !schema.is_object() { return false }
+    let rules = schema.fields()
+    while rules.next(schema) is .Some(f) { if !keeps(f.key_str(), f.value, value) { return false } }
+    let it = value.fields()
+    while it.next(value) is .Some(f) {
+        let key = f.key_str()
+        let own: Option<std.json.DocNode> = if schema.get("properties") is .Some(p) { p.get(key) } else { .None }
+        // As `JSON.parse` does, a repeated key keeps its last value.
+        if !valid(own ?? schema.get("additionalProperties") ?? continue, value.get(key) ?? f.value) { return false }
+    }
+    true
+}
+
+/// `value` read by one of the pinned contracts below.
+pub fn accepts(contract: str, value: std.json.DocNode) -> bool {
+    let schema = std.json.Doc.parse(contract) ?? return false
+    valid(schema.root(), value)
+}
+
+priv fn keeps(key: str, rule: std.json.DocNode, value: std.json.DocNode) -> bool {
+    match key {
+        "properties" | "additionalProperties" | "default" => true
+        "type" => match rule.as_str() ?? "" {
+            "object" => value.is_object()
+            "array" => value.is_array()
+            "string" => value.is_str()
+            "number" => value.is_number()
+            "integer" => is_whole(value)
+            "boolean" => value.is_bool()
+            "null" => value.is_null()
+            _ => false
+        }
+        "const" => same(rule, value)
+        "enum" => matching(rule) { item => same(item, value) } > 0
+        "anyOf" => matching(rule) { item => valid(item, value) } > 0
+        "oneOf" => matching(rule) { item => valid(item, value) } == 1
+        "required" => value.is_object() && matching(rule) { item => value.get(item.as_str() ?? "").is_some() } == rule.len()
+        "items" => value.is_array() && matching(value) { item => valid(rule, item) } == value.len()
+        "minItems" => value.is_array() && value.len() >= (rule.as_u64() ?? return false)
+        "maxItems" => value.is_array() && value.len() <= (rule.as_u64() ?? return false)
+        "minLength" => cn.server.extensions.utf16_len(value.as_str() ?? return false) >= (rule.as_u64() ?? return false)
+        "maxLength" => cn.server.extensions.utf16_len(value.as_str() ?? return false) <= (rule.as_u64() ?? return false)
+        "minimum" => (value.as_f64() ?? return false) >= (rule.as_f64() ?? return false)
+        "maximum" => (value.as_f64() ?? return false) <= (rule.as_f64() ?? return false)
+        "pattern" => rule.as_str() == .Some("^[a-f0-9]{64}$") && is_digest(value.as_str() ?? "")
+        _ => false
+    }
+}
+
+priv fn matching(list: std.json.DocNode, holds: (std.json.DocNode) -> bool) -> u64 {
+    let n: u64 = 0
+    let it = list.elems()
+    while it.next(list) is .Some(item) { if holds(item) { n += 1 } }
+    n
+}
+
+/// Equality of the scalars the contracts name.
+priv fn same(a: std.json.DocNode, b: std.json.DocNode) -> bool {
+    if a.is_number() { return b.is_number() && a.as_f64() == b.as_f64() }
+    a.kind() == b.kind() && a.as_str() == b.as_str() && a.as_bool() == b.as_bool()
+}
+
+pub fn is_whole(n: std.json.DocNode) -> bool {
+    let x = n.as_f64() ?? return false
+    std.f64.is_finite(x) && std.f64.floor(x) == x
+}
+
+/// A SHA-256 in lower-case hex.
+pub fn is_digest(s: str) -> bool { s.len() == 64 && std.bytes.of_str(s).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) }
+pub const OUTLINE: str = r#"{"type":"object","properties":{"sessionID":{"type":"string","minLength":1,"maxLength":256},"cursor":{"type":"object","properties":{"after":{"type":"integer","minimum":0,"maximum":9007199254740991},"through":{"type":"integer","minimum":0,"maximum":9007199254740991}},"required":["after","through"],"additionalProperties":false},"after":{"type":"integer","minimum":-1,"maximum":9007199254740991},"known":{"maxItems":512,"type":"array","items":{"type":"object","properties":{"after":{"type":"integer","minimum":-1,"maximum":9007199254740991},"through":{"type":"integer","minimum":0,"maximum":9007199254740991},"digest":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"required":["after","through","digest"],"additionalProperties":false}}},"required":["sessionID"],"additionalProperties":false}"#
+pub const PREVIEWS: str = r#"{"type":"object","properties":{"sessionID":{"type":"string","minLength":1,"maxLength":256},"messageIDs":{"minItems":1,"maxItems":12,"type":"array","items":{"type":"string","minLength":1,"maxLength":256}}},"required":["sessionID","messageIDs"],"additionalProperties":false}"#
+pub const WINDOW: str = r#"{"type":"object","properties":{"sessionID":{"type":"string","minLength":1,"maxLength":256},"target":{"oneOf":[{"type":"object","properties":{"kind":{"type":"string","const":"latest"}},"required":["kind"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"oldest"}},"required":["kind"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"around"},"messageID":{"type":"string","minLength":1,"maxLength":256}},"required":["kind","messageID"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"before"},"messageID":{"type":"string","minLength":1,"maxLength":256}},"required":["kind","messageID"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"after"},"messageID":{"type":"string","minLength":1,"maxLength":256}},"required":["kind","messageID"],"additionalProperties":false}]}},"required":["sessionID","target"],"additionalProperties":false}"#
+pub const QUERY: str = r#"{"type":"object","properties":{"sessionID":{"type":"string","minLength":1,"maxLength":256},"query":{"default":"","type":"string","maxLength":200},"includeTechnical":{"default":true,"type":"boolean"},"purpose":{"default":"search","type":"string","enum":["search","stats","prune"]},"cursor":{"type":"string","maxLength":4096}},"additionalProperties":false}"#
+pub const RANKED: str = r#"{"type":"object","properties":{"version":{"type":"number","const":1},"query":{"type":"string","minLength":1,"maxLength":200},"includeTechnical":{"default":false,"type":"boolean"},"since":{"type":"string"},"until":{"type":"string"},"limit":{"default":10,"type":"integer","minimum":1,"maximum":40},"cursor":{"type":"string","minLength":1,"maxLength":32768}},"required":["version","query"],"additionalProperties":false}"#

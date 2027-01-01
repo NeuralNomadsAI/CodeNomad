@@ -1,0 +1,234 @@
+/// The messages a proof covers and the generation notices around them (`coverage` in
+/// `assets-gallery-proof.ts`).
+namespace cn.server.sessions.history
+
+const LOOKBACK_MESSAGES: u64 = 32
+const LOOKBACK_BYTES: i64 = 32 * 1024 * 1024
+/// The largest notice row decoded, and the largest projection of a message's image calls.
+const NOTICE_ROW_LIMIT: i64 = 64 * 1024
+const NOTICE_CAP: u64 = 4096
+const NOWHERE: i64 = 9223372036854775807
+
+/// The session whose gallery is read, on one snapshot.
+pub struct Gallery { pub scope: Scope, pub project: str, pub directory: str, pub blobs: Option<str>, paths: GalleryPaths }
+
+pub fn Gallery.new(scope: Scope, project: str, directory: str, blobs: Option<str>) -> Gallery fails { Stop } {
+    Gallery { scope: scope.clone(), project: project.clone(), directory: directory.clone(), blobs: blobs.clone(), paths: GalleryPaths.new(directory, std.os.windows())? }
+}
+
+/// The visible assistant rows that `tail` selects.
+pub fn Gallery.assistants(g: Gallery, db: cn.sqlite.Db, tail: str, values: [cn.sqlite.Value]) -> Vec<Selected> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.all("SELECT id, seq, ${bytes_sql(g.scope.split)} FROM session_message raw WHERE ${g.scope.where_sql()} AND type='assistant' $tail", g.scope.args(values)) { r =>
+        Selected { id: r.text(0)?, kind: "assistant", seq: r.int(1)?, bytes: r.int(2)? }
+    }?
+}
+
+pub fn Gallery.load(g: Gallery, db: cn.sqlite.Db, r: Reader, row: Selected) -> GalleryMessage
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let message = GalleryMessage.read(assistant_json(db, r, g.scope.session, row.id)?, row.id, row.seq, g.paths)?
+    if !message.projectable { message.projectable = is_projectable(db, g.scope.split, row.id)? }
+    message
+}
+
+/// Whether the plugin's projection of the message's image calls fits one notice row. Its JSON is
+/// measured part by part, the inline ones and the split ones.
+priv fn is_projectable(db: cn.sqlite.Db, split: bool, id: str) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    // The JSON the plugin's `pairingQuery` builds for one tool part `p`.
+    let size = "octet_length(json_object('type','tool','name',p.value->'$$.name','time',json_object('ran',p.value->'$$.time.ran'),'state',json_object('status',p.value->'$$.state.status','metadata',json_object('jobID',p.value->'$$.state.metadata.jobID','path',p.value->'$$.state.metadata.path','toolCalls',json((SELECT json_group_array(json_object('tool',c.value->'$$.tool','status',c.value->'$$.status','input',json_object('path',c.value->'$$.input.path'))) FROM json_each(CASE WHEN json_type(p.value,'$$.state.metadata.toolCalls')='array' THEN p.value END,'$$.state.metadata.toolCalls') c WHERE c.type='object' AND json_extract(c.value,'$$.tool') IN ('generate_image','experimental_image_generate')))))))"
+    let kept = "json_extract(p.value,'$$.type')='tool' AND json_extract(p.value,'$$.name') IN ('execute','generate_image','experimental_image_generate')"
+    let sources: Vec<str> = ["session_message raw, json_each(raw.data,'$$.content') p WHERE raw.id=? AND p.type='object' AND $kept"]
+    if split { sources.push("(SELECT data AS value FROM session_part WHERE message_id=?) p WHERE $kept") }
+    let (parts, bytes): (i64, i64) = (0, 0)
+    for source in sources {
+        for part in db.all("SELECT $size FROM $source", [.Text(id.clone())], { r => r.int(0)? })? {
+            parts += 1
+            bytes += part
+        }
+    }
+    // The brackets and the commas of the array around them.
+    parts == 0 || bytes + parts + 1 <= NOTICE_ROW_LIMIT
+}
+
+/// A synthetic message telling how an image job ended.
+pub struct Notice {
+    pub seq: i64
+    pub time: f64
+    pub job: str
+    pub state: Option<str>
+    pub stem: Option<str>
+    /// The file a completed notice names, normalized.
+    pub file: Option<str> = .None
+    pub model: Option<str> = .None
+}
+
+pub fn Notice.names(n: Notice, paths: GalleryPaths, file: str) -> bool { if n.file is .Some(named) { paths.is_same(named, file) } else { false } }
+
+@derive(Copy)
+struct CoveredRow { seq: i64, bytes: i64, projectable: bool }
+
+pub struct Coverage {
+    /// The lowest `seq` covered, `NOWHERE` when nothing is.
+    floor: i64 = NOWHERE
+    /// The first newer message left unchecked, `NOWHERE` when there is none.
+    first_unseen: i64 = NOWHERE
+    reached_start: bool = false
+    /// The rows at and below the top, newest first.
+    scanned: Vec<CoveredRow> = []
+    /// Those and the newer ones checked, newest first.
+    rows: Vec<CoveredRow> = []
+    calls: Vec<ImageCall> = []
+    notices: Vec<Notice> = []
+    /// The `seq` and time of the synthetic rows too large or invalid to decode.
+    undecoded: Vec<(i64, f64)> = []
+    capped: bool = false
+}
+
+/// The lowest `seq` of an item's range: its own message and the 31 assistant ones before it, within 32 MiB.
+pub fn Coverage.floor_for(c: Coverage, seq: i64) -> i64 {
+    let start: u64 = 0
+    while start < c.scanned.len() && c.scanned[start].seq != seq { start += 1 }
+    if start == c.scanned.len() { return NOWHERE }
+    let (bytes, last): (i64, i64) = (0, seq)
+    for i in start..start + LOOKBACK_MESSAGES {
+        if i >= c.scanned.len() { return if c.reached_start { 0 } else { NOWHERE } }
+        bytes += c.scanned[i].bytes
+        if bytes > LOOKBACK_BYTES { return last }
+        last = c.scanned[i].seq
+    }
+    last
+}
+
+/// The preloaded messages and up to 32 older assistant ones within 32 MiB, with the notices from the
+/// lowest of them to `through`. `recent`, the coverage at `through`, already holds the newer messages.
+pub fn Gallery.coverage(g: Gallery, db: cn.sqlite.Db, r: Reader, top: i64, through: i64, preloaded: Vec<GalleryMessage>, recent: Option<Coverage>) -> Coverage
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let limit = preloaded.len() + LOOKBACK_MESSAGES
+    let rows = g.assistants(db, "AND seq<=? ORDER BY seq DESC LIMIT ?", [.Int(top), .Int(limit.to_i64())])?
+    let c = Coverage {}
+    let (budget, stopped): (i64, bool) = (0, false)
+    for row in rows {
+        stop_if_cancelled()?
+        let held: Option<GalleryMessage> = .None
+        for m in preloaded { if m.id == row.id { held = .Some(m.clone()) } }
+        if held.is_none() {
+            budget += row.bytes
+            if row.bytes > MESSAGE_LIMIT || budget > LOOKBACK_BYTES {
+                stopped = true
+                break
+            }
+        }
+        let message = held ?? g.load(db, r, row)?
+        c.scanned.push(CoveredRow { seq: row.seq, bytes: row.bytes, projectable: message.projectable })
+        c.calls.append_cloned(message.calls)
+    }
+    c.reached_start = !stopped && (rows.len() < limit || g.assistants(db, "AND seq<? LIMIT 1", [.Int(rows[rows.len() - 1].seq)])?.is_empty())
+    c.floor = if c.reached_start { 0 } else if c.scanned.is_empty() { NOWHERE } else { c.scanned[c.scanned.len() - 1].seq }
+    c.rows = c.scanned.clone()
+    g.read_notices(db, mut c, through)?
+    // A newer page may hold a retry whose notice shows here: check as far as the last one.
+    let until = top
+    for n in c.notices {
+        let written = if n.stem is .Some(_) { c.calls.any({ call => call.index.is_some() && call.stem == n.stem }) } else { false }
+        if written && n.seq > until { until = n.seq }
+    }
+    if !c.capped && until > top {
+        if recent is .Some(recent) {
+            if recent.floor > top { c.first_unseen = top + 1 } else {
+                for row in recent.rows { if row.seq > top && row.seq <= until { c.rows.push(row) } }
+                for call in recent.calls { if call.seq > top && call.seq <= until { c.calls.push(call.clone()) } }
+            }
+        } else { g.read_newer(db, r, mut c, top, until)? }
+    }
+    c.rows.sort_by({ a, b => b.seq.cmp(a.seq) })
+    c
+}
+
+/// Up to 32 newer assistant messages that pair the notices after `top`.
+priv fn Gallery.read_newer(g: Gallery, db: cn.sqlite.Db, r: Reader, mut c: Coverage, top: i64, until: i64)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let rows = g.assistants(db, "AND seq>? AND seq<=? ORDER BY seq LIMIT ?", [.Int(top), .Int(until), .Int(LOOKBACK_MESSAGES.to_i64() + 1)])?
+    let total: i64 = 0
+    for i in 0..rows.len() {
+        stop_if_cancelled()?
+        let row = rows[i].clone()
+        total += row.bytes
+        if i < LOOKBACK_MESSAGES && row.bytes <= MESSAGE_LIMIT && total <= LOOKBACK_BYTES {
+            let message = g.load(db, r, row)?
+            if message.projectable {
+                c.calls.append_cloned(message.calls)
+                c.rows.push(CoveredRow { seq: row.seq, bytes: row.bytes, projectable: true })
+                continue
+            }
+        }
+        c.first_unseen = row.seq
+        return
+    }
+}
+
+/// The image notices from the coverage's floor to `through`. SQLite decodes the rows of at most
+/// 64 KiB, as the plugin's query does.
+priv fn Gallery.read_notices(g: Gallery, db: cn.sqlite.Db, mut c: Coverage, through: i64)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let fields = std.text.join(["CASE WHEN ok THEN json_extract(data,'$$.metadata.$f') END" for f in ["source", "jobID", "state", "path"]], ",")
+    let rows = db.prepare("SELECT seq,time_created,ok,$fields,CASE WHEN ok THEN substr(json_extract(data,'$$.text'),1,4096) END
+        FROM (SELECT seq,time_created,data,CASE WHEN octet_length(data)<=$NOTICE_ROW_LIMIT THEN json_valid(data) ELSE 0 END AS ok FROM session_message
+        WHERE ${g.scope.where_sql()} AND type='synthetic' AND seq>=? AND seq<=? ORDER BY seq ASC LIMIT ${NOTICE_CAP + 1})")?
+    defer rows.finalize()
+    rows.bind(g.scope.args([.Int(std.num.min(c.floor, MAX_SAFE_INTEGER)), .Int(through)]))?
+    let count: u64 = 0
+    while rows.step()? {
+        stop_if_cancelled()?
+        if count == NOTICE_CAP {
+            c.capped = true
+            break
+        }
+        count += 1
+        let (seq, time) = (rows.int(0)?, rows.real(1)?)
+        if rows.opt_int(2)? != .Some(1) {
+            c.undecoded.push((seq, time))
+            continue
+        }
+        if !is_image_tool(text_column(rows, 3)?) { continue }
+        let job = text_column(rows, 4)? ?? continue
+        let n = Notice { seq, time, job, state: text_column(rows, 5)?, stem: .None }
+        if text_column(rows, 6)? is .Some(path) { n.stem = g.paths.norm(path) }
+        let body = text_column(rows, 7)? ?? ""
+        let saved = saved_image(body, true)
+        if saved is .Some(found) { n.model = .Some(found.1.clone()) } else { saved = saved_image(body, false) }
+        if n.state == .Some("completed") && saved is .Some(found) && n.stem.is_some() && g.paths.is_absolute(found.0) && g.paths.stem(found.0) == n.stem {
+            n.file = g.paths.normalize(found.0)
+        }
+        c.notices.push(n)
+    }
+}
+
+priv fn text_column(s: cn.sqlite.Stmt, i: u64) -> Option<str> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    if s.kind(i) == .Text { .Some(s.text(i)?) } else { .None }
+}
+
+/// The path and model of `Saved image: <path> (<model>)`, on one line up to the model. Without
+/// `with_model`, the path before the last ` (` of a line.
+pub fn saved_image(body: str, with_model: bool) -> Option<(str, str)> {
+    let prefix = "Saved image: "
+    let from: u64 = 0
+    loop {
+        let at = body.find_from(prefix, from) ?? return .None
+        from = at + prefix.len()
+        let end = from
+        for (i, c) in body[from..].char_indices() {
+            if c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029 { break }
+            end = from + i + utf8_len(c)
+        }
+        let line = body[from..end].clone()
+        let left = line.len()
+        loop {
+            let open = line[..left].rfind(" (") ?? break
+            left = open
+            if open == 0 { break }
+            if !with_model { return .Some((line[..open].clone(), "")) }
+            let model = body[from + open + 2..].clone()
+            let close = std.num.min(model.find(")") ?? continue, model.find("(") ?? model.len())
+            if close > 0 && model.byte(close) == ')' { return .Some((line[..open].clone(), model[..close].clone())) }
+        }
+    }
+}

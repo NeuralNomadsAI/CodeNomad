@@ -1,0 +1,26 @@
+/// Another repository's conversations must not show in a search.
+namespace cn.server.sessions.history
+
+priv fn verdict_in(git: cn.server.git_exec.Git, root: str, path: str) -> str needs { cn.server.Machine } {
+    provide { Checkouts.Git(git) } {
+        let o = Ownership.new(root) ?? return "no root"
+        match (try o.verdict(path, true)) { .Ok(.Owned) => "owned", .Ok(.Foreign) => "foreign", .Ok(_) => "unknown", .Err(_) => "no answer" }
+    }
+}
+
+test "a folder belongs to the searched checkout by its repository, and a broken one gives no answer" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-checkouts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base = cn.server.fs_util.canonicalize(dir.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let (mine, other) = (cn.server.git_exec.repository(base, "mine")?, cn.server.git_exec.repository(base, "other")?)
+        let (below, broken) = (cn.server.fs_util.join(mine, "src"), cn.server.fs_util.join(mine, "broken"))
+        std.sys.Fs.make_dir_all(below)?
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(broken, ".git"))?
+        for (path, expected) in [(below, "owned"), (other, "foreign"), (base.clone(), "unknown"), (cn.server.fs_util.join(mine, "gone"), "unknown"), (broken, "no answer")] {
+            assert "$path ${verdict_in(app.git, mine, path)}" == "$path $expected"
+        }
+    }
+}

@@ -1,0 +1,80 @@
+namespace cn.server.sessions.favorites
+
+priv fn started(root: str) -> cn.server.App needs { cn.server.Machine } {
+    cn.server.App.new(.{ port: 9899, data: root.clone(), root: root.clone(), auth: .{ skip: true } })
+}
+
+test "favorites are shared with the other servers through state.yaml" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-favorites")?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = std.sys.Fs.resolve(dir.path())?
+        let state = std.path.join(root, "state.yaml")
+        let app = started(root)
+        defer app.close()
+        app.open.state.with({ mut tabs => let _ = try tabs.store.register(.{ id: "w", path: root.clone(), binary: "", location: .Null }, "") })
+        let (list, one) = ("/api/workspaces/w/session-favorites", "/api/workspaces/w/session-favorites/ses_theirs")
+        let json = [("content-type", "application/json")]
+        let scope = scope_of(root)
+        // Nothing is protected without a file.
+        assert !is_protected(app, "ses_root")
+        std.sys.write_text(state, "ui:\n  theme: dark\nsessionFavorites:\n  $scope:\n    ses_theirs:\n      - ses_parent\n")?
+        for (id, expected) in [("ses_theirs", true), ("ses_parent", true), ("ses_other", false)] { assert is_protected(app, id) == expected }
+        let held = read(app) catch { _ => return }
+        let got = cn.server.call(app, "GET", list, [], "")
+        assert got.status == 200 && got.body.starts_with("{\"records\":{\"ses_theirs\":[]},\"source\":\"") && got.body.ends_with("\",\"revision\":0}")
+
+        // Another favorite, then the numbers each answer carries: a late answer keeps that of its own records.
+        let kept = keep(app, scope, "ses_ours", ["ses_root"]) catch { _ => return }
+        assert shown(app, kept, scope).ends_with("\"revision\":1}") && shown(app, held, scope) == got.body
+        let doc = cn.server.settings.read_document(state)?
+        assert cn.server.settings.at(cn.server.settings.at(doc, "ui"), "theme").as_str() == .Some("dark") && cn.server.settings.at(cn.server.settings.at(cn.server.settings.at(doc, OWNER), scope), "ses_ours").encode() == "[\"ses_root\"]"
+
+        let gone = cn.server.call(app, "PUT", one, json, "{\"favorite\":false}")
+        assert gone.status == 200 && gone.body.starts_with("{\"records\":{\"ses_ours\":[]}") && !is_protected(app, "ses_parent")
+        for (path, body, status) in [
+            (one.clone(), "{\"favorite\":1}", 400u16), (one.clone(), "{\"favorite\":false,\"more\":1}", 400), ("$list/ses_cn_schedule_a", "{\"favorite\":false}", 400), ("$list/other", "{\"favorite\":false}", 400),
+            ("/api/workspaces/none/session-favorites/ses_a", "{\"favorite\":false}", 404),
+        ] { assert cn.server.call(app, "PUT", path, json, body).status == status }
+        deleted(app, "ses_root")
+        assert !is_protected(app, "ses_ours")
+
+        // A file that cannot be read protects everything, and is not written over.
+        for broken in ["sessionFavorites: [", "sessionFavorites:\n  $scope:\n    other: []\n"] {
+            std.sys.write_text(state, broken)?
+            assert is_protected(app, "ses_any") && cn.server.call(app, "GET", list, [], "").status == 503
+            assert cn.server.call(app, "PUT", one, json, "{\"favorite\":false}").status == 503
+            deleted(app, "ses_any")
+            assert std.sys.Fs.read_text(state)? == broken
+        }
+    }
+}
+
+test "the former file moves once, and never over newer favorites" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        for newer in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("cn-favorites-former")?
+            defer std.r#test.TempDir.close(move dir)?
+            let root = std.sys.Fs.resolve(dir.path())?
+            let (state, old) = (std.path.join(root, "state.yaml"), std.path.join(root, LEGACY))
+            let app = started(root)
+            defer app.close()
+            let (a, b) = (std.text.repeat("a", 64), std.text.repeat("b", 64))
+            std.sys.write_text(state, if newer { "sessionFavorites:\n  $b:\n    ses_new: []\n" } else { "ui:\n  kept: true\n" })?
+            std.sys.write_text(old, "{\"$a\":{\"ses_old\":[\"ses_old_parent\"]}}")?
+            assert is_protected(app, "ses_old_parent") == !newer && is_protected(app, "ses_new") == newer
+            let doc = cn.server.settings.read_document(state)?
+            assert cn.server.settings.has(cn.server.settings.at(doc, OWNER), a) == !newer && cn.server.settings.has(cn.server.settings.at(doc, OWNER), b) == newer && cn.server.settings.has(doc, "ui") == !newer
+            assert std.sys.Fs.exists(old)? == newer
+        }
+    }
+}
+
+test "a folder's place does not depend on how it is written" {
+    if std.os.windows() {
+        let expected = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("d:\\codenomad\\repo")))
+        assert scope_of("D:\\CodeNomad\\Repo") == expected && scope_of("d:/codenomad/repo") == expected
+    } else {
+        assert scope_of("/private/var/repo") == std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("/private/var/repo")))
+    }
+}

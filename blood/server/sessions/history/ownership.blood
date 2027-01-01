@@ -9,6 +9,17 @@ pub shareable service Checkouts {
     fn common(directory: str) -> Option<str> fails { Stop };
 }
 
+/// As the worktrees of this server are discovered.
+pub layer Checkouts.Git(git: cn.server.git_exec.Git): Checkouts needs { cn.server.git_exec.Machine } {
+    fn common(directory: str) -> Option<str> fails { Stop } {
+        match (try cn.server.worktrees.discover(git, directory)) {
+            .Ok(.Some(found)) => .Some(found.common.clone())
+            .Ok(.None) => .None
+            .Err(_) => fail doubt()
+        }
+    }
+}
+
 const MAX_DIRECTORIES: u64 = 600
 
 @derive(Eq, Copy)

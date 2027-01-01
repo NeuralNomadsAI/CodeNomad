@@ -1,0 +1,14 @@
+/// What a conversation keeps beside OpenCode: one line per part of this area.
+namespace cn.server.sessions
+
+pub struct State {
+    pub favorites: favorites.Favorites
+}
+
+pub fn State.new() -> State needs { std.sys.Random } { State { favorites: favorites.Favorites.new() } }
+
+pub fn State.close(move s: State) { s.favorites.close() }
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    favorites.route(app, mut ex)
+}

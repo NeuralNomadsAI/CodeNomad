@@ -1,0 +1,78 @@
+/// How full a conversation's context is: OpenCode's answer cut down to its numbers. Nothing of the
+/// conversation itself (text, titles, paths, labels) goes through.
+namespace cn.server.sessions.context_usage
+
+priv fn str_at(n: std.json.DocNode, key: str) -> Option<str> { cn.server.sessions.history.str_at(n, key) }
+priv fn json_str(s: str) -> str { cn.server.sessions.history.json_str(s) }
+
+const MAX_BUCKETS: u64 = 64
+const MAX_STEPS: u64 = 256
+
+priv fn invalid() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "Invalid session context usage response") }
+
+priv fn whole(n: std.json.DocNode, key: str, min: i64) -> i64 fails { cn.server.fs_util.Refusal } {
+    let x = (n.get(key) ?? fail invalid()).as_f64() ?? fail invalid()
+    if !std.f64.is_finite(x) || std.f64.floor(x) != x || x < min.to_f64() || x > cn.server.sessions.history.MAX_SAFE_INTEGER.to_f64() { fail invalid() }
+    x.to_i64()
+}
+
+priv fn object(n: std.json.DocNode, key: str) -> std.json.DocNode from { n } fails { cn.server.fs_util.Refusal } {
+    let found = n.get(key) ?? fail invalid()
+    if !found.is_object() { fail invalid() }
+    found
+}
+
+/// The members `keys` of `n`, all whole numbers from 0, as JSON.
+priv fn counts(n: std.json.DocNode, keys: [str]) -> str fails { cn.server.fs_util.Refusal } {
+    let out: Vec<str> = []
+    for key in keys { out.push("\"$key\":${whole(n, key, 0)?}") }
+    std.text.join(out, ",")
+}
+
+/// A list of at most `most` objects, each written by `write`.
+priv fn listed(n: std.json.DocNode, key: str, most: u64, name: str, write: (std.json.DocNode) -> str fails E) -> str fails { cn.server.fs_util.Refusal, E } {
+    let list = n.get(key) ?? fail invalid()
+    if !list.is_array() { fail invalid() }
+    if list.len() > most { fail cn.server.fs_util.Refusal { status: 413, message: "Session context usage exceeds $name limit", code: "too_large" } }
+    let out: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(item) { out.push("{${write(item)?}}") }
+    std.text.join(out, ",")
+}
+
+/// The answer for `session` from the body OpenCode gave.
+pub fn project(body: [u8], session: str) -> str fails { cn.server.fs_util.Refusal } {
+    let doc = cn.server.sessions.history.parse_doc(body) catch { _ => fail invalid() }
+    let data = object(doc.root(), "data")?
+    let id = str_at(data, "sessionID") ?? fail invalid()
+    if id != session { fail cn.server.fs_util.refusal(502, "Session context usage did not match requested session") }
+    let compacted = (data.get("compacted") ?? fail invalid()).as_bool() ?? fail invalid()
+    let window = object(data, "window")?
+    let optional = ""
+    for key in ["compactionTrigger", "reserve"] {
+        if window.get(key) is .Some(n) && !n.is_null() { optional.push(",${counts(window, [key.clone()])?}") }
+    }
+    let cache = object(data, "cache")?
+    let tokens: [str; 3] = ["input", "cacheRead", "cacheWrite"]
+    let buckets = listed(data, "buckets", MAX_BUCKETS, "bucket") { b =>
+        let name = str_at(b, "id") ?? fail invalid()
+        if name.is_empty() || name != name.trim() || std.text.char_count(name) > 64 || has_control(name) { fail invalid() }
+        "\"id\":${json_str(name)},${counts(b, ["tokens", "count"])?}"
+    }?
+    let steps = listed(data, "steps", MAX_STEPS, "step") { s => "${counts(s, ["seq", "prompt"])?},\"delta\":${whole(s, "delta", -cn.server.sessions.history.MAX_SAFE_INTEGER)?}" }?
+    "{\"sessionId\":${json_str(id)},${counts(data, ["throughSeq"])?},\"compacted\":$compacted,${counts(data, ["compactionCount", "estimatedTotal"])?},\"window\":{${counts(window, ["measured", "limit"])?}$optional,${counts(window, ["lastOutput", "lastReasoning"])?}},\"cache\":{\"last\":{${counts(object(cache, "last")?, tokens)?}},\"session\":{${counts(object(cache, "session")?, tokens)?}},${counts(cache, ["misses"])?}},\"buckets\":[$buckets],\"steps\":[$steps]}"
+}
+
+/// Whether `text` holds one of Unicode's control characters.
+priv fn has_control(text: str) -> bool {
+    for c in text.chars() {
+        if c < ' ' || (c >= '\u{7f}' && c <= '\u{9f}') { return true }
+    }
+    false
+}
+
+/// Whether OpenCode's refusal says `session` does not exist.
+pub fn is_missing(body: [u8], session: str) -> bool {
+    let doc = cn.server.sessions.history.parse_doc(body) ?? return false
+    str_at(doc.root(), "_tag") == .Some("SessionNotFoundError") && (str_at(doc.root(), "sessionID") ?? session) == session
+}

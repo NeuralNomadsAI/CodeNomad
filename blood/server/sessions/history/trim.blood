@@ -1,0 +1,247 @@
+/// A trim (`trim.ts`): one newest-first walk that digests the exact stored bodies and finds the oldest
+/// message kept, then one transaction that removes what is older.
+namespace cn.server.sessions.history
+
+/// How long a trim may hold the lock, its walk included when it has to be made there: under the 5 s
+/// OpenCode's own writes wait. Past it the whole trim rolls back.
+const TRIM_HELD_MS: u64 = 4000
+/// Walks made before the lock before one is made under it.
+const TRIM_WALKS: u64 = 3
+/// Stored bytes of history a trim keeps.
+const KEEP_BYTES: u64 = 64 * 1024 * 1024
+const MAX_ROW_BYTES: u64 = 512 * 1024 * 1024
+const LAST: i64 = 9223372036854775807
+
+/// The oldest message a trim keeps, and the digest of the history once the trim has run.
+struct TrimBoundary { keep: str, seq: i64, retained: str }
+
+struct TrimSnapshot {
+    /// Digest of the whole history, as stored.
+    revision: str
+    /// Messages before the boundary that a trim removes, without the `idle` markers.
+    count: u64
+    markers: u64
+    boundary: Option<TrimBoundary>
+    /// SQL condition, on `session_message`, for the rows a trim keeps wherever they are.
+    protect: str
+}
+
+/// What the user confirmed from a preview.
+pub struct TrimRequest { pub keep: str, pub count: u64, pub revision: str }
+
+/// A walk made before the lock, and the connection's `data_version` before it.
+pub struct Walked { version: i64, snapshot: Result<TrimSnapshot, str> }
+
+/// The plugin's `trimHistory` RPC.
+pub fn trim_history(db: cn.sqlite.Db, mut m: Marker, s: CleanScope, r: TrimRequest) -> Result<Pruned, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    // `trimInput`: what the plugin refuses before it opens anything.
+    if !is_clean_id(s.session) || !is_clean_id(r.keep) || !is_hex64(r.revision) || r.count == 0 || r.count > MAX_SAFE_INTEGER.to_u64() { return .Err("unavailable") }
+    let walks: u64 = 0
+    loop {
+        walks += 1
+        let walked = walk_history(db, s) catch { e => return .Err(write_refusal(e)) }
+        if trim_walked(db, mut m, s, r, walked, walks == TRIM_WALKS) is .Some(done) { return done.clone() }
+    }
+}
+
+/// Changes, on one connection, when any other one commits.
+priv fn data_version(db: cn.sqlite.Db) -> i64 needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one("PRAGMA data_version", []) { r => r.int(0)? }?
+}
+
+/// Reads the history before the lock, so that it is not held for that.
+pub fn walk_history(db: cn.sqlite.Db, s: CleanScope) -> Walked needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let version = data_version(db)?
+    db.exec("BEGIN")?
+    defer db.roll_back()
+    Walked { version, snapshot: read_trim(db, s.session) }
+}
+
+priv fn read_trim(db: cn.sqlite.Db, session: str) -> Result<TrimSnapshot, str> needs { cn.sqlite.Sqlite } {
+    provide { Cancel.Never } {
+        let split = detect_split(db) catch { _ => return .Err(UNSUPPORTED) }
+        .Ok(trim_snapshot(db, session, split) catch { _ => return .Err(UNSUPPORTED) })
+    }
+}
+
+/// `trimTransaction`. `.None` when another connection committed since the walk, which can then be made
+/// again: the `last` one is made under the lock instead, as the plugin does.
+pub fn trim_walked(db: cn.sqlite.Db, mut m: Marker, s: CleanScope, r: TrimRequest, walked: Walked, last: bool) -> Option<Result<Pruned, str>>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    let stale = false
+    let (done, _) = locked_for(db, mut m, s, TRIM_HELD_MS) {
+        try { trim_locked(db, s, r, walked, last, mut stale)? } catch {
+            Stop.Blocked { reason } => .Err(reason.clone())
+            Stop.Cancelled => .Err(MAINTENANCE)
+            Stop.Fallback { .. } => .Err(UNSUPPORTED)
+            e => .Err(write_refusal(e))
+        }
+    }
+    if stale && done is .Err("stale") { return .None }
+    if done is .Ok(_) { reclaim_blobs(db, s.blobs) }
+    .Some(done)
+}
+
+priv fn trim_locked(db: cn.sqlite.Db, s: CleanScope, r: TrimRequest, walked: Walked, last: bool, mut stale: bool) -> Result<Pruned, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.sqlite.Error, Stop } {
+    let key = "$RECEIPTS${sha_hex("[\"trim\",${json_str(s.session)},${json_str(r.keep)},${r.count},${json_str(r.revision)}]")}"
+    let pruned = Pruned { message: r.keep.clone(), revision: "", removed: r.count }
+    // The digest a trim left behind, when this one already ran.
+    let receipt = db.first("SELECT value FROM kv WHERE key=?", [.Text(key.clone())]) { x => if x.kind(0) == .Text { x.text(0)? } else { "" } }?
+    if receipt is .Some(receipt) {
+        let doc = parse_doc(receipt) catch { _ => fail unsupported() }
+        pruned.revision = doc.root().as_str() ?? ""
+        if !is_hex64(pruned.revision) { fail unsupported() }
+        return .Ok(pruned)
+    }
+    if !trim_cascades(db, detect_split(db)?)? { fail unsupported() }
+    // Read under the write lock, it says whether anything was committed since the walk.
+    let current = data_version(db)? == walked.version
+    if !current && !last {
+        stale = true
+        return .Err("stale")
+    }
+    let found = if current { walked.snapshot.clone() } else { read_trim(db, s.session) }
+    match found {
+        .Err(reason) => .Err(reason.clone())
+        .Ok(snapshot) => {
+            pruned.revision = remove_older(db, s, r, snapshot)?
+            store_receipt(db, key, json_str(pruned.revision))?
+            .Ok(pruned)
+        }
+    }
+}
+
+/// Removes what the walk found older than what is kept; returns the digest of the rest.
+priv fn remove_older(db: cn.sqlite.Db, s: CleanScope, r: TrimRequest, found: TrimSnapshot) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.sqlite.Error, Stop } {
+    let at = found.boundary.clone() ?? fail refuse("conflict")
+    if at.keep != r.keep || found.revision != r.revision || found.count != r.count { fail refuse("conflict") }
+    let removed = "session_id=?1 AND seq<?2 AND NOT (${found.protect})"
+    let args: Vec<cn.sqlite.Value> = [.Text(s.session.clone()), .Int(at.seq)]
+    if has_table(db, "session_asset")? {
+        if !has_columns(table_columns(db, "session_asset")?, ["session_id", "message_id"]) { fail unsupported() }
+        let _ = db.run("DELETE FROM session_asset WHERE session_id=?1 AND message_id IN (SELECT id FROM session_message WHERE $removed)", args)?
+    }
+    release_removed(db, s, at.seq, removed)?
+    if db.run("DELETE FROM session_message WHERE $removed", args)? != (found.count + found.markers).to_i64() { fail refuse("conflict") }
+    at.retained.clone()
+}
+
+priv fn has_table(db: cn.sqlite.Db, name: str) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.first("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table'", [.Text(name.clone())]) { r => r.int(0)? }?.is_some()
+}
+
+/// The reply of the plugin's `previewTrim` RPC.
+pub fn preview_trim(db: cn.sqlite.Db, s: CleanScope) -> str needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let owned = db.first("SELECT 1 FROM session_v2 WHERE id=? AND directory=? AND project_id=? AND workspace_id IS NULL",
+        [.Text(s.session.clone()), .Text(storage_directory(s.directory, std.os.windows())), .Text(s.project.clone())]) { r => r.int(0)? }?
+    if owned.is_none() { return blocked_json("unavailable") }
+    let found = trim_snapshot(db, s.session, s.split)?
+    let keep = if found.count > 0 && found.boundary is .Some(at) { json_str(at.keep) } else { "null" }
+    "{\"status\":\"preview\",\"revision\":\"${found.revision}\",\"count\":${found.count},\"keepID\":$keep}"
+}
+
+/// OpenCode renders the epoch baseline plus these chronological changes. Older epochs have already
+/// folded their notices into the current baseline.
+priv fn protected_sql(db: cn.sqlite.Db, last_idle: i64) -> str needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let epoch = if has_table(db, "instruction_state")? {
+        "coalesce((SELECT i.epoch_start FROM instruction_state i WHERE i.session_id=session_message.session_id),0)"
+    } else { "0" }
+    "CASE WHEN type='system' AND seq>=$epoch THEN json_extract(data,'$$.metadata.notice') IS 'instructions' WHEN type='shell' THEN json_extract(data,'$$.time.completed') IS NULL OR json_extract(data,'$$.status') IS 'running' WHEN type='idle' THEN seq=$last_idle ELSE 0 END"
+}
+
+/// The last `idle` marker, and whether turns are the busy periods those markers close (OpenCode's
+/// `session/diff.ts`). A fork can stop before its first one.
+priv fn turns_of(db: cn.sqlite.Db, session: str) -> (i64, bool) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let args: Vec<cn.sqlite.Value> = [.Text(session.clone())]
+    let last = db.one("SELECT max(seq) FROM session_message WHERE session_id=? AND type='idle'", args) { r => r.opt_int(0)? }?
+    if last is .Some(seq) { return (seq, true) }
+    let forked = has_columns(table_columns(db, "session_v2")?, ["fork_session_id"])
+        && db.first("SELECT 1 FROM session_v2 WHERE id=? AND fork_session_id IS NOT NULL", args) { r => r.int(0)? }?.is_some()
+    (-1, forked)
+}
+
+/// The exact stored bytes of `data`.
+priv fn body_sql() -> str { "CASE WHEN typeof(data)='text' AND octet_length(data)<=$MAX_ROW_BYTES THEN CAST(data AS BLOB) END" }
+
+struct TrimWalk { hash: std.crypto.Sha256, retained: std.crypto.Sha256, bytes: u64 = 0, bounded: bool = false }
+
+/// Adds one stored body, its row named by `header`. Only the retained suffix needs a size.
+priv fn TrimWalk.add(mut w: TrimWalk, header: str, body: Vec<u8>, marker: bool, kept: bool) {
+    if !marker && w.bytes < KEEP_BYTES { w.bytes += body.len() }
+    let header = "[$header,${body.len()}]"
+    w.hash.update(std.bytes.of_str(header))
+    w.hash.update(body)
+    if kept && w.bounded {
+        w.retained.update(std.bytes.of_str(header))
+        w.retained.update(body)
+    }
+}
+
+priv fn unknown_row() -> Stop { .Fallback("trim_unsupported_row") }
+
+/// Keeps the whole turn crossing `KEEP_BYTES` and any earlier turns that retained compactions need. Call
+/// inside one transaction.
+priv fn trim_snapshot(db: cn.sqlite.Db, session: str, split: bool) -> TrimSnapshot needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let (last_idle, grouped) = turns_of(db, session)?
+    let protect = protected_sql(db, last_idle)?
+    let parts = db.prepare(if split { "SELECT session_id,ordinal,type,call_id,${body_sql()} FROM session_part WHERE message_id=? ORDER BY ordinal" } else { "SELECT ?" })?
+    defer parts.finalize()
+    let rows = db.prepare("SELECT id,seq,type,${body_sql()},$protect,CASE WHEN type='compaction' AND json_extract(data,'$$.status')='completed' THEN
+        (SELECT anchor.seq FROM session_message anchor WHERE anchor.session_id=session_message.session_id AND anchor.id=json_extract(session_message.data,'$$.metadata.keepID')) END
+        FROM session_message WHERE session_id=? ORDER BY seq DESC")?
+    defer rows.finalize()
+    let w = TrimWalk { hash: std.crypto.Sha256.new(), retained: std.crypto.Sha256.new() }
+    w.hash.update(std.bytes.of_str("[${json_str(session)},$KEEP_BYTES]"))
+    let (count, markers): (u64, u64) = (0, 0)
+    let (previous, required): (i64, i64) = (LAST, LAST)
+    let boundary: Option<(str, i64)> = .None
+    rows.bind([.Text(session.clone())])?
+    while rows.step()? {
+        stop_if_cancelled()?
+        let (id, seq, kind) = (rows.text(0)?, rows.int(1)?, rows.text(2)?)
+        if seq < 0 || seq > MAX_SAFE_INTEGER || seq >= previous { fail unknown_row() }
+        previous = seq
+        let kept = (rows.opt_int(4)? ?? 0) != 0
+        // A summary reconstructs recent text from keepID through the summary. Following anchors while
+        // walking backwards also covers nested windows.
+        if rows.opt_int(5)? is .Some(anchor) && !w.bounded { required = std.num.min(required, anchor) }
+        if w.bounded && !kept { if kind == "idle" { markers += 1 } else { count += 1 } }
+        if rows.kind(3) != .Blob { fail unknown_row() }
+        w.add("\"message\",${json_str(id)},$seq,${json_str(kind)}", rows.bytes(3)?, kind == "idle", kept)
+        if split { parts.bind([.Text(id.clone())])? }
+        while split && parts.step()? {
+            stop_if_cancelled()?
+            if parts.text(0)? != session || parts.kind(4) != .Blob { fail unknown_row() }
+            let header = "\"part\""
+            for at in 1u64..4 {
+                header.push(match parts.value(at)? {
+                    .Null => ",null"
+                    // An ordinal, which the plugin's reads refuse beyond 2^53 - 1.
+                    .Int { v } => if v >= 0 && v <= MAX_SAFE_INTEGER { ",$v" } else { fail unknown_row() }
+                    .Text { v } => ",${json_str(v)}"
+                    _ => fail unknown_row()
+                })
+            }
+            w.add(header, parts.bytes(4)?, false, kept)
+        }
+        if !w.bounded && w.bytes >= KEEP_BYTES && seq <= required && (grouped || kind == "user") {
+            // The first input after idle can be synthetic, followed by user steering.
+            if grouped {
+                required = db.one("SELECT min(seq) FROM session_message WHERE session_id=?1 AND seq>coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='idle' AND seq<?2),-1)",
+                    [.Text(session.clone()), .Int(seq)]) { r => r.int(0)? }?
+            }
+            if !grouped || seq == required {
+                boundary = .Some((id, seq))
+                w.bounded = true
+                w.retained = w.hash.clone()
+            }
+        }
+    }
+    let revision = std.enc.hex_32(w.hash.finish())
+    let retained = std.enc.hex_32(w.retained.finish())
+    let at: Option<TrimBoundary> = if boundary is .Some(b) { .Some(TrimBoundary { keep: b.0.clone(), seq: b.1, retained }) } else { .None }
+    TrimSnapshot { revision, count, markers, boundary: at, protect }
+}

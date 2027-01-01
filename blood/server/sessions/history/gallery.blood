@@ -1,0 +1,285 @@
+/// One session's image reads and generations (`listGalleryImages` of `assets-gallery.ts`), with what the
+/// transcript alone proves about them, and the path of a proven file (`galleryImageReference`).
+namespace cn.server.sessions.history
+
+/// The assistant messages a page reads.
+const GALLERY_MESSAGES: i64 = 32
+const GALLERY_BYTES: i64 = 32 * 1024 * 1024
+const GALLERY_ENTRIES: u64 = 64
+const GALLERY_RESPONSE: u64 = 1024 * 1024
+/// The longest path the plugin's result schema lets through, in UTF-16 units.
+const PATH_UNITS: u64 = 4096
+
+struct GalleryCursor { through: i64, sequence: i64, offset: u64 }
+
+/// The hash of `JSON.stringify(["images", scope, boundary])`.
+priv fn Gallery.binding(g: Gallery) -> str {
+    let boundary = if g.scope.boundary is .Some(id) { json_str(id) } else { "null" }
+    sha_hex("[\"images\",{\"directory\":${json_str(g.directory)},\"projectID\":${json_str(g.project)},\"sessionID\":${json_str(g.scope.session)}},$boundary]")
+}
+
+/// The cursor and its binding; `.None` for what only the plugin's lenient decoder can judge.
+priv fn gallery_cursor(token: str) -> Option<(GalleryCursor, str)> {
+    if token.len() > 4096 { return .None }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(token), .UrlNoPad) ?? return .None
+    let doc = parse_doc(raw) ?? return .None
+    let n = doc.root()
+    let c = GalleryCursor {
+        through: (n.get("through") ?? return .None).as_i64() ?? return .None, sequence: (n.get("sequence") ?? return .None).as_i64() ?? return .None,
+        offset: position_at(n, "offset") ?? return .None,
+    }
+    let binding = str_at(n, "binding") ?? return .None
+    if n.len() == 4 && binding.len() == 64 && c.through >= 0 && c.sequence >= 0 { .Some((c, binding)) } else { .None }
+}
+
+/// The highest visible assistant or synthetic `seq`, which the next pages keep.
+priv fn Gallery.through(g: Gallery, db: cn.sqlite.Db) -> i64 needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one("SELECT coalesce(max(seq),0) FROM session_message WHERE ${g.scope.where_sql()} AND type IN ('assistant','synthetic')", g.scope.args([])) { r => r.int(0)? }?
+}
+
+/// Whether prompts may show: the root conversation of the Design companion.
+priv fn Gallery.is_companion(g: Gallery, db: cn.sqlite.Db) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let metadata = db.one("SELECT CASE WHEN parent_id IS NULL THEN metadata END FROM session_v2 WHERE id=?", [.Text(g.scope.session.clone())]) { r => r.opt_text(0)? }? ?? return false
+    let doc = parse_doc(metadata) ?? return false
+    str_at(doc.root(), "codenomad.companion") == .Some("design")
+}
+
+/// Leaves out the images whose blob is gone, as native reads show those as text.
+priv fn Gallery.drop_missing(g: Gallery, db: cn.sqlite.Db, mut message: GalleryMessage)
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    if message.blobs.is_empty() { return }
+    let store = BlobStore.inspect(db, g.blobs)?
+    store.check() catch { Stop.Blocked { .. } => fail Stop.Fallback("gallery_blob_storage"), _ => ? }
+    let found = store.find(db, message.blobs)?
+    message.images.retain({ image => if image.blob is .Some(hash) { found.contains(hash) } else { true } })
+}
+
+/// The prompt and model fields of an entry.
+priv fn prompt_fields(call: ImageCall, notice: Option<Notice>) -> str {
+    let out = ""
+    if call.prompt is .Some(prompt) { out.push(",\"prompt\":${json_str(prompt)}${if call.prompt_cut { ",\"promptTruncated\":true" } else { "" }}") }
+    let model = call.model.clone()
+    if model.is_none() && notice is .Some(n) { model = n.model.clone() }
+    if model is .Some(model) { out.push(",\"model\":${json_str(slice_utf16(model, 0, 256))}") }
+    out
+}
+
+priv fn Gallery.generation(g: Gallery, c: Coverage, message: GalleryMessage, call: ImageCall, prompts: bool) -> str {
+    let state = c.state_of(call)
+    let named: Vec<str> = [g.scope.session.clone()]
+    if state.job is .Some(job) && !job.is_empty() { named.push(job.clone()) } else {
+        named.push(message.id.clone())
+        named.push("${call.part}")
+        if call.index is .Some(index) { named.push("$index") }
+    }
+    let index = if call.index is .Some(index) { ",\"call\":$index" } else { "" }
+    let notice: Option<Notice> = if state.notice is .Some(i) { .Some(c.notices[i].clone()) } else { .None }
+    "{\"kind\":\"generation\",\"target\":{\"messageID\":${json_str(message.id)},\"part\":${call.part},\"digest\":\"${generation_digest(call, state.job)}\"$index},\"series\":\"${gallery_key([message.id.clone()])}\",\"time\":${call.times.operation()},\"key\":\"${gallery_key(named)}\",\"tool\":\"${state.tool}\",\"outcome\":\"${state.outcome}\"${if prompts { prompt_fields(call, notice) } else { "" }}}"
+}
+
+priv fn Gallery.image(g: Gallery, c: Coverage, message: GalleryMessage, image: ReadImage, prompts: bool) -> str {
+    let file: Option<str> = if image.name is .Some(name) { g.paths.resolve(name) } else { .None }
+    let label = "null"
+    if file is .Some(file) && g.paths.inside(file).is_some() { label = json_str(g.paths.label(file)) }
+    let proof = c.annotate(g.paths, g.scope.session, message.seq, image.times, file)
+    let more = ",\"origin\":\"unverifiable\""
+    if proof is .Some(p) {
+        let parents = std.text.join(["\"$k\"" for k in p.parents], ",")
+        more = ",\"origin\":\"proven\",\"generationKey\":\"${p.key}\",\"parentKeys\":[$parents],\"otherRefs\":${p.others}${if prompts { prompt_fields(p.call, .Some(p.notice.clone())) } else { "" }}"
+    }
+    "{\"kind\":\"image\",\"target\":{\"messageID\":${json_str(message.id)},\"part\":${image.part},\"index\":${image.index},\"digest\":\"${image.digest}\"},\"series\":\"${gallery_key([message.id.clone()])}\",\"time\":${image.times.operation()},\"label\":$label,\"mime\":\"${image.mime}\"$more}"
+}
+
+/// An entry's place: its part, then its call or file.
+enum GalleryEntry { Call { at: u64 }, Image { at: u64 } }
+
+/// The entries of a message in part, call and file order: a direct call, Code Mode calls, then files.
+priv fn entries_of(m: GalleryMessage) -> Vec<GalleryEntry> {
+    let out: Vec<GalleryEntry> = []
+    let image: u64 = 0
+    for i in 0..m.calls.len() {
+        while image < m.images.len() && m.images[image].part < m.calls[i].part {
+            out.push(.Image(image))
+            image += 1
+        }
+        out.push(.Call(i))
+    }
+    for i in image..m.images.len() { out.push(.Image(i)) }
+    out
+}
+
+/// One page of the answer to `images`.
+pub fn list_gallery(db: cn.sqlite.Db, g: Gallery, prompts: bool, token: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let binding = g.binding()
+    let previous: Option<GalleryCursor> = .None
+    if token is .Some(token) {
+        let (cursor, bound) = gallery_cursor(token) ?? fail Stop.Fallback("gallery_cursor")
+        if bound != binding { return blocked_json("conflict") }
+        previous = .Some(cursor)
+    }
+    let r = Reader.open(db, g.scope.split)?
+    defer r.close()
+    let shown = prompts && g.is_companion(db)?
+    let through = if previous is .Some(p) { p.through } else { g.through(db)? }
+    let top = if previous is .Some(p) { std.num.min(p.sequence, through) } else { through }
+    let rows = g.assistants(db, "AND seq<=? ORDER BY seq DESC LIMIT ?", [.Int(top), .Int(GALLERY_MESSAGES)])?
+    let page: Vec<GalleryMessage> = []
+    let examined: i64 = 0
+    let next: Option<(i64, u64)> = .None
+    for row in rows {
+        stop_if_cancelled()?
+        if row.bytes > MESSAGE_LIMIT { return blocked_json("limit") }
+        // A row the byte budget refuses is the continuation.
+        if examined > 0 && examined + row.bytes > GALLERY_BYTES {
+            next = .Some((row.seq, 0))
+            break
+        }
+        examined += row.bytes
+        let message = g.load(db, r, row)?
+        g.drop_missing(db, mut message)?
+        page.push(message)
+    }
+    let c = g.coverage(db, r, if page.is_empty() { 0 } else { page[0].seq }, through, page, .None)?
+    let entries: Vec<str> = []
+    let size: u64 = 256
+    let full = false
+    for message in page {
+        let skip: u64 = if previous is .Some(p) && p.sequence == message.seq { p.offset } else { 0 }
+        let list = entries_of(message)
+        for at in std.num.min(skip, list.len())..list.len() {
+            stop_if_cancelled()?
+            let entry = if entries.len() == GALLERY_ENTRIES { "" } else {
+                match list[at] {
+                    .Call { at } => g.generation(c, message, message.calls[at], shown)
+                    .Image { at } => g.image(c, message, message.images[at], shown)
+                }
+            }
+            if entry.is_empty() || size + entry.len() + 1 > GALLERY_RESPONSE {
+                next = .Some((message.seq, at))
+                full = true
+                break
+            }
+            size += entry.len() + 1
+            entries.push(entry)
+        }
+        if full { break }
+    }
+    if next.is_none() && !rows.is_empty() {
+        let older = g.assistants(db, "AND seq<? ORDER BY seq DESC LIMIT 1", [.Int(rows[rows.len() - 1].seq)])?
+        if !older.is_empty() { next = .Some((older[0].seq, 0)) }
+    }
+    let cursor = "null"
+    if next is .Some(n) {
+        let text = "{\"binding\":\"$binding\",\"through\":$through,\"sequence\":${n.0},\"offset\":${n.1}}"
+        cursor = "\"${std.enc.base64_str(std.bytes.of_str(text), .UrlNoPad)}\""
+    }
+    "{\"status\":\"page\",\"cursor\":$cursor,\"entries\":[${std.text.join(entries, ",")}]}"
+}
+
+/// A proven file: the message naming it, when it was written and the coverage up to the snapshot.
+struct Written { seq: i64, file: str, start: f64, later: Coverage }
+
+priv fn refuse(reason: str) -> Stop { .Blocked(reason.clone()) }
+
+/// The visible assistant row a reference targets. A refusal is `Blocked` with its reason.
+priv fn Gallery.target(g: Gallery, db: cn.sqlite.Db, id: str) -> Selected needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let row = assistant_row(db, g.scope, id)? ?? fail refuse("missing")
+    if row.bytes > MESSAGE_LIMIT { fail refuse("unverifiable") }
+    row
+}
+
+/// The coverage proving what `message` holds, `later` being the one at the snapshot.
+priv fn Gallery.around(g: Gallery, db: cn.sqlite.Db, r: Reader, message: GalleryMessage, through: i64, later: Coverage) -> Coverage
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let held = message.clone()
+    held.projectable = later.rows.any({ row => row.seq == message.seq && row.projectable })
+    g.coverage(db, r, message.seq, through, [held], .Some(later.clone()))?
+}
+
+/// The file a proven `read` image names.
+priv fn Gallery.written_file(g: Gallery, db: cn.sqlite.Db, r: Reader, t: GalleryTarget, through: i64) -> Written
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let row = g.target(db, t.message)?
+    let json = assistant_json(db, r, g.scope.session, row.id)?
+    {
+        let doc = parse_doc(json) catch { _ => fail Stop.Fallback("gallery_json") }
+        let file = target_file(doc.root(), t) ?? fail refuse("changed")
+        if file.tool != .Some("read") || !is_gallery_mime(file.mime) { fail refuse("not-gallery") }
+    }
+    let message = GalleryMessage.read(json, row.id, row.seq, g.paths)?
+    g.drop_missing(db, mut message)?
+    let found: Option<ReadImage> = .None
+    for image in message.images { if image.part == t.part && Option.Some(image.index) == t.index { found = .Some(image.clone()) } }
+    let image = found ?? fail refuse("missing")
+    let file: Option<str> = if image.name is .Some(name) { g.paths.resolve(name) } else { .None }
+    let later = g.coverage(db, r, through, through, [], .None)?
+    let c = g.around(db, r, message, through, later)?
+    let proven = c.annotate(g.paths, g.scope.session, row.seq, image.times, file).is_some()
+    let (start, _) = image.times.interval() ?? fail refuse("unverifiable")
+    if !proven { fail refuse("unverifiable") }
+    Written { seq: row.seq, file: file ?? fail refuse("unverifiable"), start, later }
+}
+
+/// The file a proven generation saved.
+priv fn Gallery.written_generation(g: Gallery, db: cn.sqlite.Db, r: Reader, t: GalleryTarget, through: i64) -> Written
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let row = g.target(db, t.message)?
+    let message = GalleryMessage.read(assistant_json(db, r, g.scope.session, row.id)?, row.id, row.seq, g.paths)?
+    let named: Option<ImageCall> = .None
+    for call in message.calls { if call.part == t.part && call.index == t.call { named = .Some(call.clone()) } }
+    let own = named ?? fail refuse("changed")
+    let later = g.coverage(db, r, through, through, [], .None)?
+    let c = g.around(db, r, message, through, later)?
+    let state = c.state_of(own)
+    if own.index.is_some() && state.job.is_none() { fail refuse("unverifiable") }
+    if generation_digest(own, state.job) != t.digest { fail refuse("changed") }
+    let notice = c.notices[state.notice ?? fail refuse("unverifiable")].clone()
+    let file = notice.file ?? fail refuse("unverifiable")
+    if state.outcome != "completed" { fail refuse("unverifiable") }
+    let start = notice.time
+    let floor = c.floor_for(row.seq)
+    if floor == NOWHERE || c.notices.any({ n => Option.Some(n.job.clone()) != state.job && n.time == start && n.names(g.paths, file) }) { fail refuse("unverifiable") }
+    let stem = g.paths.stem(file) ?? fail Stop.Fallback("gallery_path")
+    let pending = c.calls.any({ call => call.seq >= floor && call.seq <= row.seq && c.may_be_writing(call, own, stem, start) })
+        || later.calls.any({ call => call.seq > row.seq && later.may_be_writing(call, own, stem, start) })
+    if pending { fail refuse("unverifiable") }
+    Written { seq: row.seq, file, start, later }
+}
+
+/// Whether another call begun before `start` may still have been writing `stem` then. Cancellation can
+/// be reported before a write settles: only a verified completion or error rules it out.
+priv fn Coverage.may_be_writing(c: Coverage, call: ImageCall, own: ImageCall, stem: str, start: f64) -> bool {
+    if call.is_same(own) || !call.may_write(stem) || call.times.ran >= start { return false }
+    let outcome = c.state_of(call).outcome
+    !std.f64.is_finite(call.times.completed) || (outcome != "completed" && outcome != "error")
+}
+
+/// The location-relative path of a proven file that nothing later may have written.
+priv fn Gallery.unchanged(g: Gallery, w: Written) -> str fails { Stop } {
+    let path = g.paths.inside(w.file) ?? fail refuse("outside")
+    let stem = g.paths.stem(w.file) ?? fail Stop.Fallback("gallery_path")
+    // A later call that may write any file leaves the reference unverifiable; one to this file changed it.
+    let since: Vec<ImageCall> = [call.clone() for call in w.later.calls if call.seq >= w.seq && !(call.times.ran < w.start)]
+    if w.later.floor > w.seq || w.later.capped || w.later.undecoded.any({ u => u.1 >= w.start }) || since.any({ call => call.stem.is_none() }) {
+        fail refuse("unverifiable")
+    }
+    if since.any({ call => call.may_write(stem) }) || w.later.notices.any({ n => n.time > w.start && n.names(g.paths, w.file) }) { fail refuse("changed") }
+    if g.paths.windows { path = path.replace("\\", "/") }
+    if utf16_len(path) > PATH_UNITS { fail Stop.Fallback("gallery_path_length") }
+    path
+}
+
+/// The answer to `imageReference`: the path of a gallery image's file, given while the transcript
+/// proves who wrote it.
+pub fn gallery_reference(db: cn.sqlite.Db, g: Gallery, t: GalleryTarget) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let r = Reader.open(db, g.scope.split)?
+    defer r.close()
+    let through = g.through(db)?
+    let path = try { g.unchanged(if t.index.is_some() { g.written_file(db, r, t, through)? } else { g.written_generation(db, r, t, through)? })? } catch {
+        Stop.Blocked { reason } => return "{\"status\":\"refused\",\"reason\":\"$reason\"}"
+        _ => ?
+    }
+    "{\"status\":\"path\",\"path\":${json_str(path)}}"
+}

@@ -193,7 +193,7 @@ pub fn MediaRef.len(r: MediaRef) -> u64 {
     if r.blob is .Some(b) { r.before.len() + base64_len(b.size()) + r.after.len() } else { r.missing.len() }
 }
 
-priv fn json_str(s: str) -> str {
+pub fn json_str(s: str) -> str {
     let out = std.bytes.Bytes.new()
     std.json.push_str(mut out, s)
     out.into_str_lossy()

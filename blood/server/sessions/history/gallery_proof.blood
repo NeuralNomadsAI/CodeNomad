@@ -1,0 +1,173 @@
+/// Which generation wrote a file that was read, and how a generation ended
+/// (`assets-gallery-proof.ts`). Any ambiguity proves nothing.
+namespace cn.server.sessions.history
+
+/// The references proven per generation, the rest counting as others: more than a generation takes,
+/// and few enough that an entry always fits a page.
+const PROVEN_REFERENCES: u64 = 64
+
+/// 22 base64url characters of the SHA-256 of the values.
+pub fn gallery_key(values: Vec<str>) -> str { std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(std.text.join(values, "\0")))[..], .UrlNoPad)[..22].clone() }
+
+/// What a target pins of its call, `job` being the one the proof found.
+pub fn generation_digest(call: ImageCall, job: Option<str>) -> str {
+    if call.index is .Some(index) { return sha_hex("${call.part_id}\0$index\0${job ?? ""}") }
+    sha_hex("${call.part_id}\0${if call.status == "completed" { call.job ?? "" } else { "" }}")
+}
+
+/// Whether the call may write `stem`.
+pub fn ImageCall.may_write(c: ImageCall, stem: str) -> bool { if c.stem is .Some(own) { own == stem } else { true } }
+
+/// The lowest `seq` that walking back from a notice through 32 assistant messages reaches: its
+/// writer can precede it by as many.
+priv fn Coverage.notice_floor(c: Coverage, notice: i64) -> i64 {
+    if notice >= c.first_unseen { return NOWHERE }
+    let (bytes, count): (i64, u64) = (0, 0)
+    for row in c.rows {
+        if row.seq >= notice { continue }
+        if count >= LOOKBACK_MESSAGES || bytes + row.bytes > LOOKBACK_BYTES { return row.seq }
+        count += 1
+        bytes += row.bytes
+    }
+    if c.floor == 0 { 0 } else { NOWHERE }
+}
+
+/// The place of the one notice of a completed Code Mode call, by its file's stem and the calls
+/// writing it in turn.
+priv fn Coverage.notice_of(c: Coverage, call: ImageCall) -> Option<u64> {
+    let stem = call.stem ?? return .None
+    let ran = call.times.ran
+    let floor = c.floor_for(call.seq)
+    if call.index.is_none() || call.status != "completed" || !std.f64.is_finite(ran) || floor == NOWHERE || c.capped { return .None }
+    if c.undecoded.any({ u => u.1 >= ran }) { return .None }
+    let ours: Vec<u64> = [i for i in 0..c.notices.len() if c.notices[i].stem == call.stem]
+    let first: Option<u64> = .None
+    for i in ours { if first.is_none() && c.notices[i].seq >= call.seq && c.notices[i].time > ran { first = .Some(i) } }
+    let earliest = c.notice_floor(c.notices[first ?? return .None].seq)
+    if earliest > call.seq { return .None }
+    let (low, high) = (std.num.min(floor, earliest), c.notices[ours[ours.len() - 1]].seq)
+    let rivals: Vec<ImageCall> = []
+    for other in c.calls {
+        if other.seq < low || other.seq > high || !other.may_write(stem) { continue }
+        // A direct call without a job ID that could write this file breaks uniqueness.
+        if other.index.is_none() { if other.job.is_none() { return .None } }
+        else if other.status != "error" {
+            if other.stem.is_none() || !std.f64.is_finite(other.times.ran) { return .None }
+            rivals.push(other.clone())
+        }
+    }
+    rivals.sort_by({ a, b => descending(b.times.ran, a.times.ran) })
+    // Every earlier call to the file must have settled before the next one started.
+    for at in 0..rivals.len() {
+        let current = rivals[at].clone()
+        let start = current.times.ran
+        let last = at + 1 == rivals.len()
+        for later in at + 1..rivals.len() { if rivals[later].times.ran == start { return .None } }
+        let found: Option<u64> = .None
+        for i in ours {
+            let n = c.notices[i].clone()
+            if n.time <= start || (!last && n.time >= rivals[at + 1].times.ran) { continue }
+            if c.calls.any({ other => other.index.is_none() && other.job == .Some(n.job.clone()) }) { continue }
+            if found.is_some() { return .None }
+            found = .Some(i)
+        }
+        let i = found ?? return .None
+        let n = c.notices[i].clone()
+        if js_trim(n.job).is_empty() || n.seq < current.seq || c.notice_floor(n.seq) > current.seq { return .None }
+        for j in 0..c.notices.len() { if j != i && c.notices[j].job == n.job { return .None } }
+        if c.rows.any({ row => row.seq > current.seq && row.seq < n.seq && !row.projectable }) { return .None }
+        if current.is_same(call) { return if rivals_distinct(rivals) { .Some(i) } else { .None } }
+    }
+    .None
+}
+
+/// Whether no two calls, sorted by it, began at the same time.
+priv fn rivals_distinct(calls: Vec<ImageCall>) -> bool {
+    for i in 1..calls.len() { if calls[i].times.ran == calls[i - 1].times.ran { return false } }
+    true
+}
+
+/// The native state of a call, and the outcome its one notice gives.
+pub struct GenerationState { pub tool: str, pub outcome: str, pub job: Option<str> = .None, pub notice: Option<u64> = .None }
+
+pub fn Coverage.state_of(c: Coverage, call: ImageCall) -> GenerationState {
+    if call.status != "completed" { return GenerationState { tool: call.status.clone(), outcome: "none" } }
+    let unknown = GenerationState { tool: "completed", outcome: "unknown" }
+    let (job, found): (Option<str>, Option<u64>) = (.None, .None)
+    if call.index.is_none() {
+        job = call.job.clone()
+        if job.is_none() { return GenerationState { tool: "unknown", outcome: "none" } }
+        if c.calls.any({ other => other.job == job && !other.is_same(call) }) { return unknown }
+        let count: u64 = 0
+        for i in 0..c.notices.len() { if Option.Some(c.notices[i].job.clone()) == job {
+            count += 1
+            found = .Some(i)
+        } }
+        // An undecodable row created at or after the call started may be another notice of this job.
+        let ran = call.times.ran
+        if count != 1 || c.capped || !std.f64.is_finite(ran) || c.undecoded.any({ u => u.1 >= ran }) { found = .None }
+    } else {
+        found = c.notice_of(call)
+        job = .Some(c.notices[found ?? return unknown].job.clone())
+    }
+    let out = GenerationState { tool: "completed", outcome: "unknown", job }
+    if found is .Some(i) && c.notices[i].state is .Some(state) && (state == "completed" || state == "error" || state == "cancelled") {
+        out.outcome = state.clone()
+        out.notice = .Some(i)
+    }
+    out
+}
+
+struct Writer { call: ImageCall, job: str, notice: Notice }
+
+/// The single write of `file` provably finished before `span` starts, with no other possible write
+/// until it ends.
+priv fn Coverage.writer_of(c: Coverage, paths: GalleryPaths, file: str, span: Option<(f64, f64)>, upto: i64, floor: i64) -> Option<Writer> {
+    let (begin, end) = span ?? return .None
+    // An undecodable notice that may precede the end of the interval is relevant, whatever its job.
+    if floor > upto || c.capped || c.undecoded.any({ u => u.0 >= floor && u.1 <= end }) { return .None }
+    let stem = paths.stem(file) ?? return .None
+    // A failed job's notice comes once its run has settled: that call is out of the way when the notice
+    // precedes the remaining writer's start. A cancelled job's notice can precede the end of a write.
+    let writer: Option<ImageCall> = .None
+    let failed: Vec<f64> = []
+    for call in c.calls {
+        if call.seq < floor || call.seq > upto || !call.may_write(stem) || call.times.ran > end { continue }
+        let state = c.state_of(call)
+        if state.outcome == "error" { failed.push(if state.notice is .Some(i) { c.notices[i].time } else { std.f64.NAN }) }
+        else if writer.is_some() { return .None } else { writer = .Some(call.clone()) }
+    }
+    let call = writer ?? return .None
+    let state = c.state_of(call)
+    let ran = call.times.ran
+    let job = state.job ?? return .None
+    if state.tool != "completed" || !std.f64.is_finite(ran) || ran >= begin || failed.any({ time => !(time < ran) }) { return .None }
+    let file = paths.norm(file) ?? return .None
+    let own: Option<Notice> = .None
+    for n in c.notices { if n.job == job {
+        if own.is_some() { return .None }
+        own = .Some(n.clone())
+    } }
+    let notice = own ?? return .None
+    if notice.state != .Some("completed") || !notice.names(paths, file) || notice.time >= begin || ran >= notice.time { return .None }
+    // Another delivered write of the file between ours and the end of the interval; ties overlap.
+    if c.notices.any({ n => n.job != job && n.names(paths, file) && n.time >= notice.time && n.time <= end }) { return .None }
+    .Some(Writer { call, job, notice })
+}
+
+/// What a proven read image knows of the generation that wrote it.
+pub struct ImageProof { pub key: str, pub parents: Vec<str>, pub others: u64, pub call: ImageCall, pub notice: Notice }
+
+/// The generation behind the `file` a `read` part of message `seq` returned, its parents proven by
+/// the same rule over the generation's own interval.
+pub fn Coverage.annotate(c: Coverage, paths: GalleryPaths, session: str, seq: i64, read: ToolTimes, file: Option<str>) -> Option<ImageProof> {
+    let floor = c.floor_for(seq)
+    let w = c.writer_of(paths, file ?? return .None, read.interval(), seq, floor) ?? return .None
+    let parents: Vec<str> = []
+    for i in 0..std.num.min(w.call.refs.len(), PROVEN_REFERENCES) {
+        let name = w.call.refs[i].clone() ?? continue
+        let parent = paths.resolve(name) ?? continue
+        if c.writer_of(paths, parent, w.call.times.interval(), w.call.seq, floor) is .Some(found) { parents.push(gallery_key([session.clone(), found.job.clone()])) }
+    }
+    .Some(ImageProof { key: gallery_key([session.clone(), w.job.clone()]), others: w.call.refs.len() - parents.len(), parents, call: w.call.clone(), notice: w.notice.clone() })
+}

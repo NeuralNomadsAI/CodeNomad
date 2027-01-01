@@ -1,0 +1,44 @@
+/// A choice read wrongly removes more than the user confirmed.
+namespace cn.server.sessions.history
+
+test "cleanup never takes a narrow choice for a whole-message prune" {
+    let digest = std.text.repeat("a", 64)
+    let candidate = "{\"messageID\":\"m\",\"revision\":\"$digest\",\"toolCount\":2,\"reasoningCount\":0}"
+    for (action, body, expected) in [
+        (CleanAction.Batch, "{\"sessionID\":\"s\",\"candidates\":[$candidate]}", "batch all"), (.Batch, "{\"sessionID\":\"s\",\"only\":\"tool\",\"candidates\":[$candidate]}", "batch tool"),
+        (.Batch, "{\"sessionID\":\"s\",\"only\":\"anything\",\"candidates\":[$candidate]}", "-"), (.Batch, "{\"sessionID\":\"s\",\"only\":null,\"candidates\":[$candidate]}", "-"),
+        (.Batch, "{\"sessionID\":\"s\",\"only\":\"reasoning\",\"candidates\":[$candidate]}", "-"), (.Batch, "{\"sessionID\":\"s\",\"onyl\":\"tool\",\"candidates\":[$candidate]}", "-"),
+        (.Batch, "{\"sessionID\":\"s\",\"candidates\":[$candidate,$candidate]}", "-"), (.Batch, "{\"sessionID\":\"s\",\"candidates\":[]}", "-"),
+        (.Prune, "{\"sessionID\":\"s\",\"messageID\":\"m\",\"revision\":\"$digest\",\"indexes\":[1,2.0]}", "prune 1,2"),
+        (.Prune, "{\"sessionID\":\"s\",\"messageID\":\"m\",\"revision\":\"$digest\",\"indexes\":[]}", "-"), (.Prune, "{\"sessionID\":\"s\",\"messageID\":\"m\",\"revision\":\"$digest\",\"indexes\":[1,1]}", "-"),
+        (.Prune, "{\"sessionID\":\"s\",\"messageID\":\"m\",\"revision\":\"$digest\",\"indexes\":[0.5]}", "-"), (.Prune, "{\"sessionID\":\"s\",\"messageID\":\"m\",\"revision\":\"A\",\"indexes\":[1]}", "-"),
+        (.Prune, "{\"sessionID\":\"s\",\"scope\":\"older\",\"keepID\":\"k\",\"count\":8,\"revision\":\"$digest\"}", "trim k 8"), (.Prune, "{\"sessionID\":\"s\",\"keepID\":\"k\",\"count\":8,\"revision\":\"$digest\"}", "-"),
+        (.Prune, "{\"sessionID\":\"s\",\"scope\":\"older\",\"keepID\":\"k\",\"count\":0,\"revision\":\"$digest\"}", "-"),
+        (.Preview, "{\"sessionID\":\"s\",\"messageID\":\"m\"}", "preview m"), (.Preview, "{\"sessionID\":\"s\",\"scope\":\"older\"}", "preview older"), (.Preview, "{\"sessionID\":\"s\",\"scope\":\"newer\"}", "-"),
+    ] { assert "$body ${clean_words(action, body)}" == "$body $expected" }
+}
+
+priv fn clean_words(action: CleanAction, body: str) -> str {
+    let doc = parse_doc(body) ?? return "bad"
+    match clean_request(action, doc.root()) ?? return "-" {
+        .Preview { message, .. } => "preview ${message ?? "older"}"
+        .Write { write, .. } => match write {
+            .Trim { r } => "trim ${r.keep} ${r.count}"
+            .Prune { r } => "prune ${picked(r.pick)}"
+            .Batch { list } => "batch ${picked(list[0].pick)}"
+        }
+    }
+}
+
+priv fn picked(p: Pick) -> str { match p { .All => "all", .Only { kind } => kind.clone(), .Indexes { list } => std.text.join(["$i" for i in list], ",") } }
+
+test "a server relays what another wrote and not its own" {
+    let done = Pruned { message: "m", revision: "r", removed: 2 }
+    let data = pruned_data("s", done)
+    let change = "{\"type\":\"experimental.space.updated\",\"data\":{\"key\":\"pruned\",\"value\":${json_str(pruned_value("me", "/repo", data))}}}"
+    let doc = parse_doc(change)?
+    assert heard(doc.root(), "me") == .None && heard(doc.root(), "another") == .Some(("/repo", data.clone()))
+    assert pruned_event("x", 5, "/repo", data) == "{\"id\":\"evt_x\",\"created\":5,\"type\":\"rpc.codenomad.session-pruning.pruned\",\"location\":{\"directory\":\"/repo\"},\"data\":{\"sessionID\":\"s\",\"messageID\":\"m\",\"revision\":\"r\"}}"
+    let batch = CleanWrite.Batch([PruneRequest { message: "m", revision: "r", pick: .All }, PruneRequest { message: "n", revision: "r", pick: .All }])
+    assert batch.reply([.Ok(done.clone()), .Err("conflict")]) == "{\"results\":[{\"messageID\":\"m\",\"result\":${pruned_json(.Ok(done))}},{\"messageID\":\"n\",\"result\":${blocked_json("conflict")}}]}"
+}

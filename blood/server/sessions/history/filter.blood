@@ -116,7 +116,7 @@ pub fn WindowFilter.keep_sql(f: WindowFilter, split: bool) -> str {
 pub struct Field { pub key: str, pub json: str }
 
 /// The value of `key`, the last one when it is repeated, as `JSON.parse` keeps it.
-priv fn str_at(n: std.json.DocNode, key: str) -> Option<str> {
+pub fn str_at(n: std.json.DocNode, key: str) -> Option<str> {
     if n.get(key) is .Some(v) { v.as_str() } else { .None }
 }
 

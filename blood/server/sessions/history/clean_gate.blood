@@ -1,0 +1,204 @@
+/// The only door to a write in OpenCode's database. Each write has OpenCode store a fresh value first,
+/// then holds that value and `claim-fence.ts`'s checks under the same `BEGIN IMMEDIATE` as the job. The
+/// job must be short: OpenCode's own writes wait for it on its main thread.
+namespace cn.server.sessions.history
+
+/// Beside the reads' key, so a read proving meanwhile does not replace the value.
+const WRITE_KEY: str = "write"
+/// Waiting for OpenCode's lock blocks nobody; a longer one means it is busy.
+const LOCK_WAIT_MS: u32 = 1000
+/// How long a prune may hold the lock: OpenCode's own writes wait 5 s for it, on its main thread.
+const PRUNE_HELD_MS: u64 = 1000
+/// How long a write goes on while another server writes to the same database.
+const CONTENDED_NS: u64 = 10000000000
+const MAINTENANCE: str = "maintenance_required"
+
+/// The value OpenCode stored for one write, and what must stay true until it is committed.
+pub struct Marker {
+    pub value: str
+    pub revision: i64
+    pub daemon: Daemon
+    /// The database file and its identity; `.None` for one in memory.
+    pub place: Option<(str, str)>
+    pub layouts: Vec<AuditedLayout>
+    /// Set when the lock was taken or another value stored: the write is then worth trying again.
+    pub contended: bool = false
+}
+
+/// Whether that OpenCode is still connected with its database file in place.
+priv fn Marker.unchanged(m: Marker) -> bool needs { std.sys.Fs, Upstream } {
+    let same = if m.place is .Some(p) { file_identity(p.0) == .Some(p.1.clone()) } else { true }
+    same && Upstream.alive(m.daemon)
+}
+
+/// The plugin's `blocked` reason for an SQLite failure.
+pub fn write_refusal(e: cn.sqlite.Error) -> str { if e.is_busy() { MAINTENANCE } else { UNSUPPORTED } }
+
+/// The reason a stopped write gives: what the reader cannot tell is a storage it does not know.
+pub fn stop_reason(s: Stop) -> str { match s { .Blocked { reason } => reason.clone(), .Cancelled => MAINTENANCE, .Fallback(_) => UNSUPPORTED } }
+
+/// Whether `db` holds the value stored for this write. A later one is another server's, so the write is
+/// tried again; no value or an older one means the file is not the daemon's.
+priv fn check_marker(db: cn.sqlite.Db, mut m: Marker) needs { cn.sqlite.Sqlite } fails { Stop } {
+    if holds_proof(db, WRITE_KEY, m.value, m.revision) { return }
+    if !proof_replaced(db, WRITE_KEY, m.revision) { fail unsupported() }
+    m.contended = true
+    fail refuse(MAINTENANCE)
+}
+
+/// What a write requires, inside its transaction.
+priv fn check_fence(db: cn.sqlite.Db, mut m: Marker, s: CleanScope) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let databases = db.one("SELECT count(*) FROM pragma_database_list", []) { r => r.int(0)? }?
+    if databases != 1 || !is_audited(db, m.layouts)? { fail unsupported() }
+    check_marker(db, mut m)?
+    verify_schema(db)?
+    let _ = detect_split(db)?
+    // OpenCode commits its claim before a run starts, so this transaction either sees it or excludes it
+    // until it ends. Never set or release it here: it also drives crash recovery.
+    let session = db.first("SELECT directory=? AND project_id=? AND workspace_id IS NULL, time_suspended IS NULL AND time_compacting IS NULL AND revert IS NULL FROM session_v2 WHERE id=?",
+        [.Text(storage_directory(s.directory, std.os.windows())), .Text(s.project.clone()), .Text(s.session.clone())]) { r => (r.bool(0)?, r.bool(1)?) }?
+    let (owned, idle) = session ?? fail refuse("not_deletable")
+    if !owned { fail refuse("not_deletable") }
+    if !idle { fail refuse(MAINTENANCE) }
+    // A session another instance owns, or with stored events, would replay the removed content.
+    let replayed = db.one("SELECT NOT EXISTS(SELECT 1 FROM event_sequence WHERE aggregate_id=?1 AND owner_id IS NULL) OR EXISTS(SELECT 1 FROM event WHERE aggregate_id=?1)",
+        [.Text(s.session.clone())]) { r => r.bool(0)? }?
+    if replayed { fail unsupported() }
+}
+
+priv fn fence(db: cn.sqlite.Db, mut m: Marker, s: CleanScope) -> Result<(), str> needs { cn.sqlite.Sqlite } {
+    check_fence(db, mut m, s) catch {
+        Stop.Blocked { reason } => return .Err(reason.clone())
+        Stop.Cancelled => return .Err(MAINTENANCE)
+        Stop.Fallback { .. } => return .Err(UNSUPPORTED)
+        e => return .Err(write_refusal(e))
+    }
+    .Ok(())
+}
+
+/// Runs `job` under the write lock once the fence passes, and commits what it did only when it succeeds
+/// within `limit_ms`. Also says whether the lock was held that long or more; waiting for it does not count.
+pub fn locked_for<T>(db: cn.sqlite.Db, mut m: Marker, s: CleanScope, limit_ms: u64, job: || -> Result<T, str>) -> (Result<T, str>, bool)
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, Upstream } {
+    if (try db.exec("BEGIN IMMEDIATE")) is .Err(e) {
+        let reason = write_refusal(e)
+        if reason == MAINTENANCE { m.contended = true }
+        return (.Err(reason), false)
+    }
+    // Whatever happens below, nothing stays open.
+    defer db.roll_back()
+    let started = std.sys.Clock.now()
+    let limit = limit_ms * 1000000
+    db.limit(limit_ms)
+    let done: Result<T, str> = match fence(db, mut m, s) { .Ok(_) => job(), .Err(reason) => .Err(reason.clone()) }
+    // Before `COMMIT` and `ROLLBACK`, which must not be stopped.
+    db.unlimited()
+    // The limit has its own clock, which can be a little ahead.
+    let cut = db.was_cut()
+    let refused: Option<str> = .None
+    if done is .Err(_) {
+        // A stopped statement reports whatever its caller makes of a failure: the cause is time. Any
+        // other failure keeps its reason, however long it took.
+        if cut { refused = .Some(MAINTENANCE) }
+    } else if std.sys.Clock.now() - started >= limit { refused = .Some(MAINTENANCE) }
+    // Gone or replaced while the job ran.
+    else if !m.unchanged() { refused = .Some("unavailable") }
+    else if (try db.exec("COMMIT")) is .Err(e) { refused = .Some(write_refusal(e)) }
+    let over = cut || std.sys.Clock.now() - started >= limit
+    if refused is .Some(reason) { return (.Err(reason.clone()), over) }
+    (move done, over)
+}
+
+/// Opens the proven database for a write, never creating it, and holds the daemon to the first file it
+/// was seen writing at this path.
+pub fn open_for_write(mut m: Marker, path: str, file: str, bindings: std.sync.Mutex<Bindings>) -> cn.sqlite.Db
+    needs { cn.sqlite.Sqlite, std.sys.Fs } fails { cn.sqlite.Error, Stop } {
+    let db = cn.sqlite.Db.open(path, .Write)?
+    errdefer db.close()
+    if file_identity(path) != .Some(file.clone()) { fail refuse("unavailable") }
+    db.busy_timeout(LOCK_WAIT_MS)?
+    // OpenCode sets WAL at every opening: any other mode is not a database we know.
+    let journal = db.one("PRAGMA journal_mode", []) { r => r.text(0)? }?
+    if journal != "wal" { fail unsupported() }
+    // Removed messages take their split parts with them. `NORMAL`, as OpenCode itself commits, so no
+    // commit waits for the disk while holding the lock. Statement journals in memory, so none is opened
+    // or deleted on disk under the lock.
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY")?
+    // A checkpoint on close takes the database exclusively. After a commit, SQLite's passive one is kept:
+    // it takes no write lock, and spares OpenCode doing it in its own next commit.
+    db.no_checkpoint_on_close()?
+    // Only a file holding the value is recorded: another one must not take its place.
+    check_marker(db, mut m)?
+    // On macOS and Linux a main file replaced under a running daemon is read through its old log, which
+    // passes the proof.
+    if !bindings.with({ mut b => b.pin(m.daemon, path, file) }) { fail unsupported() }
+    db
+}
+
+/// One message a cleanup went through, or the reason it did not.
+@derive(Eq, Show)
+pub struct Pruned { pub message: str, pub revision: str, pub removed: u64 }
+
+pub fn pruned_json(r: Result<Pruned, str>) -> str {
+    match r {
+        .Ok(p) => "{\"status\":\"pruned\",\"messageID\":${json_str(p.message)},\"revision\":\"${p.revision}\",\"removedCount\":${p.removed}}"
+        .Err(reason) => blocked_json(reason)
+    }
+}
+
+/// `next`, with every result an earlier attempt had committed.
+pub fn keep_committed(before: Vec<Result<Pruned, str>>, move next: Vec<Result<Pruned, str>>) -> Vec<Result<Pruned, str>> {
+    for i in 0..std.num.min(before.len(), next.len()) { if before[i] is .Ok(_) && next[i] is .Err(_) { next[i] = before[i].clone() } }
+    next
+}
+
+/// An attempt that failed before its job hides nothing an earlier one committed.
+priv fn settled(last: Vec<Result<Pruned, str>>, count: u64, reason: str) -> Vec<Result<Pruned, str>> {
+    if last.any({ r => r is .Ok(_) }) { last.clone() } else { [.Err(reason.clone()) for _ in 0..count] }
+}
+
+/// Gives `job` the database of this daemon, proven for one write; it returns one result for each of
+/// `count` requests. Two servers can write at once: the one that finds the lock taken or another value
+/// stored runs `job` again with a new proof, for up to `CONTENDED_NS`. Receipts make that safe. Once
+/// `wanted` says no, no further run starts. The caller holds the one lock of all writes: their key keeps
+/// one value, needed until the transaction ends.
+pub fn write_history(daemon: Daemon, c: Candidate, bindings: std.sync.Mutex<Bindings>, count: u64, wanted: || -> bool, job: |cn.sqlite.Db, mut Marker| -> Vec<Result<Pruned, str>>) -> Vec<Result<Pruned, str>>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random, Upstream } {
+    let last: Vec<Result<Pruned, str>> = []
+    let layouts = audited_layouts() catch { _ => return settled(last, count, UNSUPPORTED) }
+    let started = std.sys.Clock.now()
+    loop {
+        // Asked again after the proof, which can take long.
+        if !wanted() { return settled(last, count, "unavailable") }
+        let random = std.sys.Random.bytes(17) ?? return settled(last, count, "unavailable")
+        let value = std.enc.hex_str(random[..16])
+        let revision = write_proof(daemon, WRITE_KEY, value) catch {
+            Stop.Fallback { cause } => return settled(last, count, if cause == NO_ROUTE { UNSUPPORTED } else { "unavailable" })
+            _ => return settled(last, count, "unavailable")
+        }
+        if !wanted() { return settled(last, count, "unavailable") }
+        let m = Marker { value, revision, daemon: daemon.clone(), place: .Some((c.path.clone(), c.file.clone())), layouts: layouts.clone() }
+        let ended: Option<str> = .None
+        if !m.unchanged() { ended = .Some("unavailable") } else {
+            match (attempt(mut m, c, bindings, job)) {
+                .Ok(next) => last = if last.is_empty() { next.clone() } else { keep_committed(last, next.clone()) }
+                .Err(reason) => ended = .Some(reason.clone())
+            }
+        }
+        if !m.contended || std.sys.Clock.now() - started >= CONTENDED_NS { return if ended is .Some(reason) { settled(last, count, reason) } else { last } }
+        // A random pause, so that two servers do not keep meeting.
+        std.sys.Clock.sleep(std.time.millis(20 + random[16].to_i64()))
+    }
+}
+
+priv fn attempt(mut m: Marker, c: Candidate, bindings: std.sync.Mutex<Bindings>, job: |cn.sqlite.Db, mut Marker| -> Vec<Result<Pruned, str>>) -> Result<Vec<Result<Pruned, str>>, str>
+    needs { cn.sqlite.Sqlite, std.sys.Fs } {
+    let db = open_for_write(mut m, c.path, c.file, bindings) catch {
+        Stop.Blocked { reason } => return .Err(reason.clone())
+        Stop.Cancelled => return .Err(MAINTENANCE)
+        Stop.Fallback { .. } => return .Err(UNSUPPORTED)
+        e => return .Err(write_refusal(e))
+    }
+    defer db.close()
+    .Ok(job(db, mut m))
+}
