@@ -31,13 +31,14 @@ priv fn account(s: State, t: cn.theme.Theme, p: cn.client.settings.provider_auth
     let enabled = !s.frozen()
     let active: Option<cn.client.settings.provider_auth.Connection> = .None
     let names = account_names(p)
-    let shown: str = if names.is_empty() { "-" } else { names[0].clone() }
-    cn.app.settings.setting(mut v, t, "account", t.tr("settings.accounts.current")) { mut v =>
-        let at = v.scope_id().child("choice")
-        if p.credential_count() > 0 && enabled {
-            cn.app.settings.picker(mut v, t, "choice", t.tr("settings.accounts.current"), shown, .Accounts { at, id: p.id.clone() })
-        } else {
-            cn.app.settings.line(mut v, t, "choice", shown)
+    if !names.is_empty() {
+        cn.app.settings.setting(mut v, t, "account", t.tr("settings.accounts.current")) { mut v =>
+            let at = v.scope_id().child("choice")
+            if p.credential_count() > 0 && enabled {
+                cn.app.settings.picker(mut v, t, "choice", t.tr("settings.accounts.current"), names[0], .Accounts { at, id: p.id.clone() })
+            } else {
+                cn.app.settings.line(mut v, t, "choice", names[0])
+            }
         }
     }
     v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
