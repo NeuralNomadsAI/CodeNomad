@@ -234,7 +234,7 @@ fn serve(given: Given, config: str, usual: str, cwd: str) -> Asked fails { Usage
     let key = given.value("tls-key") ?? ""
     let cert = given.value("tls-cert") ?? ""
     if key.is_empty() != cert.is_empty() { fail usage("--tls-key and --tls-cert must be provided together") }
-    let data = std.path.parent(config) ?? cwd.clone()
+    let data = std.path.parent_in(std.path.host_flavor(), config) ?? cwd.clone()
     let tls: Option<Tls> = if https {
         .Some(Tls {
             bind: Bind { ip: ip.clone(), port: https_port, fallback: !given.explicit("https-port") },
@@ -288,13 +288,15 @@ pub fn Asked.yield_http(mut a: Asked) {
 /// The YAML settings file `--config` names: itself, or `config.yaml` in the folder it gives. `~/` is the home folder.
 pub fn config_file(raw: str, home: str, cwd: str) -> str {
     let input = if raw.trim().is_empty() { "~/.config/codenomad/config.json" } else { raw.trim() }
+    // The host's rules: read as POSIX, a Windows path has no folder and everything lands in the working one.
+    let flavor = std.path.host_flavor()
     let path = if input.starts_with("~/") {
-        std.path.join(home, input[2..input.len()].clone())
-    } else if std.path.is_abs(input) { input } else { std.path.join(cwd, input) }
-    let path = std.path.normalize(path)
+        std.path.join_in(flavor, home, input[2..input.len()].clone())
+    } else if std.path.is_abs_in(flavor, input) { input } else { std.path.join_in(flavor, cwd, input) }
+    let path = std.path.normalize_in(flavor, path)
     let lower = path.lower()
     if lower.ends_with(".yaml") || lower.ends_with(".yml") { return path }
-    std.path.join(if lower.ends_with(".json") { std.path.parent(path) ?? path.clone() } else { path }, "config.yaml")
+    std.path.join_in(flavor, if lower.ends_with(".json") { std.path.parent_in(flavor, path) ?? path.clone() } else { path }, "config.yaml")
 }
 
 fn is_ip(text: str) -> bool {

@@ -1,11 +1,14 @@
 /// CodeNomad's desktop application. `CONTRACTS.md` says how an area plugs in.
 Package {
     name: "cn.app"
+    version: "0.0.0-blood"
     entry: "cn.app.main.main"
+    windows: Windows { icon: "icon.ico", product: "CodeNomad", description: "CodeNomad", company: "neuralnomads" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // No console window behind the application.
     ffi: Ffi {
         symbols: ["blood_ui_post_event", "cnp_*"]
-        windows: Link { c_sources: ["platform/desktop/hwnd_win.c"] }
+        windows: Link { c_sources: ["platform/desktop/hwnd_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
         linux: Link { c_sources: ["platform/desktop/hwnd_posix.c"] }
         macos: Link { c_sources: ["platform/desktop/hwnd_posix.c"] }
     }

@@ -162,6 +162,8 @@ priv fn converse(
             audio.close()
             let _ = std.tasks.Task.join(move mic)
             let _ = std.tasks.Task.join(move speaker)
+            // Read here: after the scope, `build` refuses the slot as already moved.
+            if deaf.load(.Acquire) == 1 { tell(.Deaf) }
             reason
         }
         std.sync.Channel.release(move commands)

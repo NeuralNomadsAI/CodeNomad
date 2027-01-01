@@ -35,9 +35,9 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Get, "/api/events") {
         let owner = owner(ex)
         let key = key_of(owner, ex.field("clientId") ?? "", ex.field("connectionId") ?? "")?
-        let files = ex.field("userFiles") ?? "reference"
-        if files != "reference" { fail invalid() }
-        app.feed.stream(app, mut ex, owner, key, ex.field("userFiles").is_some())?
+        let files = ex.field("userFiles")
+        if files is .Some(f) && f != cn.server.sessions.history.USER_FILES_REFERENCE { fail invalid() }
+        app.feed.stream(app, mut ex, owner, key, files.is_some())?
         return true
     }
     if ex.on(.Post, "/api/client-connections/pong") {

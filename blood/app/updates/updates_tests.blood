@@ -13,3 +13,16 @@ test "only this computer's own server, asked directly, may lead to an install" {
         assert !install_source_allowed(base, local)
     }
 }
+
+test "only a folder marked with this version is a portable install" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.new()?.keep()
+        // As Windows names the running program.
+        let exe = if std.os.target() is .Windows { "${folder.replace("/", "\\")}\\codenomad.exe" } else { "$folder/codenomad" }
+        assert marked(exe, "1.0.0") is .None
+        std.sys.write_text(std.path.join(folder, MARKER), "1.0.0")?
+        assert marked(exe, "1.0.0") is .Some(_)
+        assert marked(exe, "1.0.1") is .None
+        std.sys.Fs.remove_tree(folder)?
+    }
+}

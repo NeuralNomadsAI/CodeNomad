@@ -286,6 +286,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     views.close()
     scripts.close()
     if std.mem.replace(mut a.install, .None) is .Some(prepared) {
+        // The setup replaces the server's program too.
+        if profile is .Some(p) { let _ = cn.app.platform.host.stop_server(cn.updater.parent_of(p.config_file), 5000) }
         try { cn.updater.execute(move prepared)? } catch {
             _ => {
                 std.sys.Stdio.eprintln("The update could not be started")

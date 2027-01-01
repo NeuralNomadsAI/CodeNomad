@@ -1,7 +1,9 @@
 Package {
     name: "cn.server"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env]
+    version: "0.0.0-blood"
     entry: "cn.server.main"
+    windows: Windows { icon: "icon.ico", product: "CodeNomad", description: "CodeNomad Server", company: "neuralnomads" }
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "semver", source: .Blood }

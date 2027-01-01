@@ -1,11 +1,50 @@
-# Builds out\codenomad.exe (application) and out\codenomad-rs.exe (server). Needs `blood` and `clang` on PATH.
+# Builds out\windows: codenomad.exe (application), codenomad-rs.exe (server) and every library they load
+# that Windows does not have, so that the folder runs on another PC. Needs `blood` and `clang` on PATH,
+# and Visual Studio's C++ redistributable files when a program loads them.
+# CODENOMAD_UPDATER_PUBKEY pins the release key; without it the build never installs an update.
 # Publishes nothing: a Blood build is never offered to users of the Rust application.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 # Blood targets AVX2 machines by default.
 if (!$env:BLOOD_CPU) { $env:BLOOD_CPU = 'x86-64-v2' }
-New-Item -ItemType Directory out -Force | Out-Null
-foreach ($target in @('cn.app.main.main', 'codenomad'), @('cn.server.main', 'codenomad-rs')) {
-    blood --no-color build $target[0] -o "out\$($target[1]).exe"
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$version = [regex]::Match((Get-Content updater\version.blood -Raw), 'VERSION: str = "([^"]+)"').Groups[1].Value
+if (!$version) { throw 'No version in updater\version.blood' }
+$out = 'out\windows'
+if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+New-Item -ItemType Directory $out -Force | Out-Null
+
+$key = "$(@($env:CODENOMAD_UPDATER_PUBKEY, $env:TAURI_UPDATER_PUBKEY) | Where-Object { $_ } | Select-Object -First 1)".Trim()
+if ($key -and $key -notmatch '^[A-Za-z0-9+/=]+$') { throw 'The updater public key is not base64.' }
+$pin = 'app\updates\key.blood'
+$unpinned = Get-Content $pin -Raw
+try {
+    if ($key) { Set-Content $pin $unpinned.Replace('PUBLIC_KEY: str = ""', "PUBLIC_KEY: str = `"$key`"") -NoNewline }
+    foreach ($target in @('cn.app.main.main', 'codenomad'), @('cn.server.main', 'codenomad-rs')) {
+        blood --no-color build $target[0] -o "$out\$($target[1]).exe"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
+} finally {
+    Set-Content $pin $unpinned -NoNewline
 }
+
+$readobj = Join-Path (Split-Path (Get-Command clang).Source) 'llvm-readobj.exe'
+$redist = Get-ChildItem "$env:ProgramFiles*\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue |
+    Sort-Object { [version]$_.Parent.Parent.Name } | Select-Object -Last 1
+$queue = [Collections.Generic.Queue[string]]::new()
+Get-ChildItem $out -Filter *.exe | ForEach-Object { $queue.Enqueue($_.FullName) }
+while ($queue.Count) {
+    $file = $queue.Dequeue()
+    $imports = & $readobj --coff-imports $file | Select-String '^\s*Name: (\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
+    if ($LASTEXITCODE -or !$imports) { throw "Cannot list what $file loads" }
+    "$(Split-Path $file -Leaf) loads $($imports -join ', ')"
+    foreach ($name in $imports) {
+        if ($name -match '^(api|ext)-ms-' -or (Test-Path "$out\$name")) { continue }
+        # The C++ runtime is often in System32 without being part of Windows.
+        if ($name -notmatch '^(vcruntime|msvcp|concrt|vcomp)' -and (Test-Path "$env:SystemRoot\System32\$name")) { continue }
+        if (!$redist -or !(Test-Path "$($redist.FullName)\$name")) { throw "$name is neither part of Windows nor a redistributable library" }
+        Copy-Item "$($redist.FullName)\$name" $out
+        $queue.Enqueue((Resolve-Path "$out\$name").Path)
+    }
+}
+Set-Content "$out\codenomad-blood.version" $version -NoNewline
+"Built $((Resolve-Path $out).Path)"

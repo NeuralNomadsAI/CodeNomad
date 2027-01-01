@@ -73,7 +73,7 @@ test "a reader starts with the statuses, is replaced by its own next stream and 
     provide { cn.server.Machine } {
         let app = cn.server.App.new(.{})
         defer app.close()
-        for bad in ["", "?clientId=a", "?clientId=a&connectionId=%20", "?clientId=a&connectionId=b&userFiles=inline"] {
+        for bad in ["", "?clientId=a", "?clientId=a&connectionId=%20", "?clientId=a&connectionId=b&userFiles=inline", "?clientId=a&connectionId=b&userFiles=reference"] {
             assert cn.server.call(app, "GET", "/api/events$bad", [], "").status == 400
         }
         let json: Vec<(str, str)> = [("content-type", "application/json")]
@@ -81,7 +81,7 @@ test "a reader starts with the statuses, is replaced by its own next stream and 
         assert cn.server.call(app, "POST", "/api/client-connections/pong", json, pong).status == 404
         app.feed.report("connecting", .None)
         open(app, "w1", "/repo")
-        let got = cn.server.call(app, "GET", "/api/events?clientId=a&connectionId=b&userFiles=reference", [], "")
+        let got = cn.server.call(app, "GET", "/api/events?clientId=a&connectionId=b&userFiles=${cn.server.sessions.history.USER_FILES_REFERENCE}", [], "")
         assert got.status == 200 && got.header("content-type") == "text/event-stream" && got.body.contains("\"status\":\"connecting\"")
         assert app.feed.both.with({ mut b => b.readers.len_linear() }) == 0 && app.feed.both.with({ mut b => !b.hub.has_subscribers() })
     }

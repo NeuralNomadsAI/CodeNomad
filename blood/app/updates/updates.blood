@@ -129,21 +129,24 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
 pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-priv fn portable_root(version: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
-    if !(std.os.target() is .Windows) { return .None }
+/// The folder of `exe`, when the build marked it as a portable install of `version`.
+priv fn marked(exe: str, version: str) -> Option<str> needs { std.sys.Fs } {
+    let folder = cn.updater.parent_of(exe)
     try {
-        let folder = std.path.parent(std.sys.Process.self_path()?)?.clone()
         let marker = std.sys.Fs.read_text(std.path.join(folder, MARKER))?
         if marker.trim() == version { .Some(folder) } else { .None }
     } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
-        std.NotFound {} => .None,
     }
 }
 
 pub layer Portable: cn.updater.Installation needs { std.sys.Fs, std.sys.Process } {
-    fn installed_root(version: str) -> Option<str> { portable_root(version) }
+    fn installed_root(version: str) -> Option<str> {
+        if !(std.os.target() is .Windows) { return .None }
+        let exe = try { std.sys.Process.self_path()? } catch { _ => return .None }
+        marked(exe, version)
+    }
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {

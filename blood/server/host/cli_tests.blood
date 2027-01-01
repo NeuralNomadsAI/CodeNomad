@@ -26,7 +26,7 @@ test "the desktop's arguments and the defaults" {
     assert l.auth.cookie == "codenomad_session_42" && l.auth.username == "codenomad"
     assert l.http.port == 9899 && l.http.fallback
     assert https(l) == "127.0.0.1 9898 true localhost"
-    assert std.path.normalize(l.data) == std.path.normalize(base)
+    assert l.data.replace("\\", "/") == base.replace("\\", "/")
     assert l.auth.file == std.path.join(l.data, "auth.json")
     assert l.auth.idle == 86_400_000_000_000
     let dev = launch(["--https", "false", "--http", "true", "--http-port", "0", "--ui-dev-server", "http://localhost:3000"])?
@@ -55,7 +55,7 @@ test "ports: HTTP follows its port, yields to HTTPS, and `--` ends the options" 
 
 fn http(a: Asked) -> str { "${a.http.port} ${a.http.fallback}" }
 
-fn at(raw: str) -> str { std.path.normalize(config_file(raw, HOME, "/work")) }
+fn at(raw: str) -> str { config_file(raw, HOME, "/work").replace("\\", "/") }
 
 test "variables stand in for flags, which win" {
     let vars: Vec<(str, str)> = [("CLI_HTTP_PORT", "4000"), ("CODENOMAD_SERVER_PASSWORD", "env"), ("CODENOMAD_SKIP_AUTH", "on"), ("CODENOMAD_SESSION_IDLE_SECONDS", "5")]
@@ -68,11 +68,14 @@ test "variables stand in for flags, which win" {
 }
 
 test "the settings file a --config names" {
-
-    assert at("x/custom.yml") == std.path.normalize("/work/x/custom.yml")
-    assert at("/y/config.json") == std.path.normalize("/y/config.yaml")
-    assert at("~/z") == std.path.normalize("/home/u/z/config.yaml")
-    assert at(" ") == std.path.normalize("/home/u/.config/codenomad/config.yaml")
+    assert at("x/custom.yml") == "/work/x/custom.yml"
+    assert at("/y/config.json") == "/y/config.yaml"
+    assert at("~/z") == "/home/u/z/config.yaml"
+    assert at(" ") == "/home/u/.config/codenomad/config.yaml"
+    // What the desktop application hands its server on Windows.
+    if std.os.target() is .Windows {
+        assert launch(["--config", "C:\\u\\app\\config.json"])?.data == "C:\\u\\app"
+    }
 }
 
 test "refusals say what to change" {

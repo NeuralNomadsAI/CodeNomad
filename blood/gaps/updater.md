@@ -1,5 +1,6 @@
-- No `Installation` layer: `cn.host` has no registered-install lookup yet, so Windows cannot detect an in-place install or pass `--dir` by itself.
-- No Windows setup for the Blood build; the handoff expects one taking `--silent --launch --dir --log`.
+- No Windows setup for the Blood build: a portable folder is found (`codenomad-blood.version`), but the handoff expects a setup program taking `--silent --launch --dir --log`. No AppImage either.
+- `out\windows` holds no browser interface (`public\`), so the server answers only the native application.
+- The application's check is not shared with the one-time lease of other running copies: two copies can download the same update.
 - The stale stage sweep cannot hold a directory open without sharing, as the Rust one does against a junction swapped in mid-sweep. It only deletes its own payload name.
 - macOS bundle links are checked but not extracted on a test host: run the archive tests on macOS with a bundle holding links.
 - HTTP is the system `curl`: no transport of its own.
