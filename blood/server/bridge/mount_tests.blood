@@ -1,0 +1,37 @@
+// `/api/{telegram,slack,discord}/*` through the server's whole request path. No bridge is ever configured
+// here, so nothing leaves this computer.
+namespace cn.server
+
+test "each bridge answers on its routes to a signed-in caller, and its tasks end with the server" {
+    provide { Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-bridges")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let app = App.new(.{ port: 9898, data: temp.path() })
+        defer app.close()
+        scope {
+            let tasks = fork { app.bridges.run(app) }
+            for name in ["telegram", "slack", "discord"] {
+                let rows: Vec<(str, str, str, str, u16, str)> = [
+                    ("GET", "status", "", "", 200, "\"configured\":false"),
+                    ("POST", "pairing", "", "", 400, "pairing"),
+                    ("PUT", "config", "text/plain", "{}", 400, "JSON request body is required"),
+                    ("PUT", "config", "application/json", "{\"other\":1}", 400, "request payload"),
+                    ("DELETE", "config", "", "", 204, ""),
+                    ("GET", "elsewhere", "", "", 501, "not implemented"),
+                ]
+                for row in rows {
+                    let sent: Vec<(str, str)> = if row.2.is_empty() { [] } else { [("content-type", row.2.clone())] }
+                    let path = "/api/$name/${row.1}"
+                    let got = call(app, row.0, path, sent, row.3)
+                    if got.status != row.4 || !got.body.contains(row.5) {
+                        std.test.assert_eq_str("${row.0} $path", "${got.status} ${got.body}", "${row.4} ${row.5}")
+                    }
+                }
+                assert call(app, "GET", "/api/$name/status", [], "").header("cache-control") == "no-store"
+                assert ask(app, "GET", "/api/$name/status", [], "").status == 401
+            }
+            app.stop()
+            tasks.join_ok()
+        }
+    }
+}

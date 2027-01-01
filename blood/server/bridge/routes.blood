@@ -2,7 +2,7 @@
 /// checks the body's content type and answers `Cache-Control: no-store`.
 namespace cn.server.bridge
 
-const MAX_BODY_BYTES: u64 = 16384
+pub const MAX_BODY_BYTES: u64 = 16384
 
 pub struct Reply { status: u16, body: str }
 

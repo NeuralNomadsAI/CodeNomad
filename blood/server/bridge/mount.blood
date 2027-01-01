@@ -1,0 +1,178 @@
+// The bridges in the running server: their state, `/api/{telegram,slack,discord}/*` and their tasks.
+namespace cn.server.bridge
+
+/// Direct messages waiting for one bridge to mirror them; past it they are dropped.
+const MIRRORS: u64 = 256
+
+priv struct Bridge {
+    store: std.sync.Mutex<Store>
+    /// A thread and one of its messages.
+    mirrors: std.sync.Channel<(str, str)>
+}
+
+pub struct Bridges {
+    priv telegram: Bridge
+    priv slack: Bridge
+    priv discord: Bridge
+}
+
+priv fn Bridge.new(kind: Kind, data_dir: str) -> Bridge {
+    Bridge { store: std.sync.Mutex.new(open_store(kind, data_dir)), mirrors: std.sync.Channel.new<(str, str)>(MIRRORS) }
+}
+
+priv fn Bridge.close(move b: Bridge) {
+    let Bridge { store, mirrors } = move b
+    let _ = store.into_inner()
+    mirrors.release()
+}
+
+priv fn Bridge.queue(b: Bridge, thread_id: str, message_id: str) {
+    let _ = b.mirrors.try_send((thread_id.clone(), message_id.clone()))
+}
+
+pub fn Bridges.new(data_dir: str) -> Bridges {
+    Bridges {
+        telegram: Bridge.new(.Telegram, data_dir), slack: Bridge.new(.Slack, data_dir),
+        discord: Bridge.new(.Discord, data_dir),
+    }
+}
+
+pub fn Bridges.close(move b: Bridges) {
+    let Bridges { telegram, slack, discord } = move b
+    telegram.close()
+    slack.close()
+    discord.close()
+}
+
+/// Hands a Direct message to every bridge, without waiting.
+pub fn Bridges.mirror(b: Bridges, thread_id: str, message_id: str) {
+    b.telegram.queue(thread_id, message_id)
+    b.slack.queue(thread_id, message_id)
+    b.discord.queue(thread_id, message_id)
+}
+
+/// Whether a bridge's caller is still paired, or `.None` when `who` is no bridge's caller.
+pub fn Bridges.caller_live(b: Bridges, who: cn.server.direct.Caller) -> Option<bool> {
+    if caller_live(b.telegram.store, who) is .Some(live) { return .Some(live) }
+    if caller_live(b.slack.store, who) is .Some(live) { return .Some(live) }
+    caller_live(b.discord.store, who)
+}
+
+priv fn request_body(mut ex: cn.server.Ex) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(MAX_BODY_BYTES)?
+    // The test route takes no body, whatever it announces.
+    if raw.is_empty() { return "" }
+    match move cn.server.settings.parse_body(ex.header("content-type"), raw)? {
+        .Json(value) => std.json.encode(value),
+        // Not JSON, which the route says.
+        _ => "?",
+    }
+}
+
+/// Takes a bridge's requests, as `dispatch` asks.
+pub fn offer(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let parts = ex.path.split("/")
+    if parts.len() < 4 || parts[1] != "api" { return false }
+    let name = parts[2].clone()
+    if name != "telegram" && name != "slack" && name != "discord" { return false }
+    let path = ex.path.replace("/api/$name/", "")
+    let method = match ex.method { .Get => "GET", .Put => "PUT", .Post => "POST", .Delete => "DELETE", _ => "" }
+    ex.set("cache-control", "no-store")
+    let body = if method == "PUT" || method == "POST" { request_body(mut ex)? } else { "" }
+    let caller = cn.server.direct.admit_request(app, ex)
+    defer app.direct.forget(caller)
+    let reply: Option<Reply> = .None
+    provide { cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data) } {
+        if name == "telegram" {
+            provide { cn.server.telegram.Telegram.Messages, cn.server.telegram.Telegram.Setup } {
+                reply = handle(app.bridges.telegram.store, app.direct.direct, caller, method, path, body)
+            }
+        } else if name == "slack" {
+            provide { cn.server.slack.Slack.Messages } {
+                provide { cn.server.slack.Slack.Setup } {
+                    reply = handle(app.bridges.slack.store, app.direct.direct, caller, method, path, body)
+                }
+            }
+        } else {
+            provide { cn.server.discord.Discord.Messages, cn.server.discord.Discord.Setup } {
+                reply = handle(app.bridges.discord.store, app.direct.direct, caller, method, path, body)
+            }
+        }
+    }
+    let .Some(answer) = reply else { return false }
+    ex.json(answer.status, answer.body)
+    true
+}
+
+/// Mirrors what is queued, one message after the other, until the queue closes.
+priv fn Bridge.forward(b: Bridge, app: cn.server.App)
+    needs { cn.server.Machine, cn.server.direct.Host, Messenger, Vault }
+{
+    loop {
+        let (thread, message) = match b.mirrors.recv() catch { std.sync.ChannelClosed {} => break } { queued => queued }
+        if !app.stops() { mirror(b.store, app.direct.direct, thread, message) }
+    }
+}
+
+/// Runs each bridge's listener and its mirroring until the server stops.
+pub fn Bridges.run(b: Bridges, app: cn.server.App) needs { cn.server.Machine } {
+    scope {
+        let end = fork {
+            let _ = app.stopping.wait_cancel(.None)
+            b.telegram.mirrors.close()
+            b.slack.mirrors.close()
+            b.discord.mirrors.close()
+        }
+        let telegram = fork {
+            provide {
+                cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data),
+                cn.server.telegram.Telegram.Messages
+            } {
+                cn.server.telegram.run(b.telegram.store, app.direct.direct, app.stopping)
+            }
+        }
+        let slack = fork {
+            provide { cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data) } {
+                provide { cn.server.slack.Slack.Messages } {
+                    cn.server.slack.run(b.slack.store, app.direct.direct, app.stopping)
+                }
+            }
+        }
+        let discord = fork {
+            provide {
+                cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data),
+                cn.server.discord.Discord.Messages
+            } {
+                cn.server.discord.run(b.discord.store, app.direct.direct, app.stopping)
+            }
+        }
+        let to_telegram = fork {
+            provide {
+                cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data),
+                cn.server.telegram.Telegram.Messages
+            } {
+                b.telegram.forward(app)
+            }
+        }
+        let to_slack = fork {
+            provide { cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data) } {
+                provide { cn.server.slack.Slack.Messages } { b.slack.forward(app) }
+            }
+        }
+        let to_discord = fork {
+            provide {
+                cn.server.direct.Host.Served(app), cn.server.direct.SystemVault(app.launch.data),
+                cn.server.discord.Discord.Messages
+            } {
+                b.discord.forward(app)
+            }
+        }
+        telegram.join_ok()
+        slack.join_ok()
+        discord.join_ok()
+        to_telegram.join_ok()
+        to_slack.join_ok()
+        to_discord.join_ok()
+        end.join_ok()
+    }
+}

@@ -79,6 +79,7 @@ pub fn Live.follow(l: Live, endpoint: u64, text: str) needs { Host, std.sys.Fs, 
 pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     fn emit(event: str) { app.feed.emit(event.clone()) }
     fn caller_live(caller: Caller) -> bool {
+        if app.bridges.caller_live(caller) is .Some(live) { return live }
         match (app.direct.held.with { mut h => h.callers.lookup(caller.id) }) {
             .Some(.Password { session }) => cn.server.auth.admits(app, session),
             .Some(.Paired { id, epoch }) => cn.server.devices.current(app, id, epoch),
@@ -152,8 +153,7 @@ pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     // Fails closed until the permission refresh is ported: gaps/direct.md.
     fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "failed to refresh session permissions" }
     fn push(thread_id: str, session_id: str, message_id: str) { cn.server.push.direct_message(app, thread_id, session_id, message_id) }
-    // The messaging bridges are not mounted yet: gaps/direct.md.
-    fn mirror(thread_id: str, message_id: str) {}
+    fn mirror(thread_id: str, message_id: str) { app.bridges.mirror(thread_id, message_id) }
     fn text(key: str) -> str { translated(json_text(ui_settings(app), "locale"), key) }
     fn queue_follow_ups() -> bool { json_is(ui_settings(app), "followUpBehavior", "queue") }
 }

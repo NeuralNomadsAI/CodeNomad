@@ -1,2 +1,1 @@
 - The request layer (`app/settings/bridges/requests.blood`) belongs in `cn.client`.
-- Events `telegram|discord|slack.statusUpdated` are handled, but nothing sends them to the application yet.
