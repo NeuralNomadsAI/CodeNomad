@@ -39,6 +39,9 @@ pub fn remove_profile(p: cn.app.platform.data_profiles.Profile, name: str, open:
             let got = std.sys.Fs.try_lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder))?
             let .Some(lock) = move got else { return .InUse }
             defer lock.release()
+            // Its web storage, sign-ins and cache first: a failure leaves the profile listed, to retry.
+            let web = cn.app.platform.join(p.data_dir, "${cn.webview.TAURI_STABLE_IDENTIFIER}-v2/scopes/$folder")
+            if std.sys.Fs.exists(web)? { std.sys.Fs.remove_tree(web)? }
             // Links inside are removed, never followed.
             std.sys.Fs.remove_tree(dir)?
         }

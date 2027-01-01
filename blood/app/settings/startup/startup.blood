@@ -170,6 +170,9 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
         if !s.confirm.is_empty() {
             let title = t.fill("settings.appearance.startup.profiles.confirmTitle", [("name", profile_label(t, s.confirm))])
             cn.app.settings.note(mut v, t, "confirm-title", title)
+            // On macOS the web views' data is not in the profile's folders.
+            let note = if std.os.target() is .MacOs { "settings.appearance.startup.otherProfiles.confirmNoteMacOS" } else { "settings.appearance.startup.otherProfiles.confirmNote" }
+            cn.app.settings.note(mut v, t, "confirm-note", t.tr(note))
             v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
                 cn.app.settings.button(mut v, t, "keep", t.tr("settings.appearance.startup.profiles.cancel"), .Plain, !s.busy, .Keep)
                 cn.app.settings.button(mut v, t, "remove", t.tr("settings.appearance.startup.profiles.confirmAction"), .Danger, !s.busy, .Remove)

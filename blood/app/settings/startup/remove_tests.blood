@@ -13,6 +13,8 @@ test "only a closed profile which is neither the default nor the open one is del
         defer std.r#test.TempDir.close_quiet(move dir)
         let p = profile(dir.path())?
         for name in ["stable", "open", "work", "held"] { std.sys.Fs.make_dir_all(cn.app.platform.join(folder(p, name), "sub"))? }
+        let web = cn.webview.resolve_storage("work", p.config_identity, p.default_identity, p.data_dir, .WebPreview, cn.app.platform.data_profiles.flavor(p.os)).webview_data_directory
+        std.sys.Fs.make_dir_all(cn.app.platform.join(web, "browser"))?
         let window = std.sys.Fs.lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder_of(p, "held")), .Shared)?
         defer window.release()
         let key = cn.app.platform.data_profiles.choice_key(p.config_identity, p.os)
@@ -25,6 +27,7 @@ test "only a closed profile which is neither the default nor the open one is del
         }
         for name in ["stable", "open", "held"] { assert std.sys.Fs.exists(folder(p, name))? }
         assert !std.sys.Fs.exists(folder(p, "work"))?
+        assert !std.sys.Fs.exists(web)?
         assert cn.app.platform.data_profiles.remembered(cn.app.platform.data_profiles.read_choices(p.choices_dir()) ?? "", key) is .None
     }
 }
