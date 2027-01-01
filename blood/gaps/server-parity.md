@@ -1,6 +1,6 @@
 # The Blood server against the Rust one
 
-Measured with `client/live` (254 ok against Rust; 240 ok, 13 failed against Blood) and `tools/compare-servers.ps1`, on
+Measured with `client/live` (254 ok against Rust; 247 ok, 7 failed against Blood) and `tools/compare-servers.ps1`, on
 `feat/blood` at `0cf3dbd233`. The reads the comparison makes and that are not named below answer as Rust's: among them
 opening a project, sessions, messages, agents, models, files, Git and the OpenCode proxy.
 
@@ -48,25 +48,19 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 
 ## Differences in answers that succeed
 
-- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `service-usage`, `provider-usage`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `server-self-update`, `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
+- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `server-self-update`, `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
 
 The comparison also shows 503 for the reads of Missions: only one server may run the Missions of an OpenCode, and there the
 Rust one does. Alone, Blood answers them.
 
-## Calls that fail (13)
+## Calls that fail (7)
 
-- `settings.read_subagent_depth` · GET api/workspaces/{id}/subagent-depth · server-settings (logic ported, no route) · status 501
-- `settings.stats.owner` · GET api/workspaces/{id}/service-usage/owner · server-usage (logic ported, no route) · status 501
-- `settings.stats.cached` · GET api/workspaces/{id}/service-usage/cache · server-usage (logic ported, no route) · status 501
-- `settings.stats.fresh` · GET api/workspaces/{id}/service-usage · server-usage (logic ported, no route) · status 501
 - `settings.server_admin.check_update` · GET api/server/update · server-core (not ported by decision (gaps/server-core.md)) · status 501
 - `settings.servers.probe_with_pin` · POST api/remote-servers/probe · server-previews (not written) · status 501
 - `settings.servers.forget` · POST api/remote-servers/trial-none/forget · server-previews (not written) · status 501
-- `provider_usage.fetch` · GET api/usage/none · server-usage (logic ported, no route) · status 501
 - `native_developer.answer unknown` · POST api/native-developer/channel/{id}/reply · unassigned (server/automation) (logic ported, no route) · status 501
 - `native_developer.report_download unknown` · POST api/native-developer/channel/{id}/reply · unassigned (server/automation) (logic ported, no route) · status 501
 - `native_developer.detach` · DELETE api/native-developer/channel · unassigned (server/automation) (logic ported, no route) · status 501
-- `settings.stats.fresh_filtered` · GET api/workspaces/{id}/service-usage · server-usage (logic ported, no route) · status 501
 - `native_developer.next_request` · GET api/native-developer/channel · unassigned (server/automation) (logic ported, no route) · status 501
 
 ## Routes the program does not call, also missing

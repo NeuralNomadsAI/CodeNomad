@@ -563,7 +563,7 @@ pub fn owned_read(
     public(requested, q.model, .Some(row.clone()), name, reading, stamp)
 }
 
-/// `GET /api/usage/{provider}?instanceId=&sessionId=&modelId=`, before the route is plugged in.
+/// `GET /api/usage/{provider}?instanceId=&sessionId=&modelId=`.
 pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value needs { Source, Net, ClaudeHost } fails { Refused } {
     let requested: str = "${provider.trim()}"
     let .Some(q) = query(raw_query) else { fail refuse(.Invalid) }
