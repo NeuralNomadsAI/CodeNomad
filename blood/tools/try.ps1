@@ -2,10 +2,13 @@
 # profile, with a test repository that already has two sessions. Nothing of the user's own CodeNomad or
 # OpenCode is read or written; ports are free ones. Closing the application stops everything and removes
 # the profile. All children are in one Job Object, so nothing outlives this script.
-# Usage: pwsh -NoProfile -File blood\tools\try.ps1 [-Visible] [-Build] [-Keep]
+# OpenCode asks before every shell command and file edit. A file "restart" in the profile, holding "server" or
+# "opencode", restarts that one.
+# Usage: pwsh -NoProfile -File blood\tools\try.ps1 [-Visible] [-Build] [-Keep] [-Desktop name]
 #   -Visible  the window opens on the user's desktop instead of the hidden one (only with their consent)
 #   -Build    rebuilds the application (it is built once when missing)
 #   -Keep     keeps the profile and the logs
+#   -Desktop  the hidden desktop: one per trial, for trials at the same time
 param(
     [switch] $Visible, [switch] $Build, [switch] $Keep,
     [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
@@ -90,7 +93,7 @@ $env:OPENCODE_DISABLE_PROJECT_CONFIG = '1'; $env:OPENCODE_CONFIG_PROJECT_DISABLE
 # The only provider is try-model.mjs, on this machine: no real model can be called.
 $model = Start-Quiet $node "`"$PSScriptRoot\try-model.mjs`"", "`"$Root\model.port`"" 'model'
 $modelPort = Wait-For 'the trial model' { if ($model.HasExited) { throw (Get-Content "$Root\model.err" -Raw) }; Get-Content "$Root\model.port" -Raw -ErrorAction SilentlyContinue }
-$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{}}}}}'
+$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"permissions":[{"action":"shell","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"}],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{}}}}}'
 $env:CODENOMAD_REMOTE_CONTROL = 'disabled'
 # A debug build of the server runs Missions only when asked; everything it writes for them stays in this profile.
 $env:CODENOMAD_MISSIONS_ENGINE = 'server'
@@ -102,7 +105,8 @@ git -C $repo init -q
 git -C $repo add README.md
 git -C $repo -c user.name=Trial -c user.email=trial@example.invalid commit -q -m 'first commit'
 
-$daemon = Start-Quiet $OpenCode 'serve', '--service', '--hostname', '127.0.0.1', '--port', '0', '--print-logs' 'opencode'
+function Start-Daemon($log) { Start-Quiet $OpenCode 'serve', '--service', '--hostname', '127.0.0.1', '--port', '0', '--print-logs' $log }
+$daemon = Start-Daemon 'opencode'
 $service = Wait-For 'OpenCode' {
     if ($daemon.HasExited) { throw "OpenCode stopped: $(Get-Content "$Root\opencode.err" -Tail 20)" }
     Get-Content "$($env:XDG_STATE_HOME)\opencode\service.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
@@ -115,9 +119,12 @@ foreach ($title in 'First trial session', 'Second trial session') {
 
 $port = Free-Port
 $password = Secret
-$env:CODENOMAD_SERVER_PASSWORD = $password
-$web = Start-Quiet $Server 'serve', '--config', "`"$Root\server\config.json`"", '--https=false', '--http=true', '--http-port', "$port", '--workspace-root', "`"$Root`"" 'server'
-Remove-Item env:CODENOMAD_SERVER_PASSWORD
+function Start-Web($log) {
+    $env:CODENOMAD_SERVER_PASSWORD = $password
+    Start-Quiet $Server 'serve', '--config', "`"$Root\server\config.json`"", '--https=false', '--http=true', '--http-port', "$port", '--workspace-root', "`"$Root`"" $log
+    Remove-Item env:CODENOMAD_SERVER_PASSWORD
+}
+$web = Start-Web 'server'
 $url = "http://127.0.0.1:$port"
 Wait-For 'the server' {
     if ($web.HasExited) { throw "The server stopped: $(Get-Content "$Root\server.err" -Tail 20)" }
@@ -135,6 +142,18 @@ do {
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
     @{ root = $Root; url = $url; password = $password; repository = $repo; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid } |
         ConvertTo-Json | Set-Content "$Root\try.json"
-    Wait-Process -Id $appPid -ErrorAction SilentlyContinue
+    $restarts = 0
+    while (Get-Process -Id $appPid -ErrorAction SilentlyContinue) {
+        if (Test-Path "$Root\restart") {
+            $which = (Get-Content "$Root\restart" -Raw).Trim()
+            Remove-Item "$Root\restart"
+            $restarts++
+            # Each is one process that this script started; neither is ever stopped by its tree.
+            if ($which -eq 'opencode') { Stop-Process -Id $daemon.Id -Force; [void]$daemon.WaitForExit(5000); $daemon = Start-Daemon "opencode$restarts" }
+            else { Stop-Process -Id $web.Id -Force; [void]$web.WaitForExit(5000); $web = Start-Web "server$restarts" }
+            "Restarted $which."
+        }
+        Start-Sleep -Milliseconds 200
+    }
     "The application closed."
 } while (Test-Path "$Root\again")

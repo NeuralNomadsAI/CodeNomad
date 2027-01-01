@@ -1,5 +1,8 @@
 // The model of try.ps1: an OpenAI-compatible server on this machine that streams a fixed answer. Nothing leaves the PC.
 // "tool" in a prompt makes it call the shell first, then answer in a line; "long" makes the answer about 400 lines; "slow" streams it slowly.
+// For what waits for the user: "permission" calls the shell and writes a file in one turn, both to be asked about;
+// "command" calls the shell alone; "question" asks three things; "delegate" has a subagent do "permission".
+// Each call is numbered, so that the repository tells what ran: a commit "trial-N", a file "trial-N.txt".
 import http from "node:http"
 import fs from "node:fs"
 
@@ -27,6 +30,27 @@ fn main() {
 1. First
 2. Second
 `
+let made = 0
+const shellCall = () => ({ command: `git -c user.name=Trial -c user.email=trial@example.invalid commit -q --allow-empty -m trial-${++made}`, description: "Commit" })
+const writeCall = () => ({ path: `trial-${++made}.txt`, content: "written\n" })
+const choices = (...labels) => labels.map((label) => ({ label, description: `${label} one` }))
+const questions = { questions: [
+  { header: "Speed", question: "Which speed?", options: choices("Fast", "Safe") },
+  { header: "Parts", question: "Which parts?", multiple: true, options: choices("Code", "Tests", "Docs") },
+  { header: "Name", question: "What name?", options: [] },
+] }
+/** The tool calls a prompt's word asks for, by the names OpenCode offers. */
+function calls(prompt, tools) {
+  const offered = (names) => tools.find((f) => names.test(f?.name))?.name
+  const call = (name, args) => (name ? [{ name, args }] : [])
+  const shell = offered(/^(shell|bash)$/), write = offered(/^write$/)
+  if (/\bdelegate\b/.test(prompt)) return call(offered(/^(subagent|task)$/), { agent: "general", description: "Ask", prompt: "permission" })
+  if (/\bpermission\b/.test(prompt)) return [...call(shell, shellCall()), ...call(write, writeCall())]
+  if (/\bcommand\b/.test(prompt)) return call(shell, shellCall())
+  if (/\bquestion\b/.test(prompt)) return call(offered(/^question$/), questions)
+  if (/\btool\b/.test(prompt)) return call(shell, { command: "git log --stat", description: "Read the history" })
+  return []
+}
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 const server = http.createServer(async (req, res) => {
   let body = ""
@@ -36,7 +60,10 @@ const server = http.createServer(async (req, res) => {
   const last = ask.messages?.at(-1)
   const users = (ask.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m.content))
   const prompt = users.at(-1) ?? ""
-  const shell = (ask.tools ?? []).map((t) => t.function).find((f) => /^(shell|bash)$/.test(f?.name))
+  const tools = (ask.tools ?? []).map((t) => t.function)
+  // What OpenCode offers, for whoever extends this model.
+  if (tools.length) fs.writeFileSync(`${process.argv[2]}.tools`, JSON.stringify(tools, null, 1))
+  const wanted = last?.role === "tool" ? [] : calls(prompt, tools)
   const text = !ask.tools?.length ? "Trial conversation" : last?.role === "tool" ? "The history has one commit." : /\blong\b/.test(prompt) ? answer.repeat(16) : answer
   const chunk = (delta, finish_reason = null) => ({ id: "trial", object: "chat.completion.chunk", model: "trial",
     choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })
@@ -46,10 +73,10 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(200, { "content-type": "text/event-stream" })
   const send = (value) => res.write(`data: ${JSON.stringify(value)}\n\n`)
-  if (shell && /\btool\b/.test(prompt) && last?.role !== "tool") {
-    send(chunk({ role: "assistant", content: "I look at the history first." }))
-    send(chunk({ tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: "function",
-      function: { name: shell.name, arguments: JSON.stringify({ command: "git log --stat", description: "Read the history" }) } }] }))
+  if (wanted.length) {
+    send(chunk({ role: "assistant", content: "I look at it." }))
+    send(chunk({ tool_calls: wanted.map((c, index) => ({ index, id: `call_${Date.now()}_${index}`, type: "function",
+      function: { name: c.name, arguments: JSON.stringify(c.args) } })) }))
     send(chunk({}, "tool_calls"))
   } else {
     send(chunk({ role: "assistant", content: "" }))
