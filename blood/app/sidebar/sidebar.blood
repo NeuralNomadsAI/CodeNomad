@@ -41,6 +41,7 @@ pub enum Msg {
     Forward
     Menu { id: str, at: ui.Id }
     CopyId
+    Reload
     Rename
     Archive
     Delete
@@ -74,6 +75,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .CopyId => {
             fx.act(.ClosePopup)
             fx.act(.CopyText { text: s.menu.clone() })
+        }
+        .Reload => {
+            fx.act(.ClosePopup)
+            fx.act(.Tell { msg: .State { msg: .Reload } })
         }
         .Rename => ask(s, .AskRename { id: s.menu.clone(), title: title_of(s, p) }, mut fx)
         // The same entry restores an archived one.
@@ -333,6 +338,8 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
             cn.theme.menu_item(mut v, t, "favorite", item(cx, if star { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }, if star { .StarFilled } else { .Star }), false, .Tools { msg: .Favorite { id: s.menu.clone() } })
         }
         if p.data.sessions.under(s.menu).any({ x => s.status(x) == .Idle || s.status(x) == .Interrupted }) {
+        // The others are read when they open.
+        if p.session == .Some(s.menu.clone()) { cn.theme.menu_item(mut v, t, "reload", item(cx, "sessionList.actions.reload.title", .RotateCw), false, .Reload) }
             cn.theme.menu_item(mut v, t, "seen", item(cx, "sessionList.expand.markRead", .Check), false, .Seen)
         }
         cn.theme.menu_item(mut v, t, "rename", item(cx, "sessionList.actions.rename.title", .Pencil), false, .Rename)

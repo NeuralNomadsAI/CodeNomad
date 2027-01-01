@@ -100,6 +100,21 @@ test "the menu of a session opens on it, copies its ID and closes; Escape closes
     assert !r.shows(copy) && r.app.clip == .Some("ses_b")
 }
 
+test "only the open conversation reloads, and its messages are read again" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    let reload = cn.app.testing.popup(0, "sidebar").child("menu").child("reload")
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_b" } })
+    let at = cn.app.testing.at(.Sidebar).child("rows")
+    r.tell(tab, .Sidebar { msg: .Menu { id: "ses_a", at } })
+    assert !r.shows(reload)
+    r.key(.Escape, ui.Mods {})
+    r.tell(tab, .Sidebar { msg: .Menu { id: "ses_b", at } })
+    let before = r.tab().project.data.talk.read
+    r.click(reload)
+    assert !r.shows(reload) && r.tab().project.data.talk.read > before
+}
+
 test "the filters reach archived sessions, and a selection takes sub-conversations first" {
     let r = loaded()
     let tab = r.tab().project.tab

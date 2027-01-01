@@ -50,6 +50,8 @@ pub enum Msg {
     Latest
     /// Tries again what failed.
     Retry
+    /// Reads the sessions and the open conversation again.
+    Reload
     /// Where the open conversation is being read; `.None` at its end.
     At { place: Option<Place> }
     /// To the conversation opened before, or after.
@@ -176,6 +178,7 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         .Seen { session } => d.sessions.set_unseen(session, false)
         .Oldest => if d.talk.older is .Some(_) { d.go(.Oldest, mut fx) }
         .Latest => if d.talk.newer is .Some(_) { d.go(.Latest, mut fx) }
+        .Reload => d.refresh(path, mut fx)
         .Retry => {
             if d.sessions.failed is .Some(_) { d.read_sessions(path, mut fx) }
             d.talk.failures = 0
