@@ -4,6 +4,7 @@ shareable extern service Native {
     fn realpath(path: [u8], mut out: [u8]) -> i64 = "cn_realpath"
     fn private_dir(path: [u8]) -> i32 = "cn_private_dir"
     fn directory_entry(path: [u8]) -> i32 = "cn_directory_entry"
+    fn file_index(path: [u8]) -> u64 = "cn_file_index"
 }
 
 fn io_of(code: i64, path: str) -> std.sys.IoError {

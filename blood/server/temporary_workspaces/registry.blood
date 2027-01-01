@@ -9,6 +9,7 @@ pub struct Failed {
 priv struct Folder {
     path: str
     identity: DirIdentity
+    recorded: Recorded
 }
 
 /// One per server; the holder serializes its mutations and publishes `list` after each.
@@ -128,9 +129,9 @@ priv fn u64_field(value: std.json.Value, key: str) -> Option<u64> {
     }
 }
 
-priv fn read_identities(path: str) -> Option<Map<str, DirIdentity>> needs { std.sys.Fs } fails { Failed } {
+priv fn read_identities(path: str) -> Option<Map<str, Recorded>> needs { std.sys.Fs } fails { Failed } {
     let .Some(parsed) = read_json(path, "identities")? else { return .None }
-    let out: Map<str, DirIdentity> = []
+    let out: Map<str, Recorded> = []
     let .Some(table) = parsed.get_view("identities") else { fail failed("Invalid temporary workspaces identities", path) }
     match table {
         .Object { keys, values } => {
@@ -138,8 +139,7 @@ priv fn read_identities(path: str) -> Option<Map<str, DirIdentity>> needs { std.
                 let value = values.get(i)
                 let .Some(dev) = u64_field(value, "dev") else { fail failed("Invalid temporary workspace identity entry", path) }
                 let .Some(ino) = u64_field(value, "ino") else { fail failed("Invalid temporary workspace identity entry", path) }
-                // Absent from the Rust server's files, which ignore it.
-                out.insert(host_identity(keys.get(i)), DirIdentity { dev, ino, ino_hi: u64_field(value, "inoHigh") ?? 0 })
+                out.insert(host_identity(keys.get(i)), Recorded { dev, ino })
             }
         }
         _ => fail failed("Invalid temporary workspaces identities", path),
@@ -166,14 +166,10 @@ priv fn entries_body(folders: Vec<str>) -> str {
     "{\n  \"folders\": [\n${std.text.join(rows, ",\n")}\n  ]\n}"
 }
 
-priv fn upper(id: DirIdentity) -> str {
-    if id.ino_hi == 0 { "".clone() } else { ",\n      \"inoHigh\": ${id.ino_hi}" }
-}
-
-priv fn identities_body(move rows: Vec<(str, DirIdentity)>) -> str {
+priv fn identities_body(move rows: Vec<(str, Recorded)>) -> str {
     rows.sort_by { a, b => a.0.cmp(b.0) }
     let out: Vec<str> = [
-        "    ${quoted(path)}: {\n      \"dev\": ${id.dev},\n      \"ino\": ${id.ino}${upper(id)}\n    }" for (path, id) in rows
+        "    ${quoted(path)}: {\n      \"dev\": ${id.dev},\n      \"ino\": ${id.ino}\n    }" for (path, id) in rows
     ]
     if out.is_empty() { return "{\n  \"identities\": {}\n}".clone() }
     "{\n  \"identities\": {\n${std.text.join(out, ",\n")}\n  }\n}"
@@ -181,7 +177,7 @@ priv fn identities_body(move rows: Vec<(str, DirIdentity)>) -> str {
 
 /// Creates the root and reads the registry, dropping entries that are gone, on another mount,
 /// outside the root or no longer the folder that was recorded.
-pub fn Registry.open(root: str, file: str, scope: str) -> Registry needs { std.sys.Fs } fails { Failed } {
+pub fn Registry.open(root: str, file: str, scope: str) -> Registry needs { std.sys.Fs, cn.server.fs_util.Native } fails { Failed } {
     let flavor = std.path.host_flavor()
     if !under(scope, root) { fail failed("Temporary workspaces root is outside authorized workspace scope", root) }
     let parent = std.path.parent_in(flavor, file) catch {
@@ -214,7 +210,7 @@ pub fn Registry.open(root: str, file: str, scope: str) -> Registry needs { std.s
 
 priv fn Registry.identities_file(reg: Registry) -> str { "${reg.file}.identities" }
 
-priv fn Registry.load(mut reg: Registry) needs { std.sys.Fs } fails { Failed } {
+priv fn Registry.load(mut reg: Registry) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Failed } {
     let parsed = read_json(reg.file, "registry")?
     let existed = parsed.is_some()
     let entries: Vec<Option<str>> = []
@@ -227,7 +223,7 @@ priv fn Registry.load(mut reg: Registry) needs { std.sys.Fs } fails { Failed } {
     }
     let stored = read_identities(reg.identities_file())?
     let identities_existed = stored.is_some()
-    let stored = stored.unwrap_or(Map<str, DirIdentity>.new())
+    let stored = stored.unwrap_or(Map<str, Recorded>.new())
     let pruned = false
     let dirty = false
     for item in entries {
@@ -250,11 +246,15 @@ priv fn Registry.load(mut reg: Registry) needs { std.sys.Fs } fails { Failed } {
             pruned = true
             continue
         }
+        let .Some(now) = (try recorded(path, id)).ok() else {
+            pruned = true
+            continue
+        }
         let key = host_identity(path)
         match stored.lookup(key) {
             .Some(expected) => {
                 // The folder was swapped while the server was stopped.
-                if expected != id {
+                if expected != now {
                     pruned = true
                     dirty = true
                     continue
@@ -267,7 +267,7 @@ priv fn Registry.load(mut reg: Registry) needs { std.sys.Fs } fails { Failed } {
             continue
         }
         if path != raw { pruned = true }
-        reg.folders.insert(move key, Folder { path: move path, identity: id })
+        reg.folders.insert(move key, Folder { path: move path, identity: id, recorded: now })
     }
     if stored.len() != reg.folders.len() { dirty = true }
     if existed && pruned { write(reg.file, entries_body(reg.paths()))? }
@@ -288,9 +288,9 @@ priv fn Registry.paths(reg: Registry) -> Vec<str> {
     paths
 }
 
-priv fn Registry.identity_rows(reg: Registry) -> Vec<(str, DirIdentity)> {
-    let rows: Vec<(str, DirIdentity)> = []
-    reg.folders.for_each { _, folder => rows.push((folder.path.clone(), folder.identity)) }
+priv fn Registry.identity_rows(reg: Registry) -> Vec<(str, Recorded)> {
+    let rows: Vec<(str, Recorded)> = []
+    reg.folders.for_each { _, folder => rows.push((folder.path.clone(), folder.recorded)) }
     rows
 }
 
@@ -357,20 +357,21 @@ pub fn Registry.list(reg: Registry) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// The identity is persisted before the folder is published.
-pub fn Registry.add(mut reg: Registry, folder: str, identity: DirIdentity) needs { std.sys.Fs } fails { Failed } {
+pub fn Registry.add(mut reg: Registry, folder: str, identity: DirIdentity) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Failed } {
     if direct_child(reg.root_key, folder).is_none() {
         fail failed("Folder is outside the temporary workspaces root", folder)
     }
+    let now = recorded(folder, identity) catch { _ => fail failed("Temporary workspaces folder is unreadable", folder) }
     let key = host_identity(folder)
     let paths = reg.paths()
     let rows = reg.identity_rows()
     if reg.folders.get_view(key).is_none() { paths.push(folder.clone()) }
     rows.retain { row => row.0 != folder }
-    rows.push((folder.clone(), identity))
+    rows.push((folder.clone(), now))
     reg.verify_file_dir()?
     write(reg.identities_file(), identities_body(move rows))?
     write(reg.file, entries_body(paths))?
-    reg.folders.insert(move key, Folder { path: folder.clone(), identity })
+    reg.folders.insert(move key, Folder { path: folder.clone(), identity, recorded: now })
 }
 
 /// The entry leaves the disk and memory first; the sidecar is pruned as far as it can be.
@@ -378,11 +379,11 @@ pub fn Registry.delete(mut reg: Registry, folder: str) needs { std.sys.Fs } fail
     let key = host_identity(folder)
     if reg.folders.get_view(key).is_none() { return }
     let paths: Vec<str> = []
-    let rows: Vec<(str, DirIdentity)> = []
+    let rows: Vec<(str, Recorded)> = []
     reg.folders.for_each { held, found =>
         if held != key {
             paths.push(found.path.clone())
-            rows.push((found.path.clone(), found.identity))
+            rows.push((found.path.clone(), found.recorded))
         }
     }
     reg.verify_file_dir()?

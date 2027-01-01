@@ -191,3 +191,17 @@ test "a seeded listing serves the next read without Git" {
         assert is_warm(git, repo)
     }
 }
+
+test "a folder swapped for another is seen on ReFS, where the lower half of every folder's ID is 0" {
+    provide { std.sys.Host } {
+        // The working folder may be on a Dev Drive, which the temporary folder rarely is.
+        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve(".")?, "stamp")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let (one, two) = (cn.server.fs_util.join(temp.path(), "one"), cn.server.fs_util.join(temp.path(), "two"))
+        std.sys.Fs.create_dir(one)?
+        std.sys.Fs.create_dir(two)?
+        let before = meta_stamp(std.sys.Fs.lstat(one)?)
+        let after = Meta { modified: before.modified, changed: before.changed, ..meta_stamp(std.sys.Fs.lstat(two)?) }
+        assert before != after && before == meta_stamp(std.sys.Fs.lstat(one)?)
+    }
+}

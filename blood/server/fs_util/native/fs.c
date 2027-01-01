@@ -69,6 +69,19 @@ int32_t cn_private_dir(const uint8_t *path, size_t len) {
     free(w);
     return result;
 }
+// The 64-bit file index of the entry itself, which on ReFS packs both halves of its 128-bit ID. 0 on failure.
+uint64_t cn_file_index(const uint8_t *path, size_t len) {
+    wchar_t *w = cn_wide(path, len);
+    if (!w) return 0;
+    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION info;
+    BOOL ok = GetFileInformationByHandle(h, &info);
+    CloseHandle(h);
+    return ok ? (uint64_t)info.nFileIndexHigh << 32 | info.nFileIndexLow : 0;
+}
 // Whether the entry itself is a directory, so a dangling directory link is told apart.
 int32_t cn_directory_entry(const uint8_t *path, size_t len) {
     wchar_t *w = cn_wide(path, len);
@@ -104,6 +117,12 @@ int32_t cn_private_dir(const uint8_t *path, size_t len) {
     char in[PATH_MAX + 1];
     if (!cn_copy(in, sizeof in, path, len)) return -ENOENT;
     return chmod(in, 0700) ? -errno : 0;
+}
+
+uint64_t cn_file_index(const uint8_t *path, size_t len) {
+    char in[PATH_MAX + 1];
+    struct stat s;
+    return cn_copy(in, sizeof in, path, len) && lstat(in, &s) == 0 ? (uint64_t)s.st_ino : 0;
 }
 
 // A POSIX link never carries a directory kind of its own.

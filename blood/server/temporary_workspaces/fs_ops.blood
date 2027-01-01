@@ -2,13 +2,30 @@
 // anchored to the open handle of the folder whose identity was checked, mounts are never crossed.
 namespace cn.server.temporary_workspaces
 
-/// `(volume, file index)` of a folder, as `temporary-workspaces.json.identities` stores it.
+/// Which folder this is, while the server runs.
 @derive(Copy, Eq, Show)
 pub struct DirIdentity {
     pub dev: u64
     pub ino: u64
     /// The upper half of a ReFS file ID, where every directory's lower half is 0.
     pub ino_hi: u64 = 0
+}
+
+/// The same, as `temporary-workspaces.json.identities` keeps it for both servers: the volume and the 64-bit file index.
+@derive(Copy, Eq, Show)
+pub struct Recorded {
+    pub dev: u64
+    pub ino: u64
+}
+
+/// What to record for the folder `id` at `path`. On ReFS only Windows knows how its index packs the 128-bit ID.
+pub fn recorded(path: str, id: DirIdentity) -> Recorded needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
+    if id.ino_hi == 0 { return Recorded { dev: id.dev, ino: id.ino } }
+    let index = cn.server.fs_util.Native.file_index(std.bytes.of_str(path))
+    // All ones: the ID does not fit, so it would match any other that does not.
+    if index == 0 || index == std.u64.MAX { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+    if entry(path)? is .Directory(now) && now == id { return Recorded { dev: id.dev, ino: index } }
+    fail std.sys.io(std.sys.IoKind.NotFound, path)
 }
 
 /// The folder at the path is no longer the one that was verified, or is not a plain folder.

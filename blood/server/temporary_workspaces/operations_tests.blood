@@ -93,7 +93,7 @@ priv fn said(outcome: Result<(), Denied>) -> str {
     }
 }
 
-priv fn made(t: Temporary) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+priv fn made(t: Temporary) -> str needs { std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, std.sys.Random } {
     match try create(t) {
         .Ok(folder) => folder,
         .Err(_) => "".clone(),
@@ -113,7 +113,7 @@ priv fn registered(t: Temporary, folder: str) -> bool needs { std.sys.Fs } {
 }
 
 test "a folder is created registered, and keeping it only drops its temporary mark" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
         let t = temp()?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = std.sys.Fs.resolve(t.path())?
@@ -136,7 +136,7 @@ test "a folder is created registered, and keeping it only drops its temporary ma
 }
 
 test "abandon removes only an empty folder nobody has open, and cancels its creation" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, cn.server.fs_util.Native } {
         let t = temp()?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = std.sys.Fs.resolve(t.path())?
@@ -169,7 +169,7 @@ test "abandon removes only an empty folder nobody has open, and cancels its crea
 test "discard refuses before touching anything, then removes conversations deepest first and the folder" {
     let world = std.sync.Shared.new_mutex(World {})
     defer std.sync.Shared.release_mutex(move world)
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, cn.server.fs_util.Native } {
         provide { Fake(world.share()) } {
             let t = temp()?
             defer std.r#test.TempDir.close_quiet(move t)

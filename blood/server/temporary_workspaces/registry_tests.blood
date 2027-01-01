@@ -1,6 +1,6 @@
 namespace cn.server.temporary_workspaces
 
-priv fn opened(root: str, file: str, scope: str) -> Option<Registry> needs { std.sys.Fs } {
+priv fn opened(root: str, file: str, scope: str) -> Option<Registry> needs { std.sys.Fs, cn.server.fs_util.Native } {
     try { return .Some(Registry.open(root, file, scope)?) } catch { Failed { .. } => return .None }
 }
 
@@ -9,7 +9,7 @@ priv fn folders_in(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoErro
 }
 
 test "reopening prunes what is gone or replaced, adopts the rest and refuses corrupt files" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
         let t = temp()?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = std.sys.Fs.resolve(t.path())?
@@ -61,7 +61,7 @@ test "reopening prunes what is gone or replaced, adopts the rest and refuses cor
     }
 }
 
-priv fn added(mut reg: Registry, folder: str) -> bool needs { std.sys.Fs } {
+priv fn added(mut reg: Registry, folder: str) -> bool needs { std.sys.Fs, cn.server.fs_util.Native } {
     let id = (try entry(folder)).ok() ?? .Missing
     let .Directory(id) = id else { return false }
     (try reg.add(folder, id)).is_ok()
@@ -70,7 +70,7 @@ priv fn added(mut reg: Registry, folder: str) -> bool needs { std.sys.Fs } {
 priv fn dropped(mut reg: Registry, folder: str) -> bool needs { std.sys.Fs } { (try reg.delete(folder)).is_ok() }
 
 test "folders are listed in the order added and leave the registry on delete" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
         let t = temp()?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = std.sys.Fs.resolve(t.path())?
@@ -122,22 +122,37 @@ test "only a direct child of the root is a temporary folder" {
     assert within("/a/b", "/a/b/c") && within("/a/b", "/a/b") && !within("/a/b", "/a/bc")
 }
 
-test "the sidecar is the Rust server's, plus the upper half of a ReFS file ID" {
-    provide { std.sys.Host } {
-        let t = temp()?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let file = join(std.sys.Fs.resolve(t.path())?, "temporary-workspaces.json.identities")
-        let rust = "{\n  \"identities\": {\n    \"a\": {\n      \"dev\": 1783098166,\n      \"ino\": 7\n    }\n  }\n}"
-        std.sys.write_text(file, rust)?
-        let read = read_identities(file)? ?? []
-        std.test.assert_eq("read", read.lookup(host_identity("a")), .Some(DirIdentity { dev: 1783098166, ino: 7 }))
-        std.test.assert_eq("written", identities_body([("a".clone(), DirIdentity { dev: 1783098166, ino: 7 })]), rust)
+test "the sidecar is the Rust server's, on NTFS and on ReFS" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        // The working folder may be on a ReFS Dev Drive, which the temporary folder rarely is.
+        for near in [false, true] {
+            let t = if near { std.r#test.TempDir.new_in(std.sys.Fs.resolve(".")?, "identity")? } else { temp()? }
+            defer std.r#test.TempDir.close_quiet(move t)
+            let base = std.sys.Fs.resolve(t.path())?
+            let root = join(base, "temporary-workspaces")
+            let file = join(base, "temporary-workspaces.json")
+            std.sys.Fs.create_dir(root)?
+            let (kept, other) = (join(root, "kept"), join(root, "other"))
+            std.sys.Fs.create_dir(kept)?
+            std.sys.Fs.create_dir(other)?
+            // What Windows answers the Rust server.
+            let index = cn.server.fs_util.Native.file_index(std.bytes.of_str(kept))
+            let .Directory(id) = entry(kept)? else { assert false; return }
+            let rust = identities_body([(kept.clone(), Recorded { dev: id.dev, ino: index })])
+            assert rust.contains("{\n      \"dev\": ${id.dev},\n      \"ino\": $index\n    }")
+            std.sys.write_text(file, entries_body([kept.clone()]))?
+            std.sys.write_text("$file.identities", rust)?
+            let .Some(reg) = opened(root, file, "") else { assert false; return }
+            assert reg.has(kept)
+            assert added(mut reg, other) && dropped(mut reg, other)
+            std.test.assert_eq("written", std.sys.Fs.read_text("$file.identities")?, rust)
 
-        // Every ReFS directory has 0 as the lower half: only the upper one tells them apart.
-        let refs = DirIdentity { dev: 1, ino: 0, ino_hi: 1794 }
-        std.sys.write_text(file, identities_body([("a".clone(), refs)]))?
-        let read = read_identities(file)? ?? []
-        std.test.assert_eq("kept", read.lookup(host_identity("a")), .Some(refs))
-        assert refs != DirIdentity { dev: 1, ino: 0, ino_hi: 1795 }
+            // Another folder in its place is refused, running or after a restart.
+            std.sys.Fs.rename(kept, join(base, "parked"))?
+            std.sys.Fs.rename(other, kept)?
+            assert !reg.has(kept)
+            let .Some(reg) = opened(root, file, "") else { assert false; return }
+            assert !reg.has(kept)
+        }
     }
 }

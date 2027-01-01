@@ -74,7 +74,7 @@ pub service Sessions {
 }
 
 /// Opens the registry on first use; a failure is retried on the next request.
-priv fn ready(mut s: Slot) needs { std.sys.Fs } fails { Denied } {
+priv fn ready(mut s: Slot) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     if s.registry.is_empty() && !s.data.is_empty() {
         let flavor = std.path.host_flavor()
         let root = std.path.join_in(flavor, s.data, "temporary-workspaces")
@@ -88,19 +88,19 @@ priv fn ready(mut s: Slot) needs { std.sys.Fs } fails { Denied } {
 }
 
 /// The registered folders; none when temporary workspaces are unavailable.
-pub fn Temporary.list(t: Temporary) -> Vec<str> needs { std.sys.Fs } {
+pub fn Temporary.list(t: Temporary) -> Vec<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
     t.folders.with({ mut s =>
         if (try ready(mut s)).is_ok() { s.registry[0].list() } else { [] }
     })
 }
 
 /// Whether `folder` is a registered temporary folder, still the one recorded.
-pub fn Temporary.holds(t: Temporary, folder: str) -> bool needs { std.sys.Fs } {
+pub fn Temporary.holds(t: Temporary, folder: str) -> bool needs { std.sys.Fs, cn.server.fs_util.Native } {
     t.folders.with({ mut s => (try ready(mut s)).is_ok() && s.registry[0].has(folder) })
 }
 
 /// `POST /api/workspaces/temporary`: a new empty folder, registered before it is returned.
-pub fn create(t: Temporary) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Denied } {
+pub fn create(t: Temporary) -> str needs { std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, std.sys.Random } fails { Denied } {
     let root: Result<str, Denied> = t.folders.with({ mut s => try verified_slot_root(mut s) })
     let root = root?
     let name = create_unique_folder(root)?
@@ -116,7 +116,7 @@ pub fn create(t: Temporary) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Ra
     folder
 }
 
-priv fn verified_slot_root(mut s: Slot) -> str needs { std.sys.Fs } fails { Denied } {
+priv fn verified_slot_root(mut s: Slot) -> str needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     s.registry[0].verify_root() catch {
         _ => fail server_error(500, "Temporary workspaces root handle resolved outside expected directory")
@@ -124,7 +124,7 @@ priv fn verified_slot_root(mut s: Slot) -> str needs { std.sys.Fs } fails { Deni
     s.registry[0].root.clone()
 }
 
-priv fn publish(mut s: Slot, folder: str, id: DirIdentity) needs { std.sys.Fs } fails { Denied } {
+priv fn publish(mut s: Slot, folder: str, id: DirIdentity) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     s.registry[0].add(folder, id) catch { _ => fail server_error(500, "Failed to persist temporary registry") }
     s.changed.push(s.registry[0].list())
@@ -150,7 +150,7 @@ priv struct Held {
 }
 
 /// Takes the folder's write queue; `.None` while another change of it is running.
-priv fn try_hold(mut s: Slot, path: str, what: str) -> Option<Held> needs { std.sys.Fs } fails { Denied } {
+priv fn try_hold(mut s: Slot, path: str, what: str) -> Option<Held> needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     let .Some(folder) = s.registry[0].lookup(path) else { fail not_temporary(what) }
     let .Some(name) = s.registry[0].child_name(folder) else { fail not_temporary(what) }
@@ -161,7 +161,7 @@ priv fn try_hold(mut s: Slot, path: str, what: str) -> Option<Held> needs { std.
 
 priv fn wait() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: DRAIN_STEP_NS }) }
 
-priv fn hold(t: Temporary, path: str, what: str) -> Held needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+priv fn hold(t: Temporary, path: str, what: str) -> Held needs { std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock } fails { Denied } {
     loop {
         let attempt: Result<Option<Held>, Denied> = t.folders.with({ mut s => try try_hold(mut s, path, what) })
         if attempt? is .Some(held) { break held }
@@ -194,7 +194,7 @@ priv fn tab(open: cn.server.workspaces.Open, id: str) -> (str, bool, str) fails 
 
 /// Holds the folder of the temporary workspace `id`; also its service location.
 priv fn hold_tab(open: cn.server.workspaces.Open, t: Temporary, id: str) -> (Held, str)
-    needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+    needs { std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock } fails { Denied } {
     let (path, _, _) = tab(open, id)?
     let held = hold(t, path, "workspace")?
     // Again, now that no other change of the folder can run.
@@ -220,7 +220,7 @@ priv fn open_in_other_tab(open: cn.server.workspaces.Open, id: str, folder: str)
 }
 
 /// `POST /api/workspaces/{id}/keep`: the folder stays, it only stops being temporary.
-pub fn keep(open: cn.server.workspaces.Open, t: Temporary, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+pub fn keep(open: cn.server.workspaces.Open, t: Temporary, id: str) needs { std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock } fails { Denied } {
     let (held, _) = hold_tab(open, t, id)?
     defer unhold(t, held.key)
     let done: Result<(), Denied> = t.folders.with({ mut s => try unregister(mut s, held.folder) })
@@ -233,7 +233,7 @@ pub fn keep(open: cn.server.workspaces.Open, t: Temporary, id: str) needs { std.
     })
 }
 
-priv fn unregister(mut s: Slot, folder: str) needs { std.sys.Fs } fails { Denied } {
+priv fn unregister(mut s: Slot, folder: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     s.registry[0].delete(folder) catch { _ => fail server_error(500, "Failed to save temporary workspaces") }
     s.changed.push(s.registry[0].list())
@@ -256,7 +256,7 @@ priv fn unblock(open: cn.server.workspaces.Open, move blocked: cn.server.worktre
 }
 
 /// The registered folder, only if it is empty.
-priv fn remove_empty(mut s: Slot, held: Held) needs { std.sys.Fs } fails { Denied } {
+priv fn remove_empty(mut s: Slot, held: Held) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     s.registry[0].verify_root() catch {
         _ => fail server_error(500, "Temporary workspaces root handle resolved outside expected directory")
@@ -270,7 +270,7 @@ priv fn remove_empty(mut s: Slot, held: Held) needs { std.sys.Fs } fails { Denie
     }
 }
 
-priv fn forget(mut s: Slot, folder: str) needs { std.sys.Fs } fails { Denied } {
+priv fn forget(mut s: Slot, folder: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     s.registry[0].delete(folder) catch {
         _ => fail denied(500, "temporary_not_found", "Failed to persist temporary registry")
@@ -298,7 +298,7 @@ priv fn release(open: cn.server.workspaces.Open, key: str) {
 
 /// `POST /api/workspaces/temporary/abandon`: an unused, empty folder nobody has open.
 pub fn abandon(open: cn.server.workspaces.Open, t: Temporary, path: str, request_id: Option<str>, now_ms: u64)
-    needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+    needs { std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock } fails { Denied } {
     let held = hold(t, path, "folder")?
     defer unhold(t, held.key)
     if request_id is .Some(key) { open.state.with({ mut tabs => tabs.store.cancel(key, now_ms) }) }
@@ -310,7 +310,7 @@ pub fn abandon(open: cn.server.workspaces.Open, t: Temporary, path: str, request
 }
 
 priv fn abandon_blocked(open: cn.server.workspaces.Open, t: Temporary, held: Held, fenced: str)
-    needs { std.sys.Fs } fails { Denied } {
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     let reserved: Result<str, Denied> = open.state.with({ mut tabs =>
         try reserve(mut tabs, held.folder, .None, fenced, "This temporary folder is open in a tab")
     })
@@ -325,7 +325,7 @@ priv fn abandon_blocked(open: cn.server.workspaces.Open, t: Temporary, held: Hel
 /// `DiscardSchema`: close the tab, delete its conversations and the folder. `only_if_empty`
 /// refuses both files and conversations.
 pub fn discard(open: cn.server.workspaces.Open, t: Temporary, id: str, only_if_empty: bool)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, Sessions } fails { Denied } {
+    needs { std.sys.Fs, cn.server.fs_util.Native, std.os.Libc, std.sys.Clock, Sessions } fails { Denied } {
     let (held, service) = hold_tab(open, t, id)?
     defer unhold(t, held.key)
     if open_in_other_tab(open, id, held.folder) {
@@ -342,7 +342,7 @@ pub fn discard(open: cn.server.workspaces.Open, t: Temporary, id: str, only_if_e
 }
 
 priv fn discard_blocked(open: cn.server.workspaces.Open, t: Temporary, id: str, held: Held, service: str, fenced: str,
-    only_if_empty: bool) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, Sessions } fails { Denied } {
+    only_if_empty: bool) needs { std.sys.Fs, cn.server.fs_util.Native, std.os.Libc, std.sys.Clock, Sessions } fails { Denied } {
     // Under the fence, before OpenCode is asked anything.
     let _ = tab(open, id)?
     if open_in_other_tab(open, id, held.folder) {
@@ -395,7 +395,7 @@ priv fn discard_blocked(open: cn.server.workspaces.Open, t: Temporary, id: str, 
     gone?
 }
 
-priv fn check_empty(mut s: Slot, held: Held) needs { std.sys.Fs } fails { Denied } {
+priv fn check_empty(mut s: Slot, held: Held) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Denied } {
     ready(mut s)?
     let expected = s.registry[0].identity_of(held.folder)
     let present: Option<Option<DirIdentity>> = try verified(held.folder, expected, s.registry[0].scope)
@@ -407,7 +407,7 @@ priv fn check_empty(mut s: Slot, held: Held) needs { std.sys.Fs } fails { Denied
 }
 
 /// The root, scope and recorded identity, once the folder is verified to be on their mount.
-priv fn verify_folder(mut s: Slot, held: Held) -> (str, str, Option<DirIdentity>) needs { std.sys.Fs }
+priv fn verify_folder(mut s: Slot, held: Held) -> (str, str, Option<DirIdentity>) needs { std.sys.Fs, cn.server.fs_util.Native }
     fails { Denied } {
     ready(mut s)?
     let expected = s.registry[0].identity_of(held.folder)
@@ -424,7 +424,7 @@ priv fn verify_folder(mut s: Slot, held: Held) -> (str, str, Option<DirIdentity>
 
 /// A failed removal leaves the tab and the registration in place for a retry.
 priv fn remove_contents(root: str, name: str, expected: Option<DirIdentity>, scope: str)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { Denied } {
+    needs { std.sys.Fs, cn.server.fs_util.Native, std.os.Libc, std.sys.Clock } fails { Denied } {
     for attempt in 0..=REMOVE_RETRIES {
         try {
             remove_dir(root, name, expected, scope)?

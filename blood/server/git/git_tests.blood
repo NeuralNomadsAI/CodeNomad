@@ -190,3 +190,14 @@ test "diff reads both sides of text, binary, image, new and linked files" {
         }
     }
 }
+
+test "an untracked file is counted where file IDs take 128 bits" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        // The working folder may be on a ReFS Dev Drive, which the temporary folder rarely is.
+        let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve(".")?, "untracked")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        write(base, "New.txt", "x\ny")?
+        assert (count_untracked_file(base, "New.txt", 100) ?? Counts {}).added == 2
+    }
+}
