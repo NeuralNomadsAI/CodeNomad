@@ -7,7 +7,10 @@
 - Closing a tab does not release its workspace record (the frame's `CloseTab`).
 - "Open" badges and "Open elsewhere": the launcher cannot see the tabs. Unblocked by their paths in `Cx`.
 - Popups and `OpenProject` of the areas without a tab go to the first window: `Fx` does not say which window asked.
-- `shell/workspace_open` (reveal or open in an editor), the release link and the project links: no shared way to open a URL or a path. A release link is copied instead.
+- Opening a checkout (file manager, terminal, editors) has never been run: it opens windows. Only the palette asks for it;
+  the title bar's menu and the worktrees' "Open in file manager" are not ported.
+- The "Instance disconnected" dialog also closes on Escape or a click outside, leaving the tab; Rune keeps it until "Close Tab".
+- The GitHub star count of the start screen is not ported.
 - Updating the application from the notice (download, install) is not wired to `cn.host`/`cn.updater`.
 - `ui` has no password field: `cn.theme.password_field` draws bullets and blocks copy and cut, but screen readers read the value. Unblocked by a secure `FieldSpec`.
 - No native folder picker: every host browses through the server's listing.

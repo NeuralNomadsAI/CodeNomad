@@ -1,0 +1,18 @@
+/// The dialog of a project whose workspace stopped on the server while it was on screen.
+namespace cn.app.launcher
+
+pub fn disconnected(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some((_, folder)) = s.stopped else { return }
+    v.col("body", ui.Box { w: .Fixed(std.num.min<f32>(448.0, v.vp().w - 48.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        words(mut v, "title", t, t.tr("instanceDisconnected.title"), .Heading, t.c.text_primary)
+        words(mut v, "what", t, t.fill("instanceDisconnected.description", [("folder", folder.clone())]), .Label, t.c.text_secondary)
+        words(mut v, "details", t, t.tr("instanceDisconnected.details.title"), .Small, t.c.text_muted)
+        words(mut v, "reason", t, t.tr("instanceDisconnected.reasonFallback"), .Label, t.c.text_primary)
+        words(mut v, "folder", t, "${t.tr("instanceDisconnected.details.folderLabel")} $folder", .Small, t.c.text_muted)
+        v.row("actions", ui.Box { justify: .End }) { mut v =>
+            button(mut v, t, "close", t.tr("instanceDisconnected.actions.closeInstance"), true, true, .CloseStopped)
+        }
+    }
+    v.key(.Enter, ui.Mods {}, .CloseStopped)
+}

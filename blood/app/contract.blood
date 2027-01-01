@@ -126,6 +126,8 @@ pub enum Group { Instance, Session, AgentModel, InputFocus, System }
 /// Something the user can ask for by name: the palette lists it and its shortcut runs it. An area returns its own from
 /// `commands`, as `sidebar` does.
 pub struct Command<M> {
+    /// Fills `{editor}` in the messages of `label`.
+    editor: str = ""
     /// Its name in `ACTIONS`, which gives its shortcut.
     id: str
     group: Group

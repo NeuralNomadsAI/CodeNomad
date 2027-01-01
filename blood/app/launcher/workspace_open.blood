@@ -76,10 +76,35 @@ priv fn start(move cmd: std.sys.Command) -> bool needs { std.sys.Process } {
     true
 }
 
+priv fn asked(workspace: str, directory: str, target: Target) -> Msg { .OpenCheckout { workspace: workspace.clone(), directory: directory.clone(), target } }
+
+/// Offered where the server is on this computer: the checkout of the open conversation, else the project's.
+pub fn commands(cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
+    let out: Vec<cn.app.Command<Msg>> = []
+    let .Some(b) = cx.backend else { return out }
+    if cn.client.loopback_origin(b.base) is .None { return out }
+    let directory: str = if p.session is .Some(id) && p.data.sessions.find(id) is .Some(s) && s.directory != p.path { s.directory.clone() } else { "" }
+    out.push(cn.app.Command { id: "open-workspace-folder", group: .Instance, label: "commands.openWorkspace.folder.label", msg: asked(p.workspace, directory, .Folder) })
+    out.push(cn.app.Command { id: "open-workspace-terminal", group: .Instance, label: "commands.openWorkspace.terminal.label", msg: asked(p.workspace, directory, .Terminal) })
+    for (id, editor, target) in [("open-workspace-editor-vscode", "VS Code", Target.VsCode), ("open-workspace-editor-cursor", "Cursor", .Cursor), ("open-workspace-editor-zed", "Zed", .Zed), ("open-workspace-editor-vscodium", "VSCodium", .VsCodium)] {
+        out.push(cn.app.Command { id: id.clone(), group: .Instance, label: "commands.openWorkspace.editor.label", editor: editor.clone(), msg: asked(p.workspace, directory, target) })
+    }
+    out
+}
+
+/// The worktree at `directory`, as the server lists it now.
+priv fn slug_of(b: cn.client.Backend, directory: str) -> str needs { cn.client.Api } fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal } {
+    if directory.is_empty() { return "root" }
+    for tree in cn.client.git.worktrees_of(b, true)?.trees {
+        if cn.client.apis.same_path(tree.directory, directory) { return tree.slug.clone() }
+    }
+    fail cn.client.git.GitError.CheckoutUnavailable
+}
+
 /// The server's word on where the checkout is, not the list on screen, then the program.
-pub fn open_checkout(b: cn.client.Backend, slug: str, target: Target) -> Msg needs { cn.client.Api, std.sys.Env, std.sys.Process } {
+pub fn open_checkout(b: cn.client.Backend, directory: str, target: Target) -> Msg needs { cn.client.Api, std.sys.Env, std.sys.Process } {
     try {
-        let folder = cn.client.git.workspace_checkout(b, slug)?
+        let folder = cn.client.git.workspace_checkout(b, slug_of(b, directory)?)?
         for cmd in programs(std.os.target(), target, folder) {
             if start(cmd.clone()) { return .CheckoutOpened }
         }

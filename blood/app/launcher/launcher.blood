@@ -26,6 +26,8 @@ pub struct State {
     /// The folder of the open menu or rename dialog.
     chosen: str = ""
     renaming: str = ""
+    /// The tab and folder of a project whose workspace stopped.
+    stopped: Option<(u64, str)> = .None
     browser: Browser = Browser {}
     clone: Clone = Clone {}
 }
@@ -53,10 +55,12 @@ pub enum Msg {
     ViewRelease
     /// A page of the project.
     Visit { url: str }
-    /// Opens the checkout `slug` (`root`, or a worktree) of a local server's workspace.
-    OpenCheckout { workspace: str, slug: str, target: Target }
+    /// Opens a local server's checkout: the project's own when `directory` is empty, else that worktree.
+    OpenCheckout { workspace: str, directory: str, target: Target }
     CheckoutOpened
     CheckoutFailed { why: str }
+    Stopped { tab: u64, folder: str }
+    CloseStopped
     Address { text: str }
     Password { text: str }
     Connect
@@ -73,7 +77,7 @@ pub enum Job {
     CloneRepository { url: str, destination: str, cleanup: bool, claim: str, open_error: str, fallback: str }
     SaveCloneParent { parent: str }
     SignIn { address: str, password: str }
-    OpenCheckout { workspace: str, slug: str, target: Target }
+    OpenCheckout { workspace: str, directory: str, target: Target }
 }
 
 priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
@@ -182,10 +186,20 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .ViewRelease => if s.meta.update is .Some(o) { fx.act(.OpenUrl { url: o.url.clone() }) }
         .Visit { url } => fx.act(.OpenUrl { url })
         // Only a server on this computer has its folders here.
-        .OpenCheckout { workspace, slug, target } => if cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) {
-            fx.run(.OpenCheckout { workspace, slug, target })
+        .OpenCheckout { workspace, directory, target } => if cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) {
+            fx.run(.OpenCheckout { workspace, directory, target })
         }
         .CheckoutOpened => ()
+        .Stopped { tab, folder } => {
+            s.stopped = .Some((tab, folder))
+            fx.popup("disconnected", .Dialog)
+        }
+        .CloseStopped => if s.stopped is .Some((tab, _)) {
+            let tab = tab
+            s.stopped = .None
+            fx.act(.ClosePopup)
+            fx.act(.CloseTab { tab })
+        }
         .CheckoutFailed { why } => fx.act(.Notify { text: "${cx.theme.tr("commands.openWorkspace.failed.title")}: ${cx.theme.tr(why)}" })
         .Address { text } => s.address = text
         .Password { text } => s.password = text
@@ -287,6 +301,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         "clone" => s.clone.draw(cx.theme, mut v)
         "menu" => menu(s, cx, mut v)
         "rename" => rename(s, cx, mut v)
+        "disconnected" => disconnected(s, cx, mut v)
         _ => ()
     }
 }
@@ -335,7 +350,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let _ = try cn.client.ask(b, cn.client.patch(url).json(body.finish().encode()))
         }
         .SignIn { address, password } => tell(sign_in(address, password))
-        .OpenCheckout { workspace, slug, target } => tell(open_checkout(b.in_workspace(workspace), slug, target))
+        .OpenCheckout { workspace, directory, target } => tell(open_checkout(b.in_workspace(workspace), directory, target))
     }
 }
 

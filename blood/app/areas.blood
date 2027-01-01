@@ -211,14 +211,16 @@ pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
         let tab = t.project.tab
         take_commands(mut out, cn.app.sidebar.commands(t.sidebar, a.cx, t.project), tab, { move m => .Sidebar { msg: m } })
         take_commands(mut out, cn.app.status.commands(t.status, a.cx, t.project), tab, { move m => .Status { msg: m } })
+        // The launcher has no tab of its own.
+        take_commands(mut out, cn.app.launcher.commands(a.cx, t.project), 0, { move m => .Launcher { msg: m } })
     }
     out
 }
 
 priv fn take_commands<M>(mut out: Vec<Command<Msg>>, move own: Vec<Command<M>>, tab: u64, wrap: |move M| -> AreaMsg) {
     for c in move own {
-        let Command { id, group, label, off, quiet, keys, msg } = move c
-        out.push(Command { id, group, label, off, quiet, keys, msg: .In { tab, msg: wrap(move msg) } })
+        let Command { editor, id, group, label, off, quiet, keys, msg } = move c
+        out.push(Command { editor, id, group, label, off, quiet, keys, msg: .In { tab, msg: wrap(move msg) } })
     }
 }
 
