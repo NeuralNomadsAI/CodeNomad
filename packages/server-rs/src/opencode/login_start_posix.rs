@@ -1,7 +1,10 @@
 use super::{Failure, InstalledEntry, Launch, LoginUnitRevival, Spec, command, install_file};
-use std::{io::ErrorKind, path::PathBuf};
+use std::{io::ErrorKind, path::PathBuf, time::Duration};
 
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
+
+const REVIVE_POLL: Duration = Duration::from_millis(250); // 250 ms
+const REVIVE_SETTLE: Duration = Duration::from_secs(6); // 6 s (> RestartSec=5)
 
 pub(super) struct Owner {
     spec: Spec,
@@ -182,23 +185,36 @@ impl Owner {
         if !super::same_exe_path(&target, expected_binary) {
             return Ok(LoginUnitRevival::Idle);
         }
-        match self.active_state().await.as_deref() {
-            Some("failed") => {
-                // Spend the one revival this process may perform, then clear the failure.
-                if claim.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                    return Ok(LoginUnitRevival::Idle);
-                }
-                let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
-                match systemctl(&["start", self.spec.systemd_unit]).await {
-                    Ok(_) => Ok(LoginUnitRevival::Started),
-                    Err(err) => {
-                        eprintln!("[login-start] could not revive {}: {err:?}", self.spec.systemd_unit);
-                        Ok(LoginUnitRevival::Idle)
+        // `activating` (an auto-restart pending after `RestartSec=5`) must settle before any
+        // decision: returning `Registering` directly made acquisition's bounded wait expire
+        // before systemd restarted the unit, so the lazy spawn started a second daemon.
+        let settle_by = std::time::Instant::now() + REVIVE_SETTLE;
+        let mut state = self.active_state().await;
+        loop {
+            match revive_action(state.as_deref(), claim.load(std::sync::atomic::Ordering::SeqCst)) {
+                ReviveAction::Start => {
+                    if claim.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        return Ok(LoginUnitRevival::Idle);
                     }
+                    let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
+                    return match systemctl(&["start", self.spec.systemd_unit]).await {
+                        Ok(_) => Ok(LoginUnitRevival::Started),
+                        Err(err) => {
+                            eprintln!("[login-start] could not revive {}: {err:?}", self.spec.systemd_unit);
+                            Ok(LoginUnitRevival::Idle)
+                        }
+                    };
                 }
+                ReviveAction::Register => return Ok(LoginUnitRevival::Registering),
+                ReviveAction::Settle => {
+                    if std::time::Instant::now() >= settle_by {
+                        return Ok(LoginUnitRevival::Idle);
+                    }
+                    tokio::time::sleep(REVIVE_POLL).await;
+                    state = self.active_state().await;
+                }
+                ReviveAction::Nothing => return Ok(LoginUnitRevival::Idle),
             }
-            Some("active") | Some("activating") => Ok(LoginUnitRevival::Registering),
-            _ => Ok(LoginUnitRevival::Idle),
         }
     }
 }
@@ -306,6 +322,29 @@ fn plist_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, 
 </plist>
 "#
     ))
+}
+
+/// What reviving does with a unit whose `ActiveState` is `state`, given whether this
+/// process already spent its one `failed`-state revival.
+#[derive(Debug, PartialEq, Eq)]
+enum ReviveAction {
+    /// `failed`: reset-failed, then start (spending the claim).
+    Start,
+    /// `active`: the daemon runs but may not have registered yet.
+    Register,
+    /// `activating`: an auto-restart is pending (`RestartSec=5`); the state must settle.
+    Settle,
+    /// Nothing to revive (absent, inactive, unknown, or the claim is spent).
+    Nothing,
+}
+
+fn revive_action(state: Option<&str>, claim_spent: bool) -> ReviveAction {
+    match state {
+        Some("failed") if !claim_spent => ReviveAction::Start,
+        Some("active") => ReviveAction::Register,
+        Some("activating") => ReviveAction::Settle,
+        _ => ReviveAction::Nothing,
+    }
 }
 
 fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, Failure> {
@@ -624,4 +663,17 @@ async fn revive_refuses_a_unit_whose_execstart_runs_another_binary() {
     );
     assert!(!claim.load(std::sync::atomic::Ordering::SeqCst));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn revive_action_maps_systemd_states_to_guarded_steps() {
+    assert_eq!(revive_action(Some("failed"), false), ReviveAction::Start);
+    // The claim is spent: a second failed-state revival never starts the unit again.
+    assert_eq!(revive_action(Some("failed"), true), ReviveAction::Nothing);
+    // Registration and settling waits never consume the claim.
+    assert_eq!(revive_action(Some("active"), true), ReviveAction::Register);
+    assert_eq!(revive_action(Some("activating"), true), ReviveAction::Settle);
+    assert_eq!(revive_action(Some("inactive"), false), ReviveAction::Nothing);
+    assert_eq!(revive_action(Some("deactivating"), false), ReviveAction::Nothing);
+    assert_eq!(revive_action(None, false), ReviveAction::Nothing);
 }
