@@ -5,6 +5,54 @@ server commits then waiting to land (open a project and proxy, Git history, proj
 plugin activation). Those answer here only once landed. Opening a project, listing sessions, messages, agents,
 models and the OpenCode proxy reads are identical to Rust's.
 
+## The application against Blood (`tools/journey.ps1 -Server`)
+
+Sign-in, opening the repository, prompting, a tool call, stopping, switching and Settings pass on the same build.
+Four steps fail, all passing against Rust:
+
+- Reopening a conversation shows the prompts but no answer or tool card, and "Could not load permission decisions" · server-sessions · `session-history/window|outline` and `permission-receipts` are not routed
+- Files and Git · server-git, not landed
+- Missions · server-missions, not landed
+
+Wired on `feat/blood` since, not re-measured: plugin controls, web search and image settings, and `publish` to the
+event stream.
+
+Not in the list below:
+
+- `GET|POST api/filesystem` (the folder picker) · written in `server/files/browse.blood`, lands after server-opencode's `Launch.unrestricted`
+- `tool_link/places.blood` · server-opencode (not landed) · `now - p.worked` underflows and traps the server when the stamp is newer than `now`; write `now < p.worked + RECENT_NS`
+
+## Speed
+
+Default Blood build against a debug Rust build (no release one here), 50 rounds, other builds running (CPU 69 %):
+only large differences mean something. The twenty reads a journey makes most, median/worst in ms.
+
+| Read (`…` = `workspaces/{id}/instance/api`, `w` = `api/workspaces/{id}`) | Rust | Blood |
+|---|---|---|
+| …/session/{s} | 16/32 | 18/40 |
+| …/session/{s}/permission | 18/160 | 15/210 |
+| …/session/{s}/form | 16/61 | 15/43 |
+| …/model/default | 14/24 | 14/33 |
+| …/agent | 19/41 | 15/39 |
+| api/storage/state/ui | 5/9 | 4/6 |
+| w/sessions/{s}/permission-receipts?messageId | 28/101 | 501 |
+| w/worktrees | 4/7 | 3/7 |
+| w/pending-requests | 375/531 | 501 |
+| …/session/{s}/inbox | 20/46 | 17/50 |
+| …/session/{s}/message | 25/76 | 20/47 |
+| api/meta | 5/8 | 4/7 |
+| w/sessions/{s}/automations | 145/458 | 501 |
+| …/mcp | 10/30 | 9/32 |
+| w/sessions/{s}/goal | 213/243 | 501 |
+| w/background-shells | 12/19 | 16/28 |
+| w/plugin-controls | 28/52 | 501 |
+| w/integrations | 25/45 | 501 |
+| w/sessions/{s}/permission-receipts?unanchored | 25/34 | 501 |
+| api/workspaces | 3/4 | 2/3 |
+
+At rest for 60 s, signed in, repository open, no window: Rust 62 ms CPU, 64 MB working set, 10 MB private, 9 threads;
+Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
+
 ## Differences in answers that succeed
 
 - `GET api/meta` · server-core and each area · `capabilities` lists 6 entries, Rust 34. The Blood application reads it to offer cloning (`workspace-clone`, absent) and temporary folders.
