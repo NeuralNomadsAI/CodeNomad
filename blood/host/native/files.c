@@ -27,7 +27,6 @@ bool cnh_bytes_take(uint64_t handle, uint8_t *out, size_t cap) {
 #include <commdlg.h>
 #include <objbase.h>
 #include <shellapi.h>
-#include <wchar.h>
 
 static Bytes *bytes(size_t len) {
     Bytes *b = malloc(sizeof(Bytes) + len);

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <wchar.h>
+#include <stdio.h>
 
 typedef struct {
     const wchar_t *title;

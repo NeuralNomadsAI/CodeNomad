@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
+#include <stdio.h>
 
 #ifdef _WIN32
 #include <windows.h>

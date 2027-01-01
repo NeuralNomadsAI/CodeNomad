@@ -12,6 +12,7 @@ Package {
                 "-DSQLITE_CORE", "-DSQLITE_THREADSAFE=1", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1",
                 "-DSQLITE_ENABLE_API_ARMOR", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_STAT4",
                 "-DSQLITE_ENABLE_DBSTAT_VTAB", "-DSQLITE_OMIT_LOAD_EXTENSION",
+                "-DSQLITE_DISABLE_INTRINSIC",
             ]
         }
         linux: Link { ld_flags: ["-pthread"], libs: ["m"] }
