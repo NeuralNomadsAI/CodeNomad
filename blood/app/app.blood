@@ -257,6 +257,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
     let centre = ui.key("window").child("frame").child("body").child("centre")
+    if arrange_rail(mut a.tabs[i], a.cx) is .Some(m) { out.push(.In { tab, msg: .Timeline { msg: m } }) }
     if scene.rect_of(centre.child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
@@ -268,6 +269,8 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     }
     out
 }
+
+priv fn arrange_rail(mut t: Tab, cx: Cx) -> Option<cn.app.timeline.Msg> { cn.app.timeline.arrange(mut t.timeline, cx, t.project) }
 
 priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
     cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, rect)

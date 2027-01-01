@@ -146,7 +146,54 @@ test "a hover preview leaves the rail usable and goes with the pointer" {
 /// The message of the mark the rail holds current.
 priv fn current(r: cn.app.testing.Rig) -> u64 {
     let s: view cn.app.timeline.State = r.tab().timeline
-    if s.current is .Some(i) { s.marks.list[i].entry.to_u64() } else { u64.MAX }
+    if s.current is .Some(i) { s.marks.at(i).entry.to_u64() } else { u64.MAX }
+}
+
+/// The rail as `msg_1:T msg_1:X:read`, `!` on a mark which waits for the user.
+priv fn railed(r: cn.app.testing.Rig) -> str {
+    let s: view cn.app.timeline.State = r.tab().timeline
+    let out = ""
+    for i in 0..s.marks.len() {
+        let x = s.marks.at(i)
+        let letter = match x.block { .User => "U", .Assistant => "T", .Reasoning => "R", .Tool => "X", .Compaction => "C", .System => "S" }
+        let tool: view str = s.marks.tool(x)
+        if i > 0 { out.push(" ") }
+        out.push("${s.message(x)}:$letter")
+        if !tool.is_empty() { out.push(":$tool") }
+        if x.pending { out.push("!") }
+    }
+    out
+}
+
+test "the messages the conversation holds stand in for the index, and new ones follow it" {
+    provide { ui.WindowHost } {
+        let r = cn.app.chat.tests.open(2, 6)
+        let tab = r.tab().project.tab
+        let entries: Vec<cn.client.timeline.Entry> = []
+        for i in 0..4u64 {
+            let kind: cn.client.timeline.Kind = if i % 2 == 0 { .User } else { .Assistant }
+            entries.push(cn.client.timeline.Entry { id: "msg_$i", seq: i + 1, kind, text: .Some(1) })
+        }
+        r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: cn.client.timeline.Outline { entries } } })
+        r.lay()
+        assert railed(r) == "msg_0:U msg_1:T msg_2:U msg_3:T msg_3:X:read msg_3:T msg_4:U msg_5:T msg_5:X:read msg_5:T"
+        cn.app.chat.tests.put(mut r, cn.app.chat.tests.read(2, 8))
+        assert railed(r).ends_with("msg_5:T msg_6:U msg_7:T msg_7:X:read msg_7:T")
+        // A hidden tool stays while it waits for the user.
+        r.app.cx.prefs = prefs("{\"timelineVisibility\":{\"read\":false}}")
+        let cmds = ui.Cmds.new<cn.app.Msg>()
+        cn.app.tell(mut r.app, .Prefs, mut cmds)
+        r.lay()
+        assert railed(r) == "msg_0:U msg_1:T msg_2:U msg_3:T msg_4:U msg_5:T msg_6:U msg_7:T"
+        r.app.tabs[0].project.data.pending.permissions.push(cn.client.agent_api.Permission {
+            id: "per_1", session_id: "ses_a", action: "read", resources: [], save: [], message: "", supported: true, can_save: false
+            tool: .Some(cn.client.agent_api.ToolSource { message: "msg_3", call: "call_3" }), diff: .None, detail: .None, review_v2: false
+        })
+        r.app.tabs[0].project.data.pending.rev += 1
+        r.draw()
+        r.lay()
+        assert railed(r).starts_with("msg_0:U msg_1:T msg_2:U msg_3:T msg_3:X:read! msg_3:T msg_4:U")
+    }
 }
 
 priv fn scroll(mut r: cn.app.testing.Rig, dy: f32) needs { ui.WindowHost } {
@@ -170,8 +217,11 @@ test "the current mark follows the reading place, and a clicked one stays until 
         scroll(mut r, -6000.0)
         let up = current(r)
         assert up < 70
-        // The last but one cannot reach the top of the transcript: the click still holds.
-        r.tell(tab, .Timeline { msg: .Jump { at: 78 } })
+        // The last but one message cannot reach the top of the transcript: the click still holds.
+        let s: view cn.app.timeline.State = r.tab().timeline
+        let at: u64 = 0
+        while at < s.marks.len() && s.marks.at(at).entry != 78 { at += 1 }
+        r.tell(tab, .Timeline { msg: .Jump { at } })
         r.lay()
         assert current(r) == 78
         scroll(mut r, -6000.0)
@@ -299,6 +349,27 @@ pub fn bench_change_10k(mut b: std.perf.Bencher) -> u64 {
         n += marks.list.len()
     }
     n
+}
+
+/// A word added to the streamed message, over an index of 10,000 entries with 100 messages held.
+pub fn bench_word_10k(mut b: std.perf.Bencher) -> u64 {
+    let r = loaded(users(10000))
+    let rows: Vec<cn.client.Message> = []
+    let revs: Vec<u64> = []
+    for i in 9900..10000u64 {
+        rows.push(cn.client.Message { id: "msg_$i", role: "assistant", completed: false, body: "", usage: .None, parts: [.Text(cn.client.content.Text.new(.None, "word", .Live))] })
+        revs.push(1)
+    }
+    r.app.tabs[0].project.data.talk = cn.app.state.Talk { session: "ses_1", phase: .Ready, rows, revs, rev: 1 }
+    let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project)
+    let n: u64 = 1
+    while b.step() {
+        n += 1
+        r.app.tabs[0].project.data.talk.revs[99] = n
+        r.app.tabs[0].project.data.talk.rev = n
+        let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project)
+    }
+    r.tab().timeline.marks.len()
 }
 
 pub fn bench_scroll_10k(mut b: std.perf.Bencher) -> u64 {

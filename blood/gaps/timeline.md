@@ -1,5 +1,5 @@
 - The chat area does not report `.Reading`, so the rail's current mark only follows jumps; it does not highlight the search terms.
-- Marks come from the server's index alone, re-read after a server event about the conversation: no streaming marks, no pending-permission tone, no collapsed tool groups.
+- A collapsed tool group keeps one mark per call.
 - Nothing publishes `Event.Server` yet, so the rail updates only when the conversation opens or the connection returns.
 - Previews are plain text, not Markdown, without the tool card headers (subagent prompt and result, file lists).
 - Keyboard focus does not open a preview. Custom shortcut bindings are not read: Ctrl+F, Alt+Up and Alt+Down are fixed.

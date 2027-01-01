@@ -4,13 +4,13 @@ namespace cn.app.timeline
 /// Excerpts kept; past it they are all dropped and read again on demand.
 pub const KEPT: u64 = 512
 
-/// At most `limit` characters of `text`, trimmed, with `…` when cut.
+/// At most `limit` characters of `text`, trimmed, with `.` when cut.
 pub fn cut(text: view str, limit: u64) -> str {
     let out = ""
     let n: u64 = 0
     for ch in text.trim().chars() {
         if n == limit {
-            out.push("…")
+            out.push(".")
             break
         }
         n += 1
@@ -19,11 +19,51 @@ pub fn cut(text: view str, limit: u64) -> str {
     out
 }
 
-/// What a mark says, from its message's excerpt: nothing for reasoning or before it is read.
-pub fn State.excerpt(s: State, x: Mark, limit: u64) -> str {
+/// The message of a mark.
+pub fn State.message(s: State, x: Mark) -> view str from { s } {
+    if x.entry >= UNLISTED { s.marks.unlisted[(x.entry - UNLISTED).to_u64()][..] } else { s.outline.entries[x.entry.to_u64()].id[..] }
+}
+
+/// The resident message of a mark, as an index of `Talk.rows`.
+pub fn State.resident(s: State, x: Mark) -> Option<u64> {
+    let id: view str = s.message(x)
+    let r = s.live.rows.len()
+    while r > 0 {
+        r -= 1
+        if s.live.rows[r].id == id { return .Some(r) }
+    }
+    .None
+}
+
+/// What the block of a resident message says.
+priv fn said(m: cn.client.Message, x: Mark) -> view str from { m } {
+    if x.block == .User { return m.body[..] }
+    let seen: u64 = 0
+    for i in 0..m.parts.len() {
+        match m.parts[i] {
+            .Text(t) if x.block == .Assistant && !t.text.trim().is_empty() => {
+                if seen == x.ordinal.to_u64() { return t.text[..] }
+                seen += 1
+            }
+            .Tool(t) if x.block == .Tool => {
+                if (t.tool_ordinal ?? seen) == x.ordinal.to_u64() { return if t.error.is_empty() { t.output[..] } else { t.error[..] } }
+                seen += 1
+            }
+            _ => ()
+        }
+    }
+    if x.block == .Tool || m.parts.len() > 0 { "" } else { m.body[..] }
+}
+
+/// What a mark says: from its message when the conversation holds it, else from the server's excerpt
+/// once read. Nothing for reasoning.
+pub fn State.excerpt(s: State, t: cn.app.state.Talk, x: Mark, limit: u64) -> str {
     if x.block == .Reasoning { return "" }
-    let id: view str = s.outline.entries[x.entry.to_u64()].id
-    let .Some(e) = s.excerpts.get_view(id) else { return "" }
-    let said: view str = if x.block != .Tool { e.text } else if e.tools.is_empty() && s.marks.tool(x) == "shell" { e.text } else { e.tools }
-    cut(said, limit)
+    if s.resident(x) is .Some(r) {
+        // The rows may be newer than the picture of the rail.
+        return if r < t.rows.len() && t.rows[r].id == s.message(x) { cut(said(t.rows[r], x), limit) } else { "" }
+    }
+    let .Some(e) = s.excerpts.get_view(s.message(x)) else { return "" }
+    let from_text: view str = if x.block != .Tool { e.text } else if e.tools.is_empty() && s.marks.tool(x) == "shell" { e.text } else { e.tools }
+    cut(from_text, limit)
 }

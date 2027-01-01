@@ -12,6 +12,8 @@ pub struct State {
     session: Option<str> = .None
     pub outline: cn.client.timeline.Outline = cn.client.timeline.Outline {}
     marks: Marks = Marks {}
+    /// The resident messages laid over the index.
+    live: Live = Live {}
     /// The latest read of the index; an older answer is dropped.
     read: u64 = 0
     reading: bool = false
@@ -49,6 +51,8 @@ pub enum Msg {
     Peek { seq: u64 }
     Excerpts { read: u64, asked: Vec<str>, rows: Vec<cn.client.timeline.Excerpt> }
     Search { msg: SearchMsg }
+    /// `arrange` changed the marks: another picture.
+    Relaid
 }
 
 pub enum Job {
@@ -82,36 +86,60 @@ priv fn unhover(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 
 /// The mark of the block the conversation is at.
 priv fn locate(mut s: State) {
-    s.current = if s.at is .Some(t) && s.outline.entries.find_index({ e => e.id == t.message }) is .Some(i) {
-        s.marks.find(i, t.block, t.ordinal)
-    } else { .None }
+    s.current = .None
+    let .Some(t) = s.at else { return }
+    let entry = s.position(t.message) ?? (if s.marks.unlisted.find_index({ id => id == t.message }) is .Some(i) { UNLISTED.to_u64() + i } else { return })
+    s.current = s.marks.find(entry, t.block, t.ordinal)
+}
+
+/// Lays the resident messages over the index where they changed. The preview goes when its mark does.
+priv fn relay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
+    let was: Option<(Mark, str)> = .None
+    if s.hover is .Some(i) && i < s.marks.len() { was = .Some((s.marks.at(i), s.message(s.marks.at(i)).to_owned())) }
+    if !s.overlay(cx, p) { return false }
+    if was is .Some((mark, id)) && s.hover is .Some(i) {
+        if i >= s.marks.len() || s.marks.at(i).block != mark.block || s.marks.at(i).ordinal != mark.ordinal || s.message(s.marks.at(i)) != id {
+            s.hover = .None
+            s.peek_seq += 1
+        }
+    }
+    locate(mut s)
+    true
+}
+
+/// Between two pictures: the messages of the conversation may have changed.
+pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> Option<Msg> {
+    if relay(mut s, cx, p) { .Some(.Relaid) } else { .None }
 }
 
 /// Projects the index again from its `from`th entry.
-priv fn reproject(mut s: State, cx: cn.app.Cx, from: u64, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn reproject(mut s: State, cx: cn.app.Cx, p: cn.app.Project, from: u64, mut fx: cn.app.Fx<Msg, Job>) {
     unhover(mut s, mut fx)
+    for i in from..s.outline.entries.len() { s.live.positions.insert(s.outline.entries[i].id.clone(), i.to_u32()) }
     // An index which cannot be projected shows the retry mark.
     s.failed = false
     s.marks.reindex(s.outline.entries, from, Filters.of(cx.prefs)) catch { _ => {
         s.marks = Marks {}
         s.failed = true
     } }
+    s.live.stale = true
+    let _ = relay(mut s, cx, p)
     locate(mut s)
 }
 
 priv fn jump(mut s: State, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
-    if at >= s.marks.list.len() { return }
-    let x = s.marks.list[at]
-    let target = cn.app.Target { message: s.outline.entries[x.entry.to_u64()].id.clone(), block: x.block, ordinal: x.ordinal.to_u64() }
+    if at >= s.marks.len() { return }
+    let x = s.marks.at(at)
+    let target = cn.app.Target { message: s.message(x).to_owned(), block: x.block, ordinal: x.ordinal.to_u64() }
     s.at = .Some(target.clone())
     s.current = .Some(at)
     unhover(mut s, mut fx)
     fx.act(.Tell { msg: .Chat { msg: .Show { target } } })
 }
 
-priv fn peek(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn peek(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.hover else { return }
-    if !s.excerpt(s.marks.list[i], 1).is_empty() {
+    if !s.excerpt(p.data.talk, s.marks.at(i), 1).is_empty() {
         s.peeking = true
         fx.popup("peek", .Hover { id: s.hover_id })
     }
@@ -121,7 +149,7 @@ priv fn peek(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 priv fn wanted(s: State, at: u64) -> Vec<str> {
     let ids: Vec<str> = []
     let n = s.outline.entries.len()
-    let from = s.marks.list[at].entry.to_u64()
+    let from = s.marks.at(at).entry.to_u64()
     for step in 0..cn.client.timeline.PREVIEW_BATCH * 2 {
         let near = (step + 1) / 2
         let i = if step % 2 == 1 { from + near } else if near <= from { from - near } else { continue }
@@ -145,7 +173,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if !same {
                 // What a message says may have changed with it.
                 s.excerpts = Map.new<str, cn.client.timeline.Excerpt>()
-                reproject(mut s, cx, from, mut fx)
+                reproject(mut s, cx, p, from, mut fx)
             }
             if s.stale {
                 s.stale = false
@@ -166,7 +194,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             load(mut s, p, mut fx)
         }
         .Scroll { dy, h } => {
-            let most = max_offset(s.marks.list.len(), h)
+            let most = max_offset(s.marks.len(), h)
             let to = s.offset_in(h) + dy
             s.offset = if to < 0.0 { 0.0 } else if to > most { most } else { to }
             s.follow = s.offset >= most
@@ -175,11 +203,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Jump { at } => jump(mut s, at, mut fx)
         .Step { by } => {
-            let n = s.marks.list.len().to_i64()
+            let n = s.marks.len().to_i64()
             let i = if s.current is .Some(c) { c.to_i64() } else { n }
             i += by
             while i >= 0 && i < n {
-                if s.marks.list[i.to_u64()].block == .User {
+                if s.marks.at(i.to_u64()).block == .User {
                     s.reveal = true
                     jump(mut s, i.to_u64(), mut fx)
                     return
@@ -195,7 +223,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             locate(mut s)
         }
         .Hover { at, id } => {
-            if s.hover == .Some(at) || at >= s.marks.list.len() { return }
+            if s.hover == .Some(at) || at >= s.marks.len() { return }
             unhover(mut s, mut fx)
             s.hover = .Some(at)
             s.hover_id = id
@@ -205,9 +233,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Peek { seq } => {
             if seq != s.peek_seq { return }
             let .Some(i) = s.hover else { return }
-            let id: str = s.outline.entries[s.marks.list[i].entry.to_u64()].id.clone()
-            if s.excerpts.contains_str(id) {
-                peek(mut s, mut fx)
+            let x = s.marks.at(i)
+            if s.resident(x) is .Some(_) || s.excerpts.contains_str(s.message(x)) {
+                peek(mut s, p, mut fx)
             } else if !s.asking && p.session is .Some(open) {
                 s.asking = true
                 fx.run(.Excerpts { read: s.read, session: open.clone(), ids: wanted(s, i) })
@@ -220,9 +248,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             // An id without an answer is remembered as silent, not asked again.
             for id in move asked { s.excerpts.insert(id.clone(), cn.client.timeline.Excerpt { id, text: "", tools: "" }) }
             for e in move rows { s.excerpts.insert(e.id.clone(), e) }
-            peek(mut s, mut fx)
+            peek(mut s, p, mut fx)
         }
         .Search { msg } => update_search(mut s.search, cx, p, move msg, mut fx)
+        .Relaid => if s.hover is .None && s.peeking {
+            s.peeking = false
+            fx.act(.ClosePreview)
+        }
     }
 }
 
@@ -240,6 +272,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.session = p.session.clone()
             s.outline = cn.client.timeline.Outline {}
             s.marks = Marks {}
+            s.live = Live {}
             // Answers about the previous conversation are no longer awaited.
             s.read += 1
             s.reading = false
@@ -253,7 +286,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             if !s.search.everywhere { s.search.reset() }
             load(mut s, p, mut fx)
         }
-        .Prefs => reproject(mut s, cx, 0, mut fx)
+        .Prefs => reproject(mut s, cx, p, 0, mut fx)
         .Server { data, .. } => {
             // A word of a streamed message changes no structure.
             let word = cn.client.stream.route_of(data) is .Some(r) && r.streaming
@@ -272,15 +305,15 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
     v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
     if !cx.pref_bool("showMessageTimeline", true) { return }
-    if !s.marks.list.is_empty() {
-        draw_rail(s, cx, mut v)
+    if s.marks.len() > 0 {
+        draw_rail(s, cx, p, mut v)
     } else if s.failed {
         cn.theme.icon_button(mut v, cx.theme, "retry", cx.theme.tr("history.navigation.outlineUnavailable"), .RefreshCw, cn.theme.IconButtonLook { side: WIDTH, ink: .Some(cx.theme.c.warning) }, .Refresh)
     }
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
-    if name == "search" { draw_search(s.search, p, cx, mut v) } else { draw_peek(s, cx, mut v) }
+    if name == "search" { draw_search(s.search, p, cx, mut v) } else { draw_peek(s, cx, p, mut v) }
 }
 
 /// The whole index. Read again in full: reusing it needs the server's identity, which the app does not keep.

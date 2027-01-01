@@ -1,0 +1,161 @@
+/// The marks of the messages the conversation holds: they are ahead of the index and stand in for it.
+/// Only the messages which changed are marked again, so a streamed word costs nothing of the index.
+namespace cn.app.timeline
+
+struct Row {
+    id: str
+    rev: u64
+    marks: Vec<Mark>
+}
+
+pub struct Live {
+    rows: Vec<Row> = []
+    shape: u64 = 0
+    rev: u64 = 0
+    pending: u64 = 0
+    /// Every message has to be marked again.
+    stale: bool = true
+    /// Where each indexed message stands.
+    positions: Map<str, u32> = Map.new<str, u32>()
+}
+
+pub fn State.position(s: State, id: view str) -> Option<u64> {
+    let .Some(n) = s.live.positions.get_view(id) else { return .None }
+    let i = n.to_u64()
+    if i < s.outline.entries.len() && s.outline.entries[i].id == id { .Some(i) } else { .None }
+}
+
+/// The calls of a message which wait for the user.
+priv fn waiting(p: cn.app.Project, session: str, message: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in p.data.pending.permissions {
+        if x.session_id == session && x.tool is .Some(t) && t.message == message { out.push(t.call.clone()) }
+    }
+    for x in p.data.pending.forms {
+        if x.owner.session_id(session) == session && x.tool is .Some(t) && t.message == message { out.push(t.call.clone()) }
+    }
+    out
+}
+
+priv fn mark(mut names: Vec<str>, mut out: Vec<Mark>, mut run: Option<cn.app.Block>, message: str, kind: cn.client.timeline.MarkerKind, ordinal: u64, filters: Filters, pending: bool) {
+    add(mut names, mut out, mut run, 0, cn.client.timeline.Marker { message: message.clone(), kind, ordinal }, filters, pending)
+}
+
+/// The marks of a message the conversation holds, counted as the index counts them.
+priv fn marks_of(mut names: Vec<str>, m: cn.client.Message, calls: Vec<str>, filters: Filters) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let run: Option<cn.app.Block> = .None
+    match m.role {
+        "user" => mark(mut names, mut out, mut run, m.id, .User, 0, filters, false)
+        "system" => mark(mut names, mut out, mut run, m.id, .System, 0, filters, false)
+        "compaction" => mark(mut names, mut out, mut run, m.id, .Compaction, 0, filters, false)
+        "shell" => add(mut names, mut out, mut run, 0, cn.client.timeline.Marker { message: m.id.clone(), kind: .Tool, tool_name: .Some("shell") }, filters, false)
+        "assistant" => {
+            let texts: u64 = 0
+            let thoughts: u64 = 0
+            let tools: u64 = 0
+            let any = false
+            for part in m.parts {
+                match part {
+                    .Text(x) => if !x.text.trim().is_empty() {
+                        mark(mut names, mut out, mut run, m.id, .Assistant, texts, filters, false)
+                        texts += 1
+                        any = true
+                    }
+                    .Reasoning(x) => if x.visible() {
+                        mark(mut names, mut out, mut run, m.id, .Reasoning, thoughts, filters, false)
+                        thoughts += 1
+                        any = true
+                    }
+                    .Tool(t) => {
+                        let ordinal = t.tool_ordinal ?? tools
+                        add(mut names, mut out, mut run, 0, cn.client.timeline.Marker { message: m.id.clone(), kind: .Tool, ordinal, tool_name: .Some(t.name.clone()) }, filters, calls.contains(t.id))
+                        tools = ordinal + 1
+                        any = true
+                    }
+                    _ => ()
+                }
+            }
+            if !any && !m.body.trim().is_empty() { mark(mut names, mut out, mut run, m.id, .Assistant, 0, filters, false) }
+        }
+        // The messages which only steer the agent have no mark.
+        _ => ()
+    }
+    out
+}
+
+/// Marks the messages which changed and puts them over the index. Says whether the rail changed.
+fn State.overlay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
+    let t: view cn.app.state.Talk = p.data.talk
+    // Rows kept from an earlier visit may lack their tools: the index is better.
+    let held = s.session is .Some(id) && t.session == id && (t.phase is .Ready || t.phase is .Unreadable { .. })
+    let n = if held { t.shown() } else { 0 }
+    let all = s.live.stale || s.live.shape != t.shape || s.live.pending != p.data.pending.rev || s.live.rows.len() != n
+    if !all && s.live.rev == t.rev { return false }
+    let filters = Filters.of(cx.prefs)
+    let changed = all
+    if all { s.live.rows.clear() }
+    for i in 0..n {
+        if !all && s.live.rows[i].rev == t.revs[i] { continue }
+        let m: view cn.client.Message = t.rows[i]
+        let marks = marks_of(mut s.marks.names, m, waiting(p, t.session, m.id), filters)
+        let row = Row { id: m.id.clone(), rev: t.revs[i], marks }
+        if all {
+            s.live.rows.push(row)
+        } else {
+            if s.live.rows[i].marks != row.marks { changed = true }
+            s.live.rows[i] = row
+        }
+    }
+    s.live.shape = t.shape
+    s.live.rev = t.rev
+    s.live.pending = p.data.pending.rev
+    s.live.stale = false
+    if changed { s.splice(t.newer is .Some(_)) }
+    changed
+}
+
+/// Puts the marks of the resident messages where the index has them; those it lacks follow it,
+/// unless the window is an earlier part of the conversation it says nothing about.
+priv fn State.splice(mut s: State, historical: bool) {
+    let places: Vec<Option<u64>> = []
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    for r in s.live.rows {
+        let at = s.position(r.id)
+        if at is .Some(i) {
+            if first is .None { first = .Some(i) }
+            last = i
+        }
+        places.push(at)
+    }
+    let end = s.marks.list.len()
+    let from = if first is .Some(i) { s.marks.start_of(i) } else { end }
+    let to = if first is .Some(_) { s.marks.start_of(last + 1) } else { end }
+    let live: Vec<Mark> = []
+    let unlisted: Vec<str> = []
+    let next = first ?? 0
+    for r in 0..s.live.rows.len() {
+        if places[r] is .Some(i) && i >= next {
+            // Indexed messages between two resident ones keep their marks.
+            if first is .Some(_) { for k in s.marks.start_of(next)..s.marks.start_of(i) { live.push(s.marks.list[k]) } }
+            for x in s.live.rows[r].marks {
+                let y = x
+                y.entry = i.to_u32()
+                live.push(y)
+            }
+            next = i + 1
+        } else if first is .Some(_) || !historical {
+            for x in s.live.rows[r].marks {
+                let y = x
+                y.entry = UNLISTED + unlisted.len().to_u32()
+                live.push(y)
+            }
+            unlisted.push(s.live.rows[r].id.clone())
+        }
+    }
+    s.marks.from = from
+    s.marks.to = to
+    s.marks.live = live
+    s.marks.unlisted = unlisted
+}

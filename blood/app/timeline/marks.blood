@@ -45,6 +45,9 @@ pub fn Filters.of(prefs: std.json.Value) -> Filters {
     f
 }
 
+/// A mark of a message the index does not have yet counts from here into `Marks.unlisted`.
+pub const UNLISTED: u32 = 1u32 << 31
+
 @derive(Copy, Eq, Show)
 pub struct Mark {
     /// Its message's place in the index.
@@ -53,11 +56,26 @@ pub struct Mark {
     ordinal: u32
     /// Its tool, in `Marks.names`.
     name: u32 = 0
+    /// Its call waits for the user.
+    pending: bool = false
 }
 
 pub struct Marks {
+    /// The marks of the indexed messages.
     list: Vec<Mark> = []
     names: Vec<str> = [""]
+    /// `list[from..to]` are drawn as `live`, the marks of the messages the conversation holds.
+    from: u64 = 0
+    to: u64 = 0
+    live: Vec<Mark> = []
+    unlisted: Vec<str> = []
+}
+
+pub fn Marks.len(m: Marks) -> u64 { m.list.len() - (m.to - m.from) + m.live.len() }
+
+/// The `i`th mark of the rail.
+pub fn Marks.at(m: Marks, i: u64) -> Mark {
+    if i < m.from { m.list[i] } else if i - m.from < m.live.len() { m.live[i - m.from] } else { m.list[m.to + (i - m.from - m.live.len())] }
 }
 
 priv fn block_of(kind: cn.client.timeline.MarkerKind) -> cn.app.Block {
@@ -80,7 +98,7 @@ pub fn first_change(old: [cn.client.timeline.Entry], new: [cn.client.timeline.En
 }
 
 /// Where the marks of the `entry`th message start.
-priv fn Marks.start_of(m: Marks, entry: u64) -> u64 {
+fn Marks.start_of(m: Marks, entry: u64) -> u64 {
     let lo: u64 = 0
     let hi = m.list.len()
     while lo < hi {
@@ -90,17 +108,37 @@ priv fn Marks.start_of(m: Marks, entry: u64) -> u64 {
     lo
 }
 
-priv fn Marks.name_of(mut m: Marks, tool: view str) -> u32 {
-    for i in 0..m.names.len() { if m.names[i] == tool { return i.to_u32() } }
-    m.names.push(tool.to_owned())
-    (m.names.len() - 1).to_u32()
+priv fn name_of(mut names: Vec<str>, tool: view str) -> u32 {
+    for i in 0..names.len() { if names[i] == tool { return i.to_u32() } }
+    names.push(tool.to_owned())
+    (names.len() - 1).to_u32()
 }
 
-/// Projects `entries[from..]` again, the marks before them stay: the client's markers, less what the
-/// preferences hide; consecutive text or reasoning of one message is one mark.
+/// Adds the client's marker of a message: nothing when the preferences hide it or it runs on from the
+/// last, since consecutive text or reasoning of one message is one mark.
+fn add(mut names: Vec<str>, mut out: Vec<Mark>, mut run: Option<cn.app.Block>, entry: u32, x: cn.client.timeline.Marker, filters: Filters, pending: bool) {
+    if x.omitted_before { run = .None }
+    let block = block_of(x.kind)
+    let tool: view str = if x.tool_name is .Some(name) { name } else { "" }
+    // A hidden tool leaves no trace unless it waits for the user; hidden reasoning still separates the runs around it.
+    if block == .Tool && !pending && (filters.tools & (1u32 << tool_key(tool).to_u32())) != 0 { return }
+    let runs = block == .Assistant || block == .Reasoning
+    if runs && run == .Some(block) { return }
+    run = if runs { .Some(block) } else { .None }
+    if (block == .Reasoning && filters.thinking) || (block == .System && filters.system) { return }
+    let name: u32 = if tool.len() == 0 { 0 } else { name_of(mut names, tool) }
+    out.push(Mark { entry, block, ordinal: x.ordinal.to_u32(), name, pending })
+}
+
+/// Projects `entries[from..]` again, the marks before them stay. The resident messages are to be laid
+/// over them again.
 pub fn Marks.reindex(mut m: Marks, entries: [cn.client.timeline.Entry], from: u64, filters: Filters) fails { cn.client.timeline.RailError } {
     let keep = m.start_of(from)
     m.list.truncate(keep)
+    m.from = 0
+    m.to = 0
+    m.live.clear()
+    m.unlisted.clear()
     let at = from
     let message = ""
     let run: Option<cn.app.Block> = .None
@@ -110,17 +148,7 @@ pub fn Marks.reindex(mut m: Marks, entries: [cn.client.timeline.Entry], from: u6
             message = x.message.clone()
             run = .None
         }
-        if x.omitted_before { run = .None }
-        let block = block_of(x.kind)
-        let tool: view str = if x.tool_name is .Some(name) { name } else { "" }
-        // A hidden tool leaves no trace; hidden reasoning still separates the runs around it.
-        if block == .Tool && (filters.tools & (1u32 << tool_key(tool).to_u32())) != 0 { continue }
-        let runs = block == .Assistant || block == .Reasoning
-        if runs && run == .Some(block) { continue }
-        run = if runs { .Some(block) } else { .None }
-        if (block == .Reasoning && filters.thinking) || (block == .System && filters.system) { continue }
-        let name: u32 = if tool.len() == 0 { 0 } else { m.name_of(tool) }
-        m.list.push(Mark { entry: at.to_u32(), block, ordinal: x.ordinal.to_u32(), name })
+        add(mut m.names, mut m.list, mut run, at.to_u32(), x, filters, false)
     }
 }
 
@@ -133,11 +161,16 @@ pub fn project(entries: [cn.client.timeline.Entry], filters: Filters) -> Marks f
 /// The mark standing for a block of the `entry`th message: itself, else the run that holds it, else
 /// the nearest of its message, else the one before.
 pub fn Marks.find(m: Marks, entry: u64, block: cn.app.Block, ordinal: u64) -> Option<u64> {
-    let lo = m.start_of(entry)
+    let lo: u64 = 0
+    let hi = m.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if m.at(mid).entry.to_u64() < entry { lo = mid + 1 } else { hi = mid }
+    }
     let near: Option<u64> = .None
     let i = lo
-    while i < m.list.len() && m.list[i].entry.to_u64() == entry {
-        let x = m.list[i]
+    while i < m.len() && m.at(i).entry.to_u64() == entry {
+        let x = m.at(i)
         if x.block == block && x.ordinal.to_u64() <= ordinal { near = .Some(i) }
         i += 1
     }

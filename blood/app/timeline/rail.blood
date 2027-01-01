@@ -15,7 +15,7 @@ pub fn max_offset(count: u64, h: f32) -> f32 {
 /// Where the rail is scrolled in a viewport `h` high: at its end while following, and moved just
 /// enough to show the current mark when asked to reveal it.
 pub fn State.offset_in(s: State, h: f32) -> f32 {
-    let most = max_offset(s.marks.list.len(), h)
+    let most = max_offset(s.marks.len(), h)
     let at = if s.follow || s.offset > most { most } else { s.offset }
     if !s.reveal { return at }
     let .Some(i) = s.current else { return at }
@@ -39,8 +39,8 @@ priv fn fallback(block: cn.app.Block) -> str {
 }
 
 /// What a mark is called: its excerpt once read, else its tool or its kind.
-pub fn State.label(s: State, cx: cn.app.Cx, x: Mark) -> str {
-    let said = s.excerpt(x, 220)
+pub fn State.label(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, x: Mark) -> str {
+    let said = s.excerpt(t, x, 220)
     if !said.is_empty() { return said }
     let tool = s.marks.tool(x)
     if tool.len() > 0 { tool.to_owned() } else { cx.theme.tr(fallback(x.block)).to_owned() }
@@ -68,9 +68,9 @@ priv fn tone(cx: cn.app.Cx, block: cn.app.Block) -> ui.Color {
     }
 }
 
-pub fn draw_rail(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+pub fn draw_rail(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let c = cx.theme.c
-    let count = s.marks.list.len()
+    let count = s.marks.len()
     let h = height(cx, v.vp().h)
     let offset = s.offset_in(h)
     let first = (offset / PITCH).to_u64()
@@ -83,7 +83,7 @@ pub fn draw_rail(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
         v.list("marks", ui.Box { w: .Fixed(WIDTH), h: .Fill, style: back }, at) { mut v =>
             for i in first..end {
-                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(PITCH), align: .Start }) { mut v => mark(s, cx, i, mut v) }
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(PITCH), align: .Start }) { mut v => draw_mark(s, cx, p.data.talk, i, mut v) }
             }
         }
         v.on_input_masked(ui.InputMask.of(.Wheel)) { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
@@ -95,11 +95,11 @@ pub fn draw_rail(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn mark(s: State, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
+priv fn draw_mark(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, i: u64, mut v: ui.View<Msg>) {
     let c = cx.theme.c
-    let x = s.marks.list[i]
+    let x = s.marks.at(i)
     let current = s.current == .Some(i)
-    let ink = tone(cx, x.block)
+    let ink = if x.pending { c.warning } else { tone(cx, x.block) }
     let style = v.style(ui.Style {
         bg: if current { .Some(c.selection_neutral_strong) } else { .None }
         hover_bg: .Some(c.selection_neutral_strong)
@@ -109,9 +109,9 @@ priv fn mark(s: State, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
     let id = v.scope_id().child("mark")
     v.row("mark", ui.Box { w: .Fill, h: .Fixed(MARK_H), align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Jump { at: i })
-        v.describe_click_label(s.label(cx, x))
+        v.describe_click_label(s.label(cx, t, x))
         let tool = s.marks.tool(x)
-        let rest = if current { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.75) }
+        let rest = if current || x.pending { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.75) }
         cn.theme.icon(mut v, "glyph", glyph(x.block, tool), 12.0, rest, cn.theme.IconLook { hover: .Some(ink) })
     }
     let over = s.hover == .Some(i)
@@ -125,12 +125,12 @@ priv fn mark(s: State, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
 }
 
 /// The excerpt beside a hovered mark.
-pub fn draw_peek(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+pub fn draw_peek(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let .Some(i) = s.hover else { return }
-    if i >= s.marks.list.len() { return }
-    let x = s.marks.list[i]
-    let said = s.excerpt(x, 600)
+    if i >= s.marks.len() { return }
+    let x = s.marks.at(i)
+    let said = s.excerpt(p.data.talk, x, 600)
     if said.is_empty() { return }
     let head = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_muted) })
     let body = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
