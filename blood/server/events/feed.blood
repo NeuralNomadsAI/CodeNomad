@@ -138,7 +138,7 @@ priv fn Feed.listen(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, 
     let old = f.both.with({ mut b => std.mem.replace(mut b.stop, .Some(move shared)) })
     if move old is .Some(s) { s.close() }
     if app.stops() { stop.cancel() }
-    let end = f.subscribe(link, stop, mut known)
+    let end = f.subscribe(app, link, stop, mut known)
     app.opencode.unwatch(watch)
     let (ours, lost) = f.both.with({ mut b => (std.mem.replace(mut b.stop, .None), b.router.failed) })
     if move ours is .Some(s) { s.close() }
@@ -146,7 +146,7 @@ priv fn Feed.listen(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, 
     if lost { End { keep: true } } else { end }
 }
 
-priv fn Feed.subscribe(f: Feed, link: cn.server.opencode.Link, stop: std.tasks.CancelSource, mut known: Known) -> End needs { cn.server.Machine } {
+priv fn Feed.subscribe(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, stop: std.tasks.CancelSource, mut known: Known) -> End needs { cn.server.Machine } {
     let c = cn.server.opencode_wire.call("/api/event")
     c.headers = [("accept", "text/event-stream")]
     c.idle_ms = cn.server.events.upstream.SILENCE_NS / 1_000_000
@@ -167,14 +167,14 @@ priv fn Feed.subscribe(f: Feed, link: cn.server.opencode.Link, stop: std.tasks.C
         }
         for t in texts {
             if stop.is_cancelled() { return End {} }
-            if f.hear(link, t, mut known, mut greeted) is .Some(end) { return end }
+            if f.hear(app, link, t, mut known, mut greeted) is .Some(end) { return end }
         }
     }
     End {}
 }
 
 /// Takes one event of OpenCode; absent while the subscription goes on.
-priv fn Feed.hear(f: Feed, link: cn.server.opencode.Link, payload: str, mut known: Known, mut greeted: bool) -> Option<End> needs { cn.server.Machine } {
+priv fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, payload: str, mut known: Known, mut greeted: bool) -> Option<End> needs { cn.server.Machine } {
     let .Some(text) = cn.server.events.bridge.one_line(payload.clone()) else { return .Some(End {}) }
     if cn.server.opencode_wire.json.text_at(text, ["type"]).is_none() { return .Some(End {}) }
     match cn.server.events.bridge.relay(text) {
@@ -198,10 +198,18 @@ priv fn Feed.hear(f: Feed, link: cn.server.opencode.Link, payload: str, mut know
         }
         text = cn.server.events.bridge.with_daemon(text, known.token)
     }
+    let heard = text.clone()
     let .Some(event) = cn.server.events.bridge.Event.read(text) else { return .Some(End {}) }
     let now = std.sys.Clock.now()
     let got = f.both.with({ mut b => b.router.receive(mut b.hub, event.clone(), now) })
     f.settle()
+    app.direct.hear(link.id, kind, heard)
+    // What the voice watcher reads; it is not given the other events, some of which are large.
+    if kind == "server.connected" || kind == "session.deleted" || kind == "session.step.started" || kind == "session.retry.scheduled"
+        || kind.starts_with("session.execution.") || kind.starts_with("session.compaction.") || kind.starts_with("permission.")
+        || kind.starts_with("form.") {
+        if (try std.json.Value.parse(heard)) is .Ok(value) { app.speech.observe(value) }
+    }
     match got {
         .Queued => .None
         .TooLarge => .Some(End {})

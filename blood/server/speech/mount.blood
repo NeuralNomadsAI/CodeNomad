@@ -8,6 +8,13 @@ pub fn serve(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     // A provider of the user's own may be on this computer or network, over plain HTTP, as with the Rust server.
     let reach = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
     provide { SpeechHost.Served(app), http.Client.Reactor(reach) } { taken = route(app, app.speech, mut ex)? }
+    if !taken && ex.path == LIVE_PATH {
+        let caller = cn.server.direct.admit_request(app, ex)
+        defer app.direct.forget(caller)
+        provide { SpeechHost.Served(app), http.Client.Reactor(reach), cn.server.direct.Host.Served(app) } {
+            taken = live_route(app, app.speech, app.direct.direct, mut ex, caller)?
+        }
+    }
     taken
 }
 

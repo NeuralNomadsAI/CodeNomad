@@ -1,0 +1,32 @@
+// `/api/direct/*` and the live voice admission through the server's whole request path.
+namespace cn.server
+
+test "Direct routes answer as the Rust server does, and live voice refuses another origin" {
+    provide { Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let app = App.new(.{ port: 9898, data: temp.path() })
+        defer app.close()
+        let replies = "/api/direct/threads/dth_missing/replies"
+        let rows: Vec<(str, str, str, u16, str)> = [
+            ("GET", "/api/direct/threads", "", 200, "{\"threads\":[]}"),
+            ("GET", "/api/direct/threads/nope", "", 400, "Invalid direct thread ID"),
+            ("GET", "/api/direct/threads/dth_missing", "", 404, "not found"),
+            ("POST", replies.clone(), "", 400, "JSON request body is required"),
+            ("POST", replies.clone(), "{}", 400, "Invalid reply payload"),
+            ("POST", replies.clone(), "{\"clientMessageId\":\"a b\",\"text\":\"x\"}", 400, "Invalid clientMessageId"),
+            ("POST", "/api/direct/threads/dth_missing/read", "", 404, "not found"),
+            ("POST", "/api/direct/threads/dth_missing/forms/frm_1/reply", "{}", 400, "Invalid question reply"),
+            ("PUT", "/api/direct/threads", "", 405, ""),
+        ]
+        for row in rows {
+            // A request without a body names no content type.
+            let sent: Vec<(str, str)> = if row.2.is_empty() { [] } else { [("content-type", "application/json")] }
+            let got = call(app, row.0, row.1, sent, row.2)
+            if got.status != row.3 || !got.body.contains(row.4) { std.test.assert_eq_str("${row.0} ${row.1}", "${got.status} ${got.body}", "${row.3} ${row.4}") }
+        }
+        assert ask(app, "GET", "/api/direct/threads", [], "").status == 401
+        let live = "/api/speech/conversation/live?engine=gemini-live"
+        assert call(app, "GET", live, [("origin", "https://elsewhere.example")], "").status == 403
+    }
+}

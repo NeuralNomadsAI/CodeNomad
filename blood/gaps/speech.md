@@ -1,5 +1,3 @@
-- Live voice calls (`engine=gemini-live|openai-realtime`) are not mounted: they need Direct's live `Host`, which needs the OpenCode connection. REST routes and dictation are.
-- `Gateway.observe` is not fed: the event feed has to hand it OpenCode's live events.
 - No server ping on a live voice socket: `cn.server.Ex` has no ping. A `pub fn Ex.ping` would lift it.
 - Client ping floods are not limited (Rust: 20 then 5 per second): `Ex.recv` answers pings itself.
 - A revoked session's socket is dropped without the `revoked` close frame: `Ex` sends nothing once the session is gone.

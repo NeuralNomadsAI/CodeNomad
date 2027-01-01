@@ -33,6 +33,7 @@ pub struct App {
     pub speech: cn.server.speech.Gateway
     pub sessions: cn.server.sessions.State
     pub diagnostics: std.sync.Mutex<diagnostics.Recent>
+    pub direct: cn.server.direct.Live
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
@@ -66,6 +67,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         speech: cn.server.speech.Gateway.new(),
         sessions: cn.server.sessions.State.new(),
         diagnostics: std.sync.Mutex.new(diagnostics.Recent.new()),
+        direct: cn.server.direct.Live.new(launch.data),
     }
 }
 
@@ -98,8 +100,10 @@ pub fn App.close(move app: App) {
         speech,
         sessions,
         diagnostics,
+        direct,
     } = move app
     cn.server.speech.Gateway.close(move speech)
+    cn.server.direct.Live.close(move direct)
     cn.server.git_exec.Git.close(move git)
     cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
@@ -173,6 +177,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
+    if direct.route(app, mut ex)? { return true }
     if events.route(app, mut ex)? { return true }
     if opencode.route(app, mut ex)? { return true }
     if sessions.route(app, mut ex) { return true }
@@ -183,6 +188,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
 pub fn capabilities() -> Vec<str> {
     let all: Vec<str> = []
     all.push("speech")
+    all.push("direct-attachments")
     all.push("server-shutdown")
     all.push("linked-worktrees")
     all.push("force-worktree-delete")
@@ -226,6 +232,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         if remote is .Some(_) { listen(app, listener, remote) }
         tasks.push_linear(fork { app.feed.run(app) })
         tasks.push_linear(fork { extensions.publish_extension_files(app) })
+        tasks.push_linear(fork { app.direct.run(app) })
         for t in move tasks { t.join_ok() }
     }
 }

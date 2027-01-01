@@ -1,4 +1,7 @@
-- `/api/direct/*` routes: handlers are functions in `server/direct/reply.blood`; the HTTP core has to mount them with `Cache-Control: no-store`, the body bounds, and refuse them on preview hosts.
-- `Host` (`server/direct/host.blood`) has no live implementation: OpenCode calls, ownership, guards, permissions, events, Web Push and the app catalogue come from the integration.
-- OpenCode events and reconnection have to call `observe` and `reconcile`; the tool dispatch has to call `call_tool`.
+- A Supervised session refuses Direct delivery: the pre-send permission refresh (`sessions/permission_mode`) is not ported, so `Host.refresh_permissions` fails closed.
+- No memory instruction entry is written before a Direct turn: `session_instructions` has no live `Host` yet.
+- No wait for the tool link before a turn (`Host.await_tools`).
+- A new agent message raises no Web Push and reaches no messaging bridge: neither area is mounted with Direct.
+- The blank-session cleanup guard is not taken (session cleanup is not ported).
+- The agent tools (`direct-publish`, `direct-read`, `call_tool`) are not wired to the tool dispatch.
 - The macOS Keychain side of `SystemVault`: its C (`direct/native/vault.c`) is tried on macOS 15.8, its Blood side has never been built there.

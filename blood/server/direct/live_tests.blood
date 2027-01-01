@@ -1,0 +1,79 @@
+// Direct in the running server, against an OpenCode attached as in production: its event stream, the sessions'
+// folders and `/api/direct/*`. This namespace has the fake OpenCode command and its declared API.
+namespace cn.server.opencode
+
+priv fn direct_answers(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+
+/// One event of the stream.
+priv fn direct_event(kind: str, data: str) -> str { "data: {\"id\":\"evt_$kind\",\"type\":\"$kind\",\"data\":$data}\n\n" }
+
+test "OpenCode's events reach Direct and the voice watcher, and a reply reaches the session that asked" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("direct")
+        let folder = cn.server.settings.host_join(dir, "project")
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(cn.server.settings.host_join(dir, "config.yaml"), std.bytes.of_str("server:\n  memoryEnabled: true\n  environmentVariables:\n    CN_DIRECT_PROBE: 'yes'\n    OPENCODE_DB: secret\n"))?
+        let quoted = cn.server.opencode_wire.json.quoted(folder)
+        let form = "{\"id\":\"frm_1\",\"sessionID\":\"ses_direct\",\"title\":\"Which port?\",\"fields\":[{\"key\":\"port\",\"type\":\"integer\"}],\"metadata\":{\"kind\":\"question\"},\"state\":{\"status\":\"pending\"}}"
+        let stream = direct_event("server.connected", "{}")
+        stream.push(direct_event("session.execution.started", "{\"sessionID\":\"ses_busy\"}"))
+        stream.push(direct_event("form.created", "{\"form\":$form}"))
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", direct_answers("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}"))
+            ("/openapi.json", direct_answers(declared("", "")))
+            ("/api/event", cn.server.opencode_wire.Told { kind: "text/event-stream", body: stream, hold_ms: 30_000 })
+            ("/api/session/ses_direct", direct_answers("{\"data\":{\"id\":\"ses_direct\",\"location\":{\"directory\":$quoted}}}"))
+            ("/api/session/ses_direct/form/frm_1", direct_answers("{\"data\":$form}"))
+            ("/api/session/ses_direct/environment", cn.server.opencode_wire.Told { status: 204 })
+            ("/api/session/ses_direct/prompt", direct_answers("{}"))
+            ("/api/session/ses_direct/background", direct_answers("{}"))
+        ])
+        let vars = std.sys.Env.vars()
+        let noted = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            put(dir, "status.txt", "${e.url}\n")
+            let app = cn.server.App.new(.{
+                port: 9898, data: dir.clone(), env: vars.clone(), opencode: fake_cli(dir).binary, opencode_on_boot: true,
+            })
+            let out: Vec<str> = []
+            scope {
+                let feed = fork { app.feed.run(app) }
+                let direct = fork { app.direct.run(app) }
+                // The question of the stream becomes a card, through the real ownership of the session's folder.
+                let listed = ""
+                let _ = becomes({ =>
+                    listed = cn.server.call(app, "GET", "/api/direct/threads", [], "").body
+                    listed.contains("Which port?") && app.speech.watcher.is_running("ses_busy")
+                })
+                out.push("${listed.contains("\"needsReply\":true")} ${app.speech.watcher.is_running("ses_busy")}")
+                let parsed = std.json.Value.parse(listed) ?? std.json.object().finish()
+                let rows = cn.server.direct.json_items(parsed, "threads")
+                let thread = if rows.is_empty() { "" } else { cn.server.direct.json_text(rows[0], "id") }
+                let reply = cn.server.call(app, "POST", "/api/direct/threads/$thread/replies",
+                    [("content-type", "application/json")], "{\"clientMessageId\":\"c1\",\"text\":\"Use 5432\"}")
+                out.push("${reply.status} ${reply.body.contains("\"status\":\"delivered\"")} ${reply.header("cache-control")}")
+                app.stop()
+                feed.join_ok()
+                direct.join_ok()
+            }
+            app.close()
+            out
+        })
+        std.test.assert_eq_str("direct", std.text.join(noted, "|"), "true true|200 true no-store")
+
+        let asked = fake.asked()
+        let environment = ""
+        let prompts: u64 = 0
+        for a in asked {
+            if a.path == "/api/session/ses_direct/environment" { environment = a.body.clone() }
+            if a.path == "/api/session/ses_direct/prompt" {
+                prompts += 1
+                assert a.body.contains("Use 5432") && !a.header("x-opencode-directory").is_empty()
+            }
+        }
+        assert prompts == 1
+        assert environment.contains("\"CN_DIRECT_PROBE\":\"yes\"") && !environment.contains("secret")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

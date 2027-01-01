@@ -1,0 +1,84 @@
+// `/api/direct/*`, as `dispatch` calls it.
+namespace cn.server.direct
+
+/// The caller of a request, for as long as `Live.forget` has not been told.
+pub fn admit_request(app: cn.server.App, ex: cn.server.Ex) -> Caller {
+    app.direct.admit(match ex.caller {
+        .Device { id, epoch } => .Paired { id: id.clone(), epoch },
+        .Local { session } => .Password { session: session.clone() },
+        .Nobody => .Password { session: "" },
+    })
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.path.starts_with("/api/direct/") { return false }
+    ex.set("cache-control", "no-store")
+    let caller = admit_request(app, ex)
+    defer app.direct.forget(caller)
+    let taken = false
+    provide { Host.Served(app) } {
+        try { taken = direct_route(app.direct.direct, caller, mut ex)? } catch {
+            Failure { status, message } => fail cn.server.fs_util.refusal(status.to_u16(), message)
+            _ => ?
+        }
+    }
+    taken
+}
+
+/// The body as JSON text: empty without one, `.None` for any other content type.
+priv fn json_body(mut ex: cn.server.Ex, max: u64) -> Option<str> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(max)?
+    match move cn.server.settings.parse_body(ex.header("content-type"), raw)? {
+        .Absent => .Some(""),
+        .Json(value) => .Some(std.json.encode(value)),
+        .Text(_) => .None,
+    }
+}
+
+priv fn direct_route(d: Direct, caller: Caller, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine, Host } fails { Failure, cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/direct/threads") {
+        let json = list_threads(d, caller)?
+        ex.json(200, json)
+        return true
+    }
+    if ex.on(.Get, "/api/direct/threads/:id") {
+        let json = get_thread(d, caller, ex.params[0])?
+        ex.json(200, json)
+        return true
+    }
+    if ex.on(.Post, "/api/direct/threads/:id/replies") {
+        let id = ex.params[0].clone()
+        let spoken = match ex.field("spoken") ?? "false" {
+            "true" => true,
+            "false" => false,
+            _ => fail bad_request("Invalid reply payload"),
+        }
+        let device: Option<str> = match ex.caller { .Device { id, .. } => .Some(id.clone()), _ => .None }
+        let body = json_body(mut ex, MAX_REPLY_BODY_BYTES)? ?? ""
+        if body.is_empty() { fail bad_request("JSON request body is required") }
+        let json = post_reply(d, caller, id, device, spoken, body)?
+        ex.json(200, json)
+        return true
+    }
+    if ex.on(.Post, "/api/direct/threads/:id/read") {
+        let id = ex.params[0].clone()
+        let .Some(body) = json_body(mut ex, MAX_BODY_BYTES)? else { fail bad_request("Invalid read payload") }
+        let json = post_read(d, caller, id, body)?
+        ex.json(200, json)
+        return true
+    }
+    if ex.on(.Post, "/api/direct/threads/:id/forms/:form/reply") {
+        let id = ex.params[0].clone()
+        let form = ex.params[1].clone()
+        let body = json_body(mut ex, MAX_BODY_BYTES)? ?? ""
+        let json = post_form_reply(d, caller, id, form, body)?
+        ex.json(200, json)
+        return true
+    }
+    if ex.on(.Delete, "/api/direct/threads/:id/forms/:form") {
+        let json = delete_form(d, caller, ex.params[0], ex.params[1])?
+        ex.json(200, json)
+        return true
+    }
+    false
+}

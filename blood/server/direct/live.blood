@@ -1,0 +1,273 @@
+// Direct in the running server: its `Host`, who each caller is, and OpenCode's events in order.
+namespace cn.server.direct
+
+const SESSION_NS: u64 = 4_000_000_000
+const STOP_LOOK_NS: u64 = 1_000_000_000
+/// A message returns its attached files inline: twice the composer's prompt bound.
+const MAX_ANSWER_BYTES: u64 = 64 * 1024 * 1024
+const ENDPOINT_LOST: str = "OpenCode endpoint changed before delivery"
+
+/// Who a `Caller` stands for.
+pub enum Admitted { Password { session: str }, Paired { id: str, epoch: u64 } }
+
+priv struct Held {
+    next: u64 = 0
+    callers: Map<u64, Admitted> = []
+    guards: Map<u64, cn.server.worktrees.Entered> = []
+}
+
+pub struct Live {
+    pub direct: Direct
+    priv held: std.sync.Mutex<Held>
+    /// An event of OpenCode and the connection it came over.
+    priv events: std.sync.Channel<(u64, str)>
+}
+
+pub fn Live.new(data_dir: str) -> Live {
+    Live { direct: Direct.new(data_dir), held: std.sync.Mutex.new(Held {}), events: std.sync.Channel.unbounded<(u64, str)>() }
+}
+
+pub fn Live.close(move l: Live) {
+    let Live { direct, held, events } = move l
+    direct.close()
+    let _ = held.into_inner()
+    events.release()
+}
+
+pub fn Live.admit(l: Live, who: Admitted) -> Caller {
+    let id = l.held.with { mut h =>
+        h.next += 1
+        h.callers.insert(h.next, who.clone())
+        h.next
+    }
+    Caller { id }
+}
+
+pub fn Live.forget(l: Live, caller: Caller) {
+    l.held.with { mut h => let _ = h.callers.shift_remove(caller.id) }
+}
+
+/// Queues an event Direct follows, for `Live.run`: reading a form back must not hold OpenCode's stream.
+pub fn Live.hear(l: Live, endpoint: u64, kind: str, event: str) {
+    if kind == "server.connected" || kind == "session.deleted" || kind.starts_with("form.") {
+        let _ = l.events.send((endpoint, event.clone()))
+    }
+}
+
+/// Follows the events heard until the server stops.
+pub fn Live.run(l: Live, app: cn.server.App) needs { cn.server.Machine } {
+    scope {
+        let end = fork {
+            while app.pause(STOP_LOOK_NS) {}
+            l.events.close()
+        }
+        loop {
+            let (endpoint, text) = match l.events.recv() catch { std.sync.ChannelClosed {} => break } { heard => heard }
+            provide { Host.Served(app) } { l.follow(endpoint, text) }
+        }
+        end.join_ok()
+    }
+}
+
+pub fn Live.follow(l: Live, endpoint: u64, text: str) needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return }
+    if json_is(parsed, "type", "server.connected") { reconcile(l.direct, endpoint) } else { observe(l.direct, endpoint, parsed) }
+}
+
+// ---- The host
+
+pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
+    fn emit(event: str) { app.feed.emit(event.clone()) }
+    fn caller_live(caller: Caller) -> bool {
+        match (app.direct.held.with { mut h => h.callers.lookup(caller.id) }) {
+            .Some(.Password { session }) => cn.server.auth.admits(app, session),
+            .Some(.Paired { id, epoch }) => cn.server.devices.current(app, id, epoch),
+            .None => false,
+        }
+    }
+    fn endpoint() -> Option<u64> {
+        if app.opencode.link() is .Some(link) { return .Some(link.id) }
+        match try app.opencode.acquire(std.sys.Clock.now() + SESSION_NS) {
+            .Ok(link) => .Some(link.id),
+            .Err(_) => .None,
+        }
+    }
+    fn current(endpoint: u64) -> bool { app.opencode.is_current(endpoint) }
+    fn opencode(endpoint: u64, call: Call) -> Option<Answer> {
+        let .Some(link) = app.opencode.link() else { return .None }
+        if link.id != endpoint { return .None }
+        let path = call.path.clone()
+        for i in 0..call.query.len() {
+            path.push(if i == 0 { "?" } else { "&" })
+            std.url.encode_component(mut path, call.query[i].0)
+            path.push("=")
+            std.url.encode_component(mut path, call.query[i].1)
+        }
+        let request = cn.server.opencode_wire.call(path)
+        request.method = match call.method { "POST" => .Post, "PUT" => .Put, "PATCH" => .Patch, "DELETE" => .Delete, _ => .Get }
+        if call.directory is .Some(directory) {
+            let encoded = ""
+            std.url.encode_component(mut encoded, directory)
+            request.headers.push(("x-opencode-directory", encoded))
+        }
+        if !call.body.is_empty() {
+            request.headers.push(("content-type", "application/json"))
+            request.body = std.slice.to_vec(call.body)
+        }
+        match try link.e.fetch(request.within(call.timeout_ms), MAX_ANSWER_BYTES) {
+            .Ok(reply) => .Some(Answer { status: reply.status.to_u64(), body: reply.text() }),
+            .Err(_) => .None,
+        }
+    }
+    fn resolve(directory: str) -> Option<Target> { target_of(app, directory) }
+    fn admit(session_id: str, checkout: str) -> Result<u64, str> {
+        let entered = app.open.state.with { mut tabs => fenced(mut tabs.fence, session_id, checkout) }
+        match move entered {
+            .Err(reason) => .Err(reason),
+            .Ok(entered) => .Ok(app.direct.held.with { mut h =>
+                h.next += 1
+                h.guards.insert(h.next, entered.clone())
+                h.next
+            }),
+        }
+    }
+    fn release(guard: u64) {
+        let found = app.direct.held.with { mut h => h.guards.shift_remove(guard) }
+        if move found is .Some(entered) { app.open.state.with { mut tabs => tabs.fence.leave(entered.clone()) } }
+    }
+    fn changed(target: Target) -> Option<str> {
+        if (app.open.state.with { mut tabs => tabs.fence.is_deleting_root(target.checkout) }) {
+            return .Some("Worktree deletion is in progress")
+        }
+        let written = target.identity.split("\n")[0].clone()
+        if identity_of(app, written, target.directory, target.checkout) == .Some(target.identity.clone()) { .None }
+        else { .Some("target session directory or checkout changed before delivery") }
+    }
+    fn environment() -> Option<Environment> { environment_of(app) }
+    // No tool link yet: gaps/direct.md.
+    fn await_tools(directory: str) {}
+    // No live instruction entries yet: gaps/direct.md.
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) {}
+    fn permissions_stale(record: std.json.Value) -> bool { supervised(json_at(record, "permissions")) }
+    // Fails closed until the permission refresh is ported: gaps/direct.md.
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "failed to refresh session permissions" }
+    // Web Push and the messaging bridges are not mounted yet: gaps/direct.md.
+    fn push(thread_id: str, session_id: str, message_id: str) {}
+    fn mirror(thread_id: str, message_id: str) {}
+    fn text(key: str) -> str { translated(json_text(ui_settings(app), "locale"), key) }
+    fn queue_follow_ups() -> bool { json_is(ui_settings(app), "followUpBehavior", "queue") }
+}
+
+priv fn ui_settings(app: cn.server.App) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } {
+    json_at(app.settings.owner(.Config, "ui"), "settings")
+}
+
+/// Keeps worktree deletions and session moves off the folder and the session.
+priv fn fenced(mut fence: cn.server.worktrees.FenceState, session_id: str, checkout: str) -> Result<cn.server.worktrees.Entered, str> {
+    if fence.is_deleting_root(checkout) { return .Err("Worktree deletion is in progress") }
+    let got = fence.enter([checkout.clone(), cn.server.worktrees.session_fence(session_id)])
+    match move got {
+        .Ok(entered) => .Ok(entered.clone()),
+        .Err(.Deletion) => .Err("Worktree deletion is in progress".clone()),
+        .Err(.SessionMove) => .Err("session move is in progress".clone()),
+    }
+}
+
+// ---- The folder of a session
+
+/// The checkout of an open project that owns `directory`, else its own checkout within the server's root.
+priv fn target_of(app: cn.server.App, directory: str) -> Option<Target> needs { cn.server.Machine } {
+    let scope = app.launch.root.clone()
+    let open: Vec<str> = app.open.state.with { mut tabs => [w.id.clone() for w in tabs.store.workspaces] }
+    let attached: Option<cn.server.opencode_wire.Endpoint> = match app.opencode.link() { .Some(link) => .Some(link.e.clone()), .None => .None }
+    for id in open {
+        let mine = provide { cn.server.worktrees.Attached(attached.clone()) } { try cn.server.worktrees.resolve(app, id, directory, false) }
+        if mine is .Ok(.Some(owned)) { return target(app, directory, owned.directory, owned.checkout) }
+    }
+    if !cn.server.fs_util.under(scope, directory) && !cn.server.fs_util.admits_scoped_for(scope, "", directory) { return .None }
+    let real = try { cn.server.fs_util.canonicalize(directory)? } catch { std.sys.IoError { .. } => return .None }
+    if !cn.server.fs_util.is_dir(real) || !cn.server.fs_util.under(scope, real) { return .None }
+    let found = try cn.server.worktrees.discover(app.git, real)
+    let checkout = match found { .Ok(.Some(layout)) => layout.root.clone(), _ => real.clone() }
+    // Never above the authorized root.
+    if !cn.server.fs_util.under(scope, checkout) { checkout = real.clone() }
+    target(app, directory, real, checkout)
+}
+
+priv fn target(app: cn.server.App, written: str, directory: str, checkout: str) -> Option<Target> needs { cn.server.Machine } {
+    let identity = identity_of(app, written, directory, checkout)?
+    .Some(Target { directory: directory.clone(), checkout: checkout.clone(), identity })
+}
+
+/// The path as written, its physical path, and the file identities of the folder, its checkout and the
+/// checkout's Git folder; one line each.
+priv fn identity_of(app: cn.server.App, written: str, directory: str, checkout: str) -> Option<str> needs { cn.server.Machine } {
+    let real = try { cn.server.fs_util.canonicalize(written)? } catch { std.sys.IoError { .. } => return .None }
+    if !cn.server.fs_util.is_dir(directory) { return .None }
+    let folder = cn.server.worktrees.identity(directory)?
+    let root = cn.server.worktrees.identity(checkout)?
+    let common = match try cn.server.worktrees.common_directory(app.git, checkout) { .Ok(.Some(dir)) => dir.clone(), _ => "" }
+    let shared = if common.is_empty() { "" } else { cn.server.worktrees.identity(common)? }
+    .Some("$written\n$real\n$folder\n$root\n$common\n$shared")
+}
+
+// ---- The environment of a turn
+
+/// Never sent to a session: this server's own secrets and the profile's storage.
+const SESSION_PRIVATE: [str; 8] = [
+    "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "CODENOMAD_SERVER_PASSWORD", "CODENOMAD_AUTOMATION_BRIDGE_TOKEN",
+    "CODENOMAD_BOOTSTRAP_TOKEN", "OPENCODE_DB", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT",
+]
+
+/// This process's variables under the profile's `server.environmentVariables`, and whether memory is on.
+priv fn environment_of(app: cn.server.App) -> Option<Environment> needs { std.sys.Fs } {
+    let server = match try app.settings.raw_config_owner("server") { .Ok(v) => v, .Err(_) => return .None }
+    let merged: Map<str, (str, str)> = []
+    for v in app.launch.env { put_session(mut merged, v.0, v.1) }
+    if server.get_view("environmentVariables") is .Some(_) {
+        let .Object { keys, values } = json_at(server, "environmentVariables") else { return .None }
+        for i in 0..keys.len() {
+            let .Some(value) = values[i].as_str() else { return .None }
+            if keys[i].is_empty() || keys[i].contains("=") || keys[i].contains("\0") || value.contains("\0") { return .None }
+            put_session(mut merged, keys[i], value)
+        }
+    }
+    let out = std.json.object()
+    for name in merged.keys_view() {
+        if merged.lookup(name) is .Some(pair) { out.push(pair.0, js(pair.1)) }
+    }
+    .Some(Environment {
+        variables: std.json.encode(out.finish()), memory_enabled: json_flag(server, "memoryEnabled"),
+    })
+}
+
+priv fn put_session(mut into: Map<str, (str, str)>, key: str, value: str) {
+    if key.is_empty() || key.contains("=") { return }
+    let upper = std.text.upper(key)
+    if upper.starts_with("CNRS_") || SESSION_PRIVATE.any({ p => p == upper }) { return }
+    // Names ignore case on Windows.
+    into.insert(if std.os.windows() { upper } else { key.clone() }, (key.clone(), value.clone()))
+}
+
+// ---- Permissions
+
+/// Whether a session's rules may hold the Supervised pair, which is refreshed before a turn; unreadable
+/// rules count as such.
+pub fn supervised(rules: std.json.Value) -> bool {
+    if rules.is_null() { return false }
+    let .List { items } = rules else { return true }
+    let asks: Vec<str> = []
+    for rule in items.view_of() {
+        let .Object { keys, .. } = rule else { return true }
+        let effect = json_text(rule, "effect")
+        if keys.len() != 3 || json_str(rule, "action").is_none() || json_str(rule, "resource").is_none()
+            || effect != "allow" && effect != "ask" && effect != "deny" {
+            return true
+        }
+        asks.push(if effect == "ask" && json_is(rule, "resource", "*") { json_text(rule, "action") } else { "" })
+    }
+    for i in 1..asks.len() {
+        if asks[i - 1] == "edit" && asks[i] == "shell" { return true }
+    }
+    false
+}
