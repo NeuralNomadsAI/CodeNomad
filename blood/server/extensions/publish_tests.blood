@@ -1,0 +1,44 @@
+/// Publication of the enabled packages' agents and skills into a folder standing for OpenCode's configuration.
+namespace cn.server.extensions
+
+test "an enabled package's agent is written to OpenCode and removed with the package" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-publish")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let data = "$base/data"
+        let config = "$base/opencode"
+        std.sys.Fs.make_dir_all(data)?
+        std.sys.Fs.make_dir_all(config)?
+        let app = cn.server.App.new(.{ data: data.clone(), root: base.clone() })
+        defer app.close()
+        let json = [("content-type", "application/json")]
+        let meta = SCRIPT_META.replace("[\"session.context\"]", "[\"session.context\",\"opencode.agents\"]")
+        let pack = zipped([("manifest.json", meta), ("init.js", "export default 1"),
+            ("opencode/agents/design.md", "---\ndescription: D\n---\nBody")])?
+        let digest = sha256_hex(pack.view_of())
+        let installed = cn.server.call(app, "POST", "/api/panel-scripts?enableByDefault=true", json, install_text(pack, ""))
+        std.test.assert_eq("install", installed.body, "{\"installed\":true,\"activationHandled\":true}")
+        assert app.extensions.changes.load(.Acquire) == 1
+        publish_into(data, base, config, [])?
+        let written = text_of("$config/agents/design.md") ?? ""
+        assert written.contains("# Written by CodeNomad from an extension.") && written.ends_with("Body\n")
+        assert cn.server.call(app, "DELETE", "/api/panel-scripts/audit.script", json, "{\"digest\":\"$digest\"}").status == 200
+        publish_into(data, base, config, [])?
+        assert text_of("$config/agents/design.md") is .None
+        // A relative folder is not written to.
+        assert (try publish_into(data, base, "opencode", [])) is .Err(_)
+    }
+}
+
+test "the ledger's folder is named as the reference server names it" {
+    if std.os.windows() {
+        let folder = normalized_folder("C:/Users/Ann/.config/./x/../opencode")
+        assert folder == "C:\\Users\\Ann\\.config\\opencode"
+        std.test.assert_eq("namespace", files_namespace(folder) ?? "", "C:\\Users\\Ann\\.config\\.codenomad\\8664073cbcefc05ac5236faa3b9101968c307323324d9e14e6f1da70e97e9ff7")
+        assert (files_namespace("C:\\a\\.CodeNomad") ?? "").starts_with("C:\\a\\.codenomad-plugins\\")
+    } else {
+        assert normalized_folder("/home/ann/./x/../opencode/") == "/home/ann/opencode/"
+        assert (files_namespace("/home/ann/opencode") ?? "").starts_with("/home/ann/.codenomad/")
+    }
+}

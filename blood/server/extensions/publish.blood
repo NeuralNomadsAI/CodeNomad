@@ -1,0 +1,92 @@
+/// Publishes the agents and skills of the enabled packages to the connected OpenCode: at each change of the store or of
+/// the connection, and again after 30 s while it fails.
+namespace cn.server.extensions
+
+const RETRY_NS: u64 = 30_000_000_000
+const LOOK_NS: u64 = 1_000_000_000
+
+/// Runs until the server stops.
+pub fn publish_extension_files(app: cn.server.App) needs { cn.server.Machine } {
+    // The changes and the connection published last: `link.id` starts at 1, so the first connection publishes.
+    let done: (u64, u64) = (0, 0)
+    let retry: Option<u64> = .None
+    let told = ""
+    while app.pause(LOOK_NS) {
+        let .Some(link) = app.opencode.link() else { continue }
+        let wanted = (app.extensions.changes.load(.Acquire), link.id)
+        if wanted == done && !(retry is .Some(at) && std.sys.Clock.now() >= at) { continue }
+        done = wanted
+        let published = try publish_to(app, link)
+        match published {
+            .Ok(_) => { retry = .None; told = "" }
+            .Err(e) => {
+                retry = .Some(std.sys.Clock.now() + RETRY_NS)
+                if e.reason != told { std.sys.Stdio.eprintln("extension-files: ${e.reason}") }
+                told = e.reason.clone()
+            }
+        }
+    }
+}
+
+priv fn publish_to(app: cn.server.App, link: cn.server.opencode.Link) needs { cn.server.Machine } fails { FilesError } {
+    let folder = link.e.config_folder() catch {
+        cn.server.opencode_wire.NoConfig { reason } => fail FilesError { reason: "OpenCode configuration folder unavailable ($reason)" },
+    }
+    let entries = link.e.config_entries() catch {
+        cn.server.opencode_wire.NoConfig { reason } => fail FilesError { reason: "OpenCode configuration unavailable ($reason)" },
+    }
+    publish_into(app.launch.data, app.launch.home, folder, entries)?
+}
+
+/// Lexical, keeping a trailing separator: the spelling names the ledger's folder, as the reference server names it.
+pub fn normalized_folder(raw: str) -> str {
+    let sep = if std.os.windows() { "\\" } else { "/" }
+    let text: str = if std.os.windows() { raw.replace("/", "\\") } else { raw.clone() }
+    let parts = cn.server.fs_util.parts(text)
+    let joined = folder_text(parts.prefix, parts.rooted, collapsed(parts.names).view_of(), sep)
+    if text.ends_with(sep) && !joined.ends_with(sep) { "$joined$sep" } else { joined }
+}
+
+priv fn folder_text(prefix: str, rooted: bool, names: [str], sep: str) -> str {
+    let out: str = prefix.clone()
+    if rooted { out = "$out$sep" }
+    for i in 0..names.len() { out = if i == 0 { "$out${names[i]}" } else { "$out$sep${names[i]}" } }
+    out
+}
+
+/// The sibling `.codenomad/<root-hash>/` of OpenCode's configuration folder, outside what OpenCode watches.
+pub fn files_namespace(folder: str) -> Option<str> {
+    let parts = cn.server.fs_util.parts(folder)
+    let names = collapsed(parts.names)
+    if names.is_empty() { return .None }
+    let identity: str = if std.os.windows() { std.text.lower(folder) } else { folder.clone() }
+    let sibling = if std.text.lower(names[names.len() - 1]) == ".codenomad" { ".codenomad-plugins" } else { ".codenomad" }
+    let sep = if std.os.windows() { "\\" } else { "/" }
+    let parent = folder_text(parts.prefix, parts.rooted, names[0..names.len() - 1], sep)
+    .Some(cn.server.fs_util.join(cn.server.fs_util.join(parent, sibling), sha256_hex(std.bytes.of_str(identity))))
+}
+
+/// Brings OpenCode's global folder `directory` to what the store under `data` enables; `entries` is the configuration
+/// OpenCode answers.
+pub fn publish_into(data: str, home: str, directory: str, entries: [str])
+    needs { std.sys.Fs, std.sys.Stdio, cn.server.fs_util.Native } fails { FilesError } {
+    if !cn.server.fs_util.workspace_absolute(directory) || directory.contains("\0") {
+        fail FilesError { reason: "OpenCode did not report an absolute configuration folder" }
+    }
+    let config = normalized_folder(directory)
+    let .Some(ledger) = files_namespace(config) else { fail FilesError { reason: "OpenCode configuration folder has no parent" } }
+    // OpenCode is reached on loopback: a folder missing here belongs to another machine, behind a forwarded port.
+    if !cn.server.fs_util.is_dir(config) {
+        // Not tried again: only another connection changes it.
+        std.sys.Stdio.eprintln("extension-files: nothing written, $config is not on this machine")
+        return
+    }
+    let parsed: Vec<std.json.Value> = []
+    for entry in entries { parsed.push(std.json.Value.parse(entry) catch { _ => continue }) }
+    // An unreadable store says nothing about the extensions.
+    let rows = read_scripts(data) catch { _ => fail FilesError { reason: "the extension store cannot be read" } }
+    let users = user_definitions(config, home, global_documents(parsed.view_of(), config))
+    let want = canonical_files(agent_files_for(rows.view_of()))
+    let kept = reconcile_files(config, ledger, "$data/$SCRIPT_STORE", want, { path => users.claims(path) })?
+    for path in kept { std.sys.Stdio.eprintln("extension-files: $path is left to the user's own definition") }
+}

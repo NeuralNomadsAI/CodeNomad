@@ -185,6 +185,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         // Tasks cannot share the keys of the HTTPS listener: it runs on this one.
         if remote is .Some(_) { listen(app, listener, remote) }
         tasks.push_linear(fork { app.feed.run(app) })
+        tasks.push_linear(fork { extensions.publish_extension_files(app) })
         for t in move tasks { t.join_ok() }
     }
 }

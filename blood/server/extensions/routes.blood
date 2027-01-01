@@ -11,6 +11,8 @@ pub struct Jobs {
     pub slots: std.sync.Semaphore
     pub snapshots: std.sync.Mutex<PluginDataStore>
     pub source: CatalogSource
+    /// Grows with each change of the script store: its OpenCode files are published again.
+    pub changes: std.sync.Atomic<u64>
 }
 
 pub fn Jobs.new() -> Jobs {
@@ -18,6 +20,7 @@ pub fn Jobs.new() -> Jobs {
         slots: std.sync.Semaphore.new(2),
         snapshots: std.sync.Mutex.new(PluginDataStore.new()),
         source: CatalogSource { index: CATALOG, releases: RELEASES },
+        changes: std.sync.Atomic.new(0u64),
     }
 }
 
@@ -58,7 +61,7 @@ struct ChangeRequest {
 }
 
 pub fn Jobs.close(move jobs: Jobs) {
-    let Jobs { slots: _, snapshots, source: _ } = move jobs
+    let Jobs { slots: _, snapshots, source: _, changes: _ } = move jobs
     let _ = snapshots.into_inner()
 }
 
@@ -157,7 +160,6 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
             read_dev_folder(app.launch.root, path)?
         }
         if !ex.live() { fail Refusal.Disabled }
-        refuse_opencode_files(record)?
         let done = install_dev(data, move record, p.enabled)?
         if done.changed { changed(app, "panelScripts", std.json.object().finish()) }
         let out = std.json.object()
@@ -223,7 +225,6 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
 /// Stores a reviewed package over what was installed at review (`seen`).
 priv fn install_reviewed(app: cn.server.App, data: str, move record: Script, enable: bool, seen: Option<Option<str>>) -> std.json.Value
     needs { cn.server.Machine } fails { Refusal } {
-    refuse_opencode_files(record)?
     record.enabled = enable
     if install_script(data, move record, seen)? { changed(app, "panelScripts", std.json.object().finish()) }
     let out = std.json.object()
@@ -232,13 +233,10 @@ priv fn install_reviewed(app: cn.server.App, data: str, move record: Script, ena
     out.finish()
 }
 
-/// Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
-priv fn refuse_opencode_files(record: Script) fails { Refusal } {
-    for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
-}
 
 /// Tells every open interface to read `owner` again.
 priv fn changed(app: cn.server.App, owner: str, value: std.json.Value) needs { cn.server.Machine } {
+    if owner == "panelScripts" { let _ = app.extensions.changes.fetch_add(1u64, .AcqRel) }
     cn.server.publish(app, cn.server.settings.change_event(cn.server.settings.Kind.State, owner, value).encode())
 }
 
