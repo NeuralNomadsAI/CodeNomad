@@ -1,0 +1,53 @@
+/// The Android probe of `cn.app`. `build.ps1` copies Blood's Android host into `gen/` first.
+Package {
+    name: "cn.android"
+    entry: "cn.android"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: ["blood_android_*", "JNI_OnLoad", "cn_android_workers", "cna_*", "cnh_*", "cw_*", "cnp_*", "blood_ui_*"]
+        // Android links only `common`: the other sections of every dependency are left out.
+        common: Link {
+            c_sources: [
+                "gen/host/native_activity.c",
+                "gen/host/vulkan_android.c",
+                "gen/host/vulkan_text_android.c",
+                "gen/host/text_android.c",
+                "gen/host/text_atlas_android.c",
+                "native/workers.c",
+                "native/missing.c",
+                "native/translated.c",
+                // cn.host's and cn.app's POSIX code, as Linux builds it.
+                "gen/process.c",
+                "gen/launch_posix.c",
+                "gen/date.c",
+                "gen/audio.c",
+                "gen/desktop.c",
+                "gen/toast.c",
+                "gen/install.c",
+                "gen/speech.c",
+                "gen/window_posix.c",
+                "gen/look.c",
+                "gen/files.c",
+                "gen/hwnd_posix.c",
+            ]
+            include_dirs: ["gen"]
+            c_flags: ["-std=c23", "-DBLOOD_ANDROID_VIEW", "-D_GNU_SOURCE"]
+            libs: ["android", "log", "m", "dl"]
+        }
+    }
+    deps: [
+        Dep { name: "cn.app", source: .Path { path: "../../app" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "cn.client", source: .Path { path: "../../client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "cn.host", source: .Path { path: "../../host" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler], allow_ffi: true }
+        Dep { name: "cn.richtext", source: .Path { path: "../../richtext" }, allow_ffi: true }
+        Dep { name: "cn.theme", source: .Path { path: "../../theme" }, allow_ffi: true }
+        Dep { name: "cn.panels", source: .Path { path: "../../panels" }, allow_ffi: true }
+        Dep { name: "cn.webview", source: .Path { path: "../../webview" }, allow_ffi: true }
+        Dep { name: "cn.tls", source: .Path { path: "../../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}
