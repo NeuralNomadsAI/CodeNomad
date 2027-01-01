@@ -121,3 +121,23 @@ test "only a direct child of the root is a temporary folder" {
     for (folder, want) in cases { assert direct_child(root, folder) == want }
     assert within("/a/b", "/a/b/c") && within("/a/b", "/a/b") && !within("/a/b", "/a/bc")
 }
+
+test "the sidecar is the Rust server's, plus the upper half of a ReFS file ID" {
+    provide { std.sys.Host } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let file = join(std.sys.Fs.resolve(t.path())?, "temporary-workspaces.json.identities")
+        let rust = "{\n  \"identities\": {\n    \"a\": {\n      \"dev\": 1783098166,\n      \"ino\": 7\n    }\n  }\n}"
+        std.sys.write_text(file, rust)?
+        let read = read_identities(file)? ?? []
+        std.test.assert_eq("read", read.lookup(host_identity("a")), .Some(DirIdentity { dev: 1783098166, ino: 7 }))
+        std.test.assert_eq("written", identities_body([("a".clone(), DirIdentity { dev: 1783098166, ino: 7 })]), rust)
+
+        // Every ReFS directory has 0 as the lower half: only the upper one tells them apart.
+        let refs = DirIdentity { dev: 1, ino: 0, ino_hi: 1794 }
+        std.sys.write_text(file, identities_body([("a".clone(), refs)]))?
+        let read = read_identities(file)? ?? []
+        std.test.assert_eq("kept", read.lookup(host_identity("a")), .Some(refs))
+        assert refs != DirIdentity { dev: 1, ino: 0, ino_hi: 1795 }
+    }
+}

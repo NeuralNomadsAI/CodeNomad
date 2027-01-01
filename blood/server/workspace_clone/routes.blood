@@ -1,0 +1,88 @@
+// `workspace_clone.rs`: `POST /api/workspaces/clone`, and Git as the host runs it there.
+namespace cn.server.workspace_clone
+
+const BODY_LIMIT: u64 = 1_048_576
+const SAID_LIMIT: u64 = 65_536
+const POLL_NS: u64 = 200_000_000
+
+/// The variables which would move Git's work elsewhere or inject configuration.
+const AMBIENT: str = "GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_QUARANTINE_PATH GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT"
+
+/// The server's environment for a clone, which may need the user's `GIT_SSH_COMMAND` and proxies.
+pub fn clone_environment(vars: [(str, str)]) -> Vec<str> {
+    let ambient = AMBIENT.split(" ")
+    let out: Vec<str> = []
+    for (key, value) in vars {
+        let name = if std.os.windows() { std.text.ascii_upper_str(key) } else { key.clone() }
+        if name != "GIT_TERMINAL_PROMPT" && !ambient.contains(name) { out.push("$key=$value") }
+    }
+    out.push("GIT_TERMINAL_PROMPT=0")
+    out
+}
+
+/// Git contained in its own process group, which `stopping` ends.
+pub layer HostGit(move env: Vec<str>, stopping: std.sync.WaitFlag): Git needs { std.sys.Process } {
+    fn clone(cwd: str, args: Vec<str>) fails { cn.server.fs_util.Refusal } {
+        let cmd = std.sys.command("git")
+        for a in args { std.sys.arg(mut cmd, a.clone()) }
+        cmd.cwd = cwd.clone()
+        cmd.env = .Some(env.clone())
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true }
+        let child = std.sys.spawn_io(cmd, options) catch {
+            _ => fail internal("Failed to start git clone"),
+        }
+        let said = std.bytes.Bytes.new()
+        loop {
+            if stopping.is_set() {
+                child.abort()
+                fail cn.server.fs_util.refusal(503, "Server is shutting down")
+            }
+            let chunk = std.bytes.Bytes.new()
+            match try child.read_stderr_within(mut chunk, POLL_NS) {
+                .Ok(read) => {
+                    if read == 0 { break }
+                    // The rest is drained and dropped.
+                    let room = SAID_LIMIT - said.len()
+                    said.push_bytes(chunk.view_of()[0..if chunk.len() < room { chunk.len() } else { room }])
+                }
+                .Err(e) => if !(e.kind is .TimedOut) {
+                    child.abort()
+                    fail internal("Failed to wait for git clone")
+                },
+            }
+        }
+        let exit = child.wait() catch { _ => fail internal("Failed to wait for git clone") }
+        if exit is .Code { code: 0u8 } { return }
+        let message = std.text.from_utf8_lossy(said.view_of()).trim().clone()
+        if !message.is_empty() { fail conflict(message) }
+        let code: str = match exit { .Code { code } => "$code", _ => "unknown".clone() }
+        fail conflict("git clone failed with code $code")
+    }
+}
+
+/// No body reads as `{}`; anything else must be JSON.
+priv fn body_of(mut ex: cn.server.Ex) -> std.json.Value needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(BODY_LIMIT)?
+    let header = (ex.header("content-type") ?? "".clone()).lower()
+    let media = (header.split(";")[0]).trim()
+    if raw.len() > 0 && media == "text/plain" { fail bad("Invalid clone request body") }
+    if raw.len() > 0 && media != "application/json" && !(media.starts_with("application/") && media.ends_with("+json")) {
+        fail cn.server.fs_util.refusal(415, "Expected application/json")
+    }
+    let text = if raw.len() == 0 { "{}".clone() } else { std.text.from_utf8_lossy(raw.view_of()) }
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => fail bad("Invalid JSON") }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Post, "/api/workspaces/clone") { return false }
+    if !ex.query.is_empty() { fail bad("Unexpected query parameters") }
+    let request = parse_request(body_of(mut ex)?)?
+    let path = provide { HostGit(clone_environment(app.launch.env.view_of()), app.stopping) } {
+        clone_repository(app.open, app.launch.scope(), app.launch.home, app.git.hooks, request)?
+    }
+    let w = std.json.Writer.new()
+    w.object { mut w => w.field_str("path", path) }
+    ex.json(201, w.finish())
+    true
+}

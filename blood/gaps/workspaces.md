@@ -1,2 +1,2 @@
-- `POST /api/workspaces` is not served: OpenCode's `/api/location` check (retry, version refusal, cancellation while it runs) needs the OpenCode client.
-- Workspace events are not broadcast: no event hub in `App` yet. Closing a tab does not yet forget its worktree proofs and file watches.
+- `POST /api/workspaces`: a creation cancelled while OpenCode is reached or asked answers once that ends, not at once; a missing OpenCode is not looked for again from the configured `opencodeBinary` (`Connection.adopt` has no caller).
+- Closing a tab does not yet forget its worktree proofs and file watches.

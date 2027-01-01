@@ -1,2 +1,2 @@
-- `--unrestricted-root` is not in `Launch`: the scope is always the root folder.
 - Linux bind mounts below a folder are only detected through `/proc/self/mountinfo` and device numbers; macOS through device numbers only.
+- ReFS (Dev Drive): `std.sys.Fs.lstat` reports the 128-bit file ID, not the 64-bit index of `GetFileInformationByHandle` which the Rust server records (`lstat` of a directory there gives `inode` 0, `inode_hi` set). A folder registered there by the Rust server leaves the registry; it stays on disk.

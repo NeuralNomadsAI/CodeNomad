@@ -1,0 +1,180 @@
+// `workspaces.rs` `create`: a folder is authorized, located by OpenCode, then registered as a tab.
+namespace cn.server.workspaces
+
+const INVALID_OPEN: str = "Invalid workspace creation request"
+const ASK_MS: u64 = 15_000
+
+struct Asked {
+    path: str
+    name: Option<str>
+    request_id: Option<str>
+}
+
+/// Why nothing was opened: an HTTP answer in the shape the client reads.
+priv struct Denial {
+    status: u16
+    kind: str
+    body: str
+}
+
+priv fn denial(message: str) -> Denial {
+    Denial { status: 400, kind: "text/plain; charset=utf-8".clone(), body: message.clone() }
+}
+
+priv fn being_removed() -> Denial { denial("Workspace directory is being removed") }
+
+/// OpenCode must be installed or updated first.
+priv fn update_required(why: cn.server.opencode.Refusal) -> Denial {
+    let w = std.json.Writer.new()
+    let reason = ""
+    w.object { mut w =>
+        w.field_str("error", "opencode_update_required")
+        w.field_str("message", why.text())
+        match why {
+            .Unsupported { actual, reason } => {
+                w.field_str("actualVersion", actual)
+                w.field_str("minimumVersion", cn.server.opencode.MINIMUM_VERSION)
+                w.field_str("reason", reason)
+            }
+            _ => w.field_str("reason", "missing"),
+        }
+    }
+    Denial { status: 426, kind: "application/json; charset=utf-8".clone(), body: w.finish() }
+}
+
+/// `path`, and the optional `name` and `requestId` (`null` is absent).
+pub fn parse_opening(body: std.json.Value) -> Option<Asked> {
+    let std.json.Value.Object { .. } = body.clone() else { return .None }
+    let .Some(path) = cn.server.settings.text_of(body, "path") else { return .None }
+    let name: Option<str> = .None
+    let request_id: Option<str> = .None
+    if cn.server.settings.field(body, "name") is .Some(raw) {
+        if !raw.is_null() {
+            let .Some(text) = raw.as_str() else { return .None }
+            name = .Some(text.clone())
+        }
+    }
+    if cn.server.settings.field(body, "requestId") is .Some(raw) {
+        if !raw.is_null() {
+            let .Some(text) = raw.as_str() else { return .None }
+            let key = js_trim(text)
+            if !request_id_valid(key) { return .None }
+            request_id = .Some(key)
+        }
+    }
+    .Some(Asked { path, name, request_id })
+}
+
+/// OpenCode's spelling of `folder`: only when its answer resolves to that very folder.
+pub fn located_folder(scope: str, folder: str, answer: str) -> Option<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let value: Option<std.json.Value> = try std.json.Value.parse(answer)
+    let .Some(value) = value else { return .None }
+    let location = cn.server.settings.field(value, "data") ?? value
+    let .Some(said) = cn.server.settings.text_of(location, "directory") else { return .None }
+    let normal = cn.server.fs_util.normalize_git_output(said)
+    if !cn.server.fs_util.admits_for(scope, folder, normal) { return .None }
+    let resolved = try cn.server.fs_util.canonicalize(normal)
+    let .Ok(resolved) = resolved else { return .None }
+    if resolved == folder { .Some(normal.clone()) } else { .None }
+}
+
+/// `GET /api/location`, asked again once: a plugin arriving or leaving makes OpenCode reload,
+/// which cuts the requests under way.
+priv fn location_answer(e: cn.server.opencode_wire.Endpoint, folder: str) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let path = "/api/location?location%5Bdirectory%5D="
+    std.enc.push_percent(mut path, folder, .Component)
+    loop (again: bool = true) {
+        let sent = try e.fetch(cn.server.opencode_wire.call(path).within(ASK_MS), 131_072)
+        let retry = match sent {
+            .Ok(reply) => {
+                if reply.ok() { return .Some(reply.text()) }
+                reply.status >= 500
+            }
+            .Err(lost) => !(lost.why is .Timeout),
+        }
+        if !retry || !again { return .None }
+        std.sys.Clock.sleep(std.time.seconds(1))
+        continue(false)
+    }
+}
+
+priv fn open_folder(app: cn.server.App, asked: Asked) -> str needs { cn.server.Machine } fails { Denial } {
+    let scope = app.launch.scope()
+    let .Some(folder) = authorize_dir(app.launch.root, scope, app.launch.unrestricted, asked.path) else {
+        fail denial("Workspace directory is not authorized")
+    }
+    let key = cn.server.worktrees.worktree_identity(folder)
+    if app.open.state.with({ mut tabs => tabs.fence.is_deleting_root(key) }) { fail being_removed() }
+    let link = try app.opencode.acquire(std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS)
+    let link = match link {
+        .Ok(link) => link,
+        .Err(why) => {
+            app.log.write(.Error, "workspaces", "Workspace failed to start: ${why.text()}")
+            fail if why is .Failed { .. } { denial(why.text()) } else { update_required(why) }
+        }
+    }
+    let located: Option<str> = match location_answer(link.e, folder) {
+        .Some(answer) => located_folder(scope, folder, answer),
+        .None => .None,
+    }
+    let .Some(located) = located else { fail denial("OpenCode location is unavailable") }
+    register_folder(app, asked, folder, key, located)?
+}
+
+priv fn register_folder(app: cn.server.App, asked: Asked, folder: str, key: str, located: str) -> str
+    needs { cn.server.Machine } fails { Denial } {
+    let canonical = try cn.server.fs_util.canonicalize(folder)
+    let stable = match canonical { .Ok(now) => now == folder, .Err(_) => false }
+    if !stable || !cn.server.fs_util.is_dir(folder) { fail denial("Workspace folder changed during opening") }
+    let temporary = app.temporary.holds(folder)
+    let id = (std.Uuid.v4() catch { _ => fail denial("Secure random source unavailable") }).text()
+    let location = std.json.Value.parse("{}") ?? .Null
+    cn.server.settings.put(mut location, "directory", cn.server.settings.jstr(located))
+    let opening = Opening {
+        id: id.clone(), path: folder.clone(), name: asked.name.clone(), request_id: asked.request_id.clone(),
+        binary: app.opencode.binary(), location, temporary,
+    }
+    let at = iso_millis(std.sys.Clock.wall())
+    let registered: Result<str, Denial> = app.open.state.with({ mut tabs => try add(mut tabs, move opening, key, id, at) })
+    let record = registered?
+    app.feed.workspaces(app)
+    record
+}
+
+/// The fence and the store change together: no deletion may start in between.
+priv fn add(mut tabs: Tabs, move opening: Opening, key: str, id: str, at: str) -> str fails { Denial } {
+    if tabs.fence.is_deleting_root(key) { fail being_removed() }
+    tabs.store.register(move opening, at) catch { Refused { message } => fail denial(message) }
+    let .Some(at) = tabs.store.index(id) else { fail denial("Workspace directory is not authorized") }
+    wire(tabs.store.workspaces[at]).encode()
+}
+
+/// `POST /api/workspaces`. A request ID stays claimed until this answers.
+pub fn open_route(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    let body: Option<std.json.Value> = try ex.json_body(cn.server.BODY)
+    let asked: Option<Asked> = match body { .Some(body) => parse_opening(body), .None => .None }
+    let .Some(asked) = asked else {
+        answer(mut ex, denial(INVALID_OPEN))
+        return
+    }
+    let claimed = asked.request_id.clone()
+    if claimed is .Some(key) {
+        let now = std.sys.Clock.now() / 1_000_000
+        let refused: Result<(), Refused> = app.open.state.with({ mut tabs => try tabs.store.claim(key, now) })
+        if refused is .Err(why) {
+            answer(mut ex, denial(why.message))
+            return
+        }
+    }
+    let done = try open_folder(app, asked)
+    if claimed is .Some(key) { app.open.state.with({ mut tabs => tabs.store.finish(key) }) }
+    match done {
+        .Ok(record) => ex.json(201, record),
+        .Err(why) => answer(mut ex, why),
+    }
+}
+
+priv fn answer(mut ex: cn.server.Ex, why: Denial) needs { cn.server.Machine } {
+    ex.send(why.status, why.kind, std.bytes.of_str(why.body))
+}

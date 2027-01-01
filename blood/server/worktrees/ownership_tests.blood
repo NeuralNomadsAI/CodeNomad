@@ -22,7 +22,10 @@ priv fn asked(app: cn.server.App, id: str, here: str, rows: str, base: str, fold
             .Ok(.None) => "-".clone(),
             .Err(_) => "unreadable".clone(),
         }
-        "$exact ${plain_subfolder(app, id, folder)} $inside"
+        let talks = (try conversation_proof(app, id, folder)) is .Ok(.Some(_))
+        let read = settle_location(app, id, folder, true, false) == .Some(true)
+        let row = settle_location(app, id, folder, false, true) == .Some(true)
+        "$exact ${plain_subfolder(app, id, folder)} $talks $read $row $inside"
     }
 }
 test "ownership admits checkouts and the folders in them, never a foreign or nested repository" {
@@ -43,17 +46,17 @@ test "ownership admits checkouts and the folders in them, never a foreign or nes
         cn.server.temporary_workspaces.link_dir(link, foreign)?
         open_workspace(app, "w", main)
 
-        std.test.assert_eq("opened", asked(app, "w", here, rows, base, main), "owns false repo")
-        std.test.assert_eq("worktree", asked(app, "w", here, rows, base, nested), "owns false repo/.codenomad/worktrees/feat")
-        std.test.assert_eq("subfolder", asked(app, "w", here, rows, base, join(s.external, "app")), "- true aside")
-        std.test.assert_eq("not yet there", asked(app, "w", here, rows, base, join(nested, "later/deeper")), "- false repo/.codenomad/worktrees/feat")
-        std.test.assert_eq("another repository", asked(app, "w", here, rows, base, foreign), "- false -")
-        std.test.assert_eq("link to it", asked(app, "w", here, rows, base, link), "- false -")
-        std.test.assert_eq("repository inside", asked(app, "w", here, rows, base, inner), "- false repo/.codenomad/worktrees/feat")
+        std.test.assert_eq("opened", asked(app, "w", here, rows, base, main), "owns false true true false repo")
+        std.test.assert_eq("worktree", asked(app, "w", here, rows, base, nested), "owns false true true false repo/.codenomad/worktrees/feat")
+        std.test.assert_eq("subfolder", asked(app, "w", here, rows, base, join(s.external, "app")), "- true true true true aside")
+        std.test.assert_eq("not yet there", asked(app, "w", here, rows, base, join(nested, "later/deeper")), "- false false false false repo/.codenomad/worktrees/feat")
+        std.test.assert_eq("another repository", asked(app, "w", here, rows, base, foreign), "- false false false false -")
+        std.test.assert_eq("link to it", asked(app, "w", here, rows, base, link), "- false false false false -")
+        std.test.assert_eq("repository inside", asked(app, "w", here, rows, base, inner), "- false false false false repo/.codenomad/worktrees/feat")
         let narrow = cn.server.App.new(.{ root: main.clone(), env: cn.server.git_exec.environment_snapshot() })
         defer narrow.close()
         open_workspace(narrow, "w", main)
-        std.test.assert_eq("out of scope", asked(narrow, "w", here, rows, base, s.external), "- false -")
+        std.test.assert_eq("out of scope", asked(narrow, "w", here, rows, base, s.external), "- false false false false -")
 
         // A proof dies with the checkout's identity.
         let proof = provide { Fake(here, rows) } { owns(app, "w", nested)? }
@@ -77,9 +80,9 @@ test "a folder which is no repository owns what is inside it, and discovery refu
         let plain = join(base, "plain")
         std.sys.Fs.make_dir_all(join(plain, "sub"))?
         open_workspace(app, "w", plain)
-        std.test.assert_eq("opened", asked(app, "w", "{}", "[]", base, plain), "owns false plain")
-        std.test.assert_eq("below", asked(app, "w", "{}", "[]", base, join(plain, "sub")), "- false plain")
-        std.test.assert_eq("beside", asked(app, "w", "{}", "[]", base, base), "- false -")
+        std.test.assert_eq("opened", asked(app, "w", "{}", "[]", base, plain), "owns false true true false plain")
+        std.test.assert_eq("below", asked(app, "w", "{}", "[]", base, join(plain, "sub")), "- false false false false plain")
+        std.test.assert_eq("beside", asked(app, "w", "{}", "[]", base, base), "- false false false false -")
 
         let half = join(base, "half")
         std.sys.Fs.make_dir_all(join(half, ".git"))?

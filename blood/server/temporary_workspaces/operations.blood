@@ -94,6 +94,11 @@ pub fn Temporary.list(t: Temporary) -> Vec<str> needs { std.sys.Fs } {
     })
 }
 
+/// Whether `folder` is a registered temporary folder, still the one recorded.
+pub fn Temporary.holds(t: Temporary, folder: str) -> bool needs { std.sys.Fs } {
+    t.folders.with({ mut s => (try ready(mut s)).is_ok() && s.registry[0].has(folder) })
+}
+
 /// `POST /api/workspaces/temporary`: a new empty folder, registered before it is returned.
 pub fn create(t: Temporary) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Denied } {
     let root: Result<str, Denied> = t.folders.with({ mut s => try verified_slot_root(mut s) })

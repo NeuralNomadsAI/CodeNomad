@@ -3,4 +3,4 @@
 - A removal reads its blockers (terminals, sessions of every project) one after the other, not in parallel.
 - A removal does not drop the file watches under the checkout: the file area holds none here yet.
 - A family move does not mark `events.placement` (`begin_move`/`settle_move`): `App` holds no event router.
-- Missing: subfolder settling of request locations.
+- `settle_location` does not refuse a read from the filesystem alone (no fast read placement); no caller uses it or `conversation_proof` yet.

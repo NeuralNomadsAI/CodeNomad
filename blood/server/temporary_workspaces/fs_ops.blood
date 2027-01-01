@@ -7,6 +7,8 @@ namespace cn.server.temporary_workspaces
 pub struct DirIdentity {
     pub dev: u64
     pub ino: u64
+    /// The upper half of a ReFS file ID, where every directory's lower half is 0.
+    pub ino_hi: u64 = 0
 }
 
 /// The folder at the path is no longer the one that was verified, or is not a plain folder.
@@ -20,8 +22,8 @@ pub enum Entry {
 }
 
 /// Windows volume serials keep their low 32 bits, as `GetFileInformationByHandle` reports them.
-priv fn identity(dev: u64, ino: u64) -> DirIdentity {
-    DirIdentity { dev: if std.os.windows() { dev & 0xFFFF_FFFF } else { dev }, ino }
+priv fn identity(dev: u64, ino: u64, ino_hi: u64) -> DirIdentity {
+    DirIdentity { dev: if std.os.windows() { dev & 0xFFFF_FFFF } else { dev }, ino, ino_hi }
 }
 
 /// What is at `path` itself, never at what a link there points to.
@@ -31,7 +33,7 @@ pub fn entry(path: str) -> Entry needs { std.sys.Fs } fails { std.sys.IoError } 
         std.sys.IoError { kind: .NotDir, .. } => return .Missing,
         e => fail e,
     }
-    if st.kind is .Dir { .Directory(identity(st.dev, st.inode)) } else { .NotDirectory }
+    if st.kind is .Dir { .Directory(identity(st.dev, st.inode, st.inode_hi)) } else { .NotDirectory }
 }
 
 /// `path` is still the plain folder `expected`, reached through no link, inside `scope`.
@@ -110,7 +112,8 @@ priv fn open_child(parent: std.os.DirFd, name: str) -> (std.os.DirFd, DirIdentit
     let child: std.os.DirFd = parent.open_dir_at_nofollow(name)?
     errdefer std.os.DirFd.close_quiet(move child)
     let st = child.borrow().fstat()?
-    (child, identity(std.sys.stat_dev(st), std.sys.stat_ino(st)))
+    let id = std.stat_number(st)
+    (child, identity(id.dev, id.low, id.high))
 }
 
 /// The verified `root/name`, on the root's mount; `.None` when it is already gone.

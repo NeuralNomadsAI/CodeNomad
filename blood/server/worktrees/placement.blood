@@ -313,7 +313,7 @@ priv fn Move.destination(m: Move, checked: Catalogue) -> bool needs { cn.server.
 
 fn Move.checked(m: Move, app: cn.server.App) -> Catalogue
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
-    match app.worktrees.validated(app.git, app.launch.root, m.id, m.opened)? {
+    match app.worktrees.validated(app.git, app.launch.scope(), m.id, m.opened)? {
         .Git(catalogue) => catalogue,
         _ => fail changed("Worktree changed during the session move"),
     }

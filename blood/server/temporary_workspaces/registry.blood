@@ -138,7 +138,8 @@ priv fn read_identities(path: str) -> Option<Map<str, DirIdentity>> needs { std.
                 let value = values.get(i)
                 let .Some(dev) = u64_field(value, "dev") else { fail failed("Invalid temporary workspace identity entry", path) }
                 let .Some(ino) = u64_field(value, "ino") else { fail failed("Invalid temporary workspace identity entry", path) }
-                out.insert(host_identity(keys.get(i)), DirIdentity { dev, ino })
+                // Absent from the Rust server's files, which ignore it.
+                out.insert(host_identity(keys.get(i)), DirIdentity { dev, ino, ino_hi: u64_field(value, "inoHigh") ?? 0 })
             }
         }
         _ => fail failed("Invalid temporary workspaces identities", path),
@@ -165,10 +166,14 @@ priv fn entries_body(folders: Vec<str>) -> str {
     "{\n  \"folders\": [\n${std.text.join(rows, ",\n")}\n  ]\n}"
 }
 
+priv fn upper(id: DirIdentity) -> str {
+    if id.ino_hi == 0 { "".clone() } else { ",\n      \"inoHigh\": ${id.ino_hi}" }
+}
+
 priv fn identities_body(move rows: Vec<(str, DirIdentity)>) -> str {
     rows.sort_by { a, b => a.0.cmp(b.0) }
     let out: Vec<str> = [
-        "    ${quoted(path)}: {\n      \"dev\": ${id.dev},\n      \"ino\": ${id.ino}\n    }" for (path, id) in rows
+        "    ${quoted(path)}: {\n      \"dev\": ${id.dev},\n      \"ino\": ${id.ino}${upper(id)}\n    }" for (path, id) in rows
     ]
     if out.is_empty() { return "{\n  \"identities\": {}\n}".clone() }
     "{\n  \"identities\": {\n${std.text.join(out, ",\n")}\n  }\n}"

@@ -21,6 +21,8 @@ pub struct Launch {
     /// The user's home folder.
     pub home: str = ""
     pub root: str = ""
+    /// `--unrestricted-root`: folders outside `root` are allowed too.
+    pub unrestricted: bool = false
     pub hostname: str = ""
     pub start_id: str = ""
     /// The environment, for the programs this server starts.
@@ -58,6 +60,9 @@ pub struct Launch {
     /// CODENOMAD_REMOTE_CONTROL_API.
     pub remote_control_api: str = ""
 }
+
+/// The authorized folder: `root`, or empty (any local absolute folder) when unrestricted.
+pub fn Launch.scope(l: Launch) -> str { if l.unrestricted { "".clone() } else { l.root.clone() } }
 
 /// A connection or listener to reach when a session ends or the server stops.
 linear struct Peer {

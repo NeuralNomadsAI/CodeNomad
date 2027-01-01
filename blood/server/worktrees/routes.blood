@@ -121,7 +121,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         .Some(snapshot) => snapshot.clone(),
         .None => {
             let e = daemon(app, folder)
-            provide { Attached(e.clone()) } { app.worktrees.read(app.git, app.launch.root, id, folder)? }
+            provide { Attached(e.clone()) } { app.worktrees.read(app.git, app.launch.scope(), id, folder)? }
         }
     }
     let _ = workspace_folder(app, id)?
@@ -142,7 +142,7 @@ pub fn refresh(app: cn.server.App) needs { cn.server.Machine } {
             if folder is .Ok(folder) {
                 let e = daemon(app, folder)
                 provide { Attached(e.clone()) } {
-                    let _ = try app.worktrees.read(app.git, app.launch.root, id.clone(), folder.clone())
+                    let _ = try app.worktrees.read(app.git, app.launch.scope(), id.clone(), folder.clone())
                 }
             }
         }

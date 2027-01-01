@@ -66,7 +66,7 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
         .Err(e) => { std.sys.Stdio.eprintln("Stable server identity unavailable; backend compatibility falls back: ${e.message()}"); "" },
     }
     let launch = Launch {
-        port, data: asked.data.clone(), hostname: hostname.clone(), root: std.sys.Fs.resolve(asked.root) ?? asked.root.clone(),
+        port, data: asked.data.clone(), hostname: hostname.clone(), root: std.sys.Fs.resolve(asked.root) ?? asked.root.clone(), unrestricted: asked.unrestricted,
         start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(), server_id: identity.clone(), host_locked: asked.host_locked,
         auth: asked.auth.clone(), log: host.log_to(asked.log_to, asked.log_level, asked.data),
         web: web.Source.open(asked.ui_dir, std.sys.Process.self_path() ?? ""),

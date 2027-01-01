@@ -40,7 +40,7 @@ priv fn args(list: [str]) -> Vec<str> { [a.clone() for a in list] }
 /// Creating and removing both start from a fresh catalogue of a repository.
 priv fn repository(app: cn.server.App, id: str, opened: Opened) -> Catalogue
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
-    match app.worktrees.read(app.git, app.launch.root, id, opened)? {
+    match app.worktrees.read(app.git, app.launch.scope(), id, opened)? {
         .Git(catalogue) => catalogue,
         .NotGit => fail invalid("Workspace is not a Git repository"),
         .MissingGit => fail cn.server.git_exec.missing_git(app.git),
@@ -182,7 +182,7 @@ priv fn create_admitted(app: cn.server.App, id: str, opened: Opened, catalogue: 
     app.worktrees.invalidate(true)
     let .Some(answer) = answer else { fail native_error() }
     let service: str = cn.server.settings.text_of(answer, "directory") ?? "".clone()
-    let .Some(created) = physical_dir(app.launch.root, catalogue.parent, service) else { fail native_error() }
+    let .Some(created) = physical_dir(app.launch.scope(), catalogue.parent, service) else { fail native_error() }
     if created == catalogue.parent || !inside(catalogue.parent, created)
         || catalogue.trees.any({ t => t.layout.root == created }) {
         fail native_error()

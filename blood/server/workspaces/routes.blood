@@ -1,4 +1,4 @@
-// `/api/workspaces`: list, detail, close, and the creation claims. Opening one is not served yet.
+// `/api/workspaces`: list, detail, open, close, and the creation claims.
 namespace cn.server.workspaces
 
 const BODY_LIMIT: u64 = cn.server.BODY
@@ -9,6 +9,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Get, "/api/workspaces") {
         let rows: Vec<str> = app.open.state.with({ mut tabs => [wire(w).encode() for w in tabs.store.workspaces] })
         ex.json(200, "[${std.text.join(rows, ",")}]")
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces") {
+        open_route(app, mut ex)
         return true
     }
     if ex.on(.Post, "/api/workspaces/creation/cancel") {

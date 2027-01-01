@@ -9,12 +9,12 @@ pub fn unverified() -> cn.server.fs_util.Refusal {
 
 priv fn catalogue_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
-    app.worktrees.validated(app.git, app.launch.root, id, opened)?
+    app.worktrees.validated(app.git, app.launch.scope(), id, opened)?
 }
 
 priv fn fresh_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
-    app.worktrees.read(app.git, app.launch.root, id, opened)?
+    app.worktrees.read(app.git, app.launch.scope(), id, opened)?
 }
 // ---- Filesystem-only Git discovery
 
@@ -156,7 +156,7 @@ pub fn resolve(app: cn.server.App, id: str, directory: str, strict: bool) -> Opt
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
     let opened = workspace_folder(app, id)?
     let root = opened.path.clone()
-    let scope = app.launch.root.clone()
+    let scope = app.launch.scope().clone()
     if !cn.server.fs_util.admits_for(scope, root, directory) { return .None }
     let target: Option<str> = .None
     let found = try cn.server.fs_util.canonicalize(directory)
@@ -234,7 +234,7 @@ pub fn owns(app: cn.server.App, id: str, directory: str) -> Option<Proof>
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
     let opened = workspace_folder(app, id)?
     let root = opened.path.clone()
-    let scope = app.launch.root.clone()
+    let scope = app.launch.scope().clone()
     if !cn.server.fs_util.admits_for(scope, root, directory) { return .None }
     if opened.service == directory {
         let found = try cn.server.fs_util.canonicalize(directory)
@@ -293,7 +293,7 @@ pub fn plain_subfolder(app: cn.server.App, id: str, directory: str) -> bool
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } {
     let asked = try workspace_folder(app, id)
     let .Ok(opened) = asked else { return false }
-    let scope = app.launch.root.clone()
+    let scope = app.launch.scope().clone()
     if !cn.server.fs_util.admits_for(scope, opened.path, directory) { return false }
     let found = try cn.server.fs_util.canonicalize(directory)
     let .Ok(real) = found else { return false }
@@ -309,4 +309,32 @@ pub fn plain_subfolder(app: cn.server.App, id: str, directory: str) -> bool
         .Ok(.Some(nearest)) => nearest.root == catalogue.trees[i].layout.root,
         _ => false,
     }
+}
+
+// ---- `subfolder.rs`: what a plain folder inside a checkout adds to the exact proofs
+
+/// `owns` for the actions of one conversation, which a plain subfolder also offers.
+pub fn conversation_proof(app: cn.server.App, id: str, directory: str) -> Option<Proof>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    // The opened folder is no subfolder: it costs no extra look at the disk.
+    if workspace_folder(app, id)?.service != directory && plain_subfolder(app, id, directory) {
+        let found = try cn.server.fs_util.canonicalize(directory)
+        if found is .Ok(path) && identity(path) is .Some(seen) {
+            return .Some(.Root { directory: directory.clone(), path: path.clone(), identity: seen })
+        }
+    }
+    owns(app, id, directory)?
+}
+
+/// A request location settled before the exact proof: `Some(false)` refuses it, `None` leaves it to
+/// that proof. A `read` of the opened folder or of a plain folder inside a checkout passes.
+pub fn settle_location(app: cn.server.App, id: str, directory: str, read: bool, row_write: bool) -> Option<bool>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } {
+    if !read { return if row_write && plain_subfolder(app, id, directory) { .Some(true) } else { .None } }
+    let asked = try workspace_folder(app, id)
+    let .Ok(opened) = asked else { return .None }
+    if !cn.server.fs_util.admits_for(app.launch.scope(), opened.path, directory) { return .None }
+    let found = try cn.server.fs_util.canonicalize(directory)
+    let .Ok(real) = found else { return .None }
+    if real == opened.path || plain_subfolder(app, id, directory) { .Some(true) } else { .None }
 }

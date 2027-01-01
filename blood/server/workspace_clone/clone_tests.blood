@@ -16,28 +16,20 @@ priv struct World {
     swap: str = ""
 }
 
-priv layer RealGit(move cell: std.sync.Shared<std.sync.Mutex<World>>): Git needs { std.sys.Process, std.sys.Fs } {
-    fn clone(cwd: str, args: Vec<str>) -> Option<str> {
+/// The host's Git, after the destination has been swapped when the test asks for it.
+priv layer RealGit(move cell: std.sync.Shared<std.sync.Mutex<World>>): Git needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    fn clone(cwd: str, args: Vec<str>) fails { cn.server.fs_util.Refusal } {
         let swap = std.sync.Shared.with_mutex(cell, { mut w => w.swap.clone() })
         if !swap.is_empty() {
             let _ = try std.sys.Fs.rename(swap, "$swap-original")
             let _ = try std.sys.Fs.create_dir(swap)
             let _ = try std.sys.write_text(join(swap, "keep.txt"), "replacement")
         }
-        let cmd = std.sys.command("git")
-        std.sys.arg(mut cmd, "-C".clone())
-        std.sys.arg(mut cmd, cwd.clone())
-        for a in args { std.sys.arg(mut cmd, a.clone()) }
-        try {
-            let _ = std.sys.Process.run(cmd)?
-            .None
-        } catch {
-            std.sys.Nonzero { output } => .Some(output.stderr.clone()),
-            std.sys.IoError { .. } => .Some("Failed to start git clone".clone()),
+        provide { HostGit(clone_environment(cn.server.git_exec.environment_snapshot().view_of()), std.sync.WaitFlag.new()) } {
+            Git.clone(cwd, args)?
         }
     }
 }
-
 priv fn status_of(outcome: Result<str, cn.server.fs_util.Refusal>) -> (u64, str) {
     match outcome {
         .Ok(path) => (201, path.clone()),
@@ -119,17 +111,17 @@ test "URLs and destinations are refused before any host work" {
     }
 }
 
-priv fn run(fences: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, root: str, url: str, to: str, cleanup: bool)
+priv fn run(open: cn.server.workspaces.Open, root: str, url: str, to: str, cleanup: bool)
     -> (u64, str) needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native, Git } {
     let request = Request { repository_url: url.clone(), destination_path: to.clone(), cleanup }
-    status_of(try clone_repository(fences, root, "", "core.hooksPath=/dev/null", request))
+    status_of(try clone_repository(open, root, "", "core.hooksPath=/dev/null", request))
 }
 
 test "cloning creates parents, refuses what is there and replaces only the directory it saw" {
     let world = std.sync.Shared.new_mutex(World {})
     defer std.sync.Shared.release_mutex(move world)
-    let fences = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
-    defer std.sync.Shared.release_mutex(move fences)
+    let open = cn.server.workspaces.Open.new()
+    defer cn.server.workspaces.Open.close(move open)
     provide { std.sys.Host, cn.server.fs_util.Native } {
         provide { RealGit(world.share()) } {
             let t = std.r#test.TempDir.with_prefix("cn-clone")?
@@ -146,36 +138,36 @@ test "cloning creates parents, refuses what is there and replaces only the direc
             assert git(seed, ["push", "-q", bare.clone(), "HEAD"])
             let nested = join(root, "nested")
             let dest = join(nested, "cloned-repo")
-            std.test.assert_eq("clone", run(fences, root, bare, dest, false), (201, dest.clone()))
+            std.test.assert_eq("clone", run(open, root, bare, dest, false), (201, dest.clone()))
             assert std.sys.Fs.read_text(join(dest, "hello.txt"))?.trim() == "cloned-content"
             let sentinel = join(dest, "keep.txt")
             std.sys.write_text(sentinel, "retained")?
-            std.test.assert_eq("not empty", run(fences, root, bare, dest, false), (409, "Destination folder is not empty".clone()))
+            std.test.assert_eq("not empty", run(open, root, bare, dest, false), (409, "Destination folder is not empty".clone()))
             let file = join(root, "not-a-dir.txt")
             std.sys.write_text(file, "file-data")?
-            std.test.assert_eq("file", run(fences, root, bare, file, true), (409, "Destination path exists and is not a folder".clone()))
-            std.test.assert_eq("missing source", run(fences, root, join(root, "missing.git"), dest, true).0, 409)
+            std.test.assert_eq("file", run(open, root, bare, file, true), (409, "Destination path exists and is not a folder".clone()))
+            std.test.assert_eq("missing source", run(open, root, join(root, "missing.git"), dest, true).0, 409)
             std.test.assert_eq("kept", std.sys.Fs.read_text(sentinel)?, "retained")
 
             std.sync.Shared.with_mutex(world, { mut w => w.swap = dest.clone() })
-            std.test.assert_eq("swapped", run(fences, root, bare, dest, true), (409, "Destination directory changed".clone()))
+            std.test.assert_eq("swapped", run(open, root, bare, dest, true), (409, "Destination directory changed".clone()))
             std.test.assert_eq("replacement", std.sys.Fs.read_text(sentinel)?, "replacement")
             std.sync.Shared.with_mutex(world, { mut w => w.swap = "" })
             std.sys.Fs.remove_tree(dest)?
             std.sys.Fs.rename("$dest-original", dest)?
 
             // Git's objects are read-only: the previous clone still goes entirely, with no leftovers.
-            std.test.assert_eq("replace", run(fences, root, bare, dest, true).0, 201)
+            std.test.assert_eq("replace", run(open, root, bare, dest, true).0, 201)
             assert (try std.sys.Fs.lstat(sentinel)).is_err()
             std.test.assert_eq("leftovers", std.sys.Fs.list(nested)?.len(), 1)
 
             // An admitted write refuses the replacement; a removed checkout refuses the clone.
-            let write = std.sync.Shared.with_mutex(fences, { mut f =>
-                f.enter([cn.server.worktrees.worktree_identity(join(dest, "w.txt"))])
+            let write = open.state.with({ mut tabs =>
+                tabs.fence.enter([cn.server.worktrees.worktree_identity(join(dest, "w.txt"))])
             })
-            std.test.assert_eq("busy", run(fences, root, bare, dest, true), (409, "Destination directory is busy".clone()))
+            std.test.assert_eq("busy", run(open, root, bare, dest, true), (409, "Destination directory is busy".clone()))
             if write is .Ok(entered) {
-                std.sync.Shared.with_mutex(fences, { mut f => f.leave(move entered) })
+                open.state.with({ mut tabs => tabs.fence.leave(move entered) })
             }
         }
     }

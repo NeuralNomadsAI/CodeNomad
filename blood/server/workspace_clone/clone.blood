@@ -13,8 +13,8 @@ pub struct Request {
 /// Git as the server runs it: `-C cwd`, hooks, monitors and submodule recursion off, no prompt, no
 /// inherited `GIT_*` location variables, contained so that shutdown ends it.
 pub service Git {
-    /// `.None` when the clone succeeded, else what Git said (at most 64 KiB).
-    fn clone(cwd: str, args: Vec<str>) -> Option<str>;
+    /// Runs in `cwd` without a time limit; a refusal carries what Git said (at most 64 KiB).
+    fn clone(cwd: str, args: Vec<str>) fails { cn.server.fs_util.Refusal };
 }
 
 /// The arguments of `git clone` for `url`; `hooks` is the `core.hooksPath=…` setting of the server.
@@ -326,24 +326,21 @@ priv fn prepare(destination: str, cleanup: bool, scope: str) -> bool needs { std
 /// A directory entry as seen before Git ran: the entry itself, which for a link or junction is the
 /// link, and the directory it leads to.
 pub struct CloneEntry {
-    dev: u64
-    ino: u64
-    target_dev: u64
-    target_ino: u64
+    entry: (u64, u64, u64)
+    target: (u64, u64, u64)
 }
 
 pub fn CloneEntry.open(path: str) -> CloneEntry needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
     let entry = std.sys.Fs.lstat(path) catch { _ => fail changed() }
     let target = cn.server.fs_util.follow(path) catch { _ => fail changed() }
     if !(target.kind is .Dir) { fail changed() }
-    CloneEntry { dev: entry.dev, ino: entry.inode, target_dev: target.dev, target_ino: target.inode }
+    // A ReFS directory differs from another only in the upper half of its file ID.
+    CloneEntry { entry: (entry.dev, entry.inode, entry.inode_hi), target: (target.dev, target.inode, target.inode_hi) }
 }
 
 priv fn CloneEntry.verify(e: CloneEntry, path: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
     let now = CloneEntry.open(path)?
-    if now.dev != e.dev || now.ino != e.ino || now.target_dev != e.target_dev || now.target_ino != e.target_ino {
-        fail changed()
-    }
+    if now.entry != e.entry || now.target != e.target { fail changed() }
 }
 
 /// Deletes the verified entry: a link alone, else the tree, links below it never followed.
@@ -364,10 +361,7 @@ priv fn sibling(destination: str, label: str) -> str needs { std.sys.Random } fa
 
 priv fn run_git(hooks: str, url: str, destination: str) needs { Git } fails { cn.server.fs_util.Refusal } {
     let parent = parent_of(destination)?
-    if Git.clone(parent, clone_args(hooks, url, destination)) is .Some(said) {
-        let said = said.trim().clone()
-        fail conflict(if said.is_empty() { "git clone failed" } else { said })
-    }
+    Git.clone(parent, clone_args(hooks, url, destination))?
 }
 
 /// Clones beside the destination, swaps the two, then deletes the previous one. A swap made by
@@ -430,11 +424,10 @@ priv fn identities(scope: str, destination: str) -> Vec<str> needs { std.sys.Fs,
 }
 
 /// Refuses a busy or removed destination, then blocks writes there for the whole clone.
-pub fn fence(state: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, scope: str, destination: str,
-    cleanup: bool) -> Fenced needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+pub fn fence(open: cn.server.workspaces.Open, scope: str, destination: str, cleanup: bool) -> Fenced needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
     let keys = identities(scope, destination)?
-    let claimed: Result<(cn.server.worktrees.Blocked, str), cn.server.fs_util.Refusal> = std.sync.Shared.with_mutex(state, { mut f =>
-        try claim(mut f, keys, cleanup)
+    let claimed: Result<(cn.server.worktrees.Blocked, str), cn.server.fs_util.Refusal> = open.state.with({ mut tabs =>
+        try claim(mut tabs.fence, keys, cleanup)
     })
     let (blocked, reserved) = claimed?
     Fenced { blocked, reserved, keys }
@@ -454,11 +447,11 @@ priv fn claim(mut f: cn.server.worktrees.FenceState, keys: Vec<str>, cleanup: bo
     (blocked, reserved)
 }
 
-pub fn release(state: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, move held: Fenced) {
+pub fn release(open: cn.server.workspaces.Open, move held: Fenced) {
     let Fenced { blocked, reserved, .. } = held
-    std.sync.Shared.with_mutex(state, { mut f =>
-        f.release_deletion_root(reserved)
-        f.unblock(move blocked)
+    open.state.with({ mut tabs =>
+        tabs.fence.release_deletion_root(reserved)
+        tabs.fence.unblock(move blocked)
     })
 }
 
@@ -474,16 +467,15 @@ priv fn cloned(held: Fenced, hooks: str, scope: str, request: Request, destinati
     }
 }
 
-/// The whole request after its body was read; returns the cloned folder. The caller runs it
-/// detached from the client, so a disconnect never leaves a swap half done.
-pub fn clone_repository(state: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, scope: str,
-    home: str, hooks: str, request: Request) -> str
+/// The whole request after its body was read; returns the cloned folder. It runs to its end whether
+/// or not the client stays, so a disconnect never leaves a swap half done.
+pub fn clone_repository(open: cn.server.workspaces.Open, scope: str, home: str, hooks: str, request: Request) -> str
     needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native, Git } fails { cn.server.fs_util.Refusal } {
     validate_repository_url(scope, request.repository_url)?
     let destination = resolve_destination(scope, home, request.destination_path)?
-    let held = fence(state, scope, destination, request.cleanup)?
+    let held = fence(open, scope, destination, request.cleanup)?
     let outcome = try cloned(held, hooks, scope, request, destination)
-    release(state, move held)
+    release(open, move held)
     outcome?
     destination
 }
