@@ -1,0 +1,51 @@
+/// CodeNomad's mark.
+namespace cn.theme
+
+/// The mark is drawn in a square this wide, around its middle.
+const LOGO_VIEW: f32 = 240.0
+
+/// Four corners in order, then which of its edges touch another piece: 1, 2, 4 and 8 for the first to the last.
+/// Those are drawn without smoothing, which would leave a pale seam.
+const LOGO: [[f32; 9]; 14] = [
+    // The hexagon's ring.
+    [0.0, -115.47, 100.0, -57.735, 81.818, -47.238, 0.0, -94.475, 10.0]
+    [100.0, -57.735, 100.0, 57.735, 81.818, 47.238, 81.818, -47.238, 10.0]
+    [100.0, 57.735, 0.0, 115.47, 0.0, 94.475, 81.818, 47.238, 10.0]
+    [0.0, 115.47, -100.0, 57.735, -81.818, 47.238, 0.0, 94.475, 10.0]
+    [-100.0, 57.735, -100.0, -57.735, -81.818, -47.238, -81.818, 47.238, 10.0]
+    [-100.0, -57.735, 0.0, -115.47, 0.0, -94.475, -81.818, -47.238, 10.0]
+    // C.
+    [-27.273, -57.735, -9.091, -68.232, -9.091, -9.091, -27.273, -9.091, 8.0]
+    [-45.455, -47.238, -27.273, -57.735, -27.273, -36.74, -45.455, -26.243, 10.0]
+    [-63.636, -36.74, -45.455, -47.238, -45.455, 47.238, -63.636, 36.74, 2.0]
+    [-45.455, 26.243, -27.273, 36.74, -27.273, 57.735, -45.455, 47.238, 10.0]
+    [-27.273, 9.091, -9.091, 9.091, -9.091, 68.232, -27.273, 57.735, 8.0]
+    // N.
+    [9.091, -68.232, 27.273, -57.735, 27.273, 57.735, 9.091, 68.232, 2.0]
+    [27.273, -57.735, 45.455, -47.238, 45.455, -26.243, 27.273, -36.74, 10.0]
+    [45.455, -47.238, 63.636, -36.74, 63.636, 36.74, 45.455, 47.238, 8.0]
+]
+
+/// The mark, `size` points wide: white on black in a dark palette, black on white in a light one, as the brand draws it.
+pub fn logo<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, size: f32) {
+    let (white, black) = (ui.Color.from_rgb(0xffffff, 1.0), ui.Color.from_rgb(0, 1.0))
+    let (mark, back) = if t.dark { (white, black) } else { (black, white) }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        // Its edge is under the ring.
+        quad(mut c, size, [0.0, -104.973, 90.909, -52.486, 90.909, 52.486, 0.0, 104.973, 8.0], back)
+        quad(mut c, size, [0.0, 104.973, -90.909, 52.486, -90.909, -52.486, 0.0, -104.973, 8.0], back)
+        for q in LOGO { quad(mut c, size, q, mark) }
+    }
+    v.describe_label(name)
+}
+
+priv fn quad(mut c: ui.canvas.Ctx, size: f32, q: [f32; 9], ink: ui.Color) {
+    let p: [ui.canvas.Pt; 4] = [corner(size, q[0], q[1]), corner(size, q[2], q[3]), corner(size, q[4], q[5]), corner(size, q[6], q[7])]
+    let joined = q[8].to_u32()
+    c.tri_solid(p[0], p[1], p[2], ink, sharp(joined, 1, ui.engine.TRI_SHARP_AB) | sharp(joined, 2, ui.engine.TRI_SHARP_BC) | ui.engine.TRI_SHARP_CA)
+    c.tri_solid(p[0], p[2], p[3], ink, ui.engine.TRI_SHARP_AB | sharp(joined, 4, ui.engine.TRI_SHARP_BC) | sharp(joined, 8, ui.engine.TRI_SHARP_CA))
+}
+
+priv fn corner(size: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: size * (0.5 + x / LOGO_VIEW), y: size * (0.5 + y / LOGO_VIEW) } }
+
+priv fn sharp(joined: u32, edge: u32, flag: u32) -> u32 { if joined & edge != 0 { flag } else { 0 } }

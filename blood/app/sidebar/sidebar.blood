@@ -291,7 +291,9 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
     let name = if r.title.is_empty() { t.tr("sessionList.session.untitled").to_owned() } else { r.title.clone() }
     let look = cn.theme.RowLook { tone: .Session, selected: on, indent: l.depth.to_f32() * 12.0, open: if l.children { .Some(l.open) } else { .None } }
     v.col(r.id, ui.Box { h: .Fixed(row_h(cx)) }) { mut v =>
+        let place = v.scope_id().child("row")
         cn.theme.list_row(mut v, t, "row", name, look, .Open { id: r.id.clone() }) { mut v =>
+            v.on_right_click(.Menu { id: r.id.clone(), at: place })
             if l.children {
                 let ink: Option<ui.Color> = if !l.open && said(p, r.id, l.below) is .Some((_, tone)) { .Some(t.tone(tone).1) } else { .None }
                 let what = t.tr(if l.open { "sessionList.expand.collapseAriaLabel" } else { "sessionList.expand.expandAriaLabel" })

@@ -7,7 +7,7 @@ priv fn tabs_draw(a: TabApp, mut v: ui.View<TabEvent>) {
     for n in a.names { tabs.push(Tab { title: n.clone() }) }
     let st = v.style(ui.Style { direction: if a.t.rtl() { .RightToLeft } else { .LeftToRight } })
     v.col("page", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
-        tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), a.s, { e => e })
+        tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), TabsLook { add: "New tab" }, a.s, { e => e })
         splitter(mut v, a.t, "split", "Resize", 20.0, 10.0, 40.0, false, false, SplitState {}, { _ => TabEvent.New })
         text_field(mut v, a.t, "name", "Name", "", "", FieldLook {}, { move _s => TabEvent.New })
     }
@@ -127,13 +127,13 @@ test "the pointer takes the shape of what it is over, and a tooltip names an ico
     play(mut w, mut a, mut sh, [.Move { x: middle(w, a, 0), y: 20.0 }])
     assert pointer(w) == .Pointer
     assert !h.follow(w)
-    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 41.0 }])
+    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 45.0 }])
     assert pointer(w) == .ResizeNS
     play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 60.0 }])
     assert pointer(w) == .Text
     play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 180.0 }])
     assert pointer(w) == .Default
-    let r = w.rect_of(ui.key("page").child("tabs").child("new")) ?? ui.Rect.zero()
+    let r = w.rect_of(ui.key("page").child("tabs").child("add").child("new")) ?? ui.Rect.zero()
     play(mut w, mut a, mut sh, [.Move { x: r.x + 10.0, y: 20.0 }])
     assert h.follow(w)
     assert h.text == a.t.tr("instanceTabs.new.ariaLabel")

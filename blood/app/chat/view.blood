@@ -79,6 +79,7 @@ priv fn nothing(cx: cn.app.Cx, session: bool, mut v: ui.View<Msg>) {
     let c = t.c
     let brand = v.style(ui.Style { font: ui.Font { size_pt: 30.0, line_height: 36.0, ..cn.theme.font(.Heading) }, color: .Some(c.text_primary), pad: ui.Insets { bottom: 12.0 } })
     let body = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), text_align: .Some(.Center) })
+    cn.theme.logo(mut v, t, "logo", t.tr("messageSection.empty.logoAlt"), if v.width() < 480.0 { 51.2 } else { 64.0 })
     v.text_box("brand", t.tr("messageSection.empty.brandTitle"), .Hug, .Hug, brand)
     cn.theme.label(mut v, "title", t.tr("messageSection.empty.title"), .Heading, c.text_primary)
     v.col("about", ui.Box { w: .Hug, max_w: 384.0, pad: ui.Insets { top: 4.0, bottom: 8.0 } }) { mut v => v.text_box("text", t.tr(if session { "messageSection.empty.description" } else { "instanceShell.empty.description" }), .Hug, .Hug, body) }

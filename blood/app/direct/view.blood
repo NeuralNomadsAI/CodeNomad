@@ -34,13 +34,12 @@ priv fn call_button(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 /// The title bar's button, with the number of unread messages.
 pub fn trigger(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    let c = cx.theme.c
+    let t: view cn.theme.Theme = cx.theme
     let n = s.unread()
-    cn.theme.button(mut v, cx.theme, "open", cx.theme.tr("direct.title"), cn.theme.ButtonLook { kind: .Ghost, size: cx.theme.sized(.Regular), muted: !s.open, open: .Some(s.open) }, .Toggle)
-    if n > 0 {
-        v.describe_click_label("${cx.theme.tr("direct.title")}, ${cx.theme.count("direct.unread", n)}")
-        cn.theme.chip(mut v, cx.theme, "unread", "$n", .Accent)
-    }
+    let name = t.tr("direct.title").to_owned()
+    cn.theme.icon_button(mut v, t, "open", if n > 0 { "$name, ${t.count("direct.unread", n)}" } else { name.clone() }, .Conversation,
+        cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0, open: .Some(s.open) }, .Toggle)
+    if n > 0 { cn.theme.chip(mut v, t, "unread", "$n", .Accent) }
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {

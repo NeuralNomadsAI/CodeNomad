@@ -244,7 +244,7 @@ fn shared(g: Gallery, mut v: ui.View<Msg>) {
     for i in 0..g.names.len() {
         tabs.push(cn.theme.Tab { title: g.names[i].clone(), icon: .Some(if i == 2 { .Server } else { .FolderOpen }), activity: match i { 0 => .Working, 1 => .Permission, 2 => .Idle, _ => .None }, closable: i != 3 })
     }
-    cn.theme.tab_strip(mut v, t, "tabs", tabs, .Some(g.tab), g.strip, { e => Msg.Strip { e } })
+    cn.theme.tab_strip(mut v, t, "tabs", tabs, .Some(g.tab), cn.theme.TabsLook { add: t.tr("instanceTabs.new.title").to_owned() }, g.strip, { e => Msg.Strip { e } })
     v.row("panes", ui.Box { h: .Fixed { pt: 90.0 } }) { mut v =>
         v.col("a", ui.Box { w: .Fixed { pt: g.size }, h: .Fill }) { mut v => cn.theme.label(mut v, "x", "Left pane", .Label, t.c.text_muted) }
         cn.theme.splitter(mut v, t, "split", "Resize", g.size, 100.0, 400.0, true, false, g.split, { e => Msg.Split { e } })

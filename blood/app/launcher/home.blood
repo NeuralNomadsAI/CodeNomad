@@ -14,6 +14,7 @@ pub fn home(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         v.col("centred", ui.Box { align: .Center, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
             v.col("shell", ui.Box { w: .Fixed(w), gap: 12.0, align: .Center }) { mut v =>
                 let title = v.style(ui.Style { font: cn.theme.font(.Title), color: .Some(c.text_primary) })
+                cn.theme.logo(mut v, t, "logo", t.tr("folderSelection.logoAlt"), 64.0)
                 v.text("title", t.tr("window.title.main"), title)
                 if cx.link != .Online {
                     v.col("single", ui.Box { w: .Fixed(std.num.min<f32>(480.0, w)) }) { mut v => connect_card(s, cx, mut v) }

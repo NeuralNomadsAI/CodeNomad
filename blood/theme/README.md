@@ -50,11 +50,12 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A tag, a status, a count | `chip(text, tone, icon)`, `status_dot(mut v, key, ink)` |
 | A message, an error | `note(text, tone, kind) { mut v => trailing }`: `.Inline`, `.Box` or `.Banner` |
 | Nothing to show, waiting, a share used | `empty_state(title, detail, icon)`, `loading(text)`, `progress(name, ratio, ink)` |
-| A window | `dialog(title, look, close, { mut v => body }, { mut v => footer })`; `window_header(title, close) { mut v => actions }` for a panel |
+| A window | `dialog(title, look, close, { mut v => body }, { mut v => footer })`; `dialog_width(mut v, wanted)` for one the frame opens; `window_header(title, close) { mut v => actions }` for a panel |
 | A question before acting | `confirm(title, text, action, danger, cancel, act)` |
 | A setting, a fact | `setting_row(name, stacked, { mut v => help }, { mut v => control })`, `value_row(name, value, mono)` |
 | An explanation | `info_button(name, help, open, { anchor => ... })` and `info_popup(name, help, anchor, close)` |
-| Project tabs | `tab_strip(tabs, chosen, state, { e => ... })`: they scroll sideways and change order by dragging. Give each event to the `TabsState`'s `apply`, act on `Pick`, `Close`, `New` and `Move`, and call `follow` after each frame |
+| Tabs | `tab_strip(tabs, chosen, look, state, { e => ... })`: they scroll sideways and change order by dragging; `panel: true` for those of a panel, which stay. Give each event to the `TabsState`'s `apply`, act on `Pick`, `Close`, `New`, `Menu`, `Rename` and `Move`, and call `follow` after each frame |
+| The mark of CodeNomad | `logo(name, size)` |
 | What a project is doing | `activity_mark(activity)` and `t.activity(activity)` |
 | A file joined to a message | `attachment(name, icon, picture, remove_name, removable, open, remove)` |
 | A line that resizes two panes | `splitter(name, size, min, max, tall, after, state, { e => ... })`, with a `SplitState` whose `apply` changes the size |

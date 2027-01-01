@@ -1,7 +1,7 @@
 namespace cn.app.preview.tests
 
 priv fn opened() -> cn.app.testing.Rig {
-    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let r = cn.app.testing.Rig.new(cn.app.WINDOW_W, 800.0)
     let tab = r.tab().project.tab
     r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
     r.tell(tab, .Preview { msg: .Toggle })

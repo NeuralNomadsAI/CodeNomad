@@ -159,7 +159,7 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, r: cn.app.git.R
         v.describe_click_label(r.path)
         let kind: view str = if r.kind == "untracked" { "U" } else if r.kind == "added" { "A" } else if r.kind == "deleted" { "D" } else if r.kind == "renamed" { "R" } else if r.kind == "copied" { "C" } else if r.kind == "unmerged" { "!" } else { "M" }
         v.text_box("kind", kind, .Fixed(10.0), .Hug, if r.kind == "deleted" || r.kind == "unmerged" { l.minus } else if r.kind == "added" || r.kind == "untracked" { l.plus } else { l.muted })
-        v.text_box("name", name_of(r.path), .Fill, .Hug, l.text)
+        cn.theme.cut_label(mut v, "name", name_of(r.path), .Label, c.text_primary)
         if r.additions > 0 { v.text_box("plus", "+${r.additions}", .Hug, .Hug, l.plus) }
         if r.deletions > 0 { v.text_box("minus", "-${r.deletions}", .Hug, .Hug, l.minus) }
         glyph(cx, mut v, "stage", if staged { .Minus } else { .Plus }, t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" }), s.can_change_index(p), .Stage { id: r.id.clone() })

@@ -19,6 +19,8 @@ pub struct Win {
     pub settings: bool = false
     pub popups: Vec<Popup> = []
     pub hint: cn.theme.Hint = cn.theme.Hint {}
+    strip: cn.theme.TabsState = cn.theme.TabsState {}
+    panel_strip: cn.theme.TabsState = cn.theme.TabsState {}
     pub palette: Option<Palette> = .None
 }
 
@@ -66,6 +68,9 @@ pub enum Msg {
     SelectTab { win: u64, tab: u64 }
     CloseTab { tab: u64 }
     MoveTab { tab: u64, to: u64 }
+    Strip { win: u64, e: cn.theme.TabEvent }
+    /// Opens the menu of a tab, and its line.
+    TabMenu { win: u64, tab: u64, at: ui.Id }
     /// Runs a command by its name.
     Run { win: u64, id: str }
     /// Opens the palette, or closes it.
@@ -89,6 +94,10 @@ pub enum Msg {
     NewWindow
     CloseWindow { win: u64 }
     TogglePreferences { win: u64 }
+    /// Opens Settings on Remote Access.
+    Remote { win: u64 }
+    /// The tabs of the right panel.
+    PanelStrip { win: u64, e: cn.theme.TabEvent }
     Focus { id: ui.Id }
 }
 
@@ -152,6 +161,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .CloseTab { tab } => perform(mut a, tab, .Shell, .CloseTab { tab }, mut cmds)
         .MoveTab { tab, to } => a.move_tab(tab, to)
+        .Strip { win, e } => a.strip(win, e, mut cmds)
+        .TabMenu { win, tab, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab, area: .Shell, name: "tab", place: .At { id: at } }) }
         .Run { win, id } => a.run(win, id, mut cmds)
         .Palette { win } => if a.win_at(win) is .Some(w) {
             if a.wins[w].palette is .Some(_) { a.wins[w].palette = .None } else {
@@ -222,6 +233,16 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.wins.find_index({ w => !w.settings && w.float is .None }) is .None { cmds.quit() }
         }
         .TogglePreferences { win } => toggle_preferences(mut a, win, mut cmds)
+        .Remote { win } => {
+            if a.win_at(win) is .Some(w) { a.wins[w].popups.retain { p => p.area != .Shell } }
+            if a.wins.find_index({ w => w.settings }) is .Some(i) { a.raise = .Some(a.wins[i].id) } else { toggle_preferences(mut a, win, mut cmds) }
+            cmds.send(.In { tab: 0, msg: .Settings { msg: .Select { section: .Remote } } })
+        }
+        .PanelStrip { win, e } => if a.win_at(win) is .Some(w) {
+            a.wins[w].panel_strip.apply(e, mut cmds)
+            let all = panel_areas()
+            if e is .Pick { at } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
+        }
     }
     // A project that closed takes its settings with it.
     if a.cx.front is .Some(_) && a.tab_at(a.opener) is .None {
@@ -289,6 +310,11 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         }
     }
     if a.wins[w].hint.follow(scene) { moved = true }
+    let chosen = a.tabs_in(win).find_index { t => t == a.wins[w].tab }
+    if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
+    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("head").child("tabs")
+    let panel = a.wins[w].panel
+    if a.wins[w].panel_strip.follow(scene, side, panel_areas().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
     // The dock's shortcuts step aside while a field or the composer has the keyboard; `ui` does not
     // know the composer for a field.
     if a.tab_at(a.wins[w].tab) is .Some(i) {

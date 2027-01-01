@@ -63,21 +63,15 @@ test "a tab moves to any place" {
     assert names(r) == "demo site tools"
 }
 
-test "a dragged tab goes where its start is nearest" {
-    let widths: Vec<f32> = [100.0, 200.0, 100.0]
-    assert cn.app.drop_at(widths, 0, 40.0) == 0
-    assert cn.app.drop_at(widths, 0, 130.0) == 1
-    assert cn.app.drop_at(widths, 0, 290.0) == 2
-    assert cn.app.drop_at(widths, 2, 20.0) == 0
-}
+priv fn tab_node(i: u64) -> ui.Id { ui.key("window").child("frame").child("bar").child("tabs").child("view").child("reel").child("all").index(i).child("tab") }
 
-test "tabs shrink to fit, the widest first, and give up below their least width" {
-    assert cn.app.fit([100.0, 200.0], 300.0) == .Some([100.0, 200.0])
-    let two = cn.app.fit([100.0, 200.0], 250.0) ?? []
-    assert two.len() == 2 && two[0] == 100.0 && two[1] <= 150.0 && two[1] >= 148.0
-    assert cn.app.fit([100.0, 200.0], 150.0) is .None
+test "a tab is chosen and closed from the strip" {
+    let r = three(1280.0)
+    r.click(tab_node(1))
+    assert shown(r) == "site"
+    r.click(tab_node(0).child("x"))
+    assert names(r) == "site tools" && shown(r) == "site"
 }
-
 test "the palette finds a command by its words and runs it" {
     let r = three(1280.0)
     r.key(.Char { ch: 'p' }, CTRL_SHIFT)
@@ -150,6 +144,8 @@ test "on a narrower one a menu stands for the application's buttons" {
     r.click(bar.child("more"))
     r.click(ui.key("window").child("popup").index(0).child("place").child("panel").child("actions").child("settings.title"))
     assert r.app.wins[0].popups.is_empty() && r.app.wins.any({ w => w.settings })
+    r.send(.Remote { win: r.app.wins[0].id })
+    assert r.app.own.settings.section == .Remote && r.app.wins.len() == 2
 }
 
 priv fn docks(w: f32) -> (bool, bool) {
@@ -215,8 +211,7 @@ test "the widths given to the panels come back" {
 
 test "a tab is renamed from its menu" {
     let r = three(1280.0)
-    let tab = ui.key("window").child("frame").child("bar").child("tabs").child("tab").index(r.app.tabs[1].project.tab)
-    r.send(.ShellPopup { win: r.app.wins[0].id, name: "tab", at: tab })
+    r.send(.Strip { win: r.app.wins[0].id, e: .Menu { at: 1 } })
     r.click(cn.app.testing.popup(0, "menu").child("rename"))
     r.tell(0, .Launcher { msg: .Name { text: " Website " } })
     r.tell(0, .Launcher { msg: .SaveName })
