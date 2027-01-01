@@ -69,6 +69,7 @@ function Start-Quiet($file, [string[]] $arguments, $log) {
 
 # A private profile: nothing inherited that names a store, a credential or an installation.
 $git = Split-Path (Get-Command git.exe).Source
+$node = (Get-Command node.exe).Source
 $pwshHome = Split-Path (Get-Process -Id $PID).Path
 foreach ($name in @(Get-ChildItem env: | ForEach-Object Name)) {
     if ($name -match '^(OPENCODE_|CNRS_|CODENOMAD_|CLI_|XDG_|GIT_|AWS_|AZURE_|GOOGLE_|CLOUDSDK_|npm_)|(_API_KEY|_TOKEN|_PASSWORD)$') { Remove-Item "env:$name" }
@@ -85,8 +86,10 @@ $env:PATH = @((Split-Path $OpenCode), $git, "$env:SystemRoot\System32", $env:Sys
 $env:OPENCODE_DB = "$Root\opencode.db"
 $env:OPENCODE_DISABLE_MODELS_FETCH = '1'; $env:OPENCODE_DISABLE_AUTOUPDATE = '1'
 $env:OPENCODE_DISABLE_PROJECT_CONFIG = '1'; $env:OPENCODE_CONFIG_PROJECT_DISABLE = '1'
-# The only provider answers on a closed port: no model can be called.
-$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"none/none","enabled_providers":["none"],"providers":{"none":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"none"},"models":{"none":{}}}}}'
+# The only provider is try-model.mjs, on this machine: no real model can be called.
+$model = Start-Quiet $node "`"$PSScriptRoot\try-model.mjs`"", "`"$Root\model.port`"" 'model'
+$modelPort = Wait-For 'the trial model' { if ($model.HasExited) { throw (Get-Content "$Root\model.err" -Raw) }; Get-Content "$Root\model.port" -Raw -ErrorAction SilentlyContinue }
+$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{}}}}}'
 $env:CODENOMAD_REMOTE_CONTROL = 'disabled'
 
 $repo = "$Root\trial-repository"

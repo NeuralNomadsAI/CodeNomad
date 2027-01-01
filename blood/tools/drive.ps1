@@ -1,0 +1,77 @@
+# Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
+# commands: list | tree | shot:<png> | click:<x>,<y> (client pixels) | type:<text> | key:<vk> | wait:<ms> | close
+param([string] $Desktop, [Parameter(ValueFromRemainingArguments)] [string[]] $Commands)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing.Common, System.Drawing, UIAutomationClient, UIAutomationTypes
+$refs = @(Get-ChildItem "$PSHOME\ref\*.dll" | Where-Object Name -ne WindowsBase.dll | ForEach-Object FullName) + @('System.Drawing.Common', 'System.Private.Windows.GdiPlus', 'System.Private.Windows.Core', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase' | ForEach-Object { "$PSHOME\$_.dll" } | Where-Object { Test-Path $_ }) | Sort-Object { Split-Path $_ -Leaf } -Unique
+Add-Type -ReferencedAssemblies $refs -IgnoreWarnings -TypeDefinition @'
+using System; using System.Text; using System.Threading; using System.Collections.Generic;
+using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices; using System.Windows.Automation;
+public static class Drive {
+    delegate bool Enum(IntPtr h, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenDesktop(string n, int f, bool i, uint a);
+    [DllImport("user32.dll")] static extern bool SetThreadDesktop(IntPtr d);
+    [DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr d, Enum e, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref RECT r);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    static IntPtr Point(int x, int y) { return (IntPtr)((y << 16) | (x & 0xffff)); }
+    public static string Run(string desktop, string[] commands) {
+        var log = new StringBuilder(); Exception failure = null;
+        var t = new Thread(() => { try { Do(desktop, commands, log); } catch (Exception e) { failure = e; } });
+        t.SetApartmentState(ApartmentState.MTA); t.Start(); t.Join();
+        if (failure != null) log.AppendLine("ERROR " + failure.ToString());
+        return log.ToString();
+    }
+    static void Do(string desktop, string[] commands, StringBuilder log) {
+        var d = OpenDesktop(desktop, 0, false, 0x10000000u);
+        if (d == IntPtr.Zero) throw new Exception("no desktop " + desktop);
+        if (!SetThreadDesktop(d)) throw new Exception("SetThreadDesktop");
+        var windows = new List<IntPtr>();
+        EnumDesktopWindows(d, (h, l) => {
+            var c = new StringBuilder(200); GetClassName(h, c, 200);
+            var s = new StringBuilder(200); GetWindowText(h, s, 200);
+            if (IsWindowVisible(h) && (s.ToString().Contains("CodeNomad") || s.ToString().Contains("Settings"))) windows.Add(h);
+            return true; }, IntPtr.Zero);
+        if (windows.Count == 0) throw new Exception("no window");
+        var w = windows[0]; RECT r; GetClientRect(w, out r);
+        foreach (var command in commands) {
+            var at = command.IndexOf(':'); var verb = at < 0 ? command : command.Substring(0, at); var arg = at < 0 ? "" : command.Substring(at + 1);
+            if (verb == "list") foreach (var h in windows) { var s = new StringBuilder(200); GetWindowText(h, s, 200); RECT q; GetClientRect(h, out q); log.AppendLine(h + " " + s + " " + q.R + "x" + q.B); }
+            else if (verb == "shot") {
+                GetClientRect(w, out r);
+                using (var b = new Bitmap(r.R, r.B, PixelFormat.Format32bppArgb)) {
+                    using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); var ok = PrintWindow(w, dc, 3); g.ReleaseHdc(dc); log.AppendLine("shot " + ok + " " + r.R + "x" + r.B); }
+                    b.Save(arg, ImageFormat.Png);
+                }
+            }
+            else if (verb == "click") { var p = arg.Split(','); var pt = Point(int.Parse(p[0]), int.Parse(p[1]));
+                PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(400); }
+            else if (verb == "on") {
+                var origin = new RECT(); ClientToScreen(w, ref origin); var parts = arg.Split('#'); var nth = parts.Length > 1 ? int.Parse(parts[1]) : 0;
+                var found = AutomationElement.FromHandle(w).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, parts[0]));
+                if (found.Count <= nth) { log.AppendLine("NOT FOUND " + arg); return; }
+                var b = found[nth].Current.BoundingRectangle; var pt = Point((int)(b.X + b.Width / 2) - origin.L, (int)(b.Y + b.Height / 2) - origin.T);
+                PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(600);
+            }
+            else if (verb == "type") { foreach (var ch in arg) { PostMessage(w, 0x102, (IntPtr)ch, (IntPtr)1); Thread.Sleep(15); } Thread.Sleep(300); }
+            else if (verb == "key") { var vk = int.Parse(arg); PostMessage(w, 0x100, (IntPtr)vk, (IntPtr)1); PostMessage(w, 0x101, (IntPtr)vk, unchecked((IntPtr)(int)0xC0000001)); Thread.Sleep(400); }
+            else if (verb == "wait") Thread.Sleep(int.Parse(arg));
+            else if (verb == "close") PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero);
+            else if (verb == "tree") Walk(AutomationElement.FromHandle(w), 0, log);
+        }
+    }
+    static void Walk(AutomationElement e, int depth, StringBuilder log) {
+        var walker = TreeWalker.RawViewWalker;
+        var c = e.Current; var b = c.BoundingRectangle;
+        if (c.Name != "" || depth == 0) log.AppendLine(new string(' ', Math.Min(depth, 8)) + c.ControlType.ProgrammaticName.Replace("ControlType.", "") + " '" + c.Name + "' " + (b.IsEmpty ? "" : (int)b.X + "," + (int)b.Y + " " + (int)b.Width + "x" + (int)b.Height));
+        for (var child = walker.GetFirstChild(e); child != null; child = walker.GetNextSibling(child)) Walk(child, depth + 1, log);
+    }
+}
+'@
+[Drive]::Run($Desktop, $Commands)
