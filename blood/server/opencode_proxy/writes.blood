@@ -410,7 +410,14 @@ fn Job.recheck(j: Job, app: cn.server.App, record: Record) -> str needs { cn.ser
 
 /// The checks that only hold while `held` does, then the request itself.
 fn Job.admitted(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Option<Record>, w: Write, move held: cn.server.worktrees.Entered) needs { cn.server.Machine } fails { Said } {
-    let answer = try j.ready(app, record, w)
+    // No account is chosen for the user while they change one.
+    let manual = is_account_write(j.path.route, j.method)
+    let link = j.link.id
+    if manual { cn.server.provider_usage.accounts.manual_begin(app, link) }
+    defer if manual { cn.server.provider_usage.accounts.manual_end(app, link) }
+    let caller = ex.session()
+    let answer = try j.ready(app, caller, record, w)
+    caller.release_atomic()
     if answer is .Err(x) { leave(app, move held); fail x.clone() }
     let c = cn.server.opencode_wire.call(j.target_of(w.header.is_some()))
     c.method = j.method
@@ -448,7 +455,7 @@ fn Job.admitted(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Op
 }
 
 /// The answer is what an answered permission request becomes once OpenCode takes it.
-fn Job.ready(j: Job, app: cn.server.App, record: Option<Record>, w: Write) -> Option<cn.server.sessions.Answered> needs { cn.server.Machine } fails { Said } {
+fn Job.ready(j: Job, app: cn.server.App, caller: std.sync.Shared<std.sync.Atomic<u8>>, record: Option<Record>, w: Write) -> Option<cn.server.sessions.Answered> needs { cn.server.Machine } fails { Said } {
     for s in w.seen { if (cn.server.opencode.resolve(app, j.workspace, s.0) catch { _ => fail before_send() }) is .Some(o) && o.directory == s.1 { continue }; fail foreign() }
     let given: Option<cn.server.sessions.Answered> = .None
     if w.review is .Some(review) {
@@ -467,6 +474,14 @@ fn Job.ready(j: Job, app: cn.server.App, record: Option<Record>, w: Write) -> Op
     path.push("/environment")
     let put = try j.link.e.fetch(cn.server.opencode_wire.json_call(.Put, path, vars).within(15_000), 1_048_576)
     match put { .Ok(x) => if !x.ok() { fail refused(502, "session_environment_failed") }, .Err(_) => fail refused(502, "session_environment_failed") }
+    // An exhausted account is left before the message leaves.
+    if a != "shell" && cn.server.provider_usage.accounts.before_send(app, caller, j.link.id, j.session ?? "", r.folder) is .Some(denied) {
+        match denied {
+            .SelectionFailed => fail refused(502, "PROVIDER_ACCOUNT_SELECTION_FAILED"),
+            .Unauthorized => fail refused(401, "Unauthorized"),
+            .Unavailable => fail before_send(),
+        }
+    }
     // That took time: the conversation may have moved meanwhile, or taken other rules.
     let fresh = j.recheck(app, r)?
     let now = cn.server.settings.json(fresh)

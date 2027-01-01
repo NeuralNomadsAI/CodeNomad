@@ -127,7 +127,7 @@ pub fn Connection.switch_reported(mut c: Connection, integration: str, id: str) 
 }
 
 /// The service's state. Its functions never hold a lock across a call.
-pub linear struct Service {
+pub struct Service {
     pub accounts: std.sync.Shared<std.sync.Mutex<Accounts>>
     pub google: std.sync.Shared<std.sync.Mutex<cn.server.provider_usage.GoogleTokens>>
 }
@@ -137,6 +137,11 @@ pub fn Service.new() -> Service {
         accounts: std.sync.Shared.new_mutex(Accounts.new()),
         google: std.sync.Shared.new_mutex(cn.server.provider_usage.GoogleTokens.new()),
     }
+}
+
+/// A service whose Google reader shares the Usage display's tokens.
+pub fn Service.sharing(move google: std.sync.Shared<std.sync.Mutex<cn.server.provider_usage.GoogleTokens>>) -> Service {
+    Service { accounts: std.sync.Shared.new_mutex(Accounts.new()), google }
 }
 
 pub fn Service.close(move s: Service) {

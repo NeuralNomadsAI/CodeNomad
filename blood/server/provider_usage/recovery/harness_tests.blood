@@ -41,6 +41,11 @@ priv struct World {
     /// The messages sent into conversations.
     sent: Vec<str>
     hook: Hook = .None
+    /// The waits' file as last written, and what it held when an account was activated and when a message left:
+    /// what a server killed at that moment starts again from.
+    disk: str = ""
+    at_activation: str = ""
+    at_delivery: str = ""
 }
 
 
@@ -195,6 +200,7 @@ priv layer FakeNative(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.ser
         std.sync.Shared.with_mutex(cell, { mut w =>
             w.calls.push("POST $path")
             w.activations += 1
+            w.at_activation = w.disk.clone()
             let parts = path.split("/")
             let id: str = "${parts[3]}"
             // A lost confirmation: the account is switched all the same.
@@ -286,7 +292,14 @@ priv layer FakeTurns(move cell: std.sync.Shared<std.sync.Mutex<World>>): Turns {
     fn acquire() -> Option<u64> { .Some(ENDPOINT) }
     fn drives(session: str) -> Option<bool> { .None }
     fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool {
-        std.sync.Shared.with_mutex(cell, { mut w => w.sent.push(payload.encode()) })
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            w.sent.push(payload.encode())
+            w.at_delivery = w.disk.clone()
+        })
+        true
+    }
+    fn keep(text: str) -> bool {
+        std.sync.Shared.with_mutex(cell, { mut w => w.disk = text.clone() })
         true
     }
 }

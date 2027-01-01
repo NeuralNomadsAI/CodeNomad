@@ -57,9 +57,12 @@ pub struct App {
     pub missions: cn.server.missions.Area
     pub usage: std.sync.Shared<std.sync.Mutex<cn.server.usage.Usage>>
     pub provider_usage: cn.server.provider_usage.Memory
+    /// The account choice and the quota waits.
+    pub accounts: cn.server.provider_usage.accounts.Live
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
+    let provider_usage = cn.server.provider_usage.Memory.new()
     App {
         auth: cn.server.auth.Auth.new(launch.auth),
         devices: cn.server.devices.Devices.new(launch.devices, launch.data),
@@ -106,7 +109,8 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         bridges: cn.server.bridge.Bridges.new(launch.data),
         missions: cn.server.missions.Area.new(launch),
         usage: std.sync.Shared.new_mutex(cn.server.usage.Usage.new()),
-        provider_usage: cn.server.provider_usage.Memory.new(),
+        accounts: cn.server.provider_usage.accounts.Live.new(provider_usage.google.share()),
+        provider_usage: move provider_usage,
     }
 }
 
@@ -156,7 +160,9 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
         missions,
         usage,
         provider_usage,
+        accounts,
     } = move app
+    cn.server.provider_usage.accounts.Live.close(move accounts)
     cn.server.provider_usage.Memory.close(move provider_usage)
     std.sync.Shared.release_mutex(move usage)
     cn.server.bridge.Bridges.close(move bridges)
@@ -232,6 +238,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if cn.server.integrations.route(app, mut ex)? { return true }
     if cn.server.usage.route(app, mut ex) { return true }
     if cn.server.provider_usage.mounted(app, mut ex) { return true }
+    if cn.server.provider_usage.accounts.route(app, mut ex) { return true }
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
@@ -303,6 +310,7 @@ fn publish(app: App, event: str) needs { Machine } { app.feed.emit(event.clone()
 fn heard(app: App, endpoint: u64, kind: str, event: str) needs { Machine } {
     app.wake.observe(kind, opencode_wire.json.str_or(event, ["data", "sessionID"], ""))
     app.direct.hear(endpoint, kind, event)
+    cn.server.provider_usage.accounts.heard(app, endpoint, kind, event)
     // What the voice watcher and the phone alerts read; not the other events, some of which are large.
     if ["server.connected", "session.deleted", "session.step.started", "session.retry.scheduled"].any({ k => k == kind })
         || ["session.execution.", "session.compaction.", "permission.", "form."].any({ k => kind.starts_with(k) }) {
@@ -364,6 +372,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(("extensions.publish_extension_files", fork { extensions.publish_extension_files(app) }))
         tasks.push_linear(("feed.run", fork { app.feed.run(app) }))
         tasks.push_linear(("direct.run", fork { app.direct.run(app) }))
+        tasks.push_linear(("accounts.run", fork { cn.server.provider_usage.accounts.run(app) }))
         tasks.push_linear(("session_instructions.follow", fork { session_instructions.follow(app) }))
         tasks.push_linear(("sessions.run", fork { sessions.run(app) }))
         tasks.push_linear(("agent_tools.run", fork { agent_tools.run(app) }))

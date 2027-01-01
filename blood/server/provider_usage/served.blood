@@ -10,6 +10,7 @@ const NATIVE_BYTES: u64 = 8_388_608
 pub struct Fence {
     pub aliases: Vec<str>
     pub creds: Vec<std.json.Value>
+    pub mark: cn.server.provider_usage.selection.ReadMark
 }
 
 priv fn located(path: str, directory: str) -> str {
@@ -83,12 +84,23 @@ layer Served(app: cn.server.App, link: Option<cn.server.opencode.Link>, until: u
         let creds: Vec<std.json.Value> = []
         for alias in aliases { creds.push(member(auth, alias)) }
         std.sync.Shared.with_mutex(fenced, { mut f =>
-            f.push(Fence { aliases: aliases.clone(), creds: creds.clone() })
+            f.push(Fence { aliases: aliases.clone(), creds: creds.clone(), mark: app.accounts.selection.read_mark(key) })
             f.len()
         })
     }
-    // Nothing rotates accounts here yet, so the credentials themselves are compared: gaps/provider_usage.md.
+    // The credentials are read again only when an account changed since the reading started.
     fn fence_holds(fence: u64, key: u64, directory: str, integration: str) -> bool {
+        let state = std.sync.Shared.with_mutex(fenced, { mut f =>
+            if fence == 0 || fence > f.len() { return Option<cn.server.provider_usage.selection.Freshness>.None }
+            let names = f[fence - 1].aliases.clone()
+            if !integration.is_empty() { names.push(integration.clone()) }
+            .Some(app.accounts.selection.freshness(f[fence - 1].mark, names))
+        })
+        match state {
+            .Some(.Fresh) => return true,
+            .Some(.Recheck) => {},
+            .Some(.Stale) | .None => return false,
+        }
         let answer = native_answer(app, link, until, cn.server.opencode_wire.call("/api/credential"))
         let .Some(found) = answer else { return false }
         if found.0 != 200 || !(member(found.1, "data") is .List { .. }) { return false }
@@ -154,6 +166,49 @@ layer ThisHost(app: cn.server.App): ClaudeHost needs { cn.server.Machine } {
         .Some(done.stdout.clone())
     }
     fn windows() -> bool { std.os.windows() }
+}
+
+/// The Usage reading of a conversation for the server itself, in the open project of `directory`.
+pub fn snapshot_for_session(
+    app: cn.server.App,
+    link: cn.server.opencode.Link,
+    session: str,
+    directory: str,
+    provider: str,
+    model: str,
+) -> Option<std.json.Value> needs { cn.server.Machine } {
+    let requested: str = "${provider.trim()}"
+    if requested.is_empty() { return .None }
+    let endpoint: Option<cn.server.opencode_wire.Endpoint> = .Some(link.e.clone())
+    let (ids, named) = app.open.state.with({ mut tabs =>
+        let ids: Vec<str> = [w.id.clone() for w in tabs.store.workspaces]
+        let named: Option<str> = .None
+        for w in tabs.store.workspaces {
+            if cn.server.settings.text_of(w.location, "directory") == .Some(directory.clone()) { named = .Some(w.id.clone()) }
+        }
+        (ids, named)
+    })
+    let instance = named
+    if instance.is_none() {
+        for id in ids {
+            let owned = provide { cn.server.worktrees.Attached(endpoint.clone()) } { try cn.server.worktrees.owns(app, id, directory) }
+            if owned is .Ok(.Some(_)) { instance = .Some(id.clone()); break }
+        }
+    }
+    let .Some(found) = instance else { return .None }
+    let trimmed: str = "${model.trim()}"
+    let q = Query { instance: found, session: session.clone(), model: if trimmed.is_empty() { .None } else { .Some(trimmed) } }
+    let own = std.sync.Shared.new_atomic(0u8)
+    defer own.release_atomic()
+    let none: Vec<Fence> = []
+    let fenced = std.sync.Shared.new_mutex(move none)
+    defer std.sync.Shared.release_mutex(move fenced)
+    let read = provide {
+        LiveNet(app.launch.env.clone()), ThisHost(app), Served(app, .Some(link.clone()), std.sys.Clock.now() + 8_000_000_000, own, fenced)
+    } {
+        try owned_read(app.provider_usage, q, requested, true)
+    }
+    match read { .Ok(value) => .Some(value.clone()), .Err(_) => .None }
 }
 
 pub fn mounted(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {

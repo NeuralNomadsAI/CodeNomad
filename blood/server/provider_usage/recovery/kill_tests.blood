@@ -1,0 +1,120 @@
+// A server killed at the worst moment: what it starts again from is the waits' file, and OpenCode's own record.
+namespace cn.server.provider_usage.recovery
+
+priv struct Killed {
+    /// The activation had reached OpenCode.
+    switched: bool
+    /// Activations after the server started again.
+    activations: u64
+}
+
+priv fn file(w: std.sync.Shared<std.sync.Mutex<World>>, at_delivery: bool) -> str {
+    std.sync.Shared.with_mutex(w, { mut w => if at_delivery { w.at_delivery.clone() } else { w.at_activation.clone() } })
+}
+
+/// A server that starts on `disk`: nothing else of the one before it is left.
+priv fn restarted(w: std.sync.Shared<std.sync.Mutex<World>>, disk: str) -> (Recovery, cn.server.provider_usage.selection.Service) {
+    std.sync.Shared.with_mutex(w, { mut w =>
+        w.sent = []
+        w.activations = 0
+        w.disk = disk.clone()
+    })
+    let r = Recovery.new()
+    std.sync.Shared.with_mutex(r.waits, { mut waits => waits.load(disk) })
+    (r, cn.server.provider_usage.selection.Service.new())
+}
+
+/// Codex accounts with `one` full, whose refused turn the server switched away from.
+priv fn switched(w: std.sync.Shared<std.sync.Mutex<World>>) {
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        event(s, r, w, "evt_refused", "session.execution.failed", FAILED)
+    }
+    assert active(w) == "two" && sends(w) == 1
+}
+
+test "a server killed during a switch restarts the turn, once" {
+    for row in [Killed { switched: false, activations: 1 }, Killed { switched: true, activations: 0 }] {
+        let w = codex(100, 20, 20)
+        defer std.sync.Shared.release_mutex(move w)
+        switched(w)
+        if !row.switched { pick_by_hand(w, "one") }
+        let (r, s) = restarted(w, file(w, false))
+        defer Recovery.close(move r)
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            wake(s, r, now(w))
+            advance(w, 3 * HOUR)
+            wake(s, r, now(w))
+        }
+        assert sends(w) == 1 && active(w) == "two"
+        assert std.sync.Shared.with_mutex(w, { mut w => w.activations }) == row.activations
+        assert waiting(r).is_none()
+    }
+}
+
+test "a server killed after the restart left does not send it again" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    switched(w)
+    let disk = file(w, true)
+    assert disk.contains(SESSION)
+    // OpenCode holds the message by now.
+    std.sync.Shared.with_mutex(w, { mut w =>
+        w.messages = "[{\"id\":\"msg_2_quota\",\"type\":\"synthetic\",\"metadata\":{\"source\":\"codenomad.quota-restart\",\"waited\":false}},{\"id\":\"msg_2\",\"type\":\"assistant\",\"error\":{\"type\":\"provider.quota\"}}]"
+    })
+    let (r, s) = restarted(w, disk)
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        wake(s, r, now(w))
+    }
+    assert sends(w) == 0 && waiting(r).is_none()
+}
+
+test "a wait is on disk before any timer, and a server started on it restarts the turn once" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    {
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            refuse_full(s, r, w)
+        }
+    }
+    let disk = std.sync.Shared.with_mutex(w, { mut w => w.disk.clone() })
+    assert disk.contains(SESSION) && !disk.contains("pending")
+    let (r, s) = restarted(w, disk)
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let due = at(r)
+    for id in ["one", "two", "three"] { meter(w, id, 5) }
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        wake(s, r, due - 1)
+        assert sends(w) == 0
+        wake(s, r, due)
+        wake(s, r, due)
+    }
+    assert sends(w) == 1 && waiting(r).is_none()
+}
+
+test "auto-select turned off before the server starts again leaves the accounts alone" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    switched(w)
+    pick_by_hand(w, "one")
+    let (r, s) = restarted(w, file(w, false))
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    std.sync.Shared.with_mutex(w, { mut w => w.policy = "{\"autoSelect\":{\"openai\":false}}" })
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        wake(s, r, now(w))
+    }
+    assert active(w) == "one" && sends(w) == 0 && waiting(r).is_none()
+    assert std.sync.Shared.with_mutex(w, { mut w => w.activations }) == 0
+}

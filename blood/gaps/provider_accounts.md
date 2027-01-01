@@ -1,7 +1,12 @@
-- Not served yet: `GET`/`PUT /api/workspaces/:id/provider-accounts/:integration` and `DELETE /api/quota-waits/:session`. `App` holds no OpenCode connection, settings store or workspace list. The handlers call `selection.account_snapshot`, `valid_request`, `may_write` and `Recovery.cancel`, `policy_written`.
-- No live layer for `selection.Native`, `selection.Host` or `recovery.Turns`: they need the OpenCode client, settings, workspaces and Direct delivery.
-- The waits' timer is not run: the host loads `quota-waits.json` with `Waits.load`, then loops `Waits.unsaved`, `announcement`, `pause` and `recovery.wake`, woken early when `observe` or `run` changes them.
-- The event bridge does not call `recovery.observe`, nor the proxy `before_send` and `manual_begin`/`manual_end`; the session environment does not use `any_enabled_in`.
+# provider_accounts
+
+The account choice and the quota recovery are in `server/provider_usage/selection/` and `recovery/`, their wiring and routes in `accounts/`. `tools/compare-accounts.ps1` plays one scenario on both servers, with kills.
+
+## Differences from the Rust server
+
+- A stopped turn is written to `quota-waits.json` before the account changes (a row marked `pending`, not announced), so a server killed during the switch still restarts it. Rust forgets it.
 - A choice is not cut at 15 s while a call is out: the deadline is checked after each call, and each call has its own transport timeout.
 - A caller waits for the connection's turn by polling every 10 ms: `std.sync.Mutex` has no timed lock.
-- Not ported: the settings write fences of the `PUT` route (settings area) and the Rust tests that hang a provider or an activation: the fake runs on one task.
+- The work of the event stream runs on eight workers; Rust starts a task for each.
+- The `PUT` route checks the folder's ownership before the write, not again under the settings lock.
+- The Rust tests that hang a provider or an activation are not ported: the fake runs on one task.

@@ -11,6 +11,8 @@ pub const RESTART_TEXT: str = "The previous turn stopped on the account's quota.
 /// Before trying again when the conversation or its account could not be checked: doubled at each try, up to the second.
 const AGAIN_MS: u64 = 60000
 const AGAIN_MAX_MS: u64 = 1800000
+/// When the timer takes up a refusal whose handling never finished, on a server that is still running.
+const PENDING_MS: u64 = 120000
 
 /// What refused turns and waits need from the rest of the server, beside the account choice's services.
 pub service Turns {
@@ -23,18 +25,30 @@ pub service Turns {
     /// Sends the synthetic message `payload` behind the gates of a Direct reply. The host asks `still_wanted` right
     /// before the message leaves. False when it did not go.
     fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool;
+    /// Writes the waits' file whole. False when it could not.
+    fn keep(text: str) -> bool;
 }
 
 /// The waits, beside the account choice's state.
-pub linear struct Recovery {
+pub struct Recovery {
     pub waits: std.sync.Shared<std.sync.Mutex<Waits>>
+    /// One writer of the file at a time, so that an older state never replaces a newer one.
+    priv saving: std.sync.Semaphore
 }
 
-pub fn Recovery.new() -> Recovery { Recovery { waits: std.sync.Shared.new_mutex(Waits.new()) } }
+pub fn Recovery.new() -> Recovery { Recovery { waits: std.sync.Shared.new_mutex(Waits.new()), saving: std.sync.Semaphore.new(1) } }
 
 pub fn Recovery.close(move r: Recovery) {
-    let Recovery { waits } = move r
+    let Recovery { waits, saving: _ } = move r
     std.sync.Shared.release_mutex(move waits)
+}
+
+/// Writes the waits that changed.
+pub fn Recovery.save(r: Recovery) needs { Turns } {
+    r.saving.acquire(1)
+    defer r.saving.release(1)
+    let .Some(text) = std.sync.Shared.with_mutex(r.waits, { mut w => w.unsaved() }) else { return }
+    if Turns.keep(text) { std.sync.Shared.with_mutex(r.waits, { mut w => w.kept(text) }) }
 }
 
 /// Whether nothing arrived since `since` that cancels the restart of this conversation.
@@ -57,7 +71,7 @@ pub fn Recovery.policy_written(r: Recovery, s: cn.server.provider_usage.selectio
 pub enum Point {
     Unreadable
     Nothing
-    At { failed: str, model: std.json.Value }
+    At { failed: str, model: std.json.Value, error: std.json.Value, directory: str }
 }
 
 /// The failed step to restart from, among `newest_first` messages. None for a subagent (its parent receives the
@@ -110,8 +124,12 @@ priv fn point(
     // The inbox first: what leaves it between the two reads shows in the messages.
     let .Some(inbox) = cn.server.provider_usage.selection.native_session_list(endpoint, session, "inbox") else { return .Unreadable }
     let .Some(messages) = cn.server.provider_usage.selection.native_session_list(endpoint, session, "message?order=desc&limit=20") else { return .Unreadable }
-    let .Some(failed) = restart_point(record, driven, inbox, messages, waited) else { return .Nothing }
-    .At { failed: failed.clone(), model: cn.server.settings.at(record, "model") }
+    let .Some(failed) = restart_point(record, driven, inbox, messages.clone(), waited) else { return .Nothing }
+    let error: std.json.Value = .Null
+    for message in messages {
+        if cn.server.settings.text_of(message, "id") == .Some(failed.clone()) { error = cn.server.settings.at(message, "error") }
+    }
+    .At { failed: failed.clone(), model: cn.server.settings.at(record, "model"), error, directory: directory.clone() }
 }
 
 /// Sends the one message that resumes a failed root turn, unless anything else already moved the conversation or it left
@@ -130,7 +148,7 @@ priv fn restart(
     match at {
         .Unreadable => return false,
         .Nothing => return true,
-        .At { failed: id, model } => {
+        .At { failed: id, model, .. } => {
             if !noted.is_on(model) { return true }
             failed = id.clone()
         }
@@ -169,23 +187,43 @@ pub fn handle_refusal(
     let usage_only = adapter.is_none()
     let integration = if adapter is .Some(spec) { spec.integration.clone() } else { provider_id.clone() }
     let noted = Wait { at: 0, due: 0, tries: 0, integration, usage_only, provider: provider_id.clone(), model: model_id.clone() }
+    // A stopped turn is on disk before anything changes: a server killed meanwhile takes it up again.
+    if ask == .Stopped {
+        let account = if usage_only { "" } else { active_account(endpoint, noted.integration, directory) ?? "" }
+        let at = cn.server.provider_usage.Net.now_ms() + PENDING_MS
+        let row = Wait { at, due: at, pending: true, account, ..noted.clone() }
+        std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move row, since) })
+        r.save()
+    }
     let decision = decide_retry(s, endpoint, session, record, error, ask)
     if ask == .Server { return }
+    let done = true
     match decision {
-        .Retry { .. } => {
-            let _ = restart(r, endpoint, session, false, noted, since)
-        }
+        // A restart that could not be checked or sent stays pending, and the timer tries it.
+        .Retry { .. } => done = restart(r, endpoint, session, false, noted, since),
         .Wait { delay_ms } => {
             // Kept unless it was cancelled meanwhile.
-            let found = point(endpoint, session, true)
-            let .At { model: now_on, .. } = found else { return }
-            if !noted.is_on(now_on) { return }
-            let at = cn.server.provider_usage.Net.now_ms() + delay_ms
-            let wait = Wait { at, due: at, ..noted }
-            std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move wait, since) })
+            match point(endpoint, session, true) {
+                .At { model: now_on, .. } => if noted.is_on(now_on) {
+                    let at = cn.server.provider_usage.Net.now_ms() + delay_ms
+                    let wait = Wait { at, due: at, ..noted }
+                    std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move wait, since) })
+                },
+                .Unreadable => done = false,
+                .Nothing => {}
+            }
         }
         .Keep | .Stop => {}
     }
+    if done { std.sync.Shared.with_mutex(r.waits, { mut w => w.handled(session) }) }
+    r.save()
+}
+
+priv fn active_account(endpoint: u64, integration: str, directory: str) -> Option<str> needs { cn.server.provider_usage.selection.Native } {
+    let .Some(binding) = cn.server.provider_usage.selection.native_integration(endpoint, integration, directory) else { return .None }
+    let connections = cn.server.provider_usage.selection.connections_of(binding)
+    if connections.is_empty() { return .None }
+    cn.server.settings.text_of(connections[0], "id")
 }
 
 /// The check before the restart of a provider without accounts to choose from: a fresh Usage reading. An unreadable one
@@ -221,10 +259,19 @@ pub fn resume(
     let again = std.num.min(AGAIN_MS << std.num.min(wait.tries, 5), AGAIN_MAX_MS)
     let later = Wait { at: now + again, tries: wait.tries + 1, ..wait.clone() }
     let .Some(endpoint) = Turns.acquire() else { return .Some(move later) }
-    match point(endpoint, session, true) {
+    // A pending row stands for a restart at once, which the guard against repeats treats as such.
+    let waited = !wait.pending
+    match point(endpoint, session, waited) {
         .Unreadable => return .Some(move later),
         .Nothing => return .None,
-        .At { model, .. } => if !wait.is_on(model) { return .None },
+        .At { model, error, directory, .. } => {
+            if !wait.is_on(model) { return .None }
+            // The server was killed before the account changed: the refusal is handled as when it arrived.
+            if wait.pending && (wait.usage_only || active_account(endpoint, wait.integration, directory) == .Some(wait.account.clone())) {
+                handle_refusal(s, r, endpoint, session, error, .Stopped, since)
+                return .Some(move later)
+            }
+        },
     }
     let checked = if wait.usage_only {
         quota_back(endpoint, session, wait, now)
@@ -232,7 +279,7 @@ pub fn resume(
         cn.server.provider_usage.selection.before_restart(s, endpoint, session)
     }
     match checked {
-        .Ready => if restart(r, endpoint, session, true, wait, since) { .None } else { .Some(move later) },
+        .Ready => if restart(r, endpoint, session, waited, wait, since) { .None } else { .Some(move later) },
         .Later => .Some(move later),
         .AllFull(reset_at) => {
             let active = SnapshotReset { exhausted: true, reset_at }

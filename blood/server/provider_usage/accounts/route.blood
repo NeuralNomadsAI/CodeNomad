@@ -1,0 +1,175 @@
+// `GET`/`PUT /api/workspaces/{id}/provider-accounts/{integration}` and `DELETE /api/quota-waits/{session}`.
+namespace cn.server.provider_usage.accounts
+
+const MAX_WRITE_BODY: u64 = 65536
+
+priv struct Asked {
+    directory: str
+    enabled: bool = false
+}
+
+priv struct Denial { status: u16, message: str }
+priv fn denied(status: u16, message: str) -> Denial { Denial { status, message: message.clone() } }
+priv fn invalid() -> Denial { denied(400, "Invalid provider accounts request") }
+priv fn unavailable() -> Denial { denied(503, "Provider accounts unavailable") }
+priv fn foreign() -> Denial { denied(403, "Location does not belong to workspace") }
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    if ex.on(.Delete, "/api/quota-waits/:session") {
+        // The user does not want the conversation restarted.
+        app.accounts.recovery.cancel(ex.params[0])
+        let own = std.sync.Shared.new_atomic(0u8)
+        defer own.release_atomic()
+        provide { Turns(app) } { app.accounts.recovery.save() }
+        let _ = app.accounts.changed.try_send(true)
+        ex.send(204, "", [])
+        return true
+    }
+    let path = "/api/workspaces/:id/provider-accounts/:integration"
+    let read = ex.on(.Get, path)
+    if !read && !ex.on(.Put, path) { return false }
+    ex.set("cache-control", "no-store")
+    let workspace = ex.params[0].clone()
+    let integration = ex.params[1].clone()
+    let answer = if read { try get(app, ex, workspace, integration) } else { try put(app, mut ex, workspace, integration) }
+    match answer {
+        .Ok(body) => ex.json(200, body.encode()),
+        .Err(x) => {
+            let body = cn.server.settings.obj()
+            cn.server.settings.put(mut body, "error", cn.server.settings.jstr(x.message))
+            ex.json(x.status, body.encode())
+        }
+    }
+    true
+}
+
+/// `directory` alone, as a form encodes it.
+priv fn directory_of(query: str) -> Option<str> {
+    let found: Option<str> = .None
+    for part in query.split("&") {
+        if part.is_empty() { continue }
+        let cut = part.find("=") ?? part.len()
+        let name = form_decoded(part[0..cut].clone())
+        if name != "directory" || found.is_some() { return .None }
+        found = .Some(form_decoded(if cut == part.len() { "" } else { part[cut + 1..part.len()].clone() }))
+    }
+    found
+}
+
+priv fn form_decoded(raw: str) -> str {
+    let out = ""
+    std.url.decode_component(raw.replace("+", " "), mut out) catch { std.Malformed { .. } => return raw.clone() }
+    out
+}
+
+priv struct Place {
+    link: cn.server.opencode.Link
+    directory: str
+    checkout: str
+}
+
+/// The folder of `directory` in an open project that owns it, on the OpenCode in use.
+priv fn place(app: cn.server.App, workspace: str, directory: str) -> Place needs { cn.server.Machine } fails { Denial } {
+    if !app.open.state.with({ mut tabs => tabs.store.index(workspace).is_some() }) { fail denied(404, "Workspace not found") }
+    let acquired = try app.opencode.acquire(std.sys.Clock.now() + NATIVE_MS * 1_000_000)
+    let .Ok(link) = move acquired else { fail unavailable() }
+    let (owned, checkout) = owned_folder(app, link, workspace, directory)?
+    Place { link: move link, directory: owned, checkout }
+}
+
+priv fn owned_folder(app: cn.server.App, link: cn.server.opencode.Link, workspace: str, directory: str) -> (str, str)
+    needs { cn.server.Machine } fails { Denial } {
+    let endpoint: Option<cn.server.opencode_wire.Endpoint> = .Some(link.e.clone())
+    let found = provide { cn.server.worktrees.Attached(endpoint) } { try cn.server.worktrees.resolve(app, workspace, directory, false) }
+    match found {
+        .Ok(.Some(owned)) => (owned.directory.clone(), owned.checkout.clone()),
+        _ => fail foreign(),
+    }
+}
+
+priv fn snapshot(
+    app: cn.server.App,
+    session: std.sync.Shared<std.sync.Atomic<u8>>,
+    at: Place,
+    integration: str,
+) -> cn.server.provider_usage.selection.Snapshot needs { cn.server.Machine } fails { Denial } {
+    let result = provide {
+        Opencode(app), Served(app, session, ""), cn.server.provider_usage.LiveNet(app.launch.env.clone())
+    } {
+        try cn.server.provider_usage.selection.account_snapshot(at.link.id, integration, at.directory)
+    }
+    match result { .Ok(found) => found, .Err(_) => fail unavailable() }
+}
+
+priv fn get(app: cn.server.App, ex: cn.server.Ex, workspace: str, integration: str) -> std.json.Value
+    needs { cn.server.Machine } fails { Denial } {
+    let .Some(directory) = directory_of(ex.query) else { fail invalid() }
+    if !cn.server.provider_usage.selection.valid_request(workspace, integration, directory) { fail invalid() }
+    let session = ex.session()
+    defer session.release_atomic()
+    let at = place(app, workspace, directory)?
+    let found = snapshot(app, session, at, integration)?
+    let (again, checkout) = owned_folder(app, at.link, workspace, at.directory)?
+    if again != at.directory || checkout != at.checkout { fail foreign() }
+    if !cn.server.admitted(session) { fail denied(401, "Unauthorized") }
+    found.json()
+}
+
+priv fn input(app: cn.server.App, mut ex: cn.server.Ex) -> Asked needs { cn.server.Machine } fails { Denial } {
+    let kind = ex.header("content-type") ?? ""
+    let head = "application/json".len()
+    if kind.len() < head || !kind.is_char_boundary(head) || !kind[0..head].eq_ignore_ascii_case("application/json")
+        || kind.len() > head && (std.text.is_ascii_alnum(kind.byte(head)) || kind.byte(head) == '_') {
+        fail invalid()
+    }
+    let raw = try ex.body(MAX_WRITE_BODY)
+    let .Ok(bytes) = move raw else { fail invalid() }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse_bytes(bytes.view_of())
+    let .Some(body) = parsed else { fail invalid() }
+    let keys = cn.server.settings.keys_of(body)
+    if keys.len() != 2 { fail invalid() }
+    let .Some(directory) = cn.server.settings.text_of(body, "directory") else { fail invalid() }
+    let .Some(enabled) = cn.server.settings.at(body, "enabled").as_bool() else { fail invalid() }
+    Asked { directory, enabled }
+}
+
+priv fn put(app: cn.server.App, mut ex: cn.server.Ex, workspace: str, integration: str) -> std.json.Value
+    needs { cn.server.Machine } fails { Denial } {
+    let asked = input(app, mut ex)?
+    if !cn.server.provider_usage.selection.valid_request(workspace, integration, asked.directory) { fail invalid() }
+    let session = ex.session()
+    defer session.release_atomic()
+    let at = place(app, workspace, asked.directory)?
+    // No worktree is deleted under the write.
+    let identity = cn.server.worktrees.worktree_identity(at.checkout)
+    let admission = app.open.state.with({ mut tabs => tabs.fence.enter([identity.clone()]) })
+    let .Ok(entered) = move admission else { fail denied(409, "Worktree deletion is in progress") }
+    defer app.open.state.with({ mut tabs => tabs.fence.leave(move entered) })
+    let found = snapshot(app, session, at, integration)?
+    if !cn.server.admitted(session) { fail denied(401, "Unauthorized") }
+    if !cn.server.provider_usage.selection.may_write(found, integration, asked.enabled) {
+        fail denied(409, "Automatic account selection unavailable")
+    }
+    let (again, checkout) = owned_folder(app, at.link, workspace, at.directory)?
+    if again != at.directory || checkout != at.checkout { fail foreign() }
+    let row = cn.server.settings.obj()
+    cn.server.settings.put(mut row, integration, cn.server.settings.jbool(asked.enabled))
+    let patch = cn.server.settings.obj()
+    cn.server.settings.put(mut patch, "autoSelect", move row)
+    let saved = try app.settings.patch_checked(.Config, "providerAccounts", patch,
+        { _, _ => if cn.server.admitted(session) { Option<cn.server.settings.Failure>.None } else { .Some(.Unreadable) } },
+        { value =>
+            app.accounts.selection.note_policy_change()
+            cn.server.settings.announce(app, .Config, "providerAccounts", value)
+        })
+    let .Ok(_) = move saved else { fail unavailable() }
+    if !asked.enabled {
+        app.accounts.recovery.policy_written(app.accounts.selection, integration, false)
+        provide { Turns(app) } { app.accounts.recovery.save() }
+        let _ = app.accounts.changed.try_send(true)
+    }
+    if !cn.server.admitted(session) { fail denied(401, "Unauthorized") }
+    let out = found.json()
+    cn.server.settings.put(mut out, "enabled", cn.server.settings.jbool(asked.enabled))
+    out
+}

@@ -58,6 +58,5 @@ Rust one does. Alone, Blood answers them.
 
 ## Routes the program does not call, also missing
 
-- `GET|PUT api/workspaces/{id}/provider-accounts/{x}`, `DELETE api/quota-waits/{x}` · server-usage (logic ported, no route)
 - `GET|POST api/desktop/update`, `POST api/server/update` · server-core (not ported by decision)
 - `GET api/remote-servers/ssh-hosts` · server-previews (SSH not ported, gaps/previews.md)

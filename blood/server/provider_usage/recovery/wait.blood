@@ -26,6 +26,11 @@ pub struct Wait {
     /// A conversation on another model by then is left alone.
     pub provider: str
     pub model: str
+    /// The refusal is still being handled: this row keeps it from being forgotten by a server killed meanwhile.
+    /// Clients are not told.
+    pub pending: bool = false
+    /// The account active when a pending row was written, empty without accounts to choose from.
+    pub account: str = ""
 }
 
 /// Whether a conversation's `model`, as OpenCode gives it, is still the one that was refused.
@@ -43,6 +48,10 @@ priv fn Wait.json(w: Wait) -> std.json.Value {
     cn.server.settings.put(mut out, "usage_only", cn.server.settings.jbool(w.usage_only))
     cn.server.settings.put(mut out, "provider", cn.server.settings.jstr(w.provider))
     cn.server.settings.put(mut out, "model", cn.server.settings.jstr(w.model))
+    if w.pending {
+        cn.server.settings.put(mut out, "pending", cn.server.settings.jbool(true))
+        cn.server.settings.put(mut out, "account", cn.server.settings.jstr(w.account))
+    }
     out
 }
 
@@ -54,7 +63,9 @@ priv fn wait_of(v: std.json.Value) -> Option<Wait> {
     let .Some(provider) = cn.server.settings.text_of(v, "provider") else { return .None }
     let .Some(model) = cn.server.settings.text_of(v, "model") else { return .None }
     let usage_only = cn.server.settings.at(v, "usage_only").as_bool() ?? false
-    .Some(Wait { at, due, tries, integration, usage_only, provider, model })
+    let pending = cn.server.settings.at(v, "pending").as_bool() ?? false
+    let account = cn.server.settings.text_of(v, "account") ?? ""
+    .Some(Wait { at, due, tries, integration, usage_only, provider, model, pending, account })
 }
 
 pub struct Waits {
@@ -108,6 +119,12 @@ pub fn Waits.set(mut w: Waits, session: str, move wait: Wait, since: u64) {
     }
 }
 
+/// The refusal was handled and left nothing to do.
+pub fn Waits.handled(mut w: Waits, session: str) {
+    let mut_pending = if w.rows.get_view(session) is .Some(found) { found.pending } else { false }
+    if mut_pending { let _ = w.rows.remove(session) }
+}
+
 pub fn Waits.get(w: Waits, session: str) -> Option<Wait> {
     if w.rows.get_view(session) is .Some(found) { return .Some(found.clone().to_owned()) }
     .None
@@ -136,28 +153,33 @@ priv fn Waits.sessions_of(w: Waits) -> Vec<str> {
     out
 }
 
-/// The rows, as the file holds them and the clients receive them.
-pub fn Waits.json(w: Waits) -> std.json.Value {
+/// The rows as the file holds them, with the pending ones, or as the clients receive them.
+pub fn Waits.json(w: Waits, pending: bool) -> std.json.Value {
     let out = cn.server.settings.obj()
     for session in w.sessions_of() {
-        if w.rows.get_view(session) is .Some(wait) { cn.server.settings.put(mut out, session, wait.json()) }
+        if w.rows.get_view(session) is .Some(wait) && (pending || !wait.pending) {
+            cn.server.settings.put(mut out, session, wait.json())
+        }
     }
     out
 }
 
-/// Takes in what the file holds, less what was cancelled before it was read.
+/// Takes in what the file holds, less what was cancelled before it was read. Whoever was handling a pending row is
+/// gone: it is taken up at once.
 pub fn Waits.load(mut w: Waits, text: str) {
     let saved: std.json.Value = std.json.Value.parse(text) ?? .Null
     for session in cn.server.settings.keys_of(saved) {
         let .Some(wait) = wait_of(cn.server.settings.at(saved, session)) else { return }
-        if !w.cancelled(0, session, wait.integration) && !w.rows.contains(session) { w.rows.insert(session.clone(), move wait) }
+        if w.cancelled(0, session, wait.integration) || w.rows.contains(session) { continue }
+        let at = if wait.pending { 0 } else { wait.at }
+        w.rows.insert(session.clone(), Wait { at, ..move wait })
     }
-    w.saved = w.json().encode()
+    w.saved = w.json(true).encode()
 }
 
 /// The text to write, when the rows differ from what the file holds. `kept` confirms the write.
 pub fn Waits.unsaved(w: Waits) -> Option<str> {
-    let text = w.json().encode()
+    let text = w.json(true).encode()
     if text == w.saved { .None } else { .Some(text) }
 }
 
@@ -165,7 +187,7 @@ pub fn Waits.kept(mut w: Waits, text: str) { w.saved = text.clone() }
 
 /// The `storage.stateChanged` event to announce, when the rows changed since the last one.
 pub fn Waits.announcement(mut w: Waits) -> Option<std.json.Value> {
-    let rows = w.json()
+    let rows = w.json(false)
     let text = rows.encode()
     if text == w.shown { return .None }
     w.shown = move text

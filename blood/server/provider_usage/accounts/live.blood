@@ -1,0 +1,226 @@
+// Provider accounts in the running server: the account choice and the quota waits over OpenCode, the settings, the
+// projects and Direct delivery. Events only queue work; workers do it and one timer restarts at the reset.
+namespace cn.server.provider_usage.accounts
+
+const NATIVE_MS: u64 = 15000
+const NATIVE_BYTES: u64 = 8_388_608
+const STOP_LOOK_NS: u64 = 1_000_000_000
+const WORKERS: u64 = 8
+
+pub struct Live {
+    pub selection: cn.server.provider_usage.selection.Service
+    pub recovery: cn.server.provider_usage.recovery.Recovery
+    /// Work the event stream asks for.
+    priv jobs: std.sync.Channel<cn.server.provider_usage.recovery.Job>
+    /// The waits changed: the timer writes, announces and sleeps anew.
+    priv changed: std.sync.Channel<bool>
+}
+
+pub fn Live.new(move google: std.sync.Shared<std.sync.Mutex<cn.server.provider_usage.GoogleTokens>>) -> Live {
+    Live {
+        selection: cn.server.provider_usage.selection.Service.sharing(move google),
+        recovery: cn.server.provider_usage.recovery.Recovery.new(),
+        jobs: std.sync.Channel.unbounded<cn.server.provider_usage.recovery.Job>(),
+        changed: std.sync.Channel.new<bool>(1),
+    }
+}
+
+pub fn Live.close(move l: Live) {
+    let Live { selection, recovery, jobs, changed } = move l
+    cn.server.provider_usage.selection.Service.close(move selection)
+    cn.server.provider_usage.recovery.Recovery.close(move recovery)
+    jobs.release()
+    changed.release()
+}
+
+// ---- The services
+
+layer Opencode(app: cn.server.App): cn.server.provider_usage.selection.Native needs { cn.server.Machine } {
+    fn current(endpoint: u64) -> bool { app.opencode.is_current(endpoint) }
+    fn get(endpoint: u64, path: str) -> Option<std.json.Value> {
+        let .Some((status, body)) = asked(app, endpoint, cn.server.opencode_wire.call(path)) else { return .None }
+        if status != 200 { return .None }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(body)
+        parsed
+    }
+    fn post(endpoint: u64, path: str) -> Option<u64> {
+        let c = cn.server.opencode_wire.call(path)
+        c.method = .Post
+        let .Some((status, _)) = asked(app, endpoint, move c) else { return .None }
+        .Some(status)
+    }
+}
+
+priv fn asked(app: cn.server.App, endpoint: u64, move call: cn.server.opencode_wire.Call) -> Option<(u64, str)> needs { cn.server.Machine } {
+    let .Some(link) = app.opencode.link() else { return .None }
+    if link.id != endpoint { return .None }
+    match move try link.e.fetch((move call).within(NATIVE_MS), NATIVE_BYTES) {
+        .Ok(reply) => .Some((reply.status.to_u64(), reply.text())),
+        .Err(failed) => {
+            app.opencode.failed(link, failed.why)
+            .None
+        }
+    }
+}
+
+/// `session` is the caller's, the server's own work having one that never ends; `folder` the one a send was
+/// admitted in, empty for the server's own work.
+layer Served(app: cn.server.App, session: std.sync.Shared<std.sync.Atomic<u8>>, folder: str): cn.server.provider_usage.selection.Host
+    needs { cn.server.Machine } {
+    fn principal_live() -> bool { cn.server.admitted(session) }
+    fn policy() -> std.json.Value { app.settings.owner(.Config, "providerAccounts") }
+    fn owns(directory: str) -> bool {
+        (folder.is_empty() || directory == folder) && cn.server.direct.target_of(app, directory).is_some()
+    }
+    fn sleep(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+}
+
+layer Turns(app: cn.server.App): cn.server.provider_usage.recovery.Turns needs { cn.server.Machine } {
+    fn snapshot(endpoint: u64, session: str, directory: str, provider: str, model: str) -> Option<std.json.Value> {
+        let .Some(link) = app.opencode.link() else { return .None }
+        if link.id != endpoint { return .None }
+        cn.server.provider_usage.snapshot_for_session(app, link, session, directory, provider, model)
+    }
+    fn acquire() -> Option<u64> {
+        match try app.opencode.acquire(std.sys.Clock.now() + NATIVE_MS * 1_000_000) {
+            .Ok(link) => .Some(link.id),
+            .Err(_) => .None,
+        }
+    }
+    fn drives(session: str) -> Option<bool> { app.missions.missions.drives(session) }
+    fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool {
+        let sent = provide { cn.server.direct.Host.Served(app) } {
+            try cn.server.direct.send_guarded(cn.server.direct.SERVER, endpoint, session, "POST", "synthetic", payload.encode(), false) { =>
+                if app.accounts.recovery.still_wanted(since, session, integration) { Option<cn.server.direct.Failure>.None }
+                else { .Some(cn.server.direct.unavailable("the conversation moved on")) }
+            }
+        }
+        match sent {
+            .Ok(_) => true,
+            .Err(failed) => {
+                app.log.write(.Warn, "accounts", "A turn stopped on quota was not restarted: ${failed.message}")
+                false
+            }
+        }
+    }
+    fn keep(text: str) -> bool {
+        match try cn.server.fs_util.write_private(file(app), std.bytes.of_str(text)) {
+            .Ok(_) => true,
+            .Err(_) => {
+                app.log.write(.Warn, "accounts", "A quota wait was not saved")
+                false
+            }
+        }
+    }
+}
+
+priv fn file(app: cn.server.App) -> str { std.path.join(app.launch.data, cn.server.provider_usage.recovery.FILE) }
+
+// ---- The events
+
+priv fn followed(kind: str) -> bool {
+    kind.starts_with("session.execution.") || kind.starts_with("session.step.") || kind == "session.retry.scheduled"
+        || kind == "session.archived" || kind == "session.deleted" || kind == "credential.switched"
+}
+
+/// An event of OpenCode's stream: what it changes at once is done here, the rest by `run`.
+pub fn heard(app: cn.server.App, endpoint: u64, kind: str, event: str) needs { cn.server.Machine } {
+    if !followed(kind) { return }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(event)
+    let .Some(value) = parsed else { return }
+    let own = std.sync.Shared.new_atomic(0u8)
+    defer own.release_atomic()
+    provide { Served(app, own, ""), cn.server.provider_usage.LiveNet(app.launch.env.clone()) } {
+        let found = cn.server.provider_usage.recovery.observe(app.accounts.selection, app.accounts.recovery, endpoint, value)
+        for job in move found { let _ = app.accounts.jobs.send(move job) }
+    }
+    let _ = app.accounts.changed.try_send(true)
+}
+
+/// Does the queued work and restarts the conversations whose time came, until the server stops.
+pub fn run(app: cn.server.App) needs { cn.server.Machine } {
+    let saved: Option<str> = try std.sys.Fs.read_text(file(app))
+    if saved is .Some(text) { std.sync.Shared.with_mutex(app.accounts.recovery.waits, { mut w => w.load(text) }) }
+    scope {
+        let end = fork {
+            while app.pause(STOP_LOOK_NS) {}
+            app.accounts.jobs.close()
+            app.accounts.changed.close()
+        }
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..WORKERS { workers.push_linear(fork { work(app) }) }
+        timer(app)
+        end.join_ok()
+        for one in move workers { one.join_ok() }
+    }
+}
+
+priv fn work(app: cn.server.App) needs { cn.server.Machine } {
+    let own = std.sync.Shared.new_atomic(0u8)
+    defer own.release_atomic()
+    provide {
+        Opencode(app), Served(app, own, ""), Turns(app), cn.server.provider_usage.LiveNet(app.launch.env.clone())
+    } {
+        loop {
+            let job = match app.accounts.jobs.recv() catch { std.sync.ChannelClosed {} => break } { next => next }
+            cn.server.provider_usage.recovery.run(app.accounts.selection, app.accounts.recovery, move job)
+            let _ = app.accounts.changed.try_send(true)
+        }
+    }
+}
+
+priv fn timer(app: cn.server.App) needs { cn.server.Machine } {
+    let own = std.sync.Shared.new_atomic(0u8)
+    defer own.release_atomic()
+    provide {
+        Opencode(app), Served(app, own, ""), Turns(app), cn.server.provider_usage.LiveNet(app.launch.env.clone())
+    } {
+        let waits = app.accounts.recovery.waits
+        while !app.stops() {
+            app.accounts.recovery.save()
+            if std.sync.Shared.with_mutex(waits, { mut w => w.announcement() }) is .Some(event) {
+                cn.server.publish(app, event.encode())
+            }
+            let now = cn.server.provider_usage.Net.now_ms()
+            let pause = std.sync.Shared.with_mutex(waits, { mut w => w.pause(now) })
+            match app.accounts.changed.recv_timeout(pause * 1_000_000) {
+                .Ok(_) => continue,
+                .Err(.Timeout) => (),
+                .Err(_) => break,
+            }
+            cn.server.provider_usage.recovery.wake(app.accounts.selection, app.accounts.recovery, cn.server.provider_usage.Net.now_ms())
+        }
+    }
+}
+
+// ---- What the proxy asks
+
+/// Before a prompt or a command of `session`, admitted in `folder`, is forwarded.
+pub fn before_send(
+    app: cn.server.App,
+    caller: std.sync.Shared<std.sync.Atomic<u8>>,
+    endpoint: u64,
+    session: str,
+    folder: str,
+) -> Option<cn.server.provider_usage.selection.Denied> needs { cn.server.Machine } {
+    let result = provide {
+        Opencode(app), Served(app, caller, folder), cn.server.provider_usage.LiveNet(app.launch.env.clone())
+    } {
+        try cn.server.provider_usage.selection.before_send(app.accounts.selection, endpoint, session)
+    }
+    match result { .Ok(_) => .None, .Err(denied) => .Some(denied) }
+}
+
+/// Around a change of account the user asks for: no choice is made meanwhile. Each `manual_begin` has one
+/// `manual_end`.
+pub fn manual_begin(app: cn.server.App, endpoint: u64) needs { cn.server.Machine } {
+    let own = std.sync.Shared.new_atomic(0u8)
+    defer own.release_atomic()
+    provide { Served(app, own, ""), cn.server.provider_usage.LiveNet(app.launch.env.clone()) } {
+        app.accounts.selection.manual_begin(endpoint)
+    }
+}
+
+pub fn manual_end(app: cn.server.App, endpoint: u64) needs { cn.server.Machine } {
+    provide { cn.server.provider_usage.LiveNet(app.launch.env.clone()) } { app.accounts.selection.manual_end(endpoint) }
+}

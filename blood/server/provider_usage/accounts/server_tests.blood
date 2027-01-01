@@ -1,0 +1,184 @@
+// The running server's account choice and quota waits, over a fake OpenCode: the routes, a prompt, a refused turn
+// and a wait across two servers on the same data. The tokens are about to expire, so no reader calls a provider.
+namespace cn.server.provider_usage.accounts
+
+priv fn told(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+
+priv fn entry(id: str, token: str, active: bool, expires: i64) -> str {
+    "{\"id\":\"$id\",\"integrationID\":\"anthropic\",\"label\":\"default\",\"active\":$active,\"value\":{\"type\":\"oauth\",\"methodID\":\"m\",\"access\":\"$token\",\"refresh\":\"r-$token\",\"expires\":$expires}}"
+}
+priv fn connection(id: str) -> str { "{\"type\":\"credential\",\"id\":\"$id\",\"label\":\"default\",\"method\":\"oauth\"}" }
+priv fn session(id: str, provider: str, at: str) -> cn.server.opencode_wire.Told {
+    told("{\"data\":{\"id\":\"$id\",$at,\"projectID\":\"prj_1\",\"time\":{\"created\":1},\"model\":{\"providerID\":\"$provider\",\"id\":\"m\"}}}")
+}
+
+priv fn posted(fake: cn.server.opencode_wire.Fake, suffix: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in fake.asked() {
+        if a.method == "POST" && a.path.split("?")[0].ends_with(suffix) { out.push(a.body.clone()) }
+    }
+    out
+}
+
+priv fn opened(dir: str, project: str, binary: str, env: Vec<(str, str)>) -> cn.server.App needs { cn.server.Machine } {
+    let app = cn.server.App.new(.{
+        data: dir.clone(), root: dir.clone(), config: cn.server.settings.host_join(dir, "config.yaml"),
+        env: env.clone(), opencode: binary.clone(),
+    })
+    let opening = cn.server.workspaces.Opening {
+        id: "w".clone(), path: project.clone(), binary: binary.clone(),
+        location: std.json.Value.parse("{\"directory\":${std.json.encode(project)}}") ?? .Null,
+    }
+    app.open.state.with({ mut tabs =>
+        let _ = try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")
+        if tabs.store.index("w") is .Some(at) { tabs.store.workspaces[at].status = "ready".clone() }
+    })
+    app
+}
+
+priv fn until(check: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..1500 {
+        if check() { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+priv fn call(app: cn.server.App, method: str, path: str, body: str) -> str needs { cn.server.Machine } {
+    let r = cn.server.call(app, method, path, [("content-type", "application/json")], body)
+    "${r.status} ${r.header("x-codenomad-before-dispatch")} ${r.body}"
+}
+
+priv fn refusal(session: str, id: str, hint: str, directory: str) -> str {
+    "{\"id\":\"$id\",\"type\":\"session.execution.failed\",\"data\":{\"sessionID\":\"$session\",\"error\":{\"type\":\"provider.quota\"$hint}},\"location\":{\"directory\":${std.json.encode(directory)}}}"
+}
+
+priv fn heard_now(app: cn.server.App, event: str) needs { cn.server.Machine } {
+    let endpoint = if app.opencode.link() is .Some(link) { link.id } else { 0 }
+    cn.server.provider_usage.accounts.heard(app, endpoint, "session.execution.failed", event)
+}
+
+/// The first server: the routes, a refused turn, then two prompts, and a wait it leaves behind.
+priv fn first(app: cn.server.App, fake: cn.server.opencode_wire.Fake, project: str, waits: str) -> Vec<str>
+    needs { cn.server.Machine } {
+    let quoted = std.json.encode(project)
+    let route = "/api/workspaces/w/provider-accounts/anthropic"
+    let read = "$route?directory="
+    std.url.encode_component(mut read, project)
+    let prompt = "/workspaces/w/instance/api/session/ses_1/prompt"
+    let out: Vec<str> = []
+    scope {
+        let served = fork { app.opencode.run() }
+        let accounts = fork { run(app) }
+        out.push(call(app, "PUT", route, "{\"directory\":$quoted,\"enabled\":true,\"more\":1}"))
+        out.push(call(app, "PUT", route, "{\"directory\":$quoted,\"enabled\":true}"))
+        out.push(call(app, "GET", read, ""))
+        out.push(call(app, "PUT", "/api/workspaces/w/provider-accounts/openrouter", "{\"directory\":$quoted,\"enabled\":true}"))
+        out.push(call(app, "GET", "/api/workspaces/none/provider-accounts/anthropic?directory=x", ""))
+        // A refused turn: the next account, then one message.
+        heard_now(app, refusal("ses_1", "evt_1", "", project))
+        let restarted = until({ => !posted(fake, "/ses_1/synthetic").is_empty() })
+        out.push("$restarted ${posted(fake, "/activate").len()}")
+        // The fake keeps its first account active: a prompt leaves it before it is sent.
+        out.push("${call(app, "POST", prompt, "{\"text\":\"one\"}")} ${posted(fake, "/activate").len()} ${posted(fake, "/ses_1/prompt").len()}")
+        // OpenCode does not confirm the switch: the prompt stays.
+        out.push("${call(app, "POST", prompt, "{\"text\":\"two\"}")} ${posted(fake, "/ses_1/prompt").len()}")
+        // A provider without accounts: the turn waits for its reset.
+        heard_now(app, refusal("ses_2", "evt_2", ",\"retryAfterMs\":4000", project))
+        let held = until({ => (std.sys.Fs.read_text(waits) ?? "").contains("\"ses_2\":{") && !(std.sys.Fs.read_text(waits) ?? "").contains("pending") })
+        out.push("$held")
+        app.stop()
+        accounts.join_ok()
+        app.opencode.stop()
+        served.join_ok()
+    }
+    out
+}
+
+/// A second server on the same data restarts the waiting turn, once.
+priv fn second(app: cn.server.App, fake: cn.server.opencode_wire.Fake, waits: str) -> Vec<str> needs { cn.server.Machine } {
+    let out: Vec<str> = []
+    scope {
+        let served = fork { app.opencode.run() }
+        let accounts = fork { run(app) }
+        let restarted = until({ => !posted(fake, "/ses_2/synthetic").is_empty() })
+        let emptied = until({ => (std.sys.Fs.read_text(waits) ?? "") == "{}" })
+        out.push("$restarted $emptied ${std.text.join(posted(fake, "/ses_2/synthetic"), " ")}")
+        out.push(call(app, "DELETE", "/api/quota-waits/ses_2", ""))
+        app.stop()
+        accounts.join_ok()
+        app.opencode.stop()
+        served.join_ok()
+    }
+    out
+}
+
+test "the running server switches accounts, waits across a restart and sends each message once" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.fs_util.canonicalize(cn.server.opencode.scratch("accounts"))?
+        defer std.sys.Fs.remove_tree(dir) catch { _ => () }
+        let project = cn.server.settings.host_join(dir, "project")
+        std.sys.Fs.make_dir_all(project)?
+        let _ = cn.server.git_exec.fixture_git(project, ["init", "-q"])?
+        let cli = cn.server.opencode.fake_cli(dir)
+        let quoted = std.json.encode(project)
+        let waits = cn.server.settings.host_join(dir, cn.server.provider_usage.recovery.FILE)
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let at = "\"location\":{\"directory\":$quoted}"
+        let entries = "{\"data\":[${entry("cred_a", "secret-a", true, now + 60000)},${entry("cred_b", "secret-b", false, now + 60000)}]}"
+        let failed = told("{\"data\":[{\"id\":\"msg_2\",\"type\":\"assistant\",\"error\":{\"type\":\"provider.quota\",\"retryAfterMs\":4000}}]}")
+        let schema = cn.server.opencode.declared("", "")
+        let rules: Vec<(str, cn.server.opencode_wire.Told)> = [
+            ("/api/info", told("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}")),
+            ("/openapi.json", told(schema)),
+            ("/api/location", told("{\"directory\":$quoted,\"project\":{\"id\":\"prj_1\",\"directory\":$quoted,\"canonical\":$quoted}}")),
+            ("/api/worktree", told("[{\"directory\":$quoted}]")),
+            ("/api/worktree/refresh", cn.server.opencode_wire.Told { status: 204 }),
+            ("/api/provider/anthropic", told("{$at,\"data\":{\"id\":\"anthropic\",\"integrationID\":\"anthropic\"}}")),
+            ("/api/provider/fakeco", told("{$at,\"data\":{\"id\":\"fakeco\"}}")),
+            ("/api/integration/anthropic", told("{$at,\"data\":{\"id\":\"anthropic\",\"connections\":[${connection("cred_a")},${connection("cred_b")}]}}")),
+            ("/api/credential", told(entries)),
+            ("/api/credential/cred_b/activate", cn.server.opencode_wire.Told { status: 204 }),
+            ("/api/credential/cred_b/activate", cn.server.opencode_wire.Told { status: 204 }),
+            ("/api/credential/cred_b/activate", cn.server.opencode_wire.Told { status: 500 }),
+        ]
+        for (id, provider) in [("ses_1", "anthropic"), ("ses_2", "fakeco")] {
+            rules.push(("/api/session/$id", session(id, provider, at)))
+            rules.push(("/api/session/$id/inbox", told("{\"data\":[]}")))
+            rules.push(("/api/session/$id/message", failed.clone()))
+            rules.push(("/api/session/$id/environment", cn.server.opencode_wire.Told { status: 204 }))
+            rules.push(("/api/session/$id/synthetic", told("{\"data\":{}}")))
+            rules.push(("/api/session/$id/prompt", told("{\"data\":{\"id\":\"m\"}}")))
+        }
+        let fake = cn.server.opencode_wire.Fake.new(rules)
+        defer cn.server.opencode_wire.Fake.close(move fake)
+        let env = cn.server.git_exec.environment_snapshot()
+        let answers = fake.run({ e =>
+            cn.server.opencode.put(dir, "password.txt", "pw\n")
+            cn.server.opencode.put(cn.server.settings.host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+            cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+            let one = opened(dir, project, cli.binary, env)
+            let out = first(one, fake, project, waits)
+            one.close()
+            let two = opened(dir, project, cli.binary, env)
+            for row in second(two, fake, waits) { out.push(row.clone()) }
+            two.close()
+            out
+        })
+        let shown = std.text.join(answers, "\n")
+        let expected = [
+            ("400 ", "Invalid provider accounts request"), ("200 ", "\"enabled\":true"), ("200 ", "\"supported\":true"),
+            ("409 ", "Automatic account selection unavailable"), ("404 ", "Workspace not found"), ("true 1", ""),
+            ("200 ", " 2 1"), ("502 1 ", "PROVIDER_ACCOUNT_SELECTION_FAILED\"} 1"), ("true", ""),
+            ("true true {", "\"id\":\"msg_2_quota\""), ("204 ", ""),
+        ]
+        assert answers.len() == expected.len()
+        for i in 0..expected.len() {
+            let fine = answers[i].starts_with(expected[i].0) && answers[i].contains(expected[i].1)
+            if !fine { std.sys.Stdio.write_out("$i:\n$shown\n")? }
+            assert fine
+        }
+        assert !shown.contains("secret-")
+        assert posted(fake, "/ses_1/synthetic").len() == 1 && posted(fake, "/ses_2/synthetic").len() == 1
+    }
+}
