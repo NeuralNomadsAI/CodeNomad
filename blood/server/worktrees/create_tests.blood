@@ -1,5 +1,17 @@
 namespace cn.server.worktrees
 
+/// What OpenCode would register: every worktree Git lists.
+priv fn listed_rows(main: str) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Env } {
+    let listed: Option<str> = try cn.server.git_exec.fixture_git(main, ["worktree", "list", "--porcelain"])
+    let .Some(listed) = listed else { return .None }
+    let folders: Vec<str> = []
+    for line in listed.lines() {
+        if line.starts_with("worktree ") { folders.push(line[9..].clone()) }
+    }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(rows_json(folders.view_of()))
+    parsed
+}
+
 /// An OpenCode which answers from the repository itself and runs Git for its worktrees.
 priv layer Daemon(main: str, base: str): Native needs { std.sys.Process, std.sys.Env } {
     fn location(directory: str) -> Option<std.json.Value> {
@@ -7,16 +19,7 @@ priv layer Daemon(main: str, base: str): Native needs { std.sys.Process, std.sys
         parsed
     }
     fn refresh(project: str) -> bool { true }
-    fn registered(project: str) -> Option<std.json.Value> {
-        let listed: Option<str> = try cn.server.git_exec.fixture_git(main, ["worktree", "list", "--porcelain"])
-        let .Some(listed) = listed else { return .None }
-        let folders: Vec<str> = []
-        for line in listed.lines() {
-            if line.starts_with("worktree ") { folders.push(line[9..].clone()) }
-        }
-        let parsed: Option<std.json.Value> = try std.json.Value.parse(rows_json(folders.view_of()))
-        parsed
-    }
+    fn registered(project: str) -> Option<std.json.Value> { listed_rows(main) }
     fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> {
         let folder = join(parent, name)
         let added: Option<str> = try cn.server.git_exec.fixture_git(main, ["worktree", "add", "-q", "--detach", folder.clone(), revision.clone()])

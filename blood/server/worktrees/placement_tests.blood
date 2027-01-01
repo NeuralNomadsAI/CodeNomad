@@ -11,6 +11,12 @@ priv struct Talk {
     then_child: str = ""
     /// Replaced by an empty folder by the first move.
     replaces: str = ""
+    /// Where a shell, and `ses_p`'s persistent terminal, run.
+    shell: str = ""
+    terminal: str = ""
+    /// A session of another project, and a location in a remote workspace.
+    foreign: str = ""
+    remote: bool = false
 }
 
 priv fn session_json(id: str, parent: str, folder: str) -> str {
@@ -23,10 +29,20 @@ priv fn parsed(text: str) -> Option<std.json.Value> {
     value
 }
 
+/// A terminal list with one running in `cwd`, or none.
+priv fn running(cwd: str) -> Option<std.json.Value> {
+    if cwd.is_empty() { return parsed("{\"data\":[]}") }
+    parsed("{\"data\":[{\"status\":\"running\",\"cwd\":${quoted(cwd)}}]}")
+}
+
 priv layer Talks(move cell: std.sync.Shared<std.sync.Mutex<Talk>>): Family needs { std.sys.Fs } {
     fn sessions(project: str, parent: Option<str>, cursor: Option<str>) -> Option<std.json.Value> {
         std.sync.Shared.with_mutex(cell, { mut t =>
             let rows: Vec<str> = []
+            if project == "prj_2" {
+                rows.push(session_json("ses_f", "", t.foreign).replace("prj_1", "prj_2"))
+                return parsed("{\"data\":[${std.text.join(rows, ",")}],\"cursor\":{}}")
+            }
             for (id, up, folder) in t.sessions {
                 if parent.is_none() || parent == .Some(up.clone()) { rows.push(session_json(id, up, folder)) }
             }
@@ -38,6 +54,21 @@ priv layer Talks(move cell: std.sync.Shared<std.sync.Mutex<Talk>>): Family needs
             let found: Option<std.json.Value> = .None
             for (own, up, folder) in t.sessions { if own == id { found = parsed(session_json(own, up, folder)) } }
             found
+        })
+    }
+    fn read(path: str, directory: Option<str>) -> Option<std.json.Value> {
+        std.sync.Shared.with_mutex(cell, { mut t =>
+            if path == "/api/debug/location" {
+                parsed(if t.remote { "[{\"directory\":\"/x\",\"workspaceID\":\"ws_1\"}]" } else { "[]" })
+            } else if path == "/api/project" {
+                parsed(if t.foreign.is_empty() { "[]" } else { "[{\"id\":\"prj_2\"}]" })
+            } else if path == "/api/shell" {
+                running(t.shell)
+            } else if path == "/api/experimental/session/ses_p/terminal" {
+                running(t.terminal)
+            } else {
+                running("")
+            }
         })
     }
     fn active() -> Option<std.json.Value> {

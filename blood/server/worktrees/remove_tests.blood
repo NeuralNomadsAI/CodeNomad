@@ -1,0 +1,146 @@
+namespace cn.server.worktrees
+
+/// An OpenCode which removes worktrees with Git, refuses, or loses its answer.
+priv layer Remover(main: str, outcome: str): Native needs { std.sys.Process, std.sys.Env } {
+    fn location(directory: str) -> Option<std.json.Value> { parsed(here_json(directory, main, main)) }
+    fn refresh(project: str) -> bool { true }
+    fn registered(project: str) -> Option<std.json.Value> { listed_rows(main) }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> { .None }
+    fn delete(project: str, directory: str, force: bool) -> Deletion {
+        if outcome == "uncertain" { return .Uncertain }
+        if outcome == "refused" { return .Refused }
+        let args: Vec<str> = ["worktree".clone(), "remove".clone()]
+        if force { args.push("--force".clone()) }
+        args.push(directory.clone())
+        let removed: Option<str> = try cn.server.git_exec.fixture_git(main, args.view_of())
+        if removed.is_some() { .Done } else { .Refused }
+    }
+}
+
+/// The answer to a removal, then the sessions and the moves asked.
+priv fn removed(app: cn.server.App, main: str, base: str, outcome: str, slug: str, force: bool, move talk: Talk) -> (str, str)
+    needs { cn.server.git_exec.Machine, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+    let cell = std.sync.Shared.new(std.sync.Mutex.new(move talk))
+    defer std.sync.Shared.release_mutex(move cell)
+    let answer: str = provide { Remover(main, outcome), Talks(cell.share()) } {
+        match try remove(app, "w", slug.clone(), force, { => true }) {
+            .Ok(_) => "removed".clone(),
+            .Err(e) => "${e.status} ${e.message}",
+        }
+    }
+    (answer, std.sync.Shared.with_mutex(cell, { mut t => told(t, base) }))
+}
+
+priv fn slug_of(app: cn.server.App, main: str, base: str, folder: str) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+    provide { Remover(main, "done") } {
+        let read = try app.worktrees.read(app.git, base, "w", Opened { path: main.clone(), service: main.clone() })
+        match read {
+            .Ok(.Git(catalogue)) => match catalogue.exact(folder) {
+                .Some(i) => catalogue.trees[i].slug.clone(), .None => "".clone(),
+            },
+            _ => "".clone(),
+        }
+    }
+}
+
+/// `ses_p` in the opened folder, its child `ses_c` in the worktree.
+priv fn family_at(main: str, nested: str) -> Talk {
+    let sessions: Vec<(str, str, str)> = [("ses_p".clone(), "".clone(), main.clone()), ("ses_c".clone(), "ses_p".clone(), nested.clone())]
+    Talk { sessions }
+}
+
+priv struct Blocker {
+    name: str
+    shell: str = ""
+    terminal: str = ""
+    foreign: str = ""
+    remote: bool = false
+    busy: str = ""
+    dirty: bool = false
+    open: str = ""
+    slug: str = ""
+    answer: str
+}
+
+test "nothing is removed while something runs in the checkout, reaches it through a link or keeps it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-remove")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let s = scene(base)?
+        let main = s.main.clone()
+        open_workspace(app, "w", main)
+        let nested = slug_of(app, main, base, s.nested)
+        let locked = slug_of(app, main, base, s.external)
+        let inside = join(s.nested, "app")
+        let link = join(base, "shortcut")
+        cn.server.temporary_workspaces.link_dir(link, inside)?
+
+        let cases: Vec<Blocker> = [
+            Blocker { name: "the opened checkout", slug: "root".clone(), answer: "400 Invalid worktree slug" },
+            Blocker { name: "unknown", slug: "worktree-none".clone(), answer: "404 Worktree not found" },
+            Blocker { name: "locked", slug: locked.clone(), answer: "409 Worktree is locked or not removable" },
+            Blocker { name: "uncommitted", dirty: true, answer: "409 Worktree has uncommitted changes" },
+            Blocker { name: "shell", shell: inside.clone(), answer: "409 A running terminal blocks deletion" },
+            Blocker { name: "shell through a link", shell: link.clone(), answer: "409 A running terminal blocks deletion" },
+            Blocker { name: "persistent terminal", terminal: inside.clone(), answer: "409 A running persistent terminal blocks deletion" },
+            Blocker { name: "another project's session", foreign: link.clone(), answer: "409 A session still owns the checkout" },
+            Blocker { name: "remote location", remote: true, answer: "409 Unsupported native location" },
+            Blocker { name: "running session", busy: "ses_c".clone(), answer: "409 Active sessions block this operation" },
+            Blocker { name: "open in another tab", open: inside.clone(), answer: "409 Worktree is open in another workspace" },
+        ]
+        for case in cases {
+            let talk = family_at(main, s.nested)
+            talk.shell = case.shell.clone()
+            talk.terminal = case.terminal.clone()
+            talk.foreign = case.foreign.clone()
+            talk.remote = case.remote
+            if !case.busy.is_empty() { talk.busy.push(case.busy.clone()) }
+            let scratch = join(s.nested, "scratch.txt")
+            if case.dirty { std.sys.write_text(scratch, "x")? }
+            if !case.open.is_empty() { open_workspace(app, "other", case.open) }
+            let slug: str = if case.slug.is_empty() { nested.clone() } else { case.slug.clone() }
+            let (answer, after) = removed(app, main, base, "done", slug, false, move talk)
+            std.test.assert_eq(case.name, answer, case.answer)
+            std.test.assert_eq(case.name, after, "ses_p@repo ses_c@repo/.codenomad/worktrees/feat | ")
+            assert !absent(s.nested)
+            if case.dirty { std.sys.Fs.remove(scratch)? }
+            if !case.open.is_empty() { app.open.state.with({ mut tabs => tabs.store.close("other") }) }
+        }
+    }
+}
+
+test "a removal moves the families out first, brings them back when refused and deletes nothing unconfirmed" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-remove")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let s = scene(base)?
+        let main = s.main.clone()
+        open_workspace(app, "w", main)
+        let slug = slug_of(app, main, base, s.nested)
+
+        let (answer, after) = removed(app, main, base, "refused", slug, false, move family_at(main, s.nested))
+        std.test.assert_eq("refused", answer, "502 Native worktree operation could not be verified")
+        std.test.assert_eq("back", after,
+            "ses_p@repo ses_c@repo/.codenomad/worktrees/feat | ses_c repo, ses_c repo/.codenomad/worktrees/feat")
+
+        let (answer, after) = removed(app, main, base, "uncertain", slug, false, move family_at(main, s.nested))
+        std.test.assert_eq("uncertain", answer, "409 Deletion unconfirmed; sessions remain at the main checkout")
+        std.test.assert_eq("stayed out", after, "ses_p@repo ses_c@repo | ses_c repo")
+        assert !absent(s.nested)
+
+        std.sys.write_text(join(s.nested, "scratch.txt"), "x")?
+        let (answer, after) = removed(app, main, base, "done", slug, true, move family_at(main, s.nested))
+        std.test.assert_eq("forced", answer, "removed")
+        std.test.assert_eq("evacuated", after, "ses_p@repo ses_c@repo | ses_c repo")
+        assert absent(s.nested)
+        let branches = cn.server.git_exec.fixture_git(main, ["branch", "--list", "feat"])?
+        assert !branches.trim().is_empty()
+    }
+}

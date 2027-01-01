@@ -93,6 +93,14 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         }
         return true
     }
+    if ex.on(.Delete, "/api/workspaces/:id/worktrees/:slug") {
+        let force = (ex.field("force") ?? "".clone()).lower() == "true"
+        provide { NoNative, NoFamily } {
+            remove(app, ex.params[0], ex.params[1], force, { => ex.live() })?
+            ex.send(204, "", "")
+        }
+        return true
+    }
     if ex.on(.Post, "/api/workspaces/:id/worktrees") {
         let creation = creation_body(mut ex)?
         provide { NoNative } {

@@ -12,6 +12,8 @@ pub service Family {
     fn active() -> Option<std.json.Value>;
     /// `POST /api/session/{id}/move`; OpenCode takes the same-folder descendants along.
     fn move_session(id: str, directory: str) -> bool;
+    /// `GET path`, with `location[directory]` when given: the terminals, locations and projects.
+    fn read(path: str, directory: Option<str>) -> Option<std.json.Value>;
 }
 
 /// Until the server keeps an OpenCode connection: no conversation can be read.
@@ -20,6 +22,7 @@ pub layer NoFamily: Family {
     fn session(id: str) -> Option<std.json.Value> { .None }
     fn active() -> Option<std.json.Value> { .None }
     fn move_session(id: str, directory: str) -> bool { false }
+    fn read(path: str, directory: Option<str>) -> Option<std.json.Value> { .None }
 }
 
 const SESSIONS: u64 = 1_000_000
@@ -52,15 +55,17 @@ pub fn Row.read(value: std.json.Value) -> Option<Row> {
 }
 
 /// The folder of a local session.
-priv fn Row.local(r: Row) -> str fails { cn.server.fs_util.Refusal } {
+fn Row.local(r: Row) -> str fails { cn.server.fs_util.Refusal } {
     if r.remote { fail native_error() }
     r.directory.clone()
 }
 
-priv fn Row.ordinary(r: Row) fails { cn.server.fs_util.Refusal } {
-    if r.carrier {
-        fail cn.server.fs_util.refusal(403, "Mission schedule carriers and metadata require owned schedule controls")
-    }
+priv fn not_ordinary() -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.refusal(403, "Mission schedule carriers and metadata require owned schedule controls")
+}
+
+fn Row.ordinary(r: Row) fails { cn.server.fs_util.Refusal } {
+    if r.carrier { fail not_ordinary() }
 }
 
 /// Every session of the project, or the children of one.
@@ -286,7 +291,7 @@ pub fn Catalogue.owner(c: Catalogue, directory: str) -> Option<u64> needs { cn.s
 }
 
 /// A destination whose folder, checkout and project link are still the ones chosen.
-priv fn Tree.same_destination(t: Tree, other: Tree) -> bool {
+fn Tree.same_destination(t: Tree, other: Tree) -> bool {
     let linked = match t.projected {
         .Some(a) => match other.projected { .Some(b) => a.at == b.at && a.target == b.target, .None => false },
         .None => other.projected.is_none(),
@@ -302,6 +307,8 @@ pub struct Move {
     pub target: Tree
     /// A work item also pins the destination's branch and commit.
     pub pin: bool = false
+    /// A checkout being removed: its sessions are owned while they leave it.
+    pub evacuating: Option<Tree> = .None
 }
 
 /// The chosen destination, still there on disk: a kept catalogue may predate its replacement.
@@ -313,7 +320,7 @@ priv fn Move.destination(m: Move, checked: Catalogue) -> bool needs { cn.server.
     live && m.target.same_destination(current) && (!m.pin || m.target.branch == current.branch && m.target.head == current.head)
 }
 
-priv fn Move.checked(m: Move, app: cn.server.App) -> Catalogue
+fn Move.checked(m: Move, app: cn.server.App) -> Catalogue
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
     match app.worktrees.validated(app.git, app.launch.root, m.id, m.opened)? {
         .Git(catalogue) => catalogue,
@@ -335,6 +342,14 @@ priv fn send(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, 
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
     fails { cn.server.fs_util.Refusal } {
     let project = m.cat.project.clone()
+    if m.evacuating.is_some() {
+        for member in members {
+            member.ordinary()?
+            let now = record(member.id)?
+            if now.directory != member.directory || now.remote { fail not_ordinary() }
+            now.ordinary()?
+        }
+    }
     if !family_matches(project, members, Check.Original)? { return false }
     let groups = same_location_groups(members)
     for g in 0..groups.len() {
@@ -350,7 +365,7 @@ priv fn send(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, 
             }
             if !same { moved = true }
         }
-        if !m.destination(checked) || moved { fail changed("Worktree changed before the session move") }
+        if !m.destination(checked) || m.evacuating.is_none() && moved { fail changed("Worktree changed before the session move") }
         if g == 0 {
             inactive(members)?
         } else {
@@ -385,11 +400,12 @@ priv fn send(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, 
 }
 
 /// Puts every session we sent back where it was, parents first, only while nothing else touched it.
-priv fn rollback(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, mut sent: Map<str, str>)
+priv fn rollback(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, mut sent: Map<str, str>,
+                 recovery: str, unverified_move: str)
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
     fails { cn.server.fs_util.Refusal } {
     let project = m.cat.project.clone()
-    let manual = changed("Session move requires manual recovery")
+    let manual = changed(recovery)
     inactive(members)?
     for i in 0..members.len() {
         let id: str = members[i].id.clone()
@@ -401,8 +417,14 @@ priv fn rollback(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tre
         if current == old { continue }
         app.worktrees.invalidate(true)
         let verified = m.checked(app)?
-        let owned = match verified.owner(old) {
-            .Some(at) => owners[i].same_destination(verified.trees[at]),
+        let leaving: Option<Tree> = .None
+        if m.evacuating is .Some(gone) {
+            if verified.index(gone.slug) is .Some(at) {
+                if gone.same_destination(verified.trees[at]) { leaving = .Some(verified.trees[at].clone()) }
+            }
+        }
+        let owned = match member_owner(verified, leaving, old) {
+            .Some(tree) => owners[i].same_destination(tree),
             .None => false,
         }
         if now.project != project || verified.project != project || expected != current || !owned { fail manual }
@@ -418,7 +440,7 @@ priv fn rollback(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tre
         }
         if !Family.move_session(id.clone(), old.clone()) { fail native_error() }
         for child in taken { sent.insert(child.clone(), old.clone()) }
-        if record(id)?.local()? != old { fail changed("Session rollback could not be verified") }
+        if record(id)?.local()? != old { fail changed(unverified_move) }
     }
 }
 
@@ -439,8 +461,10 @@ priv fn move_blocked(app: cn.server.App, m: Move, members: Vec<Row>, live: () ->
     fails { cn.server.fs_util.Refusal } {
     let owners: Vec<Tree> = []
     for member in members {
-        let .Some(at) = m.cat.owner(member.local()?) else { fail changed("Session worktree is not owned") }
-        owners.push(m.cat.trees[at].clone())
+        let .Some(tree) = member_owner(m.cat, m.evacuating, member.local()?) else {
+            fail changed("Session worktree is not owned")
+        }
+        owners.push(tree)
     }
     let sent: Map<str, str> = []
     match try send(app, m, members, owners, live, mut sent) {
@@ -448,7 +472,8 @@ priv fn move_blocked(app: cn.server.App, m: Move, members: Vec<Row>, live: () ->
         .Err(e) => {
             if !sent.is_empty() {
                 app.worktrees.invalidate(true)
-                rollback(app, m, members, owners, mut sent)?
+                rollback(app, m, members, owners, mut sent, "Session move requires manual recovery",
+                         "Session rollback could not be verified")?
             }
             fail e
         }
@@ -462,10 +487,10 @@ pub struct Turn {
     key: str
 }
 
-priv fn repository_key(app: cn.server.App, opened: Opened) -> str
+priv fn repository_key(app: cn.server.App, opened: Opened, not_git: u16) -> str
     needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
     let .Some(common) = common_directory(app.git, opened.path)? else {
-        fail changed("Workspace is not a Git repository")
+        fail cn.server.fs_util.refusal(not_git, "Workspace is not a Git repository")
     }
     "worktree\n${worktree_identity(common)}"
 }
@@ -474,12 +499,12 @@ priv fn repository_key(app: cn.server.App, opened: Opened) -> str
 pub fn take_turn(app: cn.server.App, id: str) -> Turn
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } fails { cn.server.fs_util.Refusal } {
     let opened = workspace_folder(app, id)?
-    let key = repository_key(app, opened)?
+    let key = repository_key(app, opened, 409)?
     while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
         if !app.pause(20_000_000) { fail cn.server.fs_util.refusal(503, "The server is stopping") }
     }
     let turn = Turn { opened, key }
-    let same = try repository_key(app, turn.opened)
+    let same = try repository_key(app, turn.opened, 409)
     if !current_workspace(app, id, turn.opened) || !(same is .Ok(now) && now == turn.key) {
         end_turn(app, turn)
         fail changed("Workspace changed")

@@ -1,0 +1,362 @@
+// `linked/remove.rs`: removing a worktree. OpenCode deletes the files; before it is asked to, nothing
+// may run in the checkout or be open there, and every conversation family with a member in it has
+// moved to the opened folder. The branch and the history stay.
+namespace cn.server.worktrees
+
+const BLOCKERS_NS: u64 = 60_000_000_000
+const DRAIN_NS: u64 = 30_000_000_000
+const POLL_NS: u64 = 20_000_000
+
+/// Whether `candidate`, as OpenCode spells it, lies in the checkout, through links too.
+pub fn within(target: Tree, candidate: str) -> bool needs { cn.server.git_exec.Machine } {
+    let path = cn.server.fs_util.normalize_git_output(candidate)
+    if !cn.server.fs_util.admits_for("", target.layout.root, path) { return false }
+    if inside(target.layout.root, path) { return true }
+    match try cn.server.fs_util.canonicalize(path) { .Ok(real) => inside(target.layout.root, real), .Err(_) => false }
+}
+
+priv fn member_owner(cat: Catalogue, evacuating: Option<Tree>, directory: str) -> Option<Tree>
+    needs { cn.server.git_exec.Machine } {
+    if cat.owner(directory) is .Some(i) { return .Some(cat.trees[i].clone()) }
+    if evacuating is .Some(tree) { if within(tree, directory) { return .Some(tree.clone()) } }
+    .None
+}
+
+// ---- What blocks a removal
+
+priv fn native_list(path: str, directory: Option<str>, key: Option<str>) -> std.json.Value
+    needs { Family } fails { cn.server.fs_util.Refusal } {
+    let .Some(answer) = Family.read(path.clone(), directory) else { fail native_error() }
+    let list = match key {
+        .Some(name) => match cn.server.settings.field(answer, name) { .Some(list) => list.clone(), .None => fail native_error() },
+        .None => answer.clone(),
+    }
+    if !list.is_array() { fail native_error() }
+    list
+}
+
+priv fn entry(list: std.json.Value, i: u64) -> std.json.Value fails { cn.server.fs_util.Refusal } {
+    try { list.at(i)?.clone() } catch { _ => fail native_error() }
+}
+
+/// Refuses with `message` when a terminal of the list runs in the checkout.
+priv fn refuse_running(target: Tree, list: std.json.Value, message: str)
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    for i in 0..list.len() {
+        let terminal = entry(list, i)?
+        if cn.server.settings.text_of(terminal, "status") != .Some("running".clone()) { continue }
+        let .Some(cwd) = cn.server.settings.text_of(terminal, "cwd") else { fail native_error() }
+        if within(target, cwd) { fail changed(message) }
+    }
+}
+
+/// Nothing runs in the checkout: the terminals of every location, the sessions of every project
+/// (`allow_owned` lets this project's be evacuated) and their persistent terminals. No count is
+/// capped. Returns this project's sessions.
+priv fn no_blockers(project: str, target: Tree, allow_owned: bool) -> Vec<Row>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, Family } fails { cn.server.fs_util.Refusal } {
+    let until = std.sys.Clock.now() + BLOCKERS_NS
+    let directories: Vec<str> = [target.service.clone()]
+    let seen: Map<str, bool> = []
+    seen.insert(target.service.clone(), true)
+    let locations = native_list("/api/debug/location", .None, .None)?
+    for i in 0..locations.len() {
+        let location = entry(locations, i)?
+        if cn.server.settings.field(location, "workspaceID") is .Some(remote) {
+            if !remote.is_null() { fail changed("Unsupported native location") }
+        }
+        let .Some(directory) = cn.server.settings.text_of(location, "directory") else { fail native_error() }
+        if !seen.contains(directory) {
+            seen.insert(directory.clone(), true)
+            directories.push(directory)
+        }
+    }
+    for directory in directories {
+        if std.sys.Clock.now() > until { fail native_error() }
+        for path in ["/api/shell", "/api/pty"] {
+            let list = native_list(path, .Some(directory.clone()), .Some("data"))?
+            refuse_running(target, list, "A running terminal blocks deletion")?
+        }
+    }
+
+    let projects = native_list("/api/project", .None, .None)?
+    let ids: Vec<str> = [project.clone()]
+    for i in 0..projects.len() {
+        let row = entry(projects, i)?
+        let .Some(id) = cn.server.settings.text_of(row, "id") else { fail native_error() }
+        if !cn.server.opencode_wire.valid_id(id) { fail native_error() }
+        if id != project { ids.push(id) }
+    }
+    let sessions: Vec<str> = []
+    let own: Vec<Row> = []
+    for id in ids {
+        if std.sys.Clock.now() > until { fail native_error() }
+        let rows = session_pages(id, .None)?
+        for row in rows {
+            if within(target, row.directory) && !(allow_owned && id == project) {
+                fail changed("A session still owns the checkout")
+            }
+            sessions.push(row.id.clone())
+        }
+        if id == project { own = move rows }
+    }
+    for session in sessions {
+        if std.sys.Clock.now() > until { fail native_error() }
+        let list = native_list("/api/experimental/session/$session/terminal", .None, .Some("data"))?
+        refuse_running(target, list, "A running persistent terminal blocks deletion")?
+    }
+    own
+}
+
+/// The families with a member in the checkout.
+priv fn evacuation_families(rows: Vec<Row>, target: Tree) -> Vec<Vec<Row>>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let families: Vec<Vec<Row>> = []
+    let found: Map<str, bool> = []
+    for row in rows {
+        if !within(target, row.local()?) || found.contains(row.id) { continue }
+        let members = family(rows, row.id.clone())?
+        for member in members { found.insert(member.id.clone(), true) }
+        families.push(move members)
+    }
+    families
+}
+
+/// The checkouts the families sit in, to be fenced with the target.
+priv fn evacuation_paths(cat: Catalogue, target: Tree, families: Vec<Vec<Row>>) -> Vec<str>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let paths: Vec<str> = []
+    for members in families {
+        for member in members {
+            let .Some(tree) = member_owner(cat, .Some(target.clone()), member.local()?) else {
+                fail changed("Session worktree is not owned")
+            }
+            let key = worktree_identity(tree.layout.root)
+            if !paths.contains(key) { paths.push(key) }
+        }
+    }
+    paths
+}
+
+priv fn clean(git: cn.server.git_exec.Git, target: Tree)
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let args = cn.server.git_exec.filter_disables(git, target.layout.root)?
+    for a in ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"] { args.push(a.clone()) }
+    let .Some(status) = text(git, target.layout.root, args.view_of())? else { fail invalid("Git read failed") }
+    if !status.is_empty() { fail changed("Worktree has uncommitted changes") }
+}
+
+priv fn refuse_open_elsewhere(app: cn.server.App, id: str, target: Tree) fails { cn.server.fs_util.Refusal } {
+    let root = target.layout.root.clone()
+    let open = app.open.state.with({ mut tabs =>
+        let found = false
+        for w in tabs.store.workspaces { if w.id != id && inside(root, w.path) { found = true } }
+        found
+    })
+    if open { fail changed("Worktree is open in another workspace") }
+}
+
+/// The removal's target, the same physical checkout as first seen and still removable.
+priv fn still(cat: Catalogue, slug: str, first: Tree) -> Tree fails { cn.server.fs_util.Refusal } {
+    let .Some(i) = cat.index(slug) else { fail changed("Worktree changed before deletion") }
+    let tree = cat.trees[i].clone()
+    if !tree.same_checkout(first) { fail changed("Worktree changed before deletion") }
+    if !tree.removable { fail changed("Worktree is locked or not removable") }
+    tree
+}
+
+// ---- The removal
+
+priv struct Removal {
+    id: str
+    opened: Opened
+    slug: str
+    force: bool
+}
+
+/// `DELETE /api/workspaces/{id}/worktrees/{slug}`.
+pub fn remove(app: cn.server.App, id: str, slug: str, force: bool, live: () -> bool)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    if slug == "root" { fail invalid("Invalid worktree slug") }
+    let opened = workspace_folder(app, id)?
+    let key = repository_key(app, opened, 400)?
+    if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    let cat = repository(app, id, opened)?
+    let .Some(at) = cat.index(slug) else { fail cn.server.fs_util.refusal(404, "Worktree not found") }
+    let first = cat.trees[at].clone()
+    if !first.removable { fail changed("Worktree is locked or not removable") }
+    let root = worktree_identity(first.layout.root)
+    let reserved = app.open.state.with({ mut tabs => tabs.fence.reserve_deletion_root(root) })
+    let .Some(reserved) = reserved else { fail changed("Worktree deletion is already in progress") }
+    let request = Removal { id: id.clone(), opened: opened.clone(), slug: slug.clone(), force }
+    let done = try remove_reserved(app, request, key, cat, first, live)
+    app.open.state.with({ mut tabs => tabs.fence.release_deletion_root(reserved.clone()) })
+    app.worktrees.invalidate(true)
+    done?
+}
+
+priv fn remove_reserved(app: cn.server.App, r: Removal, key: str, cat: Catalogue, first: Tree, live: () -> bool)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    refuse_open_elsewhere(app, r.id, first)?
+    let waited = false
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
+        waited = true
+        if !app.pause(POLL_NS) { fail cn.server.fs_util.refusal(503, "The server is stopping") }
+    }
+    let done = try remove_in_turn(app, r, cat, first, waited, live)
+    app.open.state.with({ mut tabs => tabs.fence.unlock(key.clone()) })
+    done?
+}
+
+priv fn remove_in_turn(app: cn.server.App, r: Removal, seen: Catalogue, first: Tree, waited: bool, live: () -> bool)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    if !current_workspace(app, r.id, r.opened) { fail changed("Workspace changed") }
+    let cat = if waited { repository(app, r.id, r.opened)? } else { seen.clone() }
+    let target = still(cat, r.slug, first)?
+    refuse_open_elsewhere(app, r.id, first)?
+    if !r.force { clean(app.git, target)? }
+    let rows = no_blockers(cat.project, target, true)?
+    let families = evacuation_families(rows, target)?
+    let admitted: Vec<str> = []
+    match try evacuation_paths(cat, target, families) {
+        .Ok(paths) => admitted = move paths,
+        // A checkout made since the catalogue was read: read it once more.
+        .Err(_) => {
+            cat = repository(app, r.id, r.opened)?
+            target = still(cat, r.slug, first)?
+            families = evacuation_families(rows, target)?
+            admitted = evacuation_paths(cat, target, families)?
+        }
+    }
+    let .Some(root_at) = cat.index("root") else { fail native_error() }
+    let root = cat.trees[root_at].clone()
+    if root.nested_missing { fail changed("Evacuation destination is missing") }
+    // The target and the evacuation destination stay blocked through evacuation, removal and rollback.
+    for tree in [target.clone(), root.clone()] {
+        let key = worktree_identity(tree.layout.root)
+        if !admitted.contains(key) { admitted.push(key) }
+    }
+    let blocked = app.open.state.with({ mut tabs => tabs.fence.block(admitted.clone()) })
+    let until = std.sys.Clock.now() + DRAIN_NS
+    let drained = true
+    while !app.open.state.with({ mut tabs => tabs.fence.drained(blocked) }) {
+        if std.sys.Clock.now() > until || !app.pause(POLL_NS) { drained = false; break }
+    }
+    let done = try {
+        if !drained { fail cn.server.fs_util.refusal(502, "Timed out waiting for worktree mutations to finish") }
+        remove_fenced(app, r, cat, target, root, admitted, live)?
+    }
+    app.open.state.with({ mut tabs => tabs.fence.unblock(move blocked) })
+    done?
+}
+
+priv fn remove_fenced(app: cn.server.App, r: Removal, before: Catalogue, chosen: Tree, destination: Tree,
+                      admitted: Vec<str>, live: () -> bool)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    if !current_workspace(app, r.id, r.opened) { fail changed("Workspace changed") }
+    refuse_open_elsewhere(app, r.id, chosen)?
+    let cat = repository(app, r.id, r.opened)?
+    let same = match cat.index(r.slug) {
+        .Some(i) => match cat.index("root") {
+            .Some(j) => chosen.same_destination(cat.trees[i]) && cat.trees[i].removable
+                && destination.same_destination(cat.trees[j]) && !cat.trees[j].nested_missing,
+            .None => false,
+        },
+        .None => false,
+    }
+    if cat.project != before.project || !same { fail changed("Worktree changed before deletion") }
+    let target = still(cat, r.slug, chosen)?
+    let .Some(root_at) = cat.index("root") else { fail native_error() }
+    let root = cat.trees[root_at].clone()
+    let rows = session_pages(cat.project, .None)?
+    let families = evacuation_families(rows, target)?
+    let needed = evacuation_paths(cat, target, families)?
+    if !fence_covered(admitted, needed) { fail changed("Session worktrees changed before deletion") }
+    if !families.is_empty() { let _ = no_blockers(cat.project, target, true)? }
+
+    let work = Move {
+        id: r.id.clone(), opened: r.opened.clone(), cat: cat.clone(), target: root.clone(),
+        evacuating: .Some(target.clone()),
+    }
+    let moved: Vec<Row> = []
+    let owners: Vec<Tree> = []
+    let uncertain = false
+    match try evacuate_and_delete(app, r, work, families, live, mut moved, mut owners, mut uncertain) {
+        .Ok(_) => {}
+        .Err(e) => {
+            if !moved.is_empty() {
+                if uncertain { fail changed("Deletion unconfirmed; sessions remain at the main checkout") }
+                bring_back(app, work, moved, owners)?
+            }
+            fail e
+        }
+    }
+    app.worktrees.invalidate(true)
+    let after = repository(app, r.id, r.opened)?
+    if !absent(target.layout.root) || after.index(r.slug).is_some() { fail native_error() }
+}
+
+/// Moves the families to the opened folder, checks the blockers again, then asks for the deletion.
+priv fn evacuate_and_delete(app: cn.server.App, r: Removal, work: Move, families: Vec<Vec<Row>>, live: () -> bool,
+                            mut moved: Vec<Row>, mut owners: Vec<Tree>, mut uncertain: bool)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(target) = work.evacuating else { fail native_error() }
+    for members in families {
+        if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+        let own: Vec<Tree> = []
+        for member in members {
+            let .Some(tree) = member_owner(work.cat, .Some(target.clone()), member.local()?) else {
+                fail changed("Session worktree is not owned")
+            }
+            own.push(tree)
+        }
+        if !move_members(app, work, members, live)? { fail changed("Session family changed before the session move") }
+        for member in members { moved.push(member.clone()) }
+        for tree in own { owners.push(tree.clone()) }
+    }
+    let _ = no_blockers(work.cat.project, target, false)?
+    let now = work.checked(app)?
+    let same = match now.index(r.slug) {
+        .Some(i) => target.same_destination(now.trees[i]) && now.trees[i].removable && now.trees[i].layout.live(),
+        .None => false,
+    }
+    if now.project != work.cat.project || !same { fail changed("Worktree changed before deletion") }
+    if !r.force { clean(app.git, target)? }
+    if !current_workspace(app, r.id, r.opened) { fail changed("Workspace changed") }
+    if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    match Native.delete(work.cat.project.clone(), target.service_root.clone(), r.force) {
+        .Done => {}
+        .Refused => fail native_error(),
+        .Uncertain => { uncertain = true; fail native_error() }
+    }
+}
+
+/// The deletion was refused: every evacuated session goes back, under the placement guards.
+priv fn bring_back(app: cn.server.App, work: Move, moved: Vec<Row>, owners: Vec<Tree>)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let keys: Vec<str> = [session_fence(moved[i].id) for i in 0..moved.len()]
+    let blocked = app.open.state.with({ mut tabs => tabs.fence.try_block(keys.clone()) })
+    let .Some(blocked) = blocked else { fail changed("A session request is in progress") }
+    let done = try {
+        app.worktrees.invalidate(true)
+        let stayed = changed("Deletion unconfirmed; sessions remain at the main checkout")
+        let verified = match try work.checked(app) { .Ok(c) => c, .Err(_) => fail stayed }
+        let .Some(target) = work.evacuating else { fail native_error() }
+        let same = match verified.index(target.slug) { .Some(i) => target.same_destination(verified.trees[i]), .None => false }
+        if !same { fail changed("Checkout changed; sessions remain at the safe destination") }
+        // Each was verified at the destination; only a rollback cascade changes that afterwards.
+        let sent: Map<str, str> = []
+        for member in moved { sent.insert(member.id.clone(), work.target.service.clone()) }
+        rollback(app, work, moved, owners, mut sent, "Evacuation rollback requires manual reconciliation",
+                 "Evacuation rollback could not be verified")?
+    }
+    app.open.state.with({ mut tabs => tabs.fence.unblock(move blocked) })
+    done?
+}
