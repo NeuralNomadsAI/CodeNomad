@@ -58,7 +58,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method !== "POST") return res.writeHead(404).end()
   const ask = JSON.parse(body)
   const last = ask.messages?.at(-1)
-  const users = (ask.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m.content))
+  // An escaped line break would glue an "n" to the word after it.
+  const users = (ask.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m.content).replaceAll("\\n", " "))
   const prompt = users.at(-1) ?? ""
   const tools = (ask.tools ?? []).map((t) => t.function)
   // What OpenCode offers, for whoever extends this model.

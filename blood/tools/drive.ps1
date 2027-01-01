@@ -1,5 +1,5 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
-# commands: window:<title> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | type:<text> | key:<vk>[+shift][+ctrl] | wait:<ms> | close
+# commands: window:<title> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | wheel:<x>,<y>,<notches, negative down> | type:<text> | key:<vk>[+shift][+ctrl] | wait:<ms> | close
 param([string] $Desktop, [Parameter(ValueFromRemainingArguments)] [string[]] $Commands)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing.Common, System.Drawing, UIAutomationClient, UIAutomationTypes
@@ -65,6 +65,9 @@ public static class Drive {
             }
             else if (verb == "click") { var p = arg.Split(','); var pt = Point(int.Parse(p[0]), int.Parse(p[1]));
                 PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(400); }
+            else if (verb == "wheel") { var p = arg.Split(','); var at_ = new RECT(); ClientToScreen(w, ref at_);
+                PostMessage(w, 0x200, IntPtr.Zero, Point(int.Parse(p[0]), int.Parse(p[1]))); Thread.Sleep(80);
+                PostMessage(w, 0x20A, (IntPtr)(int.Parse(p[2]) * 120 << 16), Point(at_.L + int.Parse(p[0]), at_.T + int.Parse(p[1]))); Thread.Sleep(400); }
             else if (verb == "on") {
                 var origin = new RECT(); ClientToScreen(w, ref origin); var parts = arg.Split('#'); var nth = parts.Length > 1 ? int.Parse(parts[1]) : 0;
                 var found = AutomationElement.FromHandle(w).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, parts[0]));

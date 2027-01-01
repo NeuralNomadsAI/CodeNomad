@@ -83,6 +83,18 @@ test "an unconfirmed reply is never sent again by itself; the lane reopens once 
     assert sent(r).len() == 2
 }
 
+test "a request left behind by a change of conversation is folded, and no key answers it" {
+    let r = open(REQUEST, "")
+    r.tell(tab(r), .Sidebar { msg: .Open { id: "ses_b" } })
+    r.app.work.clear()
+    for read in [false, true] {
+        if read { loaded(mut r, REQUEST, "") }
+        press(mut r, 'y')
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert r.tab().agent.collapsed && sent(r).is_empty()
+    }
+}
+
 test "an input drawn before the request changed does nothing" {
     let changed = [
         r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["rm -rf /"],"save":["ls *"]}"#
@@ -179,7 +191,7 @@ test "digits and Enter on a card move through the questions, and Enter on the la
     press(mut r, '1')
     assert r.tab().agent.drafts.get_view("frm_2\nq0") is .Some(d) && d.choice.is_none()
     r.input(.Focus { id: card(r, 0, 0) })
-    r.key(.Char { ch: '2' }, ui.Mods { shift: true })
+    press(mut r, 'é')
     assert r.scene.focused() == card(r, 1, 0)
     held_enter(mut r)
     assert sent(r).is_empty()
@@ -249,7 +261,7 @@ test "a Question that just appeared ignores submit keys; a click, or a key later
     r.key(.Char { ch: '1' }, ui.Mods {})
     assert sent(r).is_empty()
     tell(mut r, .Armed { serial: r.tab().agent.serial })
-    r.key(.Char { ch: '2' }, ui.Mods {})
+    r.key(.Char { ch: '2' }, ui.Mods { shift: true })
     r.key(.Char { ch: '1' }, ui.Mods {})
     assert sent(r) == ["answer {\"q0\":\"safe\"}"]
 }
@@ -265,7 +277,7 @@ test "a key never sends a Question left blank; the button does" {
 test "lost events and a new connection read again, and what was typed stays" {
     let r = open("", TWO_QUESTIONS)
     r.input(.Focus { id: card(r, 0, 0) })
-    r.key(.Char { ch: '2' }, ui.Mods { shift: true })
+    press(mut r, 'é')
     r.app.work.clear()
     r.send(.Event { event: .Gap })
     assert r.tab().agent.reading
