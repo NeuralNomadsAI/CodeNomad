@@ -9,8 +9,10 @@
 
 ## From AWS-LC to Blood's own code
 
-Order agreed with Pascal; AWS-LC is the last library to leave.
+Decided by Pascal: the application leaves AWS-LC as soon as Blood's own `tls` carries it (`tls-own-code.md`).
 
-1. The fork completes `tls` and `crypto` (`tls-own-code.md`) and compares them with AWS-LC: same connections, known attack suites, damaged input, leaks by timing.
-2. Used in isolated trials only, never with real accesses.
-3. Outside specialists review it. Only then does it protect real accesses, and AWS-LC leaves.
+1. The fork completes `tls` and `crypto`, and each piece is compared with AWS-LC.
+2. `cn.tls` keeps its functions and calls Blood's code. Keys, certificates and pairings already on disk stay good. Branch `blood-own-tls`.
+3. AWS-LC leaves: archives, `awslc.blood`, build settings. It stays in the fork's `tools/awslc-compare`.
+
+A review by an outside specialist, before a public release, holds nothing back.
