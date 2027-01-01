@@ -23,7 +23,7 @@ priv fn opened() -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     let win = r.app.wins[0].id
     r.send(.Panel { win, area: .Files })
-    listed(mut r, ".", [entry("zeta.txt", false), entry("src", true), entry("a.md", false)])
+    listed(mut r, ".", [entry("a.md", false), entry("src", true), entry("zeta.txt", false)])
     r.app.work.clear()
     r
 }

@@ -54,9 +54,14 @@ priv fn walk(t: Tree, path: str, depth: u64, mut out: Vec<Line>) {
     }
 }
 
-/// Takes a listing, sorted as shown; folders that vanished from it are forgotten.
+/// A listing as it is shown: names in the order of the system's language.
+pub fn sorted(move entries: Vec<cn.client.files.Entry>) -> Vec<cn.client.files.Entry> needs { cn.host.collate.CollateSys } {
+    entries.sort_by { a, b => cn.host.collate.compare(a.name, b.name) }
+    entries
+}
+
+/// Takes a sorted listing; folders that vanished from it are forgotten.
 pub fn Tree.listed(mut t: Tree, path: str, move entries: Vec<cn.client.files.Entry>) {
-    entries.sort_by { (a: cn.client.files.Entry, b: cn.client.files.Entry) -> Ordering => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name)).then(a.name.cmp(b.name)) }
     let kept: Set<str> = Set.new<str>()
     for e in entries { if e.kind == .Directory { let _ = kept.insert(e.path.clone()) } }
     let gone: Vec<str> = []

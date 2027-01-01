@@ -1,0 +1,12 @@
+/// The order of names in the system's language: letters before their case, accents after.
+namespace cn.host.collate
+
+pub shareable extern service CollateSys {
+    fn compare(a: [u8], b: [u8]) -> i32 = "cnh_collate"
+}
+
+/// Names the language holds equal keep the order of their bytes.
+pub fn compare(a: str, b: str) -> std.Ordering needs { CollateSys } {
+    let system = CollateSys.compare(std.bytes.of_str(a), std.bytes.of_str(b))
+    system.cmp(0).then(a.cmp(b))
+}

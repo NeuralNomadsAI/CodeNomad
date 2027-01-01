@@ -313,7 +313,7 @@ fn words(e: cn.client.files.FileError) -> str {
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.host.collate.CollateSys } {
     match move job {
         .SessionAt { session } => {
             let found = try {
@@ -323,7 +323,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             if !found.is_empty() { tell(.SessionAt { directory: found }) }
         }
         .List { directory, path, read } => tell(try {
-            .Listed { path: path.clone(), read, entries: cn.client.files.list(b, directory, path)? }
+            .Listed { path: path.clone(), read, entries: sorted(cn.client.files.list(b, directory, path)?) }
         } catch { e => .ListFailed { path: path.clone(), read, why: words(e) } })
         .Read { directory, path, read } => tell(try {
             let file = cn.client.files.preview_path(b, directory, path)?

@@ -1,0 +1,9 @@
+namespace cn.host.collate
+
+test "names sort by letter before case, and accents stay with their letter" {
+    provide { CollateSys } {
+        let names: Vec<str> = ["b", "A", "_config", "a", "é", "f", "10", "9"]
+        names.sort_by({ a, b => compare(a, b) })
+        assert std.text.join(names, " ") == "_config 10 9 a A b é f"
+    }
+}
