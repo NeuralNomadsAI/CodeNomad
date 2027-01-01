@@ -13,6 +13,8 @@ shareable service Talker {
     fn go(roll: u64) -> Vec<str>;
     fn rows() -> Vec<(str, str)>;
     fn running() -> bool;
+    /// A conversation of `n` messages whose last one is being written.
+    fn fill(n: u64);
 }
 
 fn Truth.say(mut t: Truth, kind: str, data: str) {
@@ -74,11 +76,18 @@ fn joined(all: Vec<str>) -> str {
     out
 }
 
-fn Truth.answer(t: Truth, path: str) -> Option<str> {
+const PAGE: u64 = 200
+
+fn Truth.answer(t: Truth, path: str, asked: std.json.Value) -> Option<str> {
     if path.contains("session-history/window") {
+        let before = cn.client.str_at(asked, "target.messageID")
+        let end = if before is .Some(id) { t.rows.find_index({ r => r.id == id }) ?? 0 } else { t.rows.len() }
+        let from = end.saturating_sub(PAGE)
         let all: Vec<str> = []
-        for r in t.rows { all.push(row_json(r, r.kept)) }
-        return .Some("{\"status\":\"window\",\"latest\":true,\"newer\":null,\"older\":null,\"messages\":[${joined(all)}]}")
+        for i in from..end { all.push(row_json(t.rows[i], t.rows[i].kept)) }
+        let older = if from > 0 { cn.app.state.cursor("before", t.rows[from].id).encode() } else { "null" }
+        let newer = if end < t.rows.len() { cn.app.state.cursor("after", t.rows[end - 1].id).encode() } else { "null" }
+        return .Some("{\"status\":\"window\",\"latest\":${end == t.rows.len()},\"newer\":$newer,\"older\":$older,\"messages\":[${joined(all)}]}")
     }
     if path.contains("/message?") {
         let all: Vec<str> = []
@@ -97,7 +106,8 @@ layer Server(): cn.client.Api, Talker {
 
     fn open(_address: str) -> cn.client.Backend fails { cn.client.Error } { cn.app.state.server() }
     fn send(_b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply fails { cn.client.Error } {
-        let .Some(text) = truth.with({ mut t => t.answer(r.path) }) else { fail cn.client.invalid("no answer for ${r.path}") }
+        let asked: std.json.Value = if r.body is .Json(text) { std.json.Value.parse(text) ?? .Null } else { .Null }
+        let .Some(text) = truth.with({ mut t => t.answer(r.path, asked) }) else { fail cn.client.invalid("no answer for ${r.path}") }
         cn.client.Reply { status: 200, headers: http.ClientHeaders.new(), body: std.bytes.of_str(text) }
     }
     fn set_cookie(_b: cn.client.Backend, _cookie: str) fails { cn.client.Error } {}
@@ -106,6 +116,20 @@ layer Server(): cn.client.Api, Talker {
     fn go(roll: u64) -> Vec<str> { truth.with { mut t => t.go(roll); std.mem.replace(mut t.said, []) } }
     fn rows() -> Vec<(str, str)> { truth.with { mut t => t.rows.map({ r => (r.id.clone(), r.text.clone()) }) } }
     fn running() -> bool { truth.with { mut t => t.running } }
+    fn fill(n: u64) {
+        truth.with { mut t =>
+            for i in 0..n {
+                let text = "message $i of a long conversation"
+                let id = t.fresh()
+                t.rows.push(Row { id, user: i % 2 == 0, text: text.clone(), kept: text, done: true })
+            }
+            t.running = true
+            t.clock += 1
+            t.busy = t.clock
+            let id = t.fresh()
+            t.rows.push(Row { id, user: false, text: "" })
+        }
+    }
 }
 
 /// What the stream brings, in order.
@@ -227,5 +251,48 @@ test "whatever the stream loses, the conversation ends up as the server has it" 
                 }
             }
         }
+    }
+}
+
+/// The quickest of a few rounds of 200 words, in ns a word, after `rows` messages and `said` words.
+priv fn word_ns(rows: u64, said: u64) -> u64 needs { std.sys.Clock, std.sys.Fs, cn.client.Api, Talker, std.test.Asserts } {
+    Talker.fill(rows)
+    let c = Client {
+        p: cn.app.Project { tab: 1, win: 1, workspace: "ws1", name: "demo", path: "/repo", session: .Some("ses_a") }
+        cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    }
+    c.hear(.Online)
+    c.hear(.Session)
+    let _ = c.calm()
+    let id = "msg_${1000 + rows}"
+    let best = std.u64.MAX
+    let n: u64 = 0
+    while n < said + 1000 {
+        let words: Vec<cn.app.Event> = []
+        for _ in 0..200 {
+            n += 1
+            words.push(cn.app.link.read_event(cn.client.stream.Frame.read("message", "{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_w$n\",\"type\":\"session.text.delta\",\"created\":${100 + n},\"data\":{\"sessionID\":\"ses_a\",\"assistantMessageID\":\"$id\",\"ordinal\":0,\"delta\":\"word \"}}}")))
+        }
+        let timer = std.time.Timer.start()
+        for e in words { c.hear(e) }
+        if n > said { best = std.num.min<u64>(best, timer.elapsed_ns() / 200) }
+    }
+    // Only the end of a long conversation is held.
+    let held: view Vec<cn.client.Message> = c.p.data.talk.rows
+    assert held.len() > std.num.min<u64>(rows, 150)
+    let last = held.len() - 1
+    assert held[last].id == id && held[last].body.len() == n * 5
+    best
+}
+
+@timeout(ms: 120000)
+test "a word costs the same whatever the conversation's length and the answer's" {
+    provide { std.sys.Host } {
+        let short = provide { Server() } { word_ns(10, 0) }
+        let long = provide { Server() } { word_ns(2000, 0) }
+        let wordy = provide { Server() } { word_ns(10, 20_000) }
+        // Copying the rows, or the answer, at each word is far beyond this; a busy machine isn't.
+        let most = short * 4 + 20_000
+        assert long <= most && wordy <= most
     }
 }
