@@ -7,6 +7,7 @@
 #   -Large     the main project has 19,197 sessions, 18,893 of them subagents, and 212 checkouts
 #   -Minutes   minutes of use replayed, one every four seconds or so, for the memory
 #   -Out       a folder for the results and the pictures of each step
+# Nothing else builds while it measures (quiet.ps1). Start two of these together: each fills its project, then they take turns.
 param(
     [Parameter(Mandatory)] [string] $App, [Parameter(Mandatory)] [string] $Server, [switch] $Rust, [switch] $Large,
     [int] $Launches = 5, [int] $Minutes = 60, [string] $Out = 'R:\cn-tmp\heavy-out'
@@ -23,6 +24,7 @@ $refs = @(Get-ChildItem "$PSHOME\ref\*.dll" | Where-Object Name -ne WindowsBase.
 Add-Type -ReferencedAssemblies $refs -IgnoreWarnings -TypeDefinition (Get-Content "$PSScriptRoot\heavy-meter.cs" -Raw)
 
 $results = [ordered]@{}
+. "$PSScriptRoot\quiet.ps1"
 $strip = $Rust ? 'wheel:500,55,480' : 'wheel:500,22,480'
 function Note($what, $value) { $results[$what] = $value; "$what`: $value"; "$what`: $value" | Add-Content "$Out\$name.txt" }
 function Median($v) { $s = @($v | Sort-Object); [Math]::Round($s[[int][Math]::Floor($s.Count / 2)]) }
@@ -52,6 +54,13 @@ try {
     while (!(Test-Path "$root\try.json")) { if ($job.HasExited) { throw "$(Get-Content "$Out\$name-try.log", "$Out\$name-try.err" -Tail 20)" }; Start-Sleep -Milliseconds 300 }
     $trial = Get-Content "$root\try.json" -Raw | ConvertFrom-Json
     Note 'content' ((Get-Content "$Out\$name-try.log" | Select-String 'tool calls').Line)
+    do {
+        while (Quiet-Owner) { Start-Sleep -Milliseconds 100 }
+        [IO.File]::WriteAllText($quiet, "$PID"); Start-Sleep -Milliseconds 300
+    } until ((Quiet-Owner) -eq $PID)
+    # What had started ends first.
+    for ($i = 0; $i -lt 600 -and (Get-Process blood, clang, lld-link, rustc -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    $from = Get-Date; Note 'builds still running when it began' @(Get-Process blood, clang, lld-link, rustc -ErrorAction SilentlyContinue).Count
     [Meter]::Open($desk); $null = [Meter]::Attach((Mine).Id, 20000); [Meter]::Resize(1400, 900); $null = [Meter]::Settle('', 1500, 15000)
     Note 'memory on the sign-in screen' (Memory)
     [Meter]::Ask(); $null = Sign-In; $rest = [Meter]::Rest(120000)
@@ -105,12 +114,12 @@ try {
 
     # An hour of use: each minute opens another project and two of its conversations, scrolls, comes back to the heavy
     # one and scrolls it; every other minute sends a message. Places are found once: reading the accessible tree costs memory.
-    $places = 2..8 | ForEach-Object { Point "project-0$_" }; $home_ = Point 'trial-repository'; $heavy = Point 'Heavy conversation'; $top = [int](Point 'Second trial session').Split(',')[1]
+    $places = 2..6 | ForEach-Object { Point "project-0$_" }; $home_ = Point 'trial-repository'; $heavy = Point 'Heavy conversation'; $top = [int](Point 'Second trial session').Split(',')[1]
     $step = [int](Point 'First trial session').Split(',')[1] - $top
     $step = [Math]::Abs($step); $track = @()
     if ($Minutes) { [Meter]::Ask() }
     for ($m = 0; $m -lt $Minutes; $m++) {
-        $null = Click $places[$m % 7] 120
+        $null = Click $places[$m % 5] 120
         foreach ($row in ($m % 18), (($m + 7) % 18)) {
             $null = Click "150,$($top + $row * $step)" 120
             1..15 | ForEach-Object { [Meter]::Send('wheel:620,450,360'); Start-Sleep -Milliseconds 16 }
@@ -132,6 +141,8 @@ try {
     [Meter]::Send('close'); $null = $job.WaitForExit(20000)
 }
 finally {
+    if ((Quiet-Owner) -eq $PID) { Remove-Item $quiet }
+    if ($from) { Note 'the machine was held, seconds' ([int]((Get-Date) - $from).TotalSeconds) }
     # The trial's second process holds every other one.
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($job.Id)" | Where-Object CommandLine -Like '*try.ps1* -Inner *' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if (!$job.HasExited) { Stop-Process -Id $job.Id -Force }

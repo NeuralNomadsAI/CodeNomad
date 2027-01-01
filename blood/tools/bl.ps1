@@ -14,6 +14,8 @@ if (!$env:CN_LANDING) { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' }
 # What stays free for the user, in GB. R:\cn-blood\keep-free.txt changes it for every task at once.
 $keep = try { [int][IO.File]::ReadAllText('R:\cn-blood\keep-free.txt') } catch { 16 }
 
+. "$PSScriptRoot\quiet.ps1"
+
 # One start at a time, so that each sees the memory the previous one took. A landing does not queue.
 $admit = [Threading.Mutex]::new($false, 'Local\cn-blood-admit')
 if (!$env:CN_LANDING) {
@@ -24,9 +26,10 @@ if (!$env:CN_LANDING) {
     while ($(
         $young = @(Get-Process blood -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-3) }).Count
         $os = Get-CimInstance Win32_OperatingSystem
-        $os.FreePhysicalMemory / 1MB - 2 * $young -lt $keep -or $os.FreeVirtualMemory / 1MB -lt 8
+        (Quiet-Owner) -or $os.FreePhysicalMemory / 1MB - 2 * $young -lt $keep -or $os.FreeVirtualMemory / 1MB -lt 8
     )) { Start-Sleep 2 }
 }
+while (Quiet-Owner) { Start-Sleep 1 }
 $info = [Diagnostics.ProcessStartInfo]::new('blood'); $info.UseShellExecute = $false; $info.WorkingDirectory = $root
 $args | ForEach-Object { $info.ArgumentList.Add([string]$_) }
 $run = [Diagnostics.Process]::Start($info)
