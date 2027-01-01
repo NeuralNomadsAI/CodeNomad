@@ -82,13 +82,17 @@ pub(crate) fn transcript_rows_with_mode<S: 'static>(
 
 /// Overlay scrollbars surface on viewport hover or scroll. Empty track space
 /// stays available to controls at the edge of the viewport.
-pub(crate) fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
-    let t = tokens(dark());
-    rune_kit::ScrollBarStyle::scroll_view(&kit(dark()))
+pub(crate) fn scroll_bar_style_for(dark: bool) -> rune_kit::ScrollBarStyle {
+    let t = tokens(dark);
+    rune_kit::ScrollBarStyle::scroll_view(&kit(dark))
         .thumb(t.color("scrollbar-thumb"))
         .thumb_hover(t.color("scrollbar-thumb-hover"))
         .inside()
         .thumb_only()
+}
+
+pub(crate) fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
+    scroll_bar_style_for(dark())
 }
 
 /// Match Kit's wrapper when scrolling is switched off, retaining descendant IDs.

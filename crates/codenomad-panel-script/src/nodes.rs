@@ -26,6 +26,7 @@ pub(crate) fn build_options<S: 'static>(
 ) -> ScriptOptions {
     let mut options = ScriptOptions::new()
         .palette(Rc::new(panel_script::color))
+        .scroll_wrap(panel_script::scroll_wrap)
         .node(button_node::<S>())
         .node(choice_node::<S>())
         .node(badge_node())

@@ -20,7 +20,8 @@ pub use editor::{
 };
 pub use rune_kit::{ComboboxOption, ComboboxState};
 pub(crate) use scroll::{
-    formatted_row_key, plain_scroll_area, scroll_bar_style, transcript_rows_with_mode,
+    formatted_row_key, plain_scroll_area, scroll_bar_style, scroll_bar_style_for,
+    transcript_rows_with_mode,
 };
 pub use scroll::{panel_divider, session_rows, thin_scroll_bar, transcript_rows};
 #[cfg(not(target_arch = "wasm32"))]
