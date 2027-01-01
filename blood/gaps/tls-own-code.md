@@ -15,7 +15,6 @@ Step 1 of `tls.md`'s "From AWS-LC to Blood's own code". The fork's branch `own-t
 | 5 | Certificate shown by ALPN (application or browser) | chosen by server name only | the second choice | none exist; our `material_tests` |
 | 6 | RSA-2048: make a key, write it as PKCS#1, sign PKCS#1 v1.5 | reads keys, signs PSS, checks both | making primes, writing, v1.5 signing | FIPS 186-5 A and B.3; Wycheproof `primality`, `rsa_pkcs1_2048_sig_gen`; NIST CAVP `SigGen15` |
 | 7 | Certificates: RSA authority and leaf, several names, UTF-8 or Printable name, reading dates, serial and key | P-256 only, one name, empty subject | the rest | x509-limbo (theirs: 21 chains wrongly accepted, 1 wrongly refused); field-by-field comparison with AWS-LC |
-| 8 | TLS 1.2 | no | not built: see below | none |
 | 9 | TLS 1.3, client and server | yes | nothing known | RFC 8448; BoGo (theirs, by hand: 200 tests turned off, 20 known failures); tlsfuzzer |
 | 10 | Speed | AES and SHA-256 by the processor | measure against AWS-LC: signatures, handshake, 1 GB | none |
 | 11 | Leaks by timing | `tools/binsec`, `tools/ctgrind`: Linux x86-64 only; they accept listed findings in RSA, ECDSA, P-256 and record opening | arm64, and a judgement on each finding | dudect, and their tools |
@@ -28,7 +27,7 @@ Blood's `crypto.awslc` is no help here: it is AWS-LC again, now with RSA, P-256 
 
 ## TLS 1.2
 
-Not built: Pascal pairs his own devices only. Without it we no longer reach, or are no longer reached by, what speaks nothing newer:
+There is no row 8. Not built: Pascal pairs his own devices only. Without it we no longer reach, or are no longer reached by, what speaks nothing newer:
 
 - Services we call: none found. GitHub, npm, the Web Push services, Telegram, Slack, Discord, the model providers and their usage pages all accept TLS 1.3 (tried with curl on 1 January 2027). `relay.opentunnel.dev` answered in no version.
 - Old browsers and phones: before iOS 12.2 and Android 10.
@@ -40,6 +39,16 @@ Not built: Pascal pairs his own devices only. Without it we no longer reach, or 
 - `tools/awslc-compare` gives the same inputs to AWS-LC, damaged ones included: same answers, same refusals, or a difference written in its README with the reason;
 - keys are wiped and compared in constant time;
 - it is committed on `own-tls`, with what comes next in `tools/awslc-compare/README.md`.
+
+## Before the switch: HTTPS pairing
+
+`blood/tools/pairing.mjs` proves it (its head says how). Today's AWS-LC builds are the reference, kept in `R:\cn-blood\pairing` (`reference-server.exe`, `reference-app.exe`); at the switch the candidate is `--server`/`--app` and the reference `--before`/`--before-app`. Give servers the interface with `--ui R:\cn-blood\pairing\public`.
+
+```
+node blood/tools/pairing.mjs --server <server> --app <app> --before <reference server> --before-app <reference app>
+  --rust <codenomad-rs> --rust-app <codenomad-rune> --edge --android
+  --safari codenomad-mac=<its address> --remote codenomad-vm --remote-server <linux server there> --remote-lan <its address>
+```
 
 ## Where Blood's own code already guards secrets in CodeNomad
 
