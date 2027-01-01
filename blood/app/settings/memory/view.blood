@@ -105,9 +105,9 @@ priv fn editor(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, d: Draft, conne
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let connected = cx.link == .Online
-    cn.app.settings.card(mut v, t, "memory", t.tr("settings.memory.title")) { mut v =>
-        cn.app.settings.note(mut v, t, "info", t.tr("settings.memory.info"))
+    cn.app.settings.card(mut v, t, "memory", "") { mut v =>
         cn.app.settings.switch(mut v, t, "enabled", t.tr("settings.memory.title"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
+        cn.app.settings.note(mut v, t, "info", t.tr("settings.memory.info"))
         if s.draft is .Some(d) {
             editor(mut v, t, s, d, connected)
             return
