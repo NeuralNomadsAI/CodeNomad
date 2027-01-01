@@ -7,7 +7,7 @@ Package {
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "semver", source: .Blood }
-        Dep { name: "tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tar", source: .Blood }
         Dep { name: "yaml", source: .Blood }
         Dep { name: "zip", source: .Blood }
