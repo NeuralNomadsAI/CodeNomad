@@ -1,0 +1,111 @@
+/// The mounted Stats, provider usage and subagent depth routes: a fake OpenCode over HTTP, a workspace in a
+/// folder of its own. No provider is one the readers know, so nothing leaves this computer.
+namespace cn.server.usage
+
+priv const END: u64 = 1_800_000_000_000
+priv const WEEK: u64 = 604_800_000
+
+priv fn asked(app: cn.server.App, method: str, path: str, kind: str, body: str) -> str needs { cn.server.Machine } {
+    let got = cn.server.call(app, method, path, [("content-type", kind.clone())], body)
+    "${got.status} ${got.body}"
+}
+
+priv fn seen(app: cn.server.App, path: str) -> str needs { cn.server.Machine } { asked(app, "GET", path, "application/json", "") }
+
+priv fn requests(app: cn.server.App, project: str) -> Vec<str> needs { cn.server.Machine } {
+    let folder = "directory="
+    std.url.encode_component(mut folder, project)
+    let base = "/api/workspaces/w/service-usage"
+    let range = "from=${END - WEEK}&to=$END&timezone=UTC"
+    let session = "instanceId=w&sessionId=ses_1"
+    let depth = "/api/workspaces/w/subagent-depth"
+    let stale = "0000000000000000000000000000000000000000000000000000000000000000"
+    scope {
+        let served = fork { app.opencode.run() }
+        let out = [
+            seen(app, "$base/owner"),
+            seen(app, "$base?$range"),
+            seen(app, "$base/cache?timezone=UTC&days=7"),
+            seen(app, "$base?$range&scope=project"),
+            seen(app, "$base?from=1"),
+            seen(app, "/api/workspaces/none/service-usage?$range"),
+            seen(app, "/api/usage/none?$session"),
+            seen(app, "/api/usage/demo?$session"),
+            seen(app, "/api/usage/none?instanceId=w"),
+            seen(app, "/api/usage/none?instanceId=other&sessionId=ses_1"),
+            seen(app, "$depth?$folder"),
+            asked(app, "PUT", depth, "text/plain", "x"),
+            asked(app, "PUT", depth, "application/json",
+                "{\"location\":{\"directory\":${std.json.encode(project)}},\"depth\":2,\"expectation\":\"$stale\"}"),
+        ]
+        app.opencode.stop()
+        served.join_ok()
+        out
+    }
+}
+
+test "the mounted routes answer from the workspace and the OpenCode in use" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.fs_util.canonicalize(cn.server.opencode.scratch("usage"))?
+        defer std.sys.Fs.remove_tree(dir) catch { _ => () }
+        let global = cn.server.settings.host_join(dir, "global")
+        let project = cn.server.settings.host_join(dir, "project")
+        std.sys.Fs.make_dir_all(global)?
+        std.sys.Fs.make_dir_all(project)?
+        let cli = cn.server.opencode.fake_cli(dir)
+        let app = cn.server.App.new(.{
+            data: dir.clone(), root: dir.clone(), config: cn.server.settings.host_join(dir, "config.yaml"),
+            env: cn.server.git_exec.environment_snapshot(), opencode: cli.binary.clone(),
+        })
+        defer app.close()
+        let quoted = std.json.encode(project)
+        let opening = cn.server.workspaces.Opening {
+            id: "w".clone(), path: project.clone(), binary: cli.binary.clone(),
+            location: std.json.Value.parse("{\"directory\":$quoted}")?,
+        }
+        let registered = app.open.state.with({ mut tabs =>
+            let done = (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok()
+            if tabs.store.index("w") is .Some(at) { tabs.store.workspaces[at].status = "ready".clone() }
+            done
+        })
+        assert registered
+        let tokens = "{\"input\":1,\"output\":1,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}"
+        let stats = "{\"data\":{\"range\":{\"from\":${END - WEEK},\"to\":$END},\"sessions\":2,\"subagents\":0,\"prompts\":1,\"steps\":1,\"tokens\":$tokens,\"cost\":0,\"tools\":{\"mode\":\"none\"},\"activeDays\":0,\"streak\":0,\"models\":[],\"activity\":[],\"projects\":[]}}"
+        let schema = cn.server.opencode.declared("", "").replace("\"components\":{\"schemas\":{",
+            "\"components\":{\"schemas\":{\"Config.InfoEncoded\":{\"properties\":{\"experimental\":{\"properties\":{\"subagent_depth\":{\"type\":\"integer\",\"minimum\":0,\"default\":1}}}}},")
+        let plugin = "{\"output\":{\"providerName\":\"Demo\",\"configured\":true,\"ok\":true,\"windows\":{},\"fetchedAt\":1}}"
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}" }),
+            ("/openapi.json", cn.server.opencode_wire.Told { body: schema }),
+            ("/api/config", cn.server.opencode_wire.Told { body: "[{\"type\":\"directory\",\"path\":${std.json.encode(global)}}]" }),
+            ("/api/plugin", cn.server.opencode_wire.Told { body: "{\"data\":[]}" }),
+            ("/api/agent", cn.server.opencode_wire.Told { body: "{\"data\":[]}" }),
+            ("/api/experimental/session/stats", cn.server.opencode_wire.Told { body: stats }),
+            ("/api/location", cn.server.opencode_wire.Told {
+                body: "{\"directory\":$quoted,\"project\":{\"id\":\"prj_1\",\"directory\":$quoted,\"canonical\":$quoted}}",
+            }),
+            ("/api/session/ses_1", cn.server.opencode_wire.Told { body: "{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":$quoted}}}" }),
+            ("/api/rpc/provider-usage.demo/read", cn.server.opencode_wire.Told { body: plugin }),
+        ])
+        defer cn.server.opencode_wire.Fake.close(move fake)
+        let answers = fake.run({ e =>
+            cn.server.opencode.put(dir, "password.txt", "pw\n")
+            cn.server.opencode.put(cn.server.settings.host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+            cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+            requests(app, project)
+        })
+        let shown = std.text.join(answers, "\n")
+        let expected = [
+            ("200 ", "\"connection\""), ("200 ", "\"scope\":\"service\""), ("200 ", "\"snapshot\""),
+            ("200 ", "\"projectId\":\"prj_1\""), ("400 ", "Invalid bounded"), ("404 ", "Workspace not found"),
+            ("200 ", "\"supported\":false"), ("200 ", "\"providerName\":\"Demo\""), ("400 ", "Invalid usage request"),
+            ("404 ", "Workspace not found"), ("200 ", "\"effectiveDepth\":1"), ("400 ", "Invalid subagent depth request"),
+            ("409 ", "refresh before saving"),
+        ]
+        for i in 0..expected.len() {
+            let fine = answers[i].starts_with(expected[i].0) && answers[i].contains(expected[i].1)
+            if !fine { std.sys.Stdio.write_out("$i:\n$shown\n")? }
+            assert fine
+        }
+    }
+}

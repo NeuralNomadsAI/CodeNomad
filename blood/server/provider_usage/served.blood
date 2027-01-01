@@ -1,0 +1,193 @@
+/// `GET /api/usage/{provider}` over the running server: its workspaces, the OpenCode in use and this host.
+namespace cn.server.provider_usage
+
+const BUDGET_NS: u64 = 15_000_000_000
+/// Kept for the answer after a plugin that does not reply.
+const RESERVE_NS: u64 = 3_000_000_000
+const NATIVE_BYTES: u64 = 8_388_608
+
+/// The aliases a reading uses and what their credentials were when it started.
+pub struct Fence {
+    pub aliases: Vec<str>
+    pub creds: Vec<std.json.Value>
+}
+
+priv fn located(path: str, directory: str) -> str {
+    let out = path.clone()
+    out.push("?location%5Bdirectory%5D=")
+    std.url.encode_component(mut out, directory)
+    out
+}
+
+/// One request: `link` is taken once.
+layer Served(app: cn.server.App, link: Option<cn.server.opencode.Link>, until: u64,
+    session: std.sync.Shared<std.sync.Atomic<u8>>, fenced: std.sync.Shared<std.sync.Mutex<Vec<Fence>>>): Source
+    needs { cn.server.Machine } {
+    fn workspace(id: str) -> Option<Opened> {
+        app.open.state.with({ mut tabs =>
+            if tabs.store.index(id) is .Some(at) {
+                .Some(Opened {
+                    id: tabs.store.workspaces[at].id.clone(),
+                    path: tabs.store.workspaces[at].path.clone(),
+                    created: tabs.store.workspaces[at].created_at.clone(),
+                })
+            } else { .None }
+        })
+    }
+    fn acquire() -> Option<u64> {
+        let .Some(found) = link else { return .None }
+        .Some(found.id)
+    }
+    // A caller signed out during the reading gets nothing either.
+    fn current(key: u64) -> bool { cn.server.admitted(session) && app.opencode.is_current(key) }
+    fn native(key: u64, path: str, directory: Option<str>) -> Option<(u64, std.json.Value)> {
+        let target = if directory is .Some(found) { located(path, found) } else { path.clone() }
+        native_answer(app, link, until, cn.server.opencode_wire.call(target))
+    }
+    fn owns(workspace: str, directory: str) -> bool {
+        let endpoint: Option<cn.server.opencode_wire.Endpoint> = .None
+        if link is .Some(found) { endpoint = .Some(found.e.clone()) }
+        provide { cn.server.worktrees.Attached(endpoint) } {
+            match try cn.server.worktrees.owns(app, workspace, directory) { .Ok(.Some(_)) => true, _ => false }
+        }
+    }
+    fn rpc(key: u64, id: str, directory: str, input: std.json.Value) -> Option<PluginReply> {
+        let .Some(found) = link else { return .None }
+        let body = cn.server.settings.obj()
+        cn.server.settings.put(mut body, "input", input.clone())
+        let path = located("/api/rpc/provider-usage.$id/read", directory)
+        let now = std.sys.Clock.now()
+        let left = if until > now + RESERVE_NS { until - now - RESERVE_NS } else { 0 }
+        // A plugin that is late or too large is there, and cannot be read now.
+        let silent = PluginReply { status: 200, content_type: "application/json", body: .None }
+        if left == 0 { return .Some(move silent) }
+        let call = cn.server.opencode_wire.json_call(.Post, path, body.encode()).within(left / 1_000_000 + 1)
+        match move try found.e.fetch(call, 4 * PLUGIN_BYTES) {
+            .Ok(reply) => {
+                let parsed: Option<std.json.Value> = .None
+                if reply.body.len() <= PLUGIN_BYTES { parsed = try std.json.Value.parse(reply.text()) }
+                .Some(PluginReply {
+                    status: reply.status.to_u64(),
+                    content_type: reply.headers.get("content-type") ?? "".clone(),
+                    body: move parsed,
+                })
+            }
+            .Err(failed) => {
+                if failed.why is .Timeout | .TooLarge { return .Some(move silent) }
+                app.opencode.failed(found, failed.why)
+                .None
+            }
+        }
+    }
+    fn fence(key: u64, aliases: Vec<str>, auth: std.json.Value) -> u64 {
+        let creds: Vec<std.json.Value> = []
+        for alias in aliases { creds.push(member(auth, alias)) }
+        std.sync.Shared.with_mutex(fenced, { mut f =>
+            f.push(Fence { aliases: aliases.clone(), creds: creds.clone() })
+            f.len()
+        })
+    }
+    // Nothing rotates accounts here yet, so the credentials themselves are compared: gaps/provider_usage.md.
+    fn fence_holds(fence: u64, key: u64, directory: str, integration: str) -> bool {
+        let answer = native_answer(app, link, until, cn.server.opencode_wire.call("/api/credential"))
+        let .Some(found) = answer else { return false }
+        if found.0 != 200 || !(member(found.1, "data") is .List { .. }) { return false }
+        let latest = project(member(found.1, "data"))
+        std.sync.Shared.with_mutex(fenced, { mut f =>
+            if fence == 0 || fence > f.len() { return false }
+            let at = fence - 1
+            let same = true
+            for i in 0..f[at].aliases.len() {
+                if member(latest, f[at].aliases[i]) != f[at].creds[i] { same = false }
+            }
+            same
+        })
+    }
+}
+
+priv fn native_answer(app: cn.server.App, link: Option<cn.server.opencode.Link>, until: u64,
+    move call: cn.server.opencode_wire.Call) -> Option<(u64, std.json.Value)> needs { cn.server.Machine } {
+    let .Some(found) = link else { return .None }
+    let now = std.sys.Clock.now()
+    if now >= until { return .None }
+    match move try found.e.fetch((move call).within((until - now) / 1_000_000 + 1), NATIVE_BYTES) {
+        .Ok(reply) => {
+            let parsed: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+            let .Some(value) = parsed else { return .None }
+            .Some((reply.status.to_u64(), value.clone()))
+        }
+        .Err(failed) => {
+            app.opencode.failed(found, failed.why)
+            .None
+        }
+    }
+}
+
+/// Claude Code as this host keeps it, under the profile's `server.environmentVariables`.
+layer ThisHost(app: cn.server.App): ClaudeHost needs { cn.server.Machine } {
+    fn configured_environment() -> std.json.Value {
+        // Anything but an object or nothing is refused, an unreadable configuration included.
+        let unreadable = std.json.Value.Bool(false)
+        let .Ok(server) = move try app.settings.raw_config_owner("server") else { return unreadable }
+        let .Some(found) = cn.server.settings.field(server, "environmentVariables") else { return .Null }
+        if found.is_object() { found.clone() } else { unreadable }
+    }
+    fn environment(name: str) -> Option<str> {
+        let found: Option<str> = .None
+        for row in app.launch.env {
+            if row.0 == name || std.os.windows() && row.0.eq_ignore_ascii_case(name) { found = .Some(row.1.clone()) }
+        }
+        found
+    }
+    fn read_file(path: str) -> Option<str> {
+        let text: Option<str> = try std.sys.Fs.read_text(path)
+        text
+    }
+    fn keychain(service: str) -> Option<str> {
+        if !(std.os.target() is .MacOs) { return .None }
+        let command = std.sys.command("/usr/bin/security")
+        command.args = ["find-generic-password", "-s", service.clone(), "-w"]
+        std.sys.timeout(mut command, 10_000_000_000)
+        let .Ok(done) = move try std.sys.Process.run_status(command) else { return .None }
+        let succeeded = match done.status { .Code { code } => code == 0u8, _ => false }
+        if done.timed_out || !succeeded { return .None }
+        .Some(done.stdout.clone())
+    }
+    fn windows() -> bool { std.os.windows() }
+}
+
+pub fn mounted(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    if !ex.on(.Get, "/api/usage/:provider") { return false }
+    let provider = ex.params[0].clone()
+    let raw = ex.query.clone()
+    let link: Option<cn.server.opencode.Link> = .None
+    let budget = BUDGET_NS
+    if query(raw) is .Some(q) {
+        let asked: str = "${provider.trim()}"
+        // The Console's optional balance has its own time.
+        if resolve(asked) is .Some(row) && row.id == "opencode-console" && !free_model(asked, q.model) { budget *= 2 }
+        link = cn.server.opencode_settings.link_for(app, q.instance)
+    }
+    let session = ex.session()
+    defer session.release_atomic()
+    let none: Vec<Fence> = []
+    let fenced = std.sync.Shared.new_mutex(move none)
+    defer std.sync.Shared.release_mutex(move fenced)
+    let until = std.sys.Clock.now() + budget
+    let found = provide {
+        LiveNet(app.launch.env.clone()), ThisHost(app), Served(app, link, until, session, fenced)
+    } {
+        try route(app.provider_usage, provider, raw)
+    }
+    ex.set("cache-control", "no-store")
+    match found {
+        .Ok(snapshot) => ex.json(200, snapshot.encode()),
+        .Err(refused) => {
+            let (status, message) = refusal_answer(refused.refusal)
+            let body = cn.server.settings.obj()
+            cn.server.settings.put(mut body, "error", cn.server.settings.jstr(message))
+            ex.json(status.to_u16(), body.encode())
+        }
+    }
+    true
+}

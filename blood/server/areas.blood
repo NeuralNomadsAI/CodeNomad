@@ -51,6 +51,8 @@ pub struct App {
     pub direct: cn.server.direct.Live
     pub bridges: cn.server.bridge.Bridges
     pub missions: cn.server.missions.Area
+    pub usage: std.sync.Shared<std.sync.Mutex<cn.server.usage.Usage>>
+    pub provider_usage: cn.server.provider_usage.Memory
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
@@ -97,6 +99,8 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         direct: cn.server.direct.Live.new(launch.data),
         bridges: cn.server.bridge.Bridges.new(launch.data),
         missions: cn.server.missions.Area.new(launch),
+        usage: std.sync.Shared.new_mutex(cn.server.usage.Usage.new()),
+        provider_usage: cn.server.provider_usage.Memory.new(),
     }
 }
 
@@ -142,7 +146,11 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
         bridges,
         integrations,
         missions,
+        usage,
+        provider_usage,
     } = move app
+    cn.server.provider_usage.Memory.close(move provider_usage)
+    std.sync.Shared.release_mutex(move usage)
     cn.server.bridge.Bridges.close(move bridges)
     cn.server.missions.Area.close(move missions)
     cn.server.speech.Gateway.close(move speech)
@@ -232,8 +240,11 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if settings.route(app, mut ex)? { return true }
     if cn.server.settings.config_route(app, mut ex)? { return true }
     if cn.server.opencode_settings.route(app, mut ex)? { return true }
+    if cn.server.subagent_depth.route(app, mut ex)? { return true }
     if cn.server.plugin_controls.route(app, mut ex)? { return true }
     if cn.server.integrations.route(app, mut ex)? { return true }
+    if cn.server.usage.route(app, mut ex) { return true }
+    if cn.server.provider_usage.mounted(app, mut ex) { return true }
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
@@ -279,6 +290,8 @@ pub fn capabilities() -> Vec<str> {
     all.push("websearch-settings")
     all.push("image-settings")
     all.push("integrations")
+    all.push("service-usage")
+    all.push("provider-usage")
     all
 }
 

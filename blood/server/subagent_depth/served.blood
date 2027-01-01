@@ -1,0 +1,24 @@
+/// `/api/workspaces/:id/subagent-depth` over the running server.
+namespace cn.server.subagent_depth
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/subagent-depth") {
+        let id = ex.params[0].clone()
+        provide { cn.server.opencode_settings.Served(app, cn.server.opencode_settings.link_for(app, id)) } {
+            cn.server.opencode_settings.send(mut ex, get(id, ex.query))
+        }
+        return true
+    }
+    if ex.on(.Put, "/api/workspaces/:id/subagent-depth") {
+        let id = ex.params[0].clone()
+        // Anything but JSON is an invalid request.
+        let bytes = std.bytes.Bytes.new()
+        let raw = ex.body(cn.server.BODY)?
+        if cn.server.settings.parse_body(ex.header("content-type"), raw.clone())? is .Json(_) { bytes = raw }
+        provide { cn.server.opencode_settings.Served(app, cn.server.opencode_settings.link_for(app, id)) } {
+            cn.server.opencode_settings.send(mut ex, put(app.open, id, bytes.view_of()))
+        }
+        return true
+    }
+    false
+}

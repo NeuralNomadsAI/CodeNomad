@@ -74,6 +74,10 @@ api/workspaces/{w}/image-settings?directory={d}
 api/workspaces/{w}/plugin-controls?directory={d}
 api/workspaces/{w}/service-usage/owner
 api/workspaces/{w}/service-usage/cache?timezone=UTC
+api/workspaces/{w}/service-usage?from=1798000000000&to=1798604800000&timezone=UTC
+api/workspaces/{w}/service-usage?from=1798000000000&to=1798604800000&timezone=UTC&scope=project
+api/workspaces/{w}/service-usage?from=1
+api/usage/none
 api/workspaces/{w}/missions/calendars
 api/workspaces/{w}/missions/v3
 api/workspaces/{w}/missions/v3/summaries

@@ -1,0 +1,111 @@
+/// The Stats routes over the running server: its workspaces, their ownership, `state.yaml` and the OpenCode in use.
+namespace cn.server.usage
+
+/// Below the client's 180 s, so that a slow OpenCode surfaces as `503`.
+const TIMEOUT_NS: u64 = 120_000_000_000
+
+/// One request: `link` is taken once, and `proof` keeps what authorized the project read.
+layer Live(app: cn.server.App, link: Option<cn.server.opencode.Link>, until: u64, session: std.sync.Shared<std.sync.Atomic<u8>>,
+    proof: std.sync.Shared<std.sync.Mutex<Option<cn.server.worktrees.Proof>>>): Host needs { cn.server.Machine } {
+    fn principal_live() -> bool { cn.server.admitted(session) }
+    fn workspace(id: str) -> Option<Opened> {
+        app.open.state.with({ mut tabs =>
+            if tabs.store.index(id) is .Some(at) {
+                .Some(Opened {
+                    path: tabs.store.workspaces[at].path.clone(),
+                    created: tabs.store.workspaces[at].created_at.clone(),
+                    location: tabs.store.workspaces[at].location.clone(),
+                })
+            } else { .None }
+        })
+    }
+    fn acquire() -> Option<Endpoint> {
+        let .Some(found) = link else { return .None }
+        .Some(Endpoint { key: found.id, password: std.Redacted.new(found.e.password.clone()) })
+    }
+    fn current(key: u64) -> bool { app.opencode.is_current(key) }
+    fn get(key: u64, path: str, max: u64) -> Reply {
+        let .Some(found) = link else { return .Failed }
+        let now = std.sys.Clock.now()
+        if found.id != key || now >= until { return .Failed }
+        match move try found.e.fetch(cn.server.opencode_wire.call(path).within((until - now) / 1_000_000 + 1), max) {
+            .Ok(reply) => .Answer { status: reply.status.to_u64(), body: reply.body.clone() },
+            .Err(failed) => {
+                app.opencode.failed(found, failed.why)
+                if failed.why is .TooLarge { .TooLarge } else { .Failed }
+            }
+        }
+    }
+    fn owns(workspace: str, directory: str) -> Ownership {
+        let endpoint: Option<cn.server.opencode_wire.Endpoint> = .None
+        if link is .Some(found) { endpoint = .Some(found.e.clone()) }
+        provide { cn.server.worktrees.Attached(endpoint) } {
+            match try cn.server.worktrees.owns(app, workspace, directory) {
+                .Ok(.None) => .Foreign,
+                .Err(_) => .Unavailable,
+                .Ok(.Some(found)) => {
+                    let owned = match found {
+                        .Root { directory: dir, path, .. } => Ownership.Root { directory: dir.clone(), path: path.clone() },
+                        .Linked { tree, .. } => {
+                            let project = ""
+                            if app.worktrees.last(workspace) is .Some(.Git(catalogue)) { project = catalogue.project.clone() }
+                            Ownership.Linked { directory: tree.service.clone(), path: tree.path.clone(), project }
+                        }
+                    }
+                    std.sync.Shared.with_mutex(proof, { mut kept => kept = .Some(found.clone()) })
+                    owned
+                }
+            }
+        }
+    }
+    fn owns_still(workspace: str, directory: str) -> bool {
+        std.sync.Shared.with_mutex(proof, { mut kept =>
+            if kept is .Some(found) { found.live(app.worktrees) } else { false }
+        })
+    }
+    fn shares_git(a: str, b: str) -> bool { cn.server.worktrees.shares_common_directory_strict(app.git, a, b) }
+    fn canonical(workspace: str, raw: str) -> Option<str> {
+        let opened: str = app.open.state.with({ mut tabs =>
+            if tabs.store.index(workspace) is .Some(at) { tabs.store.workspaces[at].path.clone() } else { "" }
+        })
+        if opened.is_empty() { return .None }
+        let scope = app.launch.scope().clone()
+        let path = cn.server.fs_util.normalize_git_output(raw)
+        if !cn.server.fs_util.admits_scoped_for(scope, opened, path) { return .None }
+        let .Ok(real) = move try cn.server.fs_util.canonicalize(path) else { return .None }
+        if !scope.is_empty() && !cn.server.fs_util.under(scope, real) { return .None }
+        .Some(real.clone())
+    }
+    fn zone_valid(zone: str) -> bool { cn.server.missions.valid_zone(zone) }
+    fn new_key() -> str { (std.Uuid.v4() ?? std.Uuid.nil()).text() }
+    fn saved() -> std.json.Value { cn.server.settings.at(app.settings.owner(.State, "ui"), "serviceUsage") }
+    fn save(value: std.json.Value) {
+        let patch = cn.server.settings.obj()
+        cn.server.settings.put(mut patch, "serviceUsage", value.clone())
+        // Optional display state: a failed write never fails the Stats read.
+        let _ = try app.settings.patch(.State, "ui", patch)
+    }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    let kind: u64 = if ex.on(.Get, "/api/workspaces/:id/service-usage") { 1 }
+        else if ex.on(.Get, "/api/workspaces/:id/service-usage/owner") { 2 }
+        else if ex.on(.Get, "/api/workspaces/:id/service-usage/cache") { 3 }
+        else { return false }
+    let id = ex.params[0].clone()
+    let query = ex.query.clone()
+    let link = cn.server.opencode_settings.link_for(app, id)
+    let session = ex.session()
+    defer session.release_atomic()
+    let none: Option<cn.server.worktrees.Proof> = .None
+    let proof = std.sync.Shared.new_mutex(move none)
+    defer std.sync.Shared.release_mutex(move proof)
+    let answer = provide { Live(app, link, std.sys.Clock.now() + TIMEOUT_NS, session, proof) } {
+        if kind == 1 { read(app.usage, id, query) }
+        else if kind == 2 { owner(app.usage, id) }
+        else { cached(app.usage, id, query) }
+    }
+    if kind == 1 { ex.set("cache-control", "no-store") }
+    ex.json(answer.status.to_u16(), answer.body.encode())
+    true
+}

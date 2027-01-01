@@ -416,8 +416,7 @@ priv fn write_edit(mut c: Context, value: Option<f64>, expected: str)
 
 /// `editConfigDocument`: the per-target queue, ownership and layers read again, then the
 /// worktree-deletion fence admits the write or refuses it at once.
-pub fn update(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, directory: str,
-    value: Option<f64>, expected: str)
+pub fn update(open: cn.server.workspaces.Open, id: str, directory: str, value: Option<f64>, expected: str)
     needs { Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } fails { Fail } {
     let c = context(id, directory)?
     let .Some(cap) = c.capability else { fail refuse(503, "Native subagent depth editing is unavailable") }
@@ -426,17 +425,17 @@ pub fn update(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceSta
         fail refuse(422, "Subagent depth is outside the native contract")
     }
     let key = project_key(id, directory)
-    while !std.sync.Shared.with_mutex(fence, { mut f => f.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
-    defer std.sync.Shared.with_mutex(fence, { mut f => f.unlock(key) })
+    while !open.state.with({ mut tabs => tabs.fence.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+    defer open.state.with({ mut tabs => tabs.fence.unlock(key) })
     if !Host.exists(id) { fail refuse(404, "Workspace not found") }
     c.located = read_context(id, directory, true)?
     let .Some(checkout) = Host.checkout(id, c.located.location) else {
         fail refuse(403, "Location is not owned by an active worktree")
     }
     let identity = cn.server.worktrees.worktree_identity(checkout)
-    let admission = std.sync.Shared.with_mutex(fence, { mut f => f.enter([identity.clone()]) })
+    let admission = open.state.with({ mut tabs => tabs.fence.enter([identity.clone()]) })
     let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
-    defer std.sync.Shared.with_mutex(fence, { mut f => f.leave(move entered) })
+    defer open.state.with({ mut tabs => tabs.fence.leave(move entered) })
     write_edit(mut c, value, expected)?
 }
 
@@ -517,11 +516,11 @@ pub fn get(id: str, raw: str) -> cn.server.usage.Answer needs { Host, std.sys.Fs
 }
 
 /// `PUT`, with a body the HTTP layer accepted as JSON.
-pub fn put(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, body: [u8])
+pub fn put(open: cn.server.workspaces.Open, id: str, body: [u8])
     -> cn.server.usage.Answer needs { Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } {
     let .Some(m) = mutation(body) else { return invalid_request() }
     try {
-        update(fence, id, m.directory, m.depth, m.expectation)?
+        update(open, id, m.directory, m.depth, m.expectation)?
         cn.server.usage.Answer { status: 204, body: .Null }
     } catch {
         Fail.Status(status, message) => error_answer(status, message),

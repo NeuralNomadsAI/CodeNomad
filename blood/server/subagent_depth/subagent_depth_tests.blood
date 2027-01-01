@@ -356,16 +356,16 @@ test "the routes save the depth with the media storage enabled between two reads
         let expectation = cn.server.subagent_depth.document.expectation(cn.server.subagent_depth.fs.load(file)?)
         let world = std.sync.Shared.new_mutex(World { global: global.clone(), project: project.clone() })
         defer std.sync.Shared.release_mutex(move world)
-        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
-        defer std.sync.Shared.release_mutex(move fence)
+        let open = cn.server.workspaces.Open.new()
+        defer cn.server.workspaces.Open.close(move open)
         let body = "{\"location\":{\"directory\":${quoted(project)}},\"depth\":3,\"expectation\":\"$expectation\"}"
         provide { Fake(world.share()) } {
-            assert said(put(fence, "w", std.bytes.of_str(body).view_of())) == "204 null"
+            assert said(put(open, "w", std.bytes.of_str(body).view_of())) == "204 null"
             let saved = cn.server.subagent_depth.fs.load(file)?
             assert setting(saved, "subagent_depth")? == "3" && setting(saved, "media_blob")? == "true"
 
             // The same expectation is now stale.
-            assert said(put(fence, "w", std.bytes.of_str(body).view_of()))
+            assert said(put(open, "w", std.bytes.of_str(body).view_of()))
                 == "409 {\"error\":\"OpenCode configuration changed; refresh before saving\"}"
             let query = "directory="
             std.url.encode_component(mut query, project)
@@ -377,10 +377,10 @@ test "the routes save the depth with the media storage enabled between two reads
             assert said(get("other", query)) == "503 {\"error\":\"OpenCode is unavailable\"}"
 
             let fresh = body.replace(expectation, cn.server.subagent_depth.document.expectation(saved))
-            let blocked = std.sync.Shared.with_mutex(fence, { mut f => f.block([project.clone()]) })
-            assert said(put(fence, "w", std.bytes.of_str(fresh).view_of()))
+            let blocked = open.state.with({ mut tabs => tabs.fence.block([project.clone()]) })
+            assert said(put(open, "w", std.bytes.of_str(fresh).view_of()))
                 == "409 {\"error\":\"Worktree deletion is in progress\"}"
-            std.sync.Shared.with_mutex(fence, { mut f => f.unblock(move blocked) })
+            open.state.with({ mut tabs => tabs.fence.unblock(move blocked) })
         }
     }
 }

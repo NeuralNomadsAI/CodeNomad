@@ -64,7 +64,7 @@ pub fn json_body(mut ex: cn.server.Ex) -> std.json.Value
     }
 }
 
-priv fn send(mut ex: cn.server.Ex, answer: cn.server.usage.Answer) needs { cn.server.Machine } {
+pub fn send(mut ex: cn.server.Ex, answer: cn.server.usage.Answer) needs { cn.server.Machine } {
     if answer.status == 204 { ex.send(204, "", "") }
     else { ex.json(answer.status.to_u16(), answer.body.encode()) }
 }

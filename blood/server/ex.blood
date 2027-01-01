@@ -118,6 +118,11 @@ pub fn Ex.handle(ex: Ex) -> cn.ws.Handle { ex.wire.handle() }
 /// Whether the caller still has the right to an answer: false once its session ended or it hung up.
 pub fn Ex.live(ex: Ex) -> bool { !ex.closed && ex.state.with({ s => s.load(.Acquire) }) < GONE }
 
+/// `Ex.live` for what cannot hold the exchange: share it, and give the share back with `release_atomic`.
+pub fn Ex.session(ex: Ex) -> std.sync.Shared<std.sync.Atomic<u8>> { ex.state.share() }
+
+pub fn admitted(session: std.sync.Shared<std.sync.Atomic<u8>>) -> bool { session.with({ s => s.load(.Acquire) }) < GONE }
+
 /// Waits for bytes, the bell or `ns`; `.Closed` when the caller left, its session ended or the server stops.
 /// A stream calls it between two writes.
 pub fn Ex.wait(mut ex: Ex, ns: Option<u64>) -> Wake needs { cn.ws.Io } {

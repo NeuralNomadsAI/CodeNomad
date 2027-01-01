@@ -136,6 +136,14 @@ pub fn common_directory(git: cn.server.git_exec.Git, dir: str) -> Option<str> ne
     .Some(real)
 }
 
+/// Whether both folders are checkouts of one repository, as their own files alone tell.
+pub fn shares_common_directory_strict(git: cn.server.git_exec.Git, a: str, b: str) -> bool needs { cn.server.git_exec.Machine } {
+    match try discover(git, a) {
+        .Ok(.Some(x)) => match try discover(git, b) { .Ok(.Some(y)) => x.common == y.common, _ => false },
+        _ => false,
+    }
+}
+
 /// The top of the checkout holding `dir`, else `dir`.
 priv fn repository_root(git: cn.server.git_exec.Git, dir: str) -> str needs { cn.server.git_exec.Machine } {
     let args: Vec<str> = ["rev-parse".clone(), "--show-toplevel".clone()]
