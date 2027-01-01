@@ -2,7 +2,6 @@
 /// names an application window and one of its project tabs; its pages are those of the browser tools.
 namespace cn.server.native_browser
 
-const ATTACH_WAIT_NS: u64 = 10_000_000_000
 const GONE_TARGET: str = "The chosen preview target is gone; nothing was opened elsewhere. Call preview again with action targets."
 const REFUSED_TARGET: str = "That tab cannot take this conversation (its page floats elsewhere, or 16 conversations are held). Nothing opened."
 
@@ -157,7 +156,7 @@ priv fn open_target(holds: Holds, session: str, owners: Vec<str>, windows: Vec<s
 
 /// Asks the task that owns the conversation's pages, once it is attached to OpenCode.
 priv fn on_pages(holds: Holds, session: str, open: Option<(str, std.json.Value)>, cancel: () -> bool) -> Result<std.json.Value, str> needs { std.sys.Clock } {
-    let until = std.sys.Clock.now() + ATTACH_WAIT_NS
+    let until = std.sys.Clock.now() + holds.attach_wait_ns
     let ticket: u64 = 0
     while ticket == 0 {
         if holds.ask(session, open) is .Some(sent) {

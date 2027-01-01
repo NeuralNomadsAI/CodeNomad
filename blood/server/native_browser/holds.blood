@@ -82,7 +82,11 @@ pub struct Registry {
     asks: Vec<Ask>
 }
 
-pub struct Holds { registry: std.sync.Mutex<Registry> }
+pub struct Holds {
+    registry: std.sync.Mutex<Registry>
+    /// How long a preview call waits for the browser to attach.
+    attach_wait_ns: u64 = 10_000_000_000
+}
 
 pub fn Registry.new() -> Registry {
     Registry { views: [], sessions: [], lasting: [], unheld: .None, closed: false, sequence: 0, activity: 0, connections: [], asks: [] }
@@ -91,7 +95,7 @@ pub fn Registry.new() -> Registry {
 pub fn Holds.new() -> Holds { Holds { registry: std.sync.Mutex.new(Registry.new()) } }
 
 pub fn Holds.close(move h: Holds) {
-    let Holds { registry } = move h
+    let Holds { registry, attach_wait_ns } = move h
     let _ = registry.into_inner()
 }
 

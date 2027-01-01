@@ -197,6 +197,8 @@ test "the attachment publishes its pages, runs a command and leaves when another
     provide { cn.server.Machine, FakeHost(cell.share()) } {
         let h = Holds.new()
         defer h.close()
+        // The listing below is asked before anything attaches, and answers once this passes.
+        h.attach_wait_ns = 200_000_000
         let window = hold(h)
         let worker = h.attachments()[0].1
         scope {
