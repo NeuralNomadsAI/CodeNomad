@@ -1,0 +1,555 @@
+// `linked/placement.rs`: a conversation moves to a worktree with its whole family, or not at all
+// (dev-docs/WORKTREE_FAMILY_TRANSACTIONS.md).
+namespace cn.server.worktrees
+
+/// What a move asks of OpenCode. The implementation pins one daemon: after a restart every call fails.
+pub service Family {
+    /// `GET /api/session?project=…&limit=100&order=asc[&parentID=…]`, then `?cursor=…`.
+    fn sessions(project: str, parent: Option<str>, cursor: Option<str>) -> Option<std.json.Value>;
+    /// The `data` of `GET /api/session/{id}`.
+    fn session(id: str) -> Option<std.json.Value>;
+    /// `GET /api/session/active`.
+    fn active() -> Option<std.json.Value>;
+    /// `POST /api/session/{id}/move`; OpenCode takes the same-folder descendants along.
+    fn move_session(id: str, directory: str) -> bool;
+}
+
+/// Until the server keeps an OpenCode connection: no conversation can be read.
+pub layer NoFamily: Family {
+    fn sessions(project: str, parent: Option<str>, cursor: Option<str>) -> Option<std.json.Value> { .None }
+    fn session(id: str) -> Option<std.json.Value> { .None }
+    fn active() -> Option<std.json.Value> { .None }
+    fn move_session(id: str, directory: str) -> bool { false }
+}
+
+const SESSIONS: u64 = 1_000_000
+const DEPTH: u64 = 64
+
+pub struct Row {
+    pub id: str
+    pub project: str
+    pub parent: Option<str> = .None
+    pub directory: str
+    /// It lives in a remote workspace.
+    pub remote: bool = false
+    /// A Mission schedule carrier: never moved.
+    pub carrier: bool = false
+}
+
+pub fn Row.read(value: std.json.Value) -> Option<Row> {
+    let .Some(id) = cn.server.settings.text_of(value, "id") else { return .None }
+    if !cn.server.opencode_wire.valid_id(id) { return .None }
+    let .Some(directory) = text_at(value, ["location", "directory"]) else { return .None }
+    let remote = match cn.server.settings.field(value, "location") {
+        .Some(location) => cn.server.settings.field(location, "workspaceID").is_some(),
+        .None => false,
+    }
+    .Some(Row {
+        id: id.clone(), project: cn.server.settings.text_of(value, "projectID") ?? "".clone(),
+        parent: cn.server.settings.text_of(value, "parentID"), directory, remote,
+        carrier: cn.server.direct.is_carrier_session(id, value),
+    })
+}
+
+/// The folder of a local session.
+priv fn Row.local(r: Row) -> str fails { cn.server.fs_util.Refusal } {
+    if r.remote { fail native_error() }
+    r.directory.clone()
+}
+
+priv fn Row.ordinary(r: Row) fails { cn.server.fs_util.Refusal } {
+    if r.carrier {
+        fail cn.server.fs_util.refusal(403, "Mission schedule carriers and metadata require owned schedule controls")
+    }
+}
+
+/// Every session of the project, or the children of one.
+priv fn session_pages(project: str, parent: Option<str>) -> Vec<Row> needs { Family } fails { cn.server.fs_util.Refusal } {
+    let rows: Vec<Row> = []
+    let seen: Map<str, bool> = []
+    let cursors: Map<str, bool> = []
+    let cursor: Option<str> = .None
+    for _ in 0..10_000 {
+        let .Some(page) = Family.sessions(project.clone(), parent.clone(), cursor.clone()) else { fail native_error() }
+        let .Some(data) = cn.server.settings.field(page, "data") else { fail native_error() }
+        if !data.is_array() || data.len() > 100 { fail native_error() }
+        for i in 0..data.len() {
+            let entry = try { data.at(i)? } catch { _ => fail native_error() }
+            let .Some(row) = Row.read(entry) else { fail native_error() }
+            if row.project != project || seen.contains(row.id) || parent.is_some() && row.parent != parent {
+                fail native_error()
+            }
+            if rows.len() >= SESSIONS { fail changed("Session inventory exceeds the placement limit") }
+            seen.insert(row.id.clone(), true)
+            rows.push(move row)
+        }
+        let .Some(marks) = cn.server.settings.field(page, "cursor") else { fail native_error() }
+        let std.json.Value.Object { .. } = marks else { fail native_error() }
+        let .Some(next) = cn.server.settings.field(marks, "next") else { return rows }
+        if next.is_null() { return rows }
+        let .Some(next) = next.as_str() else { fail native_error() }
+        if data.len() == 0 || next.is_empty() || next.len() > 8192 || cursors.contains(next) { fail native_error() }
+        cursors.insert(next.clone(), true)
+        cursor = .Some(next.clone())
+    }
+    fail changed("Session inventory exceeds the placement limit")
+}
+
+// ---- Families
+
+priv fn member_at(rows: Vec<Row>, id: str) -> Option<u64> {
+    for i in 0..rows.len() {
+        if rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// The root of the session's family, then every descendant, parents before children.
+pub fn family(rows: Vec<Row>, session: str) -> Vec<Row> fails { cn.server.fs_util.Refusal } {
+    let at: Map<str, u64> = []
+    for i in 0..rows.len() { at.insert(rows[i].id.clone(), i) }
+    if !at.contains(session) { fail cn.server.fs_util.refusal(404, "Session not found in project") }
+    let root: str = session.clone()
+    let visited: Map<str, bool> = []
+    let found = false
+    for _ in 0..DEPTH {
+        if visited.contains(root) { fail changed("Session family contains a cycle") }
+        visited.insert(root.clone(), true)
+        let .Ok(i) = try at.get(root) else { fail changed("Session family is incomplete") }
+        let .Some(parent) = rows[i].parent else {
+            found = true
+            break
+        }
+        root = parent.clone()
+    }
+    if !found { fail changed("Session family exceeds the placement limit") }
+
+    let children: Map<str, Vec<u64>> = []
+    for i in 0..rows.len() {
+        if rows[i].parent is .Some(parent) {
+            let kids: Vec<u64> = children.remove(parent) ?? []
+            kids.push(i)
+            children.insert(parent.clone(), move kids)
+        }
+    }
+    let .Ok(first) = try at.get(root) else { fail native_error() }
+    let order: Vec<(u64, u64)> = [(first, 0u64)]
+    let seen: Map<str, bool> = []
+    seen.insert(root.clone(), true)
+    let members: Vec<Row> = []
+    let next: u64 = 0
+    while next < order.len() {
+        let (i, depth) = order[next]
+        next += 1
+        if depth == DEPTH { fail changed("Session family exceeds the placement limit") }
+        if (try children.get(rows[i].id)) is .Ok(kids) {
+            for k in 0..kids.len() {
+                let child = kids[k]
+                if !seen.contains(rows[child].id) {
+                    seen.insert(rows[child].id.clone(), true)
+                    order.push((child, depth + 1))
+                }
+            }
+        }
+        members.push(rows[i].clone())
+    }
+    members
+}
+
+/// OpenCode moves the same-folder descendants of a session along with it: the subtrees of one
+/// folder, each rooted where its parent is elsewhere, in ancestry order.
+pub fn same_location_groups(members: Vec<Row>) -> Vec<Vec<u64>> {
+    let groups: Vec<Vec<u64>> = []
+    for root in 0..members.len() {
+        let parent_here = match members[root].parent {
+            .Some(parent) => match member_at(members, parent) {
+                .Some(p) => members[p].directory == members[root].directory,
+                .None => false,
+            },
+            .None => false,
+        }
+        if parent_here { continue }
+        let ids: Map<str, bool> = []
+        ids.insert(members[root].id.clone(), true)
+        let group: Vec<u64> = [root]
+        // Members are parents first: one pass reaches every same-folder descendant.
+        for i in 0..members.len() {
+            let under = match members[i].parent { .Some(p) => ids.contains(p), .None => false }
+            if under && i != root && members[i].directory == members[root].directory {
+                ids.insert(members[i].id.clone(), true)
+                group.push(i)
+            }
+        }
+        groups.push(move group)
+    }
+    groups
+}
+
+priv fn inactive(members: Vec<Row>) needs { Family } fails { cn.server.fs_util.Refusal } {
+    let .Some(answer) = Family.active() else { fail native_error() }
+    let .Some(data) = cn.server.settings.field(answer, "data") else { fail native_error() }
+    let std.json.Value.Object { .. } = data else { fail native_error() }
+    for member in members {
+        if cn.server.settings.field(data, member.id).is_some() { fail changed("Active sessions block this operation") }
+    }
+}
+
+priv fn record(id: str) -> Row needs { Family } fails { cn.server.fs_util.Refusal } {
+    let .Some(value) = Family.session(id.clone()) else { fail native_error() }
+    let .Some(row) = Row.read(value) else { fail native_error() }
+    row
+}
+
+/// Where the known family is expected to be.
+enum Check {
+    Original
+    /// Only the children still in this folder go with their parent's move.
+    Pending(str)
+    Placed(str)
+}
+
+priv fn matches(project: str, expected: Row, current: Row, check: Check) -> bool fails { cn.server.fs_util.Refusal } {
+    let original = expected.local()?
+    let folder: str = match check { .Placed(target) => target.clone(), _ => original.clone() }
+    if current.id != expected.id || current.project != project || current.parent != expected.parent
+        || current.local()? != folder {
+        return false
+    }
+    expected.ordinary()?
+    current.ordinary()?
+    true
+}
+
+/// Rereads the family's exact edges, childless members included: a point read alone cannot see an
+/// extra descendant which a move would take along.
+priv fn family_matches(project: str, members: Vec<Row>, check: Check) -> bool
+    needs { Family } fails { cn.server.fs_util.Refusal } {
+    let root = record(members[0].id)?
+    if !matches(project, members[0], root, check.clone())? { return false }
+    for i in 0..members.len() {
+        let actual = session_pages(project, .Some(members[i].id.clone()))?
+        if check is .Pending(source) {
+            let kept: Vec<Row> = []
+            for row in actual { if !row.remote && row.directory == source { kept.push(row.clone()) } }
+            actual = move kept
+        }
+        let expected: u64 = 0
+        for m in 1..members.len() {
+            if members[m].parent == .Some(members[i].id.clone()) { expected += 1 }
+        }
+        if actual.len() != expected { return false }
+        for row in actual {
+            let .Some(m) = member_at(members, row.id) else { return false }
+            if members[m].parent != .Some(members[i].id.clone()) || !matches(project, members[m], row, check.clone())? {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// The sessions a move of `root` back from `folder` would take, `.None` when one is no member of
+/// the family or `root` already left.
+priv fn cascade(project: str, members: Vec<Row>, root: str, folder: str) -> Option<Vec<str>>
+    needs { Family } fails { cn.server.fs_util.Refusal } {
+    let children: Map<str, Vec<str>> = []
+    for i in 0..members.len() {
+        let under: Vec<str> = []
+        for row in session_pages(project, .Some(members[i].id.clone()))? {
+            if row.local()? != folder { continue }
+            if member_at(members, row.id).is_none() { return .None }
+            under.push(row.id.clone())
+        }
+        children.insert(members[i].id.clone(), move under)
+    }
+    let found: Vec<str> = [root.clone()]
+    let next: u64 = 0
+    while next < found.len() {
+        let id: str = found[next].clone()
+        next += 1
+        if children.remove(id) is .Some(under) {
+            for child in under { found.push(child.clone()) }
+        }
+    }
+    // Child listings cannot confirm that the session about to move is still there.
+    let current = record(root)?
+    if current.id != root || current.project != project || current.local()? != folder { return .None }
+    .Some(found)
+}
+
+// ---- The move
+
+/// The checkout holding a session folder.
+pub fn Catalogue.owner(c: Catalogue, directory: str) -> Option<u64> needs { cn.server.git_exec.Machine } {
+    let .Some(path) = physical_dir("", c.main, directory) else { return .None }
+    match c.exact(path) { .Some(i) => .Some(i), .None => c.deepest(path) }
+}
+
+/// A destination whose folder, checkout and project link are still the ones chosen.
+priv fn Tree.same_destination(t: Tree, other: Tree) -> bool {
+    let linked = match t.projected {
+        .Some(a) => match other.projected { .Some(b) => a.at == b.at && a.target == b.target, .None => false },
+        .None => other.projected.is_none(),
+    }
+    t.same_checkout(other) && t.service_root == other.service_root && t.service == other.service && t.path == other.path
+        && t.identity == other.identity && t.nested_missing == other.nested_missing && linked
+}
+
+pub struct Move {
+    pub id: str
+    pub opened: Opened
+    pub cat: Catalogue
+    pub target: Tree
+    /// A work item also pins the destination's branch and commit.
+    pub pin: bool = false
+}
+
+/// The chosen destination, still there on disk: a kept catalogue may predate its replacement.
+priv fn Move.destination(m: Move, checked: Catalogue) -> bool needs { cn.server.git_exec.Machine } {
+    if checked.project != m.cat.project { return false }
+    let .Some(i) = checked.index(m.target.slug) else { return false }
+    let current = checked.trees[i].clone()
+    let live = current.layout.live() && (current.nested_missing || current.projected.is_some() || current.owns(current.path))
+    live && m.target.same_destination(current) && (!m.pin || m.target.branch == current.branch && m.target.head == current.head)
+}
+
+priv fn Move.checked(m: Move, app: cn.server.App) -> Catalogue
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    match app.worktrees.validated(app.git, app.launch.root, m.id, m.opened)? {
+        .Git(catalogue) => catalogue,
+        _ => fail changed("Worktree changed during the session move"),
+    }
+}
+
+priv fn current_workspace(app: cn.server.App, id: str, opened: Opened) -> bool {
+    match try workspace_folder(app, id) {
+        .Ok(now) => now.path == opened.path && now.service == opened.service,
+        .Err(_) => false,
+    }
+}
+
+/// Moves the family, member folders first checked against `owners`. False: the family changed
+/// before anything was sent, try again.
+priv fn send(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, live: () -> bool,
+             mut sent: Map<str, str>) -> bool
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let project = m.cat.project.clone()
+    if !family_matches(project, members, Check.Original)? { return false }
+    let groups = same_location_groups(members)
+    for g in 0..groups.len() {
+        let group: Vec<Row> = [members[groups[g][i]].clone() for i in 0..groups[g].len()]
+        let placed = group[0].local()? == m.target.service
+        if g > 0 && placed { continue }
+        let checked = m.checked(app)?
+        let moved = false
+        for i in 0..members.len() {
+            let same = match checked.owner(members[i].local()?) {
+                .Some(at) => owners[i].same_destination(checked.trees[at]),
+                .None => false,
+            }
+            if !same { moved = true }
+        }
+        if !m.destination(checked) || moved { fail changed("Worktree changed before the session move") }
+        if g == 0 {
+            inactive(members)?
+        } else {
+            inactive(group)?
+            if !family_matches(project, group, Check.Pending(group[0].directory.clone()))? {
+                fail changed("Session family changed during the move")
+            }
+        }
+        if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+        if !current_workspace(app, m.id, m.opened) { fail changed("Workspace changed") }
+        if placed { continue }
+        // A failed answer can still follow a move of the whole group.
+        for member in group { sent.insert(member.id.clone(), m.target.service.clone()) }
+        if !Family.move_session(group[0].id.clone(), m.target.service.clone()) { fail native_error() }
+        // The family reread below covers the last group.
+        if g + 1 == groups.len() { break }
+        for member in group {
+            let now = record(member.id)?
+            if now.project != project || now.local()? != m.target.service {
+                fail changed("Session move could not be verified")
+            }
+        }
+    }
+    if !family_matches(project, members, Check.Placed(m.target.service.clone()))? {
+        fail changed("Session family changed during the move")
+    }
+    if !sent.is_empty() {
+        app.worktrees.invalidate(true)
+        if !m.destination(m.checked(app)?) { fail changed("Worktree changed during the session move") }
+    }
+    true
+}
+
+/// Puts every session we sent back where it was, parents first, only while nothing else touched it.
+priv fn rollback(app: cn.server.App, m: Move, members: Vec<Row>, owners: Vec<Tree>, mut sent: Map<str, str>)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let project = m.cat.project.clone()
+    let manual = changed("Session move requires manual recovery")
+    inactive(members)?
+    for i in 0..members.len() {
+        let id: str = members[i].id.clone()
+        let .Ok(expected) = try sent.get(id) else { continue }
+        let expected: str = expected.clone()
+        let old = members[i].local()?
+        let now = record(id)?
+        let current = now.local()?
+        if current == old { continue }
+        app.worktrees.invalidate(true)
+        let verified = m.checked(app)?
+        let owned = match verified.owner(old) {
+            .Some(at) => owners[i].same_destination(verified.trees[at]),
+            .None => false,
+        }
+        if now.project != project || verified.project != project || expected != current || !owned { fail manual }
+        inactive(members)?
+        let .Some(taken) = cascade(project, members, id, current)? else { fail manual }
+        // A session never sent may be taken along only from where it started.
+        for child in taken {
+            let at: str = match try sent.get(child) {
+                .Ok(folder) => folder.clone(),
+                .Err(_) => match member_at(members, child) { .Some(p) => members[p].directory.clone(), .None => fail manual },
+            }
+            if at != current { fail manual }
+        }
+        if !Family.move_session(id.clone(), old.clone()) { fail native_error() }
+        for child in taken { sent.insert(child.clone(), old.clone()) }
+        if record(id)?.local()? != old { fail changed("Session rollback could not be verified") }
+    }
+}
+
+/// One attempt, the conversations blocked from other requests until the family has settled.
+priv fn move_members(app: cn.server.App, m: Move, members: Vec<Row>, live: () -> bool) -> bool
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let keys: Vec<str> = [session_fence(members[i].id) for i in 0..members.len()]
+    let blocked = app.open.state.with({ mut tabs => tabs.fence.try_block(keys.clone()) })
+    let .Some(blocked) = blocked else { fail changed("A session request is in progress") }
+    let done = try move_blocked(app, m, members, live)
+    app.open.state.with({ mut tabs => tabs.fence.unblock(move blocked) })
+    done?
+}
+
+priv fn move_blocked(app: cn.server.App, m: Move, members: Vec<Row>, live: () -> bool) -> bool
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let owners: Vec<Tree> = []
+    for member in members {
+        let .Some(at) = m.cat.owner(member.local()?) else { fail changed("Session worktree is not owned") }
+        owners.push(m.cat.trees[at].clone())
+    }
+    let sent: Map<str, str> = []
+    match try send(app, m, members, owners, live, mut sent) {
+        .Ok(done) => done,
+        .Err(e) => {
+            if !sent.is_empty() {
+                app.worktrees.invalidate(true)
+                rollback(app, m, members, owners, mut sent)?
+            }
+            fail e
+        }
+    }
+}
+
+// ---- Moves and removals of one repository run one at a time
+
+pub struct Turn {
+    pub opened: Opened
+    key: str
+}
+
+priv fn repository_key(app: cn.server.App, opened: Opened) -> str
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let .Some(common) = common_directory(app.git, opened.path)? else {
+        fail changed("Workspace is not a Git repository")
+    }
+    "worktree\n${worktree_identity(common)}"
+}
+
+/// Waits to be alone among the occurrences of the workspace's repository; `end_turn` follows.
+pub fn take_turn(app: cn.server.App, id: str) -> Turn
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } fails { cn.server.fs_util.Refusal } {
+    let opened = workspace_folder(app, id)?
+    let key = repository_key(app, opened)?
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
+        if !app.pause(20_000_000) { fail cn.server.fs_util.refusal(503, "The server is stopping") }
+    }
+    let turn = Turn { opened, key }
+    let same = try repository_key(app, turn.opened)
+    if !current_workspace(app, id, turn.opened) || !(same is .Ok(now) && now == turn.key) {
+        end_turn(app, turn)
+        fail changed("Workspace changed")
+    }
+    turn
+}
+
+pub fn end_turn(app: cn.server.App, turn: Turn) {
+    app.open.state.with({ mut tabs => tabs.fence.unlock(turn.key.clone()) })
+}
+
+// ---- One conversation's move
+
+/// What a work item saw when it asked for the move.
+pub struct Expected {
+    pub branch: str
+    pub revision: str
+    pub from: str
+}
+
+/// `POST /api/workspaces/{id}/sessions/{session}/worktree`: the JSON answer.
+pub fn place(app: cn.server.App, id: str, session: str, slug: str, expected: Option<Expected>, live: () -> bool) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    let turn = take_turn(app, id)?
+    let done = try place_in_turn(app, id, turn.opened, session, slug, expected, live)
+    end_turn(app, turn)
+    done?
+}
+
+priv fn place_in_turn(app: cn.server.App, id: str, opened: Opened, session: str, slug: str, expected: Option<Expected>,
+                      live: () -> bool) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native, Family }
+    fails { cn.server.fs_util.Refusal } {
+    if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    let cat = repository(app, id, opened)?
+    let .Some(at) = cat.index(slug.trim()) else { fail cn.server.fs_util.refusal(404, "Worktree not found") }
+    let target = cat.trees[at].clone()
+    if expected is .Some(e) {
+        if target.branch != .Some(e.branch.clone()) || target.head != .Some(e.revision.clone()) {
+            fail changed("The work item checkout changed")
+        }
+    }
+    for _ in 0..3 {
+        let members = family(session_pages(cat.project, .None)?, session)?
+        if expected is .Some(e) {
+            let shown = match member_at(members, session) { .Some(i) => members[i].local()? == e.from, .None => false }
+            if !shown { fail changed("The displayed conversation moved") }
+        }
+        let paths: Vec<str> = [worktree_identity(target.layout.root)]
+        for member in members {
+            let .Some(i) = cat.owner(member.local()?) else { fail changed("Session worktree is not owned") }
+            paths.push(worktree_identity(cat.trees[i].layout.root))
+        }
+        let admitted = app.open.state.with({ mut tabs => tabs.fence.enter(paths.clone()) })
+        let .Ok(admitted) = admitted else { fail changed("A session worktree is being removed") }
+        let work = Move { id: id.clone(), opened: opened.clone(), cat: cat.clone(), target: target.clone(), pin: expected.is_some() }
+        let done = try move_members(app, work, members, live)
+        app.open.state.with({ mut tabs => tabs.fence.leave(move admitted) })
+        if done? {
+            app.worktrees.invalidate(true)
+            let w = std.json.Writer.new()
+            w.object { mut w =>
+                w.field_str("rootSessionId", members[0].id)
+                w.key("sessionIds")
+                w.array { mut w => for member in members { w.str(member.id) } }
+                w.field_str("worktreeSlug", target.slug)
+            }
+            return w.finish()
+        }
+    }
+    fail changed("Session family changed before the session move")
+}

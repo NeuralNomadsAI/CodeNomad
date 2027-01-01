@@ -1,0 +1,203 @@
+namespace cn.server.worktrees
+
+/// An OpenCode holding conversations: (id, parent or "", folder).
+priv struct Talk {
+    sessions: Vec<(str, str, str)>
+    busy: Vec<str> = []
+    moves: Vec<str> = []
+    /// Moving this session fails, and what happens meanwhile.
+    refuses: str = ""
+    then_busy: str = ""
+    then_child: str = ""
+    /// Replaced by an empty folder by the first move.
+    replaces: str = ""
+}
+
+priv fn session_json(id: str, parent: str, folder: str) -> str {
+    let up = if parent.is_empty() { "".clone() } else { ",\"parentID\":${quoted(parent)}" }
+    "{\"id\":${quoted(id)},\"projectID\":\"prj_1\"$up,\"location\":{\"directory\":${quoted(folder)}}}"
+}
+
+priv fn parsed(text: str) -> Option<std.json.Value> {
+    let value: Option<std.json.Value> = try std.json.Value.parse(text)
+    value
+}
+
+priv layer Talks(move cell: std.sync.Shared<std.sync.Mutex<Talk>>): Family needs { std.sys.Fs } {
+    fn sessions(project: str, parent: Option<str>, cursor: Option<str>) -> Option<std.json.Value> {
+        std.sync.Shared.with_mutex(cell, { mut t =>
+            let rows: Vec<str> = []
+            for (id, up, folder) in t.sessions {
+                if parent.is_none() || parent == .Some(up.clone()) { rows.push(session_json(id, up, folder)) }
+            }
+            parsed("{\"data\":[${std.text.join(rows, ",")}],\"cursor\":{}}")
+        })
+    }
+    fn session(id: str) -> Option<std.json.Value> {
+        std.sync.Shared.with_mutex(cell, { mut t =>
+            let found: Option<std.json.Value> = .None
+            for (own, up, folder) in t.sessions { if own == id { found = parsed(session_json(own, up, folder)) } }
+            found
+        })
+    }
+    fn active() -> Option<std.json.Value> {
+        std.sync.Shared.with_mutex(cell, { mut t =>
+            let rows: Vec<str> = ["${quoted(id)}:{}" for id in t.busy]
+            parsed("{\"data\":{${std.text.join(rows, ",")}}}")
+        })
+    }
+    fn move_session(id: str, directory: str) -> bool {
+        std.sync.Shared.with_mutex(cell, { mut t =>
+            t.moves.push("$id $directory")
+            if t.refuses == id {
+                if !t.then_busy.is_empty() { t.busy.push(t.then_busy.clone()) }
+                if !t.then_child.is_empty() {
+                    let parent: str = t.sessions[0].0.clone()
+                    t.sessions.push((t.then_child.clone(), parent, directory.clone()))
+                }
+                return false
+            }
+            if !t.replaces.is_empty() && t.moves.len() == 1 {
+                let renamed = try std.sys.Fs.rename(t.replaces, "${t.replaces}.old")
+                let made = try std.sys.Fs.make_dir_all(t.replaces)
+                if renamed.is_err() || made.is_err() { return false }
+            }
+            // Same-folder descendants go along.
+            let from = ""
+            for (own, _, folder) in t.sessions { if own == id { from = folder.clone() } }
+            let taken: Vec<str> = [id.clone()]
+            for i in 0..t.sessions.len() {
+                let (own, up, folder) = t.sessions[i].clone()
+                if own == id || folder == from && taken.contains(up) {
+                    taken.push(own.clone())
+                    t.sessions[i] = (own, up, directory.clone())
+                }
+            }
+            true
+        })
+    }
+}
+
+/// `id@folder` of each session, and the moves asked, folders named relative to the fixture.
+priv fn told(t: Talk, base: str) -> str {
+    let at: Vec<str> = ["$id@${below(folder, base)}" for (id, _, folder) in t.sessions]
+    let moves: Vec<str> = [short_move(m, base) for m in t.moves]
+    "${std.text.join(at, " ")} | ${std.text.join(moves, ", ")}"
+}
+
+priv fn short_move(m: str, base: str) -> str {
+    m.replace(base, "").replace("\\", "/").replace(" /", " ")
+}
+
+priv fn below(folder: str, base: str) -> str {
+    let rest: str = folder.replace(base, "")
+    let slashed = rest.replace("\\", "/")
+    slashed[1..].clone()
+}
+
+priv struct Story {
+    name: str
+    busy: str = ""
+    refuses: str = ""
+    then_busy: str = ""
+    then_child: str = ""
+    carrier: bool = false
+    replaced: bool = false
+    answer: str
+    after: str
+}
+
+test "a family moves as a whole, or goes back, or is left where nothing else touched it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-move")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let s = scene(base)?
+        let main = s.main.clone()
+        open_workspace(app, "w", main)
+        let here = here_json(main, main, main)
+        let rows = rows_json([main.clone(), s.nested.clone(), s.external.clone()])
+
+        let stories: Vec<Story> = [
+            Story { name: "moved", answer: "ses_p ses_c ses_o",
+                    after: "ses_p@repo/.codenomad/worktrees/feat ses_c@repo/.codenomad/worktrees/feat ses_o@repo/.codenomad/worktrees/feat | ses_p repo/.codenomad/worktrees/feat, ses_o repo/.codenomad/worktrees/feat" },
+            Story { name: "running", busy: "ses_c", answer: "409 Active sessions block this operation",
+                    after: "ses_p@repo ses_c@repo ses_o@aside | " },
+            Story { name: "rolled back", refuses: "ses_o", answer: "502 Native worktree operation could not be verified",
+                    after: "ses_p@repo ses_c@repo ses_o@aside | ses_p repo/.codenomad/worktrees/feat, ses_o repo/.codenomad/worktrees/feat, ses_p repo" },
+            Story { name: "running again", refuses: "ses_o", then_busy: "ses_c", answer: "409 Active sessions block this operation",
+                    after: "ses_p@repo/.codenomad/worktrees/feat ses_c@repo/.codenomad/worktrees/feat ses_o@aside | ses_p repo/.codenomad/worktrees/feat, ses_o repo/.codenomad/worktrees/feat" },
+            Story { name: "a stranger joined", refuses: "ses_o", then_child: "ses_new", answer: "409 Session move requires manual recovery",
+                    after: "ses_p@repo/.codenomad/worktrees/feat ses_c@repo/.codenomad/worktrees/feat ses_o@aside ses_new@repo/.codenomad/worktrees/feat | ses_p repo/.codenomad/worktrees/feat, ses_o repo/.codenomad/worktrees/feat" },
+            Story { name: "carrier", carrier: true, answer: "403 Mission schedule carriers and metadata require owned schedule controls",
+                    after: "ses_p@repo ses_c@repo ses_o@aside ses_cn_schedule_1@repo | " },
+            // Last: it leaves the destination unusable.
+            Story { name: "destination replaced", replaced: true, answer: "409 Worktree changed before the session move",
+                    after: "ses_p@repo ses_c@repo ses_o@aside | ses_p repo/.codenomad/worktrees/feat, ses_p repo" },
+        ]
+        for story in stories {
+            let sessions: Vec<(str, str, str)> = [
+                ("ses_p".clone(), "".clone(), main.clone()), ("ses_c".clone(), "ses_p".clone(), main.clone()),
+                ("ses_o".clone(), "ses_p".clone(), s.external.clone()),
+            ]
+            if story.carrier { sessions.push(("ses_cn_schedule_1".clone(), "ses_p".clone(), main.clone())) }
+            let busy: Vec<str> = []
+            if !story.busy.is_empty() { busy.push(story.busy.clone()) }
+            let cell = std.sync.Shared.new(std.sync.Mutex.new(Talk {
+                sessions, busy, refuses: story.refuses.clone(), then_busy: story.then_busy.clone(),
+                then_child: story.then_child.clone(), replaces: if story.replaced { s.nested.clone() } else { "".clone() },
+            }))
+            defer std.sync.Shared.release_mutex(move cell)
+            let answer = provide { Fake(here, rows), Talks(cell.share()) } {
+                let slug = match app.worktrees.read(app.git, base, "w", workspace_folder(app, "w")?)? {
+                    .Git(catalogue) => match catalogue.exact(s.nested) {
+                        .Some(i) => catalogue.trees[i].slug.clone(), .None => "".clone(),
+                    },
+                    _ => "".clone(),
+                }
+                match try place(app, "w", "ses_c", slug, .None, { => true }) {
+                    .Ok(json) => {
+                        let value = parsed(json) ?? .Null
+                        let ids = cn.server.settings.field(value, "sessionIds") ?? .Null
+                        let named: Vec<str> = []
+                        for i in 0..ids.len() { if (try ids.at(i)) is .Ok(e) { named.push((e.as_str() ?? "").clone()) } }
+                        std.text.join(named, " ")
+                    }
+                    .Err(e) => "${e.status} ${e.message}",
+                }
+            }
+            std.test.assert_eq(story.name, answer, story.answer)
+            std.test.assert_eq(story.name, std.sync.Shared.with_mutex(cell, { mut t => told(t, base) }), story.after)
+        }
+    }
+}
+
+priv fn family_rows(edges: [(str, str)]) -> Vec<Row> {
+    [Row { id: id.clone(), project: "prj_1".clone(), parent: if up.is_empty() { .None } else { .Some(up.clone()) },
+           directory: "/a".clone() } for (id, up) in edges]
+}
+
+test "a family needs complete, acyclic parentage, and moves by folder" {
+    let cases: [(str, str, str)] = [
+        ("child", "ses_b", "ses_a ses_b ses_c"),
+        ("unknown", "ses_z", "404"),
+        ("orphan", "ses_o", "409 Session family is incomplete"),
+        ("cycle", "ses_x", "409 Session family contains a cycle"),
+    ]
+    let rows = family_rows([("ses_a", ""), ("ses_b", "ses_a"), ("ses_c", "ses_b"), ("ses_o", "ses_gone"), ("ses_x", "ses_y"),
+                        ("ses_y", "ses_x")])
+    for (name, session, expected) in cases {
+        let got: str = match try family(rows, session.clone()) {
+            .Ok(members) => std.text.join([m.id.clone() for m in members], " "),
+            .Err(e) => if e.status == 404 { "404".clone() } else { "${e.status} ${e.message}" },
+        }
+        std.test.assert_eq(name, got, expected)
+    }
+    let split = family_rows([("ses_a", ""), ("ses_b", "ses_a"), ("ses_c", "ses_b"), ("ses_d", "ses_c")])
+    split[2].directory = "/b"
+    split[3].directory = "/a"
+    let groups: Vec<str> = [std.text.join([split[g[i]].id.clone() for i in 0..g.len()], " ") for g in same_location_groups(split)]
+    std.test.assert_eq("groups", std.text.join(groups, "; "), "ses_a ses_b; ses_c; ses_d")
+}

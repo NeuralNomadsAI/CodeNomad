@@ -73,8 +73,26 @@ priv fn creation_body(mut ex: cn.server.Ex) -> Creation needs { cn.ws.Io }
     Creation { branch: branch_name(slug, branch)?, from_slug }
 }
 
+/// ``{worktreeSlug}`` and nothing else.
+priv fn move_body(mut ex: cn.server.Ex) -> str needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+    let body = ex.json_body(cn.server.BODY)?
+    let invalid = cn.server.fs_util.refusal(422, "Invalid worktree request")
+    let std.json.Value.Object { keys, values: _ } = body.clone() else { fail invalid }
+    if keys.len() != 1 { fail invalid }
+    let .Some(slug) = cn.server.settings.text_of(body, "worktreeSlug") else { fail invalid }
+    slug
+}
+
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
     fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Post, "/api/workspaces/:id/sessions/:session/worktree") {
+        let slug = move_body(mut ex)?
+        provide { NoNative, NoFamily } {
+            let moved = place(app, ex.params[0], ex.params[1], slug, .None, { => ex.live() })?
+            ex.json(200, moved)
+        }
+        return true
+    }
     if ex.on(.Post, "/api/workspaces/:id/worktrees") {
         let creation = creation_body(mut ex)?
         provide { NoNative } {
