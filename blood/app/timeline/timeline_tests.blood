@@ -239,7 +239,7 @@ test "the messages the conversation holds stand in for the index, and new ones f
         cn.app.chat.tests.put(mut r, cn.app.chat.tests.read(2, 8))
         assert railed(r).ends_with("msg_5:T msg_6:U msg_7:T msg_7:X:read msg_7:T")
         // A hidden tool stays while it waits for the user.
-        r.app.cx.prefs = prefs("{\"timelineVisibility\":{\"read\":false}}")
+        r.prefer(prefs("{\"timelineVisibility\":{\"read\":false}}"))
         let cmds = ui.Cmds.new<cn.app.Msg>()
         cn.app.tell(mut r.app, .Prefs, mut cmds)
         r.lay()
@@ -294,7 +294,7 @@ test "First and Latest stand under the rail when asked, in place of the transcri
         let corner = cn.app.testing.at(.Timeline).child("column").child("corner")
         scroll(mut r, -6000.0)
         assert r.shows(floating) && !r.shows(corner)
-        r.app.cx.prefs = prefs("{\"scrollControlsInTimelineCorner\":true}")
+        r.prefer(prefs("{\"scrollControlsInTimelineCorner\":true}"))
         r.draw()
         assert r.shows(corner) && !r.shows(floating)
         r.click(corner.child("first"))
@@ -327,7 +327,7 @@ test "a closed group of calls is one mark, a jump to it leaves it closed, and op
 test "the open search lights the marks of its matches, and the chosen shortcuts drive it" {
     let r = loaded(users(3))
     let tab = r.tab().project.tab
-    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"user-message-prev\":[{\"key\":\"F9\"}]}}")
+    r.prefer(prefs("{\"hotkeyOverrides\":{\"user-message-prev\":[{\"key\":\"F9\"}]}}"))
     r.draw()
     r.tell(tab, .Timeline { msg: .Search { msg: .Open } })
     r.tell(tab, .Timeline { msg: .Search { msg: .Query { text: "needle" } } })

@@ -3,6 +3,8 @@ namespace cn.app.composer
 /// The application on `store`, its project's server known, its drafts read.
 fn launch(store: cn.app.platform.storage.Store, key: str) -> cn.app.testing.Rig needs { ui.WindowHost, cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { cn.app.platform.storage.Error } {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    // Hundreds of launches, about what is kept and not about what is drawn.
+    r.app.twice = false
     r.app.cx.store = .Some(store.clone())
     r.app.cx.generation = store.generation()?
     r.app.cx.keys = [key.clone()]

@@ -24,6 +24,7 @@ pub fn Rig.new(w: f32, h: f32) -> Rig {
     // What moves by the clock is there at once.
     r.scene.prefer(.Reduced)
     let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" }
+    r.app.twice = true
     r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }] } })
     r.app.work.clear()
     r.tell(0, .Link { msg: .Stream { up: true } })
@@ -125,6 +126,12 @@ pub fn Rig.input(mut r: Rig, ev: ui.Input) {
         c
     }
     r.draw()
+}
+
+/// Gives the user these preferences.
+pub fn Rig.prefer(mut r: Rig, prefs: std.json.Value) {
+    r.app.cx.prefs = prefs.clone()
+    r.app.seen += 1
 }
 
 /// Clicks a node.

@@ -11,6 +11,8 @@ const CLOSE_MS: i64 = 160
 const REFRESH_MS: i64 = 1000
 
 pub struct State {
+    /// Counts what changes the picture without a message: see `cn.app.still`.
+    changes: u64 = 0
     session: Option<str> = .None
     pub outline: cn.client.timeline.Outline = cn.client.timeline.Outline {}
     /// What the store has of it.
@@ -143,7 +145,11 @@ priv fn locate(mut s: State) {
 }
 
 /// Lays the resident messages over the index where they changed.
-priv fn relay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) { if s.overlay(cx, p) { locate(mut s) } }
+priv fn relay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) {
+    if !s.overlay(cx, p) { return }
+    s.changes += 1
+    locate(mut s)
+}
 
 /// After each message of the tab: the conversation, or what the transcript folds, may have changed.
 /// Comparisons alone when neither did.

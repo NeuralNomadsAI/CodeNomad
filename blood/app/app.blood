@@ -93,6 +93,10 @@ pub struct App {
     pub relaunch: bool = false
     /// A tab dropped out of its strip: the loop says over which window.
     pub torn: Option<u64> = .None
+    /// How many times what the whole window shows changed: see `still`.
+    pub seen: u64 = 0
+    /// Draws every picture twice, to find what `still` kept and should not have.
+    pub twice: bool = false
 }
 
 pub struct Away { pub server: str, pub backend: cn.client.Backend, pub link: Link = .Connecting, pub identity: str = "" }
@@ -249,6 +253,7 @@ priv fn App.win_of(a: App, tab: u64) -> u64 {
 
 pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     defer close_hidden_mics(a, mut cmds)
+    if !msg.in_tab() { a.seen += 1 }
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)
@@ -383,6 +388,7 @@ priv fn follow_front(mut a: App, mut cmds: ui.Cmds<Msg>) {
     let .Some(f) = a.cx.front else { return }
     let open = a.tab_at(a.opener)
     if open is .Some(i) && a.tabs[i].project.workspace == f.workspace { return }
+    a.seen += 1
     a.cx.front = if open is .Some(i) && a.tabs[i].project.sidecar.is_empty() {
         .Some(Front { workspace: a.tabs[i].project.workspace.clone(), session: a.tabs[i].project.session.clone() })
     } else {
@@ -446,6 +452,12 @@ fn Place.anchor(p: Place) -> Option<ui.Id> {
 
 /// Reads what a window just drew: the anchors of its popups and what the pointer is over. Says whether it must be drawn again.
 pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
+    let moved = a.follow(win, scene)
+    if moved { a.seen += 1 }
+    moved
+}
+
+priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let moved = a.follow_focus(win, scene)
     let .Some(w) = a.win_at(win) else { return moved }
     for i in 0..a.wins[w].popups.len() {
@@ -599,13 +611,19 @@ pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } 
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab
         let shown = a.wins.any { w => w.tab == tab }
-        a.tabs[i].project.shown = shown
+        if a.tabs[i].project.shown != shown {
+            a.tabs[i].project.shown = shown
+            a.tabs[i].seen.touch(.State)
+        }
         if !a.tabs[i].project.sidecar.is_empty() { continue }
         let own = a.aim(i)
         catch_up_tab(mut a.tabs[i], a.cx, mut out)
         a.cx.link = own
-        a.tabs[i].project.unsent = a.tabs[i].composer.unsent()
-        a.tabs[i].project.worktree_home = if a.tabs[i].git.inventory is .Some(w) { w.default_directory.clone() } else { .None }
+        let unsent = a.tabs[i].composer.unsent()
+        let home: Option<str> = if a.tabs[i].git.inventory is .Some(w) { w.default_directory.clone() } else { .None }
+        if unsent != a.tabs[i].project.unsent || home != a.tabs[i].project.worktree_home { a.tabs[i].seen.touch(.State) }
+        a.tabs[i].project.unsent = unsent
+        a.tabs[i].project.worktree_home = home
         settle(mut a, tab, .Composer, move out, mut cmds)
     }
 }
@@ -694,6 +712,7 @@ fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let shown = !a.is_hidden(i)
     a.tabs[i].project.shown = shown
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
+    if !is_word(event) { a.tabs[i].seen.touch(.State) }
     if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
     mark_rail(mut a.tabs[i], a.cx)
     a.cx.link = own
@@ -713,11 +732,17 @@ fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
         }
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
         let own = a.aim(i)
+        // Where the conversation is being read is kept, and nothing shows it. It changes as it scrolls.
+        let shown = !(msg is .State { msg: .At { .. } })
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
+        if shown { a.tabs[i].seen.touch(area) }
         if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
         mark_rail(mut a.tabs[i], a.cx)
         a.cx.link = own
-        if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden() }
+        if area == .Status {
+            a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden()
+            a.tabs[i].seen.touch(.State)
+        }
     }
     settle(mut a, tab, area, move out, mut cmds)
 }
@@ -742,6 +767,8 @@ priv fn restyle(mut a: App) {
 
 priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {
     let w = if area == .Settings { a.wins.find_index { w => w.settings } ?? 0 } else { a.win_of(tab) }
+    // A message counts where it arrives.
+    if !(act is .Tell { .. } || act is .Share { .. }) { a.seen += 1 }
     match move act {
         .Popup { name, place } => {
             drop_preview(mut a, w)

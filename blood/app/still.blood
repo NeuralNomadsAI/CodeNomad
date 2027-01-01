@@ -1,0 +1,162 @@
+/// What a picture keeps of the one before: a part of the window is drawn again only when what it shows may have changed.
+///
+/// An area draws from its own state, `Cx` and its `Project`, and only the updates can change these: they count here. So
+/// what a count leaves out is a part whose picture would be old, and `App.twice` finds it: every picture is then drawn
+/// a second time from nothing, and a difference stops the program. The suites run with it, and so does `journey.ps1`.
+namespace cn.app
+
+/// How many times the parts of a tab changed. A part no count is about is the project's.
+@derive(Copy)
+pub struct Seen {
+    /// All of the tab but what follows, and the words of an answer being written: `Talk.rev` counts those.
+    project: u64 = 0
+    sidebar: u64 = 0
+    chat: u64 = 0
+    composer: u64 = 0
+    timeline: u64 = 0
+    status: u64 = 0
+}
+
+fn Seen.touch(mut s: Seen, area: Area) {
+    match area {
+        .Sidebar => s.sidebar += 1
+        .Chat => s.chat += 1
+        .Composer => s.composer += 1
+        .Timeline => s.timeline += 1
+        .Status => s.status += 1
+        _ => s.project += 1
+    }
+}
+
+/// A word of an answer being written changes the open conversation and nothing else.
+fn is_word(e: Event) -> bool { e is .Server { data, .. } && cn.client.stream.route_of(data) is .Some(r) && r.streaming }
+
+/// Whether `update` counts a message in the tab it is for, and not for the whole window.
+fn Msg.in_tab(m: Msg) -> bool {
+    match m {
+        .In { msg, .. } => !msg.area().shared()
+        .Event { event } => is_word(event)
+        _ => false
+    }
+}
+
+/// What the picture of an area of a tab depends on.
+fn App.stamp(a: App, tab: u64, area: Area) -> u64 {
+    let i = a.tab_at(tab) ?? return a.seen
+    let t: view Tab = a.tabs[i]
+    let n = t.seen
+    let out = ui.stamp_mix(ui.stamp_mix(a.seen, tab), n.project)
+    match area {
+        .Sidebar => ui.stamp_mix(ui.stamp_mix(out, n.sidebar), t.sidebar.changes)
+        .Status => ui.stamp_mix(out, n.status)
+        // A mark is named by the first words of its message, and an arrow fades where the conversation ends.
+        .Timeline => {
+            let (first, latest) = cn.app.timeline.ends(t.chat, t.project.data.talk)
+            let ends = (if first { 1u64 } else { 0u64 }) + (if latest { 2u64 } else { 0u64 })
+            ui.stamp_mix(ui.stamp_mix(ui.stamp_mix(ui.stamp_mix(out, n.timeline), t.timeline.changes), t.project.data.talk.rev), ends)
+        }
+        // The header says what the chosen model can read.
+        .Shell => ui.stamp_mix(out, n.composer)
+        _ => out
+    }
+}
+
+/// The title bar shows every tab, and what its sessions do.
+fn App.bar_stamp(a: App) -> u64 {
+    let out = a.seen
+    for t in a.tabs { out = ui.stamp_mix(ui.stamp_mix(ui.stamp_mix(out, t.seen.project), t.seen.sidebar), t.sidebar.changes) }
+    out
+}
+
+/// The shortcuts are those of the commands the user can run now.
+fn App.keys_stamp(a: App, w: Win) -> u64 {
+    let i = a.tab_at(w.tab) ?? return a.seen
+    let t: view Tab = a.tabs[i]
+    let out = ui.stamp_mix(a.stamp(w.tab, .Sidebar), t.seen.status)
+    ui.stamp_mix(ui.stamp_mix(out, t.seen.composer), if t.chat.busy.is_empty() { 0 } else { 1 })
+}
+
+/// Draws a part of the window, or repeats the last picture of it if `stamp` is the same. `ui` also looks at the window's size
+/// and at the pointer, and draws again what holds a text field or something that turns.
+fn still(key: str, stamp: u64, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    if v.begin_memo(key, stamp) is .Some(g) {
+        body(mut v)
+        v.end_memo(move g)
+    }
+}
+
+/// Draws the window again with nothing kept, and says where the two pictures differ.
+fn compare(win: u64, a: App, v: ui.View<Msg>) -> Option<str> {
+    // While `ui` looks for the answer to an input, the picture is not whole.
+    if v.is_probe || v.request is .Some(_) || v.drag_request is .Some(_) || v.input_request is .Some(_) || v.request_consumed || v.reply is .Some(_) { return .None }
+    // A copy knows the widths of the texts already measured.
+    let w = v.clone()
+    w.reset_memo()
+    w.begin()
+    picture(win, a, mut w)
+    if difference(v.decl, w.decl) is .Some(what) { return .Some(what) }
+    if v.msgs.len() != w.msgs.len() { return .Some("how many messages wait behind the controls") }
+    .None
+}
+
+/// What is on screen is what the state says: see the line written just before.
+fn same_picture(same: bool) requires same { () }
+
+/// Where two pictures differ first: a name for it, the node, and the last text before it in both.
+fn difference(a: ui.engine.Decl, b: ui.engine.Decl) -> Option<str> {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let what = if a.id[i].bits != b.id[i].bits { "the node" }
+            else if a.kind[i] != b.kind[i] { "its kind" }
+            else if node_text(a, i) != node_text(b, i) { "its text" }
+            else if a.w[i] != b.w[i] || a.h[i] != b.h[i] || a.min_w[i] != b.min_w[i] || a.max_w[i] != b.max_w[i] || a.min_h[i] != b.min_h[i] || a.max_h[i] != b.max_h[i] { "its size" }
+            else if a.gap[i] != b.gap[i] || a.pad[i] != b.pad[i] || a.justify[i] != b.justify[i] || a.snap[i] != b.snap[i] { "its layout" }
+            else if a.parent[i] != b.parent[i] || a.end[i] != b.end[i] { "its place" }
+            else if a.font[i] != b.font[i] || a.styles[a.style[i].to_u64()] != b.styles[b.style[i].to_u64()] { "its style" }
+            else if a.msg[i] != b.msg[i] { "its click" }
+            else { "" }
+        if !what.is_empty() { return .Some("$what, node $i, after '${before(a, i)}', drawn again after '${before(b, i)}'") }
+    }
+    if a.len() != b.len() { return .Some("${a.len()} nodes, ${b.len()} drawn again, after '${before(a, n)}'") }
+    if a.keys != b.keys { return .Some("the shortcuts") }
+    if a.images != b.images { return .Some("the pictures") }
+    if a.canvases.len() != b.canvases.len() || a.strokes.len() != b.strokes.len() { return .Some("how many lines are drawn") }
+    for i in 0..a.canvases.len() { if a.canvases[i] != b.canvases[i] { return .Some("the drawing at node ${a.canvases[i].node}, after '${before(a, a.canvases[i].node.to_u64())}'") } }
+    for i in 0..a.strokes.len() { if !same_stroke(a.strokes[i], b.strokes[i]) { return .Some("the line $i of a drawing") } }
+    if a.marks.len() != b.marks.len() { return .Some("how many names a screen reader says") }
+    for i in 0..a.marks.len() {
+        if !same_mark(a, a.marks[i], b, b.marks[i]) { return .Some("what a screen reader says of node ${a.marks[i].node}, after '${before(a, a.marks[i].node.to_u64())}'") }
+    }
+    .None
+}
+
+priv fn node_text(d: ui.engine.Decl, i: u64) -> str { words(d, d.text_at[i], d.text_len[i]) }
+
+priv fn words(d: ui.engine.Decl, at: u32, len: u32) -> str { std.text.from_utf8_lossy(d.bytes[at.to_u64()..at.to_u64() + len.to_u64()]) }
+
+priv fn before(d: ui.engine.Decl, i: u64) -> str {
+    let k = std.num.min(i + 1, d.len())
+    while k > 0 {
+        k -= 1
+        let said = node_text(d, k)
+        if !said.is_empty() { return said }
+    }
+    ""
+}
+
+priv fn same_stroke(a: ui.engine.StrokeInst, b: ui.engine.StrokeInst) -> bool {
+    std.simd.f32x4.to_array(a.ctrl) == std.simd.f32x4.to_array(b.ctrl) && std.simd.f32x4.to_array(a.end_w) == std.simd.f32x4.to_array(b.end_w)
+        && same_halves(a.arc, b.arc) && same_halves(a.ink, b.ink)
+}
+
+priv fn same_halves(a: simd<f16, 4>, b: simd<f16, 4>) -> bool {
+    let (x, y) = (std.simd.f16x4.to_array(a), std.simd.f16x4.to_array(b))
+    for i in 0..4 { if x[i].to_f32() != y[i].to_f32() { return false } }
+    true
+}
+
+priv fn same_mark(a: ui.engine.Decl, x: ui.engine.Mark, b: ui.engine.Decl, y: ui.engine.Mark) -> bool {
+    x.node == y.node && x.flags == y.flags && x.extra == y.extra && x.decorative == y.decorative && x.is_heading == y.is_heading && x.is_dialog == y.is_dialog
+        && x.is_switch == y.is_switch && x.draggable == y.draggable && x.input_mask == y.input_mask && x.right_click == y.right_click
+        && x.aux0 == y.aux0 && x.aux1 == y.aux1 && x.aux2 == y.aux2 && words(a, x.value_at, x.value_len) == words(b, y.value_at, y.value_len)
+}

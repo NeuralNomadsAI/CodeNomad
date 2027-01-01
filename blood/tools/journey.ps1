@@ -54,6 +54,8 @@ function Server-Files {
 
 $first = 'First trial session'
 $second = 'Second trial session'
+# Every picture is drawn twice and compared, until the times are measured: an old one stops the application.
+$env:CODENOMAD_DRAW_TWICE = '1'
 # Every step at the size of a large project: the first alpha froze on one.
 Start-Trial '-Second', '-Fill', "`"$PSScriptRoot\try-scale.mjs`""
 try {
@@ -169,8 +171,6 @@ try {
         } catch { Shot 'other-server-failed'; throw } finally { Press 'trial-repository' }
         Wait-Until 'this server''s conversations' { $t = Tree; (Has $first $t) -and !(Has 'Other server session' $t) } | Out-Null
     }
-    Step 'idle' { Measure-Idle }
-    Step 'ten agents at work never hold the window' { Measure-Stall 12 }
     Step 'close and reopen on the last conversation' {
         Restart-App
         Wait-Until 'the last conversation' { Has 'shell Read the history' } | Out-Null
@@ -182,6 +182,16 @@ try {
         Wait-Until 'the other server''s conversation' { $t = Tree; (Has 'Other server session' $t) -and (Has 'RUST' $t) -and !(Has 'Username' $t) } | Out-Null
         Shot 'reopened-other'
     }
+    Step 'draw each picture once, for the times' {
+        Press 'trial-repository'
+        New-Item "$root\once" -ItemType File | Out-Null
+        Restart-App
+        Wait-Until 'the last conversation' { Has 'shell Read the history' } | Out-Null
+        # What it reads at start is not rest.
+        Start-Sleep 60
+    }
+    Step 'idle' { Measure-Idle }
+    Step 'ten agents at work never hold the window' { Measure-Stall 12 }
     # A second Rust window would add recent folders, per-folder records, permission answers, the sign-in of a
     # saved server, the Missions takeover marker and the server's cache of integrations.
     Step 'the server''s data is as a second Rust window would leave it' {

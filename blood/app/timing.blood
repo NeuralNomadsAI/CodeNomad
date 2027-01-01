@@ -14,6 +14,7 @@ pub fn main() -> u8 {
         defer sh.close()
         if !sh.is_open() { return 2 }
         let r = cn.app.shot.sample(w, h, "plain")
+        r.app.twice = false
         let rows: Vec<cn.app.state.Session> = [cn.app.state.Session { id: "ses_1", title: "Port the shell to Blood", updated: 900 }]
         for i in 2..300u64 { rows.push(cn.app.state.Session { id: "ses_$i", title: "A session about something, number $i", updated: 900 - i, interrupted: if i % 5 == 0 { .Some(4) } else { .None } }) }
         r.list(r.tab().project.tab, rows)

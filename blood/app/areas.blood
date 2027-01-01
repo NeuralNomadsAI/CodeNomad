@@ -26,6 +26,7 @@ pub struct Tab {
     pub panels: cn.app.panels.State = cn.app.panels.State {}
     pub agent: cn.app.agent.State = cn.app.agent.State {}
     pub status: cn.app.status.State = cn.app.status.State {}
+    seen: Seen = Seen {}
 }
 
 pub enum AreaMsg {

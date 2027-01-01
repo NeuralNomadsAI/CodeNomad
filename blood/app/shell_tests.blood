@@ -105,20 +105,20 @@ test "no shortcut works behind the palette, and Escape closes it" {
 test "the user's shortcuts replace the default ones; an unreadable one is ignored" {
     let r = three(1280.0)
     let was = r.app.cx.keys("open-command-palette")
-    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[{\"key\":\"j\",\"mod\":true}]}}")
+    r.prefer(prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[{\"key\":\"j\",\"mod\":true}]}}"))
     assert r.app.cx.keys("open-command-palette") != was && r.app.cx.chords("open-command-palette").len() == 1
     r.draw()
     r.key(.Char { ch: 'j' }, CTRL)
     assert r.app.wins[0].palette is .Some(_)
-    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[{\"key\":\"j\",\"mod\":\"yes\"}]}}")
+    r.prefer(prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[{\"key\":\"j\",\"mod\":\"yes\"}]}}"))
     assert r.app.cx.keys("open-command-palette") == was
-    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[]}}")
+    r.prefer(prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[]}}"))
     assert r.app.cx.keys("open-command-palette") == ""
 }
 
 test "F6 always moves between the regions of the window" {
     let r = three(1280.0)
-    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"new-instance\":[{\"key\":\"F6\"},{\"key\":\"F6\",\"mod\":true}]}}")
+    r.prefer(prefs("{\"hotkeyOverrides\":{\"new-instance\":[{\"key\":\"F6\"},{\"key\":\"F6\",\"mod\":true}]}}"))
     assert r.app.cx.chords("new-instance").len() == 1
 }
 

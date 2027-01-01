@@ -10,6 +10,8 @@ const SPARE: u64 = 12
 struct Source { sessions: u64 = 0, asks: u64 = 0, open: Option<str> = .None }
 
 pub struct State {
+    /// Counts what changes the picture without a message: see `cn.app.still`.
+    changes: u64 = 0
     /// What the list shows, made again after each change.
     lines: Vec<Line> = []
     /// What sessions are doing, but for those with nothing to say.
@@ -154,6 +156,7 @@ pub fn State.follow(mut s: State, p: cn.app.Project) {
     let from = Source { sessions: p.data.sessions.rev, asks: p.data.pending.rev, open: p.session.clone() }
     if s.from == from { return }
     s.from = from
+    s.changes += 1
     if p.session is .Some(id) && p.data.sessions.find(id) is .Some(r) && r.interrupted is .Some(at) { s.seen.insert(id.clone(), at) }
     let all: view cn.app.state.Sessions = p.data.sessions
     s.said.clear()
@@ -209,6 +212,7 @@ pub fn State.scrolled(mut s: State, cx: cn.app.Cx, top: f32, tall: f32) -> bool 
     if s.count == seen + 2 * SPARE && at >= s.first && at + seen <= s.first + s.count { return false }
     s.first = at.saturating_sub(SPARE)
     s.count = seen + 2 * SPARE
+    s.changes += 1
     true
 }
 

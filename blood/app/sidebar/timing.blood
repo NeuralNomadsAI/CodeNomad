@@ -11,6 +11,7 @@ pub fn main() -> u8 {
         if !sh.is_open() { return 2 }
         let host = sh.host_text().handle
         let r = cn.app.testing.Rig.new(1280.0, 800.0)
+        r.app.twice = false
         let read = r.tab().project.data.sessions.read
         let folders: Vec<str> = ["D:\\repo"]
         for i in 1..checkouts { folders.push("D:\\repo\\.codenomad\\worktrees\\feature-$i") }

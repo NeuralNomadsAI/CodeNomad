@@ -70,7 +70,7 @@ $git = Split-Path (Get-Command git.exe).Source
 $node = (Get-Command node.exe).Source
 $pwshHome = Split-Path (Get-Process -Id $PID).Path
 foreach ($name in @(Get-ChildItem env: | ForEach-Object Name)) {
-    if ($name -match '^(OPENCODE_|CNRS_|CODENOMAD_|CLI_|XDG_|GIT_|AWS_|AZURE_|GOOGLE_|CLOUDSDK_|npm_)|(_API_KEY|_TOKEN|_PASSWORD)$') { Remove-Item "env:$name" }
+    if ($name -match '^(OPENCODE_|CNRS_|CODENOMAD_(?!DRAW_TWICE$)|CLI_|XDG_|GIT_|AWS_|AZURE_|GOOGLE_|CLOUDSDK_|npm_)|(_API_KEY|_TOKEN|_PASSWORD)$') { Remove-Item "env:$name" }
 }
 $home_ = "$Root\home"
 $dirs = @{
@@ -223,10 +223,11 @@ if ($Second) {
 if ($pairing) { "Pairing    $pairing" }
 "Close the application window to stop everything."
 # Creating $Root\again before closing the window opens it once more on the same server and profile; an address
-# written in it is the one it is opened on.
+# written in it is the one it is opened on. With $Root\once there, it draws each picture once from then on.
 do {
     $given = "$(Get-Content "$Root\again" -Raw -ErrorAction SilentlyContinue)".Trim()
     $to = $Rust ? '' : ('"{0}"' -f ($given ? $given : $appUrl))
+    if (Test-Path "$Root\once") { Remove-Item env:CODENOMAD_DRAW_TWICE -ErrorAction SilentlyContinue }
     $command = "cmd.exe /s /c `"`"$App`" $to >> `"$Root\app.log`" 2>&1`""
     Remove-Item "$Root\again" -ErrorAction SilentlyContinue
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible

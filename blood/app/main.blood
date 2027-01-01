@@ -163,6 +163,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
         a.widths = cn.app.decode_widths(bytes)
         a.wins[0].panels = cn.app.Panels { chosen: a.widths }
     }
+    a.twice = std.sys.Env.var("CODENOMAD_DRAW_TWICE") is .Some(_)
     let widths = a.widths
     a.right_tabs.load()
     if a.cx.store is .Some(s) { a.reopen(cn.app.read_layouts(s)) }
@@ -224,7 +225,13 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
             sh.on_system_settings(.SystemSettings)
             sh.on_wake(.Woke)
         },
-        { id, a, mut v => cn.app.draw(id, a, mut v) },
+        { id, a, mut v =>
+            cn.app.picture(id, a, mut v)
+            if a.twice && cn.app.compare(id, a, v) is .Some(old) {
+                std.sys.Stdio.eprintln("An old picture: $old")
+                cn.app.same_picture(false)
+            }
+        },
         { mut a, move msg, mut cmds =>
             // Without this the streams would only notice a sleep at their next check, up to 15 s later.
             if msg is .Woke { bus.live.probe() }
@@ -302,6 +309,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
                     let maximized = cn.host.window.is_maximized(window)
                     if a.maximized.contains(slot.id) != maximized {
                         if maximized { a.maximized.push(slot.id) } else { a.maximized.retain { x => x != slot.id } }
+                        a.seen += 1
                         slot.session.invalidate()
                     }
                 }

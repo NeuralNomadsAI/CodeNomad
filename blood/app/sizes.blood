@@ -10,6 +10,7 @@ pub fn main() -> u8 {
         cn.app.rich.load(mut sh)
         let host = sh.host_text().handle
         let r = cn.app.testing.Rig.new(1280.0, 800.0)
+        r.app.twice = false
         let win = r.app.wins[0].id
         let sessions: Vec<cn.app.state.Session> = []
         for i in 0..40 { sessions.push(cn.app.state.Session { id: "ses_$i", title: "Session $i", updated: 100 - i }) }

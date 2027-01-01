@@ -1,0 +1,20 @@
+/// What `still` keeps of a picture, and the check that it is never old.
+namespace cn.app.tests
+
+test "a part no count says changed is not drawn again, and the second drawing finds it" {
+    let r = cn.app.testing.Rig.new(1280.0, 800.0)
+    let tab = r.tab().project.tab
+    r.list(tab, [cn.app.state.Session { id: "ses_1", title: "First name", updated: 2 }, cn.app.state.Session { id: "ses_2", title: "Other", updated: 1 }])
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_1" } })
+    let win = r.app.wins[0].id
+    r.app.twice = false
+    // Behind the application's back, as no update does.
+    r.app.tabs[0].project.data.sessions.rows[0].title = "Second name"
+    r.draw()
+    let w = ui.View.new<cn.app.Msg>(256, 1280.0, 800.0)
+    cn.app.picture(win, r.app, mut w)
+    assert (cn.app.difference(r.scene.slab.v.decl, w.decl) ?? "").starts_with("its text")
+    r.app.tabs[0].seen.touch(.State)
+    r.draw()
+    assert cn.app.difference(r.scene.slab.v.decl, w.decl) is .None
+}
