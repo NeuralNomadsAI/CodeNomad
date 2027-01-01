@@ -1,0 +1,99 @@
+/// This window as the server's `inspect`, `act` and `screenshot` reach it: one lasting poll of the developer
+/// channel, answered by the window's loop (`automate.blood`). Rust `platform/automation`.
+namespace cn.app.automation
+
+pub const READY: bool = true
+
+const POLL: str = "developer-channel"
+const REPLY_MS: u64 = 10_000
+
+pub struct Request {
+    pub id: str
+    pub method: str
+    pub params: std.json.Value
+}
+
+pub struct State {
+    /// Names this run to the server.
+    pub run: str = ""
+    /// Waiting for the window's loop.
+    pub pending: Option<Request> = .None
+    /// The nodes inspections named: `e<n>` is the nth.
+    pub refs: Vec<u64> = []
+    /// When the `wait` that is pending gives up, and whether a look at it is already due.
+    pub until: u64 = 0
+    pub napping: bool = false
+}
+
+pub enum Msg {
+    Got { request: Request }
+    Answer { id: str, value: std.json.Value }
+    /// What is awaited is not there yet: look again shortly.
+    Nap
+    Woke
+}
+
+pub enum Job {
+    Poll { run: str }
+    Reply { id: str, value: std.json.Value }
+    Nap
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Got { request } => { s.pending = .Some(request); s.until = 0 }
+        .Answer { id, value } => {
+            s.pending = .None
+            fx.run(.Reply { id, value })
+            fx.follow(POLL, .Poll { run: s.run.clone() })
+        }
+        .Nap => { s.napping = true; fx.run(.Nap) }
+        .Woke => s.napping = false
+    }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if !(e is .Online) { return }
+    if s.run.is_empty() { s.run = "run-${cx.now}" }
+    fx.follow(POLL, .Poll { run: s.run.clone() })
+}
+
+pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+priv fn field_text(found: std.json.Value, name: str) -> str { if found.get_view(name) is .Some(v) { v.as_str() ?? "" } else { "" } }
+
+priv fn request(found: std.json.Value) -> Request {
+    let params = std.json.Value.Null
+    if found.get_view("params") is .Some(v) { params = v.to_owned() }
+    Request { id: field_text(found, "id"), method: field_text(found, "method"), params }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    match move job {
+        .Poll { run } => {
+            // A server without the channel is asked again, less and less often.
+            let wait: u64 = 250
+            while !std.tasks.scope_cancelled() {
+                let got = try cn.client.native_developer.next_request(b, run, .None, false)
+                match move got {
+                    .Ok(found) => {
+                        wait = 250
+                        if found is .Some(v) {
+                            tell(.Got { request: request(v) })
+                            return
+                        }
+                    }
+                    .Err(_) => {
+                        std.sys.Clock.sleep(std.time.millis(wait.to_i64()))
+                        wait = std.num.min(wait * 2, 10_000)
+                    }
+                }
+            }
+        }
+        .Reply { id, value } => {
+            let _ = try cn.client.native_developer.answer(b, id, .Ok(value), REPLY_MS)
+        }
+        .Nap => { std.sys.Clock.sleep(std.time.millis(100)); tell(.Woke) }
+    }
+}

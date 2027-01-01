@@ -1,0 +1,82 @@
+/// The accessibility tree as an indented outline with refs (Rust `platform/automation/snapshot`).
+namespace cn.app.automation
+
+/// A longer outline is cut: a ref or a query narrows it.
+const BUDGET: u64 = 24_000
+
+pub struct Node {
+    pub id: u64
+    pub parent: u64
+    pub role: str
+    pub label: str = ""
+    pub value: str = ""
+    /// `[disabled]` and the like, each after a space.
+    pub marks: str = ""
+}
+
+pub struct Outline {
+    pub text: str
+    /// The lines that did not fit.
+    pub cut: u64
+}
+
+/// `e<n>` of a node, remembered in `refs` so that a node keeps its ref from one inspection to the next.
+priv fn ref_of(mut refs: Vec<u64>, id: u64) -> str {
+    for i in 0..refs.len() { if refs[i] == id { return "e${i + 1}" } }
+    refs.push(id)
+    "e${refs.len()}"
+}
+
+/// The node `reference` names.
+pub fn node_of(refs: [u64], reference: str) -> Option<u64> {
+    for i in 0..refs.len() { if "e${i + 1}" == reference { return .Some(refs[i]) } }
+    .None
+}
+
+priv fn place(at: Map<u64, u64>, id: u64) -> Option<u64> { try { .Some(at.get(id)?) } catch { _ => .None } }
+
+/// `nodes` come parents first. Only those under `root` when it is given, and with a query only the lines that hold
+/// it and what leads to them. A group without a name adds no line of its own.
+pub fn outline(nodes: [Node], mut refs: Vec<u64>, root: Option<u64>, query: str) -> Outline {
+    let needle = std.text.lower(query)
+    let at: Map<u64, u64> = Map.new<u64, u64>()
+    for i in 0..nodes.len() { let _ = at.insert(nodes[i].id, i) }
+    let under: Vec<bool> = []
+    let kept: Vec<bool> = []
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        let parent = place(at, n.parent)
+        under.push(root is .None || root == .Some(n.id) || (parent is .Some(p) && p < i && under[p]))
+        kept.push(needle.is_empty() || std.text.lower("${n.label} ${n.value}").contains(needle))
+    }
+    // Backwards, so that a kept line keeps those above it.
+    for j in 0..nodes.len() {
+        let i = nodes.len() - 1 - j
+        if kept[i] && place(at, nodes[i].parent) is .Some(p) && p < i { kept[p] = true }
+    }
+    let depth: Vec<u64> = []
+    let text = ""
+    let cut: u64 = 0
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        let above = if place(at, n.parent) is .Some(p) && p < i { depth[p] } else { 0 }
+        let bare = n.role == "group" && n.label.is_empty() && n.value.is_empty()
+        depth.push(if bare || !under[i] { above } else { above + 1 })
+        if bare || !under[i] || !kept[i] { continue }
+        let line = ""
+        for _ in 0..above { line.push("  ") }
+        line.push("- ${n.role}")
+        if !n.label.is_empty() { line.push(" ${std.json.Value.Str(n.label.clone()).encode()}") }
+        line.push(" [ref=${ref_of(mut refs, n.id)}]")
+        if !n.value.is_empty() { line.push(": ${std.json.Value.Str(n.value.clone()).encode()}") }
+        line.push(n.marks)
+        if text.len() + line.len() > BUDGET { cut += 1; continue }
+        if !text.is_empty() { text.push("\n") }
+        text.push(line)
+    }
+    if cut > 0 { text.push("\n(+$cut more)") }
+    if text.is_empty() {
+        text = if needle.is_empty() { "No accessible elements found" } else { "No element matches ${std.json.Value.Str(query.clone()).encode()}" }
+    }
+    Outline { text, cut }
+}

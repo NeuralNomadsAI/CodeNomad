@@ -1,0 +1,21 @@
+namespace cn.app.automation
+
+fn tree() -> Vec<Node> {
+    [
+        Node { id: 10, parent: 0, role: "group" }
+        Node { id: 11, parent: 10, role: "button", label: "Settings" }
+        Node { id: 12, parent: 10, role: "group", label: "Form" }
+        Node { id: 13, parent: 12, role: "text field", label: "Name", value: "work", marks: " [disabled]" }
+    ]
+}
+
+test "an outline names each node once, and a query or a ref narrows it" {
+    let refs: Vec<u64> = []
+    let all = outline(tree(), mut refs, .None, "")
+    assert all.text == "- button \"Settings\" [ref=e1]\n- group \"Form\" [ref=e2]\n  - text field \"Name\" [ref=e3]: \"work\" [disabled]"
+    assert outline(tree(), mut refs, .None, "WORK").text == "- group \"Form\" [ref=e2]\n  - text field \"Name\" [ref=e3]: \"work\" [disabled]"
+    assert outline(tree(), mut refs, node_of(refs, "e1"), "").text == "- button \"Settings\" [ref=e1]"
+    assert outline(tree(), mut refs, .None, "nothing").text == "No element matches \"nothing\""
+    assert node_of(refs, "e3") == .Some(13)
+    assert node_of(refs, "e4") is .None
+}

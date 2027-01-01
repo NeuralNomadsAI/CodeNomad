@@ -3,7 +3,7 @@ namespace cn.app
 
 /// The areas of the application. Each has its own folder and namespace, `cn.app.chat` for `.Chat`.
 @derive(Copy, Eq, Show)
-pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct, Panels, Updates }
+pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct, Panels, Updates, Automation }
 
 @derive(Eq, Show)
 pub enum Link { Offline, Connecting, Online, Failed { why: str } }

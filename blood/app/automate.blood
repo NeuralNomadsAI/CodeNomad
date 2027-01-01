@@ -1,0 +1,329 @@
+/// The developer request that waits, answered by the loop of the window it names: the outline from the window's
+/// accessibility tree, actions as host events, the capture from its last frame (Rust `platform/automation`).
+namespace cn.app
+
+const IDENTITY: str = "blood:desktop"
+/// Characters `type` sends at once: each is one event of the window's queue.
+const TYPED: u64 = 4000
+const SHOT_BYTES: u64 = 8 * 1024 * 1024
+
+priv fn text_of(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(found) { found.as_str() ?? "" } else { "" } }
+
+priv fn string(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+priv fn array(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+
+priv fn failed(message: str, stage: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("error", string(message))
+    if !stage.is_empty() { o.push("stage", string(stage)) }
+    o.finish()
+}
+
+/// `main`, `settings`, else `w<id>`.
+priv fn App.window_name(a: App, i: u64) -> str {
+    if a.wins[i].settings { return "settings" }
+    if a.wins.find_index({ w => w.is_main() }) == .Some(i) { "main" } else { "w${a.wins[i].id}" }
+}
+
+priv fn App.instance(a: App, i: u64) -> str { "${a.own.automation.run}-${a.wins[i].id}" }
+
+priv fn App.window_status(a: App, i: u64) -> std.json.Value {
+    let o = std.json.object()
+    o.push("state", string("ready"))
+    o.push("nativeIdentity", string(IDENTITY))
+    o.push("runId", string(a.own.automation.run))
+    o.push("windowId", string(a.window_name(i)))
+    o.push("windowInstance", string(a.instance(i)))
+    o.finish()
+}
+
+/// What window `i` shows, and with `open` whether one of its tabs holds `session`.
+priv fn App.window_context(a: App, i: u64, session: str, open: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("windowId", string(a.window_name(i)))
+    o.push("windowInstance", string(a.instance(i)))
+    if a.tab_at(a.wins[i].tab) is .Some(t) {
+        let p: view Project = a.tabs[t].project
+        o.push("tabId", string("${p.tab}"))
+        o.push("instanceId", string(if p.server.is_empty() { p.workspace.clone() } else { "${p.server}~${p.workspace}" }))
+        if p.session is .Some(id) { o.push("sessionId", string(id.clone())) }
+    }
+    if open {
+        let held = a.tabs.any({ t => t.project.win == a.wins[i].id && t.project.session == .Some(session.clone()) })
+        o.push("sessionOpen", .Bool { value: held })
+    }
+    o.finish()
+}
+
+priv fn App.window_row(a: App, i: u64) -> std.json.Value {
+    let o = std.json.object()
+    o.push("windowId", string(a.window_name(i)))
+    o.push("windowInstance", string(a.instance(i)))
+    o.push("focused", .Bool { value: a.cx.focused && a.window_name(i) == "main" })
+    let title = if a.tab_at(a.wins[i].tab) is .Some(t) { a.tabs[t].project.name.clone() } else { "CodeNomad" }
+    o.push("title", string(title))
+    o.push("state", string("open"))
+    o.finish()
+}
+
+priv fn slice_text(bytes: Vec<u8>, at: u32, len: u32) -> str {
+    std.text.from_utf8_lossy(bytes.view_of()[at.to_u64()..at.to_u64() + len.to_u64()])
+}
+
+/// The window's accessibility tree as it was last committed.
+priv fn nodes_of<M>(scene: ui.Scene<M>) -> Vec<cn.app.automation.Node> {
+    let packed: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut packed, mut removed, mut bytes)
+    let out: Vec<cn.app.automation.Node> = []
+    for n in packed {
+        let .Some(sem) = scene.a11y.node(ui.Id { bits: n.id }) else { continue }
+        let marks = ""
+        for (bit, name) in [(ui.DISABLED, "disabled"), (ui.CHECKED, "checked"), (ui.EXPANDED, "expanded"), (ui.SELECTED, "selected"), (ui.READ_ONLY, "read-only")] {
+            if (sem.flags & bit) != 0u8 { marks.push(" [$name]") }
+        }
+        out.push(cn.app.automation.Node {
+            id: n.id, parent: n.parent, role: "${sem.role.name()}"
+            label: slice_text(bytes, n.label_at, n.label_len), value: slice_text(bytes, n.value_at, n.value_len), marks
+        })
+    }
+    out
+}
+
+/// The middle of a node, in the window's points: bounds are relative to the node above.
+priv fn centre<M>(scene: ui.Scene<M>, id: u64) -> Option<(f32, f32)> {
+    let node = scene.a11y.node(ui.Id { bits: id }) ?? return .None
+    let x = node.bounds.x + node.bounds.w / 2.0
+    let y = node.bounds.y + node.bounds.h / 2.0
+    let up = node.parent
+    for _ in 0..256 {
+        let .Some(above) = scene.a11y.node(up) else { break }
+        x += above.bounds.x
+        y += above.bounds.y
+        up = above.parent
+    }
+    .Some((x, y))
+}
+
+priv fn post(host: u64, kind: u32, mods: u32, a: i64, b: i64) needs { Bell } {
+    let _ = Bell.post(host, kind.to_u64(), mods.to_u64(), a, b)
+}
+
+priv fn a11y(host: u64, action: u32, id: u64) needs { Bell } {
+    post(host, ui.engine.EV_A11Y_ACTION, action, (id & 0xffffffff).to_i64(), (id >> 32).to_i64())
+}
+
+priv fn key(host: u64, code: i64, mods: u32) needs { Bell } { post(host, ui.engine.EV_KEY, mods, code, 0) }
+
+/// The host's code and modifier bits of a chord such as `Control+K`, already checked by the server.
+priv fn host_chord(text: str) -> Option<(i64, u32)> {
+    let mods: u32 = 0
+    let main = ""
+    if text == "+" { main = "+" } else {
+        for part in text.split("+") {
+            main = part.clone()
+            mods = mods | match std.text.lower(part) {
+                "mod" | "control" | "ctrl" | "meta" | "cmd" | "command" => 1u32
+                "shift" => 2u32
+                "alt" | "option" => 4u32
+                _ => 0u32
+            }
+        }
+    }
+    let code: i64 = match std.text.lower(main) {
+        "enter" | "return" => 13
+        "tab" => 9
+        "escape" | "esc" => 27
+        "backspace" => 127
+        "space" | " " => 32
+        "arrowup" | "up" => 63232
+        "arrowdown" | "down" => 63233
+        "arrowleft" | "left" => 63234
+        "arrowright" | "right" => 63235
+        "insert" => 63271
+        "delete" | "del" => 63272
+        "home" => 63273
+        "end" => 63275
+        "pageup" | "pgup" => 63276
+        "pagedown" | "pgdn" => 63277
+        _ => {
+            if main.len() != 1 { return .None }
+            std.text.lower(main).byte(0).to_i64()
+        }
+    }
+    .Some((code, mods))
+}
+
+/// The answer of one action on window `i`.
+priv fn App.act_on<M>(mut a: App, i: u64, command: std.json.Value, session: str, sh: ui.Window, scene: ui.Scene<M>, host: u64, scale: f32) -> std.json.Value needs { Bell, ui.WindowHost, std.sys.Fs } {
+    let action = text_of(command, "action")
+    if action == "context" {
+        let o = std.json.object()
+        o.push("context", a.window_context(i, session, true))
+        o.push("document", string(a.instance(i)))
+        return o.finish()
+    }
+    if action == "screenshot" {
+        let .Some(store) = a.cx.store.clone() else { return failed("No folder to capture into", "") }
+        let path = "${store.dir}/automation.png"
+        if !sh.screenshot(path) { return failed("The window could not be captured", "") }
+        let read = try std.sys.Fs.read_regular_bounded_nofollow(path, SHOT_BYTES)
+        let _ = try std.sys.Fs.remove(path)
+        let .Ok(bytes) = move read else { return failed("The capture could not be read", "") }
+        let image = std.json.object()
+        image.push("data", string(std.enc.base64_str(bytes.view_of(), .Standard)))
+        image.push("mime", string("image/png"))
+        let o = std.json.object()
+        o.push("image", image.finish())
+        return o.finish()
+    }
+    let reference = text_of(command, "ref")
+    let target = cn.app.automation.node_of(a.own.automation.refs, reference)
+    if !reference.is_empty() && (target is .None || scene.a11y.node(ui.Id { bits: target ?? 0 }) is .None) {
+        return failed("$reference is no longer in the page; inspect again", "")
+    }
+    let node = target ?? 0
+    match action {
+        "inspect" => {
+            let found = cn.app.automation.outline(nodes_of(scene), mut a.own.automation.refs, target, text_of(command, "query"))
+            let page = std.json.object()
+            page.push("id", string(a.window_name(i)))
+            page.push("title", string(if a.wins[i].settings { "Settings" } else { "CodeNomad" }))
+            page.push("url", string("blood://${a.window_name(i)}"))
+            let o = std.json.object()
+            o.push("target", page.finish())
+            o.push("snapshot", string(found.text))
+            o.push("collapsed", std.json.Value.from_i64(found.cut.to_i64()))
+            o.push("diagnostics", array([]))
+            o.push("context", a.window_context(i, session, false))
+            o.push("document", string(a.instance(i)))
+            return o.finish()
+        }
+        "click" => {
+            if text_of(command, "button") == "right" { return failed("Right clicks are not served by this host", "") }
+            let .Some(found) = scene.a11y.node(ui.Id { bits: node }) else { return failed("click requires ref", "") }
+            if (found.flags & ui.DISABLED) != 0u8 { return failed("$reference is disabled", "") }
+            a11y(host, ui.engine.A11Y_ACT_PRESS, node)
+        }
+        "type" => {
+            let .Some(found) = scene.a11y.node(ui.Id { bits: node }) else { return failed("type requires ref", "") }
+            // The application's own editors draw their text themselves: to `ui` they are named groups.
+            let own = found.role is .Group && found.label_len > 0u32
+            if !(found.role is .TextField || own) || (found.flags & (ui.DISABLED | ui.READ_ONLY)) != 0u8 { return failed("$reference is not an editable text field", "") }
+            let typed = text_of(command, "text")
+            if typed.len() > TYPED { return failed("type takes at most $TYPED bytes at once", "") }
+            if own {
+                let .Some((x, y)) = centre(scene, node) else { return failed("Nothing to type into there", "") }
+                for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { post(host, kind, 0, (x * 16.0).to_i64(), (y * 16.0).to_i64()) }
+            } else {
+                a11y(host, ui.engine.A11Y_ACT_FOCUS, node)
+            }
+            if !(command.get_view("clear") is .Some(c) && c.as_bool() == .Some(false)) {
+                key(host, 97, 1)
+                key(host, 127, 0)
+            }
+            for c in typed.chars() {
+                // A plain Enter would send a prompt.
+                if c == 10 { key(host, 13, 2) } else if c >= 32 { post(host, ui.engine.EV_TEXT, 0, 0, c.to_i64()) }
+            }
+        }
+        "press" => {
+            let .Some((code, mods)) = host_chord(text_of(command, "key")) else { return failed("Unknown key", "") }
+            if !reference.is_empty() { a11y(host, ui.engine.A11Y_ACT_FOCUS, node) }
+            key(host, code, mods)
+        }
+        "scroll" => {
+            let at: Option<(f32, f32)> = if reference.is_empty() {
+                let size = sh.pixel_size()
+                .Some((size.w.to_f32() / scale / 2.0, size.h.to_f32() / scale / 2.0))
+            } else { centre(scene, node) }
+            let .Some((x, y)) = at else { return failed("Nothing to scroll there", "") }
+            let amount: i64 = if command.get_view("amount") is .Some(v) { v.as_i64() ?? 600 } else { 600 }
+            let (dx, dy): (i64, i64) = match text_of(command, "direction") {
+                "up" => (0, amount)
+                "down" => (0, -amount)
+                "left" => (amount, 0)
+                _ => (-amount, 0)
+            }
+            // The host counts in sixteenths of a point, and by how the content moves.
+            post(host, ui.engine.EV_MOVE, 0, (x * 16.0).to_i64(), (y * 16.0).to_i64())
+            post(host, ui.engine.EV_SCROLL, 0, dx * 16, dy * 16)
+        }
+        _ => return failed("Unsupported native automation action", "")
+    }
+    std.json.object().finish()
+}
+
+/// `wait`: the answer once the text shows (with `gone`, once it does not) or the time is up, else `.None`.
+priv fn App.waited<M>(mut a: App, command: std.json.Value, scene: ui.Scene<M>) -> Option<std.json.Value> {
+    let text = text_of(command, "text")
+    let needle = std.text.lower(text.trim())
+    if needle.is_empty() { return .Some(failed("wait requires text", "")) }
+    let gone = command.get_view("gone") is .Some(g) && g.as_bool() == .Some(true)
+    let asked: i64 = if command.get_view("timeout") is .Some(v) { v.as_i64() ?? 5000 } else { 5000 }
+    let timeout = std.num.min(std.num.max(asked, 0), 15_000).to_u64()
+    if a.own.automation.until == 0 { a.own.automation.until = a.cx.now + timeout }
+    let present = nodes_of(scene).any({ n => std.text.lower("${n.label} ${n.value}").contains(needle) })
+    if present != gone {
+        let o = std.json.object()
+        o.push("found", .Bool { value: present })
+        return .Some(o.finish())
+    }
+    if a.cx.now < a.own.automation.until { return .None }
+    let quoted = string(text).encode()
+    .Some(failed(if gone { "$quoted is still shown after $timeout ms" } else { "$quoted did not appear within $timeout ms" }, ""))
+}
+
+/// Answers the request that waits, if window `i` is the one it names, or the first when it names none.
+fn App.automate<M>(mut a: App, i: u64, sh: ui.Window, scene: ui.Scene<M>, host: u64, scale: f32) -> Option<Msg> needs { Bell, ui.WindowHost, std.sys.Fs } {
+    let .Some(request) = a.own.automation.pending.clone() else { return .None }
+    let params: view std.json.Value = request.params
+    let named = text_of(params, "windowId")
+    let wanted: Option<u64> = if named.is_empty() { a.wins.find_index({ w => w.is_main() }) } else {
+        let found: Option<u64> = .None
+        for k in 0..a.wins.len() { if a.window_name(k) == named { found = .Some(k) } }
+        found
+    }
+    if wanted is .Some(k) && k != i { return .None }
+    let command = std.json.Value.Null
+    if params.get_view("command") is .Some(v) { command = v.to_owned() }
+    let waited: Option<std.json.Value> = .None
+    if wanted is .Some(_) && request.method == "developer.execute" && text_of(command, "action") == "wait" {
+        waited = a.waited(command, scene)
+        if waited is .None {
+            return if a.own.automation.napping { .None } else { .Some(.In { tab: 0, msg: .Automation { msg: .Nap } }) }
+        }
+    }
+    a.own.automation.pending = .None
+    let value = match request.method {
+        "developer.status" | "developer.targets" => {
+            let o = std.json.object()
+            o.push("status", a.window_status(i))
+            if request.method == "developer.targets" {
+                let rows: Vec<std.json.Value> = []
+                for k in 0..a.wins.len() { if a.wins[k].float is .None { rows.push(a.window_row(k)) } }
+                o.push("windows", array(move rows))
+            } else {
+                o.push("logs", array([]))
+            }
+            o.finish()
+        }
+        "developer.execute" => {
+            let instance = text_of(params, "windowInstance")
+            let document = text_of(params, "document")
+            if wanted is .None || text_of(params, "runId") != a.own.automation.run || (!instance.is_empty() && instance != a.instance(i)) {
+                failed("The selected window is unavailable; choose a window in inspect({targets:true})", "target")
+            } else if !document.is_empty() && document != a.instance(i) {
+                failed("The selected window document changed; inspect again", "document")
+            } else if waited is .Some(done) {
+                done.clone()
+            } else {
+                a.act_on(i, command, text_of(params, "sessionID"), sh, scene, host, scale)
+            }
+        }
+        _ => failed("Native capability is not implemented by this host", "")
+    }
+    .Some(.In { tab: 0, msg: .Automation { msg: .Answer { id: request.id.clone(), value } } })
+}

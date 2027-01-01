@@ -1,6 +1,6 @@
 # Desktop platform layer: what is missing
 
-- Automation channel (`platform/automation`): the application answers no `developer.*` request. `inspect` needs a way to read the window's accessibility tree back, which `ui` does not give (only `Scene.a11y_count`); `screenshot` (`Window.screenshot`) and `act` by position (posted host events) can be built without it.
+- Automation (`app/automate.blood`): the application answers `inspect`, `screenshot` and `act` click, type, press and scroll, for the windows of the server it is connected to (the Blood server does not ask yet, `automation.md`). Not served: `restart`, `select`, `hover`, `drag`, right clicks, diagnostics, and the windows of a saved server's tabs. The editors the application draws itself read as groups, not text fields (`richtext`), so `type` clicks them first.
 - Updater hand-over: stopping the server and relaunching into a new version waits for the update notice to install at all (`launcher.md`).
 - Pairing state: no record of paired servers.
 - Menus are in the caption the application draws, on Windows only: no macOS menu bar (`ui` has no menu-bar API) nor Linux menus. No Edit menu (`ui` can't send an edit to the focused field), zoom, reload, help or developer tools entries.
