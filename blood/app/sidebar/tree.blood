@@ -101,12 +101,13 @@ priv fn order(rows: [Row], mut nodes: Vec<Node>, sort: Sort) {
 
 /// The order of two sessions side by side. What asks for the user comes first, then favorites, unless names order them.
 fn before(x: Row, y: Row, x_asks: bool, y_asks: bool, sort: Sort) -> Ordering {
-    let named = x.title.trim().lower().cmp(y.title.trim().lower()).then(x.id.cmp(y.id))
-    if sort == .Name { return named }
-    if sort == .Worktree { return x.place.lower().cmp(y.place.lower()).then(named) }
+    if sort == .Name { return named(x, y) }
+    if sort == .Worktree { return x.place.lower().cmp(y.place.lower()).then(named(x, y)) }
     let (p, q) = if sort == .Created { (x.created, y.created) } else { (x.updated, y.updated) }
     y_asks.cmp(x_asks).then(y.favorite.cmp(x.favorite)).then(q.cmp(p)).then(y.id.cmp(x.id))
 }
+
+priv fn named(x: Row, y: Row) -> Ordering { x.title.trim().lower().cmp(y.title.trim().lower()).then(x.id.cmp(y.id)) }
 
 priv fn flatten(rows: [Row], n: Node, open: Set<str>, mut out: Vec<Line>) {
     let unfolded = !n.kids.is_empty() && open.contains(rows[n.row].id)

@@ -30,6 +30,32 @@ pub fn within(path: str, root: str) -> bool {
     true
 }
 
+/// Folders found by what they hold, at the cost of a path's depth however many they are.
+pub struct Roots { by_key: Map<str, str> = Map.new<str, str>() }
+
+pub fn Roots.of(folders: [str]) -> Roots {
+    let out = Roots {}
+    for f in folders { if styled(f) is .Some(k) { out.by_key.insert(k, f.clone()) } }
+    out
+}
+
+/// The deepest folder `path` is, or lies in, by the rules of `within`.
+pub fn Roots.holding(r: Roots, path: str) -> Option<str> {
+    let at = styled(path) ?? return .None
+    loop {
+        if r.by_key.get_view(at) is .Some(f) { return .Some(f.to_owned()) }
+        let cut = at.rfind("/") ?? return .None
+        if at[cut + 1..] == ".." { return .None }
+        at = at[..cut].clone()
+    }
+}
+
+/// `key`, which alone would take `\\server\share` and a POSIX `//server/share` for one folder.
+priv fn styled(path: str) -> Option<str> {
+    let k = key(path) ?? return .None
+    .Some("${if path.starts_with("/") { "p" } else { "w" }}$k")
+}
+
 pub fn basename(path: str) -> str {
     let windows = style(path) is .Some(.Windows)
     let end = path.len()
@@ -63,7 +89,7 @@ test "folders are compared by the server's rules" {
         ("D:\\Repo\\pkg", "d:/repo/", true), ("/repo", "/repo", true), ("/repository", "/repo", false),
         ("/repo/../other", "/repo", false), ("/Repo/pkg", "/repo", false), ("D:\\repo", "/repo", false),
         ("/project/x", "/", true),
-    ] { assert within(a, b) == inside }
+    ] { assert within(a, b) == inside && Roots.of([b.clone()]).holding(a).is_some() == inside }
     for (a, b, equal) in [
         ("D:\\CodeNomad\\", "d:/codenomad", true), ("\\\\Server\\Share\\Project\\", "\\\\server/SHARE/project", true),
         ("D:\\Project", "E:\\Project", false), ("\\\\server\\share\\project", "\\\\server\\other\\project", false),
@@ -75,6 +101,15 @@ test "folders are compared by the server's rules" {
         assert !same(bad, bad)
     }
     assert basename("/work/project\\sub") == "project\\sub" && basename("D:\\work\\project\\") == "project" && basename("/") == "/"
+}
+
+test "a path belongs to the deepest folder that holds it" {
+    let roots = Roots.of(["D:\\repo", "D:\\repo\\.codenomad\\worktrees\\one\\", "\\\\server\\share"])
+    for (path, root) in [
+        ("d:/Repo/src", "D:\\repo"), ("D:\\repo\\.codenomad\\worktrees\\one\\src\\a", "D:\\repo\\.codenomad\\worktrees\\one\\")
+        ("D:\\repo\\.codenomad\\worktrees\\one-more", "D:\\repo"), ("\\\\SERVER\\share\\x", "\\\\server\\share")
+    ] { assert roots.holding(path) == .Some(root.clone()) }
+    for none in ["D:\\other", "//server/share/x", "D:\\repo\\..\\other", ""] { assert roots.holding(none) is .None }
 }
 
 test "a file address escapes literal names" {

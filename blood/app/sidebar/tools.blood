@@ -51,7 +51,7 @@ priv fn Tools.apply(mut t: Tools, move snapshot: cn.client.session_actions.Favor
 
 /// The rows, as the filters show them, and how many matches are left out for being main sessions or subsessions.
 fn State.shown(s: State, p: cn.app.Project) -> (Vec<Line>, u64) {
-    if s.tools.filtered() { matches(s.rows, p.data.sessions.folders, s.tools.filter, s.sort) } else { (lines(s.rows, s.unfolded, p.session, s.sort), 0) }
+    if s.tools.filtered() { matches(s.rows, p.data.sessions.roots, s.tools.filter, s.sort) } else { (lines(s.rows, s.unfolded, p.session, s.sort), 0) }
 }
 
 priv fn save_sort(mut s: State, sort: Sort, mut fx: cn.app.Fx<Msg, Job>) {

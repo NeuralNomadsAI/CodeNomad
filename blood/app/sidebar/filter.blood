@@ -16,15 +16,9 @@ pub struct Filter {
     favorites: bool = false
 }
 
-/// The checkout that holds `directory`: the deepest of `folders`.
-pub fn checkout(folders: [str], directory: str) -> str {
-    let best = ""
-    for f in folders { if f.len() > best.len() && cn.client.server_path.within(directory, f) { best = f.clone() } }
-    best
-}
 
 /// The sessions `f` keeps, without their families, and how many more it would with main sessions and subsessions.
-pub fn matches(rows: [Row], folders: [str], f: Filter, sort: Sort) -> (Vec<Line>, u64) {
+pub fn matches(rows: [Row], roots: cn.client.server_path.Roots, f: Filter, sort: Sort) -> (Vec<Line>, u64) {
     let want = f.text.trim().lower()
     let found: Vec<u64> = []
     let hidden: u64 = 0
@@ -33,7 +27,7 @@ pub fn matches(rows: [Row], folders: [str], f: Filter, sort: Sort) -> (Vec<Line>
         if r.id.starts_with("ses_cn_schedule_") { continue }
         if f.archive != .All && r.archived != (f.archive == .Archived) { continue }
         if f.favorites && !r.favorite { continue }
-        if !f.folder.is_empty() && checkout(folders, r.directory) != f.folder { continue }
+        if !f.folder.is_empty() && roots.holding(r.directory) != .Some(f.folder.clone()) { continue }
         if !want.is_empty() && !r.title.lower().contains(want) && !r.id.lower().contains(want) { continue }
         if if r.parent is .Some(_) { f.kids } else { f.mains } { found.push(i) } else { hidden += 1 }
     }

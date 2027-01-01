@@ -158,11 +158,14 @@ pub fn State.follow(mut s: State, p: cn.app.Project) {
     s.from = from
     if p.session is .Some(id) && p.data.sessions.find(id) is .Some(r) && r.interrupted is .Some(at) { s.seen.insert(id.clone(), at) }
     let rows: Vec<Row> = []
+    // Thousands of sessions share a few folders.
+    let places = Map.new<str, str>()
     for r in p.data.sessions.rows {
+        let place = places.get_or_insert_with(r.directory.clone()) { => cn.client.server_path.basename(p.data.sessions.roots.holding(r.directory) ?? "") }
         rows.push(Row {
             id: r.id.clone(), title: r.title.clone(), parent: r.parent.clone(), directory: r.directory.clone()
             updated: r.updated, created: r.created, archived: r.archived, status: status_of(p, r, s.seen)
-            place: cn.client.server_path.basename(checkout(p.data.sessions.folders, r.directory))
+            place
         })
     }
     s.rows = rows

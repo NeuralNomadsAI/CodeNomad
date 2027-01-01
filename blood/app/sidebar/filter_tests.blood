@@ -11,7 +11,7 @@ priv fn rows() -> Vec<cn.app.sidebar.Row> {
 
 priv fn kept(f: cn.app.sidebar.Filter) -> (str, u64) {
     let all = rows()
-    let (lines, hidden) = cn.app.sidebar.matches(all, ["/repo", "/repo/wt/a"], f, .Activity)
+    let (lines, hidden) = cn.app.sidebar.matches(all, cn.client.server_path.Roots.of(["/repo", "/repo/wt/a"]), f, .Activity)
     let out = ""
     for l in lines { out.push(all[l.row].id[4..]) }
     (out, hidden)

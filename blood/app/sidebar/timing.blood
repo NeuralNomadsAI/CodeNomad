@@ -1,0 +1,69 @@
+/// `cn.app.sidebar.timing [SESSIONS] [CHECKOUTS]`: what a large project costs the window, with the real fonts and no
+/// window. The defaults are the size of the repository that froze the first alpha. Prints microseconds.
+namespace cn.app.sidebar.timing
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let n = std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 19200
+        let checkouts = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 212
+        let sh = ui.Window.open(1280.0, 800.0, cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
+        defer sh.close()
+        if !sh.is_open() { return 2 }
+        let host = sh.host_text().handle
+        let r = cn.app.testing.Rig.new(1280.0, 800.0)
+        let read = r.tab().project.data.sessions.read
+        let folders: Vec<str> = ["D:\\repo"]
+        for i in 1..checkouts { folders.push("D:\\repo\\.codenomad\\worktrees\\feature-$i") }
+        let known = folders.clone()
+        cn.app.chat.timing.send(mut r, .State { msg: .Folders { read, folders } })
+        let pages: Vec<u64> = []
+        let at: u64 = 0
+        while at < n {
+            let rows: Vec<cn.app.state.Session> = []
+            while rows.len() < 200 && at < n {
+                // One in sixty is a conversation of the user's, the others are its subagents.
+                rows.push(cn.app.state.Session {
+                    id: "ses_$at", title: "Session number $at", updated: n - at
+                    parent: if at % 60 == 0 { .None } else { .Some("ses_${at - at % 60}") }
+                    directory: known[at % known.len()].clone()
+                })
+                at += 1
+            }
+            let a = std.perf.now_ns()
+            cn.app.chat.timing.send(mut r, .State { msg: .Sessions { read, rows } })
+            pages.push(std.perf.now_ns() - a)
+        }
+        cn.app.chat.timing.send(mut r, .State { msg: .AllSessions { read } })
+        cn.app.chat.timing.report("a page of 200 sessions", pages)
+        cn.app.chat.timing.frame(mut r, mut sh, host)
+        let heard: Vec<u64> = []
+        let drawn: Vec<u64> = []
+        for i in 0..40 {
+            let kind = if i % 2 == 0 { "session.execution.started" } else { "session.execution.succeeded" }
+            let a = std.perf.now_ns()
+            hear(mut r, kind, "ses_${(i / 2) * 61}", i + 1)
+            let b = std.perf.now_ns()
+            cn.app.chat.timing.frame(mut r, mut sh, host)
+            heard.push(b - a)
+            drawn.push(std.perf.now_ns() - b)
+        }
+        cn.app.chat.timing.report("a session starts or ends", heard)
+        cn.app.chat.timing.report("the picture after it", drawn)
+        let opened: Vec<u64> = []
+        for i in 0..20 {
+            let a = std.perf.now_ns()
+            cn.app.chat.timing.send(mut r, .Sidebar { msg: .Open { id: "ses_${i * 60}" } })
+            cn.app.chat.timing.frame(mut r, mut sh, host)
+            opened.push(std.perf.now_ns() - a)
+        }
+        cn.app.chat.timing.report("open a conversation", opened)
+        0
+    }
+}
+
+/// An event of OpenCode, without the picture `Rig.hears` draws.
+priv fn hear(mut r: cn.app.testing.Rig, native: str, session: str, at: u64) {
+    let v = std.json.Value.parse("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"created\":${1_000_000 + at},\"data\":{\"sessionID\":\"$session\"}}}") catch { _ => std.json.Value.Null }
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    cn.app.tell(mut r.app, .Server { topic: "", workspace: "ws1", data: v }, mut cmds)
+}

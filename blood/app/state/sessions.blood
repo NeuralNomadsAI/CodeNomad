@@ -44,8 +44,11 @@ pub struct Sessions {
     pub complete: bool = false
     pub loading: bool = false
     pub failed: Option<str> = .None
-    /// The folders of the project's checkouts.
+    /// The folders of the project's checkouts, set with `set_folders`.
     pub folders: Vec<str> = []
+    pub roots: cn.client.server_path.Roots = cn.client.server_path.Roots {}
+    /// Where each session is in `rows`. A project can hold 20,000 of them.
+    places: Map<str, u64> = Map.new<str, u64>()
     activity: Map<str, Activity> = Map.new<str, Activity>()
     /// By session, as the server last said.
     pub waits: Map<str, Wait> = Map.new<str, Wait>()
@@ -57,8 +60,21 @@ pub struct Sessions {
 }
 
 pub fn Sessions.find(s: Sessions, id: str) -> Option<view Session> {
-    let .Some(i) = s.rows.find_index({ r => r.id == id }) else { return .None }
+    let .Some(i) = s.place(id) else { return .None }
     s.rows.get_view(i)
+}
+
+fn Sessions.place(s: Sessions, id: str) -> Option<u64> { if s.places.get_view(id) is .Some(i) { .Some(i) } else { .None } }
+
+/// After `rows` moved.
+fn Sessions.index(mut s: Sessions) {
+    s.places.clear()
+    for i in 0..s.rows.len() { s.places.insert(s.rows[i].id.clone(), i) }
+}
+
+fn Sessions.set_folders(mut s: Sessions, move folders: Vec<str>) {
+    s.roots = cn.client.server_path.Roots.of(folders)
+    s.folders = folders
 }
 
 pub fn Sessions.doing(s: Sessions, id: str) -> Doing {
@@ -88,11 +104,12 @@ pub fn Sessions.is_unseen(s: Sessions, id: str) -> bool {
 }
 
 fn Sessions.owns(s: Sessions, directory: str) -> bool {
-    s.folders.is_empty() || s.folders.any({ f => cn.client.server_path.within(directory, f) })
+    s.folders.is_empty() || s.roots.holding(directory) is .Some(_)
 }
 
 fn Sessions.sort(mut s: Sessions) {
     s.rows.sort_by { (a: Session, b: Session) -> Ordering => b.updated.cmp(a.updated).then(b.id.cmp(a.id)) }
+    s.index()
     s.rev += 1
 }
 
@@ -110,12 +127,16 @@ fn Sessions.set_unseen(mut s: Sessions, id: str, unseen: bool) {
 
 /// Puts a session in the list, or its news in the one already there.
 fn Sessions.put(mut s: Sessions, move row: Session) {
-    if s.rows.find_index({ r => r.id == row.id }) is .Some(i) { s.rows[i] = row } else { s.rows.push(row) }
+    if s.place(row.id) is .Some(i) { s.rows[i] = row } else {
+        s.places.insert(row.id.clone(), s.rows.len())
+        s.rows.push(row)
+    }
 }
 
 fn Sessions.drop(mut s: Sessions, id: str, at: u64) {
     s.gone.insert(id.clone(), at)
     s.rows.retain { r => r.id != id }
+    s.index()
     let _ = s.activity.remove(id)
     s.rev += 1
 }
@@ -126,7 +147,7 @@ fn Sessions.take_page(mut s: Sessions, move rows: Vec<Session>) {
         if s.gone.get_view(row.id) is .Some(at) && at > s.since { continue }
         if !s.owns(row.directory) { continue }
         row.listed = s.read
-        if s.rows.find_index({ r => r.id == row.id }) is .Some(i) {
+        if s.place(row.id) is .Some(i) {
             if s.rows[i].changed > s.since { s.rows[i].listed = s.read; continue }
         }
         s.put(row)
@@ -139,6 +160,7 @@ fn Sessions.finish(mut s: Sessions) {
     let read = s.read
     let since = s.since
     s.rows.retain { r => r.listed == read || r.changed > since }
+    s.index()
     s.gone.retain { (_: str, at: u64) -> bool => at > since }
     s.complete = true
     s.loading = false
@@ -229,7 +251,7 @@ fn read_page(v: std.json.Value) -> (Vec<Session>, Option<str>) fails { cn.client
 fn Sessions.hear(mut s: Sessions, kind: str, e: std.json.Value, at: u64) -> bool {
     let .Some(id) = id_in(e, "data.sessionID") else { return false }
     if scheduled(id) { return false }
-    let row = s.rows.find_index({ r => r.id == id })
+    let row = s.place(id)
     match kind {
         "session.created" | "session.forked" => {
             let folder = folder_in(e, "location")

@@ -262,7 +262,7 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         .AllAsks { asks, open, complete } => d.pending.take_all(asks, open, complete)
         .Sessions { read, rows } => if read == d.sessions.read { d.sessions.take_page(rows) }
         .Folders { read, folders } => if read == d.sessions.read {
-            d.sessions.folders = folders
+            d.sessions.set_folders(folders)
             d.scan(path, mut fx)
         }
         .AllSessions { read } => if read == d.sessions.read { d.sessions.finish() }
