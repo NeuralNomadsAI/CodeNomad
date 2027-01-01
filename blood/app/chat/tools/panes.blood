@@ -1,0 +1,224 @@
+/// The text inside a card: a `cn.richtext` page in a box that scrolls, with its own selection.
+/// `arrange` hands each visible call to `fit` between two pictures; `pane` draws what `fit` laid out.
+namespace cn.app.chat.tools
+
+const LINE: f32 = 18.0
+/// The narrowest card that shows two files side by side.
+const COMPACT_DIFF_W: f32 = 640.0
+/// Panes kept; the oldest quarter goes beyond that, and is built again when seen.
+const KEPT: u64 = 64
+
+@derive(Copy, Eq)
+pub enum Shape { Text, Terminal, Source, Diff }
+
+/// An open section of a card that holds text.
+pub struct Want {
+    key: str
+    shape: Shape
+    text: str
+    /// The file, for a source or a diff.
+    path: str = ""
+    lang: str = ""
+    lines: f32 = 15.0
+    /// The end stays in view while it grows.
+    live: bool = false
+}
+
+pub struct Pane {
+    key: str
+    pub doc: cn.richtext.Doc
+    /// What the page was built from.
+    sig: u64 = 0
+    /// Terminal output written so far, and where its colours stand.
+    fed: str = ""
+    term: cn.richtext.Terminal = cn.richtext.Terminal {}
+    /// UTF-16 units the window leaves out.
+    hidden: u64 = 0
+    pub height: f32 = 0.0
+}
+
+/// What a window of `budget` units shows, ending at a line break in its last tenth when there is one.
+pub fn shown_part(s: str, budget: u64) -> view str from { s } {
+    let cut = cn.richtext.clip(s, budget)
+    if cut == s.len() { return s[0..] }
+    let floor = cut - cut / 10
+    let at = cut
+    while at > floor && s.byte(at - 1) != '\n' { at -= 1 }
+    if at > floor { s[..at] } else { s[..cut] }
+}
+
+/// Whether the diff in pane `key` stands in two columns. Narrow cards are unified unless asked.
+fn split_of(s: State, prefs: std.json.Value, key: str) -> bool {
+    if s.compact { s.is_open("split:$key", false) } else { (cn.client.str_at(prefs, "diffViewMode") ?? "") != "unified" }
+}
+
+fn wraps(s: State, key: str) -> bool { s.is_open("wrap:$key", true) }
+
+/// The open text sections of a card, as `card` draws them.
+fn wanted(s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery) -> Vec<Want> {
+    let out: Vec<Want> = []
+    let key = key_of(message, tool.id)
+    if !expanded(s, prefs, message, tool) { return out }
+    if tool.name == "question" && tool.status == "completed" && !questions(tool).is_empty() { return out }
+    let pending = status(tool) == .Pending
+    let inputs = mode(prefs, "inputs")
+    let ik = "$key/input"
+    if has_input(tool.input) && s.is_open(ik, inputs == "expanded") && input_text(tool.input) is .Some(text) {
+        out.push(Want { key: ik, shape: .Text, text, lang: if tool.input.is_str() { "" } else { "json" } })
+    }
+    let error = error_text(tool)
+    if !error.is_empty() { out.push(Want { key: "$key/error", shape: .Terminal, text: error }) }
+    if tool.name == "todowrite" { return out }
+    if is_subagent(tool) {
+        let prompt = first(tool.input, ["prompt"])
+        let pk = "$key/prompt"
+        if !prompt.is_empty() && s.is_open(pk, true) { out.push(Want { key: pk, shape: .Text, text: prompt.to_owned() }) }
+        let report = task_output(tool, delivery)
+        let ok = "$key/output"
+        if !report.trim().is_empty() && s.is_open(ok, true) { out.push(Want { key: ok, shape: .Text, text: report, lines: 30.0 }) }
+        return out
+    }
+    if tool.name == "execute" {
+        let code = cn.client.str_at(tool.input, "code") ?? ""
+        if !code.trim().is_empty() { out.push(Want { key: "$key/script", shape: .Text, text: code.to_owned(), lang: "javascript" }) }
+        let calls = nested_calls(tool)
+        for i in 0..std.num.min(calls.len(), CALL_LIMIT) {
+            let ck = "$key/call$i"
+            if calls[i].input.is_object() && s.is_open(ck, false) && input_text(calls[i].input) is .Some(text) {
+                out.push(Want { key: ck, shape: .Text, text, lang: "json" })
+            }
+        }
+    }
+    if !pending && is_apply_patch(tool) && files(tool) > 0 {
+        let list = changes(tool, "")
+        for i in 0..list.len() {
+            let fk = "$key/file$i"
+            if !list[i].patch.is_empty() && s.is_open(fk, true) {
+                out.push(Want { key: fk, shape: .Diff, text: list[i].patch.clone(), path: list[i].path.clone(), lines: 30.0 })
+            }
+        }
+        return out
+    }
+    let (text, lang) = output(tool)
+    if pending || text.trim().is_empty() { return out }
+    if tool.name == "websearch" && tool.status == "completed" && search_results(text) is .Some(_) { return out }
+    let ok = "$key/output"
+    if !s.is_open(ok, true) { return out }
+    let shape: Shape = if is_shell(tool) { .Terminal }
+        else if lang == "diff" { .Diff }
+        else if tool.name == "write" { .Source }
+        else if cn.richtext.has_escapes(text) { .Terminal }
+        else { .Text }
+    let large = tool.name == "edit" || tool.name == "write" || tool.name == "patch"
+    // Zero stands for a shell's height, which follows the window.
+    let lines: f32 = if is_shell(tool) { 0.0 } else if large { 30.0 } else { 15.0 }
+    out.push(Want { key: ok, shape, text, path: path_of(tool), lang: lang.clone(), lines, live: tool.status == "running" && shape == .Terminal })
+    out
+}
+
+/// Lays out the panes of a call on screen, `width` wide. `rev` changes with the call. Says whether
+/// the picture has to be drawn again.
+pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32) -> bool needs { ui.WindowHost } {
+    if s.fonts is .None || s.host != host {
+        s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces(LINE)))
+        s.host = host
+        s.panes.clear()
+        s.fitted.clear()
+    }
+    s.compact = width <= COMPACT_DIFF_W
+    let key = key_of(message, tool.id)
+    let stamp = "$rev/${s.version}/$width/$view_h/${delivery.ended}/${delivery.report.len()}/${cn.client.str_at(prefs, "diffViewMode") ?? ""}/${mode(prefs, tool.name)}/${mode(prefs, "inputs")}"
+    if s.fitted.get_view_str(key) is .Some(old) && old == stamp { return false }
+    s.fitted.insert(key.clone(), stamp)
+    let changed = false
+    for w in move wanted(s, prefs, message, tool, delivery) { if s.lay(prefs, move w, width, view_h) { changed = true } }
+    changed
+}
+
+fn State.lay(mut s: State, prefs: std.json.Value, move w: Want, width: f32, view_h: f32) -> bool needs { ui.WindowHost } {
+    if s.panes.find_index({ p => p.key == w.key }) is .None {
+        if s.panes.len() >= KEPT {
+            s.panes.drop_front(KEPT / 4)
+            s.fitted.clear()
+        }
+        let doc = cn.richtext.Doc.new([cn.richtext.Page {}])
+        doc.follow = w.live
+        doc.space = cn.richtext.Space { panel_x: 8.0, panel_y: 6.0 }
+        s.panes.push(Pane { key: w.key.clone(), doc })
+    }
+    let .Some(i) = s.panes.find_index({ p => p.key == w.key }) else { return false }
+    let budget = cn.richtext.TOOL_UNITS + (s.more.get_view_str(w.key) ?? 0) * cn.richtext.REVEAL_UNITS
+    let split = w.shape == .Diff && split_of(s, prefs, w.key)
+    let wrap = wraps(s, w.key) || split
+    let cut = shown_part(w.text, budget).to_owned()
+    let sig = std.hash.wyhash(std.bytes.of_str("${cut.len()}/$split/$wrap/${w.path}/${w.lang}").view_of(), std.hash.wyhash(std.bytes.of_str(w.text).view_of(), 1))
+    let before = s.panes[i].height
+    let built = s.panes[i].sig != sig
+    if built {
+        s.panes[i].sig = sig
+        s.panes[i].hidden = cn.richtext.units(w.text[cut.len()..])
+        build(mut s.panes[i], w, cut, split, wrap)
+    }
+    if s.fonts is .Some(f) {
+        let most: f32 = if w.lines == 0.0 { std.f32.max(std.f32.min(30.0 * LINE, view_h * 0.45), 15.0 * LINE) } else { w.lines * LINE }
+        let _ = s.panes[i].doc.layout(f, width, most)
+        let tall = std.f32.min(ui.engine.points(s.panes[i].doc.list.rows.total()), most)
+        s.panes[i].height = tall
+        let _ = s.panes[i].doc.layout(f, width, tall)
+    }
+    built || s.panes[i].height != before
+}
+
+/// Sets `cut`, the shown start of `w.text`, on the pane's page. The scroll and the selection stay.
+fn build(mut p: Pane, w: Want, cut: str, split: bool, wrap: bool) {
+    if w.shape == .Terminal {
+        let grows = !p.fed.is_empty() && cut.starts_with(p.fed) && p.doc.pages[0].blocks.len() == 1 && p.doc.pages[0].blocks[0].wrap == wrap
+        if !grows {
+            p.term = cn.richtext.Terminal {}
+            p.doc.pages[0] = cn.richtext.terminal_page(true, wrap)
+            p.fed = ""
+        }
+        p.term.push(mut p.doc.pages[0], cut[p.fed.len()..])
+        p.fed = cut.clone()
+        return
+    }
+    p.doc.sel = .None
+    let whole = cut.len() == w.text.len()
+    if w.shape == .Diff && whole {
+        let found = cn.richtext.parse_patch(cut, w.path)
+        if found.len() == 1 && !found[0].lines.is_empty() {
+            p.doc.pages[0] = found[0].page(split, wrap, "··· {}")
+            return
+        }
+    }
+    let page = if w.shape == .Source { cn.richtext.source_page(cut.clone(), w.path, wrap) } else {
+        let b = cn.richtext.Block { lang: if w.shape == .Diff { "diff" } else { w.lang.clone() }, ..cn.richtext.Block.plain(.Code, cut.trim_end().clone()) }
+        if cn.richtext.units(cut) <= cn.richtext.PANE_UNITS { b.color() }
+        cn.richtext.Page { blocks: [b] }
+    }
+    page.blocks[0].panel = true
+    page.blocks[0].wrap = wrap
+    p.doc.pages[0] = page
+}
+
+/// Draws the pane of `key`, and what offers the rest of its text.
+pub fn pane(s: State, t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
+    let .Some(i) = s.panes.find_index({ p => p.key == key }) else {
+        // Not laid out yet: `arrange` comes before the next picture.
+        v.spacer(key, .Fill, .Fixed(LINE))
+        return
+    }
+    let p: view Pane = s.panes[i]
+    let .Some(f) = s.fonts else { return }
+    v.col(key, ui.Box { h: .Fixed(p.height) }) { mut v =>
+        let k = key.clone()
+        p.doc.draw(mut v, "doc", f, cn.app.rich.inks(t, if p.doc.pages[0].blocks.len() > 0 && !p.doc.pages[0].blocks[0].rows.is_empty() { .Diff } else { .Prose }), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Pane { key: k.clone(), ev } })
+    }
+    if p.hidden > 0 {
+        let step = std.num.min(p.hidden, cn.richtext.REVEAL_UNITS)
+        let label = if p.hidden <= cn.richtext.REVEAL_UNITS { t.tr("messageBlock.hiddenText.showAll").to_owned() } else { t.fill("messageBlock.hiddenText.showMore", [("count", "$step")]) }
+        v.row("more", ui.Box {}) { mut v =>
+            cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { kind: .Link, size: t.sized(.Small) }, .More { key: key.clone() })
+        }
+    }
+}

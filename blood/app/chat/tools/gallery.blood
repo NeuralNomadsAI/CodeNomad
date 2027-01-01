@@ -17,7 +17,7 @@ pub fn main() -> u8 {
         let prefs = std.json.Value.parse(r#"{"toolCallExpansionDefaults":{"preset":"everything"}}"#) ?? .Null
         let app = Sample {
             s: cn.app.chat.tools.State {}
-            cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", dark, false, false, .En), prefs, now: 100_000 }
+            cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", dark, false, false, .En), prefs: prefs.clone(), now: 100_000 }
             p: cn.app.Project { tab: 1, win: 1, workspace: "ws", name: "demo", path: "/repo/demo" }
             left: []
             right: []
@@ -34,6 +34,11 @@ pub fn main() -> u8 {
             let _ = app.cx.images.upload(1, mut sh)
         }
         for tool in move all { if app.left.len() < half { app.left.push(tool) } else { app.right.push(tool) } }
+        // A column's width, inside a card.
+        let inner = (w - 28.0) / 2.0 - 26.0
+        let host = sh.host_text().handle
+        for i in 0..app.left.len() { let _ = app.s.fit(prefs, "m1", app.left[i], cn.app.chat.tools.Delivery {}, 0, host, inner, h) }
+        for i in 0..app.right.len() { let _ = app.s.fit(prefs, "m1", app.right[i], cn.app.chat.tools.Delivery {}, 0, host, inner, h) }
         let scene = ui.Scene.open<cn.app.chat.tools.Msg>(8192, w, h)
         for _ in 0..3 {
             scene.invalidate()

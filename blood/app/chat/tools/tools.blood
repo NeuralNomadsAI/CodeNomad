@@ -8,6 +8,15 @@ pub struct State {
     open: Map<str, bool> = Map.new()
     /// How many times a window of text was enlarged, by key.
     more: Map<str, u64> = Map.new()
+    panes: Vec<Pane> = []
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    /// Counts what the user did to cards, so `fit` lays them out again.
+    version: u64 = 0
+    /// What each call was last laid out from.
+    fitted: Map<str, str> = Map.new()
+    /// Too narrow for two columns.
+    compact: bool = false
 }
 
 pub enum Msg {
@@ -19,6 +28,11 @@ pub enum Msg {
     Background
     /// Show a picture of a call at full size: `pictures` gave its key.
     Picture { key: str }
+    /// A pointer or key event inside a pane.
+    Pane { key: str, ev: ui.InputEvent }
+    /// The pointer drags a selection past an edge of a pane.
+    Drag { key: str }
+    Split { key: str, split: bool }
 }
 
 /// What a card's message leaves the transcript to do.
@@ -29,6 +43,8 @@ pub enum Reply {
     Copy { message: str, call: str, section: Section }
     /// Run `background` for the open session.
     Background
+    /// Send `msg` back in a sixtieth of a second.
+    Later { msg: Msg }
 }
 
 pub fn background(b: cn.client.Backend, session: str) needs { cn.client.Api } fails { cn.client.Error } {
@@ -36,7 +52,29 @@ pub fn background(b: cn.client.Backend, session: str) needs { cn.client.Api } fa
 }
 
 pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
+    if !(msg is .Pane { .. }) && !(msg is .Drag { .. }) { s.version += 1 }
     match move msg {
+        .Pane { key, ev } => if s.panes.find_index({ x => x.key == key }) is .Some(i) {
+            let dragged = s.panes[i].doc.dragging
+            match s.panes[i].doc.input(ev) {
+                .Copy { text } => return .Act { act: .CopyText { text } }
+                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") { return .Act { act: .OpenUrl { url: href } } }
+                _ => ()
+            }
+            if !dragged && s.panes[i].doc.dragging { return .Later { msg: .Drag { key } } }
+        }
+        .Drag { key } => if s.panes.find_index({ x => x.key == key }) is .Some(i) && s.panes[i].doc.dragging {
+            let _ = s.panes[i].doc.drag_on(1.0 / 60.0)
+            return .Later { msg: .Drag { key } }
+        }
+        .Split { key, split } => {
+            // Two columns or one is the reader's setting, except on a narrow card.
+            if s.compact { s.open.insert("split:$key", split) }
+            else {
+                let value = cn.client.value.string(if split { "split" } else { "unified" })
+                return .Act { act: .PatchPrefs { patch: cn.client.value.with(cn.client.value.object(), "diffViewMode", value) } }
+            }
+        }
         .Open { key, open } => s.open.insert(key, open)
         .More { key } => {
             let n = s.more.get_view_str(key) ?? 0
@@ -112,8 +150,6 @@ pub fn expanded(s: State, prefs: std.json.Value, message: str, tool: cn.client.c
     s.is_open(key_of(message, tool.id), tool.status == "error" || mode(prefs, tool.name) == "expanded")
 }
 
-const LINE: f32 = 18.0
-
 // ---------------------------------------------------------------- the card
 
 /// What a card draws with.
@@ -137,7 +173,7 @@ pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.c
     let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now, images: cx.images, win: p.win }
     let bg = v.style(ui.Style { bg: .Some(t.c.message_assistant_bg) })
     v.col("card", ui.Box { style: bg }) { mut v =>
-        header(cxx, p, tool, open, delivery, mut v)
+        header(s, cxx, p, tool, open, delivery, mut v)
         let body_pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, top: 0.0, bottom: 4.0 } })
         if open {
             v.col("body", ui.Box { style: body_pad }) { mut v =>
@@ -190,7 +226,7 @@ fn text_style<M>(mut v: ui.View<M>, role: cn.theme.Role, ink: ui.Color) -> ui.St
 fn action(t: cn.theme.Theme, key: str, icon: cn.theme.Icon, name: str, move msg: Msg, mut v: ui.View<Msg>) {
     cn.theme.icon_button(mut v, t, key, name, icon, cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0 }, move msg)
 }
-fn header(c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, delivery: Delivery, mut v: ui.View<Msg>) {
+fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, delivery: Delivery, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let (kind, detail) = title(t, tool)
     let state = delivery.status_or(status(tool))
@@ -228,6 +264,11 @@ fn header(c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, d
             if status(tool) != .Pending && (!output(tool).0.trim().is_empty() || (is_apply_patch(tool) && files(tool) > 0) || cn.client.len_at(tool.metadata, "todos") > 0) {
                 action(t, "copy", .Copy, t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
             }
+            let ok = "${c.key}/output"
+            if open && s.panes.any({ x => x.key == ok }) && output(tool).1 != "diff" {
+                let on = wraps(s, ok)
+                action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$ok", open: !on }, mut v)
+            }
         }
     }
 }
@@ -259,6 +300,22 @@ fn section_head(c: Ctx, key: str, title: str, lang: str, open: Option<bool>, cop
     }
 }
 
+/// Over a diff: its file, and how it is shown.
+fn diff_bar(s: State, c: Ctx, key: str, path: str, section: Section, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary), pad: ui.Insets.xy(8.0, 0.0) })
+    let split = s.panes.find_index({ x => x.key == key }) is .Some(i) && s.panes[i].doc.pages[0].tables.len() > 0
+    let on = wraps(s, key) || split
+    v.row("diff", ui.Box { min_h: t.target(26.0), gap: 2.0, align: .Center, style: bar }) { mut v =>
+        let plain = text_style(mut v, .Small, t.c.text_muted)
+        let name = if path.is_empty() { t.tr("toolCall.diff.label").to_owned() } else { t.fill("toolCall.diff.label.withPath", [("path", "${cn.app.link.tail(path)}")]) }
+        v.text_box("path", name, .Fill, .Fixed(16.0), plain)
+        action(t, "patch", .Copy, t.tr("toolCall.diff.copyPatch"), c.copier(section), mut v)
+        action(t, "mode", if split { .Rows } else { .Split }, t.tr(if split { "toolCall.diff.switchToUnified" } else { "toolCall.diff.switchToSplit" }), .Split { key: key.clone(), split: !split }, mut v)
+        action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$key", open: !on }, mut v)
+    }
+}
+
 /// Padded content inside the frame.
 fn block(key: str, mut v: ui.View<Msg>, content: |mut ui.View<Msg>| -> ()) {
     let pad = v.style(ui.Style { pad: ui.Insets.all(8.0) })
@@ -281,30 +338,25 @@ fn input_section(s: State, c: Ctx, prefs: std.json.Value, tool: cn.client.conten
     v.col("input", ui.Box {}) { mut v =>
         section_head(c, key, c.t.tr("toolCall.io.input"), lang, .Some(open), .Some(.Input), mut v)
         if !open { return }
-        match input_text(tool.input) {
-            .Some(text) => pane(s, c.t, key, text, lang, 15.0 * LINE, mut v)
-            .None => {
-                let muted = text_style(mut v, .Small, c.t.c.text_muted)
-                block("large", mut v) { mut v => v.text("t", c.t.tr("toolCall.output.tooLarge"), muted) }
-            }
+        if input_text(tool.input) is .Some(_) { pane(s, c.t, key, mut v) }
+        else {
+            let muted = text_style(mut v, .Small, c.t.c.text_muted)
+            block("large", mut v) { mut v => v.text("t", c.t.tr("toolCall.output.tooLarge"), muted) }
         }
     }
     true
 }
 
 /// The output under its own title when the input is above it.
-fn output_section(s: State, c: Ctx, tool: cn.client.content.Tool, text: str, lang: str, titled: bool, mut v: ui.View<Msg>) {
+fn output_section(s: State, c: Ctx, tool: cn.client.content.Tool, lang: str, titled: bool, mut v: ui.View<Msg>) {
     let key = "${c.key}/output"
     let t: view cn.theme.Theme = c.t
     v.col("output", ui.Box {}) { mut v =>
         let open = !titled || s.is_open(key, true)
         if titled { section_head(c, key, t.tr("toolCall.io.output"), if lang == "text" { "" } else { lang }, .Some(open), .None, mut v) }
         if !open { return }
-        let large = tool.name == "edit" || tool.name == "write" || tool.name == "patch"
-        let h = if is_shell(tool) { std.f32.max(std.f32.min(30.0 * LINE, v.vp().h * 0.45), 15.0 * LINE) }
-            else if large { 30.0 * LINE } else { 15.0 * LINE }
-        let shown = if is_shell(tool) { plain_terminal(text) } else { text.clone() }
-        pane(s, t, key, shown, lang, h, mut v)
+        if lang == "diff" { diff_bar(s, c, key, path_of(tool), .Output, mut v) }
+        pane(s, t, key, mut v)
     }
 }
 
@@ -319,7 +371,7 @@ fn error_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<
             v.text_box("label", t.tr("toolCall.error.label"), .Fill, .Hug, bad)
             action(t, "copy", .Copy, t.tr("messageItem.actions.copy"), c.copier(.Error), mut v)
         }
-        pane(s, t, "${c.key}/error", reason, "text", 15.0 * LINE, mut v)
+        pane(s, t, "${c.key}/error", mut v)
     }
 }
 
@@ -352,7 +404,7 @@ fn body(s: State, c: Ctx, p: cn.app.Project, prefs: std.json.Value, tool: cn.cli
             results(c, found, mut v)
         } else if has {
             if input || tool.name == "execute" { rule(t, 2, mut v) }
-            output_section(s, c, tool, text, lang, input || !is_shell(tool), mut v)
+            output_section(s, c, tool, lang, input || !is_shell(tool), mut v)
         } else if !input && tool.name != "execute" && error_text(tool).is_empty() && tool.pictures.is_empty() {
             waiting_or_empty(t, tool, mut v)
         }
@@ -430,7 +482,10 @@ fn patch(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, mut 
                     v.text_box("add", "+${change.additions}", .Hug, .Hug, plus)
                     v.text_box("del", "−${change.deletions}", .Hug, .Hug, minus)
                 }
-                if open && !change.patch.is_empty() { pane(s, t, key, change.patch, "diff", 30.0 * LINE, mut v) }
+                if open && !change.patch.is_empty() {
+                    diff_bar(s, c, key, change.path, .File { at: i }, mut v)
+                    pane(s, t, key, mut v)
+                }
             }
         }
     }
@@ -441,7 +496,7 @@ fn patch(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, mut 
 fn script(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let code = cn.client.str_at(tool.input, "code") ?? ""
-    if !code.trim().is_empty() { pane(s, t, "${c.key}/script", code.to_owned(), "javascript", 15.0 * LINE, mut v) }
+    if !code.trim().is_empty() { pane(s, t, "${c.key}/script", mut v) }
     let calls = nested_calls(tool)
     if calls.is_empty() { return }
     let pad = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0) })
@@ -465,9 +520,7 @@ fn script(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
                     let key = if call.interrupted { "sessionList.status.interrupted" } else { call.status.key() }
                     status_mark(t, "status", call.status, t.tr(key), true, mut v)
                 }
-                if open {
-                    if input_text(call.input) is .Some(text) { pane(s, t, key, text, "json", 15.0 * LINE, mut v) }
-                }
+                if open { pane(s, t, key, mut v) }
             }
         }
         if calls.len() > CALL_LIMIT {
@@ -591,7 +644,7 @@ fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut 
             let key = "${c.key}/prompt"
             let open = s.is_open(key, true)
             section_head(c, key, t.tr("toolCall.task.sections.prompt"), "", .Some(open), .None, mut v)
-            if open { pane(s, t, key, prompt.to_owned(), "text", 15.0 * LINE, mut v) }
+            if open { pane(s, t, key, mut v) }
         }
     }
     let steps = legacy_steps(tool)
@@ -615,7 +668,7 @@ fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut 
             let key = "${c.key}/output"
             let open = s.is_open(key, true)
             section_head(c, key, t.tr("toolCall.task.sections.output"), "", .Some(open), .Some(.Output), mut v)
-            if open { pane(s, t, key, out, "text", 30.0 * LINE, mut v) }
+            if open { pane(s, t, key, mut v) }
         }
     }
 }

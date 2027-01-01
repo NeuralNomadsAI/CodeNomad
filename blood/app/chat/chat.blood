@@ -137,6 +137,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                     for x in t.rows[r].parts { if x is .Tool(tool) && tool.id == call { fx.act(.CopyText { text: cn.app.chat.tools.copy_text(tool, section) }) } }
                 }
                 .Background => fx.run(.Background { session: t.session.clone() })
+                .Later { msg } => fx.after(DRAG_MS, .Tool { msg })
             }
         }
         .Do { id, what } => act(mut s, t, id, what, mut fx)
@@ -423,7 +424,23 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
         s.held_at = std.num.min<u64>(s.doc.hit(0.0, 0.0).page, s.items.len() - 1)
         s.held = s.items[s.held_at].key.clone()
     }
+    if fit_cards(mut s, cx, t, host, room) { size = true }
     if size || lost(s, t) || near(s, t) is .Some(_) { .Some(.Laid) } else { .None }
+}
+
+/// Lays out the text inside the cards on screen, before they are drawn.
+priv fn fit_cards(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, host: u64, room: ui.Rect) -> bool needs { ui.WindowHost } {
+    let at = s.doc.list.shown()
+    let changed = false
+    for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        let .Tool { part } = s.items[r].show else { continue }
+        let .Some(row) = row_at(t, s.items[r]) else { continue }
+        let m: view cn.client.Message = t.rows[row]
+        if part >= m.parts.len() { continue }
+        // Inside the card: its margins and its frame.
+        if m.parts[part] is .Tool(tool) && s.cards.fit(cx.prefs, m.id, tool, cn.app.chat.tools.Delivery {}, t.revs[row], host, room.w - 26.0, room.h) { changed = true }
+    }
+    changed
 }
 
 /// The message to show is not in what was read.

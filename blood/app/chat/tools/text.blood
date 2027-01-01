@@ -242,7 +242,7 @@ fn execute_title(t: cn.theme.Theme, tool: cn.client.content.Tool) -> str {
 pub fn readable_output(output: str) -> Option<str> {
     let cut = output.find("\n\nWarnings:\n") ?? output.len()
     let head: view str = output[..cut]
-    if head.len() > TOOL_LIMIT || !(head.starts_with("{") || head.starts_with("[")) { return .None }
+    if head.len() > cn.richtext.TOOL_UNITS || !(head.starts_with("{") || head.starts_with("[")) { return .None }
     let .Ok(pretty) = try std.json.format_pretty(head) else { return .None }
     pretty.push(output[cut..])
     .Some(pretty)
@@ -256,14 +256,14 @@ const TODO_ROWS: u64 = 200
 
 pub fn todos(tool: cn.client.content.Tool) -> (Vec<Todo>, bool) {
     let out: Vec<Todo> = []
-    let budget = TOOL_LIMIT
+    let budget = cn.richtext.TOOL_UNITS
     for i in 0..cn.client.len_at(tool.metadata, "todos") {
         if out.len() == TODO_ROWS || budget == 0 { return (out, true) }
         let .Some(list) = cn.client.at(tool.metadata, "todos") else { break }
         let .Some(todo) = list.at_view(i) else { break }
         let content = cn.client.str_at(todo, "content") ?? ""
         let shown = clip_units(content, budget)
-        budget -= units(shown)
+        budget -= cn.richtext.units(shown)
         let status = match cn.client.str_at(todo, "status") ?? "" {
             "completed" => "completed"
             "in_progress" => "inProgress"
@@ -287,6 +287,9 @@ fn todo_title(t: cn.theme.Theme, tool: cn.client.content.Tool) -> str {
 
 // ---------------------------------------------------------------- output
 
+/// The longest start of `s` within `budget` UTF-16 units.
+fn clip_units(s: str, budget: u64) -> view str from { s } { s[..cn.richtext.clip(s, budget)] }
+
 /// The reason a shell card gives: an interrupted command keeps its output apart from the notice.
 fn interrupted(tool: cn.client.content.Tool) -> Option<(str, str)> {
     if !is_shell(tool) || tool.status != "error" || cn.client.bool_at(tool.metadata, "interrupted") != .Some(true) { return .None }
@@ -309,7 +312,7 @@ fn edit_output(tool: cn.client.content.Tool) -> str {
     let patch: view str = if single_file(tool) is .Some(f) { first(f, ["diff", "patch"]) } else { "" }
     let live = first(tool.metadata, ["output", "preview"])
     for text in [diff, patch, tool.output[..], live] {
-        if hunks(clip_units(text, TOOL_LIMIT)) { return text.to_owned() }
+        if hunks(clip_units(text, cn.richtext.TOOL_UNITS)) { return text.to_owned() }
     }
     for text in [diff, patch, tool.output[..]] {
         if !text.trim().is_empty() { return text.to_owned() }
@@ -368,9 +371,9 @@ pub fn language(path: str) -> str {
 pub fn input_text(input: std.json.Value) -> Option<str> {
     if input.as_str_view() is .Some(raw) { return .Some(raw.to_owned()) }
     let compact = input.encode()
-    if compact.len() > TOOL_LIMIT { return .None }
+    if compact.len() > cn.richtext.TOOL_UNITS { return .None }
     let .Ok(pretty) = try std.json.format_pretty(compact) else { return .None }
-    if pretty.len() > TOOL_LIMIT { .None } else { .Some(pretty) }
+    if pretty.len() > cn.richtext.TOOL_UNITS { .None } else { .Some(pretty) }
 }
 
 pub fn has_input(input: std.json.Value) -> bool {
@@ -383,13 +386,14 @@ pub fn has_input(input: std.json.Value) -> bool {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Section { Input, Output, Error }
+pub enum Section { Input, Output, Error, File { at: u64 } }
 
 /// What a copy button puts on the clipboard: the whole retained text, not the shown window.
 pub fn copy_text(tool: cn.client.content.Tool, section: Section) -> str {
     match section {
         .Input => if tool.input.as_str_view() is .Some(raw) { raw.to_owned() } else { std.json.format_pretty(tool.input.encode()) ?? tool.input.encode() }
         .Error => error_text(tool)
+        .File { at } => if file(tool, at) is .Some(f) { first(f, ["diff", "patch"]).to_owned() } else { "" }
         .Output => {
             if tool.name == "todowrite" && cn.client.at(tool.metadata, "todos") is .Some(list) { return std.json.format_pretty(list.encode()) ?? list.encode() }
             if is_apply_patch(tool) && files(tool) > 0 {
@@ -492,7 +496,7 @@ pub struct Found { title: str, url: str, host: str, published: str = "", snippet
 
 /// A web search's answer as a list, `.None` for a shape this does not know.
 pub fn search_results(output: str) -> Option<Vec<Found>> {
-    if units(output) > TOOL_LIMIT { return .None }
+    if cn.richtext.units(output) > cn.richtext.TOOL_UNITS { return .None }
     let text = "${output.trim()}"
     let out: Vec<Found> = []
     if text == "No search results found. Please try a different query." { return .Some(out) }

@@ -41,16 +41,12 @@ test "a patch names its files inside the project only" {
     assert relative("/Repo/a.rs", "/repo") == "/Repo/a.rs"
 }
 
-test "terminal output loses its escapes and a carriage return overwrites its line" {
-    assert plain_terminal("\x1b[32mok\x1b[0m\r\n10%\r100%\n") == "ok\n100%\n"
-}
-
 test "a long text is windowed at a line break and never inside a character" {
     let long = "a".repeat(9_500)
     long.push("\n")
     long.push("b".repeat(2_000))
-    assert shown_part(long, TOOL_LIMIT).len() == 9_501
-    assert clip_units("é🎉x", 2) == "é"
+    assert shown_part(long, cn.richtext.TOOL_UNITS).len() == 9_501
+    assert shown_part("é🎉x", 2) == "é"
 }
 
 test "only answers of the known shape become search results, without credentials in a link" {

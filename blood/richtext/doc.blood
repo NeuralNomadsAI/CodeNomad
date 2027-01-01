@@ -307,7 +307,8 @@ pub fn Doc.wants(d: Doc, ev: ui.InputEvent) -> bool {
         .Down { .. } | .Up { .. } | .Cancel => true,
         .Move => d.dragging || d.link_at(ev.x, ev.y).is_some() != d.over_link,
         .Leave => d.over_link,
-        .Wheel { .. } => true,
+        // A wheel with nothing left to scroll goes to what holds the document.
+        .Wheel { dx, dy, .. } => dx != 0.0 || ev.mods.shift || d.list.offset() > 0i64 && dy < 0.0 || d.list.offset() < d.list.rows.total().saturating_sub(d.list.view) && dy > 0.0,
         .Key { key, .. } => match ui.edit_key(key, ev.mods) {
             .Copy => d.sel is .Some(_),
             .SelectAll => true,
