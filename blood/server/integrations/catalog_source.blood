@@ -221,7 +221,7 @@ priv fn downloaded(url: str) -> std.json.Value needs { http.Client, std.sys.Cloc
     fail Refused { until: 0 }
 }
 
-priv fn state_file(data: str) -> str { "$data/integration-catalog.json" }
+priv fn state_file(data: str) -> str { "$data/integrations-catalog.json" }
 
 priv fn persisted(data: str) -> Option<Known> needs { std.sys.Fs } {
     let read = try std.sys.Fs.read_regular_bounded(state_file(data), CATALOG_MAX * 2)

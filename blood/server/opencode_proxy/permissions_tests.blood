@@ -1,0 +1,223 @@
+namespace cn.server.opencode_proxy
+
+const ASKED: str = "\"action\":\"bash\",\"resources\":[\"git status\"],\"save\":[\"git *\"]"
+const PUBLISH: str = "\"action\":\"artifact_publish\",\"resources\":[\"gist:public\"],\"save\":[\"gist:public\"]"
+const ARTIFACT: str = "\"title\":\"Report\",\"provider\":\"gist\",\"destination\":\"gist\",\"visibility\":\"public\""
+const NIGHTLY: str = "\"automation\":\"nightly\",\"unattended\":true,\"trigger\":{\"type\":\"every\",\"every\":\"15m\"},\"command\":\"ls\""
+
+fn waiting(members: str) -> cn.server.opencode_wire.Told { told("{\"data\":{\"id\":\"p\",\"sessionID\":\"ses_1\",$members}}") }
+fn with_meta(asked: str, metadata: str) -> str { "$asked,\"metadata\":{$metadata}" }
+
+/// The proof a client sends of the request `members` it was shown.
+fn shown(members: str) -> str fails { cn.client.Error } {
+    let p = cn.client.agent_permissions.parse_detail("{\"data\":{\"id\":\"p\",\"sessionID\":\"ses_1\",$members}}", "ses_1", "p")?
+    cn.client.agent_permissions.review_proof_v2("ses_1", "p", p.action, p.resources, p.save, cn.client.agent_api.diff_fingerprint(p.diff)?, p.detail) ?? "none"
+}
+fn patch_shown(patch: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("ses_1\0p\0$patch"))) }
+
+/// An answer to a request, as OpenCode has it now. `review` and `diff`: the headers sent, one for each word.
+struct Case { name: str, now: cn.server.opencode_wire.Told, decision: str = "once", review: str = "v2", diff: str = "", want: str }
+
+fn answered(name: str, cases: Vec<Case>) needs { cn.server.Machine, std.sys.Env, std.test.Asserts } fails { std.sys.IoError } {
+    let dir = cn.server.opencode.scratch(name)
+    let folder = cn.server.fs_util.canonicalize(dir)?
+    let rules: Vec<(str, cn.server.opencode_wire.Told)> = [
+        ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}")), ("/api/config", told("[{\"type\":\"directory\",\"path\":${quoted(folder)}}]"))
+        ("/api/session/ses_1/permission/p/reply", cn.server.opencode_wire.Told { status: 204 })
+    ]
+    for c in cases { rules.push(("/api/session/ses_1/permission/p", c.now.clone())) }
+    let fake = opencode(rules)
+    let path = "/api/session/ses_1/permission/p/reply"
+    let wrong = served(dir, folder, fake, { app =>
+        let out: Vec<str> = []
+        for c in cases {
+            let headers: Vec<(str, str)> = []
+            for v in c.review.split_whitespace() { headers.push(("x-codenomad-permission-review", v.clone())) }
+            for v in c.diff.split_whitespace() { headers.push(("x-codenomad-permission-diff", v.clone())) }
+            let body = "{\"decision\":\"${c.decision}\"}"
+            let reached = if c.want == "204 " { "POST $path $body" } else { "" }
+            for w in tried(app, fake, [Try { path: path.clone(), body, headers, want: c.want.clone(), reached }]) { out.push("${c.name}: $w") }
+        }
+        out
+    })
+    fake.close()
+    std.sys.Fs.remove_tree(dir)?
+    all_well(wrong)
+}
+
+test "what is approved is what was shown, and nothing else reaches OpenCode" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let changed = "409 {\"error\":\"permission_review_changed\"}"
+        let edit = "\"action\":\"edit\",\"resources\":[\"a.rs\"],\"save\":null"
+        let (patched, moved) = (with_meta(edit, "\"diff\":\"+new\\n\",\"path\":\"a.rs\""), with_meta(edit, "\"diff\":\"+new\\n\",\"path\":\"b.rs\""))
+        let (publish, nightly) = (with_meta(PUBLISH, ARTIFACT), with_meta(ASKED, NIGHTLY))
+        let cases: Vec<Case> = []
+        for (name, before, now, decision, want) in [
+            ("unchanged", ASKED, ASKED, "once", "204 "), ("unchanged, kept", ASKED, ASKED, "always", "204 "), ("private members do not count", ASKED, with_meta(ASKED, "\"input\":{\"x\":1}"), "once", "204 ")
+            ("same patch", "$patched", "$patched", "once", "204 "), ("same artifact", "$publish", "$publish", "always", "204 "), ("same automation", "$nightly", "$nightly", "once", "204 ")
+            ("another action", ASKED, ASKED.replace("bash", "edit"), "once", "$changed"), ("another command", ASKED, ASKED.replace("status", "push"), "once", "$changed")
+            ("one more command", ASKED, ASKED.replace("[\"git status\"]", "[\"git status\",\"rm\"]"), "once", "$changed"), ("another scope", ASKED, ASKED.replace("git *", "*"), "always", "$changed")
+            ("a patch appeared", "$edit", "$patched", "once", "$changed"), ("another patch", "$patched", patched.replace("+new", "+old"), "once", "$changed"), ("another file", "$patched", "$moved", "once", "$changed")
+            ("a file without text", "$patched", patched.replace("a.rs\"}", "\\ud800\"}"), "once", "$changed"), ("another title", "$publish", publish.replace("Report", "Other"), "once", "$changed")
+            ("another schedule", "$nightly", nightly.replace("15m", "1m"), "once", "$changed"), ("now unattended", ASKED, "$nightly", "once", "$changed"), ("no longer unattended", "$nightly", ASKED, "once", "$changed")
+            ("a schedule named twice", "$nightly", nightly.replace("\"every\":\"15m\"", "\"every\":\"15m\",\"every\":\"1m\""), "once", "$changed"), ("nothing to remember", "$edit", "$edit", "always", "$changed")
+            ("blanks to remember", ASKED.replace("git *", " "), ASKED.replace("git *", " "), "always", "$changed")
+        ] { cases.push(Case { name: name.clone(), now: waiting(now), decision: decision.clone(), diff: shown(before)?, want: want.clone() }) }
+        answered("approve-v2", cases)?
+    }
+}
+
+test "an approval without its proof, or of a request that left, reaches nothing" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let ok = shown(ASKED)?
+        let gone = "404 {\"_tag\":\"PermissionNotFoundError\",\"message\":\"Permission is no longer pending for this session\",\"requestID\":\"p\"}"
+        let (needed, moved) = ("409 {\"error\":\"permission_review_required\"}", "409 {\"error\":\"permission_diff_changed\"}")
+        let now = waiting(ASKED)
+        let (publish, nightly) = (waiting(with_meta(PUBLISH, ARTIFACT)), waiting(with_meta(ASKED, NIGHTLY)))
+        let cases: Vec<Case> = []
+        // OpenCode is not asked about these.
+        for (name, review, diff, want) in [
+            ("no proof", "v2", "", "400 {\"error\":\"Missing reviewed permission identity\""), ("a proof of another kind", "v2", patch_shown("none"), "400 {\"error\":\"Invalid permission review identity\"")
+            ("no patch named", "v1", "", "400 {\"error\":\"Missing reviewed permission diff identity\""), ("an unknown version", "v3", ok.clone(), "400 {\"error\":\"Invalid permission review version\"")
+            ("two versions", "v2 v1", ok.clone(), "400 {\"error\":\"Invalid permission review version\""), ("two proofs", "v2", "$ok $ok", "400 {\"error\":\"Invalid permission diff identity\"")
+        ] {
+            answered("approve-headers", [Case { name: name.clone(), now: now.clone(), review: review.clone(), diff: diff.clone(), want: want.clone() }])?
+        }
+        for (name, now, want) in [
+            ("answered elsewhere", cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"PermissionNotFoundError\"}" }, "$gone"), ("of another conversation", told("{\"data\":{\"id\":\"p\",\"sessionID\":\"ses_2\",$ASKED}}"), "$gone")
+            ("another request", told("{\"data\":{\"id\":\"q\",\"sessionID\":\"ses_1\",$ASKED}}"), "$gone"), ("no such route", cn.server.opencode_wire.Told { status: 404, body: "{}" }, "502 "), ("a failure", cn.server.opencode_wire.Told { status: 500, body: "{}" }, "502 ")
+            ("half an answer", told("{\"data\":{\"id\":\"p\",\"sessionID\":\"ses_1\""), "502 "), ("a list", told("{\"data\":[]}"), "502 "), ("an action named twice", waiting("$ASKED,\"action\":\"bash\""), "502 ")
+            ("text that is not", waiting(ASKED.replace("git status", "\\ud800")), "502 ")
+        ] { cases.push(Case { name: name.clone(), now: now.clone(), diff: ok.clone(), want: want.clone() }) }
+        for (name, now, review, diff, want) in [
+            ("v1", now.clone(), "v1", patch_shown("none"), "204 "), ("v1, another patch", waiting(with_meta(ASKED, "\"diff\":\"+x\"")), "v1", patch_shown("none"), "$moved"), ("v1, an artifact", publish.clone(), "v1", patch_shown("none"), "$needed")
+            ("no version", now.clone(), "", "", "204 "), ("no version, another patch", now.clone(), "", ok.clone(), "$moved"), ("no version, unattended", nightly.clone(), "", "", "$needed")
+        ] { cases.push(Case { name: name.clone(), now: now.clone(), review: review.clone(), diff: diff.clone(), want: want.clone() }) }
+        // A refusal needs the request alone.
+        for (name, now, review, want) in [
+            ("refused", nightly.clone(), "v1", "204 "), ("refused, its patch unread", told("{\"data\":{\"id\":\"p\",\"sessionID\":\"ses_1\",$ASKED,\"metadata\":{\"diff\":"), "v1", "204 "), ("refused by an older client", publish.clone(), "", "204 ")
+            ("refused, of another conversation", told("{\"data\":{\"id\":\"p\",\"sessionID\":\"ses_2\",\"metadata\":{}}}"), "v1", "$gone"), ("refused too late", cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"PermissionNotFoundError\"}" }, "v2", "$gone")
+        ] { cases.push(Case { name: name.clone(), now: now.clone(), decision: "reject", review: review.clone(), want: want.clone() }) }
+        answered("approve-gone", cases)?
+    }
+}
+
+test "an answer given here is kept with what was asked" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("approve-receipt")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let done = cn.server.opencode_wire.Told { status: 204 }
+        let fake = opencode([
+            ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}")), ("/api/config", told("[{\"type\":\"directory\",\"path\":${quoted(folder)}}]"))
+            ("/api/session/ses_1/permission/p", waiting(ASKED)), ("/api/session/ses_1/permission/p/reply", done), ("/api/session/ses_1/permission/q", told("{\"data\":{\"id\":\"q\",\"sessionID\":\"ses_1\",$ASKED}}"))
+            ("/api/session/ses_1/permission/q/reply", cn.server.opencode_wire.Told { status: 409, body: "{}" })
+        ])
+        let seen = served(dir, folder, fake, { app =>
+            for id in ["p", "q"] { let _ = cn.server.call(app, "POST", "/workspaces/w/instance/api/session/ses_1/permission/$id/reply", [("content-type", "application/json")], "{\"decision\":\"once\",\"message\":\"\"}") }
+            [cn.server.call(app, "GET", "/api/workspaces/w/sessions/ses_1/permission-receipts?unanchored=true", [], "").body]
+        })
+        let rows = cn.server.opencode_wire.json.elements(seen[0], ["receipts"]) ?? []
+        std.test.assert_eq_str("only what OpenCode took", "${rows.len()}", "1")
+        assert rows[0].starts_with("{\"requestId\":\"p\",\"sessionId\":\"ses_1\",\"resources\":[\"git status\"],\"action\":\"bash\",\"decision\":\"once\",\"origin\":\"codenomad\",")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a client reads what it can review of a request, and none of its private members" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("permission-reads")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let source = "\"source\":{\"type\":\"tool\",\"messageID\":\"m\",\"id\":\"c\"}"
+        let rows: Vec<str> = []
+        for more in [
+            "$ASKED,$source,\"metadata\":{\"input\":{\"secret\":1},\"diff\":\"+x\",\"diff\":null}", with_meta(PUBLISH, ARTIFACT), "\"action\":\"artifact_publish\",\"resources\":[]", with_meta(ASKED, NIGHTLY)
+            with_meta("\"action\":\"opencode_session_prompt\",\"resources\":[\"ses_2\"],\"message\":\"Note\"", "\"input\":{\"text\":\"Stop\\nnow\",\"sessionID\":\"ses_2\",\"n\":1}")
+        ] { rows.push("{\"id\":\"p\",\"sessionID\":\"ses_1\",$more}") }
+        let fake = opencode([
+            ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}"))
+            ("/api/session/ses_1/permission", told("{\"data\":[null,${std.text.join(rows, ",")}]}")), ("/api/session/ses_1/permission", told("{\"data\":[{\"id\":\"p\",\"sessionID\":\"ses_2\"}]}"))
+            ("/api/session/ses_1/permission", cn.server.opencode_wire.Told { status: 503, body: "{\"secret\":1}" })
+            ("/api/session/ses_1/permission/p", waiting("$ASKED,\"partID\":null,\"metadata\":{\"diff\":\"+x\",\"path\":\"a\",\"input\":{\"secret\":1},\"partID\":\"prt\"}")), ("/api/session/ses_1/permission/p", waiting(with_meta(PUBLISH, ARTIFACT)))
+            ("/api/session/ses_1/permission/p", waiting(with_meta(PUBLISH, "$ARTIFACT,\"input\":1"))), ("/api/session/ses_1/permission/p", told("{\"data\":{\"id\":\"q\",\"sessionID\":\"ses_1\"}}"))
+        ])
+        let seen = served(dir, folder, fake, { app =>
+            let out: Vec<str> = []
+            for (tail, count) in [("", 3u64), ("/p", 4)] {
+                for _ in 0..count {
+                    let r = cn.server.call(app, "GET", "/workspaces/w/instance/api/session/ses_1/permission$tail", [("x-codenomad-permission-diff", "summary-v1")], "")
+                    out.push("${r.status} ${r.header("x-codenomad-permission-review")} ${r.body}")
+                }
+            }
+            out
+        })
+        let (p, nothing) = ("{\"id\":\"p\",\"sessionID\":\"ses_1\",", "\"message\":null")
+        let asked = "\"action\":\"bash\",$nothing,\"resources\":[\"git status\"],\"save\":[\"git *\"]"
+        let publish = "\"action\":\"artifact_publish\",$nothing,\"resources\":[\"gist:public\"],\"save\":[\"gist:public\"],\"source\":null"
+        let later = "\"metadata\":{\"codenomadPatchDeferred\":false,\"codenomadReviewDeferred\":true}"
+        let list: Vec<str> = [
+            "$p$asked,$source,\"metadata\":{\"codenomadPatchDeferred\":true}}", "$p$publish,$later}", "$p\"action\":\"artifact_publish\",$nothing,\"resources\":[],\"source\":null,$later}", "$p$asked,\"source\":null,$later}"
+            "$p\"action\":\"opencode_session_prompt\",\"message\":\"Note\\nn: 1\\ntext: Stop\\nnow\",\"resources\":[\"ses_2\"],\"source\":null,\"metadata\":{\"codenomadPatchDeferred\":false}}"
+        ]
+        std.test.assert_eq_str("summary", seen[0], "200 v2 {\"data\":[${std.text.join(list, ",")}]}")
+        std.test.assert_eq_str("another conversation's", seen[1], "502  {\"error\":\"Workspace instance proxy failed\"}")
+        std.test.assert_eq_str("a failure", seen[2], "503  {\"error\":\"Unable to read pending permission\"}")
+        std.test.assert_eq_str("one", seen[3], "200 v2 {\"data\":$p$asked,\"source\":null,\"partID\":null,\"metadata\":{\"partID\":\"prt\",\"diff\":\"+x\",\"path\":\"a\"}}}")
+        std.test.assert_eq_str("an artifact", seen[4], "200 v2 {\"data\":$p$publish,\"metadata\":{$ARTIFACT}}}")
+        std.test.assert_eq_str("more than can be shown", seen[5], "200 v2 {\"data\":$p$publish,\"metadata\":{\"codenomadReviewUnavailable\":true}}}")
+        std.test.assert_eq_str("another", seen[6][0..3].clone(), "404")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a Supervised conversation is opened with its rules and gets no message under older ones" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let rules = cn.server.sessions.permissions.rules_json(cn.server.sessions.permissions.start())
+        let down = cn.server.opencode_wire.Told { status: 500, body: "{}" }
+        let unavailable = "503 {\"error\":\"Conversation permissions unavailable\"}"
+        for (name, setting, config, given, want, sent, kept) in [
+            ("no choice", "{}", down.clone(), "", "200 ", "", "0"), ("Autonomous", "{\"newConversationPermissions\":\"autonomous\"}", down.clone(), "", "200 ", "", "0")
+            ("Supervised", "{\"newConversationPermissions\":\"supervised\"}", told("[]"), rules.clone(), "200 ", ",\"permissions\":$rules", "1")
+            // OpenCode opened it without them: the conversation is not shown as one that asks.
+            ("rules not taken", "{\"newConversationPermissions\":\"supervised\"}", told("[]"), "", "409 ", ",\"permissions\":$rules", "0")
+            ("rules unknown", "{\"newConversationPermissions\":\"supervised\"}", down.clone(), "", "$unavailable", "-", "0"), ("another word", "{\"newConversationPermissions\":\"strict\"}", told("[]"), "", "$unavailable", "-", "0")
+            ("not a word", "{\"newConversationPermissions\":1}", told("[]"), "", "$unavailable", "-", "0")
+        ] {
+            let dir = cn.server.opencode.scratch("supervised")
+            let folder = cn.server.fs_util.canonicalize(dir)?
+            let held = if given.is_empty() { "" } else { ",\"permissions\":$given" }
+            let born = "{\"data\":{\"id\":\"ses_n\",\"projectID\":\"p1\",\"location\":{\"directory\":${quoted(folder)}},\"time\":{\"created\":5,\"updated\":5}$held}}"
+            let fake = opencode([("/api/config", config.clone()), ("/api/session", told(born)), ("/api/session/ses_n", told(born)), ("/api/location", told("{\"directory\":${quoted(folder)},\"project\":{\"id\":\"p1\",\"canonical\":${quoted(folder)},\"directory\":${quoted(folder)}}}"))])
+            let seen = served(dir, folder, fake, { app =>
+                cn.server.opencode.put(dir, "config.yaml", "{\"ui\":{\"settings\":$setting}}")
+                let r = cn.server.call(app, "POST", "/workspaces/w/instance/api/session", [("content-type", "application/json")], "{\"title\":\"T\"}")
+                ["${r.status} ${r.body}", changes(fake, 0), "${cn.server.sessions.permissions.records(app.settings, .None, .Some("ses_n")).len()}"]
+            })
+            if !seen[0].starts_with(want) { std.test.assert_eq_str(name, seen[0], want) }
+            std.test.assert_eq_str(name, seen[1], if sent == "-" { "" } else { "POST /api/session {\"title\":\"T\",\"location\":{\"directory\":${quoted(folder)}}$sent}" })
+            std.test.assert_eq_str("$name, recorded", seen[2], kept)
+            fake.close()
+            std.sys.Fs.remove_tree(dir)?
+        }
+        // `after`: what the configuration says once the conversation was opened.
+        for (name, after, want, left) in [("unchanged rules", told("[]"), "200 ", true), ("rules it can no longer learn", down.clone(), unavailable, false)] {
+            let dir = cn.server.opencode.scratch("supervised-send")
+            let folder = cn.server.fs_util.canonicalize(dir)?
+            let born = "{\"id\":\"ses_n\",\"projectID\":\"p1\",\"location\":{\"directory\":${quoted(folder)}},\"time\":{\"created\":5,\"updated\":5},\"permissions\":$rules}"
+            let fake = opencode([
+                ("/api/config", after.clone()), ("/api/session/ses_n", told("{\"data\":$born}")), ("/api/session/ses_n/environment", cn.server.opencode_wire.Told { status: 204 }), ("/api/session/ses_n/prompt", told("{}"))
+                ("/api/location", told("{\"directory\":${quoted(folder)},\"project\":{\"id\":\"p1\",\"canonical\":${quoted(folder)},\"directory\":${quoted(folder)}}}"))
+            ])
+            let seen = served(dir, folder, fake, { app =>
+                let _ = try cn.server.sessions.permissions.confirm_created(app.settings, cn.server.settings.json(born), folder, "p1", cn.server.sessions.permissions.start(), false)
+                let r = cn.server.call(app, "POST", "/workspaces/w/instance/api/session/ses_n/prompt", [("content-type", "application/json")], "{\"text\":\"hi\"}")
+                ["${r.status} ${r.body}", "${changes(fake, 0).contains("/prompt")}"]
+            })
+            if !seen[0].starts_with(want) { std.test.assert_eq_str(name, seen[0], want) }
+            std.test.assert_eq_str(name, seen[1], "$left")
+            fake.close()
+            std.sys.Fs.remove_tree(dir)?
+        }
+    }
+}

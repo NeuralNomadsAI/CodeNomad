@@ -71,7 +71,7 @@ one reads it again, both run together, and the Blood one is killed while it writ
 | `<data>/missions-live.json`, `missions.off`, `missions-1x.done` | Takeover of Missions of CodeNomad 1.x | As above | As above | Untouched |
 | `<data>/telegram-bridge.json`, `slack-bridge.json`, `discord-bridge.json` | JSON; tokens protected by DPAPI, or Keychain `ai.neuralnomads.codenomad.*` | Same | Nothing | **Both answer**: each server connects with the same bot, as two Rust servers would. `server.lock` prevents it between desktop servers only |
 | `<data>/quota-waits.json` | JSON: conversations waiting for a quota; Rust server | Not opened | A waiting conversation does not resume by itself | Untouched |
-| `<data>/integrations-catalog.json` | JSON cache of the integrations list; Rust server | Ignored | Nothing: it is downloaded again | Untouched |
+| `<data>/integrations-catalog.json` | JSON cache of the integrations list; both servers | Same | Nothing | Last writer wins |
 | `<data>/plugin-provision.json` | JSON: removal of the 1.x plugin; both | Not opened: not mounted | Nothing | Untouched |
 
 ## Server: extensions

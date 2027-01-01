@@ -230,7 +230,7 @@ test "accounts, MCP servers and plugins are changed in one place, their secrets 
     }
 }
 
-test "a question is answered while it waits, and a permission only refused from here" {
+test "a question is answered while it waits" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         all_well(writing("write-controls", { _ =>
             let done = cn.server.opencode_wire.Told { status: 204 }
@@ -238,7 +238,6 @@ test "a question is answered while it waits, and a permission only refused from 
                 ("/api/session/ses_1/form/f1", form("f1", "pending")), ("/api/session/ses_1/form/f2", form("f2", "answered"))
                 ("/api/session/ses_1/form/f3", cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"FormNotFoundError\"}" })
                 ("/api/session/ses_1/form/f1/reply", done.clone()), ("/api/session/ses_1/interrupt", done.clone())
-                ("/api/session/ses_1/permission/p1", told("{\"data\":{\"id\":\"p1\",\"sessionID\":\"ses_1\"}}")), ("/api/session/ses_1/permission/p1/reply", done.clone())
             ]
         }, { _, _ =>
             let s = "/api/session/ses_1"
@@ -248,8 +247,6 @@ test "a question is answered while it waits, and a permission only refused from 
                 Try { path: "$s/form/f1/reply", body: "{\"other\":1}", want: "400 {\"error\":\"Invalid question request\"" }
                 Try { path: "$s/form/f2/reply", body: "$yes", want: "409 {\"_tag\":\"FormAlreadySettledError\"" }
                 Try { path: "$s/form/f3/reply", body: "$yes", want: "404 {\"_tag\":\"FormNotFoundError\"" }
-                Try { path: "$s/permission/p1/reply", body: "{\"decision\":\"reject\"}", want: "204 ", reached: "POST $s/permission/p1/reply {\"decision\":\"reject\"}" }
-                Try { path: "$s/permission/p1/reply", body: "{\"decision\":\"once\"}", want: "501 " }
                 Try { path: "$s/permission/p1/reply", body: "{\"decision\":\"maybe\"}", want: "400 {\"error\":\"Invalid permission decision\"" }
                 Try { path: "$s/interrupt?resume=maybe", want: "400 {\"error\":\"Invalid interruption request\"" }
                 Try { path: "$s/interrupt", want: "204 ", reached: "POST $s/interrupt {}" }

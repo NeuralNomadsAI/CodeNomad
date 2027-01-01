@@ -146,23 +146,25 @@ try {
     }
     Step 'a saved server in a tab of its own' {
         $other = $script:trial.second
-        Press 'New tab (Ctrl+N)'
-        Press 'Second server'
-        Wait-Until 'its sign-in' { Has 'Username' } | Out-Null
-        Press 'Password' 1
-        Drive 'window:CodeNomad', "type:$($other.password)" | Out-Null
-        Press 'Connect'
-        Wait-Until 'admission' { !(Has 'Username') } | Out-Null
-        Press 'Browse for a folder'
-        Press 'other-repository'
-        Press 'Open'
-        Press 'Other server session'
-        Press 'Message'
-        Drive 'window:CodeNomad', 'type:hello other server', 'key:13' | Out-Null
-        Wait-Until 'the prompt in the other OpenCode' { Messages 'Other server session' $other.state | Where-Object { $_.type -eq 'user' -and $_.text -eq 'hello other server' } } | Out-Null
-        if ((Messages $first) + (Messages $second) | Where-Object text -eq 'hello other server') { throw 'the prompt also reached the first server' }
-        Shot 'other-server'
-        Press 'trial-repository'
+        # Whatever fails here, the next steps find the first server's tab in front, as they expect.
+        try {
+            Press 'New tab (Ctrl+N)'
+            Press 'Second server'
+            Wait-Until 'its sign-in' { Has 'Username' } | Out-Null
+            Press 'Password' 1
+            Drive 'window:CodeNomad', "type:$($other.password)" | Out-Null
+            Press 'Connect'
+            Wait-Until 'admission' { !(Has 'Username') } | Out-Null
+            Press 'Browse for a folder'
+            Press 'other-repository'
+            Press 'Open'
+            Press 'Other server session'
+            Press 'Message'
+            Drive 'window:CodeNomad', 'type:hello other server', 'key:13' | Out-Null
+            Wait-Until 'the prompt in the other OpenCode' { Messages 'Other server session' $other.state | Where-Object { $_.type -eq 'user' -and $_.text -eq 'hello other server' } } | Out-Null
+            if ((Messages $first) + (Messages $second) | Where-Object text -eq 'hello other server') { throw 'the prompt also reached the first server' }
+            Shot 'other-server'
+        } catch { Shot 'other-server-failed'; throw } finally { Press 'trial-repository' }
         Wait-Until 'this server''s conversations' { $t = Tree; (Has $first $t) -and !(Has 'Other server session' $t) } | Out-Null
     }
     Step 'idle' { Measure-Idle }
@@ -170,6 +172,8 @@ try {
         Restart-App
         Wait-Until 'the last conversation' { Has 'shell Read the history' } | Out-Null
         Shot 'reopened'
+    }
+    Step 'reopen the other server''s tab' {
         # The other server's tab came back too, and its host still knows the sign-in.
         Press 'other-repository'
         Wait-Until 'the other server''s conversation' { $t = Tree; (Has 'Other server session' $t) -and (Has 'RUST' $t) -and !(Has 'Username' $t) } | Out-Null

@@ -1,0 +1,311 @@
+/// Permission requests: what a client reads of one, and the proof that what it approves is what it was shown.
+namespace cn.server.opencode_proxy
+
+/// All the requests of a conversation, one with its patch, and one whose patch nobody compares.
+const QUEUE_BYTES: u64 = 268_435_456
+const PATCH_BYTES: u64 = 134_217_728
+const REQUEST_BYTES: u64 = 2_097_152
+
+/// What an answer needs of the request OpenCode still has.
+@derive(Eq, Show)
+enum Review {
+    /// A refusal needs its identity alone. `compact`: its patch is not even read.
+    Refusal { compact: bool }
+    /// All the client was shown (`review_proof_v2`). `save`: and something to remember.
+    Shown { proof: str, save: bool }
+    /// Its patch alone, when an older client names it.
+    Patch(Option<str>)
+}
+
+fn review_of(ex: cn.server.Ex, decision: str) -> Review fails { Said } {
+    let versions = ex.all("x-codenomad-permission-review")
+    let version = if versions.is_empty() { "" } else { versions[0].clone() }
+    if versions.len() > 1 || !versions.is_empty() && version != "v1" && version != cn.client.agent_permissions.REVIEW_V2_HEADER { fail invalid("Invalid permission review version") }
+    let named = ex.all("x-codenomad-permission-diff")
+    if named.len() > 1 { fail invalid("Invalid permission diff identity") }
+    if decision == "reject" { return .Refusal { compact: !version.is_empty() } }
+    let expected: Option<str> = if named.is_empty() { .None } else { .Some(named[0].clone()) }
+    if version.is_empty() { return .Patch(expected) }
+    if version == "v1" { return .Patch(.Some(expected ?? fail invalid("Missing reviewed permission diff identity"))) }
+    let proof = expected ?? fail invalid("Missing reviewed permission identity")
+    if !cn.client.agent_permissions.valid_review_proof_v2(proof) { fail invalid("Invalid permission review identity") }
+    .Shown { proof, save: decision == "always" }
+}
+
+// ---- A request as OpenCode has it
+
+const FIELDS: [str; 10] = ["id", "sessionID", "action", "message", "resources", "save", "source", "partID", "partId", "metadata"]
+
+/// The sources of its members, and what its metadata says.
+struct Asked { of: Map<str, str>, meta: Meta }
+/// `kept`: the members clients may see, and a tool's `input`. `has_patch`: one of its two was given.
+struct Meta { is_object: bool = false, kept: Map<str, str> = [], has_patch: bool = false, review: cn.client.agent_permissions.RawReview = .{} }
+
+/// Every member of the object `text` and its source.
+fn members_of(text: str) -> Vec<(str, str)> fails { Said } {
+    let out: Vec<(str, str)> = []
+    let c = std.json.Cursor.new(text)
+    try {
+        while c.next_field()? is .Some(f) { out.push((f.key_str()?, std.text.from_utf8_lossy(f.value.raw()?))) }
+    } catch { std.json.Bad { .. } => fail upstream() }
+    out
+}
+
+/// Half a character would be shown as another one.
+fn is_sound(json: str) -> bool { (try std.json.Doc.parse_with(json, .{ surrogates: .Reject })) is .Ok(_) }
+
+/// A member named twice is refused: two readers could each take another one.
+fn asked_in(text: str) -> Asked fails { Said } {
+    let of: Map<str, str> = []
+    for (key, value) in members_of(text)? {
+        if !among(key, FIELDS) { continue }
+        if of.contains(key) || key != "metadata" && !is_sound(value) { fail upstream() }
+        of.insert(key.clone(), value.clone())
+    }
+    Asked { meta: meta_of(of.lookup("metadata") ?? "null")?, of }
+}
+
+fn meta_of(text: str) -> Meta fails { Said } {
+    let out = Meta {}
+    if !text.starts_with("{") { return out }
+    out.is_object = true
+    for (key, value) in members_of(text)? {
+        match key {
+            "partID" | "partId" => if !is_sound(value) { fail upstream() }
+            "diff" | "files" => if value != "null" { out.has_patch = true }
+            "filePath" | "path" => ()
+            "required" => { if value != "null" && value != "true" && value != "false" { out.review.required_invalid = true }; continue }
+            _ => { out.review.capture(key, value); if key != "input" { continue } }
+        }
+        out.kept.insert(key.clone(), value.clone())
+    }
+    out
+}
+
+/// `_tag` and `data` of an answer about one request.
+fn answer_about(body: [u8]) -> (str, str) fails { Said } {
+    let text = std.text.from_utf8(body.to_vec()) ?? fail upstream()
+    if !cn.server.opencode_wire.json.valid(text) { fail upstream() }
+    let tag = ""
+    let data = ""
+    for (key, value) in members_of(text)? {
+        if key == "_tag" { tag = cn.client.agent_permissions.json_string(value) ?? "" }
+        if key == "data" { if !data.is_empty() { fail upstream() }; data = value.clone() }
+    }
+    (tag, data)
+}
+
+fn Asked.raw(a: Asked, key: str) -> str { a.of.lookup(key) ?? "null" }
+fn Asked.text(a: Asked, key: str) -> Option<str> { cn.client.agent_permissions.json_string(a.raw(key)) }
+fn Asked.is(a: Asked, session: str, id: str) -> bool { a.text("id") == .Some(id.clone()) && a.text("sessionID") == .Some(session.clone()) }
+fn Asked.is_artifact(a: Asked) -> bool { a.text("action") == .Some("artifact_publish") }
+/// Whether only a proof of all that was shown approves it.
+fn Asked.is_guarded(a: Asked) -> bool { a.is_artifact() || a.meta.review.has_automation_marker() }
+
+/// Its action, resources and what it would remember, when they are short enough to be shown whole.
+fn Asked.shape(a: Asked) -> Option<(str, Vec<str>, Vec<str>)> {
+    let action = a.text("action")?
+    if action.len() > cn.client.agent_permissions.MAX_REVIEW_FIELD_BYTES { return .None }
+    let resources = cn.client.agent_permissions.bounded_strings(.Some(cn.server.settings.json(a.raw("resources"))), false)?
+    .Some((action, resources, cn.client.agent_permissions.bounded_strings(.Some(cn.server.settings.json(a.raw("save"))), true)?))
+}
+
+fn Asked.detail(a: Asked) -> Option<cn.client.agent_permissions.PermissionReviewDetail> {
+    if a.shape() is .Some((action, resources, save)) { return a.meta.review.detail(action, resources, save, a.meta.is_object) }
+    if a.is_guarded() { .Some(.Unavailable) } else { .None }
+}
+
+/// The patch it shows, `none` without one; absent when its text or its file cannot be read.
+fn Asked.patch(a: Asked) -> Option<str> {
+    let (text, path) = ("", Option<str>.None)
+    let diff = a.meta.kept.lookup("diff") ?? ""
+    if diff.starts_with("\"") { text = cn.client.agent_permissions.json_string(diff)? }
+    if cn.client.agent_permissions.nonempty(text) {
+        for key in ["path", "filePath"] {
+            let named = a.meta.kept.lookup(key) ?? ""
+            if named.starts_with("\"") { path = .Some(named) }
+        }
+        if path is .Some(named) { path = .Some(cn.client.agent_permissions.json_string(named)?) }
+    } else {
+        let files = cn.client.agent_permissions.files_patch(a.meta.kept.lookup("files") ?? "") catch { _ => return .None }
+        let .Some(found) = files else { return .Some("none") }
+        text = found.0.clone()
+        path = found.1.clone()
+    }
+    let file = match path { .Some(p) => digest(p), .None => "-" }
+    .Some("${digest(text)}:$file")
+}
+fn digest(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) }
+
+fn Asked.proof(a: Asked, session: str, id: str, save: bool) -> Option<str> {
+    let (action, resources, kept) = a.shape()?
+    if save && !kept.any({ s => !s.trim().is_empty() }) { return .None }
+    cn.client.agent_permissions.review_proof_v2(session, id, action, resources, kept, a.patch()?, a.detail())
+}
+
+/// Refuses an answer given to something else than what OpenCode would now let run.
+fn Asked.check(a: Asked, session: str, id: str, review: Review) fails { Said } {
+    match review {
+        .Refusal { .. } => ()
+        .Shown { proof, save } => if a.proof(session, id, save) != .Some(proof.clone()) { fail refused(409, "permission_review_changed") }
+        .Patch(expected) => {
+            if a.is_guarded() { fail refused(409, "permission_review_required") }
+            let .Some(named) = expected else { return }
+            let patch = a.patch() ?? fail refused(409, "permission_diff_changed")
+            if digest("$session\0$id\0$patch") != named { fail refused(409, "permission_diff_changed") }
+        }
+    }
+}
+
+// ---- Asked of OpenCode
+
+fn no_longer(id: str) -> Said { Said { status: 404, body: "{\"_tag\":\"PermissionNotFoundError\",\"message\":\"Permission is no longer pending for this session\",\"requestID\":${cn.server.opencode_wire.json.quoted(id)}}" } }
+
+/// The request still waiting in this conversation, once `review` holds for it.
+fn Job.reviewed(j: Job, app: cn.server.App, review: Review) -> Asked needs { cn.server.Machine } fails { Said } {
+    let (session, id) = (j.path.segments[2].clone(), j.path.segments[4].clone())
+    let path = "/api/session/"
+    std.enc.push_percent(mut path, session, .Component)
+    path.push("/permission/")
+    std.enc.push_percent(mut path, id, .Component)
+    let s = j.link.e.open(cn.server.opencode_wire.call(path).within(15_000)) catch { x => { app.opencode.failed(j.link, x.why); fail upstream() } }
+    defer s.close()
+    let ok = s.status() >= 200 && s.status() < 300
+    let compact = ok && review == Review.Refusal { compact: true }
+    let held: Vec<u8> = []
+    let most = if compact { QUEUE_BYTES } else if review is .Shown { .. } || review is .Patch(.Some(_)) { PATCH_BYTES } else { REQUEST_BYTES }
+    let look: u64 = 0
+    loop {
+        let .Some(more) = s.next() catch { _ => fail upstream() } else { break }
+        held.push_bytes(more)
+        if held.len() > most { fail upstream() }
+        if !compact || held.len() < look { continue }
+        look = held.len() * 2
+        if before_patch(held) is .Some(a) { if a.is(session, id) { return a.clone() }; fail no_longer(id) }
+    }
+    let (tag, data) = answer_about(held)?
+    if s.status() == 404 && tag == "PermissionNotFoundError" { fail no_longer(id) }
+    if !ok || !data.starts_with("{") { fail upstream() }
+    let a = asked_in(data)?
+    if !a.is(session, id) { fail no_longer(id) }
+    a.check(session, id, review)?
+    a
+}
+
+/// The request `text` begins with, known before its metadata: a refusal must not wait for a long patch.
+fn before_patch(text: [u8]) -> Option<Asked> {
+    let p = std.json.Pull.with_surrogates(text, .Reject)
+    let of: Map<str, str> = []
+    try {
+        p.enter_object()?
+        loop {
+            let key = std.text.from_utf8_lossy(p.next_field_key()? ?? return .None)
+            if key == "data" { break }
+            p.skip_value()?
+        }
+        p.enter_object()?
+        loop {
+            let key = std.text.from_utf8_lossy(p.next_field_key()? ?? return .None)
+            if key == "metadata" && of.contains("id") && of.contains("sessionID") { return .Some(Asked { of, meta: Meta {} }) }
+            let value = std.text.from_utf8_lossy(p.read_raw()?)
+            if of.contains(key) { return .None }
+            if among(key, FIELDS) { of.insert(key, value) }
+        }
+    } catch { std.json.Bad { .. } => .None }
+}
+
+// ---- What clients read
+
+fn object(fields: Vec<(str, str)>) -> str { "{${std.text.join(["${cn.server.opencode_wire.json.quoted(f.0)}:${f.1}" for f in fields], ",")}}" }
+
+/// The request with `metadata` in place of its own.
+fn Asked.told(a: Asked, metadata: Vec<(str, str)>) -> str {
+    let out: Vec<(str, str)> = []
+    for key in FIELDS[..9] {
+        let value = a.raw(key)
+        // Only these three are left out when OpenCode does not say them.
+        if key == "save" && value == "null" || key.starts_with("part") && !a.of.contains(key) { continue }
+        out.push((key.clone(), value))
+    }
+    if !metadata.is_empty() { out.push(("metadata", object(metadata))) }
+    object(out)
+}
+
+/// Without its patch and its review, which are read one request at a time.
+fn Asked.summary(a: Asked) -> str {
+    let out: Vec<(str, str)> = []
+    for key in ["partID", "partId"] { if a.meta.kept.lookup(key) is .Some(value) { out.push((key.clone(), value)) } }
+    if a.meta.is_object || a.is_artifact() { out.push(("codenomadPatchDeferred", "${a.meta.has_patch}")) }
+    if a.is_guarded() { out.push(("codenomadReviewDeferred", "true")) }
+    let shown = a.clone()
+    if a.request_text() is .Some(text) { shown.of.insert("message", cn.server.opencode_wire.json.quoted(text)) }
+    shown.told(out)
+}
+
+/// With its patch and what can be reviewed of an automation or a publication.
+fn Asked.whole(a: Asked) -> str {
+    let out: Vec<(str, str)> = []
+    for key in ["partID", "partId", "diff", "files", "filePath", "path"] { if a.meta.kept.lookup(key) is .Some(value) { out.push((key.clone(), value)) } }
+    let review = std.json.object()
+    cn.client.agent_permissions.insert_detail_fields(mut review, a.detail())
+    let review = review.finish()
+    for key in cn.server.settings.keys_of(review) { out.push((key.clone(), cn.server.settings.at(review, key).encode())) }
+    a.told(out)
+}
+
+/// The message of a request to act on OpenCode itself, with what the agent sends. The longest value comes last, the
+/// only one a long request cuts. None for other tools: their arguments stay out.
+fn Asked.request_text(a: Asked) -> Option<str> {
+    let max = cn.client.agent_permissions.MAX_REVIEW_FIELD_BYTES
+    let action = a.text("action")?
+    let message = a.text("message") ?? ""
+    let input = cn.server.settings.json(a.meta.kept.lookup("input")?)
+    if action != "opencode_api" && !action.starts_with("opencode_session_") || message.len() > max || !input.is_object() { return .None }
+    let named = cn.server.settings.items_of(cn.server.settings.json(a.raw("resources")))
+    let keys = cn.server.settings.keys_of(input)
+    keys.sort()
+    let lines: Vec<str> = []
+    for key in keys {
+        let value = cn.server.settings.at(input, key)
+        if !named.any({ n => cn.server.settings.same(n, value) }) { lines.push("$key: ${value.as_str() ?? value.encode()}") }
+    }
+    lines.sort_by({ a, b => a.len().cmp(b.len()) })
+    let sent = std.text.join(lines, "\n")
+    let text = if message.is_empty() || lines.is_empty() { "$message$sent" } else { "$message\n$sent" }
+    let (short, cut) = cn.client.agent_permissions.truncate_utf8(text, max - 3)
+    .Some(if text.len() > max && cut { "$short…" } else { text })
+}
+
+/// Whether this read is of the requests of a conversation, as a summary, or of one.
+fn Job.is_permission_read(j: Job, ex: cn.server.Ex) -> bool {
+    if j.session.is_none() || j.path.segments.len() < 4 || j.path.segments[3] != "permission" { return false }
+    j.path.segments.len() == 5 || j.path.segments.len() == 4 && ex.header("x-codenomad-permission-diff") == .Some("summary-v1")
+}
+
+fn Job.permissions(j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Record) needs { cn.server.Machine } fails { Said } {
+    let session = j.session ?? ""
+    let one: Option<str> = if j.path.segments.len() == 5 { .Some(j.path.segments[4].clone()) } else { .None }
+    let r = j.ask(app, j.target(), 30_000, if one.is_some() { PATCH_BYTES } else { QUEUE_BYTES })?
+    if !r.ok() { fail refused(r.status, "Unable to read pending permission") }
+    let (_, data) = answer_about(r.body)?
+    let out = ""
+    if one is .Some(id) {
+        if !data.starts_with("{") { fail upstream() }
+        let a = asked_in(data)?
+        if !a.is(session, id) { fail no_longer(id) }
+        out = a.whole()
+    } else {
+        let rows: Vec<str> = []
+        for row in cn.server.opencode_wire.json.elements(data, []) ?? fail upstream() {
+            if !row.starts_with("{") { continue }
+            let a = asked_in(row)?
+            if a.text("sessionID") != .Some(session.clone()) { fail upstream() }
+            rows.push(a.summary())
+        }
+        out = "[${std.text.join(rows, ",")}]"
+    }
+    j.recheck(app, record)?
+    j.still(app, ex)?
+    ex.set("x-codenomad-permission-review", cn.client.agent_permissions.REVIEW_V2_HEADER)
+    ex.json(200, "{\"data\":$out}")
+}

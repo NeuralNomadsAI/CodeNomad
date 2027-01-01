@@ -11,7 +11,7 @@ fn served(dir: str, folder: str, fake: cn.server.opencode_wire.Fake, body: cn.se
     fake.run({ e =>
         cn.server.opencode.stopped_cli(dir, e.url)
         cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
-        let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: folder.clone(), temp: host.temp.clone(), auth: .{ skip: true }, opencode: cn.server.opencode.fake_cli(dir).binary })
+        let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: folder.clone(), data: dir.clone(), temp: host.temp.clone(), auth: .{ skip: true }, opencode: cn.server.opencode.fake_cli(dir).binary })
         app.open.state.with({ mut tabs =>
             let at = cn.server.settings.json("{\"directory\":${quoted(folder)}}")
             let _ = try tabs.store.register(cn.server.workspaces.Opening { id: "w", path: folder.clone(), binary: "opencode", location: at }, "2026-01-01T00:00:00.000Z")

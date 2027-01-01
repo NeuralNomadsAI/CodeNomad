@@ -132,6 +132,25 @@ priv fn tell(app: cn.server.App, link: cn.server.opencode.Link, session: str, to
     for event in now.events(session) { app.feed.emit(event.clone()) }
 }
 
+/// A permission request answered here, and where its receipt is.
+pub struct Answered { folder: str, session: str, request: str, decision: str, reason: Option<str> }
+
+/// Keeps the request `asked` before its `answer` is sent, both as JSON.
+pub fn prepare_answer(app: cn.server.App, link: cn.server.opencode.Link, asked: str, answer: str) -> Answered needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let doc = std.json.Doc.parse(asked) ?? fail cn.server.opencode_wire.upstream_error()
+    let known = receipts.asked_of(doc.root()) ?? fail cn.server.opencode_wire.upstream_error()
+    let folder = receipts.folder_of(app.launch.data, receipt_scope(link)?, known.session)
+    app.sessions.receipts.prepare(folder, known)?
+    Answered { folder, session: known.session, request: known.request, decision: cn.server.opencode_wire.json.str_or(answer, ["decision"], ""), reason: cn.server.opencode_wire.json.text_at(answer, ["message"]) }
+}
+
+/// OpenCode took the answer given in `tab`, in a conversation of `directory`.
+pub fn confirm_answer(app: cn.server.App, link: cn.server.opencode.Link, tab: str, directory: str, a: Answered) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let tabs: Vec<str> = [id.clone() for id in open_tabs(app) if id == tab || app.opencode.is_current(link.id) && shows(app, link, id, directory)]
+    let told = app.sessions.receipts.confirm(a.folder, a.request, a.decision, a.reason, cn.server.direct.now_ms(), tabs)?
+    for event in told.events(a.session) { app.feed.emit(event.clone()) }
+}
+
 fn open_tabs(app: cn.server.App) -> Vec<str> { app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] }) }
 
 /// Whether `tab` is a tab on a project holding `folder`.

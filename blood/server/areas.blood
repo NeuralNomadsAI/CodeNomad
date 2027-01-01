@@ -264,6 +264,7 @@ pub fn capabilities() -> Vec<str> {
     all.push("workspace-git")
     all.push("history-search")
     all.push("session-goals")
+    all.push("conversation-permissions")
     all.push("session-import")
     all.push("background-shells")
     all.push("speech")

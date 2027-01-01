@@ -43,6 +43,8 @@ struct Job {
     budget: cn.server.opencode_wire.Budget
     /// The conversation forked, which the answer must be of.
     source: Option<Record> = .None
+    /// The rules a new conversation was asked with, to note as this server's.
+    rules: Option<Vec<cn.server.sessions.permissions.Rule>> = .None
 }
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
@@ -89,6 +91,7 @@ fn relay(app: cn.server.App, mut ex: cn.server.Ex, id: str, raw: str) needs { cn
     if route == "/api/session/active" { return j.active(app, mut ex)? }
     if route == "/api/project" { return j.projects(app, mut ex)? }
     if record is .Some(r) {
+        if j.is_permission_read(ex) { return j.permissions(app, mut ex, r)? }
         if is_row(route) && ex.header("x-codenomad-session-placement") == Option.Some("1") { ex.json(200, "{\"data\":${r.text}}"); return }
     }
     j.forward(app, mut ex)?
@@ -266,8 +269,17 @@ fn Job.target_of(j: Job, in_header: bool) -> str {
     out
 }
 
-/// How far an exchange went.
-struct Seen { watch: u64, status: u16 = 0, over: bool = false }
+/// How far an exchange went. `whole`: an answer that is read before its caller gets it.
+struct Seen { watch: u64, status: u16 = 0, over: bool = false, whole: Option<Vec<u8>> = .None }
+
+/// Adds to `whole`, where there is one; `false` once it is too long.
+fn Seen.keep(mut s: Seen, bytes: Vec<u8>) -> bool {
+    let .Some(held) = s.whole.take() else { return true }
+    held.push_bytes(bytes)
+    let fits = held.len() <= cn.server.opencode_wire.RECORD_BYTES
+    s.whole = .Some(held)
+    fits
+}
 
 /// What the task that talks to OpenCode tells the one that talks to the caller.
 enum Part {
@@ -330,7 +342,6 @@ fn Job.forward(j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.serv
 /// `lost` is for a write, which goes on without its OpenCode or its workspace: only its caller is told.
 fn Job.pass(j: Job, app: cn.server.App, mut ex: cn.server.Ex, parts: std.sync.Channel<Part>, bell: cn.ws.Handle, mut seen: Seen, lost: std.tasks.CancelSource, writing: bool) needs { cn.server.Machine } fails { Said } {
     let begun = false
-    let whole: Option<Vec<u8>> = .None
     loop {
         if writing {
             let why = if lost.is_cancelled() && seen.status != 401 { Option.Some(upstream()) } else if !is_open(app, j) { Option.Some(closed()) } else { Option<Said>.None }
@@ -361,26 +372,14 @@ fn Job.pass(j: Job, app: cn.server.App, mut ex: cn.server.Ex, parts: std.sync.Ch
                 }
                 let kind = headers.get("content-type") ?? ""
                 if status == 204 || status == 304 { ex.send(status, "", ""); return }
-                if j.source.is_some() && status >= 200 && status < 300 { whole = .Some([]); continue }
+                if (j.source.is_some() || j.rules.is_some()) && status >= 200 && status < 300 { seen.whole = .Some([]); continue }
                 begun = true
                 let size: Option<u64> = match headers.get("content-length") { .Some(n) => (try std.num.parse_u64(n)).ok(), .None => .None }
                 let sent = match size { .Some(n) => ex.sized(status, kind, n), .None => ex.stream(status, kind) }
                 if !sent { return }
             }
-            .Piece(bytes) => if whole.is_some() {
-                let held = whole.take() ?? []
-                held.append_move(bytes)
-                if held.len() > cn.server.opencode_wire.RECORD_BYTES { fail upstream() }
-                whole = .Some(held)
-            } else if !ex.write(bytes) { return }
-            .End => {
-                seen.over = true
-                if whole is .Some(held) {
-                    if j.source is .Some(from) { if !is_fork_of(std.text.from_utf8_lossy(held), from.text) { fail foreign() } }
-                    ex.send(seen.status, "application/json", held)
-                }
-                return
-            }
+            .Piece(bytes) => if seen.whole.is_some() { if !seen.keep(bytes) { fail upstream() } } else if !ex.write(bytes) { return }
+            .End => { seen.over = true; return }
             .Lost { why } => {
                 seen.over = true
                 app.opencode.failed(j.link, why)

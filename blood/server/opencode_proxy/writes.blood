@@ -8,7 +8,7 @@ const BODY_BYTES: u64 = 1_048_576
 const DRAIN_NS: u64 = 60_000_000_000
 /// A fork or a deletion: OpenCode copies or removes every message before it answers.
 const LONG_NS: u64 = 1_800_000_000_000
-/// For a lock of a conversation's rules.
+/// For a turn to change a conversation's rules.
 const LOCK_NS: u64 = 10_000_000_000
 
 /// What is sent once admitted.
@@ -23,6 +23,10 @@ struct Write {
     header: Option<str> = .None
     /// A message: what its environment and files need comes before it.
     input: Option<std.json.Value> = .None
+    /// An answer to a permission request: what it needs of the request.
+    review: Option<Review> = .None
+    /// A new conversation that asks first: the rules it opens with.
+    rules: Option<Vec<cn.server.sessions.permissions.Rule>> = .None
 }
 
 /// The end of a session's route: `fork`, `inbox/3`, or nothing for its row.
@@ -74,21 +78,12 @@ fn Job.write(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.se
 
     // A turn should find the tools of this server. Before the admission, which a wait must not hold.
     if is_input && input != "shell" { if record is .Some(r) { cn.server.tool_link.before_send(app, r.folder, std.sys.Clock.now() + cn.server.tool_link.WAIT_NS) } }
-    let rules = if j.method is .Patch && is_row(route) && !row_only { lock_rules(app, j.session ?? "")? } else { "" }
+    // One writer of a conversation's rules at a time: this, a change of its mode or a send.
+    let rules = j.method is .Patch && is_row(route) && !row_only
+    if rules && !app.sessions.turns.take(j.session ?? "", std.sys.Clock.now() + LOCK_NS) { fail upstream() }
     let end = try { j.admitted(app, mut ex, record, w, enter(app, j, w.checkouts, j.session ?? "")?)? }
-    if !rules.is_empty() { app.open.state.with({ mut tabs => tabs.fence.unlock(rules) }) }
+    if rules { app.sessions.turns.give(j.session ?? "") }
     end?
-}
-
-/// One writer of a conversation's permission rules at a time. The answer is for `unlock`.
-fn lock_rules(app: cn.server.App, session: str) -> str needs { std.sys.Clock } fails { Said } {
-    let key = "permission-mode\n$session"
-    let until = std.sys.Clock.now() + LOCK_NS
-    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
-        if std.sys.Clock.now() > until || app.stops() { fail upstream() }
-        std.sys.Clock.sleep(std.time.millis(20))
-    }
-    key
 }
 
 /// Whether the opened folder is what it says: no repository, or one OpenCode knows too.
@@ -212,14 +207,13 @@ fn Job.control(j: Job, app: cn.server.App, ex: cn.server.Ex, c: Control, data: s
             if !only(data, ["decision", "message"]) || !is_one_of(cn.server.settings.at(data, "decision"), ["once", "always", "reject"]) || cn.server.settings.has(data, "message") && !is_text(cn.server.settings.at(data, "message"), 4_096, true) {
                 fail invalid("Invalid permission decision")
             }
-            // What was reviewed is proved with `controls`, which is not here yet (gaps/opencode.md).
-            if cn.server.settings.text_of(data, "decision") != Option.Some("reject") { fail unported() }
+            w.review = .Some(review_of(ex, cn.server.settings.text_of(data, "decision") ?? "")?)
         }
         .Reply => if !only(data, ["answer"]) { fail invalid("Invalid question request") }
         .Cancel => if !data.is_object() || !cn.server.settings.keys_of(data).is_empty() { fail invalid("Invalid question request") }
         .None => ()
     }
-    if c != Control.Interrupt { j.pending(app, c)? }
+    if c == Control.Reply || c == Control.Cancel { j.pending(app)? }
     if !(j.method is .Delete) { w.body = .Some(data.encode()) }
     if j.session.is_none() { w.header = j.form_folder(app, ex)? }
     if j.session is .Some(_) { w.checkouts.push(j.opened.service.clone()) }
@@ -238,28 +232,21 @@ fn Job.form_folder(j: Job, app: cn.server.App, ex: cn.server.Ex) -> Option<str> 
     folder
 }
 
-/// The request answered is still waiting, in this conversation.
-fn Job.pending(j: Job, app: cn.server.App, c: Control) needs { cn.server.Machine } fails { Said } {
-    let id = j.path.segments[4].clone()
-    let sid = j.path.segments[2].clone()
-    let form = c != Control.Permission
+/// The question answered is still waiting, in this conversation.
+fn Job.pending(j: Job, app: cn.server.App) needs { cn.server.Machine } fails { Said } {
+    let (sid, id) = (j.path.segments[2].clone(), j.path.segments[4].clone())
     let path = "/api/session/"
     std.enc.push_percent(mut path, sid, .Component)
-    path.push(if form { "/form/" } else { "/permission/" })
+    path.push("/form/")
     std.enc.push_percent(mut path, id, .Component)
-    let r = j.link.e.fetch(cn.server.opencode_wire.call(path).within(15_000), 2_097_152) catch { x => { app.opencode.failed(j.link, x.why); fail upstream() } }
-    let gone = if form { "{\"_tag\":\"FormNotFoundError\",\"id\":${cn.server.opencode_wire.json.quoted(id)},\"message\":\"Question is no longer pending for this session\"}" } else {
-        "{\"_tag\":\"PermissionNotFoundError\",\"message\":\"Permission is no longer pending for this session\",\"requestID\":${cn.server.opencode_wire.json.quoted(id)}}"
-    }
-    if r.status == 404 && cn.server.opencode_wire.json.str_or(r.body, ["_tag"], "") == (if form { "FormNotFoundError" } else { "PermissionNotFoundError" }) { fail Said { status: 404, body: gone } }
+    let r = j.ask(app, path, 15_000, 2_097_152)?
+    let told = "\"id\":${cn.server.opencode_wire.json.quoted(id)},\"message\":\"Question is no longer pending for this session\""
+    let gone = Said { status: 404, body: "{\"_tag\":\"FormNotFoundError\",$told}" }
+    if r.status == 404 && cn.server.opencode_wire.json.str_or(r.body, ["_tag"], "") == "FormNotFoundError" { fail gone }
     if !r.ok() || !cn.server.opencode_wire.json.raw_at(r.body, ["data"]).starts_with("{") { fail upstream() }
-    if cn.server.opencode_wire.json.str_or(r.body, ["data", "id"], "") != id || cn.server.opencode_wire.json.str_or(r.body, ["data", "sessionID"], "") != sid { fail Said { status: 404, body: gone } }
-    if !form { return }
-    let state = cn.server.opencode_wire.json.raw_at(r.body, ["data", "state"])
-    if state.is_empty() || state == "null" { fail upstream() }
-    if cn.server.opencode_wire.json.str_or(r.body, ["data", "state", "status"], "") != "pending" {
-        fail Said { status: 409, body: "{\"_tag\":\"FormAlreadySettledError\",\"id\":${cn.server.opencode_wire.json.quoted(id)},\"message\":\"Question is no longer pending for this session\"}" }
-    }
+    if cn.server.opencode_wire.json.str_or(r.body, ["data", "id"], "") != id || cn.server.opencode_wire.json.str_or(r.body, ["data", "sessionID"], "") != sid { fail gone }
+    if cn.server.opencode_wire.json.raw_at(r.body, ["data", "state"]) == "null" { fail upstream() }
+    if cn.server.opencode_wire.json.str_or(r.body, ["data", "state", "status"], "") != "pending" { fail Said { status: 409, body: "{\"_tag\":\"FormAlreadySettledError\",$told}" } }
 }
 
 /// What a change of a conversation, or a new one, may say.
@@ -303,8 +290,10 @@ fn Job.change(mut j: Job, app: cn.server.App, data: std.json.Value, empty: bool,
         // The folder is said in the body alone.
         if !j.owns(app, here)? { fail foreign() }
         j.query.retain({ q => q.0 != "directory" && q.0 != "location[directory]" })
-        check_autonomous(app)?
         cn.server.settings.put(mut sent, "location", cn.server.settings.json("{\"directory\":${cn.server.opencode_wire.json.quoted(here)}}"))
+        // Never opened with more rights than the settings give.
+        w.rules = cn.server.sessions.new_conversation_rules(app, j.link, here, std.sys.Clock.now() + LOCK_NS) catch { r => fail said(r) }
+        if w.rules is .Some(rules) { cn.server.settings.put(mut sent, "permissions", cn.server.settings.json(cn.server.sessions.permissions.rules_json(rules))) }
     }
     if !(j.method is .Delete) && !((quiet || item) && empty) { w.body = .Some(sent.encode()) }
     w
@@ -316,40 +305,6 @@ fn is_rules(v: std.json.Value) -> bool {
         cn.server.settings.keys_of(r).len() == 3 && cn.server.settings.text_of(r, "action").is_some() && cn.server.settings.text_of(r, "resource").is_some()
             && is_one_of(cn.server.settings.at(r, "effect"), ["allow", "ask", "deny"])
     })
-}
-
-/// A new conversation that must ask first needs rules this server cannot write yet: refused, never
-/// opened with more rights than the settings give (gaps/opencode.md).
-fn check_autonomous(app: cn.server.App) needs { cn.server.Machine } fails { Said } {
-    let no = refused(503, "Conversation permissions unavailable")
-    let ui = app.settings.raw_config_owner("ui") catch { _ => fail no }
-    let set = cn.server.settings.at(ui, "settings")
-    if cn.server.settings.has(set, "newConversationPermissions") && cn.server.settings.text_of(set, "newConversationPermissions") != Option.Some("autonomous") { fail no }
-}
-
-/// The name under which the rules this server wrote for a conversation are kept.
-fn rules_key(record: str) -> str {
-    let os = if std.os.windows() { "win32" } else if std.os.macos() { "darwin" } else { "linux" }
-    std.enc.hex_str(std.crypto.sha256("[\"host:$os\",\"${cn.server.opencode_wire.json.str_or(record, ["id"], "")}\",${cn.server.opencode_wire.json.u64_at(record, ["time", "created"]) ?? 0}]"))
-}
-
-/// Before a turn, rules this server owns follow the configuration. Until it can, a conversation it
-/// supervises gets no message from here.
-fn check_rules(app: cn.server.App, record: str) needs { cn.server.Machine } fails { Said } {
-    let no = refused(503, "Conversation permissions unavailable")
-    let raw = cn.server.opencode_wire.json.raw_at(record, ["permissions"])
-    if raw.is_empty() || raw == "null" { return }
-    let rules = cn.server.settings.json(raw)
-    if !is_rules(rules) { fail no }
-    let all = cn.server.settings.items_of(rules)
-    for i in 1..std.num.max(all.len(), 1) {
-        if !is_ask(all[i - 1], "edit") || !is_ask(all[i], "shell") { continue }
-        let kept = app.settings.private_state_owner("sessionPermissionBlocks") catch { _ => fail no }
-        if cn.server.settings.has(kept, rules_key(record)) { fail no }
-    }
-}
-fn is_ask(r: std.json.Value, action: str) -> bool {
-    cn.server.settings.text_of(r, "action") == Option.Some(action.clone()) && cn.server.settings.text_of(r, "resource") == Option.Some("*") && cn.server.settings.text_of(r, "effect") == Option.Some("ask")
 }
 
 /// Accounts, MCP servers and plugins: their place may be said in the query, a header or the body, always the same.
@@ -444,18 +399,19 @@ fn is_same(a: std.json.Value, b: std.json.Value) -> bool {
 }
 
 /// The conversation, read again: the same one, in the same place, still this workspace's.
-fn Job.recheck(j: Job, app: cn.server.App, record: Record) needs { cn.server.Machine } fails { Said } {
+fn Job.recheck(j: Job, app: cn.server.App, record: Record) -> str needs { cn.server.Machine } fails { Said } {
     let id = j.session ?? ""
     let fresh = j.link.e.record(id, cn.server.opencode_wire.Budget.new()) catch { x => fail if x is .Missing { foreign() } else { of_lookup(id, x) } }
     if !is_same_target(record.text, fresh) { fail foreign() }
     if cn.server.opencode_wire.is_carrier(id, fresh) { fail said(cn.server.opencode_wire.carrier_denied()) }
     if !j.reads(app, record.folder)? { fail foreign() }
+    fresh
 }
 
 /// The checks that only hold while `held` does, then the request itself.
 fn Job.admitted(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Option<Record>, w: Write, move held: cn.server.worktrees.Entered) needs { cn.server.Machine } fails { Said } {
-    let ready = try j.ready(app, record, w)
-    if ready is .Err(x) { leave(app, move held); fail x.clone() }
+    let answer = try j.ready(app, record, w)
+    if answer is .Err(x) { leave(app, move held); fail x.clone() }
     let c = cn.server.opencode_wire.call(j.target_of(w.header.is_some()))
     c.method = j.method
     c.headers = j.headers.clone()
@@ -474,23 +430,36 @@ fn Job.admitted(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Op
     if long { app.open.state.with({ mut tabs => tabs.fence.release_directories(mut held) }) }
     if deletes { app.feed.begin_deletion(j.session ?? "") }
     if a == "fork" { j.source = record.clone() }
+    j.rules = w.rules.clone()
     let sent = try j.dispatch(app, mut ex, c, if a == "generate" { 0 } else if long { LONG_NS } else { DRAIN_NS })
     if deletes { app.feed.settle_deletion(j.session ?? "") }
     leave(app, move held)
     match sent {
-        .Ok(status) => if w.input.is_some() && status >= 200 && status < 300 { let _ = app.last_tabs.set(j.session ?? "", j.workspace) }
+        .Ok(status) => {
+            if status < 200 || status >= 300 { return }
+            if w.input.is_some() { let _ = app.last_tabs.set(j.session ?? "", j.workspace) }
+            // OpenCode took it: a receipt that cannot be kept changes nothing to that.
+            if answer is .Ok(.Some(given)) && record is .Some(r) {
+                cn.server.sessions.confirm_answer(app, j.link, j.workspace, r.folder, given) catch { x => std.sys.Stdio.eprintln("Permission confirmed; receipt persistence failed: ${x.status}") }
+            }
+        }
         .Err(x) => fail Said { sent: true, ..x.clone() }
     }
 }
 
-fn Job.ready(j: Job, app: cn.server.App, record: Option<Record>, w: Write) needs { cn.server.Machine } fails { Said } {
+/// The answer is what an answered permission request becomes once OpenCode takes it.
+fn Job.ready(j: Job, app: cn.server.App, record: Option<Record>, w: Write) -> Option<cn.server.sessions.Answered> needs { cn.server.Machine } fails { Said } {
     for s in w.seen { if (cn.server.opencode.resolve(app, j.workspace, s.0) catch { _ => fail before_send() }) is .Some(o) && o.directory == s.1 { continue }; fail foreign() }
-    if record is .Some(r) { j.recheck(app, r)? }
-    let .Some(data) = w.input else { return }
-    let .Some(r) = record else { return }
+    let given: Option<cn.server.sessions.Answered> = .None
+    if w.review is .Some(review) {
+        let asked = j.reviewed(app, review)?
+        given = .Some(cn.server.sessions.prepare_answer(app, j.link, asked.told([]), w.body ?? "") catch { r => fail said(r) })
+    }
+    if record is .Some(r) { let _ = j.recheck(app, r)? }
+    let .Some(data) = w.input else { return given }
+    let .Some(r) = record else { return given }
     let a = j.action()
     if a != "shell" { cn.server.opencode.check_files(app, j.workspace, j.opened, data) catch { x => fail said(x) } }
-    check_rules(app, r.text)?
     let server = app.settings.raw_config_owner("server") catch { _ => fail refused(502, "session_environment_failed") }
     let vars = cn.server.opencode.session_environment(app.launch.env, server, std.os.windows()) catch { x => fail said(x) }
     let path = "/api/session/"
@@ -498,8 +467,14 @@ fn Job.ready(j: Job, app: cn.server.App, record: Option<Record>, w: Write) needs
     path.push("/environment")
     let put = try j.link.e.fetch(cn.server.opencode_wire.json_call(.Put, path, vars).within(15_000), 1_048_576)
     match put { .Ok(x) => if !x.ok() { fail refused(502, "session_environment_failed") }, .Err(_) => fail refused(502, "session_environment_failed") }
-    // That took time: the conversation may have moved meanwhile.
-    j.recheck(app, r)?
+    // That took time: the conversation may have moved meanwhile, or taken other rules.
+    let fresh = j.recheck(app, r)?
+    let now = cn.server.settings.json(fresh)
+    let rules = cn.server.sessions.permissions.rules_in(cn.server.settings.at(now, "permissions"))
+    if rules is .Some(all) && !cn.server.sessions.permissions.may_be_supervised(all) { return given }
+    cn.server.sessions.refresh_before_send(app, j.link, now) catch { x => fail if x.status == 502 { before_send() } else { said(x) } }
+    let _ = j.recheck(app, r)?
+    given
 }
 
 /// Sends `c`, answers with what OpenCode says, and returns once it has said it all, `drain` after the
@@ -519,10 +494,11 @@ fn Job.dispatch(j: Job, app: cn.server.App, mut ex: cn.server.Ex, c: cn.server.o
             if now >= until || app.stops() { break }
             match parts.recv_timeout(std.num.min(until - now, LOOK_NS)) {
                 .Ok(.Head { status, .. }) => seen.status = status
-                .Ok(.Piece(_)) => ()
-                .Ok(.End) | .Ok(.Lost { .. }) => seen.over = true
+                .Ok(.Piece(bytes)) => if !seen.keep(bytes) { seen.whole = .None }
+                .Ok(.End) => seen.over = true
+                .Ok(.Lost { .. }) => { seen.over = true; seen.whole = .None }
                 .Err(.Timeout) => ()
-                .Err(_) => seen.over = true
+                .Err(_) => { seen.over = true; seen.whole = .None }
             }
         }
         stop.cancel()
@@ -537,7 +513,27 @@ fn Job.dispatch(j: Job, app: cn.server.App, mut ex: cn.server.Ex, c: cn.server.o
     parts.release()
     if seen.status == 401 { let _ = app.opencode.invalidate(j.link.id) }
     end?
+    if seen.over && seen.whole is .Some(held) {
+        j.created(app, std.text.from_utf8_lossy(held))?
+        ex.send(seen.status, "application/json", held)
+    }
     seen.status
+}
+
+/// Notes whose rules a copy or a new conversation has, its caller there or not. One that is not what was asked is not shown.
+fn Job.created(j: Job, app: cn.server.App, text: str) needs { cn.server.Machine } fails { Said } {
+    let here = cn.server.sessions.place(app, j.workspace) catch { r => fail said(r) }
+    let row = cn.server.settings.json(if cn.server.opencode_wire.json.has(text, ["data"]) { cn.server.opencode_wire.json.raw_at(text, ["data"]) } else { text.clone() })
+    if j.source is .Some(from) {
+        if !is_fork_of(text, from.text) { fail foreign() }
+        // Without a record the copy keeps its rules and asks: OpenCode's own news of it is tried next.
+        let _ = try cn.server.sessions.observe_copy(app, j.link, .Some(here.clone()), row, cn.server.settings.json(from.text), cn.server.settings.at(row, "permissions"))
+    }
+    let .Some(rules) = j.rules else { return }
+    let (id, project) = (cn.server.settings.text_of(row, "id") ?? "", cn.server.settings.text_of(row, "projectID") ?? "")
+    if id.is_empty() || project.is_empty() { fail upstream() }
+    let folder = if j.folders.is_empty() { j.opened.service.clone() } else { j.folders[0].clone() }
+    cn.server.sessions.confirm_root(app, here, j.link, id, folder, project, rules) catch { r => fail said(r) }
 }
 
 /// A fork of another conversation than the one asked, or elsewhere, is not shown.
