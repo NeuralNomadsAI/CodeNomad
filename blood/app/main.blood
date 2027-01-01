@@ -1,11 +1,20 @@
-/// `cn.app [ADDRESS [PICTURE.png]]`: opens the window on the server at ADDRESS. PICTURE shows the window as it
-/// is now, for a run on a hidden desktop.
+/// `cn.app [ADDRESS [PICTURE.png]]`: opens the window on the server at ADDRESS, else on this application's
+/// own. PICTURE shows the window as it is now, for a run on a hidden desktop.
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.notifications.ToastSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } {
+            // One window per profile, unless an address names the server.
+            let local = std.sys.Env.arg(0) is .None
+            let profile: Option<cn.app.platform.data_profiles.Profile> = if local { try { .Some(cn.app.platform.boot.profile()?) } catch { _ => .None } } else { .None }
+            let owner: Option<cn.host.second_launch.Owner> = .None
+            if profile is .Some(p) {
+                let claim = cn.app.platform.desktop.scope(p)
+                if cn.host.second_launch.try_focus_existing(claim) { return 0 }
+                owner = cn.host.second_launch.Owner.open(claim)
+            }
             let bus = cn.app.Bus.new()
             let code = scope {
                 let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -14,7 +23,12 @@ pub fn main() -> u8 {
                 let streams = fork { bus.live.serve() }
                 let pins = fork { cn.client.serve_pins() }
                 workers.push_linear(fork { toast_clicks(bus) })
-                let code = window(bus)
+                let launches = fork { answer_launches(owner) }
+                let server = fork { if local { start_local(bus) } }
+                let code = window(bus, owner)
+                if owner is .Some(o) { o.stop() }
+                let _ = std.tasks.Task.join(move launches)
+                std.tasks.Task.cancel(move server)
                 bus.close()
                 let _ = std.tasks.Task.join(move lasting)
                 let _ = std.tasks.Task.join(move streams)
@@ -22,6 +36,7 @@ pub fn main() -> u8 {
                 Vec.drain_with(move workers) { move t => let _ = std.tasks.Task.join(move t) }
                 code
             }
+            if owner is .Some(o) { o.close() }
             bus.release()
             code
         }
@@ -34,6 +49,43 @@ priv fn toast_clicks(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.notifications
     if !(std.os.target() is .Windows) { return }
     while !bus.closed() {
         if cn.host.notifications.next_click(250) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
+    }
+}
+
+/// Brings the window forward for another launch of this profile, until the owner stops.
+priv fn answer_launches(owner: Option<cn.host.second_launch.Owner>) needs { cn.host.second_launch.LaunchSys, cn.host.window.WindowSys } {
+    if owner is .Some(o) { o.serve { _ => { let _ = cn.host.window.raise_window(cn.app.TITLE) } } }
+}
+
+/// Starts or joins this application's own server, again while it can't, and hands it to the link area.
+priv fn start_local(bus: cn.app.Bus) needs { cn.app.Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        let answer: cn.app.link.Msg = match (try { cn.app.platform.boot.local_server({ => std.tasks.scope_cancelled() })? }) {
+            .Ok(b) => try { cn.app.link.read(b)? } catch { e => .Down { why: e.message() ?? "$e" } }
+            .Err(e) => .Down { why: e.message() }
+        }
+        let up = answer is .Up { .. }
+        bus.say(.In { tab: 0, msg: .Link { msg: move answer } })
+        if up { return }
+        std.tasks.sleep(std.time.seconds(30)) ?? return
+    }
+}
+
+/// What the window's state asks of the desktop.
+priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
+    let local = a.cx.backend is .Some(b) && cn.client.loopback_origin(b.base).is_some()
+    let working = false
+    let waiting: u32 = 0
+    for t in a.tabs {
+        for row in t.project.data.sessions.rows {
+            if t.project.data.sessions.is_busy(row.id) { working = true }
+            if t.project.data.sessions.is_unseen(row.id) { waiting += 1 }
+        }
+    }
+    cn.app.platform.desktop.Now {
+        awake: cn.app.platform.desktop.awake(local, a.cx.pref_bool("keepComputerAwake", false), working)
+        waiting
+        label: a.cx.theme.tr("settings.notifications.icon.count").to_owned().replace("{count}", "$waiting")
     }
 }
 
@@ -51,7 +103,7 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys, cn.host.notifications.ToastSys } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
@@ -63,6 +115,7 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
     let posted: Vec<cn.host.notifications.Presented> = Vec.new_linear<cn.host.notifications.Presented>()
     a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
+    let desktop = cn.app.platform.desktop.Keeper.new(if a.cx.store is .Some(s) { s.dir.clone() } else { "" }, cn.app.TITLE)
     let first = true
     let late = false
     while r.next(
@@ -97,8 +150,9 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
         bus.host.store(r.window_handle(front), .Release)
         if first {
             first = false
-            let address = std.sys.Env.arg(0) ?? "http://127.0.0.1:9898"
-            let _ = r.send(mut a, front, .In { tab: 0, msg: .Link { msg: .Connect { address } } }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
+            if std.sys.Env.arg(0) is .Some(address) {
+                let _ = r.send(mut a, front, .In { tab: 0, msg: .Link { msg: .Connect { address } } }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
+            }
         }
         let more = bus.exchange(mut a) { mut a, move m =>
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
@@ -136,8 +190,11 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
                 }
             }
         }
+        desktop.tick(on_desktop(a), a.cx.now)
+        if owner is .Some(o) { o.set_focus_existing(a.cx.pref_bool("focusExistingWindowOnSecondLaunch", false)) }
     }
     Vec.drain_with(move posted) { move shown => shown.hide() }
+    desktop.close()
     0
 }
 

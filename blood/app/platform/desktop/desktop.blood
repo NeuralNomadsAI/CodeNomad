@@ -1,0 +1,123 @@
+/// What the desktop keeps for the window: its place across launches, the wake lock and the single
+/// instance of a profile. The window loop calls `tick`; nothing here touches another installation.
+namespace cn.app.platform.desktop
+
+const FILE: str = "window.json"
+const LIMIT: u64 = 4096
+/// A place is written once it stopped moving.
+const SETTLE_MS: u64 = 500
+const MIN_WIDTH: i32 = 480
+const MIN_HEIGHT: i32 = 360
+const MAX_SIDE: i32 = 16384
+
+/// One window per profile of this application.
+pub fn scope(p: cn.app.platform.data_profiles.Profile) -> str {
+    let digest = cn.app.platform.storage.digest_of(std.bytes.of_str("${p.config_identity}\n${p.key}"))
+    "codenomad-blood-${digest[0..32]}"
+}
+
+/// A session at work on this computer holds it awake, and so does the preference.
+pub fn awake(local: bool, preferred: bool, working: bool) -> bool { local && (preferred || working) }
+
+pub fn encode(p: cn.host.window.Placement) -> str {
+    "{\"x\":${p.x},\"y\":${p.y},\"width\":${p.width},\"height\":${p.height},\"maximized\":${p.maximized}}"
+}
+
+/// `.None` for anything that isn't a place a window can take.
+pub fn decode(text: str) -> Option<cn.host.window.Placement> {
+    let .Ok(v) = try std.json.Value.parse(text) else { return .None }
+    let x = whole(v, "x")?
+    let y = whole(v, "y")?
+    let width = whole(v, "width")?
+    let height = whole(v, "height")?
+    let maximized = cn.client.bool_at(v, "maximized")?
+    if width < MIN_WIDTH || width > MAX_SIDE || height < MIN_HEIGHT || height > MAX_SIDE { return .None }
+    .Some(cn.host.window.Placement { x, y, width, height, maximized })
+}
+
+fn whole(v: std.json.Value, key: str) -> Option<i32> {
+    let n = v.get_view(key)?.as_i64()?
+    if n < -100000 || n > 100000 { return .None }
+    .Some(n.to_i32())
+}
+
+/// What the application asks of the desktop at this turn.
+pub struct Now {
+    /// The computer may not sleep.
+    pub awake: bool
+    /// Conversations that finished unseen, for the taskbar, and how that reads aloud.
+    pub waiting: u32 = 0
+    pub label: str = ""
+}
+
+pub linear struct Keeper {
+    /// Where `window.json` lives, or empty to remember nothing.
+    dir: str
+    title: str
+    restored: bool = false
+    seen: Option<cn.host.window.Placement> = .None
+    saved: Option<cn.host.window.Placement> = .None
+    since: u64 = 0
+    wanted: bool = false
+    awake: Option<cn.host.desktop.KeepAwake>
+    badge: u32 = 0
+}
+
+pub fn Keeper.new(dir: str, title: str) -> Keeper { Keeper { dir: dir.clone(), title: title.clone(), awake: .None } }
+
+/// After each turn of the window loop: puts the window where it was left, then follows it.
+pub fn Keeper.tick(mut k: Keeper, now: Now, now_ms: u64) needs { cn.host.window.WindowSys, cn.host.desktop.DesktopSys, std.sys.Process, std.sys.Fs } {
+    // Asked once per change: a system that cannot hold itself awake is not asked every turn.
+    if now.awake != k.wanted {
+        k.wanted = now.awake
+        k.wake(if now.awake { cn.host.desktop.KeepAwake.acquire("CodeNomad keeping system awake", false) } else { .None })
+    }
+    let .Some(here) = cn.host.window.placement(k.title) else { return }
+    if now.waiting != k.badge {
+        k.badge = now.waiting
+        let _ = cn.host.window.set_badge(k.title, now.waiting, now.label)
+    }
+    if !k.restored {
+        k.restored = true
+        if k.load() is .Some(last) {
+            k.saved = .Some(last)
+            k.seen = .Some(last)
+            if cn.host.window.place(k.title, last) { return }
+            k.saved = .None
+        }
+    }
+    if k.seen != .Some(here) {
+        k.seen = .Some(here)
+        k.since = now_ms
+    } else if now_ms >= k.since + SETTLE_MS {
+        k.write()
+    }
+}
+
+fn Keeper.wake(mut k: Keeper, move next: Option<cn.host.desktop.KeepAwake>) needs { cn.host.desktop.DesktopSys, std.sys.Process } {
+    if move std.mem.replace(mut k.awake, move next) is .Some(held) { held.release() }
+}
+
+/// The window is gone: keeps its last place and lets the system sleep.
+pub fn Keeper.close(move k: Keeper) needs { cn.host.desktop.DesktopSys, std.sys.Process, std.sys.Fs } {
+    k.write()
+    let Keeper { awake, .. } = move k
+    if move awake is .Some(held) { held.release() }
+}
+fn Keeper.load(k: Keeper) -> Option<cn.host.window.Placement> needs { std.sys.Fs } {
+    if k.dir.is_empty() { return .None }
+    let read: Option<Vec<u8>> = try { cn.app.platform.storage.read_file(k.dir, FILE, LIMIT)? } catch { _ => .None }
+    decode(std.text.from_utf8_lossy(read?.view_of()))
+}
+
+/// Best effort: a place that can't be written is only forgotten.
+fn Keeper.write(mut k: Keeper) needs { std.sys.Fs } {
+    if k.dir.is_empty() || k.seen == k.saved { return }
+    let .Some(p) = k.seen else { return }
+    let text = encode(p)
+    try {
+        cn.app.platform.storage.prepare_directory(k.dir)?
+        cn.app.platform.storage.save_file(k.dir, FILE, LIMIT, std.bytes.of_str(text))?
+        k.saved = .Some(p)
+    } catch { _ => () }
+}

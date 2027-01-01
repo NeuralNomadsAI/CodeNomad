@@ -1,0 +1,29 @@
+/// What a bug report says about this client.
+namespace cn.app.platform.diagnostics
+
+pub const RUNTIME: str = "Blood"
+
+pub struct Client {
+    pub os: str
+    pub runtime: str
+    pub platform: str
+    pub context: str
+}
+
+fn system(os: std.os.Os) -> str {
+    match os {
+        .Windows => "Windows"
+        .MacOs => "macOS"
+        .Linux => "Linux"
+        .Wasm => "-"
+    }
+}
+
+pub fn Client.current() -> Client needs { std.sys.Env } {
+    let arch = match std.os.host_arch() {
+        .Some(.X86_64) => "x64"
+        .Some(.Aarch64) => "arm64"
+        .None => "-"
+    }
+    Client { os: "${system(std.os.target())} $arch", runtime: RUNTIME, platform: "desktop", context: "preferences" }
+}

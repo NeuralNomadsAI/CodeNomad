@@ -14,6 +14,17 @@ pub enum Error {
 
 pub fn unavailable(why: str) -> Error { .Unavailable(why.clone()) }
 
+/// What the window says about it.
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Cancelled => "Cancelled"
+        .Stopped => "Desktop server was stopped"
+        .TimedOut { why } => why.clone()
+        .Exited { status } => "Desktop server exited: $status"
+        .Unavailable { why } => why.clone()
+    }
+}
+
 pub struct LaunchConfig {
     pub executable: str
     /// Arguments before `serve`, for an interpreter.

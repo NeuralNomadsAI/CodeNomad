@@ -1,0 +1,45 @@
+/// Against a real server, when `CN_BLOOD_REAL_SERVER` names one. It gets a private home and a
+/// missing OpenCode binary, so it can reach nothing of the user's.
+namespace cn.app.platform.host
+
+@timeout(ms: 180000)
+test "a real server is started, joined, asked and stopped" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }), tls.Disabled, cn.client.Api.Live } {
+        let server = std.sys.Env.var("CN_BLOOD_REAL_SERVER") ?? ""
+        if !server.is_empty() {
+            let dir = std.r#test.TempDir.with_prefix("cn-real")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let root = dir.path()
+            for sub in ["home/AppData/Roaming", "home/AppData/Local", "config", "temp", "working"] {
+                std.sys.Fs.make_dir_all(cn.app.platform.join(root, sub))?
+            }
+            let blocked = cn.app.platform.join(root, "no-opencode").replace("\\", "/")
+            std.sys.write_text(cn.app.platform.join(root, "config/config.yaml"), "{\"server\":{\"opencodeBinary\":\"$blocked\"}}")?
+            let env: Vec<(str, str)> = []
+            for name in ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE"] {
+                if std.sys.Env.var(name) is .Some(value) { env.push((name.clone(), value)) }
+            }
+            for (name, sub) in [("HOME", "home"), ("USERPROFILE", "home"), ("APPDATA", "home/AppData/Roaming"), ("LOCALAPPDATA", "home/AppData/Local"), ("TEMP", "temp"), ("TMP", "temp")] {
+                env.push((name.clone(), cn.app.platform.join(root, sub)))
+            }
+            env.push(("CODENOMAD_REMOTE_CONTROL", "disabled"))
+            let config = LaunchConfig {
+                executable: server
+                working_directory: cn.app.platform.join(root, "working")
+                config_file: cn.app.platform.join(root, "config/config.yaml")
+                profile: "trial-blood"
+                config_identity: "trial"
+                environment: env
+                ephemeral_ports: true
+            }
+            let host = connect_or_start(config, Start {}, { => false })?
+            assert host.signed_in
+            let list = cn.client.ask_json(host.backend, cn.client.get("api/workspaces"))?
+            assert list.is_array()
+            let again = connect_or_start(config, Start {}, { => false })?
+            assert again.start_id == host.start_id
+            assert renew(config.data_dir()) is .Renewed { .. }
+            assert stop_server(config.data_dir(), 15_000)
+        }
+    }
+}

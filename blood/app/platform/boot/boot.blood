@@ -1,0 +1,27 @@
+/// The launch: this application's profile and its own local server.
+namespace cn.app.platform.boot
+
+fn refused(why: str) -> cn.app.platform.host.Error { cn.app.platform.host.unavailable(why) }
+
+/// The profile the environment and the remembered choice select.
+pub fn profile() -> cn.app.platform.data_profiles.Profile needs { std.sys.Env, std.sys.Fs } fails { cn.app.platform.host.Error } {
+    let home = cn.app.platform.data_profiles.home_directory() ?? fail refused("User home directory unavailable")
+    let cwd = try { std.sys.Fs.resolve(".")? } catch { _ => home.clone() }
+    let launch = cn.app.platform.data_profiles.Launch.read(home, cwd)
+    try {
+        let first = cn.app.platform.data_profiles.select(launch, "")?
+        let choices = cn.app.platform.data_profiles.read_choices(first.choices_dir()) ?? ""
+        cn.app.platform.data_profiles.select(launch, choices)?
+    } catch { cn.webview.InvalidProfile {} => fail refused("Invalid profile name") }
+}
+
+/// The signed-in local server, started if none runs. Blocks for as long as the server takes, or
+/// until `stopping` says so.
+pub fn local_server(stopping: || -> bool) -> cn.client.Backend needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } fails { cn.app.platform.host.Error } {
+    let chosen = profile()?
+    let application = try { std.sys.Process.self_path()? } catch { _ => "" }
+    let server = cn.app.platform.host.find_server(std.sys.Env.var("CODENOMAD_BLOOD_SERVER") ?? "", application)
+        ?? fail refused("Desktop server executable unavailable")
+    let config = cn.app.platform.host.LaunchConfig.desktop(server, chosen, std.sys.Env.vars())?
+    cn.app.platform.host.connect_or_start(config, cn.app.platform.host.Start {}, stopping)?.backend
+}

@@ -1,0 +1,16 @@
+namespace cn.app.platform.desktop
+
+test "only a place a window can take is restored" {
+    let p = cn.host.window.Placement { x: -1600, y: 20, width: 1280, height: 800, maximized: true }
+    assert decode(encode(p)) == .Some(p)
+    assert decode("") == .None
+    assert decode("{\"x\":0,\"y\":0,\"width\":100,\"height\":800,\"maximized\":false}") == .None
+    assert decode("{\"x\":0,\"y\":0,\"width\":1280,\"height\":99999999999,\"maximized\":false}") == .None
+}
+
+test "the computer stays awake only for this computer's work or preference" {
+    assert awake(true, true, false)
+    assert awake(true, false, true)
+    assert !awake(true, false, false)
+    assert !awake(false, true, true)
+}
