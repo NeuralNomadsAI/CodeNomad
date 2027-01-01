@@ -5,7 +5,9 @@
 param(
     [switch] $NoBuild,
     [string] $Pictures = (Join-Path ((Test-Path R:\cn-tmp) ? 'R:\cn-tmp' : [IO.Path]::GetTempPath()) "journey-$(Get-Date -Format yyyyMMdd-HHmmss)"),
-    [string] $App = 'R:\cn-blood\out\journey-app.exe'
+    [string] $App = 'R:\cn-blood\out\journey-app.exe',
+    # Another server than try.ps1's, such as the one built from blood\server.
+    [string] $Server
 )
 $ErrorActionPreference = 'Stop'
 $pwsh = (Get-Process -Id $PID).Path
@@ -96,8 +98,9 @@ function App-Process {
 $first = 'First trial session'
 $second = 'Second trial session'
 # try.ps1's inner process owns a Job Object: stopping it stops the server, OpenCode and the application.
-$runner = Start-Process $pwsh -PassThru -WindowStyle Hidden -RedirectStandardOutput "$Pictures\try.log" -RedirectStandardError "$Pictures\try.err" `
-    -ArgumentList '-NoProfile', '-File', "`"$PSScriptRoot\try.ps1`"", '-Inner', '-Root', "`"$root`"", '-App', "`"$App`"", '-Desktop', $desktop
+$arguments = '-NoProfile', '-File', "`"$PSScriptRoot\try.ps1`"", '-Inner', '-Root', "`"$root`"", '-App', "`"$App`"", '-Desktop', $desktop
+if ($Server) { $arguments += '-Server', "`"$Server`"" }
+$runner = Start-Process $pwsh -PassThru -WindowStyle Hidden -RedirectStandardOutput "$Pictures\try.log" -RedirectStandardError "$Pictures\try.err" -ArgumentList $arguments
 try {
     New-Item -ItemType Directory $root -Force | Out-Null
 
