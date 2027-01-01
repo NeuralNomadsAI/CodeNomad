@@ -8,10 +8,12 @@ Rust is the published pre-release `v2.1.2-dev-20261231-014536-bfea9f69`. Blood i
 
 18,893 of them are subagents, in 212 worktrees; ten tabs, and a conversation of 2,000 messages. 1 January 2027, 16:30 to 16:53, one after the other, no build running but a third of the processor taken by other programs. Blood is `38732b99bf` (so with `b5e1b93ac2` and `4194047951`) and the glide of the wheel in the conversation, not landed yet.
 
+The opening and the first two memory lines are newer: same day, 20:30, the processor at 54 %, with the branches `fast-start` and `glyph-memory` of our fork of Blood. Before them, the window was seen after 687 ms and complete after 726 in that same run (about 250 and 300 on a quiet machine), and ten tabs took 307 MB.
+
 | | Blood | Rust |
 | --- | --- | --- |
-| Process to window, ms | 320 | **93** |
-| Process to a complete sign-in screen, ms | 396 | **117** |
+| Process to a window that can be seen, ms | 109 | 113 |
+| Process to a complete sign-in screen, ms | 170 | 198 |
 | Password to the complete screen, ms | 1,161 | **836** |
 | Then until the application rests, s | 11.3 | **5.5** |
 | Longest time without an answer meanwhile, ms | **10** | 34 |
@@ -26,8 +28,8 @@ Rust is the published pre-release `v2.1.2-dev-20261231-014536-bfea9f69`. Blood i
 | A long answer streaming: frames per second | 13 | **60** |
 | the same: % of a core | **5** | 97 |
 | At rest, % of a core: conversation open, after the answer | 0, 0.39 | 0.21, 1.02 |
-| Memory on the sign-in screen, MB private (in RAM) | 223 (173) | 183 (180) |
-| Memory, ten tabs | 312 (215) | **203** (216) |
+| Memory on the sign-in screen, MB private (in RAM) | 193 (**130**) | 183 (185) |
+| Memory, ten tabs | 281 (**172**) | **221** (237) |
 | Memory, heavy conversation open | 325 (208) | **227** (218) |
 | Memory after 15, 30, 45, 60 minutes replayed, private | 413, 423, 435, 441 | 309, 350, 367, 392 |
 | the same, in RAM | **242, 251, 262, 268** | 303, 342, 360, 384 |
@@ -38,12 +40,10 @@ Before `b5e1b93ac2`, on `109ee41cab`, the window did not answer for 15.5 seconds
 
 ## 500 conversations
 
-Ten tabs and the same conversation of 2,000 messages, with long code and 300 tool calls (4.3 MB). 1 January 2027, one run each, nothing else building. Blood is `109ee41cab`.
+Ten tabs and the same conversation of 2,000 messages, with long code and 300 tool calls (4.3 MB). 1 January 2027, one run each, nothing else building. Blood is `109ee41cab`, before our fork: its private memory is about 25 MB lower since.
 
 | | Blood | Rust |
 | --- | --- | --- |
-| Process to window, ms | 254 | **53** |
-| Process to a complete sign-in screen, ms | 301 | **117** |
 | Password to the complete screen with its tabs, ms | 224 | 276 |
 | Longest time without an answer after it, ms | **6** | 34 |
 | Open the heavy conversation: first change, ms | **28** | 51 |
@@ -69,14 +69,25 @@ Ten tabs and the same conversation of 2,000 messages, with long code and 300 too
 ## What they led to
 
 - Blood ended by itself at minute 6 of the hour, on `aed257c252`: it drew a table before laying it out. Fixed in `f5c7383db2`; the whole hour passes since.
-- Start: a `ui` window with one word takes as long to appear as the application, 342 and 351 ms on a busy machine. What Blood loses there is the toolkit's.
+- The opening: `ui` showed nothing until the graphics card's driver had made its device, 230 to 330 ms here. It now draws its first pictures on the processor and moves to the card when it is ready. The move changes no pixel by more than 6 levels of 255.
+- Private memory: `ui` kept four full-size copies of its glyph pages, 40 MB; it now keeps what they hold.
+
+## Where the private memory goes
+
+Blood takes 60 MB more than Rust with ten tabs, and 65 MB less in RAM.
+
+- The card's driver: about 77 MB, which drawing on the processor would save.
+- `ui`: the buffers of a scene, about 30 MB. They double at each power of two of elements.
+- `std`: each thread keeps 2 MB for ever. Ten tabs hold 45 to 68 threads, so about 80 MB. That number is ours: eight workers, and one or two threads for each thing a tab listens to. Holding one thread less per listener gave 2 MB, so it was not kept.
+- `std`: 8 MB from the first string passed to C.
 
 ## Method
 
-`tools/heavy.ps1 -App EXE -Server EXE [-Rust] [-Large]` builds an isolated profile with `tools/try.ps1`, fills it with `tools/heavy-fill.mjs`, always the same, and drives the window, 1400 by 900. `tools/heavy-meter.cs` posts the input, reads the pixels to know when a screen stops changing, asks the window every 20 ms whether it answers, and times frames with a breakpoint on the graphics card's `Present`. Both applications talk to the same Rust server and OpenCode 2.6.7. Start and opening are medians of five launches; the heavy conversation is opened cold.
+`tools/opening.ps1 -Apps EXE,EXE` times the opening: medians of nine starts of each, alternating, with a new profile and the address of a server that does not exist. `tools/heavy.ps1 -App EXE -Server EXE [-Rust] [-Large]` builds an isolated profile with `tools/try.ps1`, fills it with `tools/heavy-fill.mjs`, always the same, and drives the window, 1400 by 900. `tools/heavy-meter.cs` posts the input, reads the pixels to know when a screen stops changing, asks the window every 20 ms whether it answers, and times frames with a breakpoint on the graphics card's `Present`. Both applications talk to the same Rust server and OpenCode 2.6.7. The other starts are medians of five launches; the heavy conversation is opened cold.
 
 ## Limits
 
+- On a hidden desktop nothing reaches a screen: a window counts as seen once Windows no longer hides it. Nobody has yet looked at the new opening on a real one.
 - **Measure only when nothing builds**, which `heavy.ps1` sees to (`quiet.ps1`); it cannot hold the other programs: Rust scrolled the large list at 162 frames per second with nothing else running, at 85 above. The first figures, landed in `53b46e22ae`, shared the machine with other builds and are withdrawn: Rust scrolled at 82 frames per second there and at 239 here.
 - One run of each: a difference under a fifth means nothing.
 - The window is on a hidden desktop and the breakpoint slows each frame, the same for both. Compare the columns; they are not what a user feels.
