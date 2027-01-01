@@ -353,11 +353,11 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
       await proof()
     })
 
-    // A-3: toggling the entry off and back on re-installs it (write, daemon-reload,
-    // enable, reset-failed) without starting it, and the toggle starts from a real
-    // pending failure: the daemon is SIGKILLed so the unit sits failed with nothing
-    // holding the port, and the re-install must clear that failure (install-time
-    // reset-failed) and leave the unit enabled and inactive — install without start.
+    // A-3: the toggle starts from a real pending failure: the daemon is SIGKILLed so
+    // the unit sits failed with nothing holding the port. Enabling against the real
+    // failed state must clear it at install time and leave the unit enabled and
+    // inactive — install without start; toggling off removes, re-enabling re-installs
+    // (write, daemon-reload, enable, reset-failed) without starting it.
     await cleanup.mutate(async () => {
       await verifyManagerEnvironment()
       await verifyOwnedUnit()
@@ -366,9 +366,18 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
       await unitMutation(["kill", "--signal=KILL", "--kill-whom=main", name])
       await stopped(daemon.restarts)
       assert.equal((await show()).ActiveState, "failed", "SIGKILL must leave a real failed state before the toggle")
-      assert.equal(await route(false), "off")
-      await verifyAbsentUnit()
+      // Enable first against the real failure: install-time reset-failed must clear it
+      // without starting the unit.
       assert.equal(await route(true), "on")
+      await verifyOwnedUnit()
+      const cleared = await show()
+      assert.equal(cleared.UnitFileState, "enabled", "enabling against a failed unit must keep it enabled")
+      assert.equal(cleared.ActiveState, "inactive", "install-time reset-failed must clear the failure without starting")
+      assert.equal(cleared.MainPID, "0", "no daemon may run after enabling against a failed unit")
+      await verifyWantsLink()
+      await removeUnit()
+      assert.equal(await route(true), "on")
+      removed = false // The re-install makes the unit file present again for dispose.
       state.proof = await unitProof()
       assert.equal(state.proof?.digest, state.plannedUnit, "the re-installed unit must match the planned digest")
       await verifyLocalProfilePath(receipt, true)
