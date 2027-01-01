@@ -207,6 +207,11 @@ priv fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, pa
         greeted = true
         f.report("connected", .None)
     }
+    // The browser attachment's own events: no reader sees them.
+    if kind == "rpc.experimental.browser.control" {
+        if (try std.json.Value.parse(text)) is .Ok(value) && value.get_view("data") is .Some(data) { app.native_browser.control(link.id, data.to_owned()) }
+        return .None
+    }
     let .Some(ours) = cn.server.sessions.hear(app, link, kind, text) else { return .None }
     text = ours
     if kind == "server.connected" {

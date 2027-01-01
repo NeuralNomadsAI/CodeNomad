@@ -1,0 +1,62 @@
+/// `Host` from the running server: its OpenCode, its open workspaces and the tab each conversation was
+/// last written from.
+namespace cn.server.native_browser
+
+/// Keeps the attachments until the server stops.
+pub fn run(app: cn.server.App) needs { cn.server.Machine } {
+    provide { ServerHost(app) } { serve(app) }
+}
+
+priv fn endpoint(app: cn.server.App, connection: u64) -> Option<cn.server.opencode_wire.Endpoint> {
+    let link = app.opencode.link()?
+    if link.id == connection { .Some(link.e.clone()) } else { .None }
+}
+
+layer ServerHost(app: cn.server.App): Host needs { cn.server.Machine } {
+    fn connection() -> u64 { match app.opencode.link() { .Some(link) => link.id, .None => 0 } }
+
+    fn version(connection: u64) -> Option<str> {
+        let e = endpoint(app, connection)?
+        let got = try e.fetch(cn.server.opencode_wire.call("/api/info").within(4_000), 64 * 1024)
+        let .Ok(reply) = got else { return .None }
+        if !reply.ok() { return .None }
+        cn.server.opencode_wire.json.text_at(reply.body, ["version"])
+    }
+
+    fn directory(connection: u64, session: str) -> Option<str> {
+        let e = endpoint(app, connection)?
+        let got = try e.record(session, cn.server.opencode_wire.Budget.single(5_000))
+        let .Ok(record) = got else { return .None }
+        try { cn.server.opencode_wire.folder(record)? } catch { _ => .None }
+    }
+
+    fn rpc(connection: u64, directory: str, method: str, body: str, timeout_ms: u64, max_bytes: u64) -> Option<(u16, str)> {
+        let e = endpoint(app, connection)?
+        let path = "/api/rpc/experimental.browser/$method?location%5Bdirectory%5D="
+        std.enc.push_percent(mut path, directory, .Component)
+        // Without a limit, the read ends when its task is cancelled.
+        let got = try e.fetch(cn.server.opencode_wire.json_call(.Post, path, body).within(timeout_ms), max_bytes)
+        match got { .Ok(reply) => .Some((reply.status, reply.text())), .Err(_) => .None }
+    }
+
+    fn owners(holders: Vec<str>, directory: str) -> Vec<str> {
+        let daemon: Option<cn.server.opencode_wire.Endpoint> = match app.opencode.link() { .Some(link) => .Some(link.e.clone()), .None => .None }
+        let owned: Vec<str> = []
+        for holder in holders {
+            let found = provide { cn.server.worktrees.Attached(daemon.clone()) } { try cn.server.worktrees.resolve(app, holder, directory, true) }
+            if found is .Ok(.Some(_)) && open_ids(app).contains(holder) { owned.push(holder.clone()) }
+        }
+        owned
+    }
+
+    fn workspaces() -> Vec<str> { open_ids(app) }
+
+    fn last_tab(session: str) -> Option<str> { app.last_tabs.get(session) }
+
+    // The application windows' channel belongs to the automation area, which has not ported it.
+    fn ask_windows(method: str, params: str) -> Vec<str> { [] }
+}
+
+priv fn open_ids(app: cn.server.App) -> Vec<str> {
+    app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] })
+}

@@ -1,0 +1,96 @@
+/// `Host` against a fake OpenCode, and the stream's browser events reaching their attachment.
+namespace cn.server.native_browser
+
+const ATTACHMENT: str = "00000000-0000-4000-8000-000000000001"
+/// The first link's number: the search that finds it takes 1.
+const LINK: u64 = 2
+
+priv fn told(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+
+priv fn joined(parts: Vec<str>) -> str {
+    let out = ""
+    for part in parts { out.push("$part;") }
+    out
+}
+
+priv fn asked_here(app: cn.server.App, folder: str) -> Vec<str> needs { cn.server.Machine } {
+    provide { ServerHost(app) } { asked(LINK, folder) }
+}
+
+/// What `Host` says of the server, then what an unending call does when its task is cancelled.
+priv fn asked(connection: u64, folder: str) -> Vec<str> needs { Host, std.sys.Clock, std.tasks.Tasks } {
+    let out: Vec<str> = []
+    out.push("${Host.connection()}")
+    out.push(Host.version(connection) ?? "-")
+    out.push(Host.directory(connection, "ses_1") ?? "-")
+    out.push(Host.directory(connection, "ses_remote") ?? "-")
+    out.push(Host.version(connection + 1) ?? "-")
+    out.push(match Host.rpc(connection, folder, "state", "{\"input\":{}}", 5_000, 1024) { .Some(a) => "${a.0} ${a.1}", .None => "-" })
+    out.push(joined(Host.owners(["w", "gone"], folder)))
+    out.push(joined(Host.owners(["w"], std.path.join(folder, ".."))))
+    out.push(joined(Host.workspaces()))
+    out.push(Host.last_tab("ses_1") ?? "-")
+    let started = std.sys.Clock.now()
+    scope {
+        let attach = fork { Host.rpc(connection, folder, "attach", "{}", 0, 1024).is_some() }
+        std.sys.Clock.sleep(std.time.millis(200))
+        attach.cancel()
+    }
+    out.push("${std.sys.Clock.now() - started < 3_000_000_000}")
+    out
+}
+
+test "the running server answers for its OpenCode and workspaces, and its stream reaches the attachment" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("browser-host")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let control = "{\"id\":\"e2\",\"type\":\"rpc.experimental.browser.control\",\"data\":{\"type\":\"attached\",\"connectionID\":\"$ATTACHMENT\"}}"
+        let events = "data: {\"id\":\"e1\",\"type\":\"server.connected\",\"data\":{}}\n\ndata: $control\n\n"
+        let place = std.json.Value.Str { value: folder.clone() }.encode()
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", told("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}"))
+            ("/openapi.json", told(cn.server.opencode.declared("", "")))
+            ("/api/event", cn.server.opencode_wire.Told { kind: "text/event-stream", body: events, hold_ms: 8000 })
+            ("/api/session/ses_1", told("{\"id\":\"ses_1\",\"location\":{\"directory\":$place}}"))
+            ("/api/session/ses_remote", told("{\"id\":\"ses_remote\",\"location\":{\"directory\":\"/far\",\"workspaceID\":\"wrk_1\"}}"))
+            ("/api/rpc/experimental.browser/state", told("{}"))
+            ("/api/rpc/experimental.browser/attach", cn.server.opencode_wire.Told { status: 0, hold_ms: 6000 })
+        ])
+        let host = cn.server.opencode.Host.read("")
+        let seen = fake.run({ e =>
+            cn.server.opencode.stopped_cli(dir, e.url)
+            cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+            let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: folder.clone(), temp: host.temp.clone(), opencode: cn.server.opencode.fake_cli(dir).binary })
+            app.open.state.with({ mut tabs =>
+                let _ = try tabs.store.register(cn.server.workspaces.Opening { id: "w", path: folder.clone(), binary: "opencode", location: cn.server.settings.obj() }, "2026-01-01T00:00:00.000Z")
+            })
+            let _ = app.last_tabs.set("ses_1", "w")
+            app.native_browser.register(ATTACHMENT, "ses_1", LINK)
+            let out = scope {
+                let served = fork { app.feed.run(app) }
+                // A reader and an open workspace: the feed follows OpenCode.
+                let _ = app.feed.both.with({ mut b => b.hub.subscribe(true) })
+                app.feed.workspaces(app)
+                let event = "-"
+                for _ in 0..500 {
+                    if app.native_browser.next_control(ATTACHMENT).0 is .Some(.Attached) { event = "attached"; break }
+                    std.sys.Clock.sleep(std.time.millis(10))
+                }
+                let answers = asked_here(app, folder)
+                app.stop()
+                served.join_ok()
+                answers.push(event)
+                answers
+            }
+            app.close()
+            out
+        })
+        let want: Vec<str> = ["2", "2.6.7", folder.clone(), "-", "-", "200 {}", "w;", "", "w;", "w", "true", "attached"]
+        for i in 0..want.len() {
+            let got = if i < seen.len() { seen[i].clone() } else { "missing" }
+            if got != want[i] { std.test.assert_eq_str("answer $i", got, want[i]) }
+        }
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

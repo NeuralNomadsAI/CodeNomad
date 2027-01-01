@@ -305,6 +305,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { app.direct.run(app) })
         tasks.push_linear(fork { cn.server.push.watch(app) })
         tasks.push_linear(fork { app.bridges.run(app) })
+        tasks.push_linear(fork { native_browser.run(app) })
         for t in move tasks { t.join_ok() }
     }
 }
