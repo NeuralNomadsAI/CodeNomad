@@ -439,6 +439,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.V
     let number = s.number
     match name {
         "customize" => layout_popup(s.layout, cx, mut v)
+        "integrations" | "install" => v.scope("plugins", { (move m: cn.app.status.plugins.Msg) -> Msg => .Plugins { number, msg: m } }) { mut v => cn.app.status.plugins.popup(s.plugins, cx, name, mut v) }
         "temporary" => v.scope("temporary", { (move m: cn.app.status.temporary.Msg) -> Msg => .Temporary { msg: m } }) { mut v => cn.app.status.temporary.popup(s.temporary, cx, mut v) }
         "tip" => tip_popup(s.layout, cx, mut v)
         "rename-session" | "delete-session" => v.scope("sessions", { (move m: cn.app.status.sessions.Msg) -> Msg => .Sessions { msg: m } }) { mut v => cn.app.status.sessions.popup(s.sessions, cx, mut v) }

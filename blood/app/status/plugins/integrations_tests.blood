@@ -1,0 +1,19 @@
+namespace cn.app.status.plugins
+
+priv fn jobs(mut a: Apps, move m: AppsMsg) -> u64 {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let t = cn.app.status.Target { session: "ses_1", directory: "/p" }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    apps_update(mut a, cx, t, move m, mut fx)
+    fx.jobs.len()
+}
+
+test "nothing is installed without a yes" {
+    let a = Apps {}
+    let install = Install { id: "blender", name: "Blender", level: .Some(cn.client.settings.integrations.Level.Global) }
+    assert jobs(mut a, .Ask { install }) == 0
+    assert jobs(mut a, .Cancel) == 0 && jobs(mut a, .Confirm) == 0
+    let again = Install { id: "blender", name: "Blender" }
+    assert jobs(mut a, .Ask { install: again }) == 0 && jobs(mut a, .Confirm) == 1
+    assert jobs(mut a, .Confirm) == 0
+}

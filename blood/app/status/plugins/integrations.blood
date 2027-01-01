@@ -1,0 +1,312 @@
+/// Application integrations in the Plugins section: the catalogue, and for the installed ones their
+/// state, their host part and the host attached to this conversation. Nothing is installed unconfirmed.
+namespace cn.app.status.plugins
+
+pub struct Apps {
+    snapshot: Option<cn.client.settings.integrations.Snapshot> = .None
+    /// Of the native ones: what this conversation is attached to, and the hosts offering.
+    links: Vec<Link> = []
+    reading: bool = false
+    busy: bool = false
+    failed: bool = false
+    /// The catalogue or installation waiting for a yes.
+    consent: Option<Install> = .None
+}
+
+pub struct Link {
+    id: str
+    binding: cn.client.settings.integrations.BindingState
+    offers: Vec<cn.client.settings.integrations.HostOffer>
+}
+
+/// `level` none: the application's part on this computer.
+pub struct Install { id: str, name: str, level: Option<cn.client.settings.integrations.Level> = .None, app: str = "", version: str = "" }
+
+pub enum AppsMsg {
+    Read
+    Listed { snapshot: cn.client.settings.integrations.Snapshot, links: Vec<Link> }
+    Failed
+    Catalogue
+    Ask { install: Install }
+    Confirm
+    Cancel
+    Attach { id: str, offer: str }
+    Detach { id: str }
+    /// `said`: the key of what to tell, empty for nothing.
+    Done { said: str }
+}
+
+pub enum AppsJob {
+    Read { directory: str, session: str }
+    Install { directory: str, install: Install }
+    Attach { directory: str, id: str, session: str, offer: str }
+    Detach { directory: str, id: str, session: str }
+}
+
+priv fn read_apps(mut a: Apps, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if a.reading { return }
+    a.reading = true
+    fx.run(.Apps { job: .Read { directory: t.directory.clone(), session: t.session.clone() } })
+}
+
+priv fn apps_update(mut a: Apps, cx: cn.app.Cx, t: cn.app.status.Target, move msg: AppsMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read_apps(mut a, t, mut fx)
+        .Listed { snapshot, links } => {
+            a.reading = false
+            a.failed = false
+            a.snapshot = .Some(snapshot)
+            a.links = links
+        }
+        .Failed => {
+            a.reading = false
+            a.failed = true
+        }
+        .Catalogue => {
+            fx.popup("integrations", .Dialog)
+            read_apps(mut a, t, mut fx)
+        }
+        .Ask { install } => {
+            if a.busy { return }
+            a.consent = .Some(install)
+            fx.act(.ClosePopup)
+            fx.popup("install", .Dialog)
+        }
+        .Cancel => {
+            a.consent = .None
+            fx.act(.ClosePopup)
+        }
+        .Confirm => {
+            let .Some(install) = std.mem.replace(mut a.consent, .None) else { return }
+            fx.act(.ClosePopup)
+            a.busy = true
+            fx.run(.Apps { job: .Install { directory: t.directory.clone(), install } })
+        }
+        .Attach { id, offer } => {
+            if a.busy { return }
+            a.busy = true
+            fx.run(.Apps { job: .Attach { directory: t.directory.clone(), id, session: t.session.clone(), offer } })
+        }
+        .Detach { id } => {
+            if a.busy { return }
+            a.busy = true
+            fx.run(.Apps { job: .Detach { directory: t.directory.clone(), id, session: t.session.clone() } })
+        }
+        .Done { said } => {
+            a.busy = false
+            if !said.is_empty() { fx.act(.Notify { text: cx.theme.tr(said).to_owned() }) }
+            read_apps(mut a, t, mut fx)
+        }
+    }
+}
+
+/// What an installed integration says of itself, and the one thing to do about it.
+priv fn apps_row(a: Apps, cx: cn.app.Cx, e: view cn.client.settings.integrations.IntegrationView, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let label = cn.app.status.label(cx, mut v)
+    let muted = cn.app.status.muted(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    let app: str = e.app_name.clone()
+    let id: str = e.id.clone()
+    let named: Vec<(str, str)> = [("app", app.clone())]
+    v.col(id, ui.Box { gap: 2.0 }) { mut v =>
+        v.text_box("name", e.display_name, .Fill, .Hug, label)
+        if e.state != .Ok {
+            let key = match e.state {
+                .Inactive => "integrations.line.inactive"
+                .Failed => "integrations.line.failed"
+                .NonConforming => "integrations.state.nonConforming"
+                .Unsupported => "integrations.line.unsupported"
+                _ => "integrations.line.unknown"
+            }
+            v.text_box("line", t.tr(key), .Fill, .Hug, if e.state == .Failed || e.state == .NonConforming { bad } else { muted })
+            return
+        }
+        let status = e.status
+        let host: Option<cn.client.settings.integrations.HostState> = if status is .Some(s) && s.host is .Some(h) { .Some(h.state) } else { .None }
+        let offers: u64 = if status is .Some(s) && s.connection is .Some(c) { c.offers ?? 0 } else { 0 }
+        if e.family != .Native {
+            let key = if offers == 1 { "integrations.connection.offers.one" } else if offers > 1 { "integrations.connection.offers.other" } else { "integrations.connection.absent" }
+            v.text_box("line", t.fill(key, [("app", app.clone()), ("count", "$offers")]), .Fill, .Hug, muted)
+            return
+        }
+        let link = a.links.find_index { l => l.id == id }
+        // An attached host can be detached whatever the host says now.
+        if link is .Some(i) && a.links[i].binding is .Attached(name) {
+            v.text_box("line", t.fill("integrations.line.attached", [("document", name.clone())]), .Fill, .Hug, muted)
+            cn.app.status.button(cx, mut v, "detach", t.tr("integrations.detachConversation"), !a.busy, .Apps { msg: .Detach { id: id.clone() } })
+            return
+        }
+        let key = match host {
+            .Some(.Unsupported) => "integrations.line.unsupported"
+            .Some(.Absent) => "integrations.attention.hostAbsent"
+            .Some(.Outdated) => "integrations.attention.hostOutdated"
+            .Some(.Incompatible) => "integrations.attention.incompatible"
+            .Some(.Unknown) => "integrations.connection.hostClosed"
+            _ => if offers == 0 { "integrations.connection.noOffer" } else { "" }
+        }
+        if !key.is_empty() {
+            v.text_box("line", t.fill(key, named), .Fill, .Hug, muted)
+        } else if link is .Some(i) {
+            for o in a.links[i].offers {
+                if !o.protocol_ok { continue }
+                let document: str = if o.document is .Some(d) { d.clone() } else { o.label.clone() }
+                cn.app.status.button(cx, mut v, o.offer_id, t.fill("integrations.line.attachOne", [("document", document)]), !a.busy, .Apps { msg: .Attach { id: id.clone(), offer: o.offer_id.clone() } })
+            }
+        }
+        if status is .Some(s) && s.host is .Some(h) && h.state != .Unsupported && !s.version.is_empty() && !e.ambiguous {
+            let act = match h.action {
+                .Some(.Install) => "integrations.installHost.install"
+                .Some(.Update) => "integrations.installHost.update"
+                .None => "integrations.installHost.reinstall"
+            }
+            let install = Install { id: id.clone(), name: e.display_name.clone(), app: app.clone(), version: s.version.clone() }
+            cn.app.status.button(cx, mut v, "host", t.tr(act), !a.busy, .Apps { msg: .Ask { install } })
+        }
+    }
+}
+
+priv fn apps_draw(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let bad = cn.app.status.warn(cx, mut v)
+    if a.failed { v.text("apps-failed", cx.theme.tr("integrations.line.failed"), bad) }
+    if a.snapshot is .Some(x) {
+        for i in 0..x.integrations.len() {
+            if x.integrations[i].recognized() { apps_row(a, cx, x.integrations[i], mut v) }
+        }
+    }
+    cn.app.status.button(cx, mut v, "add", cx.theme.tr("integrations.add"), true, .Apps { msg: .Catalogue })
+}
+
+priv fn catalogue_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let label = cn.app.status.label(cx, mut v)
+    let muted = cn.app.status.muted(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    v.col("catalogue", ui.Box { w: .Fixed(460.0), gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", t.tr("integrations.catalog.title"), label)
+        let .Some(x) = a.snapshot else {
+            v.text("wait", t.tr(if a.failed { "integrations.line.failed" } else { "rune.loading" }), muted)
+            return
+        }
+        if x.catalog_state != .Fresh { v.text_box("stale", t.tr(if x.catalog_state == .Stale { "integrations.catalogStale" } else { "integrations.catalogUnavailable" }), .Fill, .Hug, bad) }
+        let tag: str = t.catalogue.locale.tag()
+        let some = false
+        v.scroll("list", ui.Box { h: .Fixed(320.0) }) { mut v =>
+            for i in 0..x.integrations.len() {
+                let e: view cn.client.settings.integrations.IntegrationView = x.integrations[i]
+                if !e.installable() { continue }
+                some = true
+                v.col(e.id, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                    let family = match e.family { .Native => "integrations.catalog.family.native", .VendorMcp => "integrations.catalog.family.vendor-mcp", .Api => "integrations.catalog.family.api" }
+                    v.text_box("name", "${e.display_name} · ${t.tr(family)}", .Fill, .Hug, label)
+                    let at = e.summary.find_index({ s => s.0 == tag })
+                    let english = e.summary.find_index({ s => s.0 == "en" })
+                    let k: Option<u64> = if at is .Some(i) { .Some(i) } else { english }
+                    if k is .Some(i) { v.text_box("summary", e.summary[i].1, .Fill, .Hug, muted) }
+                    v.row("levels", ui.Box { gap: 6.0 }) { mut v =>
+                        for level in [cn.client.settings.integrations.Level.Global, .Project] {
+                            if level == .Project && e.family == .Native { continue }
+                            let scope = t.tr(if level == .Global { "instanceServiceStatus.plugins.scope.global" } else { "instanceServiceStatus.plugins.scope.project" })
+                            let install = Install { id: e.id.clone(), name: e.display_name.clone(), level: .Some(level) }
+                            cn.app.status.button(cx, mut v, level.key(), "${t.tr("integrations.catalog.install")} · $scope", !a.busy, .Apps { msg: .Ask { install } })
+                        }
+                    }
+                }
+            }
+            if !some { v.text("all", t.tr("integrations.catalog.allInstalled"), muted) }
+        }
+    }
+}
+
+priv fn consent_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(i) = a.consent else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let label = cn.app.status.label(cx, mut v)
+    let muted = cn.app.status.muted(cx, mut v)
+    let (title, message, confirm): (str, str, str) = match i.level {
+        .Some(level) => {
+            let scope: str = t.tr(if level == .Global { "instanceServiceStatus.plugins.scope.global" } else { "instanceServiceStatus.plugins.scope.project" }).to_owned()
+            let text = t.fill("integrations.install.confirm", [("name", i.name.clone()), ("scope", scope)])
+            if level == .Project { text = "$text\n${t.tr("instanceServiceStatus.plugins.sources.projectWarning")}" }
+            (t.tr("integrations.install.title").to_owned(), text, t.tr("integrations.catalog.install").to_owned())
+        }
+        .None => {
+            let act: str = t.tr("integrations.installHost.install").to_owned()
+            (act.clone(), t.fill("integrations.installHost.warning", [("app", i.app.clone()), ("name", i.name.clone()), ("version", i.version.clone())]), act)
+        }
+    }
+    v.col("install", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", title, label)
+        v.text_box("message", message, .Fill, .Hug, muted)
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.status.button(cx, mut v, "cancel", t.tr("sessionList.delete.cancelLabel"), true, .Apps { msg: .Cancel })
+            cn.app.status.button(cx, mut v, "confirm", confirm, true, .Apps { msg: .Confirm })
+        }
+    }
+}
+
+priv fn read_links(b: cn.client.Backend, directory: str, session: str, x: view cn.client.settings.integrations.Snapshot) -> Vec<Link> needs { cn.client.Api } {
+    let links: Vec<Link> = []
+    for e in x.integrations {
+        if !e.recognized() || e.family != .Native || e.state != .Ok { continue }
+        let binding = cn.client.settings.integrations.read_binding(b, directory, e.id, session)
+        let offers = try { cn.client.settings.integrations.list_hosts(b, directory, e.id)? } catch { _ => [] }
+        links.push(Link { id: e.id.clone(), binding, offers })
+    }
+    links
+}
+
+priv fn installed(b: cn.client.Backend, directory: str, i: Install) -> str needs { cn.client.Api } {
+    if i.level is .Some(level) {
+        return try {
+            cn.client.settings.integrations.install_catalog(b, directory, i.id, level)?
+            "integrations.message.installRequested"
+        } catch {
+            cn.client.settings.integrations.IntegrationError.Code(code) => if code == "global-only" { "integrations.section.scopeGlobalOnly" } else { "integrations.install.error" },
+            _ => "integrations.install.error"
+        }
+    }
+    try {
+        match cn.client.settings.integrations.install_host(b, directory, i.id)? {
+            .Installed => "integrations.installHost.installed"
+            .Updated => "integrations.installHost.updated"
+            .Unchanged => "integrations.installHost.unchanged"
+            .Refused => "integrations.installHost.refused"
+            .Failed => "integrations.installHost.failed"
+        }
+    } catch {
+        cn.client.settings.integrations.IntegrationError.Code(code) => if code == "unsupported" { "integrations.installHost.unsupported" } else { "integrations.installHost.error" },
+        _ => "integrations.installHost.error"
+    }
+}
+
+priv fn apps_work(move job: AppsJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { directory, session } => match move (try cn.client.settings.integrations.load(b, directory, false)) {
+            .Ok(snapshot) => {
+                let links = read_links(b, directory, session, snapshot)
+                tell(.Apps { msg: .Listed { snapshot, links } })
+            }
+            .Err(_) => tell(.Apps { msg: .Failed })
+        }
+        .Install { directory, install } => tell(.Apps { msg: .Done { said: installed(b, directory, install) } })
+        .Attach { directory, id, session, offer } => {
+            let said: str = try {
+                match cn.client.settings.integrations.attach_host(b, directory, id, session, offer)? {
+                    .Attached => ""
+                    .Busy => "integrations.outcome.busy"
+                    .Gone => "integrations.outcome.gone"
+                    .Refused => "integrations.outcome.refused"
+                }
+            } catch { _ => "integrations.outcome.refused" }
+            tell(.Apps { msg: .Done { said } })
+        }
+        .Detach { directory, id, session } => {
+            let said: str = try {
+                let _ = cn.client.settings.integrations.detach_host(b, directory, id, session)?
+                ""
+            } catch { _ => "integrations.outcome.refused" }
+            tell(.Apps { msg: .Done { said } })
+        }
+    }
+}

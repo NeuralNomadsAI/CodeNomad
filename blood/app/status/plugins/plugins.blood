@@ -1,5 +1,5 @@
-/// The plugins of the project's folder, each switched for this project.
-/// Sources, updates and integrations are managed elsewhere.
+/// The plugins of the project's folder, each switched for this project, and the application
+/// integrations. Plugin sources and updates are managed elsewhere.
 namespace cn.app.status.plugins
 
 pub struct State {
@@ -9,6 +9,7 @@ pub struct State {
     failed: bool = false
     busy: Vec<str> = []
     error: str = ""
+    apps: Apps = Apps {}
 }
 
 pub enum Msg {
@@ -18,16 +19,18 @@ pub enum Msg {
     Unsupported
     Toggle { id: str, enabled: bool }
     Toggled { id: str, error: str }
+    Apps { msg: AppsMsg }
 }
 
 pub enum Job {
     Read { directory: str }
     Toggle { directory: str, id: str, enabled: bool }
+    Apps { job: AppsJob }
 }
 
 pub fn visible(s: State) -> bool {
-    if s.unsupported { return false }
-    s.failed || (s.snapshot is .Some(x) && !x.controls.is_empty())
+    let plugins = !s.unsupported && (s.failed || (s.snapshot is .Some(x) && !x.controls.is_empty()))
+    plugins || s.apps.snapshot is .Some(_)
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -58,6 +61,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Ms
             if !error.is_empty() { s.error = cx.theme.tr(error).to_owned() }
             read(mut s, t, mut fx)
         }
+        .Apps { msg } => apps_update(mut s.apps, cx, t, move msg, mut fx)
     }
 }
 
@@ -67,10 +71,14 @@ priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>)
     fx.run(.Read { directory: t.directory.clone() })
 }
 
-pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) { read(mut s, t, mut fx) }
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    read(mut s, t, mut fx)
+    read_apps(mut s.apps, t, mut fx)
+}
 
 pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if shown && (name.starts_with("plugin.") || name == "plugins.changed") { read(mut s, t, mut fx) }
+    if shown && cn.client.settings.integrations.is_refresh_event(name) { read_apps(mut s.apps, t, mut fx) }
 }
 
 pub fn summary(s: State, _cx: cn.app.Cx) -> Option<str> {
@@ -86,7 +94,10 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if s.failed { v.text("failed", cx.theme.tr("instanceServiceStatus.plugins.errors.load"), bad) }
     if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, bad) }
     cn.app.status.button(cx, mut v, "refresh", cx.theme.tr("instanceServiceStatus.plugins.refresh"), !s.reading, .Read)
-    let .Some(x) = s.snapshot else { return }
+    let .Some(x) = s.snapshot else {
+        apps_draw(s.apps, cx, mut v)
+        return
+    }
     if x.controls.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
     for i in 0..x.controls.len() {
         let c: view cn.client.plugins.Control = x.controls[i]
@@ -98,6 +109,11 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { id: c.id.clone(), enabled: !on })
         }
     }
+    apps_draw(s.apps, cx, mut v)
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    if name == "integrations" { catalogue_popup(s.apps, cx, mut v) } else { consent_popup(s.apps, cx, mut v) }
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
@@ -108,6 +124,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 .None => Msg.Unsupported
             }
         } catch { _ => .ListFailed })
+        .Apps { job } => apps_work(move job, b, tell)
         .Toggle { directory, id, enabled } => {
             let error = try {
                 let _ = cn.client.plugins.set_activation(b, directory, id, .Project, enabled, false)?
