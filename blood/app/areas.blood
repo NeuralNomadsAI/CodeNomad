@@ -171,7 +171,11 @@ pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>)
 pub fn update_tab(mut t: Tab, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>) {
     let tab = t.project.tab
     match move msg {
-        .State { msg } => { let f = Fx.new<cn.app.state.Msg, cn.app.state.Job>(); cn.app.state.update(mut t.project, cx, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .State { msg: m } }, { move j => .State { job: j } }) }
+        .State { msg } => {
+            let f = Fx.new<cn.app.state.Msg, cn.app.state.Job>(); cn.app.state.update(mut t.project, cx, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .State { msg: m } }, { move j => .State { job: j } })
+            // The dock shows what the state holds.
+            let g = Fx.new<cn.app.agent.Msg, cn.app.agent.Job>(); cn.app.agent.sync(mut t.agent, t.project, mut g); out.take(move g, tab, t.project.backend, { move m => .Agent { msg: m } }, { move j => .Agent { job: j } })
+        }
         .Sidebar { msg } => { let f = Fx.new<cn.app.sidebar.Msg, cn.app.sidebar.Job>(); cn.app.sidebar.update(mut t.sidebar, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Sidebar { msg: m } }, { move j => .Sidebar { job: j } }) }
         .Chat { msg } => { let f = Fx.new<cn.app.chat.Msg, cn.app.chat.Job>(); cn.app.chat.update(mut t.chat, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Chat { msg: m } }, { move j => .Chat { job: j } }) }
         .Composer { msg } => { let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>(); cn.app.composer.update(mut t.composer, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } }) }

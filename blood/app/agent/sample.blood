@@ -1,11 +1,12 @@
 /// The pending requests the application's sample picture shows.
 namespace cn.app.agent
 
-pub fn sample() -> Loaded {
+pub fn sample() -> cn.app.state.Asks {
     let permission = r##"{"data":[{"id":"per_1","sessionID":"ses_1","action":"edit","resources":["src/shell/shortcuts.rs"],"save":["src/shell/*"],"metadata":{"filePath":"src/shell/shortcuts.rs","diff":"@@ -10,4 +10,5 @@\n fn dock_keys_blocked(s: &State) -> bool {\n-    s.screen.is_launcher()\n+    s.screen.is_launcher()\n+        || modal_open(s)\n }"}}]}"##
     let question = r##"{"data":[{"id":"frm_1","sessionID":"ses_1","title":"Which store should the drafts use?","metadata":{"kind":"question","tool":{"messageID":"msg_1","id":"call_1"}},"fields":[{"key":"q0","type":"string","title":"Store","custom":true,"options":[{"value":"memory","label":"Memory","description":"Lost when the tab closes"},{"value":"server","label":"Server"}]}]}]}"##
     let rows = cn.client.agent_permissions.parse_page(permission, "ses_1") catch { _ => cn.client.agent_permissions.PermissionList {} }
     let forms: Vec<cn.client.agent_api.Form> = []
     if (try std.json.Value.parse(question)) is .Ok(value) { forms = cn.client.agent_api.forms(value, "ses_1") catch { _ => [] } }
-    Loaded { permissions: .Some(rows.rows), forms: .Some(cn.client.agent_api.FormsSnapshot { forms: forms, external_permissions_known: true, external_permissions_complete: true }) }
+    for x in mut forms { x.owner = .OtherSession("ses_1") }
+    cn.app.state.Asks { session: "ses_1", permissions: rows.rows, forms }
 }

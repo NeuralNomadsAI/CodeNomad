@@ -21,10 +21,11 @@ priv fn tab(r: cn.app.testing.Rig) -> u64 { r.tab().project.tab }
 
 priv fn tell(mut r: cn.app.testing.Rig, move msg: cn.app.agent.Msg) { r.tell(tab(r), .Agent { msg }) }
 
-/// The answer to the last read.
+/// The answer to the open conversation's last read.
 priv fn loaded(mut r: cn.app.testing.Rig, permissions_json: str, forms_json: str) {
-    let read = r.tab().agent.read
-    tell(mut r, .Loaded { read, loaded: cn.app.agent.Loaded { permissions: .Some(permissions(permissions_json)), forms: .Some(cn.client.agent_api.FormsSnapshot { forms: questions(forms_json), external_permissions_known: true, external_permissions_complete: true }) } })
+    let forms = questions(forms_json)
+    for x in mut forms { x.owner = .OtherSession("ses_a") }
+    r.tell(tab(r), .State { msg: .Asked { asks: cn.app.state.Asks { session: "ses_a", permissions: permissions(permissions_json), forms } } })
 }
 
 priv fn open(permissions_json: str, forms_json: str) -> cn.app.testing.Rig {
@@ -68,6 +69,8 @@ test "a reply leaves once: a second click, key or an older frame sends nothing, 
     // A read that started before the answer was confirmed still lists the request.
     tell(mut r, .Replied { key: "p:per_1", outcome: .Done })
     assert r.tab().agent.permissions.is_empty()
+    loaded(mut r, REQUEST, "")
+    assert r.tab().agent.permissions.is_empty() && !r.tab().project.data.pending.asks("ses_a")
 }
 
 test "an unconfirmed reply is never sent again by itself; the lane reopens once the queue is read" {
@@ -106,7 +109,6 @@ test "an input drawn before the request changed does nothing" {
         let r = open(REQUEST, "")
         let serial = r.tab().agent.serial
         let once = decision(r, "once")
-        tell(mut r, .Refresh)
         loaded(mut r, next, "")
         r.app.work.clear()
         r.click(once)
@@ -274,16 +276,15 @@ test "a key never sends a Question left blank; the button does" {
     r.click(request(r).child("answers").child("submit"))
     assert sent(r) == ["answer {}"]
 }
-test "lost events and a new connection read again, and what was typed stays" {
-    let r = open("", TWO_QUESTIONS)
+test "nothing is answered between a lost connection and the next read, and what was typed stays" {
+    let r = two()
     r.input(.Focus { id: card(r, 0, 0) })
-    press(mut r, 'é')
-    r.app.work.clear()
-    r.send(.Event { event: .Gap })
-    assert r.tab().agent.reading
+    press(mut r, '2')
     r.send(.Event { event: .Offline })
     r.send(.Event { event: .Online })
+    assert !r.tab().agent.known
     loaded(mut r, "", TWO_QUESTIONS)
+    assert r.tab().agent.known
     assert r.tab().agent.drafts.get_view("frm_2\nq0") is .Some(d) && d.choice == .Some("b")
 }
 
@@ -310,13 +311,10 @@ test "no dock key acts while the composer has the keyboard" {
     }
 }
 
-test "permission and form events read the queues again, one read at a time" {
-    let r = open("", "")
-    for (kind, reads) in [("session.idle", 0u64), ("permission.asked", 1), ("form.created", 1)] {
-        let .Ok(data) = try std.json.Value.parse("{\"event\":{\"type\":\"$kind\"}}") else { continue }
-        r.send(.Event { event: .Server { topic: "instance.event", workspace: "ws1", data } })
-        assert r.app.work.len() == reads
-    }
+test "a run which stops takes its requests with it" {
+    let r = open(REQUEST, "")
+    r.hears("session.execution.interrupted", "{\"sessionID\":\"ses_a\"}")
+    assert r.app.work.any({ w => w.job is .State { job } && job is .Asks { .. } })
     loaded(mut r, "", "")
-    assert r.app.work.len() == 2
+    assert r.tab().agent.permissions.is_empty()
 }

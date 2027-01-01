@@ -12,10 +12,13 @@ pub const ARRIVAL_MS: i64 = 800
 /// How long a key must stay still before it answers again: longer than a keyboard waits to repeat.
 pub const HELD_MS: i64 = 1100
 
-/// A reply in flight, or unconfirmed until a read numbered `failed` or later says where it stands.
+/// A reply in flight, or unconfirmed until a read started after it failed says where it stands.
 @derive(Eq, Show)
 pub struct Sent {
     pub key: str
+    /// The conversation which asked.
+    pub session: str
+    /// The number of the last read started when it failed.
     pub failed: Option<u64> = .None
 }
 
@@ -47,16 +50,16 @@ pub struct State {
     /// The open conversation, empty when none.
     session: str = ""
     online: bool = true
-    read: u64 = 0
-    /// One read at a time; what arrives meanwhile asks for one more.
-    reading: bool = false
-    again: bool = false
-    perm_known: bool = false
-    form_known: bool = false
+    /// The open conversation's requests were read, by a read numbered above `floor`.
+    known: bool = false
+    /// Reads started before the connection was lost.
+    floor: u64 = 0
+    /// The `rev` of the shared requests shown here.
+    seen: Option<u64> = .None
+    /// How each listed permission read, so that one read in full stays while it reads the same.
+    listed: Map<str, str> = Map.new<str, str>()
     perm_sent: Option<Sent> = .None
     form_sent: Option<Sent> = .None
-    /// Answered requests, by the number of the last read started before the answer was confirmed.
-    settled: Map<str, u64> = Map.new<str, u64>()
     perm_error: bool = false
     /// The server's words on a refused answer, or empty.
     form_error: Option<str> = .None
@@ -76,9 +79,6 @@ pub struct State {
     drafts: Map<str, Draft> = Map.new<str, Draft>()
     /// The last answer's values the server alone judges.
     unjudged: Vec<Unjudged> = []
-    /// Where the other sessions' requests were found, and where the next sweep resumes.
-    directories: Map<str, str> = Map.new<str, str>()
-    scan: cn.client.agent_api.ScanState = cn.client.agent_api.ScanState {}
     /// The page of the patch on screen, and whether its last page has been shown.
     page: u64 = 0
     reviewed: bool = false
@@ -94,10 +94,8 @@ struct Unjudged {
 }
 
 pub enum Msg {
-    Refresh
     /// Shows this request, `permission_key` or `form_key`, unfolded: now, or once it is listed.
     Reveal { key: str }
-    Loaded { read: u64, loaded: Loaded }
     Replied { key: str, outcome: Outcome }
     Detail { key: str, permission: Option<cn.client.agent_api.Permission> }
     Armed { serial: u64 }
@@ -125,15 +123,6 @@ pub enum Msg {
     Cancel { serial: u64 }
 }
 
-/// What the server lists. A part that could not be read is absent.
-pub struct Loaded {
-    /// The session's own queue.
-    pub permissions: Option<Vec<cn.client.agent_api.Permission>> = .None
-    /// The session's forms, then what the rest of the workspace is waiting for.
-    pub forms: Option<cn.client.agent_api.FormsSnapshot> = .None
-    pub scan: cn.client.agent_api.ScanState = cn.client.agent_api.ScanState {}
-}
-
 @derive(Eq, Show)
 pub enum Outcome {
     Done
@@ -144,24 +133,17 @@ pub enum Outcome {
 }
 
 pub enum Job {
-    Read { read: u64, session: str, scan: cn.client.agent_api.ScanState }
     Reply { key: str, reply: cn.client.agent_api.PermissionReply }
     Answer { key: str, session: str, action: cn.client.agent_api.Action, local_times: Vec<str> }
     Detail { key: str, session: str, id: str }
 }
 
 pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
-    s.follow(p)
+    sync(mut s, p, mut fx)
     match move msg {
-        .Refresh => s.refresh(p, mut fx)
         .Reveal { key } => {
             s.wanted = key
-            s.refresh(p, mut fx)
-        }
-        .Loaded { read, loaded } => if read == s.read {
-            s.reading = false
-            s.apply(read, move loaded)
-            if s.again { s.refresh(p, mut fx) }
+            s.ask(s.session, mut fx)
         }
         .Replied { key, outcome } => s.replied(p, key, move outcome, mut fx)
         .Detail { key, permission } => s.detailed(key, move permission)
@@ -198,63 +180,77 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
 }
 
 pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
-    s.follow(p)
     match e {
-        .Online => {
-            s.online = true
-            s.refresh(p, mut fx)
-        }
+        .Online => s.online = true
         .Offline => {
             s.online = false
-            s.perm_known = false
-            s.form_known = false
-        }
-        .Session | .Gap => s.refresh(p, mut fx)
-        .Server { topic, data, .. } => {
-            // OpenCode's own events arrive wrapped.
-            let name: str = if topic == "instance.event" { (cn.client.str_at(data, "event.type") ?? "").to_owned() } else { topic.clone() }
-            if name.starts_with("permission.") || name.starts_with("form.") { s.refresh(p, mut fx) }
+            s.floor = p.data.pending.issued
         }
         _ => ()
     }
-    s.present(mut fx)
+    sync(mut s, p, mut fx)
 }
 
 pub fn permission_key(id: str) -> str { "p:$id" }
 pub fn form_key(id: str) -> str { "f:$id" }
 
-fn State.follow(mut s: State, p: cn.app.Project) {
+/// Brings the dock up to what `app/state` holds: the requests of the project's conversations.
+pub fn sync(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let session: str = if p.session is .Some(open) { open.clone() } else { "" }
-    if session == s.session { return }
-    s.session = session
-    s.reading = false
-    s.again = false
-    // The other conversation's queues: what was read of this one says nothing about it.
-    s.perm_known = false
-    s.form_known = false
-    s.perm_error = false
-    s.form_error = .None
-    // A request which now belongs to another conversation must not stay unfolded, under the keys.
-    s.selected = ""
-    s.explicit = false
+    if session != s.session {
+        s.session = session
+        s.seen = .None
+        s.perm_error = false
+        s.form_error = .None
+        // A request which now belongs to another conversation must not stay unfolded, under the keys.
+        s.selected = ""
+        s.explicit = false
+    }
+    let read = p.data.pending.read
+    s.known = s.online && read > s.floor
+    if s.seen != .Some(p.data.pending.rev) {
+        s.seen = .Some(p.data.pending.rev)
+        s.list(p)
+    }
+    // Unconfirmed replies: the lane reopens once the conversation has been read since.
+    if s.known && s.perm_sent is .Some(q) && q.failed is .Some(at) && read > at { s.perm_sent = .None }
+    if s.known && s.form_sent is .Some(q) && q.failed is .Some(at) && read > at { s.form_sent = .None }
+    s.present(mut fx)
 }
 
-fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
-    s.follow(p)
-    if s.reading {
-        s.again = true
-        return
-    }
-    s.again = false
-    s.read += 1
+fn State.list(mut s: State, p: cn.app.Project) {
+    let permissions: Vec<cn.client.agent_api.Permission> = []
+    let forms: Vec<cn.client.agent_api.Form> = []
+    let listed = Map.new<str, str>()
     // The dock belongs to an open conversation.
-    if s.session.is_empty() {
-        s.permissions.clear()
-        s.forms.clear()
-        return
+    if !s.session.is_empty() {
+        for x in p.data.pending.permissions {
+            let row: view cn.client.agent_api.Permission = x
+            let now = reads_as(row)
+            let full: Option<u64> = if s.listed.get_view(row.id) is .Some(before) && before == now {
+                s.permissions.find_index({ have => have.id == row.id })
+            } else {
+                .None
+            }
+            listed.insert(row.id.clone(), now)
+            permissions.push(if full is .Some(i) { s.permissions[i].clone() } else { x.clone() })
+        }
+        for x in p.data.pending.forms {
+            let form: cn.client.agent_api.Form = x.clone()
+            if cn.app.state.owner(form) == s.session { form.owner = .Session }
+            forms.push(form)
+        }
     }
-    s.reading = true
-    fx.run(.Read { read: s.read, session: s.session.clone(), scan: std.mem.replace(mut s.scan, cn.client.agent_api.ScanState {}) })
+    s.permissions = permissions
+    s.forms = forms
+    s.listed = listed
+    s.perm_error = s.perm_sent is .Some(q) && q.failed.is_some()
+    s.seed_drafts()
+}
+
+/// Reads again what a conversation asks.
+fn State.ask(s: State, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if !session.is_empty() && session != "global" { fx.act(.Tell { msg: .State { msg: .Ask { session: session.clone() } } }) }
 }
 
 pub fn State.is_own_permission(s: State, p: cn.client.agent_api.Permission) -> bool { p.session_id.is_empty() || p.session_id == s.session }
@@ -289,65 +285,6 @@ pub fn State.is_external(s: State, key: str) -> bool {
     for p in s.permissions { if permission_key(p.id) == key { return !s.is_own_permission(p) } }
     for f in s.forms { if form_key(f.id) == key { return !s.is_own_form(f) } }
     false
-}
-
-fn State.apply(mut s: State, read: u64, move loaded: Loaded) {
-    let Loaded { permissions, forms, scan } = move loaded
-    s.scan = move scan
-    s.perm_known = permissions.is_some()
-    s.form_known = forms.is_some()
-    if s.perm_known { s.perm_error = s.perm_sent is .Some(q) && q.failed.is_some() }
-
-    let next: Vec<cn.client.agent_api.Permission> = []
-    let own_read = permissions.is_some()
-    let kept = std.mem.take(mut s.permissions)
-    if permissions is .Some(rows) { for row in move rows { s.keep_permission(mut next, read, move row) } }
-    // Without a complete sweep the other sessions' requests stay as they were.
-    let other_read = false
-    if move forms is .Some(found) {
-        let snapshot = move found
-        if snapshot.external_permissions_known {
-            other_read = snapshot.external_permissions_complete
-            for row in move std.mem.take(mut snapshot.external_permissions) { s.keep_permission(mut next, read, move row) }
-        }
-        for at in snapshot.external_item_directories { s.directories.insert(at.0.clone(), at.1.clone()) }
-        let prior = std.mem.take(mut s.forms)
-        let listed: Vec<cn.client.agent_api.Form> = []
-        for row in move snapshot.merge_prior(prior.view_of(), .None, s.directories) { s.keep_form(mut listed, read, move row) }
-        s.forms = listed
-    }
-    for row in move kept {
-        let read_again = if s.is_own_permission(row) { own_read } else { other_read }
-        if !read_again { s.keep_permission(mut next, read, move row) }
-    }
-    s.permissions = next
-    // Unconfirmed replies: the lane reopens once the queue they were sent to has been read since.
-    if s.perm_known && s.perm_sent is .Some(q) && q.failed is .Some(at) && read >= at { s.perm_sent = .None }
-    if s.form_known && s.form_sent is .Some(q) && q.failed is .Some(at) && read >= at { s.form_sent = .None }
-    s.forget_stale(read)
-    s.seed_drafts()
-}
-fn State.keep_permission(s: State, mut out: Vec<cn.client.agent_api.Permission>, read: u64, move row: cn.client.agent_api.Permission) {
-    if s.answered(permission_key(row.id), read) { return }
-    for have in out { if have.id == row.id { return } }
-    out.push(move row)
-}
-
-fn State.keep_form(s: State, mut out: Vec<cn.client.agent_api.Form>, read: u64, move row: cn.client.agent_api.Form) {
-    if s.answered(form_key(row.id), read) { return }
-    for have in out { if have.id == row.id { return } }
-    out.push(move row)
-}
-
-/// Whether this read started before the answer to `key` was confirmed, so may still list it.
-fn State.answered(s: State, key: str, read: u64) -> bool {
-    if s.settled.get_view(key) is .Some(at) { read <= at } else { false }
-}
-
-fn State.forget_stale(mut s: State, read: u64) {
-    let old: Vec<str> = []
-    for (key, at) in s.settled.entries() { if at < read { old.push(key.clone()) } }
-    for key in old { s.settled.remove(key) }
 }
 
 /// Keeps the selection on something pending, preferring the session's own requests.
@@ -388,21 +325,24 @@ fn State.present(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if !s.collapsed && s.detail_asked != s.serial { s.load_detail(mut fx) }
 }
 
+/// Everything a reply to a permission is about, as one string.
+priv fn reads_as(p: cn.client.agent_api.Permission) -> str {
+    let patch = match p.diff {
+        .Some(.Source { .. }) => cn.client.agent_api.diff_fingerprint(p.diff.clone()) catch { _ => "?" }
+        .Some(.Deferred) => "deferred"
+        .Some(.Unavailable) => "unavailable"
+        .None => "none"
+    }
+    let out = "${p.session_id}\n${p.action}\n${p.message}\n${p.supported}\n${p.can_save}\n${p.review_v2}\n$patch\n${p.tool}\n${p.detail}\n"
+    for r in p.resources { out.push("r ${r.len()} $r\n") }
+    for r in p.save { out.push("s ${r.len()} $r\n") }
+    out
+}
+
 /// Everything a reply or an answer is about, as one string.
 fn State.describe(s: State) -> str {
     let out = "${s.session}\n${s.selected}\n${s.collapsed}\n"
-    if s.permission_at() is .Some(i) {
-        let p: view cn.client.agent_api.Permission = s.permissions[i]
-        let patch = match p.diff {
-            .Some(.Source { .. }) => cn.client.agent_api.diff_fingerprint(p.diff.clone()) catch { _ => "?" }
-            .Some(.Deferred) => "deferred"
-            .Some(.Unavailable) => "unavailable"
-            .None => "none"
-        }
-        out.push("${p.session_id}\n${p.action}\n${p.message}\n${p.supported}\n${p.can_save}\n${p.review_v2}\n$patch\n${p.tool}\n${p.detail}\n")
-        for r in p.resources { out.push("r ${r.len()} $r\n") }
-        for r in p.save { out.push("s ${r.len()} $r\n") }
-    }
+    if s.permission_at() is .Some(i) { out.push(reads_as(s.permissions[i])) }
     if s.form_at() is .Some(i) {
         let f: view cn.client.agent_api.Form = s.forms[i]
         out.push("${f.owner}\n${f.kind}\n${f.infer_websearch}\n${f.tool}\n${f.title}\n")
@@ -428,7 +368,7 @@ pub fn State.can_decide(s: State, decision: Decision) -> bool {
     if s.collapsed || !s.online || s.perm_sent.is_some() { return false }
     if decision == .Reject { return true }
     let p: view cn.client.agent_api.Permission = s.permissions[i]
-    if !s.perm_known || !p.supported || (decision == .Always && !p.can_save) { return false }
+    if !s.known || !p.supported || (decision == .Always && !p.can_save) { return false }
     if p.detail is .Some(detail) {
         // A review is approved only with the current proof.
         if detail is .Deferred | .Unavailable || !p.review_v2 { return false }
@@ -452,7 +392,7 @@ fn State.decide(mut s: State, decision: Decision, mut fx: cn.app.Fx<Msg, Job>) {
         expected: if decision == .Reject { .None } else { .Some(p.review()) },
         session,
     }
-    s.perm_sent = .Some(Sent { key: s.selected.clone() })
+    s.perm_sent = .Some(Sent { key: s.selected.clone(), session: reply.session.clone() })
     s.perm_error = false
     fx.run(.Reply { key: s.selected.clone(), reply: move reply })
 }
@@ -461,20 +401,23 @@ fn State.replied(mut s: State, p: cn.app.Project, key: str, move outcome: Outcom
     let permission = key.starts_with("p:")
     let sent = if permission { s.perm_sent.clone() } else { s.form_sent.clone() }
     if !(sent is .Some(q) && q.key == key && q.failed is .None) { return }
+    let from: str = if sent is .Some(q) { q.session.clone() } else { "" }
     match move outcome {
         .Done => {
-            s.settled.insert(key.clone(), s.read)
+            let id = key[2..key.len()].clone()
             if permission {
                 s.perm_sent = .None
                 s.perm_error = false
-                s.reasons.remove(key[2..key.len()].clone())
+                s.reasons.remove(id)
                 s.permissions.retain { x => permission_key(x.id) != key }
             } else {
                 s.form_sent = .None
                 s.form_error = .None
-                s.drop_drafts(key[2..key.len()].clone())
+                s.drop_drafts(id)
                 s.forms.retain { x => form_key(x.id) != key }
             }
+            // A list begun before the answer does not bring it back.
+            fx.act(.Tell { msg: .State { msg: .Answered { id: id.clone() } } })
         }
         .Rejected { why } => {
             s.mark_refused(key, why)
@@ -482,8 +425,10 @@ fn State.replied(mut s: State, p: cn.app.Project, key: str, move outcome: Outcom
             s.form_error = .Some(why)
         }
         .Failed => {
-            let unconfirmed = Sent { key: key.clone(), failed: .Some(s.read + 1) }
+            let unconfirmed = Sent { key: key.clone(), session: from.clone(), failed: .Some(p.data.pending.issued) }
             if permission {
+                // What was read in full is read again.
+                s.listed.remove(key[2..key.len()].clone())
                 s.perm_sent = .Some(unconfirmed)
                 s.perm_error = true
             } else {
@@ -492,7 +437,8 @@ fn State.replied(mut s: State, p: cn.app.Project, key: str, move outcome: Outcom
             }
         }
     }
-    s.refresh(p, mut fx)
+    s.ask(s.session, mut fx)
+    if from != s.session { s.ask(from, mut fx) }
 }
 
 fn State.turn(mut s: State, page: u64) {

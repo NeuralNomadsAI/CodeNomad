@@ -387,7 +387,7 @@ priv fn answers(s: State, cx: cn.app.Cx, look: Looks, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let serial = s.serial
     if s.form_error is .Some(why) { v.text("failed", if why.is_empty() { t.tr("rune.control_error").to_owned() } else { why.clone() }, look.error) }
-    let open = s.form_sent.is_none() && s.online && s.form_known
+    let open = s.form_sent.is_none() && s.online && s.known
     v.row("answers", ui.Box { gap: 8.0, justify: .End }) { mut v =>
         control(s, cx, mut v, "cancel", t.tr("formRequest.cancel"), look.button, if open { .Some(.Cancel { serial }) } else { .None })
         let label = if s.form_sent.is_some() { t.tr("formRequest.submitting") } else { t.tr("formRequest.submit") }

@@ -201,7 +201,7 @@ priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
     r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: conversation() } })
     r.tell(tab, .Timeline { msg: .Reading { target: cn.app.Target { message: "msg_4", block: .Assistant } } })
     r.tell(tab, cn.app.chat.sample.answer(r, cn.app.chat.sample.short()))
-    r.tell(tab, .Agent { msg: .Loaded { read: r.tab().agent.read, loaded: cn.app.agent.sample() } })
+    r.tell(tab, .State { msg: .Asked { asks: cn.app.agent.sample() } })
     r.tell(tab, .Composer { msg: .Read { read: r.tab().composer.read, lists: .None, seen: [], snap: cn.client.agent_api.Snapshot { session_known: true, running: true, agent: .Some("build") } } })
     match screen {
         "palette" => r.send(.Palette { win })

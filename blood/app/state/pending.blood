@@ -12,6 +12,11 @@ pub struct Pending {
     pub rev: u64 = 0
     /// The open session's were read.
     pub known: bool = false
+    /// Reads of one session's requests are numbered as they start: how many did, the number of the
+    /// open session's one under way, and that of its last one read (0 until it is).
+    pub issued: u64 = 0
+    open_issued: u64 = 0
+    pub read: u64 = 0
     settled: std.VecDeque<str> = std.VecDeque.new<str>()
     /// Sessions being read, and those to read once more after.
     reading: Vec<str> = []
@@ -85,6 +90,10 @@ fn Pending.hear(mut p: Pending, kind: str, e: std.json.Value) -> Option<str> {
             if first_id(e, ["data.requestID", "data.id"]) is .Some(id) { p.settle(id) }
             .None
         }
+        // A run which stops drops what it was asking, and no event says so.
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            if id_in(e, "data.sessionID") is .Some(id) && p.asks(id) { .Some(id) } else { .None }
+        }
         "form.replied" | "form.cancelled" => {
             if id_in(e, "data.id") is .Some(id) { p.settle(id) }
             .None
@@ -99,9 +108,8 @@ fn Pending.hear(mut p: Pending, kind: str, e: std.json.Value) -> Option<str> {
 
 fn read_asks(b: cn.client.Backend, session: str) -> Asks needs { cn.client.Api } fails { cn.client.Error } {
     let ms = cn.client.agent_api.CONTROL_READ_MS
-    let q = cn.client.get(b.instance("session/$session/permission")).header("x-codenomad-permission-diff", "summary-v1")
-    let page = cn.client.ask(b, q.timeout(ms).max(16 * 1024 * 1024))?.text()?
-    let list = cn.client.agent_permissions.parse_page(page, session) catch { _ => fail cn.client.invalid("invalid permissions") }
+    // Marked with the review protocol the server speaks: nothing under review is approved without it.
+    let .Some(list) = cn.client.agent_api.permissions_snapshot(b.in_session(session, .None)) else { fail cn.client.invalid("invalid permissions") }
     for x in mut list.rows { if x.session_id.is_empty() { x.session_id = session.clone() } }
     let reply = cn.client.ask_json(b, cn.client.get(b.instance("session/$session/form")).timeout(ms))?
     let forms = cn.client.agent_api.forms(reply, session) catch { _ => fail cn.client.invalid("invalid forms") }

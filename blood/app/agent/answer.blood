@@ -255,12 +255,12 @@ fn State.acknowledge(mut s: State, field: str) {
 }
 
 pub fn State.can_submit(s: State) -> bool {
-    s.editable() is .Some(i) && s.online && s.form_known && s.check(s.forms[i]).answer.is_some()
+    s.editable() is .Some(i) && s.online && s.known && s.check(s.forms[i]).answer.is_some()
 }
 
 fn State.submit(mut s: State, by_key: bool, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.editable() else { return }
-    if !s.online || !s.form_known { return }
+    if !s.online || !s.known { return }
     // A key pressed as the Question arrives was meant for something else.
     if by_key && is_question(s.forms[i]) && !s.armed { return }
     for n in 0..s.forms[i].fields.len() {
@@ -283,7 +283,7 @@ fn State.submit(mut s: State, by_key: bool, mut fx: cn.app.Fx<Msg, Job>) {
         unjudged.push(Unjudged { field: text_at(f.fields[u.0], "key"), definition: f.fields[u.0].encode(), value: u.1.clone() })
     }
     s.unjudged = unjudged
-    s.form_sent = .Some(Sent { key })
+    s.form_sent = .Some(Sent { key, session: cn.app.state.owner(s.forms[i]) })
     s.form_error = .None
     fx.run(job)
 }
@@ -305,11 +305,11 @@ fn State.mark_refused(mut s: State, key: str, why: str) {
 }
 fn State.cancel(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.editable() else { return }
-    if !s.online || !s.form_known { return }
+    if !s.online || !s.known { return }
     let f: view cn.client.agent_api.Form = s.forms[i]
     let action: cn.client.agent_api.Action = .Cancel { id: f.id.clone(), owner: f.owner.clone() }
     let job: Job = .Answer { key: s.selected.clone(), session: s.session.clone(), action: move action, local_times: [] }
-    s.form_sent = .Some(Sent { key: s.selected.clone() })
+    s.form_sent = .Some(Sent { key: s.selected.clone(), session: cn.app.state.owner(s.forms[i]) })
     s.form_error = .None
     fx.run(job)
 }

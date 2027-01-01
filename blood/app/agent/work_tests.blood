@@ -17,9 +17,8 @@ priv fn asking(permission: str, form: str) -> cn.app.testing.Rig {
     let list = cn.client.agent_permissions.parse_page("{\"data\":[$permission]}", "ses_a") catch { _ => cn.client.agent_permissions.PermissionList {} }
     let value = std.json.Value.parse("{\"data\":[$form]}") catch { _ => std.json.Value.Null }
     let forms = cn.client.agent_api.forms(value, "ses_a") catch { _ => [] }
-    let snapshot = cn.client.agent_api.FormsSnapshot { forms, external_permissions_known: true, external_permissions_complete: true }
-    let read = r.tab().agent.read
-    r.tell(tab, .Agent { msg: .Loaded { read, loaded: cn.app.agent.Loaded { permissions: .Some(list.rows), forms: .Some(move snapshot) } } })
+    for x in mut forms { x.owner = .OtherSession("ses_a") }
+    r.tell(tab, .State { msg: .Asked { asks: cn.app.state.Asks { session: "ses_a", permissions: list.rows, forms } } })
     r.app.work.clear()
     r
 }
@@ -127,19 +126,3 @@ test "a cancellation deletes the question, and a local date and time is sent as 
     assert ended.len() == 1 && ended[0] == .Done
 }
 
-test "a queue that cannot be read is reported as unread, not as empty" {
-    provide { cn.client.scripted.Script([
-        cn.client.scripted.step("GET workspaces/ws/instance/api/session/ses_a/permission", 200, "{\"data\":[$ASK]}"),
-        cn.client.scripted.step("GET workspaces/ws/instance/api/session/ses_a/form", 500, "{}"),
-    ]), std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
-        let got: Vec<(u64, u64)> = []
-        let job: cn.app.agent.Job = .Read { read: 1, session: "ses_a", scan: cn.client.agent_api.ScanState {} }
-        cn.app.agent.work(move job, cn.client.scripted.backend(), { move m =>
-            if m is .Loaded { loaded, .. } {
-                let permissions = if loaded.permissions is .Some(rows) { rows.len() } else { 99 }
-                got.push((permissions, if loaded.forms.is_none() { 1 } else { 0 }))
-            }
-        })
-        assert got.len() == 1 && got[0].0 == 1 && got[0].1 == 1
-    }
-}

@@ -75,6 +75,10 @@ pub enum Msg {
     Queue { session: str, read: u64, rows: Option<Vec<cn.client.inbox.QueuedPrompt>> }
     NoQueue { session: str, read: u64 }
     Asked { asks: Asks }
+    /// Reads again what a session asks.
+    Ask { session: str }
+    /// The request was answered from here.
+    Answered { id: str }
     NotAsked { session: str }
     AllAsks { asks: Asks, open: str, complete: bool }
     Sessions { read: u64, rows: Vec<Session> }
@@ -237,11 +241,16 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         }
         .Asked { asks } => {
             let session = asks.session.clone()
-            if session == d.talk.session { d.pending.known = true }
+            if session == d.talk.session {
+                d.pending.known = true
+                d.pending.read = d.pending.open_issued
+            }
             d.pending.reading.retain { s => s != session }
             if d.pending.again.contains(session) { d.pending.again.retain { s => s != session }; d.ask(session, mut fx) }
             d.pending.take(asks)
         }
+        .Ask { session } => d.ask(session, mut fx)
+        .Answered { id } => d.pending.settle(id)
         .NotAsked { session } => {
             d.pending.reading.retain { s => s != session }
             if d.pending.again.contains(session) { d.pending.again.retain { s => s != session }; d.ask(session, mut fx) }
@@ -346,6 +355,8 @@ fn Data.open(mut d: Data, session: str, mut fx: cn.app.Fx<Msg, Job>) {
     fx.act(.Trim)
     d.unsaved += 1
     d.pending.known = false
+    d.pending.read = 0
+    d.pending.open_issued = 0
     if session.is_empty() { return }
     d.visits.record(session)
     d.sessions.set_unseen(session, false)
@@ -438,6 +449,8 @@ fn Data.ask(mut d: Data, session: str, mut fx: cn.app.Fx<Msg, Job>) {
         return
     }
     d.pending.reading.push(session.clone())
+    d.pending.issued += 1
+    if session == d.talk.session { d.pending.open_issued = d.pending.issued }
     fx.run(.Asks { session: session.clone() })
 }
 

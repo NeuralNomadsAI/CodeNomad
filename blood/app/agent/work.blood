@@ -1,9 +1,8 @@
-/// The reads and writes of pending requests, through the client's checked sequences.
+/// The writes to pending requests, and the read of one in full, through the client's checked sequences.
 namespace cn.app.agent
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
     match move job {
-        .Read { read, session, scan } => tell(.Loaded { read, loaded: load(b.in_session(session, .None), move scan) })
         .Reply { key, reply } => {
             let sent: Option<()> = try cn.client.agent_api.reply_permission(b.in_session(reply.session, .None), reply)
             tell(.Replied { key, outcome: if sent.is_some() { .Done } else { .Failed } })
@@ -18,17 +17,6 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             tell(.Replied { key, outcome })
         }
         .Detail { key, session, id } => tell(.Detail { key, permission: try cn.client.agent_api.permission_detail(b, session, id) })
-    }
-}
-
-/// The session's queues, then what the rest of the workspace is waiting for.
-priv fn load(b: cn.client.Backend, move scan: cn.client.agent_api.ScanState) -> Loaded needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
-    let permissions = cn.client.agent_api.permissions_snapshot(b)
-    let forms = cn.client.agent_api.forms_snapshot(b, mut scan)
-    Loaded {
-        permissions: if permissions is .Some(list) { .Some(list.rows) } else { .None },
-        forms,
-        scan,
     }
 }
 
