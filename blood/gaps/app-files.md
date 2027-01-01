@@ -1,6 +1,7 @@
 # Files panel gaps
 
-- Editor with conditional save: not ported. Next step: `cn.richtext.Input`, laid out from `arrange`.
+- Editor: editing is a mode of the reader, without line numbers, syntax colours or folding.
+- Unsaved text is kept while the project's tab is open, not across launches; closing the tab does not warn.
 - Markdown images and HTML files: not drawn. Images need loading through the server; HTML needs the offline web view.
 - Find in the open file: not ported.
 - Video preview: Blood has no video decoder. Pictures are shown fitted, without zoom or animation.

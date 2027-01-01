@@ -1,0 +1,349 @@
+/// Unsaved text of edited files and how it reaches the disk. The file is read again before every
+/// write; a disk text other than the one the edit started from is shown beside the draft, and only
+/// the user's choice replaces it. A draft outlives the reader.
+namespace cn.app.files
+
+const BOM: str = "\u{feff}"
+
+pub struct Draft {
+    pub directory: str
+    pub path: str
+    /// The disk text the edit started from, byte order mark and line endings included.
+    pub base: str
+    /// The version the server gave with it.
+    pub version: str
+    /// As edited: LF, no byte order mark.
+    pub text: str
+    /// The text of a write whose answer didn't come.
+    unsure: Option<str> = .None
+    /// A message key.
+    pub error: Option<str> = .None
+    /// The number of the save under way, 0 when none.
+    pub saving: u64 = 0
+    /// The disk text and version found instead of `base`, waiting for the user's choice.
+    theirs: Option<(str, str)> = .None
+}
+
+pub enum EditMsg {
+    Toggle
+    Typing { ev: ui.InputEvent }
+    Save
+    Checked { id: u64, disk: str, version: str }
+    Saved { id: u64, contents: str, version: str }
+    /// `maybe`: the server may have written it all the same.
+    Unsaved { id: u64, why: str, maybe: bool }
+    Overwrite
+    Keep
+    AskDiscard
+    Discard
+}
+
+pub enum EditJob {
+    Check { directory: str, path: str, id: u64 }
+    Write { directory: str, path: str, id: u64, contents: str, version: str }
+}
+
+pub fn lf(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
+
+/// Disk text as the editor holds it.
+pub fn edit_text(disk: str) -> str { lf(if disk.starts_with(BOM) { disk[3..].clone() } else { disk }) }
+
+/// The line ending most of `text` uses.
+priv fn ending(text: str) -> str {
+    let crlf = text.split("\r\n").len() - 1
+    let lf = text.split("\n").len() - 1 - crlf
+    let cr = text.split("\r").len() - 1 - crlf
+    if crlf > lf + cr { "\r\n" } else if cr > lf + crlf { "\r" } else { "\n" }
+}
+
+/// `text` with the byte order mark and line endings of `base`.
+pub fn wired(base: str, text: str) -> str {
+    let end = ending(base)
+    let body: str = if end == "\n" { lf(text) } else { lf(text).replace("\n", end) }
+    if base.starts_with(BOM) { "$BOM$body" } else { body }
+}
+
+priv fn State.draft_at(s: State) -> Option<u64> {
+    s.drafts.find_index { d => d.directory == s.directory && d.path == s.reader.path }
+}
+
+priv fn State.saving_at(s: State, id: u64) -> Option<u64> { s.drafts.find_index { d => d.saving == id && id != 0 } }
+
+/// The draft of the open file, when there is one.
+pub fn State.unsaved_text(s: State) -> Option<str> {
+    if s.draft_at() is .Some(i) { .Some(s.drafts[i].text.clone()) } else { .None }
+}
+
+/// Whether the reader has something an editor can hold: a draft, or a text the server versions.
+fn State.editable(s: State) -> bool {
+    s.draft_at().is_some() || s.reader.has_text() && !s.reader.version.is_empty() && drawn_as(s.reader.path) != .Some("image")
+}
+
+/// The reader shows the input.
+fn State.editing(s: State) -> bool { s.reader.editing && s.editable() }
+
+/// What the user has to decide before the editor comes back.
+fn State.asked(s: State) -> Option<u64> {
+    let i = s.draft_at() ?? return .None
+    if s.drafts[i].theirs is .Some(_) || s.reader.asking { .Some(i) } else { .None }
+}
+
+/// Puts the text on screen into the field, before anything is typed into it.
+fn State.fill_field(mut s: State) {
+    if !s.editing() { return }
+    let want = if s.draft_at() is .Some(i) {
+        s.drafts[i].text.clone()
+    } else {
+        s.reader.held_disk = s.reader.disk.clone()
+        s.reader.held_version = s.reader.version.clone()
+        edit_text(s.reader.disk)
+    }
+    if s.reader.field.text() != want {
+        s.reader.field.set(want)
+        s.reader.field.sel = cn.richtext.Caret {}
+    }
+}
+
+/// Keeps the field's text as the file's draft, which goes once nothing of it is unsaved.
+priv fn State.edited(mut s: State) {
+    let text = s.reader.field.text()
+    let i = s.draft_at() ?? {
+        // From what the field was filled with: a later disk text is found at the save.
+        s.drafts.push(Draft { directory: s.directory.clone(), path: s.reader.path.clone(), base: s.reader.held_disk.clone(), version: s.reader.held_version.clone(), text: "" })
+        s.drafts.len() - 1
+    }
+    s.drafts[i].text = text
+    if s.drafts[i].saving == 0 && s.drafts[i].text == edit_text(s.drafts[i].base) {
+        let _ = try s.drafts.remove(i)
+        s.reader.dirty = true
+    }
+}
+
+/// The disk, then the draft: what the choice asked for is about.
+fn State.choice_page(s: State) -> Option<cn.richtext.Page> {
+    let i = s.asked() ?? return .None
+    let d: view Draft = s.drafts[i]
+    let disk: str = if d.theirs is .Some((wire, _)) { wire.clone() } else { s.reader.disk.clone() }
+    .Some(cn.richtext.compare(edit_text(disk), d.text, d.path, 3).page(false, s.reader.wrap, "⋯ {}"))
+}
+
+/// Lays the field out in the room `arrange` found; a short text fills it all the same.
+fn State.lay_field(mut s: State) needs { ui.WindowHost } {
+    if s.reader.fonts is .Some(f) && s.reader.field.width > 0.0 {
+        s.reader.field.pad.bottom = 8.0
+        s.reader.field.layout(f, s.reader.field.width)
+        let short = s.reader.field.max_h - s.reader.field.height
+        if short > 0.0 {
+            s.reader.field.pad.bottom += short
+            s.reader.field.height = s.reader.field.max_h
+        }
+    }
+}
+
+/// Applies what was typed, which takes the window's text measures.
+pub fn catch_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    let typed = std.mem.replace(mut s.reader.typed, [])
+    if typed.is_empty() { return }
+    for ev in typed {
+        if !s.editing() || s.asked().is_some() { continue }
+        let .Some(f) = s.reader.fonts else { return }
+        match s.reader.field.input(f, ev) {
+            .Changed => s.edited()
+            .Copy { text, cut } => {
+                fx.act(.CopyText { text })
+                if cut { s.edited() }
+            }
+            .Paste => if ui.engine.host_clipboard_read(s.reader.host) is .Some(text) {
+                s.reader.field.insert(f, text)
+                s.edited()
+            }
+            .Enter { .. } => {
+                s.reader.field.insert(f, "\n")
+                s.edited()
+            }
+            _ => ()
+        }
+    }
+    s.lay_field()
+}
+
+priv fn State.write(mut s: State, i: u64, contents: str, version: str, mut fx: cn.app.Fx<Msg, Job>) {
+    s.next += 1
+    s.drafts[i].saving = s.next
+    s.drafts[i].unsure = .Some(contents.clone())
+    let directory = s.drafts[i].directory.clone()
+    let path = s.drafts[i].path.clone()
+    fx.run(.Edit { job: .Write { directory, path, id: s.next, contents: contents.clone(), version: version.clone() } })
+}
+
+/// The disk holds `contents` now.
+priv fn State.settled(mut s: State, i: u64, contents: str, version: str) {
+    let d = s.drafts.remove(i) ?? return
+    if d.directory == s.directory && d.path == s.reader.path {
+        s.reader.disk = contents.clone()
+        s.reader.version = version.clone()
+        s.reader.text = if contents.starts_with(BOM) { contents[3..].clone() } else { contents.clone() }
+        s.reader.dirty = true
+    }
+    if d.text != edit_text(contents) {
+        s.drafts.push(Draft { base: contents.clone(), version: version.clone(), saving: 0, unsure: .None, error: .None, theirs: .None, ..d })
+    }
+}
+
+/// A disk text reached the reader.
+fn State.disk_read(mut s: State) {
+    if s.draft_at() is .Some(i) {
+        // A save that went through shows on disk.
+        if s.drafts[i].saving == 0 && s.reader.disk == wired(s.drafts[i].base, s.drafts[i].text) {
+            s.settled(i, s.reader.disk.clone(), s.reader.version.clone())
+        }
+    }
+}
+
+pub fn edit_update(mut s: State, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => {
+            s.reader.editing = !s.reader.editing
+            s.reader.dirty = true
+            if s.reader.editing { fx.focus(reader_id().child("body").child("field")) }
+        }
+        .Typing { ev } => s.reader.typed.push(ev)
+        .Save => {
+            let i = s.draft_at() ?? return
+            if !s.online || s.drafts[i].saving != 0 || s.asked().is_some() { return }
+            if wired(s.drafts[i].base, s.drafts[i].text).len() > cn.client.files.MAX_FILE_BYTES {
+                s.drafts[i].error = .Some("filesPanel.error.saveTooLarge")
+                return
+            }
+            s.next += 1
+            s.drafts[i].saving = s.next
+            s.drafts[i].error = .None
+            fx.run(.Edit { job: .Check { directory: s.directory.clone(), path: s.reader.path.clone(), id: s.next } })
+        }
+        .Checked { id, disk, version } => {
+            let i = s.saving_at(id) ?? return
+            let mine = wired(s.drafts[i].base, s.drafts[i].text)
+            if s.drafts[i].unsure == .Some(disk.clone()) { s.drafts[i].base = disk.clone() }
+            if disk == mine {
+                s.settled(i, disk, version)
+            } else if version.is_empty() {
+                s.drafts[i].saving = 0
+                s.drafts[i].error = .Some("filesPanel.readOnly")
+            } else if disk != s.drafts[i].base {
+                s.drafts[i].saving = 0
+                s.drafts[i].theirs = .Some((disk.clone(), version.clone()))
+                s.reader.dirty = true
+                if s.draft_at() == .Some(i) { fx.focus(reader_id().child("ask").child("cancel")) }
+            } else {
+                s.write(i, mine, version, mut fx)
+            }
+        }
+        .Saved { id, contents, version } => {
+            let i = s.saving_at(id) ?? return
+            s.settled(i, contents, version)
+        }
+        .Unsaved { id, why, maybe } => {
+            let i = s.saving_at(id) ?? return
+            s.drafts[i].saving = 0
+            s.drafts[i].error = .Some(why.clone())
+            if !maybe { s.drafts[i].unsure = .None }
+        }
+        .Overwrite => {
+            let i = s.draft_at() ?? return
+            let .Some((_, version)) = std.mem.replace(mut s.drafts[i].theirs, .None) else { return }
+            if !s.online { return }
+            s.write(i, wired(s.drafts[i].base, s.drafts[i].text), version, mut fx)
+            s.reader.dirty = true
+        }
+        .Keep => {
+            if s.draft_at() is .Some(i) { s.drafts[i].theirs = .None }
+            s.reader.asking = false
+            s.reader.dirty = true
+        }
+        .AskDiscard => if s.draft_at() is .Some(_) {
+            s.reader.asking = true
+            s.reader.dirty = true
+            fx.focus(reader_id().child("ask").child("cancel"))
+        }
+        .Discard => {
+            let i = s.draft_at() ?? return
+            let _ = try s.drafts.remove(i)
+            s.reader.asking = false
+            s.reader.dirty = true
+            s.read(s.reader.path.clone(), mut fx)
+        }
+    }
+}
+
+priv fn reader_id() -> ui.Id { cn.app.centre_id().child("reader").child("files").child("reader") }
+
+/// The disk text and version of a preview; a file that isn't UTF-8 has no version to write over.
+fn disk_of(file: cn.client.files.Preview) -> (str, str) {
+    let .Ok(text) = try std.text.from_utf8(file.bytes.clone()) else { return (std.text.from_utf8_lossy(file.bytes.view_of()), "") }
+    (text, file.version.clone() ?? "")
+}
+
+/// The message key of a failed save.
+priv fn save_words(e: cn.client.files.FileError) -> str {
+    match e {
+        .TooLarge => "filesPanel.error.saveTooLarge"
+        .AccessDenied | .Unauthorized | .NotFound | .WorkspaceUnavailable => words(e)
+        _ => "instanceShell.rightPanel.toast.saveError"
+    }
+}
+
+pub fn edit_work(move job: EditJob, b: cn.client.Backend, tell: |move EditMsg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Check { directory, path, id } => tell(try {
+            let (disk, version) = disk_of(cn.client.files.preview_path(b, directory, path)?)
+            .Checked { id, disk, version }
+        } catch { e => .Unsaved { id, why: save_words(e), maybe: false } })
+        .Write { directory, path, id, contents, version } => tell(try {
+            match cn.client.files.write(b, directory, path, contents, version)? {
+                .Saved(next) => .Saved { id, contents: contents.clone(), version: next ?? "" }
+                .Conflict(why) => .Unsaved {
+                    id, maybe: false
+                    why: match why {
+                        .ChangedOnDisk => "filesPanel.draftConflict"
+                        .WorktreeDeleting => "filesPanel.gitInit.deleting"
+                        .Other => "instanceShell.rightPanel.toast.saveError"
+                    }
+                }
+            }
+        } catch { e => .Unsaved {
+            id
+            maybe: e is .Transport || e is .Server || e is .UnexpectedResponse || e is .Unavailable
+            why: save_words(e)
+        } })
+    }
+}
+
+/// The buttons of the reader's head that concern editing.
+fn edit_buttons(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    if !s.editable() { return }
+    if s.draft_at() is .Some(i) {
+        let off = !s.online || s.drafts[i].saving != 0 || s.drafts[i].theirs is .Some(_)
+        cn.theme.button(mut v, t, "save", t.tr("instanceShell.rightPanel.actions.save"), cn.theme.ButtonLook { disabled: off }, .Edit { msg: .Save })
+    }
+    cn.theme.button(mut v, t, "edit", t.tr("window.menu.edit"), cn.theme.ButtonLook { on: .Some(s.reader.editing) }, .Edit { msg: .Toggle })
+}
+
+/// What stands above the text about its draft, and the choice asked for.
+fn edit_notes(s: State, t: cn.theme.Theme, l: Look, mut v: ui.View<Msg>) {
+    let i = s.draft_at() ?? return
+    let d: view Draft = s.drafts[i]
+    let conflict = d.theirs is .Some(_)
+    if !conflict && !s.reader.asking {
+        v.text("unsaved", t.tr("settings.configFiles.state.unsaved"), l.note)
+        if d.error is .Some(why) { v.text("error", t.tr(why), l.note) }
+        return
+    }
+    let words = if conflict { "instanceShell.rightPanel.actions.conflict" } else { "instanceShell.rightPanel.actions.refreshDirty" }
+    v.text("question", t.tr("$words.message"), l.note)
+    v.row("ask", ui.Box { gap: 8.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+        cn.theme.button(mut v, t, "cancel", t.tr("$words.cancelLabel"), cn.theme.ButtonLook {}, .Edit { msg: .Keep })
+        let chosen: EditMsg = if conflict { .Overwrite } else { .Discard }
+        cn.theme.button(mut v, t, "confirm", t.tr("$words.confirmLabel"), cn.theme.ButtonLook { kind: .Danger }, .Edit { msg: chosen })
+    }
+    v.key(.Escape, ui.Mods {}, .Edit { msg: .Keep })
+}

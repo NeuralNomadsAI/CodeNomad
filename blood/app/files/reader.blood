@@ -15,6 +15,18 @@ pub struct Reader {
     pub wrap: bool = true
     /// The uploaded picture shown instead of text, by its key in `Cx.images`.
     pub picture: Option<str> = .None
+    /// The file as last read, and the version it had.
+    pub disk: str = ""
+    pub version: str = ""
+    pub editing: bool = false
+    pub field: cn.richtext.Input = cn.richtext.Input {}
+    /// The disk text the field was filled with, which a new draft starts from.
+    held_disk: str = ""
+    held_version: str = ""
+    /// Typed and not applied yet: `catch_up` does it before the next picture.
+    typed: Vec<ui.InputEvent> = []
+    /// Asking whether the draft may be discarded.
+    asking: bool = false
     /// The page no longer matches what is above.
     dirty: bool = false
     pub doc: cn.richtext.Doc = cn.richtext.Doc.new([])
@@ -111,15 +123,28 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
         s.reader.doc.refont()
         changed = true
     }
+    // Borders are outside the field.
+    let wide = s.reader.field.width != room.w || s.reader.field.max_h != room.h
+    s.reader.field.width = room.w
+    s.reader.field.max_h = room.h
     if s.reader.dirty {
         s.reader.dirty = false
         let pages: Vec<cn.richtext.Page> = []
-        if s.reader.has_text() {
+        if s.choice_page() is .Some(page) {
+            pages.push(page)
+        } else if !s.editing() && s.reader.has_text() {
             let diagrams = if cx.theme.dark { mermaid.Style.dark() } else { mermaid.Style.light() }
-            pages.push(page_of(s.reader.text, s.reader.path, s.reader.source, s.reader.wrap, diagrams))
+            let text = s.unsaved_text() ?? s.reader.text.clone()
+            pages.push(page_of(text, s.reader.path, s.reader.source, s.reader.wrap, diagrams))
         }
         let shown = s.reader.doc.pages.len()
         s.reader.doc.splice(0, shown, move pages)
+        s.fill_field()
+        wide = true
+        changed = true
+    }
+    if wide && s.editing() {
+        s.lay_field()
         changed = true
     }
     if s.reader.fonts is .Some(f) { s.reader.doc.layout(f, room.w, room.h) }
@@ -136,7 +161,7 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
             s.reader.wrap = !s.reader.wrap
             s.reader.dirty = true
         }
-        .CopyContent => fx.act(.CopyText { text: s.reader.text.clone() })
+        .CopyContent => fx.act(.CopyText { text: s.unsaved_text() ?? s.reader.text.clone() })
         .CopyName => fx.act(.CopyText { text: s.reader.path.clone() })
         .Text { ev } => {
             match s.reader.doc.input(ev) {
@@ -169,8 +194,10 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
             let back = t.tr(if p.session is .Some(_) { "gitPanel.backChat" } else { "sessionPreview.close" })
             cn.theme.icon_button(mut v, t, "back", back, .ArrowLeft, cn.theme.IconButtonLook { side, mirror: t.rtl() }, .CloseFile)
             v.text_box("path", s.reader.path, .Fill, .Hug, l.text)
-            cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, small, .Refresh)
-            if s.reader.has_text() {
+            edit_buttons(s, t, mut v)
+            let refresh: Msg = if s.unsaved_text() is .Some(_) { .Edit { msg: .AskDiscard } } else { .Refresh }
+            cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, small, refresh)
+            if s.reader.has_text() && !s.editing() {
                 if drawn_as(s.reader.path) is .Some(kind) {
                     let label = t.tr(if !s.reader.source { "instanceShell.filesShell.showSource" } else if kind == "mermaid" { "markdown.mermaid.preview" } else { "instanceShell.filesShell.previewMarkdown" })
                     cn.theme.button(mut v, t, "source", label, cn.theme.ButtonLook {}, .Reader { msg: .Source })
@@ -185,6 +212,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
         }
         if s.reader.failed is .Some(why) { v.text("failed", t.tr(why), l.note) }
         if s.reader.loading && s.reader.text.is_empty() && s.reader.picture is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+        edit_notes(s, t, l, mut v)
         // Clipped, so that a picture never makes room for itself over the head: it takes the measured one.
         v.col("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if s.reader.picture is .Some(key) {
@@ -192,9 +220,15 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
                     cn.app.chat.media.picture(cx.images, t, p.win, key, s.reader.path, s.reader.doc.width, s.reader.doc.view_h, mut v)
                 }
             } else if s.reader.fonts is .Some(f) {
-                s.reader.doc.draw(mut v, "doc", f, cn.app.rich.inks(t), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
+                if s.editing() && s.asked() is .None {
+                    s.reader.field.draw(mut v, "field", s.reader.path, "", f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Edit { msg: .Typing { ev } } })
+                } else {
+                    let inks = if s.asked() is .Some(_) { cn.app.rich.inks(t, .Diff) } else { cn.app.rich.inks(t) }
+                    s.reader.doc.draw(mut v, "doc", f, inks, { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
+                }
             }
         }
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Edit { msg: .Save })
         v.key(.Escape, ui.Mods {}, .CloseFile)
     }
 }

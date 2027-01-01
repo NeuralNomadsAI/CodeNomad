@@ -4,7 +4,7 @@ priv fn centre(name: str) -> ui.Id { cn.app.centre_id().child(name) }
 
 priv fn read(mut r: cn.app.testing.Rig, text: str) needs { ui.WindowHost } {
     let read = r.tab().files.reader.read
-    files(mut r, .Read { read, text: text.clone() })
+    files(mut r, .Read { read, disk: text.clone(), version: "v1" })
     r.lay()
 }
 

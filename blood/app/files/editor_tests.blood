@@ -1,0 +1,146 @@
+namespace cn.app.files.tests
+
+priv fn part(name: str) -> ui.Id { centre("reader").child("files").child("reader").child(name) }
+
+priv fn field() -> ui.Id { part("body").child("field") }
+
+priv fn press(mut r: cn.app.testing.Rig, id: ui.Id) needs { ui.WindowHost } {
+    r.click(id)
+    r.lay()
+}
+
+/// The file as the server answers the read under way.
+priv fn disk(mut r: cn.app.testing.Rig, text: str, version: str) needs { ui.WindowHost } {
+    let read = r.tab().files.reader.read
+    files(mut r, .Read { read, disk: text.clone(), version: version.clone() })
+    r.lay()
+}
+
+priv fn typed(mut r: cn.app.testing.Rig, text: str) needs { ui.WindowHost } {
+    r.input(.Focus { id: field() })
+    r.input(.Commit { text: text.clone() })
+    r.lay()
+}
+
+/// `zeta.txt` read as `text`, with "x" typed at its start.
+priv fn edited(text: str) -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = opened()
+    press(mut r, row("zeta.txt"))
+    disk(mut r, text, "v1")
+    press(mut r, part("head").child("edit"))
+    typed(mut r, "x")
+    r.app.work.clear()
+    r
+}
+
+/// Saves, and answers the read the save makes of the disk.
+priv fn save_over(mut r: cn.app.testing.Rig, text: str, version: str) needs { ui.WindowHost } {
+    r.app.work.clear()
+    press(mut r, part("head").child("save"))
+    assert r.tab().files.drafts.len() == 1
+    let id = r.tab().files.drafts[0].saving
+    assert id != 0
+    r.app.work.clear()
+    files(mut r, .Edit { msg: .Checked { id, disk: text.clone(), version: version.clone() } })
+    r.lay()
+}
+
+/// The contents and required version of every write asked for.
+priv fn writes(r: cn.app.testing.Rig) -> str {
+    let out: str = ""
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Files { job: .Edit { job: .Write { contents, version, .. } } } { out.push("[$contents|$version]") }
+    }
+    out
+}
+
+test "a file changed meanwhile is replaced only once both versions were shown and the user said so" {
+    provide { ui.WindowHost } {
+        let r = edited("\u{feff}a\r\n")
+        assert r.tab().files.drafts[0].text == "xa\n"
+        save_over(mut r, "agent\r\n", "v2")
+        let both = r.tab().files.reader.doc.pages[0].text()
+        assert writes(r) == "" && both.contains("agent") && both.contains("xa") && !r.shows(field())
+        press(mut r, part("ask").child("cancel"))
+        assert writes(r) == "" && r.tab().files.drafts[0].text == "xa\n" && r.shows(field())
+
+        save_over(mut r, "agent\r\n", "v2")
+        press(mut r, part("ask").child("confirm"))
+        assert writes(r) == "[\u{feff}xa\r\n|v2]"
+    }
+}
+
+test "an unchanged file is written at the version just read, and one that already holds the edit isn't written" {
+    provide { ui.WindowHost } {
+        let r = edited("a\r\n")
+        save_over(mut r, "a\r\n", "v3")
+        assert writes(r) == "[xa\r\n|v3]"
+        let id = r.tab().files.drafts[0].saving
+        files(mut r, .Edit { msg: .Saved { id, contents: "xa\r\n", version: "v4" } })
+        r.lay()
+        assert r.tab().files.drafts.is_empty() && r.tab().files.reader.field.text() == "xa\n"
+
+        let again = edited("a\n")
+        save_over(mut again, "xa\n", "v2")
+        assert writes(again) == "" && again.tab().files.drafts.is_empty()
+    }
+}
+
+test "a change that lands while the user types is still seen at the save" {
+    provide { ui.WindowHost } {
+        let r = opened()
+        press(mut r, row("zeta.txt"))
+        disk(mut r, "a\n", "v1")
+        press(mut r, part("head").child("edit"))
+        r.input(.Focus { id: field() })
+        // The disk changes; the keystroke is applied before the field is filled again.
+        files(mut r, .Refresh)
+        files(mut r, .Read { read: r.tab().files.reader.read, disk: "agent\n", version: "v2" })
+        r.input(.Commit { text: "y" })
+        r.lay()
+        assert r.tab().files.drafts[0].text == "ya\n"
+        save_over(mut r, "agent\n", "v2")
+        assert writes(r) == "" && r.shows(part("ask").child("cancel"))
+    }
+}
+
+test "a refused write keeps the text; a write without an answer is recognised on disk" {
+    provide { ui.WindowHost } {
+        let r = edited("a\n")
+        save_over(mut r, "a\n", "v1")
+        let id = r.tab().files.drafts[0].saving
+        files(mut r, .Edit { msg: .Unsaved { id, why: "filesPanel.draftConflict", maybe: false } })
+        r.lay()
+        assert r.tab().files.drafts[0].text == "xa\n" && r.tab().files.drafts[0].error == .Some("filesPanel.draftConflict")
+
+        save_over(mut r, "a\n", "v1")
+        let sent = r.tab().files.drafts[0].saving
+        files(mut r, .Edit { msg: .Unsaved { id: sent, why: "instanceShell.rightPanel.toast.saveError", maybe: true } })
+        r.lay()
+        typed(mut r, "y")
+        save_over(mut r, "xa\n", "v2")
+        assert writes(r).ends_with("|v2]") && !r.shows(part("ask").child("cancel"))
+    }
+}
+
+test "unsaved text outlives the reader, the checkout shown and what the disk does, until it is discarded" {
+    provide { ui.WindowHost } {
+        let r = edited("a\n")
+        press(mut r, part("head").child("back"))
+        assert r.tab().files.reader.path == "" && r.tab().files.drafts.len() == 1
+        files(mut r, .SessionAt { directory: "/elsewhere" })
+        files(mut r, .SessionAt { directory: "/repo/demo" })
+        listed(mut r, ".", [entry("zeta.txt", false)])
+        press(mut r, row("zeta.txt"))
+        disk(mut r, "changed\n", "v2")
+        assert r.shows(field()) && r.tab().files.reader.field.text() == "xa\n"
+
+        press(mut r, part("head").child("refresh"))
+        press(mut r, part("ask").child("cancel"))
+        assert r.tab().files.drafts.len() == 1
+        press(mut r, part("head").child("refresh"))
+        press(mut r, part("ask").child("confirm"))
+        disk(mut r, "changed\n", "v2")
+        assert r.tab().files.drafts.is_empty() && r.tab().files.reader.field.text() == "changed\n"
+    }
+}
