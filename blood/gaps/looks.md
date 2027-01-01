@@ -6,9 +6,9 @@ What differs to the eye between CodeNomad in Rust and in Blood: same server, dat
 
 | Where | Rust | Blood | `ui.kit` alone | Advice | Why |
 | --- | --- | --- | --- | --- | --- |
-| Settings window | One bar in the application's colours, with its own buttons | The black Windows bar "Settings", then a second bar "Settings" | No window bar | Fix | Two bars with the same title; the black one ignores the theme |
+| Settings window | One bar in the application's colours, with its own buttons | The black Windows bar "Settings", then a second bar "Settings" | No window bar | Fix | The title twice; the black bar ignores the theme |
 | Direct window | Windows bar, then the filters and the call button on one row | Windows bar "Direct", a second bar "Direct" with a second X, then the filters | No window bar | Fix | Title and close button doubled, 50 px lost in a small window |
-| Edges between the three panels | One line of 1 px | A line with a dark band of 2 px on each side, 5 px in all | Divider of 1 px | Fix | Reads as two or three bars side by side; the handle can stay wide and unseen |
+| Edges between the three panels | One line of 1 px | A line with a dark band of 2 px on each side, 5 px in all | Divider of 1 px | Fix | Reads as a doubled line; the handle can stay wide and unseen |
 | "Customize right panel" | One button, left of the tabs | One in the panel header, the same icon again 50 px lower in Status | - | Fix | Same icon, two different lists |
 | Permissions in Status | The chosen mode is filled | The chosen mode is greyed like a button that cannot be used | Plate under the chosen segment | Fix | The current choice looks unavailable |
 | Rename dialog, keyboard | The name is selected, typing replaces it | Nothing has the keyboard: letters typed on opening are lost | - | Fix | One more click at each rename |
@@ -43,7 +43,7 @@ What differs to the eye between CodeNomad in Rust and in Blood: same server, dat
 
 | Where | Rust | Blood | `ui.kit` alone | Advice | Why |
 | --- | --- | --- | --- | --- | --- |
-| * Top of the window | Title bar, then tabs: 82 px | All in one bar of 43 px | - | Blood's default | Two more lines of conversation |
+| * Top of the window: the "two bars" Pascal noticed | The menu and the project tabs on two bars, 82 px | The menu and the project tabs share one bar of 43 px | - | Blood's default | Two more lines of conversation; his answer decides |
 | * List of sessions | A line under each, border on the selected one | No lines, fill on the selected one, 36 px | - | Blood's default | Calmer, and the selection is enough |
 | * Buttons of a message | Shown under the mouse | Always shown | - | Blood's default | Found at once, and usable by touch |
 | * Height of the composer | 58 px | 105 px, empty | - | Match Rust | Two lines of conversation lost while nothing is typed |

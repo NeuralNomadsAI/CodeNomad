@@ -47,4 +47,5 @@ Beside it: Blood 0.0.28 and [wgpu-native](https://github.com/gfx-rs/wgpu-native/
 - Needing something from another area: use what has landed. Otherwise declare the smallest interface you need in your own area and say so in your report.
 - Never touch the user's CodeNomad or OpenCode data, services, ports or windows. Tests use temporary folders and free ports. A window opens only through `D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1`. Start console programs without a window.
 - Run a server program only through `try.ps1`, `compat.ps1` or with an explicit throwaway `--config`, even for `--help`: an older build may open the user's folder.
+- A trial of the Rust application always gets its own config and ports, and its server is stopped afterwards: through `try.ps1 -Rust`, or with a throwaway home and a trial server's address in `RUNE_BACKEND`. Without that address it starts a server of its own on the default ports, in front of the user's, which outlives its window; stop that one by its path.
 - Any repository rule about compiling is about Rust. Checking and testing Blood is expected.
