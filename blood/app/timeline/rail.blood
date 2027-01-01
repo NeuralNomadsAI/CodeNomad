@@ -24,8 +24,6 @@ pub fn State.offset_in(s: State, h: f32) -> f32 {
     if top < at { top } else if top + MARK_H > at + h { top + MARK_H - h } else { at }
 }
 
-priv fn height(cx: cn.app.Cx, window: f32) -> f32 { window - cx.theme.target(cn.theme.CHROME_H) - 1.0 }
-
 pub fn Marks.tool(m: Marks, x: Mark) -> view str from { m } { m.names[x.name.to_u64()][..] }
 
 priv fn fallback(block: cn.app.Block) -> str {
@@ -91,7 +89,8 @@ pub fn draw_corner(cx: cn.app.Cx, mut v: ui.View<Msg>) {
 pub fn draw_rail(s: State, cx: cn.app.Cx, p: cn.app.Project, under: f32, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let count = s.marks.len()
-    let h = height(cx, v.vp().h) - under
+    // The window's height until the first layout has measured the rail's own.
+    let h = std.f32.max((if s.room > 0.0 { s.room } else { v.vp().h }) - under, 0.0)
     let offset = s.offset_in(h)
     let first = (offset / PITCH).to_u64()
     let last = ((offset + h) / PITCH).to_u64() + 1

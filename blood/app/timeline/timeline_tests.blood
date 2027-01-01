@@ -368,6 +368,16 @@ test "the pointer previews a mark it is over, and a press makes it current" {
     assert !long.tab().timeline.follow && long.shows(mark_at(65)) && !long.shows(mark_at(99))
 }
 
+test "the rail ends inside its room, under the conversation's header" {
+    provide { ui.WindowHost } {
+        let r = loaded(users(100))
+        r.lay()
+        let last = r.scene.rect_of(mark_at(99)) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let room = r.scene.rect_of(cn.app.talk_id().child("rail")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert last.h > 0.0 && last.y + last.h <= room.y + room.h
+    }
+}
+
 priv fn marked(entries: [cn.client.timeline.Entry]) -> u64 {
     let marks = cn.app.timeline.project(entries, cn.app.timeline.Filters.of(.Null)) catch { _ => cn.app.timeline.Marks {} }
     marks.list.len()

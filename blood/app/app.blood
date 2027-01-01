@@ -340,6 +340,9 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
+    if scene.rect_of(talk_id().child("rail")) is .Some(room) && cn.app.timeline.arrange(mut a.tabs[i].timeline, room.h) {
+        out.push(.In { tab, msg: .Timeline { msg: .Sized } })
+    }
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }

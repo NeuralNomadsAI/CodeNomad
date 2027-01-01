@@ -24,6 +24,8 @@ pub struct State {
     offset: f32 = 0.0
     follow: bool = true
     reveal: bool = false
+    /// The height the layout gave the rail.
+    room: f32 = 0.0
     /// The block the conversation is at, and its mark.
     at: Option<cn.app.Target> = .None
     current: Option<u64> = .None
@@ -54,6 +56,8 @@ pub enum Msg {
     Peek { seq: u64 }
     Excerpts { read: u64, asked: Vec<str>, rows: Vec<cn.client.timeline.Excerpt> }
     Search { msg: SearchMsg }
+    /// `arrange` measured the rail: another picture.
+    Sized
 }
 
 pub enum Job {
@@ -265,6 +269,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             peek(mut s, p, mut fx)
         }
         .Search { msg } => update_search(mut s.search, cx, p, move msg, mut fx)
+        .Sized => ()
     }
 }
 
@@ -317,6 +322,13 @@ pub fn commands(p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
         cn.app.Command { id: "user-message-prev", group: .Session, label: "hotkeys.action.user-message-prev", off, msg: .Step { by: -1 } },
         cn.app.Command { id: "user-message-next", group: .Session, label: "hotkeys.action.user-message-next", off, msg: .Step { by: 1 } },
     ]
+}
+
+/// Between two pictures: the height the layout gave the rail. Says whether to draw again.
+pub fn arrange(mut s: State, room: f32) -> bool {
+    if room == s.room { return false }
+    s.room = room
+    true
 }
 
 /// The application closed the popup `name`.
