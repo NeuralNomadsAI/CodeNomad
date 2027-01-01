@@ -1,0 +1,231 @@
+/// A conversation followed through cuts of the event stream, against a server that keeps talking.
+namespace cn.app.state.cuts
+
+struct Row { id: str, user: bool, text: str, kept: str = "", done: bool = false }
+
+/// What the server knows, and the events it says of it.
+struct Truth { rows: Vec<Row> = [], running: bool = false, clock: u64 = 10, busy: u64 = 1, idle: u64 = 2, said: Vec<str> = [] }
+
+const WORDS: [str; 8] = ["la ", "la", "lo ", "a", "Zoé ", "! ", "**b** ", "the end "]
+
+shareable service Talker {
+    /// One more thing happens, chosen by `roll`: the events it tells.
+    fn go(roll: u64) -> Vec<str>;
+    fn rows() -> Vec<(str, str)>;
+    fn running() -> bool;
+}
+
+fn Truth.say(mut t: Truth, kind: str, data: str) {
+    t.clock += 1
+    t.said.push("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_${t.clock}\",\"type\":\"$kind\",\"created\":${t.clock},\"data\":{\"sessionID\":\"ses_a\"$data}}}")
+}
+
+fn Truth.fresh(t: Truth) -> str { "msg_${1000 + t.rows.len()}" }
+
+fn Truth.go(mut t: Truth, roll: u64) {
+    if !t.running {
+        let id = t.fresh()
+        let text = "prompt ${t.rows.len()}"
+        t.running = true
+        t.say("session.inbox.enqueued", ",\"inboxID\":\"$id\",\"item\":{\"type\":\"user\",\"delivery\":\"queue\",\"payload\":{\"text\":\"$text\"}}")
+        t.busy = t.clock
+        t.rows.push(Row { id: id.clone(), user: true, text: text.clone(), kept: text, done: true })
+        t.say("session.inbox.delivered", ",\"inboxID\":\"$id\"")
+        t.say("session.execution.started", "")
+        return
+    }
+    let last = t.rows.len() - 1
+    if t.rows[last].done {
+        let id = t.fresh()
+        t.rows.push(Row { id: id.clone(), user: false, text: "" })
+        t.say("session.step.started", ",\"assistantMessageID\":\"$id\"")
+        t.say("session.text.started", ",\"assistantMessageID\":\"$id\",\"ordinal\":0")
+        return
+    }
+    let id = t.rows[last].id.clone()
+    if roll % 10 < 8 || t.rows[last].text.is_empty() {
+        let word: str = WORDS[roll / 10 % 8].clone()
+        t.rows[last].text.push(word)
+        // OpenCode writes its history now and then.
+        if roll / 80 % 3 == 0 { t.rows[last].kept = t.rows[last].text.clone() }
+        t.say("session.text.delta", ",\"assistantMessageID\":\"$id\",\"ordinal\":0,\"delta\":\"$word\"")
+        return
+    }
+    let text = t.rows[last].text.clone()
+    t.rows[last].kept = text.clone()
+    t.rows[last].done = true
+    t.say("session.text.ended", ",\"assistantMessageID\":\"$id\",\"ordinal\":0,\"text\":\"$text\"")
+    if roll / 10 % 2 == 0 {
+        t.running = false
+        t.say("session.execution.succeeded", "")
+        t.idle = t.clock
+    }
+}
+
+fn row_json(r: Row, text: str) -> str {
+    if r.user { return "{\"id\":\"${r.id}\",\"type\":\"user\",\"text\":\"$text\",\"time\":{\"created\":1}}" }
+    let end = if r.done { ",\"completed\":2" } else { "" }
+    "{\"id\":\"${r.id}\",\"type\":\"assistant\",\"time\":{\"created\":1$end},\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}"
+}
+
+fn joined(all: Vec<str>) -> str {
+    let out = ""
+    for i in 0..all.len() { if i > 0 { out.push(",") }; out.push(all[i]) }
+    out
+}
+
+fn Truth.answer(t: Truth, path: str) -> Option<str> {
+    if path.contains("session-history/window") {
+        let all: Vec<str> = []
+        for r in t.rows { all.push(row_json(r, r.kept)) }
+        return .Some("{\"status\":\"window\",\"latest\":true,\"newer\":null,\"older\":null,\"messages\":[${joined(all)}]}")
+    }
+    if path.contains("/message?") {
+        let all: Vec<str> = []
+        let i = t.rows.len()
+        while i > 0 && all.len() < 4 { i -= 1; all.push(row_json(t.rows[i], t.rows[i].text)) }
+        return .Some("{\"data\":[${joined(all)}],\"cursor\":{}}")
+    }
+    if path.ends_with("session/ses_a") { return .Some("{\"data\":{\"id\":\"ses_a\",\"time\":{\"created\":1,\"busy\":${t.busy},\"idle\":${t.idle}}}}") }
+    .None
+}
+
+fn new_truth() -> std.sync.Mutex<Truth> { std.sync.Mutex.new(Truth {}) }
+
+layer Server(): cn.client.Api, Talker {
+    let truth: std.sync.Mutex<Truth> = new_truth()
+
+    fn open(_address: str) -> cn.client.Backend fails { cn.client.Error } { cn.app.state.server() }
+    fn send(_b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply fails { cn.client.Error } {
+        let .Some(text) = truth.with({ mut t => t.answer(r.path) }) else { fail cn.client.invalid("no answer for ${r.path}") }
+        cn.client.Reply { status: 200, headers: http.ClientHeaders.new(), body: std.bytes.of_str(text) }
+    }
+    fn set_cookie(_b: cn.client.Backend, _cookie: str) fails { cn.client.Error } {}
+    fn cookies_for(_b: cn.client.Backend, _url: str) -> Vec<(str, str)> { [] }
+    fn forget(_b: cn.client.Backend) {}
+    fn go(roll: u64) -> Vec<str> { truth.with { mut t => t.go(roll); std.mem.replace(mut t.said, []) } }
+    fn rows() -> Vec<(str, str)> { truth.with { mut t => t.rows.map({ r => (r.id.clone(), r.text.clone()) }) } }
+    fn running() -> bool { truth.with { mut t => t.running } }
+}
+
+/// What the stream brings, in order.
+enum Item { Said { text: str }, Gap, Back }
+
+struct Timer { at: u64, msg: cn.app.state.Msg }
+
+struct Client {
+    p: cn.app.Project
+    cx: cn.app.Cx
+    stream: std.VecDeque<Item> = std.VecDeque.new<Item>()
+    jobs: Vec<cn.app.state.Job> = []
+    answers: Vec<cn.app.state.Msg> = []
+    timers: Vec<Timer> = []
+    now: u64 = 0
+}
+
+fn Client.take(mut c: Client, move fx: cn.app.Fx<cn.app.state.Msg, cn.app.state.Job>) {
+    let cn.app.Fx { cmds, jobs, .. } = move fx
+    let own = cmds
+    let now = c.now
+    own.drain { move e => if move e is .After { delay_ns, msg } { c.timers.push(Timer { at: now + delay_ns, msg }) } }
+    for j in move jobs { c.jobs.push(j) }
+}
+
+fn Client.hear(mut c: Client, e: cn.app.Event) {
+    let fx = cn.app.Fx.new<cn.app.state.Msg, cn.app.state.Job>()
+    cn.app.state.event(mut c.p, c.cx, e, mut fx)
+    c.take(move fx)
+}
+
+fn Client.msg(mut c: Client, move m: cn.app.state.Msg) {
+    let fx = cn.app.Fx.new<cn.app.state.Msg, cn.app.state.Job>()
+    cn.app.state.update(mut c.p, c.cx, move m, mut fx)
+    c.take(move fx)
+}
+
+fn Client.listen(mut c: Client) {
+    let .Some(item) = c.stream.pop_front() else { return }
+    match move item {
+        .Said { text } => c.hear(cn.app.link.read_event(cn.client.stream.Frame.read("message", text)))
+        .Gap => c.hear(.Gap)
+        .Back => c.hear(.Online)
+    }
+}
+
+/// Any read under way reaches the server, in any order.
+fn Client.ask(mut c: Client, roll: u64) needs { cn.client.Api, std.sys.Fs } {
+    if c.jobs.is_empty() { return }
+    let job = c.jobs.remove(roll % c.jobs.len()) ?? return
+    for m in move cn.app.state.said(move job) { c.answers.push(m) }
+}
+
+fn Client.receive(mut c: Client, roll: u64) {
+    if c.answers.is_empty() { return }
+    let m = c.answers.remove(roll % c.answers.len()) ?? return
+    c.msg(m)
+}
+
+fn Client.wake(mut c: Client) {
+    if c.timers.is_empty() { return }
+    let first: u64 = 0
+    for i in 1..c.timers.len() { if c.timers[i].at < c.timers[first].at { first = i } }
+    let Timer { at, msg } = c.timers.remove(first) ?? return
+    c.now = std.num.max<u64>(c.now, at)
+    c.msg(msg)
+}
+
+fn Client.shown(c: Client) -> Vec<(str, str)> { c.p.data.talk.rows.map({ r => (r.id.clone(), r.body.clone()) }) }
+
+fn Client.doubled(c: Client) -> bool {
+    let seen = Set.new<str>()
+    for r in c.p.data.talk.rows { if !seen.insert(r.id.clone()) { return true } }
+    false
+}
+
+/// Everything under way arrives, and nobody says anything more.
+fn Client.calm(mut c: Client) -> bool needs { cn.client.Api, std.sys.Fs } {
+    for _ in 0..5000 {
+        if !c.stream.is_empty() { c.listen() }
+        else if !c.jobs.is_empty() { c.ask(0) }
+        else if !c.answers.is_empty() { c.receive(0) }
+        else if !c.timers.is_empty() { c.wake() }
+        else { return true }
+    }
+    false
+}
+
+// `--fuzz N` tries more of them, and says the shortest one that fails.
+@timeout(ms: 120000)
+test "whatever the stream loses, the conversation ends up as the server has it" (seed: u64, mut t: std.Tape) {
+    for _ in 0..8 {
+        provide { std.sys.Host, Server() } {
+            let c = Client {
+                p: cn.app.Project { tab: 1, win: 1, workspace: "ws1", name: "demo", path: "/repo", session: .Some("ses_a") }
+                cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+            }
+            c.hear(.Online)
+            c.hear(.Session)
+            let down = false
+            for turn in 1..161u64 {
+                let roll = t.pick(1 << 20)
+                match t.pick(16) {
+                    k if k < 6 => for text in move Talker.go(roll) { if !down { c.stream.push_back(.Said { text }) } }
+                    k if k < 10 => c.listen()
+                    10 | 11 => c.ask(roll)
+                    12 => c.receive(roll)
+                    13 => c.wake()
+                    // Events are lost: the connection falls, or the reader was too slow.
+                    14 => if !down { down = true; for _ in 0..roll % 6 { let _ = c.stream.pop_back() } }
+                    _ => if down { down = false; c.stream.push_back(if roll % 2 == 0 { .Back } else { .Gap }) }
+                }
+                assert !c.doubled()
+                if turn % 80 == 0 {
+                    if down { down = false; c.stream.push_back(.Gap) }
+                    assert c.calm()
+                    assert c.shown() == Talker.rows()
+                    assert c.p.data.talk.running == Talker.running()
+                }
+            }
+        }
+    }
+}

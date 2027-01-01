@@ -276,7 +276,7 @@ pub fn event(mut p: cn.app.Project, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.a
         fx.run(.Recall { store: store.clone(), root: p.path.clone() })
     }
     match e {
-        .Online => p.data.refresh(p.path, mut fx)
+        .Online | .Gap => p.data.refresh(p.path, mut fx)
         .Session => {
             let session = p.session.clone() ?? ""
             p.data.open(session, mut fx)
@@ -309,6 +309,8 @@ fn Data.refresh(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
     if d.talk.session.is_empty() { return }
     d.talk.heard = d.count
     d.talk.failures = 0
+    // What comes now doesn't follow what was heard before.
+    for o in mut d.talk.overlap { o.seen = "" }
     // A page being read may be older than what was missed.
     d.talk.reading = false
     if d.talk.newer is .None { d.read_talk(.Latest, mut fx) }
