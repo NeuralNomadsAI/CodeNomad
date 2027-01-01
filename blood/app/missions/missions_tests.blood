@@ -201,3 +201,29 @@ test "a comparison takes two different models from the composer's list" {
     take(mut r, "model-b", 2)
     assert problem(r) == .None
 }
+test "a long text takes several lines, and closing the form keeps it" {
+    provide { ui.WindowHost } {
+        let r = loaded()
+        let tab = r.tab().project.tab
+        r.tell(tab, .Missions { msg: .Create })
+        r.lay()
+        let field = list("form").child("objectiveSlot").child("objective")
+        r.input(.Focus { id: field })
+        r.input(.Commit { text: "first" })
+        r.lay()
+        r.key(.Enter, ui.Mods {})
+        r.lay()
+        r.input(.Commit { text: "second" })
+        r.lay()
+        assert written(r) == "first\nsecond"
+        r.tell(tab, .Missions { msg: .Form { msg: .Cancel } })
+        assert r.tab().missions.form is .None
+        r.tell(tab, .Missions { msg: .Create })
+        r.lay()
+        assert written(r) == "first\nsecond"
+    }
+}
+
+priv fn written(r: cn.app.testing.Rig) -> str {
+    if r.tab().missions.form is .Some(f) { f.objective.clone() } else { "" }
+}

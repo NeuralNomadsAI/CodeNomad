@@ -1,0 +1,147 @@
+/// The long texts of the form and of the step editor, on several lines. The text stays in the form or
+/// the step; each field is `cn.richtext.Input`, which only the window can measure.
+namespace cn.app.missions
+
+/// A card's padding and borders around a field of the form.
+priv const FORM_EDGE: f32 = 24.0
+
+@derive(Copy, Eq, Show)
+pub enum Long { Objective, Notes, Brief }
+
+pub struct Fields {
+    pub objective: cn.richtext.Input = cn.richtext.Input {}
+    pub notes: cn.richtext.Input = cn.richtext.Input {}
+    pub brief: cn.richtext.Input = cn.richtext.Input {}
+    /// Typed and not applied yet: `catch_up` does it before the next picture.
+    pub typed: Vec<(Long, ui.InputEvent)> = []
+    pub fonts: Option<cn.richtext.Fonts> = .None
+    pub host: u64 = 0
+}
+
+priv fn min_height(which: Long) -> f32 {
+    match which { .Objective => 76.0, .Notes => 56.0, .Brief => 136.0 }
+}
+
+/// The text `which` edits, when it is on screen.
+priv fn State.long_text(s: State, which: Long) -> Option<str> {
+    match which {
+        .Objective => if s.form is .Some(f) { .Some(f.objective.clone()) } else { .None }
+        .Notes => if s.form is .Some(f) { .Some(f.notes.clone()) } else { .None }
+        .Brief => if s.reader is .Some(r) && r.edit is .Some(e) { .Some(e.brief.clone()) } else { .None }
+    }
+}
+
+priv fn State.keep_text(mut s: State, which: Long, move text: str) {
+    if which == .Brief {
+        let .Some(r) = std.mem.replace(mut s.reader, .None) else { return }
+        if std.mem.replace(mut r.edit, .None) is .Some(e) {
+            let next = e
+            next.brief = text
+            r.edit = .Some(next)
+        }
+        s.reader = .Some(r)
+        return
+    }
+    let .Some(f) = std.mem.replace(mut s.form, .None) else { return }
+    if which == .Objective { f.objective = text } else { f.notes = text }
+    s.form = .Some(f)
+}
+
+priv fn lay(mut input: cn.richtext.Input, which: Long, f: cn.richtext.Fonts) needs { ui.WindowHost } {
+    if input.width <= 0.0 { return }
+    input.pad.bottom = 8.0
+    input.layout(f, input.width)
+    // The room under a short text is part of the field.
+    if input.height < min_height(which) {
+        input.pad.bottom += min_height(which) - input.height
+        input.height = min_height(which)
+    }
+}
+
+/// Applies one event to its field; the new text when it changed.
+priv fn typing(mut input: cn.richtext.Input, f: cn.richtext.Fonts, host: u64, ev: ui.InputEvent, mut fx: cn.app.Fx<Msg, Job>) -> Option<str> needs { ui.WindowHost } {
+    match input.input(f, ev) {
+        .Changed => .Some(input.text())
+        .Copy { text, cut } => {
+            fx.act(.CopyText { text })
+            if cut { .Some(input.text()) } else { .None }
+        }
+        .Paste => {
+            let .Some(text) = ui.engine.host_clipboard_read(host) else { return .None }
+            input.insert(f, text)
+            .Some(input.text())
+        }
+        .Enter { .. } => {
+            input.insert(f, "\n")
+            .Some(input.text())
+        }
+        _ => .None
+    }
+}
+
+/// Shows what the form holds: a text read from the server, or a saved configuration, replaces the field's.
+priv fn follow(mut input: cn.richtext.Input, text: Option<str>) -> bool {
+    let .Some(now) = text else { return false }
+    if input.text() == now { return false }
+    input.set(now)
+    true
+}
+
+pub fn catch_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    let typed = std.mem.replace(mut s.fields.typed, [])
+    let .Some(f) = s.fields.fonts else { return }
+    let stale = !typed.is_empty()
+    for (which, ev) in typed {
+        if s.long_text(which) is .None { continue }
+        let changed = match which {
+            .Objective => typing(mut s.fields.objective, f, s.fields.host, ev, mut fx)
+            .Notes => typing(mut s.fields.notes, f, s.fields.host, ev, mut fx)
+            .Brief => typing(mut s.fields.brief, f, s.fields.host, ev, mut fx)
+        }
+        if changed is .Some(text) { s.keep_text(which, text.clone()) }
+    }
+    if follow(mut s.fields.objective, s.long_text(.Objective)) { stale = true }
+    if follow(mut s.fields.notes, s.long_text(.Notes)) { stale = true }
+    if follow(mut s.fields.brief, s.long_text(.Brief)) { stale = true }
+    if !stale { return }
+    lay(mut s.fields.objective, .Objective, f)
+    lay(mut s.fields.notes, .Notes, f)
+    lay(mut s.fields.brief, .Brief, f)
+}
+
+priv fn widen(mut input: cn.richtext.Input, which: Long, f: cn.richtext.Fonts, width: f32) -> bool needs { ui.WindowHost } {
+    if width <= 0.0 || input.width == width { return false }
+    input.width = width
+    lay(mut input, which, f)
+    true
+}
+
+/// Lays the fields out for the room the panel and the reader have. Says whether to draw again.
+pub fn arrange_fields(mut s: State, host: u64, rect: |ui.Id| -> Option<ui.Rect>) -> bool needs { ui.WindowHost } {
+    if s.fields.fonts is .None || s.fields.host != host {
+        s.fields.host = host
+        s.fields.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
+    }
+    let .Some(f) = s.fields.fonts else { return false }
+    let again = false
+    follow(mut s.fields.objective, s.long_text(.Objective))
+    follow(mut s.fields.notes, s.long_text(.Notes))
+    follow(mut s.fields.brief, s.long_text(.Brief))
+    if s.form is .Some(_) && rect(cn.app.testing.at(.Missions).child("list")) is .Some(room) {
+        if widen(mut s.fields.objective, .Objective, f, room.w - FORM_EDGE) { again = true }
+        if widen(mut s.fields.notes, .Notes, f, room.w - FORM_EDGE) { again = true }
+    }
+    if s.reader is .Some(_) && rect(cn.app.testing.popup(0, "missions").child("reader")) is .Some(room) {
+        if widen(mut s.fields.brief, .Brief, f, room.w - 2.0 * PAD - 2.0) { again = true }
+    }
+    again
+}
+
+priv fn long_field(input: cn.richtext.Input, which: Long, key: str, label: view str, fonts: Option<cn.richtext.Fonts>, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let edge = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(if input.focused { t.c.accent } else { t.c.border_base }) })
+    v.col("${key}Slot", ui.Box { style: edge, min_h: min_height(which) + 2.0, pad: ui.Insets.all(1.0) }) { mut v =>
+        if fonts is .Some(f) {
+            input.draw(mut v, key, label, "", f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { which, ev } })
+        }
+    }
+}

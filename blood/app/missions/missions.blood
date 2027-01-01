@@ -32,6 +32,9 @@ pub struct State {
     pub removing: Option<str> = .None
     pub dont_ask: bool = false
     pub form: Option<Form> = .None
+    /// A creation closed before it was sent: Create brings it back.
+    pub kept: Option<Form> = .None
+    pub fields: Fields = Fields {}
     pub reader: Option<Reader> = .None
     pub briefs: Option<Briefs> = .None
     pub seen: Seen = Seen {}
@@ -62,6 +65,9 @@ pub enum Msg {
     Create
     Edit
     Form { msg: FormMsg }
+    Typing { which: Long, ev: ui.InputEvent }
+    /// Only asks for another picture.
+    Nothing
     Read { msg: ReaderMsg }
     Brief { msg: BriefMsg }
     /// The finished task was looked at.
@@ -185,7 +191,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Reload => if s.selected is .Some(id) { load(mut s, id, mut fx) }
         .Create => {
-            let f = Form.create()
+            let f = if std.mem.replace(mut s.kept, .None) is .Some(held) { held } else { Form.create() }
             f.defaults = defaults_of(cx.prefs)
             s.form = .Some(f)
             s.notice = .None
@@ -193,6 +199,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Edit => {
             let .Some(d) = s.detail else { return }
             if s.selected != .Some(d.header.root.id.clone()) { return }
+            if std.mem.replace(mut s.form, .None) is .Some(open) { keep_form(mut s, move open) }
             let f = Form.edit(d.header, cx.zone)
             f.defaults = defaults_of(cx.prefs)
             let id = d.header.root.id.clone()
@@ -201,6 +208,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.run(.Form { job: .Texts { id } })
         }
         .Form { msg } => form_update(mut s, cx, p, move msg, mut fx)
+        .Typing { which, ev } => s.fields.typed.push((which, ev))
+        .Nothing => ()
         .Read { msg } => {
             if msg is .Step { id } { acknowledge(mut s, cx, id, mut fx) }
             if msg is .Focus { id } { acknowledge(mut s, cx, id, mut fx) }
@@ -234,6 +243,10 @@ priv fn acknowledge(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg,
     s.seen.marks.push(mark.clone())
     let through = s.seen.through
     keep(mut s, cx, Seen { through, marks: [mark] }, mut fx)
+}
+
+priv fn keep_form(mut s: State, move f: Form) {
+    if f.editing is .None && !(f.objective.is_empty() && f.title.is_empty() && f.notes.is_empty()) { s.kept = .Some(f) }
 }
 
 priv fn defaults_of(prefs: std.json.Value) -> Vec<cn.client.settings.missions.ProfileDefault> {

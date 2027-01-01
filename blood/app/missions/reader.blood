@@ -232,7 +232,7 @@ fn reader_draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.detail is .Some(d) && shown {
             let step: Option<u64> = if r.step is .Some(id) { d.tasks.find_index({ x => x.id == id }) } else { .None }
             if step is .Some(i) {
-                step_view(r, t, d.tasks, i, mut v)
+                step_view(r, s.fields, t, d.tasks, i, mut v)
             } else if r.tab == .Summary {
                 summary(r, t, d, mut v)
             } else {
@@ -312,7 +312,7 @@ priv fn reports(t: cn.theme.Theme, key: str, label: str, tasks: [cn.client.missi
     }
 }
 
-priv fn step_view(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], i: u64, mut v: ui.View<Msg>) {
+priv fn step_view(r: Reader, fields: Fields, t: cn.theme.Theme, tasks: [cn.client.missions.Task], i: u64, mut v: ui.View<Msg>) {
     let task: view cn.client.missions.Task = tasks[i]
     let c = t.c
     let state = step_state(task)
@@ -340,7 +340,7 @@ priv fn step_view(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task]
         }
         if r.edit is .Some(e) && e.step == task.id {
             cn.theme.text_field(mut v, t, "editTitle", t.tr("missions.create.title"), "", e.title, cn.theme.FieldLook {}, { move text => .Read { msg: .Title { text } } })
-            cn.theme.text_field(mut v, t, "editBrief", t.tr("missions.control.brief"), "", e.brief, cn.theme.FieldLook {}, { move text => .Read { msg: .Brief { text } } })
+            long_field(fields.brief, .Brief, "editBrief", t.tr("missions.control.brief"), fields.fonts, t, mut v)
             v.col("roles", ui.Box { gap: 2.0 }) { mut v =>
                 for role in roles(tasks) {
                     cn.theme.radio(mut v, t, role, role_name(t, role), e.role == role, cn.theme.ChoiceLook {}, .Read { msg: .Role { role: role.clone() } })

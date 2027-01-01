@@ -417,7 +417,10 @@ fn form_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FormMsg
                 return
             }
         }
-        .Cancel => return
+        .Cancel => {
+            keep_form(mut s, move f)
+            return
+        }
         .Submit => if !f.busy && !f.loading && f.uncertain is .None {
             f.error = f.problem()
             if f.error is .None {
@@ -634,11 +637,11 @@ fn form_draw(f: Form, s: State, sessions: cn.app.state.Sessions, t: cn.theme.The
         v.text("head", t.tr(if f.editing is .Some(_) { "missions.control.edit" } else { "missions.control.create" }), head)
         button(mut v, t, "brief", t.tr("missions.models.none"), .Brief { msg: .Choose })
         v.text("objectiveLabel", t.tr("missions.create.objective"), label)
-        cn.theme.text_field(mut v, t, "objective", t.tr("missions.create.objective"), "", f.objective, cn.theme.FieldLook {}, { move text => .Form { msg: .Objective { text } } })
+        long_field(s.fields.objective, .Objective, "objective", t.tr("missions.create.objective"), s.fields.fonts, t, mut v)
         v.text("titleLabel", t.tr("missions.create.title"), label)
         cn.theme.text_field(mut v, t, "title", t.tr("missions.create.title"), "", f.title, cn.theme.FieldLook {}, { move text => .Form { msg: .Title { text } } })
         v.text("notesLabel", t.tr("missions.control.notes"), label)
-        cn.theme.text_field(mut v, t, "notes", t.tr("missions.control.notes"), "", f.notes, cn.theme.FieldLook {}, { move text => .Form { msg: .Notes { text } } })
+        long_field(s.fields.notes, .Notes, "notes", t.tr("missions.control.notes"), s.fields.fonts, t, mut v)
         v.text("playbookLabel", t.tr("missions.control.template"), label)
         v.col("playbooks", ui.Box { gap: 2.0 }) { mut v =>
             for id in PLAYBOOKS {

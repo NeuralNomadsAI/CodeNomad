@@ -2,6 +2,5 @@
 - Saving an edit does not read the coordinator conversation's live model first (`expectedCoordinator`), nor say that a shared coordinator keeps its own.
 - No workspace choice: the Rust form has none.
 - The reader shows no activity, earlier or late results, sub-Mission groups, camera (zoom, pan) or "ask the coordinator".
-- Long texts are one-line fields in the form and the step editor (`cn.richtext.Input` is not wired).
 - A remote server with no saved configurations does not offer the host's.
 - Unread marks show on the steps of the open Mission only (not on node view cards), and Rune's earlier marks are not imported.

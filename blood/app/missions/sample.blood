@@ -25,7 +25,7 @@ pub fn sample(mut r: cn.app.testing.Rig, screen: str) {
     } })
     if screen == "missions" { return }
     r.tell(tab, .Missions { msg: .Create })
-    r.tell(tab, .Missions { msg: .Form { msg: .Objective { text: "Find which of the two models reviews a pull request better." } } })
+    r.tell(tab, .Missions { msg: .Form { msg: .Objective { text: "Find which of the two models reviews a pull request better.\n\nGive each the same diff and compare what they miss." } } })
     if screen == "missions-form" {
         r.tell(tab, .Missions { msg: .Form { msg: .Scheduled { on: true } } })
         r.tell(tab, .Missions { msg: .Form { msg: .AddRow } })

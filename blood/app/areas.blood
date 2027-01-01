@@ -215,6 +215,9 @@ pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.Windo
     let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>()
     cn.app.composer.catch_up(mut t.composer, cx, t.project, mut f)
     out.take(move f, t.project.tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } })
+    let m = Fx.new<cn.app.missions.Msg, cn.app.missions.Job>()
+    cn.app.missions.catch_up(mut t.missions, mut m)
+    out.take(move m, t.project.tab, t.project.backend, { move m => .Missions { msg: m } }, { move j => .Missions { job: j } })
 }
 
 /// What the user can ask of a window: the shell's commands, then those of the areas that have some.

@@ -305,6 +305,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
         if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
     }
+    if cn.app.missions.arrange_fields(mut a.tabs[i].missions, host, { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Missions { msg: .Nothing } }) }
     out
 }
 
