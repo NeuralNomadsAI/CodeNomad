@@ -63,6 +63,11 @@ pub fn Sessions.is_busy(s: Sessions, id: str) -> bool {
     if s.activity.get_view(id) is .Some(a) { !(a.doing is .Idle) } else { false }
 }
 
+/// It was deleted or moved away. `listed`: it is also gone when the whole list doesn't have it.
+pub fn Sessions.is_gone(s: Sessions, id: str, listed: bool) -> bool {
+    s.gone.get_view(id) is .Some(_) || (listed && s.complete && s.find(id) is .None)
+}
+
 /// It finished while another conversation was open, and wasn't opened since.
 pub fn Sessions.is_unseen(s: Sessions, id: str) -> bool {
     if s.activity.get_view(id) is .Some(a) { a.unseen } else { false }

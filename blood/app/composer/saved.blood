@@ -1,0 +1,299 @@
+/// Drafts on disk. The composer owns a draft wherever it is; `platform/storage/drafts` keeps the files.
+///
+/// Nothing typed may be lost: a slot is written shortly after it changes and when its tab closes, a draft
+/// is never replaced by another one, and what has no conversation any more waits for an empty one.
+namespace cn.app.composer
+
+/// Pastes from this size have a file of their own, not written again at each keystroke.
+const BIG: u64 = 4096
+/// Starts the name of a draft without a conversation, which none of the server's does.
+const ADRIFT: str = "~"
+
+/// The file of a conversation's draft. Before the drafts of the last launch are read, it may already have one.
+priv fn file_name(key: str, session: str, settled: bool) -> str {
+    let id = cn.app.platform.storage.digest_of(std.bytes.of_str(session))
+    let mark = if settled { "" } else { "new-" }
+    "$key.$mark${id[..16]}.json"
+}
+
+/// Nothing in it would be missed.
+pub fn Slot.is_free(s: Slot) -> bool { s.draft.is_empty() && !s.is_sending() && s.holds.is_empty() }
+
+/// An attempt has no answer yet.
+pub fn Slot.is_sending(s: Slot) -> bool { s.out is .Some(o) && !o.seen }
+
+priv fn text_of(s: str) -> std.json.Value { cn.client.value.string(s) }
+priv fn list_of(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+
+/// Text or bytes: here when short, otherwise in a file named here.
+priv fn put_bytes(mut o: std.json.ObjectBuilder, bytes: [u8], mut blobs: Vec<cn.app.platform.storage.Blob>) {
+    let digest = cn.app.platform.storage.digest_of(bytes)
+    o.push("blob", text_of(digest))
+    blobs.push(cn.app.platform.storage.Blob { digest, bytes: bytes.to_vec() })
+}
+
+priv fn Draft.encode(d: Draft, mut blobs: Vec<cn.app.platform.storage.Blob>) -> std.json.Value {
+    let parts: Vec<std.json.Value> = []
+    for p in d.parts {
+        let o = std.json.object()
+        match p {
+            .Pasted { id, text } => {
+                o.push("pasted", cn.client.value.number(id))
+                if text.len() < BIG { o.push("text", text_of(text)) } else { put_bytes(mut o, std.bytes.of_str(text), mut blobs) }
+            }
+            .Device { name, mime, bytes, token } => {
+                o.push("device", text_of(name))
+                o.push("mime", text_of(mime))
+                if token is .Some(t) { o.push("token", text_of(t)) }
+                put_bytes(mut o, bytes, mut blobs)
+            }
+            .Project { name, path, uri, directory } => {
+                o.push("project", text_of(name))
+                o.push("path", text_of(path))
+                o.push("uri", text_of(uri))
+                o.push("directory", .Bool(directory))
+            }
+            .Path { path } => o.push("path", text_of(path))
+            .Agent { name } => o.push("agent", text_of(name))
+            .Skill { id, name } => {
+                o.push("skill", text_of(id))
+                o.push("name", text_of(name))
+            }
+        }
+        parts.push(o.finish())
+    }
+    let literal: Vec<std.json.Value> = []
+    for l in d.literal { literal.push(list_of([cn.client.value.number(l.a), cn.client.value.number(l.z)])) }
+    let o = std.json.object()
+    o.push("text", text_of(d.text))
+    o.push("shell", .Bool(d.shell))
+    o.push("literal", list_of(literal))
+    o.push("parts", list_of(parts))
+    o.finish()
+}
+
+priv fn Kind.encode(k: Kind) -> std.json.Value {
+    match k {
+        .Prompt => list_of([])
+        .Shell { command } => list_of([text_of(command)])
+        .Slash { name, args } => list_of([text_of(name), text_of(args)])
+    }
+}
+
+/// The file's content; empty when there is nothing to keep.
+priv fn Slot.encode(s: Slot, server: str, root: str) -> cn.app.platform.storage.DraftFile {
+    let f = cn.app.platform.storage.DraftFile { name: "" }
+    if s.is_free() { return f }
+    let o = std.json.object()
+    o.push("server", text_of(server))
+    o.push("root", text_of(root))
+    o.push("session", text_of(s.session))
+    o.push("draft", s.draft.encode(mut f.blobs))
+    if s.out is .Some(out) && !out.seen {
+        let sent = std.json.object()
+        sent.push("id", text_of(out.id))
+        sent.push("kind", out.kind.encode())
+        sent.push("draft", out.draft.encode(mut f.blobs))
+        o.push("out", sent.finish())
+    }
+    let holds: Vec<std.json.Value> = []
+    for h in s.holds {
+        let held = std.json.object()
+        held.push("id", text_of(h.id))
+        held.push("kind", h.kind.encode())
+        held.push("own", .Bool(h.own))
+        if h.spare is .Some(d) { held.push("draft", d.encode(mut f.blobs)) }
+        holds.push(held.finish())
+    }
+    o.push("holds", list_of(holds))
+    f.bytes = std.bytes.of_str(o.finish().encode())
+    f
+}
+
+/// The files of pastes and attachments a draft names, wherever they are in it.
+priv fn blobs_of(v: std.json.Value, mut out: Vec<str>) {
+    match v {
+        .List { items } => for i in 0..items.len() { blobs_of(items[i], mut out) }
+        .Object { .. } => {
+            if cn.client.str_at(v, "blob") is .Some(d) { out.push(d.to_owned()) }
+            for key in ["draft", "out", "holds", "parts"] { if v.get_view(key) is .Some(x) { blobs_of(x, mut out) } }
+        }
+        _ => ()
+    }
+}
+
+priv fn named(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if (try std.json.Value.parse_bytes(bytes)) is .Ok(v) { blobs_of(v, mut out) }
+    out
+}
+
+priv fn items_of(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    if v.get_view(key) is .Some(.List { items }) { [items[i].clone() for i in 0..items.len()] } else { [] }
+}
+
+priv fn at(v: std.json.Value, i: u64) -> u64 { if v.at_view(i) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+priv fn word(v: std.json.Value, i: u64) -> str { if v.at_view(i) is .Some(.Str(s)) { s.clone() } else { "" } }
+
+priv fn decode_kind(v: std.json.Value) -> Kind {
+    match v.len() {
+        1 => .Shell { command: word(v, 0) }
+        2 => .Slash { name: word(v, 0), args: word(v, 1) }
+        _ => .Prompt
+    }
+}
+
+/// A part whose file is gone is left out: the rest is worth having.
+priv fn decode_draft(v: std.json.Value, store: cn.app.platform.storage.Store) -> Draft needs { std.sys.Fs } {
+    let d = Draft { text: cn.client.value.text(v, "text"), shell: cn.client.bool_at(v, "shell") == .Some(true) }
+    let from = 0u64
+    for l in items_of(v, "literal") {
+        let s = Span { a: at(l, 0), z: at(l, 1) }
+        if s.a < from || s.z <= s.a || s.z > d.text.len() || !d.text.is_char_boundary(s.a) || !d.text.is_char_boundary(s.z) { continue }
+        from = s.z
+        d.literal.push(s)
+    }
+    for p in items_of(v, "parts") {
+        let bytes: Option<Vec<u8>> = if cn.client.str_at(p, "blob") is .Some(digest) { store.draft_blob(digest) } else { .None }
+        if cn.client.u64_at(p, "pasted") is .Some(id) {
+            let text = cn.client.value.text(p, "text")
+            if bytes is .Some(b) { text = std.bytes.to_str(b) ?? "" }
+            if !text.is_empty() { d.parts.push(.Pasted { id, text }) }
+        } else if cn.client.str_at(p, "device") is .Some(name) {
+            let .Some(bytes) = bytes else { continue }
+            let token: Option<str> = if cn.client.str_at(p, "token") is .Some(t) { .Some(t.to_owned()) } else { .None }
+            d.parts.push(.Device { name: name.to_owned(), mime: cn.client.value.text(p, "mime"), bytes, token })
+        } else if cn.client.str_at(p, "project") is .Some(name) {
+            d.parts.push(.Project { name: name.to_owned(), path: cn.client.value.text(p, "path"), uri: cn.client.value.text(p, "uri"), directory: cn.client.bool_at(p, "directory") == .Some(true) })
+        } else if cn.client.str_at(p, "path") is .Some(path) { d.parts.push(.Path { path: path.to_owned() }) } else if cn.client.str_at(p, "agent") is .Some(name) {
+            d.parts.push(.Agent { name: name.to_owned() })
+        } else if cn.client.str_at(p, "skill") is .Some(id) { d.parts.push(.Skill { id: id.to_owned(), name: cn.client.value.text(p, "name") }) }
+    }
+    d
+}
+
+priv fn decode_slot(file: cn.app.platform.storage.DraftFile, store: cn.app.platform.storage.Store) -> Option<Slot> needs { std.sys.Fs } {
+    let .Ok(v) = try std.json.Value.parse_bytes(file.bytes) else { return .None }
+    let s = Slot { session: cn.client.value.text(v, "session"), file: file.name.clone(), from_disk: true }
+    if v.get_view("draft") is .Some(d) { s.draft = decode_draft(d, store) }
+    for h in items_of(v, "holds") {
+        let spare: Option<Draft> = if h.get_view("draft") is .Some(d) { .Some(decode_draft(d, store)) } else { .None }
+        s.holds.push(Hold { id: cn.client.value.text(h, "id"), kind: decode_kind(h.get_view("kind") ?? .Null), own: cn.client.bool_at(h, "own") == .Some(true), spare })
+    }
+    if v.get_view("out") is .Some(o) && o.get_view("draft") is .Some(d) {
+        let id = cn.client.value.text(o, "id")
+        // Without an ID it never left.
+        let outcome: Outcome = if id.is_empty() { .Rejected } else { .Unconfirmed }
+        s.out = .Some(Out { n: 0, id, kind: decode_kind(o.get_view("kind") ?? .Null), draft: decode_draft(d, store) })
+        let _ = s.settle(0, outcome)
+        s.failed = false
+        s.reset = 0
+    }
+    .Some(s)
+}
+
+/// The drafts of a project, taken over by the tab `key`.
+priv fn take_saved(store: cn.app.platform.storage.Store, server: str, root: str, key: str, open: [str], mine: [str]) -> Vec<Slot> needs { std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    let out: Vec<Slot> = []
+    let files = store.take_drafts(key, open, mine, { bytes =>
+        let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { return false }
+        let from = cn.client.value.text(v, "server")
+        // Typed before the server said which one it is.
+        (from == server || from.is_empty()) && cn.client.server_path.same(cn.client.value.text(v, "root"), root)
+    })?
+    for f in files { if decode_slot(f, store) is .Some(s) { out.push(s) } }
+    out
+}
+
+/// Puts back what was saved. A conversation where something was typed meanwhile keeps that; the other
+/// text is set adrift.
+fn State.put_back(mut s: State, move found: Vec<Slot>) {
+    s.recall = .Done
+    for x in move found {
+        // Text given back over text typed since.
+        for d in move std.mem.replace(mut x.spares, []) { s.set_adrift(move d) }
+        if s.find(x.session) is .Some(i) {
+            if s.slots[i].is_free() {
+                x.reset = s.slots[i].reset + 1
+                s.slots[i] = x
+            } else {
+                x.session = "$ADRIFT${x.file}"
+                x.rev += 1
+                s.slots.push(x)
+            }
+        } else { s.slots.push(x) }
+    }
+    // Under the name they keep from now on.
+    for x in mut s.slots { x.rev += 1 }
+}
+
+/// Keeps a text whose place is taken, for the next empty prompt.
+fn State.set_adrift(mut s: State, move d: Draft) {
+    if d.is_empty() { return }
+    s.adrift += 1
+    s.slots.push(Slot { session: "$ADRIFT${s.adrift}", draft: d, rev: 1 })
+}
+
+/// Gives the prompt of a new conversation, when it is empty, a text that has no other place: its
+/// conversation was deleted, or already had one.
+fn State.adopt(mut s: State, p: cn.app.Project) {
+    if p.session is .Some(_) { return }
+    let to = s.slot("")
+    if !s.slots[to].is_free() { return }
+    let from = s.slots.find_index { x => !x.session.is_empty() && !x.draft.is_empty() && !x.is_sending()
+        && (x.session.starts_with(ADRIFT) || p.data.sessions.is_gone(x.session, x.from_disk)) } ?? return
+    s.slots[to].draft = std.mem.replace(mut s.slots[from].draft, Draft {})
+    s.slots[to].reset += 1
+    s.slots[to].rev += 1
+    s.slots[from].holds.clear()
+    s.slots[from].rev += 1
+}
+
+/// Asks for what was saved once the project's server is known, and for a save of what changed.
+fn State.keep_soon(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(store) = cx.store else { return }
+    if s.recall == .Waiting && p.data.server is .Some(server) {
+        s.recall = .Asked
+        let mine = [x.file.clone() for x in s.slots if !x.file.is_empty()]
+        fx.run(.Recall { store: store.clone(), server: server.clone(), root: p.path.clone(), key: p.key.clone(), open: cx.keys.clone(), mine })
+    }
+    if s.keeping { return }
+    let bytes = 0u64
+    let any = false
+    for x in s.slots { if x.rev != x.kept { any = true; for q in x.draft.parts { if q is .Device { bytes: b, .. } { bytes += b.len() } } } }
+    if !any { return }
+    s.keeping = true
+    // ponytail: heavy attachments are hashed at each save, so they are saved less often. Remember their
+    // digest if that delay ever shows.
+    fx.after((300 + bytes / 10_000).to_i64(), .Keep)
+}
+
+/// Saves what changed, now.
+pub fn State.keep(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(store) = cx.store else { return }
+    let server = if p.data.server is .Some(id) { id.clone() } else { "" }
+    for x in mut s.slots {
+        if x.rev == x.kept { continue }
+        x.kept = x.rev
+        let name = file_name(p.key, x.session, s.recall == .Done)
+        fx.run(.Save { store: store.clone(), admitted: cx.generation, server: server.clone(), root: p.path.clone(), name: name.clone(), slot: x.clone() })
+        x.file = name
+    }
+}
+
+/// Whether a prompt of this tab still waits for its answer.
+pub fn State.is_sending(s: State) -> bool { s.slots.any({ x => x.is_sending() }) }
+
+/// The conversations with something not sent.
+pub fn State.unsent(s: State) -> Vec<str> { [x.session.clone() for x in s.slots if !x.session.is_empty() && !x.is_free()] }
+
+priv fn save(store: cn.app.platform.storage.Store, admitted: u64, server: str, root: str, name: str, slot: Slot) -> Msg needs { std.sys.Fs } {
+    let refused: Option<u64> = .None
+    let done = try {
+        if !store.save_draft(admitted, cn.app.platform.storage.DraftFile { name: name.clone(), ..slot.encode(server, root) }, slot.file, { bytes => named(bytes) })? { refused = .Some(store.generation()?) }
+    }
+    match done {
+        .Ok(_) => .Saved { generation: refused }
+        .Err(_) => .NotSaved { session: slot.session.clone() }
+    }
+}

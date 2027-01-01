@@ -23,10 +23,11 @@ pub struct Data {
     /// OpenCode was lost: what it said meanwhile is unknown.
     lost: bool = false
     /// The server's identity, once what was saved is read: nothing is saved before.
-    server: Option<str> = .None
+    pub server: Option<str> = .None
     recalling: bool = false
     /// Counts what is worth saving.
     unsaved: u64 = 0
+    saved: u64 = 0
     /// Conversations whose saved words are wrong.
     gone: Vec<str> = []
     /// The conversation opened again at launch, until the list says it still exists.
@@ -81,7 +82,8 @@ pub enum Msg {
     Recalled { server: str, all: Vec<Saved>, opened: Option<Opened> }
     NotRecalled
     SaveDue { unsaved: u64 }
-    Save { generation: u64 }
+    /// The store was cleared since.
+    Refused { generation: u64 }
 }
 
 pub enum Job {
@@ -96,7 +98,6 @@ pub enum Job {
     OneSession { id: str, since: u64 }
     Active { since: u64 }
     Recall { store: cn.app.platform.storage.Store, root: str }
-    Generation { store: cn.app.platform.storage.Store }
     Save { store: cn.app.platform.storage.Store, generation: u64, server: str, root: str, mine: Vec<Saved>, gone: Vec<str>, opened: Opened }
 }
 
@@ -106,7 +107,7 @@ pub fn ask(move msg: Msg) -> cn.app.Act { .Tell { msg: .State { msg } } }
 pub fn update(mut p: cn.app.Project, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     let unsaved = p.data.unsaved
     match move msg {
-        .Save { generation } => if cx.store is .Some(store) { p.data.save(store, p.path, p.session.clone() ?? "", generation, mut fx) }
+        .Refused { generation } => fx.act(.Admit { generation })
         .Back => step(mut p, true, mut fx)
         .Forward => step(mut p, false, mut fx)
         .Recalled { server, all, opened } => {
@@ -125,11 +126,17 @@ pub fn update(mut p: cn.app.Project, cx: cn.app.Cx, move msg: Msg, mut fx: cn.ap
             // It was deleted while the application was closed.
             if std.mem.replace(mut p.data.reopened, .None) is .Some(id) && p.data.sessions.find(id) is .None { close(mut p, id, mut fx) }
         }
-        .SaveDue { unsaved } => if unsaved == p.data.unsaved && cx.store is .Some(store) { fx.run(.Generation { store: store.clone() }) }
+        .SaveDue { unsaved } => if unsaved == p.data.unsaved { keep_now(mut p, cx, mut fx) }
         m => p.data.take(p.path, m, mut fx)
     }
     // Written once nothing moves any more.
     if p.data.unsaved != unsaved { fx.after(2000, .SaveDue { unsaved: p.data.unsaved }) }
+}
+
+/// Saves what changed, now.
+pub fn keep_now(mut p: cn.app.Project, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if p.data.saved == p.data.unsaved { return }
+    if cx.store is .Some(store) { p.data.save(store, p.path, p.session.clone() ?? "", cx.generation, mut fx) }
 }
 
 fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -259,7 +266,7 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             d.unsaved += 1
         }
         .NotRecalled => d.recalling = false
-        .SaveDue { .. } | .Save { .. } | .Recalled { .. } | .Back | .Forward => ()
+        .SaveDue { .. } | .Refused { .. } | .Recalled { .. } | .Back | .Forward => ()
     }
 }
 
@@ -377,6 +384,7 @@ fn Data.recall(mut d: Data, move server: str, move all: Vec<Saved>) {
 
 fn Data.save(mut d: Data, store: cn.app.platform.storage.Store, root: str, session: str, generation: u64, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(server) = d.server else { return }
+    d.saved = d.unsaved
     let mine: Vec<Saved> = []
     if d.talk.saved(server, root) is .Some(s) { mine.push(s) }
     for k in d.kept { if mine.len() < MAX_SAVED && k.saved(server, root) is .Some(s) { mine.push(s) } }
@@ -541,9 +549,8 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let found: Option<(str, Vec<Saved>, Option<Opened>)> = try read_saved(b, store, root)
             tell(if move found is .Some((server, all, opened)) { .Recalled { server, all, opened } } else { .NotRecalled })
         }
-        .Generation { store } => if move (try store.generation()) is .Ok(generation) { tell(.Save { generation }) }
         .Save { store, generation, server, root, mine, gone, opened } => {
-            let _ = try store.merge(generation, cn.app.platform.storage.STATE_FILE, cn.app.platform.storage.STATE_LIMIT) { old =>
+            let done = try store.merge(generation, cn.app.platform.storage.STATE_FILE, cn.app.platform.storage.STATE_LIMIT) { old =>
                 let before: Vec<Opened> = if old is .Some(bytes) { decode_opened(bytes) } else { [] }
                 encode_opened(merge_opened(before, opened))
             }
@@ -551,6 +558,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 let before: Vec<Saved> = if old is .Some(bytes) { decode_saved(bytes) } else { [] }
                 encode_saved(merge_saved(before, mine, gone, server, root))
             }
+            if done == .Ok(false) && (try store.generation()) is .Ok(now) && now != generation { tell(.Refused { generation: now }) }
         }
     }
 }

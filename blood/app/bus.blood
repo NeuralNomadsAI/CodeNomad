@@ -14,6 +14,8 @@ priv linear struct Long { id: u64, area: Area, work: Work, stop: std.tasks.Cance
 
 pub struct Bus {
     jobs: std.sync.Channel<Work>
+    /// Those one thread does one after the other: see `AreaJob.in_order`.
+    ordered: std.sync.Channel<Work>
     longs: std.sync.Mutex<Vec<Long>>
     /// The lasting jobs to start.
     starts: std.sync.Channel<u64>
@@ -27,13 +29,13 @@ pub struct Bus {
 
 pub fn Bus.new() -> Bus {
     Bus {
-        jobs: std.sync.Channel.unbounded<Work>(), longs: std.sync.Mutex.new(Vec.new_linear<Long>())
+        jobs: std.sync.Channel.unbounded<Work>(), ordered: std.sync.Channel.unbounded<Work>(), longs: std.sync.Mutex.new(Vec.new_linear<Long>())
         starts: std.sync.Channel.unbounded<u64>(), back: std.sync.Channel.unbounded<Msg>()
         live: cn.client.stream.Live.new(), host: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared()
     }
 }
 
-/// Lets every thread finish and stop.
+/// Lets every thread finish and stop, but the one that writes. What they still say waits for `exchange`.
 pub fn Bus.close(b: Bus) {
     b.jobs.close()
     b.starts.close()
@@ -41,10 +43,14 @@ pub fn Bus.close(b: Bus) {
     b.live.stop()
 }
 
+/// Lets the last writes finish. Nothing is handed out after.
+pub fn Bus.close_ordered(b: Bus) { b.ordered.close() }
+
 pub fn Bus.release(move b: Bus) {
-    let Bus { jobs, longs, starts, back, live, sound, .. } = move b
+    let Bus { jobs, ordered, longs, starts, back, live, sound, .. } = move b
     cn.app.speech.drop_switch(move sound)
     std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move ordered)
     std.sync.Mutex.into_inner(move longs).drain_with { move l => Long.end(move l) }
     std.sync.Channel.release(move starts)
     std.sync.Channel.release(move back)
@@ -62,12 +68,17 @@ pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
 pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
-    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs() }
+    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs(b.jobs) }
 }
 
-priv fn Bus.take_jobs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+/// The one that writes to the profile's folder.
+pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
+}
+
+priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     while true {
-        let w = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let w = from.recv() catch { std.sync.ChannelClosed {} => return }
         run(move w, b.live) { move m => b.say(move m) }
     }
 }
@@ -125,6 +136,9 @@ pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool
     true
 }
 
+/// Hands out the writes the application leaves when it stops.
+pub fn Bus.flush(b: Bus, mut a: App) { for w in move std.mem.replace(mut a.work, []) { if w.job.in_order() { let _ = b.ordered.try_send(move w) } } }
+
 /// Ends the lasting jobs that were left or whose tab is no longer open, then gives out the new work.
 priv fn Bus.hand_out(b: Bus, left: Vec<Left>, open: Vec<u64>, work: Vec<Work>) {
     b.longs.with { mut all =>
@@ -132,7 +146,7 @@ priv fn Bus.hand_out(b: Bus, left: Vec<Left>, open: Vec<u64>, work: Vec<Work>) {
         end(mut all) { x => !open.contains(x.work.tab) }
         for w in work {
             if w.long is .None {
-                let _ = b.jobs.try_send(w.clone())
+                let _ = if w.job.in_order() { b.ordered.try_send(w.clone()) } else { b.jobs.try_send(w.clone()) }
                 continue
             }
             let area = w.job.area()

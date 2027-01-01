@@ -26,6 +26,10 @@ pub struct App {
     pub own: Own = Own {}
     pub tabs: Vec<Tab> = []
     pub wins: Vec<Win> = []
+    /// Tabs closed while a prompt was on its way: its answer still says what to keep of it.
+    leaving: Vec<Tab> = []
+    /// When the application started, in Unix milliseconds: it makes the keys of its tabs unique.
+    pub launch: u64 = 0
     pub next: u64 = 1
     /// Work the loop hands to the workers.
     pub work: Vec<Work> = []
@@ -187,7 +191,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // Settings decides: a draft may need its owner's word first.
             cmds.send(.In { tab: 0, msg: .Settings { msg: .Close } })
         } else {
-            a.tabs.retain { t => t.project.win != win }
+            while a.tabs.find_index({ t => t.project.win == win }) is .Some(i) { part(mut a, i) }
             a.wins.retain { w => w.id != win }
             if a.wins.find_index({ w => !w.settings }) is .None { cmds.quit() }
         }
@@ -329,9 +333,39 @@ pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } 
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab
         catch_up_tab(mut a.tabs[i], a.cx, mut out)
+        a.tabs[i].project.unsent = a.tabs[i].composer.unsent()
         settle(mut a, tab, .Composer, move out, mut cmds)
     }
 }
+
+/// A tab closes. What it holds is saved.
+priv fn part(mut a: App, i: u64) {
+    let t = a.tabs.remove(i) ?? return
+    save_leaving(mut a, t)
+}
+
+priv fn save_leaving(mut a: App, move t: Tab) {
+    let out = Fx.new<Msg, Work>()
+    part_tab(mut t, a.cx, mut out)
+    let Fx { jobs, .. } = move out
+    for w in move jobs { if w.job.in_order() { a.work.push(w) } }
+    if t.composer.is_sending() { a.leaving.push(t) }
+    a.cx.keys = [t.project.key.clone() for t in a.tabs]
+    for t in a.leaving { a.cx.keys.push(t.project.key.clone()) }
+}
+
+/// An answer for a tab that is closed already. Only what it changes in the saved state matters.
+pub fn App.late(mut a: App, move msg: Msg) {
+    let .In { tab, msg: said } = move msg else { return }
+    let i = a.leaving.find_index { t => t.project.tab == tab } ?? return
+    let t = a.leaving.remove(i) ?? return
+    let out = Fx.new<Msg, Work>()
+    update_tab(mut t, a.cx, move said, mut out)
+    save_leaving(mut a, t)
+}
+
+/// The application stops: every tab closes.
+pub fn App.stop(mut a: App) { while !a.tabs.is_empty() { part(mut a, 0) } }
 
 /// Tells an event to every area, or to those of the project it is about.
 pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
@@ -360,8 +394,10 @@ priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
         if area == .Notifications { a.cx.open = a.open_tabs() }
         update_own(mut a.own, a.cx, move msg, mut out)
     } else {
-        // A late answer for a closed tab.
-        let .Some(i) = a.tab_at(tab) else { return }
+        let .Some(i) = a.tab_at(tab) else {
+            a.late(.In { tab, msg })
+            return
+        }
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
         a.tabs[i].sidebar.follow(a.tabs[i].project)
@@ -414,14 +450,15 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             }
             let id = a.fresh()
             let backend = a.cx.backend_in(workspace)
-            a.tabs.push(Tab { project: Project { tab: id, win, workspace, name, path, backend } })
+            a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace, name, path, backend } })
+            a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
             a.wins[w].tab = id
             if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
         }
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }
             let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0
-            let _ = a.tabs.remove(i) ?? return
+            part(mut a, i)
             a.wins[w].popups.retain { p => p.tab != gone }
             if a.wins[w].tab == gone {
                 // The one that takes its place, or the last one.
@@ -469,6 +506,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             shown(mut a, k, mut cmds)
             if session is .Some(_) { perform(mut a, target, area, .OpenSession { tab: target, session: session.clone() }, mut cmds) }
         }
+        .Admit { generation } => a.cx.generation = generation
         .OpenConversation { directory, session } => {
             // ponytail: the folder itself or one above it; a worktree elsewhere needs the server's ownership.
             let .Some(i) = a.tabs.find_index { t => directory == t.project.path || directory.starts_with("${t.project.path}/") || directory.starts_with("${t.project.path}\\") } else { return }

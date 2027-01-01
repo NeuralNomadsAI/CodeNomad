@@ -1,0 +1,232 @@
+namespace cn.app.composer
+
+/// The application on `store`, its project's server known, its drafts read.
+fn launch(store: cn.app.platform.storage.Store, key: str) -> cn.app.testing.Rig needs { ui.WindowHost, cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { cn.app.platform.storage.Error } {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.app.cx.store = .Some(store.clone())
+    r.app.cx.generation = store.generation()?
+    r.app.cx.keys = [key.clone()]
+    r.app.tabs[0].project.key = key.clone()
+    r.app.tabs[0].project.data.server = .Some("srv")
+    r.lay()
+    write_out(mut r)
+    r
+}
+
+fn say(mut r: cn.app.testing.Rig, tab: u64, move msg: Msg) needs { ui.WindowHost } {
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    cn.app.update(mut r.app, .In { tab, msg: .Composer { msg } }, mut cmds)
+    r.app.catch_up(mut cmds)
+}
+
+/// Does what was asked of the disk, in order.
+fn write_out(mut r: cn.app.testing.Rig) needs { ui.WindowHost, cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" }
+    while r.app.work.find_index({ w => w.job.in_order() }) is .Some(i) {
+        let w = r.app.work.remove(i) ?? return
+        let .Composer { job } = w.job.clone() else { continue }
+        let said = std.sync.Mutex.new(Vec.new<Msg>())
+        work(move job, b, { move m => said.with { mut all => all.push(m) } })
+        for m in move said.into_inner() { say(mut r, w.tab, move m) }
+    }
+}
+
+fn Draft.times(d: Draft, text: str) -> u64 {
+    let n = d.text.count(text)
+    for p in d.parts { if p is .Pasted { text: t, .. } { n += t.count(text) } }
+    n
+}
+
+/// How often a text is in the drafts of the tab.
+fn times(r: cn.app.testing.Rig, text: str) -> u64 {
+    let n = 0u64
+    for s in r.tab().composer.slots {
+        n += s.draft.times(text)
+        for h in s.holds { if h.spare is .Some(d) { n += d.times(text) } }
+    }
+    n
+}
+enum Step { Type { text: str }, Paste { text: str }, Go { session: Option<str> }, Send, Name, Answer { outcome: Outcome }, Save }
+
+fn step(mut r: cn.app.testing.Rig, s: Step) needs { ui.WindowHost } {
+    let tab = r.tab().project.tab
+    // The attempt under way, if any.
+    let (session, n) = ("", 0u64)
+    for x in r.tab().composer.slots { if x.out is .Some(o) { session = x.session.clone(); n = o.n } }
+    match s {
+        .Type { text } => say(mut r, tab, .Typing { ev: ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 } })
+        .Paste { text } => {
+            let i = r.tab().composer.find(here(r.tab().project)) ?? return
+            let shown = r.app.tabs[0].composer.slots[i].draft.paste(text)
+            step(mut r, .Type { text: shown })
+        }
+        .Go { session } => {
+            let cmds = ui.Cmds.new<cn.app.Msg>()
+            cn.app.update(mut r.app, .In { tab, msg: .Sidebar { msg: if session is .Some(id) { .Open { id: id.clone() } } else { .New } } }, mut cmds)
+        }
+        .Send => say(mut r, tab, .Send)
+        .Name => say(mut r, tab, .Named { session, n, id: "msg_$n", last: n })
+        .Answer { outcome } => say(mut r, tab, .Done { session, n, outcome })
+        .Save => say(mut r, tab, .Keep)
+    }
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    r.app.catch_up(mut cmds)
+}
+
+/// What a user does, and which text each step makes them lose if it is forgotten.
+const LONG: str = "alpha one\nalpha two\nalpha three\nalpha four\nlong-paste"
+
+fn day() -> Vec<Step> {
+    [
+        .Go { session: .Some("ses_a") }, .Type { text: "first" }, .Save
+        .Go { session: .Some("ses_b") }, .Type { text: "second " }, .Paste { text: LONG }
+        .Go { session: .Some("ses_a") }, .Send, .Type { text: "third" }, .Name, .Save, .Answer { outcome: .Rejected }
+        // The first one lost its place to the third: a new conversation shows it.
+        .Go { session: .None }, .Type { text: " fourth" }, .Save
+        .Go { session: .Some("ses_b") }, .Send, .Name, .Type { text: "fifth" }, .Answer { outcome: .Unconfirmed }
+        .Go { session: .Some("ses_a") }, .Send, .Name, .Answer { outcome: .Confirmed }, .Type { text: "sixth" }
+    ]
+}
+
+@derive(Copy, Eq, Show)
+enum End { Tab, Window, Stop, Crash }
+
+test "whatever the moment it stops, everything typed and not sent is there again, once" {
+    let root = if std.os.target() is .Windows { "C:\\cn-cut" } else { "/cn-cut" }
+    let runs = 0u64
+    provide { ui.WindowHost, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, cn.client.Api.Live, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let steps = day()
+        let late: Vec<Option<Outcome>> = [.None, .Some(.Confirmed), .Some(.Rejected), .Some(.Unconfirmed)]
+        for cut in 1..steps.len() + 1 {
+            for end in [[End.Tab, .Window, .Stop][cut % 3], .Crash] {
+                for answer in late {
+                    runs += 1
+                    let store = cn.app.platform.storage.Store.open(cn.app.platform.join(root, "$runs"))?
+                    let r = launch(store, "t1")?
+                    let expected: Vec<str> = []
+                    let on_way: Vec<str> = []
+                    for i in 0..cut {
+                        step(mut r, steps[i])
+                        match steps[i] {
+                            .Type { text } => expected.push(trimmed(text, true, true).to_owned())
+                            .Paste { .. } => expected.push("long-paste")
+                            .Send => on_way = if i < 10 { ["first"] } else if i < 20 { ["second", "long-paste"] } else { ["third"] }
+                            .Answer { outcome } => {
+                                if outcome == .Confirmed { for t in on_way { expected.retain { e => e != t } } }
+                                on_way = []
+                            }
+                            _ => ()
+                        }
+                    }
+                    if on_way.is_empty() && answer is .Some(_) { continue }
+                    let tab = r.tab().project.tab
+                    let sending = r.tab().composer.slots.find_index { x => x.is_sending() }
+                    let (session, n) = if sending is .Some(k) && r.tab().composer.slots[k].out is .Some(o) { (r.tab().composer.slots[k].session.clone(), o.n) } else { ("", 0u64) }
+                    match end {
+                        .Tab => r.send(.CloseTab { tab })
+                        .Window => {
+                            let cmds = ui.Cmds.new<cn.app.Msg>()
+                            cn.app.update(mut r.app, .CloseWindow { win: r.app.wins[0].id }, mut cmds)
+                        }
+                        .Stop => r.app.stop()
+                        // Half a second later at the latest, it is written.
+                        .Crash => say(mut r, tab, .Keep)
+                    }
+                    write_out(mut r)
+                    if answer is .Some(outcome) {
+                        say(mut r, tab, .Done { session, n, outcome })
+                        if end == .Crash { say(mut r, tab, .Keep) }
+                        write_out(mut r)
+                        if outcome == .Confirmed { for t in on_way { expected.retain { e => e != t } } }
+                    }
+                    // The tab comes back, or another one of the project. At the end of the day, once more, untouched.
+                    let keys: Vec<str> = if cut == steps.len() { ["t2", "t2"] } else if runs % 2 == 0 { ["t1"] } else { ["t2"] }
+                    for key in keys {
+                        let again = launch(store, key)?
+                        for t in ["first", "second", "long-paste", "third", "fourth", "fifth", "sixth"] {
+                            let want = if expected.contains(t) { 1u64 } else { 0 }
+                            let when = "after step $cut, $end, answered ${answer is .Some(_)}, $key: $t"
+                            assert "$when ${times(again, t)}" == "$when $want"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a draft comes back whole, and what may have been sent still holds its conversation" {
+    provide { ui.WindowHost, std.sys.Host, cn.client.Api.Live, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let dir = std.r#test.TempDir.with_prefix("cn-draft")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = cn.app.platform.storage.Store.open(dir.path())?
+        let big = "x".repeat(5000)
+        let d = Draft { text: "é [pasted #1] [Image #1] @build", shell: false }
+        d.literal = [Span { a: 0, z: 2 }]
+        d.parts = [
+            .Pasted { id: 1, text: big }, .Pasted { id: 2, text: "short" }
+            .Device { name: "a.png", mime: "image/png", bytes: [1, 2, 3], token: .Some("[Image #1]") }
+            .Project { name: "f", path: "src/f", uri: "file:///f", directory: false }
+            .Path { path: "./g" }, .Agent { name: "build" }, .Skill { id: "s", name: "S" }
+        ]
+        let s = Slot { session: "ses_a", draft: d.clone() }
+        s.holds = [Hold { id: "msg_1", kind: .Shell { command: "ls" }, own: true }, Hold { id: "msg_2", kind: .Slash { name: "a", args: "b" }, own: false, spare: .Some(Draft { text: "spare" }) }]
+        assert save(store, 0, "srv", "/repo", "t1.a.json", s) is .Saved { generation: .None }
+        let back = take_saved(store, "srv", "/repo", "t1", ["t1"], [])?
+        assert back.len() == 1 && back[0].draft == d && back[0].holds == s.holds
+        assert take_saved(store, "srv", "/other", "t1", ["t1"], [])?.is_empty() && take_saved(store, "another", "/repo", "t1", ["t1"], [])?.is_empty()
+        // A lost attachment leaves the rest.
+        std.sys.Fs.remove("${dir.path()}/composer-draft-blobs/${cn.app.platform.storage.digest_of([1, 2, 3])}")?
+        assert take_saved(store, "srv", "/repo", "t1", ["t1"], [])?[0].draft.parts.len() == 6
+    }
+}
+
+test "a text whose conversation is deleted goes to the next empty prompt, and never over another" {
+    provide { ui.WindowHost, std.sys.Host, cn.client.Api.Live, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let dir = std.r#test.TempDir.with_prefix("cn-gone")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let r = launch(cn.app.platform.storage.Store.open(dir.path())?, "t1")?
+        step(mut r, .Type { text: "mine" })
+        step(mut r, .Go { session: .Some("ses_a") })
+        step(mut r, .Type { text: "orphan" })
+        assert r.tab().project.unsent == ["ses_a"]
+        r.app.tabs[0].project.data.sessions.drop("ses_a", 1)
+        step(mut r, .Go { session: .None })
+        assert r.tab().composer.field.text() == "mine"
+        step(mut r, .Send)
+        step(mut r, .Answer { outcome: .Rejected })
+        assert r.tab().composer.field.text() == "mine" && times(r, "orphan") == 1
+        step(mut r, .Send)
+        step(mut r, .Answer { outcome: .Confirmed })
+        assert r.tab().composer.field.text() == "orphan"
+    }
+}
+
+test "the user hears once that drafts can't be saved, and they are tried again" {
+    provide { ui.WindowHost, std.sys.Host, cn.client.Api.Live, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let dir = std.r#test.TempDir.with_prefix("cn-full")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = cn.app.platform.storage.Store.open(dir.path())?
+        let r = launch(store, "t1")?
+        std.sys.write_text("${dir.path()}/composer-drafts", "in the way")?
+        step(mut r, .Type { text: "kept" })
+        for _ in 0..2 {
+            say(mut r, r.tab().project.tab, .Keep)
+            write_out(mut r)
+        }
+        assert r.tab().composer.unkept
+        std.sys.Fs.remove("${dir.path()}/composer-drafts")?
+        say(mut r, r.tab().project.tab, .Keep)
+        write_out(mut r)
+        assert !r.tab().composer.unkept && times(launch(store, "t1")?, "kept") == 1
+        // A clear forgets what is there; what is typed after is saved again.
+        assert store.clear()?.all_ok()
+        step(mut r, .Type { text: " late" })
+        for _ in 0..2 {
+            say(mut r, r.tab().project.tab, .Keep)
+            write_out(mut r)
+            step(mut r, .Type { text: "." })
+        }
+        assert times(launch(store, "t1")?, "late") == 1
+    }
+}

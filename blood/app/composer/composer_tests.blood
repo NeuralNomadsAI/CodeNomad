@@ -230,7 +230,7 @@ test "only an answer that proves it settles a prompt, and nothing sends it again
         (502, "", .Unconfirmed), (500, "{}", .Unconfirmed), (404, "", .Unconfirmed)
     ] {
         let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post, .Exact("/workspaces/ws1/instance/api/session/ses_a/prompt"), status, body))
-        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.Random.Live, cn.client.Api.Live } {
             let end: Option<cn.app.composer.Outcome> = .None
             let draft = cn.app.composer.Draft { text: "hello" }
             cn.app.composer.work(.Send { session: "ses_a", n: 1, last: 0, draft, kind: .Prompt, delivery: .Steer, fresh: .None }, backend()?) { move m => if m is .Done { outcome, .. } { end = .Some(outcome) } }
@@ -255,7 +255,7 @@ test "a refused command says why, and only the server's own mark proves that not
         let marked = http.ClientHeaders.new()
         marked.set("x-codenomad-before-dispatch", mark)?
         let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post, .Exact("/workspaces/ws1/instance/api/session/ses_a/command"), 400, move marked, b"{\"message\":\"No such branch\"}"))
-        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.Random.Live, cn.client.Api.Live } {
             let end: Option<cn.app.composer.Outcome> = .None
             let why = ""
             let kind: cn.app.composer.Kind = .Slash { name: "review", args: "x" }
@@ -484,7 +484,7 @@ test "a prompt written by another window stays in the history" {
     let fake = http.ClientStubConfig.empty()
         .with_route(http.StubRoute.text(.Get, .Exact(at.clone()), 200, "{\"messageHistory\":[\"other\"],\"agentModelSelections\":{}}"))
         .with_route(http.StubRoute.text(.Put, .Exact(at), 204, ""))
-    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.SystemFs, cn.client.Api.Live } {
         let ok = false
         cn.app.composer.work(.Remember { folder: "/repo", texts: ["one", "two"] }, backend()?) { move m => if m is .Wrote { n: 2, ok: done, .. } { ok = done } }
         let all = http.ClientStubCtrl.requests()

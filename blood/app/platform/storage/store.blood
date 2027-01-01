@@ -116,6 +116,8 @@ fn done(dir: str, name: str) -> bool needs { std.sys.Fs } {
 
 fn purge(dir: str) -> ClearOutcome needs { std.sys.Fs } {
     let blobs = try {
+        let drafts = cn.app.platform.join(dir, DRAFTS_DIR)
+        for name in draft_names(drafts, "", [])? { remove_file(drafts, name)? }
         sweep_blobs(dir, [])?
         true
     } catch { _ => false }

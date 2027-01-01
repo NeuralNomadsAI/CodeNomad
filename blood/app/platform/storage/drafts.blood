@@ -1,0 +1,96 @@
+/// Unsent prompts: one file each, so that the one being typed costs the others nothing. Long pastes and
+/// attachments are beside them, named by the SHA-256 of their bytes.
+///
+/// A file's name starts with the key of the tab that holds it. A tab takes over those of tabs which are
+/// closed; the rename under the lock leaves each to one tab only.
+namespace cn.app.platform.storage
+
+pub const DRAFTS_DIR: str = "composer-drafts"
+const MAX_DRAFT_FILE: u64 = 67_108_864
+
+pub struct DraftFile {
+    pub name: str
+    /// Empty for a draft to forget.
+    pub bytes: Vec<u8> = []
+    pub blobs: Vec<Blob> = []
+}
+
+/// Every draft file a tab may take: its own, and those whose tab isn't among `open`.
+fn draft_names(dir: str, key: str, open: [str]) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let own: Vec<str> = []
+    let left: Vec<str> = []
+    if plain(dir, true)? is .None { return own }
+    let entries = try { std.sys.Fs.list(dir)? } catch { e => fail refused("$e") }
+    for e in entries {
+        if !(e.kind is .File) || e.name.starts_with(".") || !e.name.ends_with(".json") { continue }
+        if e.name.starts_with("$key.") { own.push(e.name.clone()) } else if !open.any({ k => e.name.starts_with("$k.") }) { left.push(e.name.clone()) }
+    }
+    own.sort()
+    left.sort()
+    own.append_move(left)
+    own
+}
+
+/// Removes the blobs no draft names. `named` reads the digests of a draft.
+fn sweep_draft_blobs(s: Store, named: |[u8]| -> Vec<str>) needs { std.sys.Fs } fails { Error } {
+    if plain(cn.app.platform.join(s.dir, BLOB_DIR), true)? is .None { return }
+    let dir = cn.app.platform.join(s.dir, DRAFTS_DIR)
+    let keep: Vec<str> = []
+    // One that can't be read may name some: nothing goes.
+    for name in draft_names(dir, "", [])? { if read_file(dir, name, MAX_DRAFT_FILE)? is .Some(bytes) { keep.append_move(named(bytes)) } }
+    sweep_blobs(s.dir, keep)?
+}
+
+/// Saves a draft, then removes `old`, the file it was in. `false` when restore is off or a clear happened
+/// since `admitted`.
+pub fn Store.save_draft(s: Store, admitted: u64, draft: DraftFile, old: str, named: |[u8]| -> Vec<str>) -> bool needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    if !enabled(s.dir)? || generation(s.dir)? != admitted { return false }
+    let dir = cn.app.platform.join(s.dir, DRAFTS_DIR)
+    prepare_directory(dir)?
+    if draft.bytes.is_empty() { remove_file(dir, draft.name)? } else {
+        let blobs = cn.app.platform.join(s.dir, BLOB_DIR)
+        if !draft.blobs.is_empty() { prepare_directory(blobs)? }
+        for b in draft.blobs {
+            // Written whole or not at all: its size tells a file that is there from one that was damaged.
+            let there = try { std.sys.Fs.lstat(cn.app.platform.join(blobs, b.digest))?.len == b.bytes.len() } catch { _ => false }
+            if !there { save_file(blobs, b.digest, MAX_BLOB_BYTES, b.bytes)? }
+        }
+        save_file(dir, draft.name, MAX_DRAFT_FILE, draft.bytes)?
+    }
+    if !old.is_empty() && old != draft.name { remove_file(dir, old)? }
+    // What is left over does no harm: the next sweep takes it.
+    if draft.bytes.is_empty() || !draft.blobs.is_empty() { let _ = try sweep_draft_blobs(s, named) }
+    true
+}
+
+/// The drafts a tab finds: those it held, then those of closed tabs, which it takes over. Not those it
+/// already has in `mine`, nor those that aren't `ours`.
+pub fn Store.take_drafts(s: Store, key: str, open: [str], mine: [str], ours: |[u8]| -> bool) -> Vec<DraftFile> needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    let out: Vec<DraftFile> = []
+    if !enabled(s.dir)? { return out }
+    let dir = cn.app.platform.join(s.dir, DRAFTS_DIR)
+    for name in draft_names(dir, key, open)? {
+        if named_in(mine, name) { continue }
+        let found = try { read_file(dir, name, MAX_DRAFT_FILE)? } catch { _ => .None }
+        let .Some(bytes) = found else { continue }
+        if !ours(bytes) { continue }
+        let now = name.clone()
+        if !name.starts_with("$key.") {
+            now = "$key.$name"
+            try { std.sys.Fs.rename(cn.app.platform.join(dir, name), cn.app.platform.join(dir, now))? } catch { _ => continue }
+        }
+        out.push(DraftFile { name: now, bytes })
+    }
+    out
+}
+
+/// A paste or an attachment, unless it is gone or damaged.
+pub fn Store.draft_blob(s: Store, digest: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if !valid_digest(digest) { return .None }
+    let found = try { read_file(cn.app.platform.join(s.dir, BLOB_DIR), digest, MAX_BLOB_BYTES)? } catch { _ => .None }
+    if found is .Some(bytes) && digest_of(bytes) == digest { found } else { .None }
+}

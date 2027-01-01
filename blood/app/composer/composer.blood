@@ -50,7 +50,19 @@ pub struct State {
     inserts: Vec<str> = []
     /// What Keep as draft found, for an attempt.
     check: Option<(str, Check)> = .None
+    // Its drafts on disk: see `saved`.
+    recall: Recall = .Waiting
+    /// A save is about to start.
+    keeping: bool = false
+    /// The last save failed, and the user knows.
+    unkept: bool = false
+    /// Counts the texts set adrift.
+    adrift: u64 = 0
 }
+
+/// Whether the drafts of the last launch are back.
+@derive(Copy, Eq, Show)
+enum Recall { Waiting, Asked, Done }
 
 pub enum Msg {
     Nothing
@@ -93,6 +105,12 @@ pub enum Msg {
     Insert { text: str }
     /// A file or folder of the project, by its path in it.
     Mention { path: str, folder: bool }
+    Keep
+    /// `generation` when the store refused, having been cleared.
+    Saved { generation: Option<u64> }
+    NotSaved { session: str }
+    Recalled { slots: Vec<Slot> }
+    NotRecalled
 }
 
 priv fn here(p: cn.app.Project) -> str { if p.session is .Some(id) { id.clone() } else { "" } }
@@ -104,7 +122,7 @@ fn running(p: cn.app.Project) -> bool {
 
 pub fn State.find(s: State, session: str) -> Option<u64> { s.slots.find_index { x => x.session == session } }
 
-priv fn State.slot(mut s: State, session: str) -> u64 {
+fn State.slot(mut s: State, session: str) -> u64 {
     if s.find(session) is .Some(i) { return i }
     s.slots.push(Slot { session: session.clone() })
     s.slots.len() - 1
@@ -220,10 +238,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.slots[i].out is .Some(o) && o.n == n {
                 let j = s.slot(session)
                 s.slots[j].out = std.mem.replace(mut s.slots[i].out, .None)
+                s.slots[i].rev += 1
+                s.slots[j].rev += 1
                 if p.session is .None {
                     // What was typed since goes along.
                     s.slots[j].draft = std.mem.replace(mut s.slots[i].draft, Draft {})
                     s.slots[i].reset += 1
+                    s.slots[i].rev += 1
                     s.agent = .None
                     s.model = .None
                     fx.act(.OpenSession { tab: p.tab, session: .Some(session) })
@@ -294,6 +315,26 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.slots[i].draft.attach(x.1.clone()) || s.slots[i].draft.count() < MAX_PARTS { s.inserts.push(x.0.clone()) }
             fx.focus(field_id())
         }
+        .Keep => {
+            s.keeping = false
+            s.keep(cx, p, mut fx)
+        }
+        .Saved { generation } => {
+            s.unkept = false
+            if generation is .Some(now) { fx.act(.Admit { generation: now }) }
+        }
+        .NotSaved { session } => {
+            if s.find(session) is .Some(i) { s.slots[i].rev += 1 }
+            // Said once, tried again until it works.
+            if !std.mem.replace(mut s.unkept, true) { fx.act(.Notify { text: cx.theme.tr("filesPanel.draftLimit").to_owned() }) }
+            s.keeping = true
+            fx.after(5000, .Keep)
+        }
+        .Recalled { slots } => s.put_back(slots)
+        .NotRecalled => {
+            s.recall = .Done
+            fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned() })
+        }
     }
     // The field shows this conversation, even before anything is typed.
     let _ = s.slot(here(p))
@@ -315,7 +356,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.compacting = false
             s.escape = 0
             s.menu.close()
-            s.slots.retain { x => !x.draft.is_empty() || x.out is .Some(_) || !x.holds.is_empty() }
+            s.slots.retain { x => !x.is_free() || x.out is .Some(_) || x.rev != x.kept }
             s.refresh(p, mut fx)
         }
         .Server { data, .. } => {
@@ -365,6 +406,7 @@ priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, 
         }
         s.slots[i].draft.text = ""
         s.slots[i].reset += 1
+        s.slots[i].rev += 1
         if move act is .Some(msg) { fx.act(.Tell { msg: .Chat { msg } }) } else {
             s.compacting = true
             fx.run(.Compact { session })
@@ -396,7 +438,10 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
         s.slots[i].draft = Draft { shell: s.slots[i].draft.shell }
         s.slots[i].touched()
         s.slots[i].reset += 1
-    } else if s.slots[i].draft.shell { s.slots[i].draft.shell = false } else if running(p) {
+    } else if s.slots[i].draft.shell {
+        s.slots[i].draft.shell = false
+        s.slots[i].rev += 1
+    } else if running(p) {
         if s.escape != 0 && cx.now - std.num.min(cx.now, s.escape) <= 1000 {
             s.escape = 0
             if p.session is .Some(session) { fx.run(.Stop { session: session.clone() }) }
@@ -444,6 +489,7 @@ priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.Inpu
         }
         if ev.kind is .Key { key: .Backspace, .. } && d.shell {
             s.slots[i].draft.shell = false
+            s.slots[i].rev += 1
             return
         }
     }
@@ -565,6 +611,8 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.F
         s.menu.close()
         stale = true
     }
+    s.settle_drafts(cx, p, mut fx)
+    i = s.slot(here(p))
     let reset = s.slots[i].reset
     if !(s.shown is .Some(x) && x.0 == s.slots[i].session && x.1 == reset) {
         s.shown = .Some((here(p), reset))
@@ -573,6 +621,14 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.F
     }
     if stale { s.lay() }
 }
+
+/// Finds a place for every text, and has the changed ones saved.
+pub fn State.settle_drafts(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    for i in 0..s.slots.len() { for d in move std.mem.replace(mut s.slots[i].spares, []) { s.set_adrift(move d) } }
+    if s.recall == .Done || cx.store is .None { s.adopt(p) }
+    s.keep_soon(cx, p, mut fx)
+}
+
 priv fn State.lay(mut s: State) needs { ui.WindowHost } {
     if s.fonts is .Some(f) && s.field.width > 0.0 {
         s.field.pad.bottom = 8.0

@@ -52,6 +52,14 @@ A conversation that must check what it reads against the events keeps a listener
 - Chat says where the reader is with `ask(.At { place })`, `.None` at the end; `talk.place` is where to open.
 - `Cx.store` is the profile's folder: hand it to a job, and write with `Store.merge`, since several tabs share a file.
 
+## Drafts, and what is saved
+
+- The composer owns a draft, on screen and on disk (`composer/saved`, one file each through `Store.save_draft`). It saves it 0.3 s after a change and when its tab closes. Another area that wants to write a prompt sends the composer a message. `Project.unsent` lists the conversations with something not sent.
+- `app/state` owns what makes a conversation show at once (`state/saved`) and when the application closes: `part_tab` is the one place where an area saves what it holds, whether the tab, its window or the application goes.
+- A job that writes to the profile's folder belongs in `AreaJob.in_order`: one thread does those in the order asked, and the application waits for them before it stops.
+- Writes carry `Cx.generation`. After `Store.clear` or `set_restore_enabled`, send `Act.Admit` with the new one.
+- `Project.key` names a tab from one launch to the next, `Cx.keys` lists those that are open.
+
 ## Popups, menus, dialogs, keys
 
 - `fx.popup("name", .At { id })` attaches one to a node; pass the node's id in the message, from `v.scope_id().child("key")` while drawing. `.Dialog` centres it over a scrim. The frame places it, closes it on Escape or a click outside, and returns the focus. Never draw your own overlay.

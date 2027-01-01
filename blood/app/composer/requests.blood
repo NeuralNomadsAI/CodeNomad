@@ -21,12 +21,20 @@ pub enum Job {
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
     Stop { session: str }
     Check { session: str, id: str }
+    // On the disk, one after the other: see `AreaJob.in_order`.
+    Save { store: cn.app.platform.storage.Store, admitted: u64, server: str, root: str, name: str, slot: Slot }
+    Recall { store: cn.app.platform.storage.Store, server: str, root: str, key: str, open: Vec<str>, mine: Vec<str> }
 }
 
 pub struct Lists { directory: str, agents: Vec<Agent>, models: Vec<cn.client.agent_api.Model> }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     match move job {
+        .Save { store, admitted, server, root, name, slot } => tell(save(store, admitted, server, root, name, slot))
+        .Recall { store, server, root, key, open, mine } => tell(match move (try take_saved(store, server, root, key, open, mine)) {
+            .Ok(slots) => .Recalled { slots }
+            .Err(_) => .NotRecalled
+        })
         .Read { read, session, directory, known, ids } => {
             let at = b.in_session(session, .None)
             let snap = cn.client.agent_api.Snapshot {}

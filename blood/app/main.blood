@@ -25,7 +25,12 @@ pub fn main() -> u8 {
                 workers.push_linear(fork { toast_clicks(bus) })
                 let launches = fork { answer_launches(owner) }
                 let server = fork { if local { start_local(bus) } }
-                let code = window(bus, owner)
+                let writer = fork { bus.serve_ordered() }
+                let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
+                let code = window(bus, owner, mut a)
+                // Written at once: the server can keep a worker waiting.
+                a.stop()
+                bus.flush(mut a)
                 if owner is .Some(o) { o.stop() }
                 let _ = std.tasks.Task.join(move launches)
                 std.tasks.Task.cancel(move server)
@@ -34,6 +39,11 @@ pub fn main() -> u8 {
                 let _ = std.tasks.Task.join(move streams)
                 std.tasks.Task.cancel(move pins)
                 Vec.drain_with(move workers) { move t => let _ = std.tasks.Task.join(move t) }
+                // What became of the prompts that were on their way.
+                while bus.exchange(mut a, { mut a, move m => a.late(move m) }) {}
+                bus.flush(mut a)
+                bus.close_ordered()
+                let _ = std.tasks.Task.join(move writer)
                 code
             }
             if owner is .Some(o) { o.close() }
@@ -103,12 +113,13 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
-    let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
     let profile = profile()
     a.cx.store = if profile is .Some(p) { try cn.app.platform.storage.Store.open(p.state_dir()) } else { .None }
+    if a.cx.store is .Some(s) { a.cx.generation = s.generation() catch { _ => 0 } }
+    a.launch = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     // Each profile is a sender of its own, as in the Rust application.
     let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
     let sender = cn.host.notifications.Delivery.for_profile(name)

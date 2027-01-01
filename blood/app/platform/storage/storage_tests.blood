@@ -61,18 +61,31 @@ test "a write over the limit or through a link is refused" {
     }
 }
 
-test "attachments stay while a snapshot names them, and damaged ones are dropped" {
+test "each draft is in one file, taken over once its tab is closed, and its pastes go with the last draft that names them" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("cn-blobs")?
+        let dir = std.r#test.TempDir.with_prefix("cn-drafts")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let s = Store.open(dir.path())?
-        let (a, b) = (digest_of(bytes("a")), digest_of(bytes("b")))
-        assert s.save_with_blobs(0, bytes("$a\n$b\n"), [blob("a"), blob("b"), blob("unnamed")], named)?
-        assert s.load_blobs([a.clone(), b.clone()])?.len() == 2
-        assert !std.sys.Fs.exists("${s.dir}/composer-draft-blobs/${digest_of(bytes("unnamed"))}")?
-        assert s.save_with_blobs(0, bytes("$b\n"), [blob("b")], named)?
-        assert s.load_blobs([a.clone(), b.clone()])?.len() == 1
-        std.sys.write_text("${s.dir}/composer-draft-blobs/$b", "tampered")?
-        assert s.load_blobs([b.clone()])?.is_empty()
+        let a = digest_of(bytes("a"))
+        assert s.save_draft(0, DraftFile { name: "t1.x.json", bytes: bytes(a), blobs: [blob("a")] }, "", named)?
+        assert s.save_draft(0, DraftFile { name: "t2.x.json", bytes: bytes("$a\n") }, "", named)?
+        // The tab t1 is open: only the draft of t2 can be taken, and once.
+        let names = [f.name.clone() for f in s.take_drafts("t3", ["t1", "t3"], [], { _ => true })?]
+        assert names == ["t3.t2.x.json"]
+        assert s.take_drafts("t4", ["t1", "t3", "t4"], [], { _ => true })?.is_empty()
+        assert s.take_drafts("t1", ["t1", "t3"], ["t1.x.json"], { _ => true })?.is_empty()
+        // Moved to its own name, then forgotten.
+        assert s.save_draft(0, DraftFile { name: "t1.y.json", bytes: bytes("$a\n") }, "t1.x.json", named)?
+        assert !std.sys.Fs.exists("${s.dir}/$DRAFTS_DIR/t1.x.json")?
+        assert s.save_draft(0, DraftFile { name: "t1.y.json" }, "", named)?
+        assert text(s.draft_blob(a)) == "a"
+        assert s.save_draft(0, DraftFile { name: "t1.y.json" }, "t1.t2.x.json", named)?
+        assert s.save_draft(0, DraftFile { name: "t3.t2.x.json" }, "", named)?
+        assert s.draft_blob(a) is .None
+        // A clear takes the drafts, and refuses the ones on their way.
+        assert s.save_draft(0, DraftFile { name: "t1.z.json", bytes: bytes("z") }, "", named)?
+        assert s.clear()?.all_ok()
+        assert !s.save_draft(0, DraftFile { name: "t1.z.json", bytes: bytes("z") }, "", named)?
+        assert s.take_drafts("t1", [], [], { _ => true })?.is_empty()
     }
 }

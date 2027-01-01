@@ -33,11 +33,14 @@ pub struct Out {
 pub fn Out.text_sent(o: Out) -> Option<str> { if o.draft.shell { o.draft.command() } else { o.draft.resolved() } }
 
 /// An attempt which may have arrived.
+@derive(Eq)
 pub struct Hold {
     id: str
     kind: Kind
     /// The field shows its text, untouched since.
     own: bool
+    /// Its text, when the field had another one: it must not vanish if this one never arrived.
+    spare: Option<Draft> = .None
 }
 
 /// The composer of one conversation, on screen or not.
@@ -50,6 +53,14 @@ pub struct Slot {
     failed: bool = false
     /// Rises when the draft changes otherwise than by typing: the field reads it again.
     reset: u64 = 0
+    /// Rises with every change worth saving; `kept` is its value at the last save, `file` where that is.
+    rev: u64 = 0
+    kept: u64 = 0
+    file: str = ""
+    /// As the last launch left it.
+    from_disk: bool = false
+    /// Texts which did not leave and whose place was taken since. The composer finds them another.
+    spares: Vec<Draft> = []
 }
 
 pub fn Slot.held(s: Slot) -> Option<view Hold> {
@@ -75,11 +86,14 @@ pub fn Slot.begin(mut s: Slot, n: u64, move kind: Kind) {
     s.out = .Some(Out { n, kind, draft: std.mem.replace(mut s.draft, Draft {}) })
     s.failed = false
     s.reset += 1
+    s.rev += 1
 }
 
 /// The user changed the field: nothing may take it back from them any more.
 pub fn Slot.touched(mut s: Slot) {
     s.failed = false
+    s.from_disk = false
+    s.rev += 1
     for h in mut s.holds { h.own = false }
 }
 
@@ -88,6 +102,7 @@ pub fn Slot.name(mut s: Slot, n: u64, id: str) {
     if s.out is .Some(o) && o.n == n {
         let .Some(o) = std.mem.replace(mut s.out, .None) else { return }
         s.out = .Some(Out { id: id.clone(), ..o })
+        s.rev += 1
     }
 }
 
@@ -96,14 +111,19 @@ pub fn Slot.settle(mut s: Slot, n: u64, outcome: Outcome) -> bool {
     if !(s.out is .Some(o) && o.n == n) { return false }
     let .Some(o) = std.mem.replace(mut s.out, .None) else { return false }
     let Out { id, kind, draft, seen, .. } = move o
+    s.rev += 1
     if seen || outcome == .Confirmed { return true }
-    // Text typed since comes first; the sent one stays in the history of prompts.
+    // Text typed since comes first.
     let own = s.draft.is_empty()
+    let spare: Option<Draft> = .None
     if own {
         s.draft = draft
         s.reset += 1
-    }
-    if outcome == .Rejected { s.failed = true } else { s.holds.push(Hold { id, kind, own }) }
+    } else { spare = .Some(draft) }
+    if outcome == .Rejected {
+        s.failed = true
+        if spare is .Some(d) { s.spares.push(d) }
+    } else { s.holds.push(Hold { id, kind, own, spare }) }
     true
 }
 
@@ -114,11 +134,13 @@ pub fn Slot.seen(mut s: Slot, id: str) -> bool {
     if s.out is .Some(o) && o.id == id && !o.seen {
         let .Some(o) = std.mem.replace(mut s.out, .None) else { return false }
         s.out = .Some(Out { seen: true, ..o })
+        s.rev += 1
         hit = true
     }
     let own = false
     for h in s.holds { if h.id == id { hit = true; own = own || h.own } }
     s.holds.retain { h => h.id != id }
+    if hit { s.rev += 1 }
     if own {
         s.draft = Draft {}
         s.reset += 1
@@ -127,4 +149,8 @@ pub fn Slot.seen(mut s: Slot, id: str) -> bool {
 }
 
 /// The server does not have `id` and is idle: the draft is only a draft again.
-pub fn Slot.release(mut s: Slot, id: str) { s.holds.retain { h => h.id != id } }
+pub fn Slot.release(mut s: Slot, id: str) {
+    for h in s.holds { if h.id == id && h.spare is .Some(d) { s.spares.push(d.clone()) } }
+    s.holds.retain { h => h.id != id }
+    s.rev += 1
+}

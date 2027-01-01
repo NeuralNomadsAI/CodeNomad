@@ -30,6 +30,10 @@ pub struct Cx {
     pub utc_offset: i64 = 0
     /// Where this profile keeps its state between launches; none in a test.
     pub store: Option<cn.app.platform.storage.Store> = .None
+    /// The writes `store` accepts, until it is cleared: `Act.Admit` gives the next ones.
+    pub generation: u64 = 0
+    /// The `Project.key` of every open tab.
+    pub keys: Vec<str> = []
     /// The memory for conversations not on screen, all tabs together.
     pub memory: u64 = 33_554_432
     /// Uploaded pictures, by window and key.
@@ -62,6 +66,8 @@ pub struct OpenTab {
 pub struct Project {
     /// Never reused while the application runs.
     pub tab: u64
+    /// Names the tab in what is saved, from one launch to the next.
+    pub key: str = ""
     /// The window that holds the tab.
     pub win: u64
     pub workspace: str
@@ -189,6 +195,8 @@ pub enum Act {
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
     SetAppearance { appearance: std.json.Value }
+    /// The store was cleared, or its restore preference changed: writes from now on carry this generation.
+    Admit { generation: u64 }
     /// A tab keeps one more conversation: the oldest leave when there are too many.
     Trim
     /// Tells every area.
