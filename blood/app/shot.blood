@@ -44,8 +44,9 @@ pub fn main() -> u8 {
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
         with_data(mut r, section)
-        if section == "git" || section == "diff" || section == "history" { git_sample(mut r) }
+        if section == "git" || section == "diff" || section == "history" || section == "imagediff" { git_sample(mut r) }
         if section == "diff" { diff_sample(mut r) }
+        if section == "imagediff" { image_diff_sample(mut r) }
         if section == "history" { history_sample(mut r) }
         if section == "files" || section == "file" || section == "markdown" || section == "picture" || section == "find" || section == "edit" || section == "conflict" { files_sample(mut r) }
         if section == "file" || section == "markdown" { reader_sample(mut r, section) }
@@ -371,6 +372,13 @@ priv fn diff_sample(mut r: cn.app.testing.Rig) {
     let before = "pub enum Act {\n    ClosePopup\n    CopyText { text: str }\n}\n"
     let after = "pub enum Act {\n    ClosePopup\n    /// Closes a popup by name.\n    Dismiss { name: str }\n    CopyText { text: str, quiet: bool }\n}\n"
     r.tell(tab, .Git { msg: .Reader { msg: .Content { read: r.tab().git.reader.read, diff: .Text { before, after } } } })
+}
+
+priv fn image_diff_sample(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Git { msg: .Draft { text: "feat(blood): port the Git panel\n\nThe commit message takes several lines." } })
+    r.tell(tab, .Git { msg: .Select { id: "unstaged:blood/app/contract.blood", toggle: false, range: false } })
+    r.tell(tab, .Git { msg: .Reader { msg: .Pictures { read: r.tab().git.reader.read, before: .Some(cn.app.git.Picture.solid("git:before", 200u8)), after: .Some(cn.app.git.Picture.solid("git:after", 90u8)) } } })
 }
 
 priv fn history_sample(mut r: cn.app.testing.Rig) {

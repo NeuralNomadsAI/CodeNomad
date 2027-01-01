@@ -184,8 +184,7 @@ priv fn commit_box(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: u
             let on = s.can_change_index(p) && (s.amend || s.amend_target() is .Some(_))
             cn.theme.checkbox(mut v, t, "amend", label, s.amend, cn.theme.ChoiceLook { disabled: !on }, .ToggleAmend)
         }
-        cn.theme.text_field(mut v, t, "message", t.tr("instanceShell.gitChanges.commit.placeholder"), t.tr("instanceShell.gitChanges.commit.placeholder"), s.draft, cn.theme.FieldLook {}, { move text => .Draft { text: text.clone() } })
-        v.on_key(.Enter, ui.Mods {}, .Commit)
+        message_field(s, cx, mut v)
         let key = if s.busy { "instanceShell.gitChanges.commit.submitting" } else if s.amend { "missions.models.replace" } else { "instanceShell.gitChanges.commit.submit" }
         button(cx, mut v, "submit", t.tr(key), true, s.can_commit(p), .Commit)
     }
@@ -195,7 +194,7 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
     let l = look(cx, mut v)
     match name[..] {
         "discard" => discard_dialog(s, cx, p, l, mut v)
-        "trees" => tree_menu(s, cx, l, mut v)
+        "trees" => tree_menu(s, cx, p, l, mut v)
         "row" => item(cx, mut v, "copy", cx.theme.tr("instanceShell.filesShell.actions.copyPath"), .Some(.Copy), false, .CopyPath)
         "create-tree" => create_dialog(s, cx, l, mut v)
         "remove-tree" => remove_dialog(s, cx, l, mut v)
@@ -233,7 +232,7 @@ priv fn discard_dialog(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut 
     }
 }
 
-priv fn tree_menu(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+priv fn tree_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
     let .Some(list) = s.inventory else { return }
@@ -250,6 +249,9 @@ priv fn tree_menu(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
                         } else {
                             item(cx, mut v, "pick", name, .None, tree.slug == s.slug, .Pick { slug: tree.slug.clone() })
                         }
+                    }
+                    if p.session is .Some(_) && !tree.missing && tree.slug != s.session_slug {
+                        button(cx, mut v, "move", t.tr("panelExtensions.worktrees.move"), false, s.online && !s.placing, .Place { slug: tree.slug.clone() })
                     }
                     if removable.contains(tree.slug) {
                         glyph(cx, mut v, "remove", .Trash2, t.tr("instanceShell.worktree.delete.action"), s.online, .Dialog { msg: .OpenRemove { slug: tree.slug.clone() } })

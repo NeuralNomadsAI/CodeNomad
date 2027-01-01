@@ -66,6 +66,10 @@ pub struct State {
     pub error: Option<Why> = .None
     /// The commit message.
     pub draft: str = ""
+    /// The field it is written in.
+    pub message: Message = Message {}
+    /// The conversation is being moved to another checkout.
+    pub placing: bool = false
     /// Messages of the checkouts left, by directory.
     drafts: Map<str, str> = Map.new<str, str>()
     pub amend: bool = false
@@ -98,8 +102,17 @@ pub enum Msg {
     CancelDiscard
     ConfirmDiscard
     Draft { text: str }
+    Typing { ev: ui.InputEvent }
     ToggleAmend
+    /// The full message of the commit `head`.
+    Prefill { head: str, message: str }
     Commit
+    /// Moves the conversation into checkout `slug`.
+    Place { slug: str }
+    Placed { moved: bool }
+    Choices { split: bool, full: bool, wrap: bool }
+    /// The message field has its room: draw again.
+    Arranged
     Init
     Browse { at: ui.Id }
     Pick { slug: str }
@@ -119,6 +132,10 @@ pub enum Job {
     Dialog { job: cn.app.git.DialogJob }
     History { job: cn.app.git.HistoryJob }
     Reader { job: cn.app.git.ReaderJob }
+    Prefill { tree: cn.client.git.Worktree, head: str }
+    Place { session: str, directory: str, slug: str }
+    /// Saves the diff choices, or reads them when there is nothing to save.
+    Choices { store: cn.app.platform.storage.Store, save: Option<(bool, bool, bool)> }
 }
 
 pub fn hide_whitespace(cx: cn.app.Cx) -> bool { cx.pref_bool("hideDiffWhitespaceChanges", true) }
@@ -261,6 +278,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if !same && (s.past || s.history.loaded) { s.read_history(mut fx) }
         }
         .SessionAt { directory } => {
+            fx.act(.Tell { msg: .Files { msg: .SessionAt { directory: directory.clone() } } })
             s.session_directory = directory
             s.follow_session(cx, mut fx)
         }
@@ -354,6 +372,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.write(.Discard { d }, mut fx)
         }
         .Draft { text } => s.draft = text
+        .Typing { ev } => s.message.typed.push(ev)
+        .Prefill { head, message } => s.prefill_with(head, message)
         .ToggleAmend => {
             if s.amend {
                 s.amend = false
@@ -362,18 +382,25 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             } else if s.can_change_index(p) && s.amend_target() is .Some(_) {
                 s.amend = true
                 s.error = .None
+                s.prefill(mut fx)
             }
         }
-        .Commit => {
-            if !s.can_commit(p) { return }
-            let draft = s.draft.clone()
-            let message = draft.trim().clone()
-            if !s.amend {
-                s.write(.Commit { message, draft }, mut fx)
-            } else if s.amend_target() is .Some(target) {
-                s.write(.Amend { head: target.0.clone(), branch: target.1.clone(), message, draft }, mut fx)
-            }
+        .Commit => s.commit(p, mut fx)
+        .Place { slug } => {
+            if !s.online || s.placing || slug == s.session_slug { return }
+            let .Some(session) = p.session.clone() else { return }
+            s.placing = true
+            fx.act(.ClosePopup)
+            fx.run(.Place { session, directory: p.path.clone(), slug })
         }
+        .Placed { moved } => {
+            s.placing = false
+            if !moved { fx.act(.Notify { text: cx.theme.tr("sessionList.worktreeMove.error").to_owned() }) }
+            s.read_trees(true, mut fx)
+            if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
+        }
+        .Choices { split, full, wrap } => s.choose(split, full, wrap)
+        .Arranged => ()
         .Init => {
             if !s.busy && s.repository() == .Uninitialized && s.tree() is .Some(tree) && tree.slug == "root" && cn.client.apis.same_path(tree.directory, p.path) {
                 s.write(.Init { directory: p.path.clone() }, mut fx)
@@ -401,7 +428,20 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if on && !s.history.loaded && s.history.reading == 0 { s.read_history(mut fx) }
         }
         .History { msg } => cn.app.git.history_update(mut s, move msg, mut fx)
-        .Reader { msg } => cn.app.git.reader_update(mut s, move msg, mut fx)
+        .Reader { msg } => {
+            if msg is .Pictures { .. } {
+                let .Pictures { read, before, after } = move msg else { return }
+                s.pictures(p.win, read, move before, move after, mut fx)
+                return
+            }
+            let opened = msg is .Open { .. }
+            let chosen = msg is .Split || msg is .Full || msg is .Wrap
+            cn.app.git.reader_update(mut s, move msg, mut fx)
+            if cx.store is .Some(store) && (opened || chosen) {
+                let save: Option<(bool, bool, bool)> = if chosen { .Some((s.reader.split, s.reader.full, s.reader.wrap)) } else { .None }
+                fx.run(.Choices { store: store.clone(), save })
+            }
+        }
     }
 }
 
@@ -480,7 +520,23 @@ priv fn touches(s: State, data: std.json.Value) -> bool {
     false
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs } {
+    if job is .Choices { .. } {
+        let .Choices { store, save } = move job else { return }
+        if choices_work(store, save) is .Some((split, full, wrap)) { tell(.Choices { split, full, wrap }) }
+        return
+    }
+    if job is .Prefill { .. } {
+        let .Prefill { tree, head } = move job else { return }
+        // A commit that can't be read leaves the field empty.
+        try { tell(.Prefill { head: head.clone(), message: cn.client.git.commit_details(b, tree, head)?.message.clone() }) } catch { _ => () }
+        return
+    }
+    if job is .Place { .. } {
+        let .Place { session, directory, slug } = move job else { return }
+        tell(.Placed { moved: place(b.clone(), session, directory, slug) })
+        return
+    }
     if job is .Dialog { .. } {
         let .Dialog { job } = move job else { return }
         cn.app.git.dialog_work(move job, b, { move m => tell(.Dialog { msg: m }) })
@@ -532,6 +588,6 @@ priv fn answer(move job: Job, b: cn.client.Backend) -> Msg needs { cn.client.Api
             }
             .Wrote { epoch, write: move write }
         }
-        .Dialog { .. } | .History { .. } | .Reader { .. } => fail cn.client.git.GitError.InvalidRequest
+        .Dialog { .. } | .History { .. } | .Reader { .. } | .Prefill { .. } | .Place { .. } | .Choices { .. } => fail cn.client.git.GitError.InvalidRequest
     }
 }

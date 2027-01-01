@@ -29,6 +29,9 @@ pub struct Reader {
     /// Or only the stretches from these lines of the new file.
     unfolded: Vec<u32> = []
     pub wrap: bool = true
+    /// A changed picture: the keys of its sides in `Cx.images` of window `win`.
+    pub pictures: Option<(Option<str>, Option<str>)> = .None
+    win: u64 = 0
     /// The pages no longer match the content or the choices above.
     dirty: bool = false
     /// Why the two texts differ without a visible line, or why they aren't shown.
@@ -43,6 +46,8 @@ pub enum ReaderMsg {
     Open { target: Preview }
     Close
     Content { read: u64, diff: cn.client.git.Diff }
+    /// The two sides of a changed picture, decoded; each with the key naming its content.
+    Pictures { read: u64, before: Option<Picture>, after: Option<Picture> }
     Failed { read: u64, why: Why }
     Split
     Full
@@ -55,6 +60,73 @@ pub enum ReaderMsg {
 }
 
 pub struct ReaderJob { read: u64, tree: cn.client.git.Worktree, target: Preview }
+
+/// Straight RGBA, or no pixels when the picture can't be shown.
+pub struct Picture { key: str, rgba: Vec<u8>, w: u64, h: u64 }
+
+/// A plain picture, for the screen samples.
+pub fn Picture.solid(key: str, shade: u8) -> Picture {
+    let rgba: Vec<u8> = []
+    for _ in 0..320u64 * 200 {
+        for channel in [shade, 120u8, 160u8, 255u8] { rgba.push(channel) }
+    }
+    Picture { key: key.clone(), rgba, w: 320, h: 200 }
+}
+
+priv fn picture_of(bytes: Vec<u8>) -> Picture {
+    let key: str = "git:${std.enc.hex_str(std.crypto.sha256(bytes.view_of()))}"
+    if cn.app.chat.media.decode(bytes.view_of()) is .Some((rgba, w, h)) { Picture { key, rgba, w, h } } else { Picture { key, rgba: [], w: 0, h: 0 } }
+}
+
+priv fn key_of(p: Option<Picture>) -> Option<str> {
+    let .Some(x) = p else { return .None }
+    .Some(x.key.clone())
+}
+
+fn State.pictures(mut s: State, win: u64, read: u64, move before: Option<Picture>, move after: Option<Picture>, mut fx: cn.app.Fx<Msg, Job>) {
+    if read != s.reader.read { return }
+    let keys = (key_of(before), key_of(after))
+    // An unchanged pair is on screen already.
+    if s.reader.pictures == .Some((keys.0.clone(), keys.1.clone())) { return }
+    s.reader.pictures = .Some(keys)
+    s.reader.win = win
+    s.reader.content = .Some(.Binary)
+    s.reader.failed = .None
+    s.reader.dirty = true
+    upload(win, move before, mut fx)
+    upload(win, move after, mut fx)
+}
+
+priv fn upload(win: u64, move picture: Option<Picture>, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(Picture { key, rgba, w, h }) = move picture else { return }
+    fx.act(.Upload { win, key, rgba, w, h })
+}
+
+fn State.choose(mut s: State, split: bool, full: bool, wrap: bool) {
+    if s.reader.split == split && s.reader.full == full && s.reader.wrap == wrap { return }
+    s.reader.split = split
+    s.reader.full = full
+    s.reader.wrap = wrap
+    s.reader.dirty = true
+}
+
+priv const CHOICES: str = "git-diff.json"
+
+/// Saves the choices, or reads the saved ones. A profile that can't be read keeps those on screen.
+fn choices_work(store: cn.app.platform.storage.Store, save: Option<(bool, bool, bool)>) -> Option<(bool, bool, bool)> needs { std.sys.Fs } {
+    try {
+        if save is .Some((split, full, wrap)) {
+            let text: str = "[$split,$full,$wrap]"
+            store.update(CHOICES, 64, { _ => std.bytes.of_str(text) })?
+            return .None
+        }
+        let bytes = store.load(CHOICES, 64)? ?? return .None
+        let text = std.text.from_utf8_lossy(bytes.view_of())
+        let parts = text.split(",")
+        if parts.len() != 3 { return .None }
+        .Some((parts[0] == "[true", parts[1] == "true", parts[2] == "true]"))
+    } catch { _ => .None }
+}
 
 /// Reads the shown file again; what is on screen stays until it answers.
 pub fn State.read_preview(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
@@ -76,6 +148,7 @@ priv fn copy_source(s: Source) -> Source {
 pub fn State.close_preview(mut s: State) {
     s.reader.target = .None
     s.reader.content = .None
+    s.reader.pictures = .None
     s.reader.failed = .None
     s.reader.notice = ""
     s.reader.read += 1
@@ -117,12 +190,14 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
         .Content { read, diff } => {
             if read != s.reader.read { return }
             s.reader.failed = .None
-            if s.reader.content is .Some(old) && same_diff(old, diff) { return }
+            if s.reader.content is .Some(old) && same_diff(old, diff) && s.reader.pictures is .None { return }
+            s.reader.pictures = .None
             s.reader.content = .Some(move diff)
             s.reader.dirty = true
         }
         .Failed { read, why } => if read == s.reader.read {
             s.reader.content = .None
+            s.reader.pictures = .None
             s.reader.failed = .Some(why)
             s.reader.dirty = true
         }
@@ -150,7 +225,8 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
             let _ = s.reader.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
             fx.after(DRAG_MS, .Reader { msg: .DragOn })
         }
-        .Laid => ()
+        // `Pictures` is taken by the area, which has the window.
+        .Laid | .Pictures { .. } => ()
         .Insert => if lines_place(s) is .Some(text) { fx.act(.Tell { msg: .Composer { msg: .Insert { text } } }) }
     }
 }
@@ -217,7 +293,7 @@ fn State.rebuild(mut s: State, f: cn.richtext.Fonts) needs { ui.WindowHost } {
     s.reader.dirty = false
     s.reader.notice = ""
     let pages: Vec<cn.richtext.Page> = []
-    if s.reader.target is .Some(target) && s.reader.content is .Some(content) {
+    if s.reader.target is .Some(target) && s.reader.content is .Some(content) && s.reader.pictures is .None {
         match content {
             .Text { before, after } => if fits(before) && fits(after) {
                 let built = diff_page(before, after, target.path, s.reader.split, s.reader.full, s.reader.unfolded, s.reader.wrap, "⋯ {}")
@@ -261,7 +337,14 @@ pub fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move Reader
             .Local { section } => cn.client.git.local_diff_of(b, tree, section, target.path, target.original.clone())?
             .Commit { id, .. } => cn.client.git.commit_diff(b, tree, id, target.path)?
         }
-        .Content { read, diff }
+        if diff is .Image { .. } {
+            let .Image { before, after, .. } = move diff else { return }
+            let old: Option<Picture> = if before is .Some(_) { .Some(picture_of(before ?? [])) } else { .None }
+            let new: Option<Picture> = if after is .Some(_) { .Some(picture_of(after ?? [])) } else { .None }
+            .Pictures { read, before: old, after: new }
+        } else {
+            .Content { read, diff }
+        }
     } catch {
         cn.client.git.Refusal { status, code, message } => .Failed { read, why: .Raw { text: message ?? "HTTP $status" } }
         cn.client.git.GitError.CheckoutUnavailable => .Failed { read, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
@@ -270,6 +353,20 @@ pub fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move Reader
         cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .Failed { read, why: .Key { key: "settings.info.actions.failed" } }
         e => .Failed { read, why: .Raw { text: e.message() ?? "$e" } }
     })
+}
+
+priv fn picture_side(s: State, cx: cn.app.Cx, l: Look, key: str, picture: Option<str>, label: str, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let .Some(id) = picture else { return }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        v.text("label", cx.theme.tr(label), l.muted)
+        let name: str = if s.reader.target is .Some(target) { target.path.clone() } else { "" }
+        cn.app.chat.media.picture(cx.images, cx.theme, s.reader.win, id, name, w, h, mut v)
+    }
+}
+
+priv fn picture_sides(s: State, cx: cn.app.Cx, l: Look, before: Option<str>, after: Option<str>, w: f32, h: f32, mut v: ui.View<Msg>) {
+    picture_side(s, cx, l, "before", before, "filesPanel.image.before", w, h, mut v)
+    picture_side(s, cx, l, "after", after, "filesPanel.image.after", w, h, mut v)
 }
 
 pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -299,7 +396,21 @@ pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if !s.reader.notice.is_empty() { v.text("notice", t.tr(s.reader.notice), l.note) }
         if s.reader.content is .None && s.reader.failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
         v.col("body", ui.Box.fill()) { mut v =>
-            if s.reader.fonts is .Some(f) {
+            if s.reader.pictures is .Some((before, after)) {
+                // Side by side or one above the other, as the text diff does.
+                let across = s.reader.split
+                let w = if across { s.reader.doc.width / 2.0 - 12.0 } else { s.reader.doc.width - 24.0 }
+                // A short reader scrolls them rather than shrinking them.
+                let h = std.num.max<f32>(240.0, s.reader.doc.view_h - 32.0)
+                let both: ui.Box = ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(8.0) }
+                v.scroll("pictures", ui.Box { h: .Fill }) { mut v =>
+                    if across {
+                        v.row("sides", both) { mut v => picture_sides(s, cx, l, before.clone(), after.clone(), w, h, mut v) }
+                    } else {
+                        v.col("sides", both) { mut v => picture_sides(s, cx, l, before.clone(), after.clone(), w, h, mut v) }
+                    }
+                }
+            } else if s.reader.fonts is .Some(f) {
                 s.reader.doc.draw(mut v, "doc", f, cn.app.rich.inks(t, .Diff), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
             }
         }

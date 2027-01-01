@@ -423,6 +423,10 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
+    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
+    if a.wins[w].panel == .Git && scene.rect_of(side.child("git").child("panel")) is .Some(room) {
+        if cn.app.git.arrange_message(mut a.tabs[i].git, host, room.w) { out.push(.In { tab, msg: .Git { msg: .Arranged } }) }
+    }
     if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
         if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
     }

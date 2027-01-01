@@ -1,0 +1,111 @@
+/// The commit message: several lines, and the replaced commit's when amending.
+namespace cn.app.git
+
+/// The field grows up to this many lines.
+priv const LINES: f32 = 6.0
+
+pub struct Message {
+    pub input: cn.richtext.Input = cn.richtext.Input {}
+    /// Typed and not applied yet: `catch_up` does it before the next picture.
+    pub typed: Vec<ui.InputEvent> = []
+    pub fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+}
+
+/// Shows the message of the checkout on screen: switching, committing and amending change it.
+priv fn follow(mut m: Message, draft: str) -> bool {
+    if m.input.text() == draft { return false }
+    m.input.set(draft)
+    true
+}
+
+priv fn lay(mut m: Message) needs { ui.WindowHost } {
+    if m.fonts is .Some(f) && m.input.width > 0.0 {
+        m.input.max_h = LINES * f.line(.Body) + m.input.pad.top + m.input.pad.bottom
+        m.input.layout(f, m.input.width)
+    }
+}
+
+/// Applies what was typed, which takes the window's text measures. Ctrl+Enter commits.
+pub fn catch_up(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    let typed = std.mem.replace(mut s.message.typed, [])
+    let .Some(f) = s.message.fonts else { return }
+    let stale = follow(mut s.message, s.draft) || !typed.is_empty()
+    for ev in typed {
+        match s.message.input.input(f, ev) {
+            .Changed => s.draft = s.message.input.text()
+            .Copy { text, cut } => {
+                fx.act(.CopyText { text })
+                if cut { s.draft = s.message.input.text() }
+            }
+            .Paste => if ui.engine.host_clipboard_read(s.message.host) is .Some(text) {
+                s.message.input.insert(f, text)
+                s.draft = s.message.input.text()
+            }
+            .Enter { mods } => if mods.cmd {
+                s.commit(p, mut fx)
+            } else {
+                s.message.input.insert(f, "\n")
+                s.draft = s.message.input.text()
+            }
+            _ => ()
+        }
+    }
+    if stale { lay(mut s.message) }
+}
+
+/// Lays the field out for a panel of this width. Says whether to draw again.
+pub fn arrange_message(mut s: State, host: u64, panel: f32) -> bool needs { ui.WindowHost } {
+    let first = s.message.fonts is .None || s.message.host != host
+    if first {
+        s.message.host = host
+        s.message.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
+    }
+    // The box's padding and the field's borders.
+    let width = panel - 26.0
+    if !follow(mut s.message, s.draft) && !first && s.message.input.width == width { return false }
+    s.message.input.width = width
+    lay(mut s.message)
+    true
+}
+
+fn message_field(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let hint: view str = t.tr("instanceShell.gitChanges.commit.placeholder")
+    let edge = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(if s.message.input.focused { t.c.accent } else { t.c.border_base }) })
+    v.col("message", ui.Box { style: edge, h: .Hug, min_h: t.target(cn.theme.CONTROL_H), pad: ui.Insets.all(1.0) }) { mut v =>
+        if s.message.fonts is .Some(f) {
+            s.message.input.draw(mut v, "field", hint, hint, f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+        }
+    }
+}
+
+fn State.commit(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.can_commit(p) { return }
+    let draft = s.draft.clone()
+    let message = draft.trim().clone()
+    if !s.amend {
+        s.write(.Commit { message, draft }, mut fx)
+    } else if s.amend_target() is .Some(target) {
+        s.write(.Amend { head: target.0.clone(), branch: target.1.clone(), message, draft }, mut fx)
+    }
+}
+
+/// An empty message takes the whole one of the commit being replaced.
+fn State.prefill(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.draft.trim().is_empty() { return }
+    let .Some(tree) = s.tree() else { return }
+    let .Some((head, _)) = s.amend_target() else { return }
+    if s.history.details is .Some(d) && d.id == head {
+        s.prefill_with(head, d.message.clone())
+    } else {
+        fx.run(.Prefill { tree, head: head.clone() })
+    }
+}
+
+fn State.prefill_with(mut s: State, head: str, message: str) {
+    let same = if s.amend_target() is .Some((now, _)) { now == head } else { false }
+    if !s.amend || !same || !s.draft.trim().is_empty() { return }
+    s.draft = message.trim().clone()
+    s.prefilled = .Some(s.draft.clone())
+}

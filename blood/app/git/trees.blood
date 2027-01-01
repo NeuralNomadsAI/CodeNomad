@@ -210,8 +210,8 @@ pub fn dialog_work(move job: DialogJob, b: cn.client.Backend, tell: |move Dialog
     }
 }
 
-/// Moves the conversation into the new worktree. A running one stays where it is.
-priv fn place(move b: cn.client.Backend, session: str, directory: str, slug: str) -> bool needs { cn.client.Api } {
+/// Moves the conversation into a worktree. A running one stays where it is.
+fn place(move b: cn.client.Backend, session: str, directory: str, slug: str) -> bool needs { cn.client.Api } {
     b.session = session.clone()
     try {
         let active = cn.client.git.placement_activity(b, directory)?

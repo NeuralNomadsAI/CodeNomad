@@ -187,6 +187,36 @@ test "a commit message waits with its checkout" {
     assert r.tab().git.draft == "root work"
 }
 
+test "amending offers the replaced commit's message, never over typed text" {
+    let head: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let r = loaded()
+    git(mut r, .ToggleAmend)
+    git(mut r, .Prefill { head: head.clone(), message: "feat: old\n\nWhy.\n" })
+    assert r.tab().git.draft == "feat: old\n\nWhy."
+    git(mut r, .ToggleAmend)
+    assert r.tab().git.draft == ""
+
+    // Typed first, or while the commit was being read.
+    git(mut r, .Draft { text: "mine" })
+    git(mut r, .ToggleAmend)
+    git(mut r, .Prefill { head: head.clone(), message: "feat: old" })
+    assert r.tab().git.draft == "mine"
+    git(mut r, .ToggleAmend)
+    assert r.tab().git.draft == "mine"
+}
+
+test "moving the conversation asks once, for another checkout" {
+    let r = loaded()
+    git(mut r, .Place { slug: r.tab().git.session_slug.clone() })
+    git(mut r, .Place { slug: "feat" })
+    git(mut r, .Place { slug: "fix" })
+    let moves: Vec<str> = []
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Git { job: .Place { slug, .. } } { moves.push(slug.clone()) }
+    }
+    assert moves == ["feat"]
+}
+
 priv fn removal(mut r: cn.app.testing.Rig, slug: str) { git(mut r, .Dialog { msg: .OpenRemove { slug: slug.clone() } }) }
 
 priv fn removals(r: cn.app.testing.Rig) -> Vec<str> {
