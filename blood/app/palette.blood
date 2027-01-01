@@ -72,8 +72,9 @@ priv fn known(a: App, w: Win, query: str) -> Vec<Entry> {
     for g in [Group.Instance, Group.Session, Group.AgentModel, Group.InputFocus, Group.System] {
         for c in commands(a, w) {
             if c.quiet || c.group != g { continue }
-            let name = t.fill(c.label, [("editor", c.editor.clone())])
-            let base = c.label.strip_suffix(".label") ?? ""
+            let named = t.fill(c.label, [("editor", c.editor.clone()), ("state", c.state.clone())])
+        let name = if c.current { "V $named" } else { named }
+            let base = c.label.strip_suffix(".label") ?? c.label.strip_suffix(".label.show") ?? c.label.strip_suffix(".label.hide") ?? ""
             let detail = beside(t, base, "description").replace("{editor}", c.editor)
             let rank = cn.app.search.Rank { bucket: 0, kind: 0, roles: 0, quality: 0 }
             if q is .Some(q) {

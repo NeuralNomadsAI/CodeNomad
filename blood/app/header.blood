@@ -24,6 +24,10 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
             }
             let open = a.cx.with_keys(t.tr("instanceShell.commandPalette.openAriaLabel").to_owned(), "open-command-palette")
             cn.theme.icon_button(mut v, t, "palette", open, .Command, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .Palette { win: w.id })
+            if p.session is .Some(_) {
+                let filters = v.scope_id().child("transcript")
+                cn.theme.icon_button(mut v, t, "transcript", t.tr("transcriptFilters.title"), .ListFilter, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .ShellPopup { win: w.id, name: "transcript", at: filters })
+            }
             let (color, connection) = cn.app.link.state_of(a.cx, a.link_of(p.server))
             if room >= WORDS_W {
                 cn.theme.label(mut v, "link", t.tr(connection), .Small, t.c.text_muted)

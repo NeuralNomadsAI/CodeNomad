@@ -1,0 +1,159 @@
+/// What the conversation shows, as its header's popup and the command palette change it.
+namespace cn.app.settings.transcript
+
+/// The popup's width and the most it takes of the window's height.
+const WIDTH: f32 = 360.0
+const HEIGHT: f32 = 480.0
+
+priv fn title(t: cn.theme.Theme, row: Row) -> str {
+    let named: view str = match row {
+        .Thinking => t.tr("settings.behavior.expansionDefaults.thinking")
+        .Diagnostics => t.tr("settings.behavior.diagnosticsDefault.title")
+        .Inputs => t.tr("settings.behavior.toolInputsVisibility.title")
+        .Usage => t.tr("settings.behavior.usageMetrics.title")
+        .System => t.tr("transcriptFilters.systemMessages")
+        .Groups => t.tr("transcriptFilters.toolGroups")
+        .Tool { id } => return if id == "other" { t.tr("settings.behavior.expansionDefaults.otherTools").to_owned() } else if id == "bash" { "shell" } else if id == "task" { "subagent" } else { id.clone() }
+    }
+    named.to_owned()
+}
+
+/// Its name in `timelineVisibility`, for the kinds the timeline marks.
+priv fn timeline_key(row: Row) -> str {
+    match row {
+        .Thinking => "thinking"
+        .System => "system"
+        .Tool { id } => id.clone()
+        _ => ""
+    }
+}
+
+/// `row` changed on screen. Leaving a named preset for thinking or a tool keeps what the other rows show.
+pub fn edit_patch(row: Row, to: str, settings: std.json.Value) -> std.json.Value {
+    let patch = row_patch(row, to)
+    let custom_already = saved_preset(settings) == "custom"
+    match row {
+        .Thinking | .Tool { .. } if !custom_already => cn.app.settings.preferences.merge(custom(settings), patch)
+        _ => patch
+    }
+}
+
+/// What a press on a row's eye shows next.
+priv fn shown_again(row: Row, settings: std.json.Value) -> str {
+    match row {
+        .Thinking => thinking(settings)
+        .Usage => usage_expansion(settings)
+        _ => "collapsed"
+    }
+}
+
+priv fn visibility_to(row: Row, settings: std.json.Value) -> str {
+    if mode(row, settings) == "hidden" { shown_again(row, settings) } else { "hidden" }
+}
+
+priv fn expansion_to(row: Row, settings: std.json.Value) -> str {
+    if mode(row, settings) == "expanded" { "collapsed" } else { "expanded" }
+}
+
+priv fn rows() -> Vec<Row> {
+    let out = details()
+    for id in TOOLS { out.push(.Tool { id: id.clone() }) }
+    out
+}
+
+priv fn line<M>(mut v: ui.View<M>, cx: cn.app.Cx, row: Row, send: |move std.json.Value| -> M) {
+    let t = cx.theme
+    let now = mode(row, cx.prefs)
+    let visible = now != "hidden"
+    let open = now == "expanded"
+    let name = title(t, row)
+    let side = t.target(cn.theme.ICON_BUTTON)
+    v.row("line", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if visible { t.c.text_primary } else { t.c.text_muted }) })
+        v.text_box("name", name, .Fill, .Hug, ink)
+        let eye = t.fill(if visible { "transcriptFilters.hide" } else { "transcriptFilters.show" }, [("name", name.clone())])
+        cn.theme.icon_button(mut v, t, "visibility", eye, if visible { cn.theme.Icon.Eye } else { cn.theme.Icon.EyeOff }, cn.theme.IconButtonLook { side }, send(edit_patch(row, visibility_to(row, cx.prefs), cx.prefs)))
+        let unfold = t.fill(if open { "transcriptFilters.collapse" } else { "transcriptFilters.expand" }, [("name", name.clone())])
+        cn.theme.icon_button(mut v, t, "expansion", unfold, .UnfoldVertical, cn.theme.IconButtonLook { side, on: .Some(open), disabled: !visible }, send(edit_patch(row, expansion_to(row, cx.prefs), cx.prefs)))
+        let key = timeline_key(row)
+        if key.is_empty() {
+            v.spacer("timeline", .Fixed(side), .Fixed(1.0))
+        } else {
+            let marked = timeline_visible(cx.prefs, key)
+            let hint = t.fill(if marked { "transcriptFilters.hideTimeline" } else { "transcriptFilters.showTimeline" }, [("name", name.clone())])
+            let disabled = !visible || !cx.pref_bool("showMessageTimeline", true)
+            cn.theme.icon_button(mut v, t, "timeline", hint, .Rows, cn.theme.IconButtonLook { side, on: .Some(marked), disabled }, send(timeline_patch(key, !marked)))
+        }
+    }
+}
+
+priv fn timeline_patch(key: str, on: bool) -> std.json.Value { one("timelineVisibility", one(key, flag(on))) }
+
+/// The header popup: the presets, then each kind of content.
+pub fn filters<M>(mut v: ui.View<M>, cx: cn.app.Cx, send: |move std.json.Value| -> M) {
+    let t = cx.theme
+    let now = selected(cx.prefs)
+    let box = ui.Box { w: .Fixed(std.f32.min(v.width() - 24.0, WIDTH)), max_h: HEIGHT, pad: ui.Insets.all(8.0), gap: 2.0 }
+    v.scroll("filters", box) { mut v =>
+        let names: Vec<str> = PRESETS.to_vec()
+        if now == "custom" || (cx.prefs.get_view("transcriptCustomPreset") is .Some(kept) && kept.is_object()) { names.push("custom") }
+        for i in 0..names.len() {
+            let name: view str = names[i]
+            let label = t.tr("settings.behavior.expansionPreset.$name.title")
+            v.col_at("preset", i, ui.Box {}) { mut v =>
+                cn.theme.menu_item(mut v, t, "item", cn.theme.MenuItem { label: label.to_owned(), checked: name == now }, false, send(preset_patch(name, cx.prefs)))
+            }
+        }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.c.border_base) }) })
+        let all = rows()
+        for i in 0..all.len() {
+            let row: view Row = all[i]
+            v.col_at("row", i, ui.Box {}) { mut v => line(mut v, cx, row, send) }
+        }
+    }
+}
+
+/// Hidden, then folded, then open.
+priv fn cycle(row: Row, settings: std.json.Value) -> str {
+    let now = mode(row, settings)
+    if now == "hidden" { "collapsed" } else if now == "collapsed" { "expanded" } else { "hidden" }
+}
+
+priv fn state(t: cn.theme.Theme, id: str) -> str { t.tr("commands.common.$id").to_owned() }
+
+/// The preferences the command palette changes in one step, each with the patch it writes now.
+pub fn commands(cx: cn.app.Cx) -> Vec<cn.app.Command<std.json.Value>> {
+    let s = cx.prefs
+    let t = cx.theme
+    let thought = thinking(s)
+    let thinking_next = if thought == "expanded" { "collapsed" } else { "expanded" }
+    let defaults = std.json.object()
+    defaults.push("preset", text("custom"))
+    defaults.push("thinking", text(thinking_next))
+    let default_patch = std.json.object()
+    default_patch.push("toolCallExpansionDefaults", defaults.finish())
+    default_patch.push("thinkingBlocksExpansion", text(thinking_next))
+    let default_patch = default_patch.finish()
+    let default_patch = if saved_preset(s) == "custom" { default_patch } else { cn.app.settings.preferences.merge(custom(s), default_patch) }
+    let shown = mode(.Thinking, s) != "hidden"
+    let usage = mode(.Usage, s) != "hidden"
+    let cleanup = cx.pref_bool("autoCleanupBlankSessions", true)
+    let split = cn.client.str_at(s, "diffViewMode") != .Some("unified")
+    let out: Vec<cn.app.Command<std.json.Value>> = [
+        command("thinking", if shown { "commands.thinkingBlocks.label.hide" } else { "commands.thinkingBlocks.label.show" }, "", one("showThinkingBlocks", flag(!shown)))
+        command("thinking-default-visibility", "commands.thinkingBlocksDefault.label", state(t, thought), default_patch)
+        command("diff-view-split", "commands.diffViewSplit.label", "", one("diffViewMode", text("split")))
+        command("diff-view-unified", "commands.diffViewUnified.label", "", one("diffViewMode", text("unified")))
+        command("tool-output-default-visibility", "commands.toolOutputsDefault.label", state(t, mode(.Tool { id: "other" }, s)), edit_patch(.Tool { id: "other" }, cycle(.Tool { id: "other" }, s), s))
+        command("diagnostics-default-visibility", "commands.diagnosticsDefault.label", state(t, mode(.Diagnostics, s)), row_patch(.Diagnostics, cycle(.Diagnostics, s)))
+        command("tool-inputs-visibility", "commands.toolInputsVisibility.label", state(t, mode(.Inputs, s)), row_patch(.Inputs, cycle(.Inputs, s)))
+        command("token-usage-visibility", "commands.tokenUsageDisplay.label", state(t, if usage { "visible" } else { "hidden" }), one("showUsageMetrics", flag(!usage)))
+        command("auto-cleanup-blank-sessions", "commands.autoCleanupBlankSessions.label", state(t, if cleanup { "enabled" } else { "disabled" }), one("autoCleanupBlankSessions", flag(!cleanup)))
+    ]
+    out[if split { 2 } else { 3 }].current = true
+    out
+}
+
+priv fn command(id: str, label: str, state: str, patch: std.json.Value) -> cn.app.Command<std.json.Value> {
+    cn.app.Command { id: id.clone(), group: .System, label: label.clone(), state: state.clone(), msg: patch.clone() }
+}

@@ -7,6 +7,8 @@ priv fn bound(id: str) -> bool {
     match id[..] {
         "open-command-palette" | "new-instance" | "close-instance" | "instance-prev" | "instance-next" => true
         "session-new" | "session-prev" | "session-next" | "close-session" | "cleanup-blank-sessions" => true
+        "thinking" | "thinking-default-visibility" | "diff-view-split" | "diff-view-unified" | "token-usage-visibility" => true
+        "tool-output-default-visibility" | "diagnostics-default-visibility" | "tool-inputs-visibility" | "auto-cleanup-blank-sessions" => true
         _ => false
     }
 }

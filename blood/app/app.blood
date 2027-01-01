@@ -180,6 +180,13 @@ priv fn App.held_in(a: App, workspace: str) -> Vec<str> {
     out
 }
 
+/// Saves a merge patch of `ui.settings`.
+fn save_prefs(patch: std.json.Value) -> AreaMsg {
+    let body = std.json.object()
+    body.push("settings", patch.clone())
+    .Settings { msg: .Store { msg: .Patch { owner: .Config, patch: body.finish() } } }
+}
+
 /// A microphone never records behind a tab that is not on screen.
 priv fn close_hidden_mics(a: App, mut cmds: ui.Cmds<Msg>) {
     for t in a.tabs {
@@ -784,11 +791,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             a.relaunch = true
             cmds.quit()
         }
-        .PatchPrefs { patch } => {
-            let body = std.json.object()
-            body.push("settings", patch)
-            cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .Config, patch: body.finish() } } } })
-        }
+        .PatchPrefs { patch } => cmds.send(.In { tab: 0, msg: save_prefs(patch) })
         .OpenUrl { url } => {
             a.url = .Some(url)
             if std.mem.take(mut a.visited) is .Some(m) { cmds.send(m.1.clone()) }

@@ -124,51 +124,15 @@ fn State.is_open(s: State, key: str, otherwise: bool) -> bool { s.open.get_view_
 
 // ---------------------------------------------------------------- settings
 
-fn visibility(prefs: std.json.Value, path: str) -> str {
-    match cn.client.str_at(prefs, path) ?? "" { "hidden" => "hidden", "collapsed" => "collapsed", "expanded" => "expanded", _ => "" }
-}
-
-fn or_else(found: str, otherwise: str) -> str { if found.is_empty() { otherwise.clone() } else { found.clone() } }
-
 /// "hidden", "collapsed" or "expanded" for one row of the transcript's content settings.
 pub fn mode(prefs: std.json.Value, row: str) -> str {
-    let saved = cn.client.str_at(prefs, "toolCallExpansionDefaults.preset") ?? ""
-    let preset = match saved { "custom" | "detailed" => "custom", "nothing" => "nothing", "minimal" => "minimal", "everything" => "everything", _ => "balanced" }
-    match row {
-        "inputs" => or_else(visibility(prefs, "toolInputsVisibility"), "collapsed")
-        "diagnostics" => or_else(visibility(prefs, "diagnosticsExpansion"), "expanded")
-        "groups" => or_else(visibility(prefs, "toolGroupVisibility"), if preset == "everything" { "expanded" } else { "collapsed" })
-        name => {
-            let id = tool_row(name)
-            let own = visibility(prefs, "toolCallExpansionDefaults.tools.$id")
-            if !own.is_empty() { return own }
-            if preset != "custom" {
-                let by_preset = match preset {
-                    "nothing" => "hidden"
-                    "everything" => "expanded"
-                    "balanced" => match id[..] { "bash" | "write" | "edit" | "patch" | "task" | "execute" | "question" => "expanded", _ => "collapsed" }
-                    _ => "collapsed"
-                }
-                return by_preset.clone()
-            }
-            if saved == "detailed" && (id == "read" || id == "skill" || id == "invalid") { return "collapsed" }
-            let other = visibility(prefs, "toolCallExpansionDefaults.tools.other")
-            if !other.is_empty() { return other }
-            if saved == "detailed" { return "expanded" }
-            let output = visibility(prefs, "toolOutputExpansion")
-            if output == "collapsed" { "collapsed" } else { "expanded" }
-        }
+    let kind: cn.app.settings.transcript.Row = match row {
+        "inputs" => .Inputs
+        "diagnostics" => .Diagnostics
+        "groups" => .Groups
+        name => .Tool { id: cn.app.settings.transcript.tool_key(name) }
     }
-}
-
-/// The settings row a tool's name belongs to.
-fn tool_row(name: str) -> str {
-    match name {
-        "shell" => "bash"
-        "subagent" => "task"
-        "bash" | "read" | "write" | "edit" | "patch" | "webfetch" | "websearch" | "glob" | "grep" | "task" | "execute" | "skill" | "question" | "invalid" => name.clone()
-        _ => "other"
-    }
+    cn.app.settings.transcript.mode(kind, prefs)
 }
 
 pub fn visible(prefs: std.json.Value, tool: cn.client.content.Tool) -> bool { mode(prefs, tool.name) != "hidden" }

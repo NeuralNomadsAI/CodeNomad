@@ -90,3 +90,18 @@ test "once connected the windows follow the server's preferences, and read what 
     r.tell(0, .Settings { msg: .Store { msg: .Noticed { config: false, state: true } } })
     assert r.app.work.len() == 1 && r.app.work[0].job is .Settings { job: .Store { job: .Read { owner: .State, .. } } }
 }
+
+test "the header's filters apply a preset and an eye at once, and that eye makes it custom" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.key(.Escape, ui.Mods {})
+    r.send(.In { tab: r.tab().project.tab, msg: .Sidebar { msg: .Open { id: "ses_3" } } })
+    r.click(ui.key("window").child("frame").child("body").child("main").child("header").child("line").child("transcript"))
+    let filters = cn.app.testing.popup(0, "filters")
+    r.click(filters.child("preset").index(1).child("item"))
+    assert cn.app.settings.transcript.selected(r.app.cx.prefs) == "minimal"
+    assert cn.app.settings.transcript.mode(.Thinking, r.app.cx.prefs) == "hidden"
+    r.click(filters.child("row").index(0).child("line").child("visibility"))
+    assert cn.app.settings.transcript.mode(.Thinking, r.app.cx.prefs) != "hidden"
+    assert cn.app.settings.transcript.selected(r.app.cx.prefs) == "custom"
+    assert cn.app.settings.transcript.mode(.Tool { id: "bash" }, r.app.cx.prefs) == "collapsed"
+}

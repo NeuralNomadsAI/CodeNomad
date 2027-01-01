@@ -178,6 +178,7 @@ priv fn picker(a: App, w: Win, mut v: ui.View<Msg>) {
 fn shell_popup(a: App, w: Win, name: str, tab: u64, mut v: ui.View<Msg>) {
     if name == "actions" { return actions(a, w.id, mut v) }
     if name.starts_with("window.menu.") { return menu_popup(a, w, name, mut v) }
+    if name == "transcript" { return cn.app.settings.transcript.filters(mut v, a.cx, { move patch => .In { tab: 0, msg: save_prefs(patch) } }) }
     let t: view cn.theme.Theme = a.cx.theme
     if name == "tab" {
         v.col("menu", ui.Box { w: .Fixed(220.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>

@@ -264,13 +264,14 @@ pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
         }
         take_commands(mut out, cn.app.chat.commands(t.chat, a.cx, t.project), tab, { move m => .Chat { msg: m } })
     }
+    if !w.settings { take_commands(mut out, cn.app.settings.transcript.commands(a.cx), 0, { move patch => save_prefs(patch) }) }
     out
 }
 
 priv fn take_commands<M>(mut out: Vec<Command<Msg>>, move own: Vec<Command<M>>, tab: u64, wrap: |move M| -> AreaMsg) {
     for c in move own {
-        let Command { editor, id, group, label, off, quiet, keys, msg } = move c
-        out.push(Command { editor, id, group, label, off, quiet, keys, msg: .In { tab, msg: wrap(move msg) } })
+        let Command { editor, state, current, id, group, label, off, quiet, keys, msg } = move c
+        out.push(Command { editor, state, current, id, group, label, off, quiet, keys, msg: .In { tab, msg: wrap(move msg) } })
     }
 }
 

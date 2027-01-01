@@ -150,6 +150,10 @@ pub enum Group { Instance, Session, AgentModel, InputFocus, System }
 pub struct Command<M> {
     /// Fills `{editor}` in the messages of `label`.
     editor: str = ""
+    /// Fills `{state}`: what is in force.
+    state: str = ""
+    /// The choice in force among several: the palette marks its name.
+    current: bool = false
     /// Its name in `ACTIONS`, which gives its shortcut.
     id: str
     group: Group
