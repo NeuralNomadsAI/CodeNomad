@@ -45,6 +45,12 @@ pub enum Msg {
     Heard { event: cn.app.Event, server: str = "" }
     /// What the server has open, read after its events stopped for a while. `.None`: it can't say.
     Surveyed { projects: Option<Vec<Found>> }
+    /// The same on a saved server, for the window's server to sign in there: the profile's address and pin.
+    RequestSaved { address: str, pin: Option<str>, turn: u64 }
+    /// The link an approval gave, or why there is none.
+    Linked { turn: u64, link: str, error: str }
+    /// A tab closed: its server drops the workspace's record.
+    Release { backend: cn.client.Backend, workspace: str }
     /// Opens again the folder of a tab that the server has no workspace for.
     /// `on` is the saved server the tab is on; none for the window's own.
     Reopen { tab: u64, path: str, name: str, on: Option<cn.client.Backend> = .None }
@@ -56,9 +62,11 @@ pub enum Job {
     Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
     Access { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
     Decline { request: cn.client.device_approval.Request }
+    AccessSaved { address: str, pin: Option<str>, turn: u64 }
     Listen { backend: cn.client.Backend, server: str = "" }
     Survey { backend: cn.client.Backend }
     Reopen { backend: cn.client.Backend, tab: u64, path: str, name: str, claim: str }
+    Release { backend: cn.client.Backend, workspace: str }
     /// A new session on this application's own server, from the host.
     Renew
 }
@@ -75,6 +83,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.attempt += 1
             fx.follow("access", .Access { address, attempt: s.attempt, store: cx.store.clone() })
         }
+        .RequestSaved { address, pin, turn } => fx.follow("access", .AccessSaved { address, pin, turn })
+        .Linked { turn, link, error } => fx.act(.Tell { msg: .Launcher { msg: .Linked { turn, link, error } } })
         .CancelRequest { request } => {
             fx.leave("access")
             if move request is .Some(r) { fx.run(.Decline { request: r }) }
@@ -162,6 +172,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Stream { up, server } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: .None, server })
         .Heard { event, server } => fx.act(.Announce { event, server })
+        .Release { backend, workspace } => fx.run(.Release { backend, workspace })
         .Reopen { tab, path, name, on } => {
             let backend = on ?? s.backend.clone() ?? return
             s.claims += 1
@@ -217,7 +228,10 @@ pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) 
     match move job {
         .Open { address, attempt, store } => reach(address, attempt, store, tell)
         .Access { address, attempt, store } => ask_access(address, attempt, store, tell)
+        .AccessSaved { address, pin, turn } => ask_saved_access(address, pin, turn, tell)
         .Decline { request } => { let _ = try { request.cancel()? } }
+        // A server which can't be told keeps the record, as for the Rust application.
+        .Release { backend, workspace } => { let _ = try { cn.client.ask(backend, cn.client.delete("api/workspaces/$workspace"))? } }
         .Listen { backend, server } => listen(backend, server, live, tell)
         .Reopen { backend, tab, path, name, claim } => tell(try { .Reopened { tab, opened: cn.app.launcher.create_workspace(backend, path, name, claim)? } } catch { error => .NotReopened { tab, error } })
         .Survey { backend } => match move (try projects_of(backend)) {

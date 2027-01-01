@@ -6,16 +6,16 @@ pub struct At {
     pub profile: cn.client.settings.servers.RemoteServerProfile
     /// None until the server let this window in.
     pub backend: Option<cn.client.Backend> = .None
-    /// It asks for a password.
-    pub locked: bool = false
-    pub username: str = ""
+    /// The sign-in it asks for.
+    pub form: Option<cn.app.settings.SignIn> = .None
     /// Why it can't be used, as a catalogue key.
     pub error: str = ""
     /// Tells the answer to this pick from an older one.
     pub turn: u64 = 0
 }
 
-pub enum Admission { Open { backend: cn.client.Backend, identity: str }, Locked, Failed { key: str } }
+/// `sign_in`: a password or a pairing link may repair it.
+pub enum Admission { Open { backend: cn.client.Backend, identity: str }, Locked, Failed { key: str, sign_in: bool = false }, Forgotten }
 
 /// Whether the saved server is in the list; `.None` until the list is read.
 pub fn State.lists(s: State, id: str) -> Option<bool> {
@@ -27,6 +27,12 @@ pub fn State.picked(s: State, id: str) -> bool { s.at is .Some(at) && at.profile
 
 /// It is picked and still has not let this window in: `admission` shows what it needs.
 pub fn State.asking(s: State, id: str) -> bool { s.picked(id) && s.waiting() }
+
+/// What the saved server is called.
+pub fn State.server_name(s: State, id: str) -> str {
+    let i = s.servers.find_index({ p => p.id == id }) ?? return id.clone()
+    if s.servers[i].name.is_empty() { s.servers[i].base_url.clone() } else { s.servers[i].name.clone() }
+}
 
 /// The saved server on screen; empty for the window's own.
 pub fn State.server(s: State) -> str {
@@ -56,6 +62,7 @@ fn pick(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     s.error = ""
     s.password = ""
     s.signing = false
+    if s.requesting { stop_access(mut s, mut fx) }
     s.read += 1
     s.turns += 1
     s.at = .None
@@ -71,31 +78,69 @@ fn pick(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     fx.run(.Admit { host: host.clone(), profile: s.servers[i].clone(), login: .None, turn: s.turns })
 }
 
-fn unlock(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+fn sign_in_saved(mut s: State, cx: cn.app.Cx, move msg: cn.app.settings.SignInMsg, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(host) = cx.backend else { return }
-    let .Some(at) = s.at else { return }
-    if !at.locked || s.signing || s.password.is_empty() { return }
-    let name: str = if at.username.trim().is_empty() { "codenomad" } else { at.username.trim().clone() }
-    s.signing = true
-    fx.run(.Admit { host: host.clone(), profile: at.profile.clone(), login: .Some((name, s.password.clone())), turn: at.turn })
+    let .Some(at) = std.mem.replace(mut s.at, .None) else { return }
+    let next = at
+    if move std.mem.replace(mut next.form, .None) is .Some(f) {
+        if f.edit(move msg) is .Some(a) {
+            next.error = ""
+            fx.run(.Admit { host: host.clone(), profile: next.profile.clone(), login: a.login.clone(), pairing: a.pairing.clone(), turn: next.turn })
+        }
+        next.form = .Some(f)
+    }
+    s.at = .Some(next)
 }
 
-fn admitted(mut s: State, turn: u64, move result: Admission, mut fx: cn.app.Fx<Msg, Job>) {
+/// Asks the picked server to approve this window's server, with a code approved there.
+fn ask_saved(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if cx.backend is .None { return }
+    let .Some(at) = std.mem.replace(mut s.at, .None) else { return }
+    let next = at
+    next.error = ""
+    s.requesting = true
+    fx.act(.Tell { msg: .Link { msg: .RequestSaved { address: next.profile.base_url.clone(), pin: next.profile.tls_pin.clone(), turn: next.turn } } })
+    s.at = .Some(next)
+}
+
+fn linked(mut s: State, cx: cn.app.Cx, turn: u64, link: str, error: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(host) = cx.backend else { return }
+    if !error.is_empty() {
+        admitted(mut s, cx, turn, .Failed { key: error.clone(), sign_in: true }, mut fx)
+    } else if s.at is .Some(at) && at.turn == turn {
+        fx.run(.Admit { host: host.clone(), profile: at.profile.clone(), login: .None, pairing: .Some(link.clone()), turn })
+    }
+}
+
+/// Gives up an access request; the server it was made on is told.
+fn stop_access(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let request = std.mem.replace(mut s.access, .None)
+    s.requesting = false
+    s.access_full = false
+    // What it still answers is too late.
+    s.turns += 1
+    if move std.mem.replace(mut s.at, .None) is .Some(at) {
+        let next = at
+        next.turn = s.turns
+        s.at = .Some(next)
+    }
+    fx.act(.Tell { msg: .Link { msg: .CancelRequest { request } } })
+}
+
+fn admitted(mut s: State, cx: cn.app.Cx, turn: u64, move result: Admission, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(at) = std.mem.replace(mut s.at, .None) else { return }
     if at.turn != turn {
         s.at = .Some(at)
         return
     }
-    s.signing = false
     let next = at
     match move result {
         .Open { backend, identity } => {
             let id = next.profile.id.clone()
             s.known.retain { k => k.0 != id }
             s.known.push((id.clone(), backend.clone()))
-            s.password = ""
             next.backend = .Some(backend.clone())
-            next.locked = false
+            next.form = .None
             next.error = ""
             fx.act(.Tell { msg: .Link { msg: .Watch { server: id, backend, identity: identity.clone() } } })
             fx.send(.Refresh)
@@ -103,17 +148,33 @@ fn admitted(mut s: State, turn: u64, move result: Admission, mut fx: cn.app.Fx<M
                 fx.send(.Open { path: tab.path.clone(), name: tab.name.clone() })
             }
         }
-        .Locked => next.locked = true
-        .Failed { key } => next.error = key
+        .Locked => next.form = .Some(cn.app.settings.SignIn { id: next.profile.id.clone(), url: next.profile.base_url.clone() })
+        .Failed { key, sign_in } => {
+            next.error = key
+            let form = std.mem.replace(mut next.form, .None)
+            next.form = match move form {
+                .Some(f) => {
+                    let again = f
+                    again.busy = false
+                    .Some(again)
+                }
+                .None => if sign_in { .Some(cn.app.settings.SignIn { id: next.profile.id.clone(), url: next.profile.base_url.clone() }) } else { .None }
+            }
+        }
+        // Its saved sign-in is gone: it is picked again.
+        .Forgotten => {
+            pick(mut s, cx, next.profile.id.clone(), mut fx)
+            return
+        }
     }
     s.at = .Some(next)
 }
 
-fn admit(host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>) -> Admission
+fn admit(host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, pairing: Option<str>) -> Admission
     needs { cn.client.Api, std.sys.Random }
 {
-    let first = login is .None
-    let opened = try cn.client.settings.servers.open_profile(host, profile, login, .None, .None)
+    let first = login is .None && pairing is .None
+    let opened = try cn.client.settings.servers.open_profile(host, profile, login, pairing, .None)
     match move opened {
         .Ok(backend) => {
             let found = try cn.client.settings.servers.admit_profile(host, profile)
@@ -124,7 +185,7 @@ fn admit(host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServ
         }
         .Err(e) => match e {
             .Auth | .Required | .Credentials if first => .Locked
-            _ => .Failed { key: e.error_key().clone() }
+            _ => .Failed { key: e.error_key().clone(), sign_in: !first || e == .PinMismatch }
         }
     }
 }
@@ -135,7 +196,7 @@ fn computers(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = t.c
     for p in s.servers {
         let on = s.at is .Some(at) && at.profile.id == p.id
-        let name: str = if p.name.is_empty() { p.base_url.clone() } else { p.name.clone() }
+        let name = s.server_name(p.id)
         let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
         v.row(p.id, ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
             v.on_click(if on { Msg.Browse } else { Msg.Computer { id: p.id.clone() } })
@@ -153,16 +214,27 @@ pub fn admission(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(at) = s.at else { return }
     if at.backend is .Some(_) { return }
     v.col("admission", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        if at.locked {
-            input(mut v, t, "username", t.tr("authRecovery.username"), "codenomad", at.username, false, .Unlock) { move text => .Username { text } }
-            input(mut v, t, "password", t.tr("authRecovery.password"), "", s.password, true, .Unlock) { move text => .Password { text } }
-            button(mut v, t, "unlock", t.tr("folderSelection.servers.dialog.connect"), true, !s.signing && !s.password.is_empty(), .Unlock)
+        if at.form is .Some(f) && !s.requesting {
+            let secrets = cn.app.settings.secrets_allowed(cx)
+            v.scope("form", { (move m: cn.app.settings.SignInMsg) -> Msg => .SignInForm { msg: m } }) { mut v => cn.app.settings.sign_in_form(f, t, secrets, mut v) }
+            if !f.busy && secrets && may_ask(at) { button(mut v, t, "request", t.tr("remoteControl.approval.request"), false, true, .RequestAccess) }
         }
+        approval(s, t, mut v)
         if !at.error.is_empty() {
             words(mut v, "why", t, t.tr(at.error), .Small, c.error)
-            button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), false, true, .Computer { id: at.profile.id.clone() })
-        } else if !at.locked {
+            if at.error == cn.client.settings.servers.ServerError.Identity.error_key() {
+                button(mut v, t, "forget", t.tr("rune.servers.forgetConnection"), false, true, .Forget)
+            }
+            if at.form is .None { button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), false, true, .Computer { id: at.profile.id.clone() }) }
+        } else if at.form is .None || s.requesting && s.access is .None {
             words(mut v, "busy", t, t.tr("instanceShell.connection.connecting"), .Small, c.text_muted)
         }
     }
+}
+
+/// Only a server reached directly, by a certificate it can check, approves devices.
+fn may_ask(at: At) -> bool {
+    at.profile.ssh_host is .None && !at.profile.skip_tls_verify
+        && at.error != cn.client.settings.servers.ServerError.PinMismatch.error_key()
+        && cn.client.device_approval.https_origin(at.profile.base_url) is .Some(_)
 }

@@ -33,7 +33,7 @@ fn from_server(kind: str, data: str) -> cn.app.Event {
 /// The cue the last read was asked for.
 fn asked_read(fx: cn.app.Fx<Msg, Job>) -> Option<Cue> {
     let out: Option<Cue> = .None
-    for j in fx.jobs { if j is .Verify { cue } { out = .Some(cue.clone()) } }
+    for j in fx.jobs { if j is .Verify { cue, .. } { out = .Some(cue.clone()) } }
     out
 }
 
@@ -65,6 +65,20 @@ test "a question or an ended turn is told away from the window, when a read conf
     assert told(cx(false, "ses_b"), [ask.clone()], .None).is_empty()
     assert told(cx(false, "ses_b"), [from_server("session.execution.succeeded", RAN)], .Some("Fix")).len() == 1
     assert told(cx(false, "ses_b"), [from_server("session.execution.interrupted", r#"{"sessionID":"ses_a","reason":"manual"}"#)], .Some("Fix")).is_empty()
+}
+
+test "a saved server's question is read through its own connection and names that server" {
+    let c = cx(false, "ses_b")
+    let via = cn.client.Backend { conn: 9, base: "http://home/api/backends/s1/", client_id: "c" }
+    c.open = [cn.app.OpenTab { tab: 7, workspace: "w1", name: "Project", server: "Atelier", via: .Some(via) }]
+    let s = State {}
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut s, c, .Prefs, mut fx)
+    event(mut s, c, from_server("permission.asked", ASK), mut fx)
+    assert fx.jobs.any({ j => j is .Verify { via: .Some(b), .. } && b.conn == 9 })
+    let after = cn.app.Fx.new<Msg, Job>()
+    update(mut s, c, .Verified { cue: asked_read(fx) ?? fail std.NotFound {}, label: .Some("Fix") }, mut after)
+    assert toasts_in(after).any({ body => body.contains("Atelier · Fix") })
 }
 
 test "what is answered or working again before the read ends is not told" {

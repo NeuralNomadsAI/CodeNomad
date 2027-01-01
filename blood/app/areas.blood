@@ -168,7 +168,11 @@ priv fn Fx.take<M, J>(mut out: Fx<Msg, Work>, move fx: Fx<M, J>, tab: u64, backe
     let Fx { cmds, jobs, long, acts } = move fx
     cmds.drain { move e => out.cmds.push(e.map { move m => Msg.In { tab, msg: msg(move m) } }) }
     for j in move jobs { out.jobs.push(Work { tab, job: job(move j), backend: backend.clone() }) }
-    for (key, j) in move long { out.jobs.push(Work { tab, job: job(move j), backend: backend.clone(), long: .Some(key) }) }
+    for (key, j) in move long {
+        let made = job(move j)
+        // A shared area's lasting job belongs to no tab: filed under a window's number, it would end at once.
+        out.jobs.push(Work { tab: if made.area().shared() { 0 } else { tab }, job: made, backend: backend.clone(), long: .Some(key) })
+    }
     out.acts.append_move(move acts)
 }
 
@@ -221,10 +225,17 @@ pub fn tell_own(mut o: Own, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.link.Msg, cn.app.link.Job>(); cn.app.link.event(mut o.link, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Link { msg: m } }, { move j => .Link { job: j } }) }
     { let f = Fx.new<cn.app.launcher.Msg, cn.app.launcher.Job>(); cn.app.launcher.event(mut o.launcher, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } }) }
     { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.event(mut o.settings, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
-    { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.event(mut o.notifications, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
+    tell_notifications(mut o, cx, e, mut out)
     { let f = Fx.new<cn.app.direct.Msg, cn.app.direct.Job>(); cn.app.direct.event(mut o.direct, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Direct { msg: m } }, { move j => .Direct { job: j } }) }
     { let f = Fx.new<cn.app.updates.Msg, cn.app.updates.Job>(); cn.app.updates.event(mut o.updates, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Updates { msg: m } }, { move j => .Updates { job: j } }) }
     { let f = Fx.new<cn.app.automation.Msg, cn.app.automation.Job>(); cn.app.automation.event(mut o.automation, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Automation { msg: m } }, { move j => .Automation { job: j } }) }
+}
+
+/// The one area of the shell which hears saved servers too.
+pub fn tell_notifications(mut o: Own, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
+    let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>()
+    cn.app.notifications.event(mut o.notifications, cx, e, mut f)
+    out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } })
 }
 
 pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {

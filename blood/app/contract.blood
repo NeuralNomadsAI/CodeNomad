@@ -72,6 +72,9 @@ pub struct OpenTab {
     pub session: Option<str> = .None
     /// On screen in one of the windows.
     pub shown: bool = false
+    /// A saved server's tab: what the server is called, and the connection to its workspace.
+    pub server: str = ""
+    pub via: Option<cn.client.Backend> = .None
 }
 
 /// One project tab, as the areas inside it see it.
@@ -179,6 +182,8 @@ pub enum Place {
     At { id: ui.Id }
     /// In the middle, over a scrim.
     Dialog
+    /// The same, which only its own buttons close.
+    Alert
     /// Beside a node, taking no input: a hover preview. It goes when another popup opens or on `ClosePreview`.
     Hover { id: ui.Id }
     /// A panel at the window's top end which leaves the rest usable; Escape closes it.

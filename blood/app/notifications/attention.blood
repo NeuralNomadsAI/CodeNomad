@@ -92,9 +92,10 @@ priv fn pump(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     if !s.confirmed { return }
     while s.reading.len() < READS && !s.waiting.is_empty() {
         let cue = s.waiting.remove(0) ?? return
-        if !cx.open.any({ t => t.workspace == cue.workspace }) || !wanted(cx, cue.category) { continue }
+        let i = cx.open.find_index({ t => t.workspace == cue.workspace }) ?? continue
+        if !wanted(cx, cue.category) { continue }
         s.reading.push(cue.clone())
-        fx.run(.Verify { cue })
+        fx.run(.Verify { cue, via: cx.open[i].via.clone() })
     }
 }
 
@@ -103,6 +104,7 @@ priv fn announce(mut s: State, cx: cn.app.Cx, cue: Cue, label: str, mut fx: cn.a
     let .Some(i) = cx.open.find_index({ t => t.workspace == cue.workspace }) else { return }
     if s.told.len() >= TOLD { let _ = s.told.remove(0) ?? return }
     s.told.push(cue.key())
+    let label: str = if cx.open[i].server.is_empty() { label } else { "${cx.open[i].server} · $label" }
     let body = match cue.category {
         .NeedsInput => cx.theme.fill("sessionEvents.notify.needsInput", [("label", label.clone())])
         .SessionDone => cx.theme.fill("sessionEvents.notify.done", [("label", label.clone())])
@@ -124,7 +126,9 @@ priv fn tab_of(cx: cn.app.Cx, spot: Spot) -> Option<u64> {
 priv fn follow(cx: cn.app.Cx, spot: Option<Spot>, mut fx: cn.app.Fx<Msg, Job>) {
     let tab: Option<u64> = if spot is .Some(at) { tab_of(cx, at) } else { .None }
     fx.act(.Reveal { tab: tab ?? 0 })
-    if spot is .Some(at) && at.session is .Some(_) && tab is .Some(_) { fx.run(.Check { spot: at.clone() }) }
+    if spot is .Some(at) && at.session is .Some(_) && tab is .Some(id) && (cx.open.find_index { t => t.tab == id }) is .Some(i) {
+        fx.run(.Check { spot: at.clone(), via: cx.open[i].via.clone() })
+    }
 }
 
 /// A read which confirms a cue, or that a conversation still exists.

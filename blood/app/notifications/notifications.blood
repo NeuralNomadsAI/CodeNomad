@@ -102,9 +102,10 @@ pub enum Msg {
     Found { spot: Spot }
 }
 
+/// `via` is set for a saved server's conversation; otherwise the window's server answers.
 pub enum Job {
-    Verify { cue: Cue }
-    Check { spot: Spot }
+    Verify { cue: Cue, via: Option<cn.client.Backend> = .None }
+    Check { spot: Spot, via: Option<cn.client.Backend> = .None }
 }
 
 pub fn unread(s: State) -> u64 { s.history.count { r => !r.read } }
@@ -201,7 +202,9 @@ priv fn toast_of_opencode(mut s: State, cx: cn.app.Cx, workspace: str, data: std
     let asked = (cn.client.at(data, "event.data.duration").and_then { move d => d.as_f64() } ?? -1.0)
     let lasts = if asked == 0.0 { 8000 } else if asked > 0.0 { asked.to_i64() } else { LIFETIME_MS }
     let spot: Option<Spot> = .Some(Spot { workspace: workspace.clone() })
-    post(mut s, cx, .Opencode, variant, cn.client.str_at(data, "event.data.title") ?? "", body, lasts, spot, false, mut fx)
+    let title: str = (cn.client.str_at(data, "event.data.title") ?? "").to_owned()
+    let server: str = if (cx.open.find_index { t => t.workspace == workspace }) is .Some(i) { cx.open[i].server.clone() } else { "" }
+    post(mut s, cx, .Opencode, variant, if server.is_empty() { title } else { "$server · ${if title.is_empty() { cn.app.TITLE } else { title }}" }, body, lasts, spot, false, mut fx)
 }
 
 /// The bell of the title bar.
@@ -323,12 +326,12 @@ priv fn filter(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, variant: 
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
     match move job {
-        .Verify { cue } => {
-            let label = label_of(b, cue.workspace, cue.session, cue.category, cue.pending.clone())
+        .Verify { cue, via } => {
+            let label = label_of(via ?? b, cue.workspace, cue.session, cue.category, cue.pending.clone())
             tell(.Verified { cue, label })
         }
-        .Check { spot } => {
-            if label_of(b, spot.workspace, spot.session ?? "", .Sessions, .None) is .Some(_) { tell(.Found { spot }) }
+        .Check { spot, via } => {
+            if label_of(via ?? b, spot.workspace, spot.session ?? "", .Sessions, .None) is .Some(_) { tell(.Found { spot }) }
         }
     }
 }

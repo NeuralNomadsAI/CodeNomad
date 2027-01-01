@@ -207,13 +207,14 @@ priv fn close_hidden_mics(a: App, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-priv fn App.open_tabs(a: App) -> Vec<OpenTab> {
+/// `saved`: with the tabs of saved servers, which only the notifications list.
+priv fn App.open_tabs(a: App, saved: bool) -> Vec<OpenTab> {
     let out: Vec<OpenTab> = []
     for t in a.tabs {
         let p: view Project = t.project
-        // The shell's areas hear the window's server alone, so a saved server's tab is none of theirs.
-        if !p.server.is_empty() { continue }
-        out.push(OpenTab { tab: p.tab, workspace: p.workspace.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone(), shown: a.wins.any({ w => w.tab == p.tab }) })
+        if !p.server.is_empty() && (!saved || p.away) { continue }
+        let (server, via) = if p.server.is_empty() { ("", Option<cn.client.Backend>.None) } else { (a.own.launcher.server_name(p.server), p.backend.clone()) }
+        out.push(OpenTab { tab: p.tab, workspace: p.workspace.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone(), shown: a.wins.any({ w => w.tab == p.tab }), server, via })
     }
     out
 }
@@ -426,7 +427,7 @@ priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
 fn Place.anchor(p: Place) -> Option<ui.Id> {
     match p {
         .At { id } | .Hover { id } => .Some(id)
-        .Dialog | .Float => .None
+        .Dialog | .Alert | .Float => .None
     }
 }
 
@@ -632,8 +633,13 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) { tell_on(mut a, .
 priv fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds<Msg>) {
     if server is .None || server is .Some(s) && s.is_empty() {
         let out = Fx.new<Msg, Work>()
-        a.cx.open = a.open_tabs()
+        a.cx.open = a.open_tabs(false)
         tell_own(mut a.own, a.cx, event, mut out)
+        settle(mut a, 0, .Shell, move out, mut cmds)
+    } else if event is .Server { topic, .. } && topic == "instance.event" {
+        let out = Fx.new<Msg, Work>()
+        a.cx.open = a.open_tabs(true)
+        tell_notifications(mut a.own, a.cx, event, mut out)
         settle(mut a, 0, .Shell, move out, mut cmds)
     }
     // A project on screen whose workspace stopped says so.
@@ -678,7 +684,7 @@ fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
     let area = msg.area()
     if area.shared() {
-        if area == .Notifications || area == .Link { a.cx.open = a.open_tabs() }
+        if area == .Notifications || area == .Link { a.cx.open = a.open_tabs(area == .Notifications) }
         update_own(mut a.own, a.cx, tab, move msg, mut out)
     } else {
         let .Some(i) = a.tab_at(tab) else {
@@ -782,6 +788,12 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             // The tab's own window: whoever asks may have no tab.
             let w = a.win_at(a.tabs[i].project.win) ?? w
             let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0
+            // The server forgets the workspace with its tab; the folder stays. A temporary one which was not
+            // asked about keeps its record.
+            let p: view Project = a.tabs[i].project
+            if !p.away && !p.workspace.is_empty() && !a.tabs[i].status.temporary.holds() && a.backend_of(p.server, p.workspace) is .Some(backend) {
+                cmds.send(.In { tab: 0, msg: .Link { msg: .Release { backend, workspace: p.workspace.clone() } } })
+            }
             part(mut a, i)
             let win = a.wins[w].id
             a.wins.retain { w => !(w.float is .Some(f) && f.0 == gone) }
@@ -811,7 +823,8 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             }
         }
         .Notify { text } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text } } })
-        .Leave { key } => a.left.push(Left { tab, area, key })
+        // A shared area's lasting jobs are filed under no tab, whichever tab the request came from.
+        .Leave { key } => a.left.push(Left { tab: if area.shared() { 0 } else { tab }, area, key })
         .CopyText { text } => {
             a.clip = .Some(text)
             a.copied = .None

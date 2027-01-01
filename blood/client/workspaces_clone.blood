@@ -2,7 +2,7 @@
 namespace cn.client.workspaces_clone
 
 pub const REPLY_BYTES: u64 = 262144
-pub const TIMEOUT_MS: u64 = 300000
+pub const TIMEOUT_MS: u64 = 1_800_000
 
 pub struct Cloning { pub repository_url: str, pub destination_path: str, pub cleanup: bool }
 

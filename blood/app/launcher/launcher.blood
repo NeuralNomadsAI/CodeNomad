@@ -72,8 +72,12 @@ pub enum Msg {
     SideCarOpened { car: cn.client.sidecars.SideCar }
     /// Picks the computer the screen is about; empty for the window's server.
     Computer { id: str }
-    Username { text: str }
-    Unlock
+    /// The sign-in a saved server asks for.
+    SignInForm { msg: cn.app.settings.SignInMsg }
+    /// An approval on the picked server gave this pairing link, or `error` says why not.
+    Linked { turn: u64, link: str, error: str }
+    /// Drops what this computer keeps to sign in to the picked server.
+    Forget
     Stars { count: u64 }
     Admitted { turn: u64, result: Admission }
     Query { text: str }
@@ -142,7 +146,8 @@ pub enum Job {
     SaveCloneParent { parent: str }
     SignIn { address: str, password: str }
     OpenCheckout { workspace: str, directory: str, target: Target }
-    Admit { host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, turn: u64 }
+    Admit { host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, pairing: Option<str> = .None, turn: u64 }
+    Forget { host: cn.client.Backend, id: str, turn: u64 }
     Stars
 }
 
@@ -216,15 +221,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             pick(mut s, cx, tab.profile, mut fx)
             s.then = .Some(tab)
         }
-        .Username { text } => {
-            let at = std.mem.replace(mut s.at, .None)
-            if move at is .Some(next) {
-                next.username = text
-                s.at = .Some(next)
-            }
+        .SignInForm { msg } => sign_in_saved(mut s, cx, move msg, mut fx)
+        .Linked { turn, link, error } => linked(mut s, cx, turn, link, error, mut fx)
+        .Forget => if s.at is .Some(at) && cx.backend is .Some(host) {
+            fx.run(.Forget { host: host.clone(), id: at.profile.id.clone(), turn: at.turn })
         }
-        .Unlock => unlock(mut s, cx, mut fx)
-        .Admitted { turn, result } => admitted(mut s, turn, move result, mut fx)
+        .Admitted { turn, result } => admitted(mut s, cx, turn, move result, mut fx)
         .LoadFailed { read } => if read == s.read {
             s.loading = false
             s.failed = true
@@ -338,7 +340,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .CheckoutOpened => ()
         .Stopped { tab, folder } => {
             s.stopped = .Some((tab, folder))
-            fx.popup("disconnected", .Dialog)
+            fx.popup("disconnected", .Alert)
         }
         .CloseStopped => if s.stopped is .Some((tab, _)) {
             let tab = tab
@@ -369,6 +371,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .RequestAccess => {
             if s.requesting { return }
+            if s.waiting() {
+                ask_saved(mut s, cx, mut fx)
+                return
+            }
             let address = s.address.trim().clone()
             if cn.client.device_approval.https_origin(address) is .None { return }
             s.requesting = true
@@ -376,12 +382,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.sign_in_error = ""
             fx.act(.Tell { msg: .Link { msg: .Request { address } } })
         }
-        .CancelAccess => {
-            let request = std.mem.replace(mut s.access, .None)
-            s.requesting = false
-            s.access_full = false
-            fx.act(.Tell { msg: .Link { msg: .CancelRequest { request } } })
-        }
+        .CancelAccess => stop_access(mut s, mut fx)
         .Access { request } => {
             s.requesting = request.is_some()
             s.access = request
@@ -566,7 +567,11 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         }
         .SignIn { address, password } => tell(sign_in(address, password))
         .OpenCheckout { workspace, directory, target } => tell(open_checkout(b.in_workspace(workspace), directory, target))
-        .Admit { host, profile, login, turn } => tell(.Admitted { turn, result: admit(host, profile, login) })
+        .Admit { host, profile, login, pairing, turn } => tell(.Admitted { turn, result: admit(host, profile, login, pairing) })
+        .Forget { host, id, turn } => {
+            let done = try cn.app.settings.servers.forget(host, id)
+            tell(.Admitted { turn, result: match move done { .Ok(_) => .Forgotten, .Err(e) => .Failed { key: e.key().clone() } } })
+        }
     }
 }
 

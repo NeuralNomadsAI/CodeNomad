@@ -42,7 +42,7 @@ pub fn keep_pairing(store: cn.app.platform.storage.Store, saved: Saved) needs { 
     let _ = try store.update(PAIRED_FILE, PAIRED_LIMIT, { _ => std.bytes.of_str(text) })
 }
 
-fn computer() -> Option<str> needs { std.sys.Env } {
+pub fn computer() -> Option<str> needs { std.sys.Env } {
     cn.client.pairing.computer_label(std.sys.Env.var_non_empty("COMPUTERNAME") ?? std.sys.Env.var_non_empty("HOSTNAME") ?? "")
 }
 
@@ -62,6 +62,23 @@ fn ask_access(address: str, attempt: u64, store: Option<cn.app.platform.storage.
         .Ok(p) => adopt(p, attempt, store, tell)
     }
     if !std.tasks.scope_cancelled() { tell(.Asked { request: .None }) }
+}
+
+/// Rust `saved_link`: the saved server shows a code; once approved there, its link signs the window's server in.
+fn ask_saved_access(address: str, leaf: Option<str>, turn: u64, tell: |move Msg| -> ())
+    needs { cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env } {
+    let pin: Option<cn.client.ServerPin> = if leaf is .Some(leaf) { .Some(cn.client.ServerPin { leaf: leaf.clone(), key: .None }) } else { .None }
+    let made = try {
+        let request = cn.client.device_approval.ask(address, pin, computer(), true)?
+        tell(.Asked { request: .Some(request.clone()) })
+        request.wait_saved({ full => tell(.AskedFull { full }) })?
+    }
+    if std.tasks.scope_cancelled() { return }
+    tell(.Asked { request: .None })
+    match move made {
+        .Ok(link) => tell(.Linked { turn, link, error: "" })
+        .Err(refusal) => tell(.Linked { turn, link: "", error: refusal.message_key().clone() })
+    }
 }
 
 /// Keeps a new pairing and opens its server.
