@@ -21,6 +21,8 @@ pub enum TabEvent {
     New
     /// A right click: open a menu under `TabsState.id(at)`.
     Menu { at: u64 }
+    /// A right click or Alt+Down on the button for a new tab: open what it offers under `strip.child("add")`.
+    NewMenu
     Rename { at: u64 }
     /// The tab `from` goes to the place `to`.
     Move { from: u64, to: u64 }
@@ -80,7 +82,7 @@ pub fn TabsState.apply<Msg>(mut s: TabsState, e: TabEvent, mut cmds: ui.Cmds<Msg
         .Hold { at } => { s.held = .Some(TabHold { at, from: s.shift }) }
         .Drag { by, x } => { if s.held is .Some(h) { s.held = .Some(TabHold { by, x, moved: h.moved || by.abs() >= DRAG_START, ..h }) } }
         .Release => { s.held = .None }
-        .Close { .. } | .New | .Menu { .. } | .Rename { .. } => { s.held = .None }
+        .Close { .. } | .New | .NewMenu | .Menu { .. } | .Rename { .. } => { s.held = .None }
     }
 }
 
@@ -224,6 +226,8 @@ pub fn tab_strip<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, k
         }
         if look.add.is_empty() { return }
         v.col("add", ui.Box { w: .Hug, h: .Fill, justify: .Center }) { mut v =>
+            v.on_right_click(send(.NewMenu))
+            v.on_key(.Down, ui.Mods { opt: true }, send(.NewMenu))
             icon_button(mut v, t, "new", look.add, .Plus, IconButtonLook { side: t.target(TOUCH_COMPACT), on: if chosen is .None { .Some(true) } else { .None } }, send(.New))
         }
     }

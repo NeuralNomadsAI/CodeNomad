@@ -24,6 +24,17 @@ pub fn connect_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
                 button(mut v, t, "submit", t.tr("folderSelection.servers.dialog.connect"), true, !s.signing && !s.address.trim().is_empty(), .Connect)
                 if s.signing || cx.link == .Connecting { words(mut v, "busy", t, t.tr("instanceShell.connection.connecting"), .Small, t.c.text_muted) }
+                if !s.requesting && cx.link != .Connecting && cn.client.device_approval.https_origin(s.address.trim()) is .Some(_) {
+                    button(mut v, t, "request", t.tr("remoteControl.approval.request"), false, !s.signing, .RequestAccess)
+                }
+            }
+            // The code is read here and typed on a device the server already trusts.
+            if s.access is .Some(request) {
+                words(mut v, "code-name", t, t.tr("remoteControl.approval.code"), .Small, t.c.text_muted)
+                words(mut v, "code", t, request.code, .Heading, t.c.text_primary)
+                words(mut v, "waiting", t, t.tr(if s.access_full { "remoteControl.approval.full" } else { "remoteControl.approval.waiting" }), .Small, t.c.text_primary)
+                words(mut v, "help", t, t.tr("remoteControl.approval.help"), .Small, t.c.text_muted)
+                button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), false, true, .CancelAccess)
             }
         }
     }

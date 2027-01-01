@@ -18,6 +18,11 @@ pub struct Found { workspace: str, name: str, path: str }
 
 pub enum Msg {
     Connect { address: str }
+    /// Asks the server at `address` to let this device in, with a code approved there.
+    Request { address: str }
+    CancelRequest { request: Option<cn.client.device_approval.Request> }
+    Asked { request: Option<cn.client.device_approval.Request> }
+    AskedFull { full: bool }
     Retry
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
     Down { why: str }
@@ -31,18 +36,21 @@ pub enum Msg {
     /// The server is at `address` now.
     Moved { address: str }
     /// A saved server was admitted: its events are followed too, for its tabs alone.
-    Watch { server: str, backend: cn.client.Backend }
+    Watch { server: str, backend: cn.client.Backend, identity: str = "" }
     /// The server's events arrive, or stopped arriving. `server` is empty for the window's own.
     Stream { up: bool, server: str = "" }
     Heard { event: cn.app.Event, server: str = "" }
     /// Opens again the folder of a tab that the server has no workspace for.
-    Reopen { tab: u64, path: str, name: str }
+    /// `on` is the saved server the tab is on; none for the window's own.
+    Reopen { tab: u64, path: str, name: str, on: Option<cn.client.Backend> = .None }
     Reopened { tab: u64, opened: cn.app.launcher.Opened }
     NotReopened { tab: u64, error: cn.client.Error }
 }
 
 pub enum Job {
     Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
+    Access { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
+    Decline { request: cn.client.device_approval.Request }
     Listen { backend: cn.client.Backend, server: str = "" }
     Reopen { backend: cn.client.Backend, tab: u64, path: str, name: str, claim: str }
     /// A new session on this application's own server, from the host.
@@ -57,6 +65,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if !s.address.is_empty() { fx.act(.SetLink { link: .Connecting, backend: .None }) }
             open(mut s, cx, mut fx)
         }
+        .Request { address } => {
+            s.attempt += 1
+            fx.follow("access", .Access { address, attempt: s.attempt, store: cx.store.clone() })
+        }
+        .CancelRequest { request } => {
+            fx.leave("access")
+            if move request is .Some(r) { fx.run(.Decline { request: r }) }
+        }
+        .Asked { request } => fx.act(.Tell { msg: .Launcher { msg: .Access { request } } })
+        .AskedFull { full } => fx.act(.Tell { msg: .Launcher { msg: .AccessFull { full } } })
         // The last failure stays on screen until the answer.
         .Retry => if !s.waiting && cx.link != .Online { open(mut s, cx, mut fx) }
         .Moved { address } => {
@@ -114,14 +132,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 fx.after(RETRY_MS, .Retry)
             }
         }
-        .Watch { server, backend } => {
-            fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()), server: server.clone() })
+        .Watch { server, backend, identity } => {
+            fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()), server: server.clone(), identity })
             fx.follow("events/$server", .Listen { backend, server })
         }
         .Stream { up, server } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: if server.is_empty() { s.backend.clone() } else { .None }, server })
         .Heard { event, server } => fx.act(.Announce { event, server })
-        .Reopen { tab, path, name } => {
-            let backend = s.backend.clone() ?? return
+        .Reopen { tab, path, name, on } => {
+            let backend = on ?? s.backend.clone() ?? return
             s.claims += 1
             fx.run(.Reopen { tab, path, name, claim: "${backend.client_id}-tab-${s.claims}", backend })
         }
@@ -168,9 +186,11 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match move job {
         .Open { address, attempt, store } => reach(address, attempt, store, tell)
+        .Access { address, attempt, store } => ask_access(address, attempt, store, tell)
+        .Decline { request } => { let _ = try { request.cancel()? } }
         .Listen { backend, server } => listen(backend, server, live, tell)
         .Reopen { backend, tab, path, name, claim } => tell(try { .Reopened { tab, opened: cn.app.launcher.create_workspace(backend, path, name, claim)? } } catch { error => .NotReopened { tab, error } })
         .Renew => tell(match cn.app.platform.boot.renew_session() {

@@ -25,9 +25,10 @@ function Shot([string] $name, [string] $window = 'CodeNomad') {
 }
 # A failed step leaves its picture; the next ones still run unless this one was needed by all of them.
 function Step([string] $name, [scriptblock] $do, [switch] $Needed) {
+    $time = [Diagnostics.Stopwatch]::StartNew()
     try {
         $note = @(& $do) | Where-Object { $_ -is [string] }
-        "ok    $name$(if ($note) { " ($note)" })"
+        "ok    $name$(if ($note) { " ($note)" }), $([int]$time.Elapsed.TotalSeconds) s"
     }
     catch {
         $script:failed++

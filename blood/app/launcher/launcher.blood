@@ -9,6 +9,15 @@ pub struct State {
     password: str = ""
     signing: bool = false
     sign_in_error: str = ""
+    /// This device is asking the server at `address` to let it in; `access` is the request once it is taken.
+    requesting: bool = false
+    access: Option<cn.client.device_approval.Request> = .None
+    access_full: bool = false
+    /// The other devices' recent tabs, and the one on screen.
+    devices: Vec<Device> = []
+    device: str = ""
+    /// The folder to open once the picked saved server lets this window in.
+    then: Option<DeviceTab> = .None
     recents: Vec<Recent> = []
     loading: bool = false
     failed: bool = false
@@ -44,7 +53,7 @@ pub struct State {
 
 pub enum Msg {
     Refresh
-    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64, servers: Vec<cn.client.settings.servers.RemoteServerProfile> = [] }
+    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64, servers: Vec<cn.client.settings.servers.RemoteServerProfile> = [], devices: Vec<Device> = [] }
     LoadFailed { read: u64 }
     Recents { recents: Vec<Recent>, now: u64, on: str = "" }
     /// Picks the computer the screen is about; empty for the window's server.
@@ -61,6 +70,18 @@ pub enum Msg {
     Opened { opened: Opened, on: str = "" }
     OpenFailed { error: cn.client.Error }
     Browse
+    RequestAccess
+    CancelAccess
+    /// The server took the request, or with `.None` it is over.
+    Access { request: Option<cn.client.device_approval.Request> }
+    /// The server's list of devices is full, or no longer is.
+    AccessFull { full: bool }
+    /// Shows the recent tabs of another device.
+    Device { id: str }
+    OpenDeviceTab { tab: DeviceTab }
+    /// The recent tabs under the button for a new tab.
+    Recent { at: ui.Id }
+    SideCars
     Browser { msg: BrowserMsg }
     CloneOpen
     Clone { msg: CloneMsg, on: str = "" }
@@ -115,6 +136,7 @@ priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
 
 priv fn open(mut s: State, cx: cn.app.Cx, path: str, name: str, mut fx: cn.app.Fx<Msg, Job>) {
     if !s.opening.is_empty() || s.waiting() || cx.link != .Online || path.trim().is_empty() { return }
+    fx.act(.Dismiss { name: "recent-tabs" })
     s.opening = path.clone()
     s.error = ""
     let claim = claim(mut s, cx)
@@ -138,8 +160,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if s.stars == 0 { fx.run(.Stars) }
         }
         .Stars { count } => s.stars = count
-        .Loaded { read, recents, meta, last_clone_parent, now, servers } => if read == s.read {
+        .Loaded { read, recents, meta, last_clone_parent, now, servers, devices } => if read == s.read {
             s.recents = recents
+            if s.at is .None { s.devices = devices }
             s.meta = meta
             s.clone.last_parent = last_clone_parent
             s.now = now
@@ -148,6 +171,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if s.at is .None { s.servers = servers }
         }
         .Computer { id } => pick(mut s, cx, id, mut fx)
+        .Recent { at } => {
+            s.query = ""
+            fx.popup("recent-tabs", .At { id: at })
+        }
+        .SideCars => fx.act(.ShowSettings { section: .SideCars })
+        .Device { id } => {
+            // The devices are the window's server's: its own screen comes back first.
+            if s.at is .Some(_) { pick(mut s, cx, "", mut fx) }
+            s.device = id
+        }
+        .OpenDeviceTab { tab } => if tab.profile.is_empty() {
+            fx.send(.Open { path: tab.path.clone(), name: tab.name.clone() })
+        } else {
+            pick(mut s, cx, tab.profile, mut fx)
+            s.then = .Some(tab)
+        }
         .Username { text } => {
             let at = std.mem.replace(mut s.at, .None)
             if move at is .Some(next) {
@@ -177,6 +216,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Temporary => {
             if !s.opening.is_empty() || s.waiting() || cx.link != .Online { return }
             let name: str = cx.theme.fill("temporaryInstance.name", [("time", cn.app.chat.stamp((cx.now.to_i64() + cx.utc_offset * 1000).to_u64(), cx.theme.catalogue.locale))])
+            fx.act(.Dismiss { name: "recent-tabs" })
             s.opening = name.clone()
             s.error = ""
             let claim = claim(mut s, cx)
@@ -282,6 +322,27 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 fx.run(.SignIn { address, password: s.password.clone() })
             }
         }
+        .RequestAccess => {
+            if s.requesting { return }
+            let address = s.address.trim().clone()
+            if cn.client.device_approval.https_origin(address) is .None { return }
+            s.requesting = true
+            s.password = ""
+            s.sign_in_error = ""
+            fx.act(.Tell { msg: .Link { msg: .Request { address } } })
+        }
+        .CancelAccess => {
+            let request = std.mem.replace(mut s.access, .None)
+            s.requesting = false
+            s.access_full = false
+            fx.act(.Tell { msg: .Link { msg: .CancelRequest { request } } })
+        }
+        .Access { request } => {
+            s.requesting = request.is_some()
+            s.access = request
+            s.access_full = false
+        }
+        .AccessFull { full } => s.access_full = full
         .SignedOut => fx.act(.Popup { name: "signin", place: .Dialog })
         .SignedIn { up } => {
             fx.act(.Dismiss { name: "signin" })
@@ -369,6 +430,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) { home(s, cx, mut v) }
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     match name {
         "folders" => s.browser.draw(cx.theme, mut v)
+        "recent-tabs" => recent_popup(s, cx, mut v)
         "clone" => s.clone.draw(cx.theme, mut v)
         "menu" => menu(s, cx, mut v)
         "rename" => rename(s, cx, mut v)
@@ -390,6 +452,7 @@ priv fn load(b: cn.client.Backend, read: u64) -> Msg needs { cn.client.Api, std.
         meta: if meta is .Ok(m) { meta_of(m) } else { Meta {} }
         last_clone_parent: if state is .Ok(d) { (cn.client.str_at(d, "lastCloneParent") ?? "").to_owned() } else { "" }
         servers: if state is .Ok(d) { cn.client.settings.servers.parse_profiles(d) } else { [] }
+        devices: if state is .Ok(d) { devices_of(d) } else { [] }
     }
 }
 

@@ -42,21 +42,46 @@ pub fn keep_pairing(store: cn.app.platform.storage.Store, saved: Saved) needs { 
     let _ = try store.update(PAIRED_FILE, PAIRED_LIMIT, { _ => std.bytes.of_str(text) })
 }
 
+fn computer() -> Option<str> needs { std.sys.Env } {
+    cn.client.pairing.computer_label(std.sys.Env.var_non_empty("COMPUTERNAME") ?? std.sys.Env.var_non_empty("HOSTNAME") ?? "")
+}
+
+/// Rust `access_request`: shows the code, waits for the approval, then is paired as with a link.
+fn ask_access(address: str, attempt: u64, store: Option<cn.app.platform.storage.Store>, tell: |move Msg| -> ())
+    needs { cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let origin: str = cn.client.device_approval.https_origin(address) ?? return
+    let pin: Option<cn.client.ServerPin> = if store is .Some(s) && saved_pairing(s) is .Some(saved) && saved.origin == origin { saved.pin.clone() } else { .None }
+    let paired = try {
+        let request = cn.client.device_approval.ask(origin, pin, computer(), false)?
+        tell(.Asked { request: .Some(request.clone()) })
+        request.wait({ full => tell(.AskedFull { full }) })?
+    }
+    match move paired {
+        // A cancelled wait ends here too: nothing is said of it.
+        .Err(refusal) => if !std.tasks.scope_cancelled() { tell(.Unusable { attempt, key: refusal.message_key().clone() }) }
+        .Ok(p) => adopt(p, attempt, store, tell)
+    }
+    if !std.tasks.scope_cancelled() { tell(.Asked { request: .None }) }
+}
+
+/// Keeps a new pairing and opens its server.
+fn adopt(p: cn.client.pairing.Paired, attempt: u64, store: Option<cn.app.platform.storage.Store>, tell: |move Msg| -> ())
+    needs { cn.client.Api, std.sys.Fs } {
+    if store is .Some(s) { keep_pairing(s, Saved { origin: p.origin.clone(), credential: p.credential.clone(), pin: p.pin.clone() }) }
+    tell(.Moved { address: p.origin.clone() })
+    tell(try { read(p.backend.clone())? } catch { error => .Refused { attempt, error } })
+}
+
 /// What was typed in the server's field: a pairing link, or the address of a server, paired or not.
 fn reach(address: str, attempt: u64, store: Option<cn.app.platform.storage.Store>, tell: |move Msg| -> ())
     needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs } {
     match cn.client.pairing.read_input(address) {
         .Pairing(link) => {
-            let host = std.sys.Env.var_non_empty("COMPUTERNAME") ?? std.sys.Env.var_non_empty("HOSTNAME") ?? ""
-            let paired = try cn.client.pairing.pair(link, cn.client.pairing.computer_label(host))
+            let paired = try cn.client.pairing.pair(link, computer())
             match move paired {
                 .Err(refusal) => tell(.Unusable { attempt, key: refusal.message_key().clone() })
-                .Ok(p) => {
-                    if store is .Some(s) { keep_pairing(s, Saved { origin: p.origin.clone(), credential: p.credential.clone(), pin: p.pin.clone() }) }
-                    // The link works once: from now on the server is reached by its address.
-                    tell(.Moved { address: p.origin.clone() })
-                    tell(try { read(p.backend.clone())? } catch { error => .Refused { attempt, error } })
-                }
+                // The link works once: from now on the server is reached by its address.
+                .Ok(p) => adopt(p, attempt, store, tell)
             }
         }
         .Address(at) => tell(try { come_back(at, attempt, store)? } catch { error => .Refused { attempt, error } })

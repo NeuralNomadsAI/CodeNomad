@@ -15,7 +15,18 @@ pub struct At {
     pub turn: u64 = 0
 }
 
-pub enum Admission { Open { backend: cn.client.Backend }, Locked, Failed { key: str } }
+pub enum Admission { Open { backend: cn.client.Backend, identity: str }, Locked, Failed { key: str } }
+
+/// Whether the saved server is in the list; `.None` until the list is read.
+pub fn State.lists(s: State, id: str) -> Option<bool> {
+    if s.now == 0 { .None } else { .Some(s.servers.any { p => p.id == id }) }
+}
+
+/// The saved server is the one the screen is about.
+pub fn State.picked(s: State, id: str) -> bool { s.at is .Some(at) && at.profile.id == id }
+
+/// It is picked and still has not let this window in: `admission` shows what it needs.
+pub fn State.asking(s: State, id: str) -> bool { s.picked(id) && s.waiting() }
 
 /// The saved server on screen; empty for the window's own.
 pub fn State.server(s: State) -> str {
@@ -48,6 +59,8 @@ fn pick(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     s.read += 1
     s.turns += 1
     s.at = .None
+    s.device = ""
+    s.then = .None
     if id.is_empty() {
         fx.send(.Refresh)
         return
@@ -76,7 +89,7 @@ fn admitted(mut s: State, turn: u64, move result: Admission, mut fx: cn.app.Fx<M
     s.signing = false
     let next = at
     match move result {
-        .Open { backend } => {
+        .Open { backend, identity } => {
             let id = next.profile.id.clone()
             s.known.retain { k => k.0 != id }
             s.known.push((id.clone(), backend.clone()))
@@ -84,8 +97,11 @@ fn admitted(mut s: State, turn: u64, move result: Admission, mut fx: cn.app.Fx<M
             next.backend = .Some(backend.clone())
             next.locked = false
             next.error = ""
-            fx.act(.Tell { msg: .Link { msg: .Watch { server: id, backend } } })
+            fx.act(.Tell { msg: .Link { msg: .Watch { server: id, backend, identity: identity.clone() } } })
             fx.send(.Refresh)
+            if std.mem.replace(mut s.then, .None) is .Some(tab) && tab.profile == next.profile.id && tab.server == identity {
+                fx.send(.Open { path: tab.path.clone(), name: tab.name.clone() })
+            }
         }
         .Locked => next.locked = true
         .Failed { key } => next.error = key
@@ -99,7 +115,13 @@ fn admit(host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServ
     let first = login is .None
     let opened = try cn.client.settings.servers.open_profile(host, profile, login, .None, .None)
     match move opened {
-        .Ok(backend) => .Open { backend }
+        .Ok(backend) => {
+            let found = try cn.client.settings.servers.admit_profile(host, profile)
+            match move found {
+                .Ok(a) => .Open { backend, identity: a.server_id.clone() }
+                .Err(e) => .Failed { key: if e == .Refused { "remoteRestore.refused" } else { "remoteRestore.unreachable" } }
+            }
+        }
         .Err(e) => match e {
             .Auth | .Required | .Credentials if first => .Locked
             _ => .Failed { key: e.error_key().clone() }
@@ -121,6 +143,13 @@ fn computers(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             words(mut v, "name", t, name, .Label, c.text_primary)
         }
     }
+    admission(s, cx, mut v)
+}
+
+/// What the picked server still needs before it lets this window in; also shown by a tab that waits for it.
+pub fn admission(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
     let .Some(at) = s.at else { return }
     if at.backend is .Some(_) { return }
     v.col("admission", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>

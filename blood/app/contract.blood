@@ -98,6 +98,8 @@ pub struct Project {
     pub why: str = ""
     /// The saved server it is on; empty for the window's own. Its events and `backend` are that server's alone.
     pub server: str = ""
+    /// What that server calls itself: a tab that comes back is not opened on another one at its address.
+    pub identity: str = ""
     /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
     pub data: cn.app.state.Data = cn.app.state.Data {}
 }
@@ -204,6 +206,8 @@ pub enum Act {
     Upload { win: u64, key: str, rgba: Vec<u8>, w: u64, h: u64 }
     /// Opens the Settings window, or closes it when it is open.
     TogglePreferences
+    /// Opens the Settings window on a section.
+    ShowSettings { section: cn.app.settings.Section }
     /// Opens the command palette.
     Palette
     ClosePreferences
@@ -240,7 +244,7 @@ pub enum Act {
     /// What became of a tab's folder: its workspace, or why it didn't open.
     Attach { tab: u64, opened: Option<cn.app.launcher.Opened>, why: str }
     /// The state of one server, and its connection; a saved server keeps its last one when `backend` is none.
-    SetLink { link: Link, backend: Option<cn.client.Backend>, server: str = "" }
+    SetLink { link: Link, backend: Option<cn.client.Backend>, server: str = "", identity: str = "" }
     SetPrefs { prefs: std.json.Value }
     SetAppearance { appearance: std.json.Value }
     SetState { state: std.json.Value }

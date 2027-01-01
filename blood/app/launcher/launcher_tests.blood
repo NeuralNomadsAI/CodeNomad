@@ -213,8 +213,9 @@ test "a saved server's tab hears and asks that server alone" {
     // The same folder and workspace id as on the window's server: still another project.
     r.tell(0, .Launcher { msg: .Opened { opened: cn.app.launcher.Opened { workspace: "ws1", name: "demo", path: "/repo/demo" }, on: "studio" } })
     assert r.app.tabs.len() == 2
-    // It is not put back at the next launch as a folder of the window's server.
-    assert r.app.layout().wins[0].tabs.len() == 1
+    // It is put back at the next launch as that server's, never as a folder of the window's.
+    let kept = cn.app.decode_layouts(cn.app.encode_layouts([r.app.layout()]))[0].wins[0].tabs.clone()
+    assert kept.len() == 2 && kept[0].server.is_empty() && kept[1].server == "studio"
     let here = r.tab().project.tab
     let there = r.app.tabs[1].project.tab
     // The window's server going away leaves the other one's tab as it is.
@@ -226,5 +227,19 @@ test "a saved server's tab hears and asks that server alone" {
     for w in r.app.work {
         assert w.tab != here
         if w.tab == there { assert w.backend is .Some(b) && b.base.starts_with(away.base) }
+    }
+}
+
+test "a saved server's tab that comes back is not opened on another server at its address" {
+    for (identity, refused) in [("studio-id", false), ("someone-else", true)] {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        let win = r.app.wins[0].id
+        let project = cn.app.Project { tab: 900, key: "kept", win, workspace: "", name: "demo", path: "/repo/demo", away: true, server: "studio", identity: "studio-id" }
+        r.app.tabs.push(cn.app.Tab { project })
+        r.app.wins[0].tab = 900
+        let away = cn.client.Backend { conn: 2, base: "http://127.0.0.1:1/api/backends/studio/", client_id: "test" }
+        r.tell(0, .Link { msg: .Watch { server: "studio", backend: away, identity: identity.clone() } })
+        let p: view cn.app.Project = r.app.tabs[1].project
+        assert p.opening != refused && p.why.is_empty() != refused
     }
 }

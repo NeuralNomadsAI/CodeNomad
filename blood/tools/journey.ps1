@@ -14,14 +14,43 @@ $pwsh = (Get-Process -Id $PID).Path
 New-Item -ItemType Directory $Pictures -Force | Out-Null
 
 if (!$NoBuild) {
-    & $pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $App *> "$Pictures\build.log"
-    if ($LASTEXITCODE) { "FAIL  build (see $Pictures\build.log)"; exit 1 }
-    'ok    build'
+    # The same sources as the last build need none.
+    $tree = if (!(git -C "$PSScriptRoot\.." status --porcelain -- .)) { git -C $PSScriptRoot rev-parse HEAD:blood }
+    if ($tree -and (Test-Path $App) -and $tree -eq (Get-Content "$App.tree" -ErrorAction SilentlyContinue)) { 'ok    build (unchanged)' }
+    else {
+        $time = [Diagnostics.Stopwatch]::StartNew()
+        Remove-Item "$App.tree" -ErrorAction SilentlyContinue
+        & $pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $App *> "$Pictures\build.log"
+        if ($LASTEXITCODE) { "FAIL  build (see $Pictures\build.log)"; exit 1 }
+        if ($tree) { Set-Content "$App.tree" $tree }
+        "ok    build, $([int]$time.Elapsed.TotalSeconds) s"
+    }
 }
 
 $root = "$Pictures\profile"
 $desktop = "cn-journey-$PID"
 . "$PSScriptRoot\steps.ps1"
+function Server-Login {
+    $web = $script:trial
+    Invoke-RestMethod "$($web.url)/api/auth/login" -Method Post -ContentType 'application/json' -SessionVariable login `
+        -Body (@{ username = 'codenomad'; password = $web.password } | ConvertTo-Json) | Out-Null
+    $login
+}
+function Server-Data([string] $path, [hashtable] $patch) {
+    $url = "$($script:trial.url)/api/storage/$path"
+    if ($patch) { Invoke-RestMethod $url -Method Patch -WebSession (Server-Login) -ContentType 'application/json' -Body ($patch | ConvertTo-Json -Depth 8) }
+    else { Invoke-RestMethod $url -WebSession (Server-Login) }
+}
+# Each file of the server's data folder and its hash; logs and lock files say nothing, and the Missions
+# database is the server's alone, which holds it open.
+function Server-Files {
+    $files = @{}
+    foreach ($f in Get-ChildItem "$root\server" -Recurse -File) {
+        $name = [IO.Path]::GetRelativePath("$root\server", $f.FullName)
+        if ($name -notmatch '^logs\\|^missions\.sqlite|\.lock$') { $files[$name] = (Get-FileHash $f.FullName).Hash }
+    }
+    $files
+}
 
 $first = 'First trial session'
 $second = 'Second trial session'
@@ -31,6 +60,15 @@ try {
         $script:trial = Wait-Until 'trial' { Read-Trial } 180
         Wait-Until 'connect card' { Has 'Server address or link' } | Out-Null
         Shot 'start'
+    }
+    # What a newer or another CodeNomad could have saved: members this application does not know must stay.
+    Step 'leave unknown data on the server' -Needed {
+        Server-Data 'config/ui' @{ zzzJourney = 'kept' } | Out-Null
+        $saved = @((Server-Data 'state/ui').remoteServers)
+        $saved[0] | Add-Member zzzJourney 'kept'
+        Server-Data 'state/ui' @{ zzzJourney = 'kept'; remoteServers = $saved
+            recentFolders = @(@{ path = $script:trial.repository; lastAccessed = 1000; zzzJourney = 'kept' }) } | Out-Null
+        $script:files = Server-Files
     }
     Step 'sign in' -Needed {
         Sign-In
@@ -43,9 +81,7 @@ try {
         Press 'Open'
         Wait-Until 'both sessions in the sidebar' { $t = Tree; (Has $first $t) -and (Has $second $t) } | Out-Null
         $web = $script:trial
-        Invoke-RestMethod "$($web.url)/api/auth/login" -Method Post -ContentType 'application/json' -SessionVariable login `
-            -Body (@{ username = 'codenomad'; password = $web.password } | ConvertTo-Json) | Out-Null
-        if (@(Invoke-RestMethod "$($web.url)/api/workspaces" -WebSession $login).location.directory -notcontains $web.repository) { throw 'the server has no such workspace' }
+        if (@(Invoke-RestMethod "$($web.url)/api/workspaces" -WebSession (Server-Login)).location.directory -notcontains $web.repository) { throw 'the server has no such workspace' }
         Shot 'repository'
     }
     Step 'send a prompt and see the answer stream' {
@@ -134,6 +170,27 @@ try {
         Restart-App
         Wait-Until 'the last conversation' { Has 'shell Read the history' } | Out-Null
         Shot 'reopened'
+        # The other server's tab came back too, and its host still knows the sign-in.
+        Press 'other-repository'
+        Wait-Until 'the other server''s conversation' { $t = Tree; (Has 'Other server session' $t) -and (Has 'RUST' $t) -and !(Has 'Username' $t) } | Out-Null
+        Shot 'reopened-other'
+    }
+    # A second Rust window would add recent folders, per-folder records, permission answers, the sign-in of a
+    # saved server, the Missions takeover marker and the server's cache of integrations.
+    Step 'the server''s data is as a second Rust window would leave it' {
+        $config = Server-Data 'config/ui'
+        $state = Server-Data 'state/ui'
+        $recent = $state.recentFolders | Where-Object path -eq $script:trial.repository
+        $other = $state.remoteServers | Where-Object id -eq 'second'
+        foreach ($kept in @{ preferences = $config; state = $state; 'recent folder' = $recent; 'saved server' = $other }.GetEnumerator()) {
+            if ($kept.Value.zzzJourney -ne 'kept') { throw "the $($kept.Key) lost a member" }
+        }
+        $after = Server-Files
+        $changed = @(foreach ($name in @($script:files.Keys) + @($after.Keys) | Sort-Object -Unique) { if ($script:files[$name] -ne $after[$name]) { $name } })
+        $lost = @($script:files.Keys | Where-Object { !$after[$_] })
+        $odd = @($changed | Where-Object { $_ -notmatch '^(state\.yaml$|instances\\|permission-receipts\\|remote-server-credentials\.json$|missions-1x\.done$|integrations-catalog\.json$)' })
+        if ($lost -or $odd) { throw "removed: $($lost -join ', '); changed: $($odd -join ', ')" }
+        "changed: $($changed -join ', ')"
     }
     Step 'application log' {
         $bad = Get-Content "$root\app.log" | Where-Object { $_ -match 'panic|^\[fatal' } | Select-Object -First 1

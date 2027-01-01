@@ -1,0 +1,114 @@
+/// Recent tabs of the other devices paired with this server (`deviceTabs` of the `ui` state, Rust
+/// `device_tabs`). A device is picked in Browse; its folders open on this one.
+namespace cn.app.launcher
+
+pub struct Device { pub id: str, pub name: str, pub tabs: Vec<DeviceTab> = [] }
+
+/// A folder of the window's server, or of the saved server `profile`.
+pub struct DeviceTab {
+    pub profile: str = ""
+    pub server: str
+    pub path: str
+    pub name: str = ""
+    pub at: u64 = 0
+    /// The device has it open now.
+    pub open: bool = false
+}
+
+// ponytail: the devices of the window's server only; those of a saved server, and SideCar tabs, are not listed.
+pub fn devices_of(state: std.json.Value) -> Vec<Device> {
+    let out: Vec<Device> = []
+    let .Some(all) = state.get_view("deviceTabs") else { return out }
+    let .Object { keys, values } = all.to_owned() else { return out }
+    for i in 0..keys.len() {
+        // `computer` is the window's own history and `mobile` the caller's.
+        if keys[i].len() != 36 { continue }
+        let fallback = match cn.client.str_at(values[i], "os") ?? "" {
+            "android" => "Android"
+            "ios" => "iOS"
+            "web" => "CodeNomad Web"
+            "windows" => "Windows"
+            "macos" => "macOS"
+            "linux" => "Linux"
+            _ => continue
+        }
+        let named: str = (cn.client.str_at(values[i], "deviceName") ?? "").trim().clone()
+        let device = Device { id: keys[i].clone(), name: if named.is_empty() { fallback.clone() } else { named } }
+        let open: Vec<str> = []
+        if values[i].get_view("open") is .Some(list) && list.is_array() {
+            for k in 0..list.len() {
+                let .Some(row) = list.at_view(k) else { continue }
+                let row = row.to_owned()
+                open.push((cn.client.str_at(row, "key") ?? "").to_owned())
+                if tab_of(row) is .Some(tab) { device.tabs.push(DeviceTab { open: true, ..tab }) }
+            }
+        }
+        if values[i].get_view("rows") is .Some(rows) && rows.to_owned() is .Object { keys: ids, values: items } {
+            for k in 0..ids.len() {
+                if open.contains(ids[k]) { continue }
+                if tab_of(items[k]) is .Some(tab) { device.tabs.push(tab) }
+            }
+        }
+        device.tabs.sort_by { (a: DeviceTab, b: DeviceTab) -> Ordering => b.at.cmp(a.at) }
+        out.push(device)
+    }
+    out
+}
+
+priv fn tab_of(row: std.json.Value) -> Option<DeviceTab> {
+    let path = cn.client.str_at(row, "path") ?? ""
+    let server = cn.client.str_at(row, "server") ?? ""
+    if path.is_empty() || server.is_empty() || (cn.client.bool_at(row, "sidecar") ?? false) { return .None }
+    .Some(DeviceTab {
+        profile: (cn.client.str_at(row, "profile") ?? "").to_owned(), server: server.to_owned(), path: path.to_owned()
+        name: (cn.client.str_at(row, "name") ?? "").trim().clone(), at: cn.client.u64_at(row, "time") ?? 0
+    })
+}
+
+/// What can be opened from here: a folder of this server, or of a server saved here too.
+fn State.device_tabs(s: State, cx: cn.app.Cx, d: Device) -> Vec<DeviceTab> {
+    let here: str = if cx.backend is .Some(b) { b.server.clone() } else { "" }
+    d.tabs.filter { t => if t.profile.is_empty() { t.server == here } else { s.servers.any { p => p.id == t.profile } } }
+}
+
+fn device_rows(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    for d in s.devices {
+        let on = s.device == d.id
+        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
+        v.row(d.id, ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
+            v.on_click(.Device { id: d.id.clone() })
+            v.describe_click_label(d.name)
+            words(mut v, "name", t, d.name, .Label, c.text_primary)
+        }
+    }
+}
+
+fn device_card(s: State, cx: cn.app.Cx, d: Device, mut v: ui.View<Msg>, box: ui.Box) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let tabs = s.device_tabs(cx, d)
+    card(mut v, t, "recent", t.tr("newInstanceLauncher.recentTitle"), t.count("newTab.items", tabs.len()), box) { mut v =>
+        v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
+            let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+            if tabs.is_empty() { words(mut v, "empty", t, t.tr("newInstanceLauncher.empty"), .Label, c.text_muted) }
+            for i in 0..tabs.len() {
+                let tab: view DeviceTab = tabs[i]
+                let title: str = if tab.name.is_empty() { cn.app.link.tail(tab.path).to_owned() } else { tab.name.clone() }
+                let sub = display_path(tab.path)
+                let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0), hover_bg: .Some(c.surface_hover) })
+                v.col("tab-$i", ui.Box { gap: 2.0, style: row }) { mut v =>
+                    v.on_click(.OpenDeviceTab { tab: tab.to_owned() })
+                    v.describe_click_label("$title $sub")
+                    words(mut v, "name", t, title, .Button, c.text_primary)
+                    v.row("meta", ui.Box { gap: 8.0 }) { mut v =>
+                        v.text_box("path", sub, .Fill, .Hug, muted)
+                        if tab.open { v.text("elsewhere", t.tr("folderSelection.recent.openElsewhere"), muted) }
+                        if tab.at != 0 { v.text("when", ago(t, tab.at, s.now), muted) }
+                    }
+                }
+            }
+        }
+    }
+}

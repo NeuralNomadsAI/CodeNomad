@@ -95,7 +95,8 @@ pub fn ask(address: str, pin: Option<cn.client.ServerPin>, name: Option<str>, sa
     needs { cn.client.Api, cn.client.Pins, std.sys.Clock } fails { Refusal } {
     let origin = https_origin(address) ?? fail Refusal.Unavailable
     let b = cn.client.pairing.open(origin, pin) catch { _ => fail Refusal.Unavailable }
-    let r = cn.client.post(ROOT)
+    // The server admits a request from a device it does not know only with its own origin.
+    let r = cn.client.post(ROOT).header("Origin", origin)
     if saved { r = r.header("x-codenomad-device-request", "saved-server") }
     if name is .Some(n) {
         let body = std.json.object()
@@ -117,7 +118,7 @@ pub fn ask(address: str, pin: Option<cn.client.ServerPin>, name: Option<str>, sa
 priv fn Request.proof_body(r: Request) -> str { "{\"proof\":${std.json.Value.Str(r.proof.clone()).encode()}}" }
 
 pub fn Request.cancel(r: Request) needs { cn.client.Api } fails { Refusal } {
-    let _ = send(r.backend, cn.client.post("$ROOT/cancel").json(r.proof_body()))?
+    let _ = send(r.backend, cn.client.post("$ROOT/cancel").header("Origin", r.origin).json(r.proof_body()))?
 }
 
 /// Until someone answers, for this device. `full` says whether the server's list of devices is full,
@@ -145,7 +146,7 @@ priv fn Request.poll(r: Request, full: |bool| -> ()) -> str needs { cn.client.Ap
     loop {
         let left = r.expires_ms.saturating_sub(std.sys.Clock.now() / 1_000_000)
         if left == 0 { fail last }
-        let q = cn.client.post("$ROOT/claim").json(r.proof_body()).max(BYTES).timeout(std.num.min<u64>(left, cn.client.REQUEST_TIMEOUT_MS))
+        let q = cn.client.post("$ROOT/claim").header("Origin", r.origin).json(r.proof_body()).max(BYTES).timeout(std.num.min<u64>(left, cn.client.REQUEST_TIMEOUT_MS))
         let answer = try cn.client.Api.send(r.backend, q)
         if answer is .Err(.PinMismatch) { fail .PinMismatch }
         if answer is .Err(.Cancelled) { fail .Unavailable }

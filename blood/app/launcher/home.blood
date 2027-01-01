@@ -28,12 +28,12 @@ pub fn home(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     }
                     if compact {
                         browse_card(s, cx, mut v, ui.Box {})
-                        recent_card(s, cx, mut v, ui.Box { h: .Fixed(h) })
+                        tabs_card(s, cx, mut v, ui.Box { h: .Fixed(h) })
                     } else {
                         let half = (w - 12.0) / 2.0
                         v.row("columns", ui.Box { gap: 12.0 }) { mut v =>
                             browse_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
-                            recent_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
+                            tabs_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
                         }
                     }
                 }
@@ -82,9 +82,9 @@ priv fn computer(cx: cn.app.Cx) -> str {
 priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let count = t.count("newTab.items", 1 + s.servers.len())
+    let count = t.count("newTab.items", 1 + s.servers.len() + s.devices.len())
     card(mut v, t, "browse", t.tr("folderSelection.browseMenu.title"), count, box) { mut v =>
-        let here = s.at is .None
+        let here = s.at is .None && s.device.is_empty()
         let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if here { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
         v.row("computer", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
             v.on_click(if here { Msg.Browse } else { Msg.Computer { id: "" } })
@@ -92,9 +92,25 @@ priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
             words(mut v, "name", t, computer(cx), .Label, c.text_primary)
         }
         computers(s, cx, mut v)
+        device_rows(s, cx, mut v)
         quiet(mut v, t, "folders", t.tr("hotkeys.action.browse-folder"), t.tr("hotkeys.action.browse-folder"), .Browse)
         divider(mut v, t, "end")
+        if s.at is .None && s.meta.has("sidecars") { quiet(mut v, t, "sidecars", t.tr("settings.nav.sidecars"), t.tr("settings.nav.sidecars"), .SideCars) }
     }
+}
+
+/// What the button for a new tab offers on a right click (Rust `new_instance_launcher`).
+fn recent_popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    v.col("recent-tabs", ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 48.0)) }) { mut v =>
+        if s.meta.has("temporary-workspaces") { button(mut v, t, "temporary", t.tr("folderSelection.temporary.button"), false, s.opening.is_empty(), .Temporary) }
+        recent_card(s, cx, mut v, ui.Box { h: .Fixed(std.num.clamp<f32>(v.vp().h - 200.0, 200.0, 420.0)) })
+    }
+}
+
+/// This computer's recent tabs, or those of the device picked in Browse.
+priv fn tabs_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
+    if s.devices.find_index({ d => d.id == s.device }) is .Some(i) { device_card(s, cx, s.devices[i], mut v, box) } else { recent_card(s, cx, mut v, box) }
 }
 
 priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {

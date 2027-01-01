@@ -13,7 +13,8 @@ const MAX_TABS: u64 = 64
 const LAYOUT_MS: i64 = 500
 
 @derive(Eq)
-pub struct SavedTab { pub key: str, pub path: str, pub name: str, pub session: str = "" }
+/// `server` is the saved server the tab is on, empty for the window's own; `identity`, what that one calls itself.
+pub struct SavedTab { pub key: str, pub path: str, pub name: str, pub session: str = "", pub server: str = "", pub identity: str = "" }
 
 @derive(Eq)
 pub struct SavedWin {
@@ -30,7 +31,6 @@ pub struct SavedWin {
 @derive(Eq)
 pub struct Layout { pub server: str = "", pub wins: Vec<SavedWin> = [] }
 
-// ponytail: a saved server's tabs are not kept; keeping them needs its sign-in before they can be put back.
 pub fn App.layout(a: App) -> Layout {
     let out = Layout { server: a.server.clone() }
     for w in a.wins {
@@ -38,9 +38,9 @@ pub fn App.layout(a: App) -> Layout {
         let s = SavedWin { size: w.size, stands: w.stands, wanted: w.panels.wanted, panel: w.panel, at: a.tabs.len() }
         for t in a.tabs {
             let p: view Project = t.project
-            if p.win != w.id || !p.server.is_empty() { continue }
+            if p.win != w.id { continue }
             if p.tab == w.tab { s.at = s.tabs.len() }
-            s.tabs.push(SavedTab { key: p.key.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone() ?? p.data.wanted.clone() ?? "" })
+            s.tabs.push(SavedTab { key: p.key.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone() ?? p.data.wanted.clone() ?? "", server: p.server.clone(), identity: p.identity.clone() })
         }
         s.at = std.num.min<u64>(s.at, s.tabs.len())
         out.wins.push(s)
@@ -79,7 +79,7 @@ priv fn App.show(mut a: App, move l: Layout, place: bool) {
             let t: view SavedTab = s.tabs[k]
             if a.tabs.any({ x => x.project.key == t.key }) { continue }
             let id = a.fresh()
-            let project = Project { tab: id, key: t.key.clone(), win, workspace: "", name: t.name.clone(), path: t.path.clone(), away: true }
+            let project = Project { tab: id, key: t.key.clone(), win, workspace: "", name: t.name.clone(), path: t.path.clone(), away: true, server: t.server.clone(), identity: t.identity.clone() }
             project.data.wanted = .Some(t.session.clone())
             a.tabs.push(Tab { project })
             a.cx.keys.push(t.key.clone())
@@ -140,8 +140,9 @@ fn App.attach(mut a: App, i: u64, workspace: str, name: str, path: str, mut cmds
     a.tabs[i].project.workspace = workspace.clone()
     a.tabs[i].project.name = name.clone()
     a.tabs[i].project.path = path.clone()
-    a.tabs[i].project.backend = a.cx.backend_in(workspace)
-    if was && a.cx.link == .Online { tell_one(mut a, i, .Online, mut cmds) }
+    let server = a.tabs[i].project.server.clone()
+    a.tabs[i].project.backend = a.backend_of(server, workspace)
+    if was && a.link_of(server) == .Online { tell_one(mut a, i, .Online, mut cmds) }
 }
 
 /// Asks for a workspace for the tabs on screen that have none.
@@ -150,9 +151,28 @@ fn App.fetch_away(mut a: App, mut cmds: ui.Cmds<Msg>) {
     for i in 0..a.tabs.len() {
         let p: view Project = a.tabs[i].project
         if !p.away || p.opening || !p.why.is_empty() || a.is_hidden(i) { continue }
-        let m: cn.app.link.Msg = .Reopen { tab: p.tab, path: p.path.clone(), name: p.name.clone() }
+        let (tab, path, name, server) = (p.tab, p.path.clone(), p.name.clone(), p.server.clone())
+        let on: Option<cn.client.Backend> = .None
+        if !server.is_empty() {
+            let .Some(k) = a.away.find_index({ s => s.server == server }) else {
+                // The host knows the sign-in: picking the server is enough, else the tab shows what it asks.
+                if a.own.launcher.picked(server) { continue }
+                match a.own.launcher.lists(server) {
+                    .Some(true) => route(mut a, 0, .Launcher { msg: .Computer { id: server } }, mut cmds)
+                    .Some(false) => a.tabs[i].project.why = a.cx.theme.tr("remoteRestore.unreachable").to_owned()
+                    .None => {}
+                }
+                continue
+            }
+            let was: view str = a.tabs[i].project.identity
+            if !was.is_empty() && a.away[k].identity != was {
+                a.tabs[i].project.why = a.cx.theme.tr("rune.servers.identityChanged").to_owned()
+                continue
+            }
+            on = .Some(a.away[k].backend.clone())
+        }
         a.tabs[i].project.opening = true
-        cmds.send(.In { tab: 0, msg: .Link { msg: m } })
+        cmds.send(.In { tab: 0, msg: .Link { msg: .Reopen { tab, path, name, on } } })
     }
 }
 
@@ -182,7 +202,15 @@ fn draw_away(a: App, i: u64, mut v: ui.View<Msg>) {
     v.col("away", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
         v.text_box("name", p.name, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
         v.text_box("path", p.path, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) }))
-        if p.why.is_empty() { cn.theme.spinner(mut v, "busy", 16.0, t.c.text_muted); return }
+        if p.why.is_empty() {
+            if !p.server.is_empty() && a.own.launcher.asking(p.server) {
+                v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v =>
+                    v.col("sign-in", ui.Box { w: .Fixed(360.0), h: .Hug }) { mut v => cn.app.launcher.admission(a.own.launcher, a.cx, mut v) }
+                }
+                cn.app.launcher.button(mut v, t, "close", t.tr("instanceDisconnected.actions.closeInstance"), false, true, .CloseTab { tab })
+            } else { cn.theme.spinner(mut v, "busy", 16.0, t.c.text_muted) }
+            return
+        }
         v.text_box("why", p.why, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.error) }))
         v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
             cn.app.launcher.button(mut v, t, "retry", t.tr("jobStatus.retry"), true, true, .Reopen { tab })
@@ -231,6 +259,10 @@ pub fn encode_layouts(all: Vec<Layout>) -> Vec<u8> {
                 x.push("path", cn.client.value.string(t.path))
                 x.push("name", cn.client.value.string(t.name))
                 x.push("session", cn.client.value.string(t.session))
+                if !t.server.is_empty() {
+                    x.push("server", cn.client.value.string(t.server))
+                    x.push("identity", cn.client.value.string(t.identity))
+                }
                 tabs.push(x.finish())
             }
             o.push("tabs", cn.app.state.list_of(tabs))
@@ -284,7 +316,7 @@ priv fn decode_win(v: std.json.Value) -> SavedWin {
     w.at = MAX_TABS
     if v.get_view("tabs") is .Some(.List { items }) {
         for i in 0..items.len() {
-            let t = SavedTab { key: cn.client.value.text(items[i], "key"), path: cn.client.value.text(items[i], "path"), name: cn.client.value.text(items[i], "name"), session: cn.client.value.text(items[i], "session") }
+            let t = SavedTab { key: cn.client.value.text(items[i], "key"), path: cn.client.value.text(items[i], "path"), name: cn.client.value.text(items[i], "name"), session: cn.client.value.text(items[i], "session"), server: cn.client.value.text(items[i], "server"), identity: cn.client.value.text(items[i], "identity") }
             if t.key.is_empty() || !cn.client.apis.absolute(t.path) || w.tabs.len() >= MAX_TABS { continue }
             if !cn.client.history.valid_id(t.session) { t.session = "" }
             if i == at { w.at = w.tabs.len() }
