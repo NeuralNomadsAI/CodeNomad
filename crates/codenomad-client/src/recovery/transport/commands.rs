@@ -25,7 +25,10 @@ impl TransportLoop<'_> {
     pub(super) async fn handle_command_input(&mut self, input: Input) -> Step {
         match Some(input) {
             Some(Input::Command(
-                command @ (Command::Older | Command::Page(..) | Command::Anchor(_)),
+                command @ (Command::Older
+                | Command::Page(..)
+                | Command::BackfillOlder(..)
+                | Command::Anchor(_)),
             )) => {
                 let lane = Lane {
                     backend: &self.backend,
@@ -35,7 +38,7 @@ impl TransportLoop<'_> {
                     out: &self.out,
                     wake: &self.wake,
                 };
-                let (edge, cancellation) = match command {
+                let page_turn = match command {
                     Command::Anchor(jump) => {
                         if matches!(
                             self.reader.anchor(&lane, self.opened, jump).await,
@@ -56,14 +59,26 @@ impl TransportLoop<'_> {
                         }
                         return Step::Continue;
                     }
-                    Command::Page(edge, signal) => (edge, Some(signal)),
-                    _ => (crate::transport::HistoryEdge::Before, None),
+                    Command::BackfillOlder(signal) => {
+                        self.reader.backfill_older(&lane, self.opened, signal).await
+                    }
+                    Command::Page(edge, signal) => {
+                        self.reader
+                            .page(&lane, self.opened, edge, Some(&signal))
+                            .await
+                    }
+                    _ => {
+                        self.reader
+                            .page(
+                                &lane,
+                                self.opened,
+                                crate::transport::HistoryEdge::Before,
+                                None,
+                            )
+                            .await
+                    }
                 };
-                let page_turn = match self
-                    .reader
-                    .page(&lane, self.opened, edge, cancellation.as_ref())
-                    .await
-                {
+                let page_turn = match page_turn {
                     Ok(turn) => turn,
                     Err(err) => return Step::Return(Err(err)),
                 };

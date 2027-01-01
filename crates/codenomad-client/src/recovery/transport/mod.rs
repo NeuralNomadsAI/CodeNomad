@@ -448,6 +448,7 @@ impl<'a> TransportLoop<'a> {
                 input @ (Input::Command(
                     Command::Older
                     | Command::Page(..)
+                    | Command::BackfillOlder(..)
                     | Command::Anchor(_)
                     | Command::SyncInbox(_)
                     | Command::Latest

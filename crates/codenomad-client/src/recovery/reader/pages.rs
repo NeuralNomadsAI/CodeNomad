@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 impl Reader {
-    fn restore_cancelled_sync_flight(&mut self, was_streaming_reconcile: Option<bool>) {
+    pub(super) fn restore_cancelled_sync_flight(&mut self, was_streaming_reconcile: Option<bool>) {
         if let Some(was_reconcile) = was_streaming_reconcile
             && !self.dirty
             && !self.historical
@@ -299,7 +299,7 @@ impl Reader {
     }
 }
 
-fn advances(page: &history::Page, edge: HistoryEdge, target: &Value) -> bool {
+pub(super) fn advances(page: &history::Page, edge: HistoryEdge, target: &Value) -> bool {
     match edge {
         HistoryEdge::Before => page.older.as_ref() != Some(target),
         HistoryEdge::After => page.newer.as_ref() != Some(target),

@@ -414,6 +414,7 @@ pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut
                 || (!hovered_in_other_scroller && tree_fallback_is_history)));
     let clock = tx.clock();
     if targets_history {
+        crate::chat::reader::cancel_backfill(s, true);
         crate::timeline::cancel_jump(s);
         let reading = s.transcript_display.reading_mut();
         reading.clear_deferred_passage();

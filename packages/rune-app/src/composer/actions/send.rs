@@ -153,6 +153,7 @@ pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
 }
 
 fn enqueue_input(s: &mut State, command: Command) -> bool {
+    crate::chat::reader::cancel_backfill(s, true);
     let Some(pipe) = &s.commands else {
         return false;
     };
@@ -256,6 +257,7 @@ pub(crate) fn send_voice_prompt(
         ..Default::default()
     };
     // Voice tools have no editable draft to restore if local admission is revoked.
+    crate::chat::reader::cancel_backfill(s, true);
     if !s
         .commands
         .as_ref()

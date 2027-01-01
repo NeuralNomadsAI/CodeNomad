@@ -381,6 +381,7 @@ async fn run_synthetic(out: Sender<Event>, input: Receiver<Command>, wake: rune:
                     }
                 }
             }
+            Command::BackfillOlder(_) => continue,
             _ => {
                 publish(&out, &wake, Event::PagingFailed).await;
                 continue;

@@ -356,12 +356,17 @@ impl Reader {
     }
 }
 
+mod backfill;
 mod lifecycle;
 mod pages;
 mod preview;
 mod reconcile;
 mod sync;
 
+pub(crate) use backfill::{
+    admit_backfill, arm_backfill, cancel_backfill, fail_backfill, install_backfill_older,
+    poll_backfill,
+};
 pub(crate) use lifecycle::{
     follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change,
     release_position, resume, retry, suspend,
@@ -390,6 +395,9 @@ mod reconnect_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod backfill_tests;
 
 #[cfg(test)]
 mod resume_tests;

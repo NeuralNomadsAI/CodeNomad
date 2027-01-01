@@ -105,6 +105,7 @@ fn keep_search_position(s: &mut State) {
 }
 
 pub(crate) fn cancel_jump(s: &mut State) {
+    owner(s).backfill.cancel(true);
     keep_search_position(s);
     let reading = s.transcript_display.reading_mut();
     reading.cancel_user_lookup();
@@ -126,7 +127,9 @@ pub(crate) fn cancel_jump(s: &mut State) {
 }
 
 pub(crate) fn input_precedes_admission(s: &State, tx: &mut Tx) -> bool {
-    let pending = s.paging || s.transcript_display.timeline.jump.flight.is_some();
+    let pending = s.paging
+        || s.transcript_display.timeline.jump.flight.is_some()
+        || s.transcript_display.timeline.backfill.in_flight();
     if pending && tx.input_waiting() {
         // Rune polls before dispatching queued input. Let that gesture own the next window.
         tx.wake_after(std::time::Duration::ZERO);

@@ -266,6 +266,21 @@ progress in the requested direction. If even the first available neighbor in
 that direction cannot fit with the anchor, the read returns
 `blocked: unsupported_storage`.
 
+### Viewport backfill
+
+When a settled window leaves the transcript viewport unscrollable
+(`max <= 0.5`) while older history remains, Rune requests a silent
+`Before` backfill (`Command::BackfillOlder`,
+`crates/codenomad-client/src/recovery/reader/backfill.rs`). The client
+joins older rows under the resident window with `history::join` so live
+rows win and `newer` / detached state stay unchanged. Each cycle is
+capped at 4 pages, runs at most one request in flight, fails silently
+without auto-retry, rejects late replies once the viewport overflows,
+cancels on user scroll, navigation, manual paging or send, and re-arms
+after disclosure toggles, filter changes or viewport height growth.
+`packages/rune-app/src/chat/reader/backfill.rs` anchors the visible
+bookmark across prepends so reading position does not drift.
+
 ## Validation
 
 The server's `sessions/history/native/` tests cover windows, outlines,

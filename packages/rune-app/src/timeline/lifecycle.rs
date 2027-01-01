@@ -15,6 +15,7 @@ pub(crate) fn first_window_visible(s: &mut State) {
 
 pub(crate) fn filters_changed(s: &mut State) {
     s.rail_filter_revision = s.rail_filter_revision.wrapping_add(1);
+    crate::timeline::owner(s).backfill.arm(true);
     (s.wake)();
 }
 
@@ -47,6 +48,7 @@ fn invalidate_outline(s: &mut State) {
     if let Some((clock, seen)) = &mut t.mutation {
         *seen = clock.get();
     }
+    crate::timeline::owner(s).backfill.cancel(false);
     cancel_jump(s);
     search::invalidate(s);
 }
@@ -87,6 +89,7 @@ pub(crate) fn suspend(s: &mut State) {
 }
 
 pub(super) fn suspend_view(s: &mut State, keep_outline: bool) {
+    crate::timeline::owner(s).backfill.cancel(false);
     if !keep_outline {
         search::close(s);
     }
@@ -106,6 +109,7 @@ pub(super) fn suspend_view(s: &mut State, keep_outline: bool) {
 }
 
 pub(crate) fn go_offline(s: &mut State) {
+    crate::timeline::owner(s).backfill.cancel(false);
     let t = owner(s);
     cancel_scan(t);
     t.previews = Default::default();

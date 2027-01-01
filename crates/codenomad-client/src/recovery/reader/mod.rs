@@ -1,4 +1,5 @@
 //! Demand generations, suspended reading, pagination and authoritative snapshots.
+mod backfill;
 mod dedup;
 mod events;
 mod fence;

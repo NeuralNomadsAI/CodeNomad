@@ -60,6 +60,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let was_paging = s.paging;
     if let Some(direction) = direction {
+        s.transcript_display.timeline.backfill.cancel(true);
         turn_page_gesture(s, direction);
     }
     if !s.history_error
@@ -174,6 +175,7 @@ pub(crate) fn observe_history_wheel(
     let (dx, dy) = crate::scroll_hover::effective_wheel_delta(event);
     state.last_hand_rail = false;
     if dy != 0.0 {
+        s.transcript_display.timeline.backfill.cancel(true);
         state.wheel_last_rail = Some(false);
         state.wheel_pending_commit = Some(tx.clock());
     }
