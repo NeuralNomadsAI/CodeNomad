@@ -87,11 +87,15 @@ priv fn locate(mut s: State) {
     } else { .None }
 }
 
-priv fn reproject(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+/// Projects the index again from its `from`th entry.
+priv fn reproject(mut s: State, cx: cn.app.Cx, from: u64, mut fx: cn.app.Fx<Msg, Job>) {
     unhover(mut s, mut fx)
     // An index which cannot be projected shows the retry mark.
-    s.marks = project(s.outline.entries, Filters.of(cx.prefs)) catch { _ => Marks {} }
-    s.failed = s.marks.list.is_empty() && !s.outline.entries.is_empty()
+    s.failed = false
+    s.marks.reindex(s.outline.entries, from, Filters.of(cx.prefs)) catch { _ => {
+        s.marks = Marks {}
+        s.failed = true
+    } }
     locate(mut s)
 }
 
@@ -133,10 +137,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Loaded { read, outline } => {
             if read != s.read { return }
             s.reading = false
+            let from = first_change(s.outline.entries, outline.entries)
+            let same = from == outline.entries.len() && from == s.outline.entries.len()
+            // A failed projection left no marks to keep.
+            let from = if s.marks.list.is_empty() { 0 } else { from }
             s.outline = move outline
-            // What a message says may have changed with it.
-            s.excerpts = Map.new<str, cn.client.timeline.Excerpt>()
-            reproject(mut s, cx, mut fx)
+            if !same {
+                // What a message says may have changed with it.
+                s.excerpts = Map.new<str, cn.client.timeline.Excerpt>()
+                reproject(mut s, cx, from, mut fx)
+            }
             if s.stale {
                 s.stale = false
                 load(mut s, p, mut fx)
@@ -243,9 +253,11 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             if !s.search.everywhere { s.search.reset() }
             load(mut s, p, mut fx)
         }
-        .Prefs => reproject(mut s, cx, mut fx)
+        .Prefs => reproject(mut s, cx, 0, mut fx)
         .Server { data, .. } => {
-            if !s.waiting && ["sessionID", "data.sessionID", "properties.sessionID"].any({ path => about(data, path, p) }) {
+            // A word of a streamed message changes no structure.
+            let word = cn.client.str_at(data, "type") is .Some(t) && t.ends_with(".delta")
+            if !s.waiting && !word && ["sessionID", "data.sessionID", "properties.sessionID"].any({ path => about(data, path, p) }) {
                 s.waiting = true
                 fx.after(REFRESH_MS, .Refresh)
             }

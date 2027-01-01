@@ -53,6 +53,20 @@ test "the current block falls back to its run, its message, then the message bef
     assert marks.find(2, .System, 0) == .Some(2)
 }
 
+test "a changed index is projected from the first difference, to the same marks" {
+    let user = cn.client.timeline.Entry { id: "msg_user", seq: 1, kind: .User }
+    let before = [user.clone(), step("T", 0)]
+    let grown = [user, step("TTX", 1), cn.client.timeline.Entry { id: "msg_next", seq: 3, kind: .User }]
+    let filters = cn.app.timeline.Filters.of(.Null)
+    let from = cn.app.timeline.first_change(before, grown)
+    assert from == 1
+    let marks = cn.app.timeline.project(before, filters) catch { _ => cn.app.timeline.Marks {} }
+    let done = try { marks.reindex(grown, from, filters)? } catch { _ => () }
+    let whole = cn.app.timeline.project(grown, filters) catch { _ => cn.app.timeline.Marks {} }
+    assert marks.list.len() == whole.list.len() && marks.list.len() == 4
+    for i in 0..whole.list.len() { assert marks.list[i] == whole.list[i] }
+}
+
 priv fn row(id: str, seq: u64) -> str { "{\"id\":\"$id\",\"seq\":$seq,\"type\":\"user\",\"tools\":0,\"reasoning\":0,\"text\":1}" }
 
 test "each job reads in the scope of its conversation" {
@@ -217,7 +231,7 @@ priv fn marked(entries: [cn.client.timeline.Entry]) -> u64 {
     marks.list.len()
 }
 
-pub fn bench_project_10k(mut b: std.perf.Bencher) -> u64 {
+priv fn long_index() -> Vec<cn.client.timeline.Entry> {
     let entries: Vec<cn.client.timeline.Entry> = []
     for i in 0..5000u64 {
         entries.push(cn.client.timeline.Entry { id: "msg_u$i", seq: i * 2 + 1, kind: .User })
@@ -225,8 +239,29 @@ pub fn bench_project_10k(mut b: std.perf.Bencher) -> u64 {
         e.id = "msg_a$i"
         entries.push(e)
     }
+    entries
+}
+
+pub fn bench_project_10k(mut b: std.perf.Bencher) -> u64 {
+    let entries = long_index()
     let n: u64 = 0
     while b.step() { n += marked(entries) }
+    n
+}
+
+/// A read again which found its last message changed: the comparison and that projection.
+pub fn bench_change_10k(mut b: std.perf.Bencher) -> u64 {
+    let entries = long_index()
+    let filters = cn.app.timeline.Filters.of(.Null)
+    let marks = cn.app.timeline.project(entries, filters) catch { _ => cn.app.timeline.Marks {} }
+    let other = long_index()
+    other[other.len() - 1].text = .Some(10)
+    let n: u64 = 0
+    while b.step() {
+        let from = cn.app.timeline.first_change(entries, other)
+        let done = try { marks.reindex(other, from, filters)? } catch { _ => () }
+        n += marks.list.len()
+    }
     n
 }
 

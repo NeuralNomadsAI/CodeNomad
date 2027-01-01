@@ -71,15 +71,40 @@ priv fn block_of(kind: cn.client.timeline.MarkerKind) -> cn.app.Block {
     }
 }
 
-/// The client's markers of the index, less what the preferences hide; consecutive text or reasoning
-/// of one message is one mark.
-pub fn project(entries: [cn.client.timeline.Entry], filters: Filters) -> Marks fails { cn.client.timeline.RailError } {
-    let out = Marks {}
-    let ids = Map.new<str, u32>()
-    let at: u64 = 0
+/// The first entry which differs from what was there.
+pub fn first_change(old: [cn.client.timeline.Entry], new: [cn.client.timeline.Entry]) -> u64 {
+    let n = std.num.min<u64>(old.len(), new.len())
+    let i: u64 = 0
+    while i < n && old[i] == new[i] { i += 1 }
+    i
+}
+
+/// Where the marks of the `entry`th message start.
+priv fn Marks.start_of(m: Marks, entry: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = m.list.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if m.list[mid].entry.to_u64() < entry { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn Marks.name_of(mut m: Marks, tool: view str) -> u32 {
+    for i in 0..m.names.len() { if m.names[i] == tool { return i.to_u32() } }
+    m.names.push(tool.to_owned())
+    (m.names.len() - 1).to_u32()
+}
+
+/// Projects `entries[from..]` again, the marks before them stay: the client's markers, less what the
+/// preferences hide; consecutive text or reasoning of one message is one mark.
+pub fn Marks.reindex(mut m: Marks, entries: [cn.client.timeline.Entry], from: u64, filters: Filters) fails { cn.client.timeline.RailError } {
+    let keep = m.start_of(from)
+    m.list.truncate(keep)
+    let at = from
     let message = ""
     let run: Option<cn.app.Block> = .None
-    for x in cn.client.timeline.project(entries, [], .Latest)? {
+    for x in cn.client.timeline.project(entries[from..entries.len()], [], .Latest)? {
         if x.message != message {
             while at < entries.len() && entries[at].id != x.message { at += 1 }
             message = x.message.clone()
@@ -94,25 +119,21 @@ pub fn project(entries: [cn.client.timeline.Entry], filters: Filters) -> Marks f
         if runs && run == .Some(block) { continue }
         run = if runs { .Some(block) } else { .None }
         if (block == .Reasoning && filters.thinking) || (block == .System && filters.system) { continue }
-        let name: u32 = if tool.len() == 0 { 0 } else if ids.get_view(tool) is .Some(n) { n } else {
-            let n = out.names.len().to_u32()
-            ids.insert(tool.to_owned(), n)
-            out.names.push(tool.to_owned())
-            n
-        }
-        out.list.push(Mark { entry: at.to_u32(), block, ordinal: x.ordinal.to_u32(), name })
+        let name: u32 = if tool.len() == 0 { 0 } else { m.name_of(tool) }
+        m.list.push(Mark { entry: at.to_u32(), block, ordinal: x.ordinal.to_u32(), name })
     }
+}
+
+pub fn project(entries: [cn.client.timeline.Entry], filters: Filters) -> Marks fails { cn.client.timeline.RailError } {
+    let out = Marks {}
+    out.reindex(entries, 0, filters)?
     out
 }
+
 /// The mark standing for a block of the `entry`th message: itself, else the run that holds it, else
 /// the nearest of its message, else the one before.
 pub fn Marks.find(m: Marks, entry: u64, block: cn.app.Block, ordinal: u64) -> Option<u64> {
-    let lo: u64 = 0
-    let hi = m.list.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if m.list[mid].entry.to_u64() < entry { lo = mid + 1 } else { hi = mid }
-    }
+    let lo = m.start_of(entry)
     let near: Option<u64> = .None
     let i = lo
     while i < m.list.len() && m.list[i].entry.to_u64() == entry {
