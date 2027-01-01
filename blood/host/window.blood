@@ -6,7 +6,36 @@ pub shareable extern service WindowSys {
     fn placement(title: [u8], mut out: [i32]) -> bool = "cnh_window_placement"
     fn place(title: [u8], x: i32, y: i32, width: i32, height: i32, maximized: bool) -> bool = "cnh_window_place"
     fn badge(title: [u8], count: u32, label: [u8]) -> bool = "cnh_window_badge"
+    fn frame(window: u64, rects: [i32]) -> bool = "cnh_window_frame"
+    fn command(window: u64, command: u32) -> bool = "cnh_window_command"
+    fn maximized(window: u64) -> bool = "cnh_window_maximized"
 }
+
+/// A rectangle of a window, in the application's units.
+@derive(Copy, Eq, Show)
+pub struct Area {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub width: i32 = 0
+    pub height: i32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Command { Minimize, Maximize, Close }
+
+/// Replaces the system's caption of `window` (its native handle) with the application's: `drag`
+/// moves the window, `maximize` is its maximize button, both within a window `width` wide.
+pub fn set_frame(window: u64, drag: Area, maximize: Area, width: i32) -> bool needs { WindowSys } {
+    let rects: Vec<i32> = [drag.x, drag.y, drag.width, drag.height, maximize.x, maximize.y, maximize.width, maximize.height, width]
+    WindowSys.frame(window, rects.view_of())
+}
+
+/// What a caption button asks; `Maximize` restores a maximized window.
+pub fn command(window: u64, ask: Command) -> bool needs { WindowSys } {
+    WindowSys.command(window, match ask { .Minimize => 0, .Maximize => 1, .Close => 2 })
+}
+
+pub fn is_maximized(window: u64) -> bool needs { WindowSys } { WindowSys.maximized(window) }
 
 /// Where a window stands when it isn't maximized.
 @derive(Copy, Eq, Show)

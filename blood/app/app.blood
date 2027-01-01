@@ -17,6 +17,8 @@ pub struct Win {
     pub float: Option<(u64, str)> = .None
     /// The Settings window: it shows that area alone.
     pub settings: bool = false
+    /// The system window is maximized: its caption button restores it.
+    pub maximized: bool = false
     pub popups: Vec<Popup> = []
     pub hint: cn.theme.Hint = cn.theme.Hint {}
     strip: cn.theme.TabsState = cn.theme.TabsState {}
@@ -62,6 +64,8 @@ pub struct App {
     pub raise: Option<u64> = .None
     /// An update to run once the windows are closed.
     pub install: Option<cn.updater.Prepared> = .None
+    /// What a caption button of a window asks, for the loop to do.
+    pub caption: Option<(u64, cn.host.window.Command)> = .None
 }
 
 pub struct SystemToast { pub id: u64, pub title: str, pub body: str }
@@ -72,6 +76,7 @@ pub enum Msg {
     /// The desktop changed its appearance.
     Look { look: cn.host.look.Look }
     SelectTab { win: u64, tab: u64 }
+    Caption { win: u64, ask: cn.host.window.Command }
     CloseTab { tab: u64 }
     MoveTab { tab: u64, to: u64 }
     Strip { win: u64, e: cn.theme.TabEvent }
@@ -249,6 +254,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let all = panel_areas()
             if e is .Pick { at } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
         }
+        .Caption { win, ask } => a.caption = .Some((win, ask))
     }
     // A project that closed takes its settings with it.
     if a.cx.front is .Some(_) && a.tab_at(a.opener) is .None {

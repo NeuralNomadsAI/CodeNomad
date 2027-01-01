@@ -1,9 +1,10 @@
-// This process's window: raise, place, taskbar badge.
+// This process's window: raise, place, taskbar badge, own caption.
 #include <windows.h>
 #include <shobjidl.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 typedef struct {
@@ -69,6 +70,113 @@ bool cnh_window_place(const uint8_t *title, size_t len, int32_t x, int32_t y, in
     p.rcNormalPosition = r;
     return SetWindowPlacement(w, &p);
 }
+
+// A window that draws its own caption keeps the system's resizing, moving, snapping and Snap Layouts.
+typedef struct {
+    WNDPROC next;
+    RECT drag, maximize;  // client pixels
+} Frame;
+
+static const wchar_t FRAME[] = L"cnh.frame";
+
+static LONG resize_border(HWND w) {
+    UINT dpi = GetDpiForWindow(w);
+    return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+static bool over_maximize(HWND w, const Frame *f) {
+    POINT at;
+    return GetCursorPos(&at) && ScreenToClient(w, &at) && PtInRect(&f->maximize, at);
+}
+
+static LRESULT CALLBACK framed(HWND w, UINT message, WPARAM wp, LPARAM lp) {
+    Frame *f = GetPropW(w, FRAME);
+    WNDPROC next = f->next;
+    switch (message) {
+    case WM_NCCALCSIZE: {
+        if (!wp || !(GetWindowLongW(w, GWL_STYLE) & WS_CAPTION)) break;
+        RECT *client = &((NCCALCSIZE_PARAMS *)lp)->rgrc[0];
+        LONG top = client->top;
+        LRESULT done = CallWindowProcW(next, w, message, wp, lp);
+        // Maximized, the window overhangs the screen by its border.
+        client->top = top + (IsZoomed(w) ? resize_border(w) : 0);
+        return done;
+    }
+    case WM_NCHITTEST: {
+        LRESULT hit = CallWindowProcW(next, w, message, wp, lp);
+        if (hit != HTCLIENT) return hit;
+        POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
+        RECT client;
+        ScreenToClient(w, &at);
+        GetClientRect(w, &client);
+        LONG border = resize_border(w);
+        if (!IsZoomed(w) && (GetWindowLongW(w, GWL_STYLE) & WS_CAPTION) && at.y < border)
+            return at.x < border ? HTTOPLEFT : at.x >= client.right - border ? HTTOPRIGHT : HTTOP;
+        if (PtInRect(&f->maximize, at)) return HTMAXBUTTON;
+        return PtInRect(&f->drag, at) ? HTCAPTION : HTCLIENT;
+    }
+    // Windows shows Snap Layouts over HTMAXBUTTON; the button itself is the application's.
+    case WM_NCMOUSEMOVE:
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+    case WM_NCLBUTTONUP: {
+        if (wp != HTMAXBUTTON) break;
+        POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
+        ScreenToClient(w, &at);
+        UINT same = message == WM_NCMOUSEMOVE ? WM_MOUSEMOVE : message == WM_NCLBUTTONUP ? WM_LBUTTONUP : WM_LBUTTONDOWN;
+        SendMessageW(w, same, message == WM_NCMOUSEMOVE || message == WM_NCLBUTTONUP ? 0 : MK_LBUTTON, MAKELPARAM(at.x, at.y));
+        // The default handling would track a caption button that isn't there.
+        if (message != WM_NCMOUSEMOVE) return 0;
+        break;
+    }
+    case WM_MOUSELEAVE:
+        // The pointer only entered the part Windows takes for its own maximize button.
+        if (over_maximize(w, f)) return 0;
+        break;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)next);
+        RemovePropW(w, FRAME);
+        free(f);
+        break;
+    }
+    return CallWindowProcW(next, w, message, wp, lp);
+}
+
+// rects: drag x, y, width, height, maximize button the same, then the window's width, all in the
+// application's units. Called on the window's own thread, again whenever they change.
+bool cnh_window_frame(uint64_t window, const int32_t *rects, size_t n) {
+    HWND w = (HWND)(uintptr_t)window;
+    RECT client;
+    if (n < 9 || rects[8] <= 0 || !IsWindow(w) || !GetClientRect(w, &client) || !client.right) return false;
+    Frame *f = GetPropW(w, FRAME);
+    bool fresh = !f;
+    if (fresh && (!(f = calloc(1, sizeof *f)) || !SetPropW(w, FRAME, f))) {
+        free(f);
+        return false;
+    }
+    RECT *out[2] = {&f->drag, &f->maximize};
+    for (int i = 0; i < 2; i++) {
+        const int32_t *r = rects + 4 * i;
+        *out[i] = (RECT){MulDiv(r[0], client.right, rects[8]), MulDiv(r[1], client.right, rects[8]),
+                         MulDiv(r[0] + r[2], client.right, rects[8]), MulDiv(r[1] + r[3], client.right, rects[8])};
+    }
+    if (fresh) {
+        f->next = (WNDPROC)GetWindowLongPtrW(w, GWLP_WNDPROC);
+        SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)framed);
+        SetWindowPos(w, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    return true;
+}
+
+// 0 minimizes, 1 maximizes or restores, 2 closes: what the system's own buttons ask.
+bool cnh_window_command(uint64_t window, uint32_t command) {
+    HWND w = (HWND)(uintptr_t)window;
+    if (command > 2 || !IsWindow(w)) return false;
+    WPARAM ask = command == 0 ? SC_MINIMIZE : command == 2 ? SC_CLOSE : IsZoomed(w) ? SC_RESTORE : SC_MAXIMIZE;
+    return PostMessageW(w, WM_SYSCOMMAND, ask, 0);
+}
+
+bool cnh_window_maximized(uint64_t window) { return IsZoomed((HWND)(uintptr_t)window); }
 
 // A red disc with the count, "9+" beyond one digit.
 static HICON disc(uint32_t count) {

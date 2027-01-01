@@ -3,7 +3,12 @@ Package {
     name: "cn.app"
     entry: "cn.app.main.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    ffi: Ffi { symbols: ["blood_ui_post_event"] }
+    ffi: Ffi {
+        symbols: ["blood_ui_post_event", "cnp_*"]
+        windows: Link { c_sources: ["platform/desktop/hwnd_win.c"] }
+        linux: Link { c_sources: ["platform/desktop/hwnd_posix.c"] }
+        macos: Link { c_sources: ["platform/desktop/hwnd_posix.c"] }
+    }
     deps: [
         Dep { name: "cn.client", source: .Path { path: "../client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "cn.updater", source: .Path { path: "../updater" }, caps: [.Env, .Fs, .Process, .Random, .Clock], allow_ffi: true }
