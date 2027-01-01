@@ -524,7 +524,8 @@ async function open(exe, dir, to, typed = false) {
   if (typed) {
     await until('window', () => app.tree(), 60)
     await sleep(3000)
-    if (CARD.test(app.tree())) drive('window:CodeNomad', 'on:Server address or link', `type:${to}`, 'key:13')
+    // The field comes filled in: #0 is its label.
+    if (CARD.test(app.tree())) drive('window:CodeNomad', 'on:Server address or link#1', 'key:65+ctrl', `type:${to}`, 'on:Connect')
   }
   return app
 }
