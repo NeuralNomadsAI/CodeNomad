@@ -221,7 +221,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
     let changed = s.reader.doc.width != room.w || s.reader.doc.view_h != room.h
     if s.reader.fonts is .None || s.reader.host != host {
         s.reader.host = host
-        s.reader.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.chat.faces()))
+        s.reader.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces(18.0)))
         s.reader.doc.refont()
         changed = true
     }
@@ -251,19 +251,6 @@ pub fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move Reader
     })
 }
 
-/// The chat's colours, and those of a diff.
-priv fn diff_inks(t: cn.theme.Theme) -> cn.richtext.Inks {
-    let c = t.c
-    let ink = cn.app.chat.inks(t)
-    ink.diff = cn.richtext.DiffInks {
-        number: c.text_muted, added: c.success, removed: c.error, skip: c.text_muted
-        added_back: cn.theme.glass(c.surface_canvas, c.success, 0.14), removed_back: cn.theme.glass(c.surface_canvas, c.error, 0.14)
-        added_word: cn.theme.glass(c.surface_canvas, c.success, 0.32), removed_word: cn.theme.glass(c.surface_canvas, c.error, 0.32)
-        skip_back: c.surface_secondary, blank_back: c.surface_secondary
-    }
-    ink
-}
-
 pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
@@ -291,7 +278,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.reader.content is .None && s.reader.failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
         v.col("body", ui.Box.fill()) { mut v =>
             if s.reader.fonts is .Some(f) {
-                s.reader.doc.draw(mut v, "doc", f, diff_inks(t), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
+                s.reader.doc.draw(mut v, "doc", f, cn.app.rich.inks(t, .Diff), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
             }
         }
         v.key(.Escape, ui.Mods {}, .Reader { msg: .Close })

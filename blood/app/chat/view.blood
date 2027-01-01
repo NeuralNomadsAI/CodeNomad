@@ -12,31 +12,6 @@ const CARD_H: f32 = 26.0
 /// The colour between two messages.
 const RULE: f32 = 1.0
 
-priv fn face(size: f32, slot: u8, line: f32) -> ui.Font { ui.Font { size_pt: size, face: slot, explicit_face: true, line_height: line } }
-
-pub fn faces() -> cn.richtext.Faces {
-    let body = cn.theme.font(.Body)
-    let line = body.line_height
-    let mono = cn.theme.font(.MonoSmall)
-    cn.richtext.Faces {
-        body, strong: ui.Font { face: ui.FACE_SEMIBOLD, ..body }, em: ui.Font { face: ui.FACE_MEDIUM, ..body }, strong_em: ui.Font { face: ui.FACE_SEMIBOLD, ..body }
-        inline: ui.Font { line_height: line, ..mono }, small: cn.theme.font(.Label), code: mono, code_strong: mono
-        h1: face(18.0, ui.FACE_SEMIBOLD, 26.0), h2: face(16.0, ui.FACE_SEMIBOLD, 24.0), h3: face(14.0, ui.FACE_SEMIBOLD, 21.0)
-        h4: face(13.0, ui.FACE_SEMIBOLD, line), h5: face(13.0, ui.FACE_SEMIBOLD, line), h6: face(13.0, ui.FACE_SEMIBOLD, line)
-    }
-}
-
-pub fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
-    let c = t.c
-    cn.richtext.Inks {
-        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
-        quote: c.text_secondary, marker: c.text_secondary, select: cn.theme.glass(c.surface_canvas, c.accent, 0.30)
-        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
-        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
-        table_line: c.border_base, table_head: c.surface_secondary, tints: []
-    }
-}
-
 /// The room a page leaves around its text for what `around` draws.
 pub fn room_of(i: Item, open: bool) -> ui.Insets {
     let end = if i.last { RULE } else { 0.0 }
@@ -72,8 +47,8 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             }
         } else {
             if s.fonts is .Some(f) {
-                let look = inks(t)
-                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, p, r, mut v) }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Text { ev } })
+                let look = cn.app.rich.inks(t)
+                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, p, r, mut v) }, { page, block, mut v => cn.app.rich.code_head(mut v, t, s.doc.pages[page].blocks[block].lang, .Code { page, block }) }, { move ev => .Text { ev } })
             }
             if talk.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0) {
                 v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
@@ -159,6 +134,12 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
                     let look = cn.theme.IconButtonLook { side: t.target(24.0), kind: if a.danger { .Danger } else { .Action }, disabled: a.off }
                     cn.theme.icon_button(mut v, t, "${a.what}", t.tr(a.name), a.icon, look, .Do { id: i.id.clone(), what: a.what })
                 }
+            }
+        }
+        if i.md.full {
+            let more = if i.md.hidden() <= cn.richtext.REVEAL_UNITS { t.tr("messageBlock.hiddenText.showAll").to_owned() } else { t.fill("messageBlock.hiddenText.showMore", [("count", "${cn.richtext.REVEAL_UNITS}")]) }
+            v.col("rest", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: page.pad.left, bottom: 6.0 } }) { mut v =>
+                cn.theme.button(mut v, t, "more", more, cn.theme.ButtonLook { kind: .Link, size: t.sized(.Small) }, .More { key: i.key.clone() })
             }
         }
         return

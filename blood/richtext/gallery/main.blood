@@ -7,7 +7,7 @@ fn face(pt: f32, slot: u8, line: f32) -> ui.Font { ui.Font { line_height: line, 
 pub fn faces() -> cn.richtext.Faces {
     cn.richtext.Faces {
         body: face(13.4, ui.FACE_REGULAR, 20.0), strong: face(13.4, ui.FACE_SEMIBOLD, 20.0)
-        em: face(13.4, ui.FACE_LIGHT, 20.0), strong_em: face(13.4, ui.FACE_MEDIUM, 20.0)
+        em: face(13.4, ui.FACE_LIGHT, 20.0), strong_em: face(13.4, ui.FACE_MEDIUM, 20.0), head: face(13.4, ui.FACE_SEMIBOLD, 20.0)
         inline: face(12.0, ui.FACE_MONO, 20.0), small: face(11.5, ui.FACE_REGULAR, 16.0)
         code: face(12.0, ui.FACE_MONO, 19.0), code_strong: face(12.0, ui.FACE_MONO, 19.0)
         h1: face(20.0, ui.FACE_SEMIBOLD, 28.0), h2: face(17.0, ui.FACE_SEMIBOLD, 24.0)
@@ -26,7 +26,8 @@ pub fn inks() -> cn.richtext.Inks {
         quote_back: hex(0x2A2D31u32), quote_bar: hex(0x5A5E66u32), rule: hex(0x44474Du32)
         table_line: hex(0x44474Du32), table_head: hex(0x2A2D31u32), box_line: hex(0x6A6E76u32), done: hex(0x3D7BFFu32), tick: hex(0xFFFFFFu32)
         diff: cn.richtext.DiffInks {
-            number: hex(0x6A6E76u32), added: hex(0x6CC070u32), removed: hex(0xE57373u32), skip: hex(0x8A8F98u32)
+            number: hex(0x6A6E76u32), added_number: hex(0x6CA070u32), removed_number: hex(0xB57373u32), added: hex(0x6CC070u32), removed: hex(0xE57373u32), skip: hex(0x8A8F98u32)
+            added_gutter: hex(0x21402Au32), removed_gutter: hex(0x4A2928u32)
             added_back: hex(0x1B2E20u32), removed_back: hex(0x35201Fu32), added_word: hex(0x2F6B3Au32), removed_word: hex(0x7A3330u32)
             skip_back: hex(0x24272Cu32), blank_back: hex(0x1B1D20u32)
         }

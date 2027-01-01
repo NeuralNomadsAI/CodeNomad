@@ -14,6 +14,8 @@ pub struct Faces {
     strong: ui.Font
     em: ui.Font
     strong_em: ui.Font
+    /// The first row of a table.
+    head: ui.Font
     /// Code inside a sentence.
     inline: ui.Font
     small: ui.Font
@@ -44,7 +46,7 @@ pub struct Fonts { priv host: u64, priv cuts: Vec<Cut> }
 pub fn Fonts.new(host: u64, f: Faces) -> Fonts needs { ui.WindowHost } {
     let all: Vec<ui.Font> = [
         f.body, f.strong, f.em, f.strong_em, f.inline, f.small, f.code, f.code_strong,
-        f.h1, f.h2, f.h3, f.h4, f.h5, f.h6,
+        f.h1, f.h2, f.h3, f.h4, f.h5, f.h6, f.head,
     ]
     let cuts: Vec<Cut> = []
     for font in all {
@@ -72,7 +74,7 @@ pub const INLINE_CODE: u8 = 16u8
 /// The run is the formula `Block.maths[tint]`; its text is the source, which is what gets copied.
 pub const ATOM: u8 = 32u8
 pub const FAINT: u8 = 64u8
-/// A heading of a table: the strong face in the usual colour.
+/// A heading of a table: its own face in the usual colour.
 pub const HEAD: u8 = 128u8
 
 /// The words a diff marks, and what reversed or hidden terminal text takes.
@@ -137,6 +139,8 @@ pub struct Block {
     table: u32 = 0u32
     align: ui.TextAlign = ui.TextAlign.Left
     rule: bool = false
+    /// The colour of its strong words, or of itself when a heading: 0 for the usual one, or `ink(i)`.
+    accent: u32 = 0u32
     /// One for each line of the text of a diff.
     rows: Vec<Row> = []
     /// Shows each line's number, from 1: a file.
@@ -172,7 +176,7 @@ fn Fonts.cut(f: Fonts, role: Role, flags: u8) -> Cut {
     let i = match role {
         .Code => if flags & STRONG != 0u8 { 7u64 } else { 6u64 },
         _ if flags & INLINE_CODE != 0u8 => 4u64,
-        .Body => if flags & HEAD != 0u8 { 1u64 } else { (flags & 3u8).to_u64() },
+        .Body => if flags & HEAD != 0u8 { 14u64 } else { (flags & 3u8).to_u64() },
         .Small => 5u64,
         .H1 => 8u64, .H2 => 9u64, .H3 => 10u64, .H4 => 11u64, .H5 => 12u64, .H6 => 13u64,
     }
@@ -357,7 +361,7 @@ fn Block.gutter_of(b: Block, f: Fonts) -> f32 {
     num * n + mark
 }
 
-/// The width of one column of line numbers, the mark's, and how many columns there are.
+/// The width of one column of line numbers, the space after them, and how many columns there are.
 fn Block.columns(b: Block, f: Fonts) -> (f32, f32, f32) {
     let step = std.f32.max(f.cut(.Code, 0u8).step, 1.0)
     let most = if b.numbered { b.text.count("\n") + 1u64 } else { 0u64 }
@@ -369,7 +373,7 @@ fn Block.columns(b: Block, f: Fonts) -> (f32, f32, f32) {
     }
     let digits = std.num.max(std.text.decimal_len(most), 3u64).to_f32()
     let n: f32 = (if old { 1.0 } else { 0.0 }) + (if new || b.numbered { 1.0 } else { 0.0 })
-    (digits * step + 10.0, if b.rows.len() > 0u64 { 2.0 * step + 4.0 } else { 6.0 }, n)
+    (digits * step + 16.0, if b.rows.len() > 0u64 { 12.0 } else { 6.0 }, n)
 }
 
 fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32, row: u32) -> f32 {

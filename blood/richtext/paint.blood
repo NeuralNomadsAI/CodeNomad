@@ -32,14 +32,18 @@ pub struct Inks {
 /// The colours of a diff. One left out is not drawn.
 @derive(Copy)
 pub struct DiffInks {
-    /// Line numbers, and the marks of the lines.
+    /// Line numbers, and the bar at the edge of a changed line.
     number: ui.Color = ui.Color.clear()
+    added_number: ui.Color = ui.Color.clear()
+    removed_number: ui.Color = ui.Color.clear()
     added: ui.Color = ui.Color.clear()
     removed: ui.Color = ui.Color.clear()
     skip: ui.Color = ui.Color.clear()
-    /// Behind a line, and behind its changed words.
+    /// Behind a line, behind its number, and behind its changed words.
     added_back: ui.Color = ui.Color.clear()
     removed_back: ui.Color = ui.Color.clear()
+    added_gutter: ui.Color = ui.Color.clear()
+    removed_gutter: ui.Color = ui.Color.clear()
     added_word: ui.Color = ui.Color.clear()
     removed_word: ui.Color = ui.Color.clear()
     skip_back: ui.Color = ui.Color.clear()
@@ -60,12 +64,12 @@ fn Inks.tint(k: Inks, t: u32, usual: ui.Color) -> ui.Color {
 
 fn Inks.of(k: Inks, b: Block, run: Run) -> ui.Color {
     let usual = if run.link > 0u32 { k.link }
-        else if run.flags & (STRONG | INLINE_CODE) == STRONG && !(b.role is .Code) { k.strong }
+        else if run.flags & (STRONG | INLINE_CODE) == STRONG && !(b.role is .Code) { k.tint(b.accent, k.strong) }
         else {
             match b.role {
                 .Code => k.code,
                 .Body | .Small => if b.bars.len() > 0u64 { k.quote } else { k.text },
-                _ => k.heading,
+                _ => k.tint(b.accent, k.heading),
             }
         }
     let c = if run.flags & ATOM != 0u8 { usual } else { k.tint(run.tint, usual) }
@@ -208,15 +212,22 @@ fn Block.paint_rows<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, left:
         let r = if b.numbered { Row { new: l.row + 1u32 } } else { b.rows.get(l.row.to_u64()) ?? Row {} }
         let bottom = if i + 1u64 < b.lines.len() { b.lines[i + 1u64].y } else { b.h }
         let back = match r.kind { .Same => ui.Color.clear(), .Added => d.added_back, .Removed => d.removed_back, .Skip => d.skip_back, .Blank => d.blank_back }
-        if !(r.kind is .Same) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, oy + l.y, right - left, bottom - l.y), fill: back }) }
+        let (gutter, bar, number) = match r.kind {
+            .Added => (d.added_gutter, d.added, d.added_number),
+            .Removed => (d.removed_gutter, d.removed, d.removed_number),
+            _ => (back, back, d.number),
+        }
+        if !(r.kind is .Same) {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ox - mark, oy + l.y, right - ox + mark, bottom - l.y), fill: back })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, oy + l.y, ox - mark - left, bottom - l.y), fill: gutter })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, oy + l.y, 3.0, bottom - l.y), fill: bar })
+        }
         if i == 0u64 || b.lines[i - 1u64].row != l.row {
             let top = oy + l.y + l.base - cut.rise - cut.line / 2.0
             let x = ox - b.gutter
             let font = ui.Font { align: ui.TextAlign.Right, ..cut.font }
-            if r.old > 0u32 && !(r.kind is .Skip) { let _ = v.paint_text("${r.old}", ui.PaintText { at: ui.Rect.new(x, top, num - 10.0, cut.line), color: d.number, font }) }
-            if r.new > 0u32 { let _ = v.paint_text("${r.new}", ui.PaintText { at: ui.Rect.new(x + num * (n - 1.0), top, num - 10.0, cut.line), color: d.number, font }) }
-            let sign = match r.kind { .Added => "+", .Removed => "−", _ => "" }
-            if sign.len() > 0u64 { let _ = v.paint_text(sign, ui.PaintText { at: ui.Rect.new(ox - mark, top, mark, cut.line), color: if r.kind is .Added { d.added } else { d.removed }, font: cut.font }) }
+            if r.old > 0u32 && !(r.kind is .Skip) { let _ = v.paint_text("${r.old}", ui.PaintText { at: ui.Rect.new(x, top, num - 8.0, cut.line), color: number, font }) }
+            if r.new > 0u32 { let _ = v.paint_text("${r.new}", ui.PaintText { at: ui.Rect.new(x + num * (n - 1.0), top, num - 8.0, cut.line), color: number, font }) }
         }
         i += 1u64
     }

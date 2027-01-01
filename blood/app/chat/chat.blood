@@ -80,6 +80,10 @@ pub enum Msg {
     Latest
     Retry
     Turn { key: str }
+    /// Shows more of a long text.
+    More { key: str }
+    /// Copies a code block.
+    Code { page: u64, block: u64 }
     /// From the timeline and the history search: bring this block on screen.
     Show { target: cn.app.Target }
     /// A tool's card.
@@ -214,6 +218,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if !s.turned.remove(key) { let _ = s.turned.insert(key) }
             s.all = true
         }
+        .More { key } => if s.items.find_index({ i => i.key == key }) is .Some(i) && i < s.doc.pages.len() {
+            s.items[i].md.reveal(mut s.doc.pages[i])
+            set_room(s.items[i], true, mut s.doc.pages[i])
+        }
+        .Code { page, block } => if s.doc.pages.get_view(page) is .Some(p) && p.blocks.get_view(block) is .Some(b) { fx.act(.CopyText { text: b.text.clone() }) }
     }
 }
 
@@ -373,7 +382,8 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     size = size || s.doc.width != room.w || s.doc.view_h != room.h
     if s.fonts is .None || s.host != host {
         s.host = host
-        s.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
+        s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
+        s.doc.space = cn.app.rich.space()
         s.doc.refont()
         size = true
     }
@@ -593,6 +603,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
         if kept {
             now[k].sig = s.items[at].sig
             now[k].tall = s.items[at].tall
+            now[k].md = std.mem.replace(mut s.items[at].md, cn.richtext.Markdown {})
             // Its message did not change.
             if own && !s.all && s.items[at].rev == now[k].rev {
                 set_room(now[k], open, mut s.doc.pages[at])
@@ -600,9 +611,10 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
             }
         }
         let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
-        if kept { fill(text, open, mut now[k], mut s.doc.pages[at]) } else {
+        let live = own && !t.rows[r].completed
+        if kept { fill(text, open, live, mut now[k], mut s.doc.pages[at]) } else {
             let page = cn.richtext.Page {}
-            fill(text, open, mut now[k], mut page)
+            fill(text, open, live, mut now[k], mut page)
             pages.push(move page)
         }
     }
@@ -627,11 +639,21 @@ priv fn set_room(i: Item, open: bool, mut p: cn.richtext.Page) {
 }
 
 /// Builds a page again when its text changed.
-priv fn fill(text: str, open: bool, mut i: Item, mut p: cn.richtext.Page) {
+priv fn fill(text: str, open: bool, live: bool, mut i: Item, mut p: cn.richtext.Page) {
+    let sig = std.hash.wyhash(std.bytes.of_str(text).view_of(), if live { 2 } else { 1 })
+    if sig != i.sig {
+        i.sig = sig
+        if i.show is .Words { .. } || i.show is .Queued {
+            if i.md.source.is_empty() && i.is_user() { i.md.look = cn.richtext.Look { para: 0.0, blank_lines: true, accent: cn.app.rich.USER } }
+            i.md.follow(mut p, text, live && !i.is_user())
+        } else if i.show is .Shell {
+            p.blocks = if text.is_empty() { [] } else { cn.richtext.terminal_page(false, true).blocks.clone() }
+            if !text.is_empty() {
+                let term = cn.richtext.Terminal {}
+                term.push(mut p, text.trim_end())
+            }
+        } else { p.blocks = if text.is_empty() { [] } else { [cn.richtext.Block.plain(.Small, text.clone())] } }
+        p.touch()
+    }
     set_room(i, open, mut p)
-    let sig = std.hash.wyhash(std.bytes.of_str(text).view_of(), 1)
-    if sig == i.sig { return }
-    i.sig = sig
-    let plain = i.show is .Shell
-    refill(mut p, if text.is_empty() { [] } else { blocks(text, if i.show is .Reasoning { .. } { .Small } else { .Body }, plain) })
 }

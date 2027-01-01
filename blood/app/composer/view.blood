@@ -8,7 +8,7 @@ pub fn faces() -> cn.richtext.Faces {
     let body = cn.theme.font(.Body)
     let mono = cn.theme.font(.MonoSmall)
     cn.richtext.Faces {
-        body, strong: body, em: body, strong_em: body, inline: body, small: cn.theme.font(.Small), code: mono, code_strong: mono
+        body, strong: body, em: body, strong_em: body, head: body, inline: body, small: cn.theme.font(.Small), code: mono, code_strong: mono
         h1: body, h2: body, h3: body, h4: body, h5: body, h6: body
     }
 }

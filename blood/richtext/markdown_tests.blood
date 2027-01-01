@@ -1,5 +1,18 @@
 namespace cn.richtext
 
+test "following a text that grows, changes and settles shows what reading it whole does" {
+    let m = Markdown {}
+    let p = Page {}
+    let steps: [(str, bool); 6] = [
+        ("# A", true), ("# A title\n\nOne", true), ("# A title\n\nOne two\n\n```rust\nfn a", true),
+        ("# Another\n\nOne", true), ("# Another\n\nOne two", false), ("# Another\n\nOne two, edited", false),
+    ]
+    for (text, live) in steps {
+        m.follow(mut p, text, live)
+        assert p.text() == markdown(text).text() && m.live == live
+    }
+}
+
 /// One line a block: its place in the lists and quotations, its style runs, its text.
 fn shape(p: Page) -> str {
     let out = ""

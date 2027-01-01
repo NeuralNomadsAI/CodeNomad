@@ -24,6 +24,8 @@ pub struct Look {
     blank_lines: bool = false
     line: f32 = 20.0
     colors: bool = true
+    /// `Block.accent` of all it makes.
+    accent: u32 = 0u32
 }
 
 /// UTF-16 units shown before the reader asks for more (`dev-docs/TEXT_DISPLAY_BOUNDS.md`).
@@ -88,6 +90,19 @@ pub fn Markdown.hidden(m: Markdown) -> u64 { units(m.source[m.shown..m.source.le
 pub fn Markdown.push(mut m: Markdown, mut p: Page, piece: str) {
     m.source.push(piece)
     if !m.full { m.show(mut p) }
+}
+
+/// Shows `text`, which grew, changed or came whole; `live` while more may come. What it only adds
+/// to the text before costs as much as `push`.
+pub fn Markdown.follow(mut m: Markdown, mut p: Page, text: str, live: bool) {
+    let same = text.len() >= m.source.len() && text.starts_with(m.source) && (m.live || text.len() == m.source.len())
+    if !same {
+        m = Markdown { look: m.look, limit: m.limit, diagrams: m.diagrams }
+        p.blocks.clear()
+        p.tables.clear()
+    }
+    if text.len() > m.source.len() { m.push(mut p, text[m.source.len()..text.len()]) }
+    if m.live && !live { m.finish(mut p) }
 }
 
 pub fn Markdown.finish(mut m: Markdown, mut p: Page) {
@@ -232,6 +247,7 @@ fn Reader.gap(r: Reader, p: Page, above: f32) -> f32 {
 fn Reader.put(mut r: Reader, mut p: Page, move b: Block, above: f32, below: f32) {
     b.gap = r.gap(p, above)
     b.indent = r.x()
+    b.accent = r.look.accent
     b.marker = r.marker.clone()
     r.marker = ""
     if b.marker.len() > 0u64 { b.join = .Line }
@@ -373,6 +389,7 @@ fn Reader.table(mut r: Reader, mut p: Page, batch: md.Batch, mut inlines: md.Inl
         }
         rows += 1u64
     }
+    for i in first..p.blocks.len() { p.blocks[i].accent = r.look.accent }
     p.tables.push(Table { first, cols, rows, gap, indent: r.x() })
     r.below = r.look.table
 }

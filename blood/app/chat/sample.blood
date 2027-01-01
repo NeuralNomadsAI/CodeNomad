@@ -33,6 +33,28 @@ pub fn short() -> cn.app.state.Reading {
     cn.app.state.Reading { page: cn.client.history.Page { rows } }
 }
 
+priv fn input(s: str) -> std.json.Value { std.json.Value.parse(s) catch { _ => std.json.Value.Null } }
+
+/// A conversation with everything an answer is written with, for pictures.
+pub fn rich() -> cn.app.state.Reading {
+    let rows: Vec<cn.client.Message> = [
+        message("msg_1", "user", "The session list jumps when a long answer ends.\n\nCan you find **why**, and tell me what `VList` keeps?", [])
+        message("msg_2", "assistant", "", [
+            text("## What happens\n\nThe place is kept as an *offset* from the top of the conversation. When a message **above the view** changes height, everything under it moves by the same amount, see `app/list.blood:42` and [the notes](docs/notes.md).\n\n### The fix\n\n1. Keep the first visible message.\n2. Keep the distance into it:\n   - in points, not in lines;\n   - from its top.\n3. Place the list again after each layout.\n\n```rust\n/// Where the view stands.\npub struct Anchor {\n    row: usize,\n    within: f32, // points\n}\n\nfn place(list: &mut List, at: Anchor) -> bool {\n    let top = list.rows.top(at.row) + at.within;\n    list.scroll_to(top.max(0.0)) && list.name != \"none\"\n}\n```\n\n> A message that grows *under* the view never moves it.\n\n| Case | Before | After |\n| --- | :---: | ---: |\n| Answer grows | jumps | **still** |\n| Window narrows | jumps | 0.4 ms |\n| `resize` of 2,000 rows | 18 ms | 0.5 ms |\n\n- [x] Long answers\n- [x] Narrow windows\n- [ ] Pictures that load late\n\nThe cost of a frame is $$t = n \\cdot \\frac{h}{r}$$.\n\n---\n\nDone. The tests pass.")
+        ])
+        message("msg_3", "user", "Good. Do it.", [])
+        message("msg_4", "assistant", "", [
+            .Tool(cn.client.content.Tool { id: "call_1", name: "edit", status: "completed", input: input("{\"filePath\":\"/repo/demo/app/list.rs\"}"), metadata: input("{\"diff\":\"--- a/app/list.rs\\n+++ b/app/list.rs\\n@@ -40,7 +40,8 @@ fn resize\\n fn resize(&mut self, row: usize, h: f32) {\\n     // The view keeps its place.\\n-    let top = self.offset;\\n+    let at = self.anchor();\\n     self.rows.set(row, h);\\n-    self.scroll_to(top);\\n+    self.place(at);\\n+    self.dirty = true;\\n }\\n\"}") })
+            .Tool(cn.client.content.Tool { id: "call_2", name: "bash", status: "completed", input: input("{\"command\":\"cargo test list\"}"), output: "\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m demo v0.1.0\n\u{1b}[1m\u{1b}[32m    Finished\u{1b}[0m test in 2.41s\ntest keeps_its_place ... \u{1b}[32mok\u{1b}[0m\ntest narrows ... \u{1b}[31mFAILED\u{1b}[0m\n" })
+            text("Done. At a new width, the line at the top of the view stays where it was.")
+        ])
+    ]
+    for m in mut rows {
+        m.meta = if m.role == "user" { cn.client.Meta { created: 1_795_887_420_000 } }
+            else { cn.client.Meta { created: 1_795_887_420_000, agent: "build", provider: "openai", model: "gpt-5", variant: "high" } }
+    }
+    cn.app.state.Reading { page: cn.client.history.Page { rows } }
+}
 /// `n` messages of up to a few hundred words, every other one with a tool.
 pub fn long(n: u64) -> cn.app.state.Reading {
     let rows: Vec<cn.client.Message> = []
@@ -55,6 +77,10 @@ pub fn scene(mut r: cn.app.testing.Rig, what: str) {
         r.tell(tab, answer(r, cn.app.state.Reading { page: cn.client.history.Page {} }))
         return
     }
+    // Read again, for the longer answer.
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_2" } } })
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    r.tell(tab, answer(r, rich()))
     let one = cn.client.interruption_receipts.Receipt {
         request_id: "per_1", action: .Some("edit"), resources: ["src/list.blood"], request_message: .None, decision: .Once, origin: .Codenomad, reason: .None
     }

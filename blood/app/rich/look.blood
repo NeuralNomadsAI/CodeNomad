@@ -1,0 +1,162 @@
+/// How every screen shows `cn.richtext`: its fonts, and its colours made from the palette.
+namespace cn.app.rich
+
+/// Where code is read: the diffs of tools and of Git have their own string and key colours.
+@derive(Copy, Eq)
+pub enum Place { Prose, Diff }
+
+/// The `accent` of what the user wrote; the agent's is the usual colour.
+pub const USER: u32 = (cn.richtext.TONES + cn.richtext.TERMINAL_INKS).to_u32() + 1
+
+/// Above a code block: its language and its copy button.
+pub const CODE_HEAD: f32 = 26.0
+
+pub fn space() -> cn.richtext.Space { cn.richtext.Space { panel_x: 8.0, panel_y: 8.0, panel_head: CODE_HEAD } }
+
+priv fn face(size: f32, slot: u8, line: f32) -> ui.Font { ui.Font { size_pt: size, face: slot, explicit_face: true, line_height: line } }
+
+/// `code_line` is the height of a line of code: 18 in a diff and in a tool's card.
+pub fn faces(code_line: f32 = 19.0) -> cn.richtext.Faces {
+    // A little over 13, which reads as wide as the web client's 13.
+    let body = face(13.35, ui.FACE_REGULAR, 20.0)
+    let code = face(12.0, ui.FACE_MONO, code_line)
+    let bold = ui.FACE_SEMIBOLD
+    cn.richtext.Faces {
+        // Strong words stand out by their colour, not by their weight.
+        body, strong: body, em: face(13.35, ui.FACE_MEDIUM, 20.0), strong_em: face(13.35, ui.FACE_MEDIUM, 20.0), head: face(13.0, bold, 19.5)
+        inline: face(12.0, ui.FACE_MONO, 20.0), small: face(11.0, ui.FACE_MONO, 14.0), code, code_strong: code
+        h1: face(16.0, bold, 20.8), h2: face(15.5, bold, 20.15), h3: face(15.0, bold, 19.5)
+        h4: face(14.5, bold, 18.85), h5: face(14.0, bold, 18.2), h6: face(13.5, bold, 17.55)
+    }
+}
+
+pub fn inks(t: cn.theme.Theme, place: Place = .Prose) -> cn.richtext.Inks {
+    let c = t.c
+    let back = c.surface_inset
+    cn.richtext.Inks {
+        text: c.text_primary, strong: c.message_assistant_border, heading: c.text_primary, code: c.text_primary, link: c.accent
+        quote: c.text_secondary, marker: c.text_primary, select: cn.theme.glass(c.surface_canvas, c.accent, 0.30)
+        inline_back: c.surface_muted, panel_back: back, panel_line: c.border_base
+        quote_back: c.surface_muted, quote_bar: c.border_base, rule: c.border_base
+        table_line: c.border_divider, table_head: c.surface_secondary
+        box_line: c.border_strong, done: c.accent, tick: c.text_on_accent
+        diff: cn.richtext.DiffInks {
+            number: c.text_muted, skip: c.text_muted, added: c.success, removed: c.error
+            added_number: mix(c.text_secondary, c.success, 0.7), removed_number: mix(c.text_secondary, c.error, 0.7)
+            added_back: mix(back, c.success, if t.dark { 0.13 } else { 0.10 }), removed_back: mix(back, c.error, if t.dark { 0.13 } else { 0.10 })
+            added_gutter: mix(back, c.success, if t.dark { 0.20 } else { 0.17 }), removed_gutter: mix(back, c.error, if t.dark { 0.20 } else { 0.17 })
+            added_word: mix(back, c.success, if t.dark { 0.32 } else { 0.27 }), removed_word: mix(back, c.error, if t.dark { 0.32 } else { 0.27 })
+            skip_back: mix(back, c.accent, if t.dark { 0.10 } else { 0.06 }), blank_back: mix(back, c.text_primary, if t.dark { 0.03 } else { 0.025 })
+        }
+        tints: tints(t, place)
+    }
+}
+
+/// The colours of `cn.richtext.tone_ink`, of a terminal, then `USER`.
+priv fn tints(t: cn.theme.Theme, place: Place) -> Vec<ui.Color> {
+    let c = t.c
+    let light = lab(c.text_primary).0
+    let (l, chroma): (f32, f32) = if t.dark { (std.f32.clamp(light - 0.16, 0.62, 0.84), 0.10) } else { (std.f32.clamp(light + 0.30, 0.38, 0.52), 0.12) }
+    let (string, key) = if place == .Diff { (tone(l, chroma, 145.0), tone(l, chroma, 255.0)) } else { (c.text_primary, tone(l, chroma, 15.0)) }
+    let out: Vec<ui.Color> = [
+        tone(l, chroma, 305.0), string, cn.theme.over(c.text_secondary, c.text_muted.with_alpha(0.4)), tone(l, chroma, 60.0), tone(l, chroma, 195.0), tone(l, chroma, 255.0), key,
+        c.text_primary, cn.theme.over(c.text_secondary, c.text_primary.with_alpha(0.5)), c.text_secondary, c.success, c.error, tone(l, chroma, 225.0),
+    ]
+    let backs: Vec<ui.Color> = [c.surface_canvas, c.surface_inset, c.surface_secondary]
+    for i in 0..out.len() { out[i] = readable(out[i], backs, t.dark) }
+    // The colours programs expect, whatever the palette.
+    for rgb in [
+        0x000000u32, 0xBB0000, 0x00BB00, 0xBBBB00, 0x0000BB, 0xFF00FF, 0x00BBBB, 0xEEEEEE,
+        0x555555, 0xFF5555, 0x00FF00, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
+    ] { out.push(ui.Color.from_rgb(rgb, 1.0)) }
+    out.push(c.message_user_border)
+    out
+}
+
+/// `c`, moved towards white or black until it stands out 4.5 to 1 on every one of `backs`.
+fn readable(c: ui.Color, backs: [ui.Color], dark: bool) -> ui.Color {
+    if worst(c, backs) >= 4.5 { return c }
+    let end = ui.Color.from_rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.0)
+    let (lo, hi): (f32, f32) = (0.0, 1.0)
+    for _ in 0..16u64 {
+        let mid = (lo + hi) / 2.0
+        if worst(mix(c, end, mid), backs) >= 4.55 { hi = mid } else { lo = mid }
+    }
+    mix(c, end, hi)
+}
+
+fn worst(c: ui.Color, backs: [ui.Color]) -> f32 {
+    let least: f32 = 21.0
+    for b in backs {
+        let (x, y) = (luminance(c) + 0.05, luminance(b) + 0.05)
+        least = std.f32.min(least, if x > y { x / y } else { y / x })
+    }
+    least
+}
+
+fn luminance(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+/// `a` with `t` of the way to `b`, as the eye sees it.
+fn mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    let (x, y) = (lab(a), lab(b))
+    of_lab((x.0 + (y.0 - x.0) * t, x.1 + (y.1 - x.1) * t, x.2 + (y.2 - x.2) * t))
+}
+
+/// OKLab of an opaque colour, whose channels are linear.
+fn lab(c: ui.Color) -> (f32, f32, f32) {
+    let l = std.f32.cbrt(0.41222147 * c.r + 0.53633254 * c.g + 0.05144599 * c.b)
+    let m = std.f32.cbrt(0.21190350 * c.r + 0.68069955 * c.g + 0.10739696 * c.b)
+    let s = std.f32.cbrt(0.08830246 * c.r + 0.28171884 * c.g + 0.62997870 * c.b)
+    (0.21045426 * l + 0.79361779 * m - 0.00407205 * s, 1.97799850 * l - 2.42859221 * m + 0.45059371 * s, 0.02590404 * l + 0.78277177 * m - 0.80867577 * s)
+}
+
+/// The colour of a lightness, a strength and a hue in degrees.
+fn tone(l: f32, chroma: f32, degrees: f32) -> ui.Color {
+    let a = degrees * 0.017453292
+    of_lab((l, chroma * std.f32.cos(a), chroma * std.f32.sin(a)))
+}
+
+fn unit_of(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+fn of_lab(p: (f32, f32, f32)) -> ui.Color {
+    let l = p.0 + 0.39633778 * p.1 + 0.21580376 * p.2
+    let m = p.0 - 0.10556135 * p.1 - 0.06385417 * p.2
+    let s = p.0 - 0.08948418 * p.1 - 1.29148555 * p.2
+    let (l, m, s) = (l * l * l, m * m * m, s * s * s)
+    ui.Color {
+        r: unit_of(4.07674166 * l - 3.30771159 * m + 0.23096993 * s), g: unit_of(-1.26843800 * l + 2.60975740 * m - 0.34131940 * s)
+        b: unit_of(-0.00419609 * l - 0.70341861 * m + 1.70761470 * s), a: 1.0
+    }
+}
+
+/// The language of a code block and the button that copies it, over its panel.
+pub fn code_head<Msg>(mut v: ui.View<Msg>, t: cn.theme.Theme, lang: str, move copy: Msg) {
+    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
+    v.row("head", ui.Box { h: .Fixed(CODE_HEAD), align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, right: 4.0 }, style: bar }) { mut v =>
+        v.text_box("lang", std.text.upper(lang), .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(t.c.text_primary) }))
+        cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeblock.copy.label"), .Copy, cn.theme.IconButtonLook { side: 24.0 }, move copy)
+    }
+}
+
+fn far(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (lab(a), lab(b))
+    std.f32.abs(x.0 - y.0) + std.f32.abs(x.1 - y.1) + std.f32.abs(x.2 - y.2)
+}
+
+test "code reads on every surface of every palette, and a diff's tints keep their order" {
+    for p in cn.theme.PALETTES {
+        for contrast in [false, true] {
+            let t = cn.theme.Theme.new(p.id, p.dark, contrast, false, p.inputs, .En)
+            let backs: Vec<ui.Color> = [t.c.surface_canvas, t.c.surface_inset, t.c.surface_secondary]
+            for place in [Place.Prose, Place.Diff] {
+                let k = inks(t, place)
+                assert k.tints.len() == USER.to_u64()
+                for i in 0..cn.richtext.TONES { assert worst(k.tints[i], backs) >= 4.49 }
+                assert far(k.diff.added_back, k.panel_back) < far(k.diff.added_gutter, k.panel_back) && far(k.diff.added_gutter, k.panel_back) < far(k.diff.added_word, k.panel_back)
+            }
+        }
+    }
+    let c = ui.Color.from_rgb(0x3D7BFF, 1.0)
+    let same = of_lab(lab(c))
+    assert std.f32.abs(same.r - c.r) < 0.002 && std.f32.abs(same.g - c.g) < 0.002 && std.f32.abs(same.b - c.b) < 0.002
+}

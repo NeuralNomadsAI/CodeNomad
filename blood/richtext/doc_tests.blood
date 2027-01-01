@@ -6,7 +6,7 @@ fn face(line: f32) -> ui.Font { ui.Font { line_height: line, ..ui.Font.sized(20.
 fn test_fonts() -> Fonts needs { ui.WindowHost } {
     let a = face(20.0)
     Fonts.new(0u64, Faces {
-        body: a, strong: a, em: a, strong_em: a, inline: a, small: a, code: a, code_strong: a,
+        body: a, strong: a, em: a, strong_em: a, head: a, inline: a, small: a, code: a, code_strong: a,
         h1: a, h2: a, h3: a, h4: a, h5: a, h6: a,
     })
 }

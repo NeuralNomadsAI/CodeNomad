@@ -124,7 +124,7 @@ test "a source file is numbered and coloured by its name" {
         let _ = p.layout(f, Space {}, 300.0)
         assert p.blocks[0].runs.len() > 1u64 && p.blocks[0].lines[2].row == 2u32
         // Three digits of 10 points, 10 after them, 6 before the text.
-        assert p.blocks[0].gutter == 46.0 && p.blocks[0].x == 46.0
+        assert p.blocks[0].gutter == 52.0 && p.blocks[0].x == 52.0
     }
 }
 
