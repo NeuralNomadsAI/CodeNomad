@@ -3,12 +3,27 @@ namespace cn.app.chat.media
 test "a picture is asked for once, until its answer arrives" {
     let s = State {}
     let images = Images {}
-    let source: cn.client.content.PictureSource = .Unavailable
+    let source: cn.client.content.PictureSource = .Inline("bm90ZXM=")
+    s.need(images, 1, "a", "image/png", .Unavailable)
+    assert s.take().is_empty()
     s.need(images, 1, "a", "image/png", source)
     s.need(images, 1, "a", "image/png", source)
     s.need(images, 2, "a", "image/png", source)
     assert s.take().len() == 1
     assert update(mut s, 1, .Failed { key: "a" }) is .Act { act: .Upload { rgba, .. } } && rgba.is_empty()
+    s.need(images, 1, "a", "image/png", source)
+    assert s.take().len() == 1
+}
+
+test "a picture that failed is tried again when the viewer opens it" {
+    let s = State {}
+    let images = Images {}
+    images.all.insert("1:a", Uploaded { id: ui.ImageId.none(), w: 0, h: 0 })
+    let source: cn.client.content.PictureSource = .Inline("bm90ZXM=")
+    s.need(images, 1, "a", "image/png", source)
+    assert s.take().is_empty()
+    let _ = update(mut s, 1, .Open { key: "a" })
+    s.need(images, 1, "a", "image/png", source)
     s.need(images, 1, "a", "image/png", source)
     assert s.take().len() == 1
 }

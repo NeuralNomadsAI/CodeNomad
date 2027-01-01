@@ -68,6 +68,8 @@ pub fn Images.upload(mut i: Images, win: u64, mut sh: ui.Window) -> bool needs {
 pub struct State {
     /// Keys whose bytes are on their way.
     asked: Set<str> = Set.new()
+    /// Opened in the viewer: if its load failed, it is tried once more.
+    again: Set<str> = Set.new()
     /// Loads to start: pictures are noticed while laying out, where no job can be run.
     pending: Vec<Job> = []
     /// How the viewer shows the picture `shown`: magnified, and moved by `x`, `y` points.
@@ -135,7 +137,9 @@ pub fn State.need_file(mut s: State, images: Images, win: u64, key: str, directo
 
 /// Asks for a picture unless it is there or on its way.
 pub fn State.need(mut s: State, images: Images, win: u64, key: str, mime: str, source: cn.client.content.PictureSource) {
-    if images.get(win, key) is .Some(_) || images.waiting(win, key) || s.asked.contains(key) { return }
+    // A large picture of a live message has no source until the message is read again.
+    if source is .Unavailable || images.waiting(win, key) || s.asked.contains(key) { return }
+    if images.get(win, key) is .Some(u) && !(u.id.is_none() && s.again.remove(key)) { return }
     let _ = s.asked.insert(key.clone())
     s.pending.push(.Load { key: key.clone(), mime: mime.clone(), source: source.clone() })
 }
@@ -157,6 +161,7 @@ pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
             .Act { act: .Upload { win, key, rgba: [], w: 0, h: 0 } }
         }
         .Open { key } => {
+            let _ = s.again.insert(key.clone())
             s.shown = key.clone()
             s.zoom = 1.0
             s.x = 0.0

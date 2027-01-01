@@ -9,7 +9,7 @@ const COMPACT_DIFF_W: f32 = 640.0
 const KEPT: u64 = 64
 
 @derive(Copy, Eq)
-pub enum Shape { Text, Terminal, Source, Diff }
+pub enum Shape { Text, Prose, Terminal, Source, Diff }
 
 /// An open section of a card that holds text.
 pub struct Want {
@@ -35,6 +35,8 @@ pub struct Pane {
     /// UTF-16 units the window leaves out.
     hidden: u64 = 0
     pub height: f32 = 0.0
+    /// Space around a page that has no panel of its own.
+    inset: f32 = 0.0
     /// The search its marks are from.
     search: u64 = 0
 }
@@ -74,10 +76,10 @@ fn wanted(s: State, prefs: std.json.Value, message: str, tool: cn.client.content
     if is_subagent(tool) {
         let prompt = first(tool.input, ["prompt"])
         let pk = "$key/prompt"
-        if !prompt.is_empty() && s.is_open(pk, true) { out.push(Want { key: pk, shape: .Text, text: prompt.to_owned() }) }
+        if !prompt.is_empty() && s.is_open(pk, true) { out.push(Want { key: pk, shape: .Prose, text: prompt.to_owned() }) }
         let report = task_output(tool, delivery)
         let ok = "$key/output"
-        if !report.trim().is_empty() && s.is_open(ok, true) { out.push(Want { key: ok, shape: .Text, text: report, lines: 30.0 }) }
+        if !report.trim().is_empty() && s.is_open(ok, true) { out.push(Want { key: ok, shape: .Prose, text: report, lines: 30.0 }) }
         return out
     }
     if tool.name == "execute" {
@@ -169,6 +171,8 @@ fn State.lay(mut s: State, prefs: std.json.Value, move w: Want, width: f32, view
         s.panes[i].hidden = cn.richtext.units(w.text[cut.len()..])
         build(mut s.panes[i], w, cut, split, wrap)
     }
+    s.panes[i].inset = if w.shape == .Prose { 8.0 } else { 0.0 }
+    let width = width - 2.0 * s.panes[i].inset
     if s.fonts is .Some(f) {
         let most: f32 = if w.lines == 0.0 { std.f32.max(std.f32.min(30.0 * LINE, view_h * 0.45), 15.0 * LINE) } else { w.lines * LINE }
         let _ = s.panes[i].doc.layout(f, width, most)
@@ -202,6 +206,10 @@ fn build(mut p: Pane, w: Want, cut: str, split: bool, wrap: bool) {
         return
     }
     p.doc.sel = .None
+    if w.shape == .Prose {
+        p.doc.pages[0] = cn.richtext.markdown(cut, cn.richtext.Look {}, cn.richtext.units(cut))
+        return
+    }
     let whole = cut.len() == w.text.len()
     if w.shape == .Diff && whole {
         let found = cn.richtext.parse_patch(cut, w.path)
@@ -229,7 +237,7 @@ pub fn pane(s: State, t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
     }
     let p: view Pane = s.panes[i]
     let .Some(f) = s.fonts else { return }
-    v.col(key, ui.Box { h: .Fixed(p.height) }) { mut v =>
+    v.col(key, ui.Box { h: .Fixed(p.height + p.inset), pad: ui.Insets.xy(p.inset, p.inset / 2.0) }) { mut v =>
         let k = key.clone()
         p.doc.draw(mut v, "doc", f, cn.app.rich.inks(t, if p.doc.pages[0].blocks.len() > 0 && !p.doc.pages[0].blocks[0].rows.is_empty() { .Diff } else { .Prose }), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Pane { key: k.clone(), ev } })
     }

@@ -63,7 +63,7 @@ fn draw(a: Sample, mut v: ui.View<cn.app.chat.tools.Msg>) {
     let bg = v.style(ui.Style { bg: .Some(a.cx.theme.c.surface_canvas), pad: ui.Insets.all(8.0) })
     v.row("root", ui.Box { h: .Fill, gap: 12.0, align: .Start, style: bg }) { mut v =>
         v.col("left", ui.Box { gap: 10.0 }) { mut v => column(a, a.left, mut v) }
-        v.col("right", ui.Box { gap: 10.0 }) { mut v => column(a, a.right, mut v) }
+        if !a.right.is_empty() { v.col("right", ui.Box { gap: 10.0 }) { mut v => column(a, a.right, mut v) } }
     }
 }
 
