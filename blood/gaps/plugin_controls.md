@@ -1,4 +1,3 @@
-- `post_source` is given an empty integration catalog, which is not fetched or persisted: the native-integration refusals (`global-only`, already loaded) do not apply.
 - OpenCode environment variables from the settings are not applied when finding its cache folder (Git plugin versions).
 - A write checks the connection identity, not a revoked principal or a replaced workspace. The 20 s add deadline is checked between steps; OpenCode reads are not cancelled.
 - A body string with an unpaired surrogate fails JSON parsing (400) instead of answering 403 or 409.

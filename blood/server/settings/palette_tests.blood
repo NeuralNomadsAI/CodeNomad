@@ -1,0 +1,60 @@
+/// The palette and transcript rules of `settings/tests/{palettes,transcript_defaults}.rs`.
+namespace cn.server.settings
+
+priv fn preset(name: str) -> str {
+    let colors: Vec<str> = []
+    for key in ["surfaceBase", "surfaceSecondary", "surfaceMuted", "borderBase", "textPrimary", "textMuted", "accentPrimary",
+        "statusSuccess", "statusWarning", "statusError", "userAccent", "agentAccent", "compactionAccent"] {
+        colors.push("\"$key\":\"#123456\"")
+    }
+    "{\"name\":\"$name\",\"appearance\":\"dark\",\"colors\":{${std.text.join(colors, ",")}}}"
+}
+
+priv fn presets(count: u64) -> str {
+    let out: Vec<str> = []
+    for i in 0..count { out.push("\"p$i\":${preset("P$i")}") }
+    "{\"colorSchemePresets\":{${std.text.join(out, ",")}}}"
+}
+
+test "a deleted palette is neither resurrected nor selected, and no 51st preset is committed" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("palettes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let s = at_folder(std.r#test.TempDir.path(temp).clone(), "config.yaml")
+        let create = "{\"colorSchemePresets\":{\"c1\":${preset("Night")}}}"
+        let delta = "{\"colorSchemePresets\":{\"c1\":{\"colors\":{\"base\":\"#181818\"}}},\"activeColorSchemePresetId\":\"c1\",\"appearancePreferences\":{\"dark\":{\"presetId\":\"c1\"}}}"
+        assert save(s, .State, "ui", create) != "409" && save(s, .State, "ui", delta) != "409"
+        let deleted = save(s, .State, "ui", "{\"colorSchemePresets\":{\"c1\":null},\"activeColorSchemePresetId\":null,\"appearancePreferences\":{\"dark\":{\"presetId\":null}}}")
+        assert deleted != "409" && save(s, .State, "ui", delta) == "409"
+        assert save(s, .State, "ui", "{\"activeColorSchemePresetId\":\"c1\"}") == "409"
+
+        assert save(s, .State, "ui", presets(49)) != "409"
+        assert save(s, .State, "ui", "{\"colorSchemePresets\":{\"a\":${preset("a")}}}") != "409"
+        let before = read(s.file(.State))
+        assert save(s, .State, "ui", "{\"colorSchemePresets\":{\"b\":${preset("b")}}}") == "409"
+        assert read(s.file(.State)) == before
+        // A full library still allows edits and deletions.
+        assert save(s, .State, "ui", "{\"colorSchemePresets\":{\"a\":{\"name\":\"Edited\"}}}") != "409"
+        assert save(s, .State, "ui", "{\"colorSchemePresets\":{\"a\":null}}") != "409"
+    }
+}
+
+test "switching a legacy transcript preset to custom keeps what it showed" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("transcript")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let s = at_folder(std.r#test.TempDir.path(temp).clone(), "config.yaml")
+        let _ = save(s, .Config, "ui", "{\"settings\":{\"toolCallExpansionDefaults\":{\"preset\":\"everything\"}}}")
+        let first = json(save(s, .Config, "ui", "{\"settings\":{\"toolCallExpansionDefaults\":{\"preset\":\"custom\",\"tools\":{\"read\":\"collapsed\"}}}}"))
+        let chosen = at(first, "settings")
+        assert text_of(chosen, "toolGroupVisibility") == .Some("expanded".clone()) && !has(chosen, "usageMetricsExpansion")
+        let defaults = at(chosen, "toolCallExpansionDefaults")
+        assert at(at(defaults, "tools"), "read").as_str() == .Some("collapsed")
+        assert at(at(defaults, "tools"), "bash").as_str() == .Some("expanded")
+        assert text_of(defaults, "thinking") == .Some("collapsed".clone())
+        // A later edit of one tool keeps the other.
+        let second = json(save(s, .Config, "ui", "{\"settings\":{\"toolCallExpansionDefaults\":{\"preset\":\"custom\",\"tools\":{\"skill\":\"hidden\"}}}}"))
+        let tools = at(at(at(second, "settings"), "toolCallExpansionDefaults"), "tools")
+        assert at(tools, "read").as_str() == .Some("collapsed") && at(tools, "skill").as_str() == .Some("hidden")
+    }
+}

@@ -1,0 +1,48 @@
+/// Saves made over the routes reach every open interface. In `events`' namespace to read its feed.
+namespace cn.server.events
+
+/// Authorizes any session: a global entry only needs the conversation to have an owner.
+priv layer Owned(folder: str): cn.server.memory.Projects {
+    fn ui_folder(context: std.json.Value) -> Result<str, cn.server.memory.MemoryError> { .Ok(folder.clone()) }
+    fn session_folder(session: str) -> Result<str, cn.server.memory.MemoryError> { .Ok(folder.clone()) }
+}
+
+/// A global entry made by the agent's `memory` tool.
+priv fn remembered(app: cn.server.App, env: Vec<(str, str)>) -> Result<str, str> needs { cn.server.Machine } {
+    let store = cn.server.memory.Store.new(app.settings.location.base, cn.server.memory.git_environment(env))
+    let input = cn.server.settings.json("{\"action\":\"save\",\"scope\":\"global\",\"title\":\"T\",\"type\":\"fact\",\"text\":\"y\"}")
+    provide { Owned(app.settings.location.base.clone()) } {
+        cn.server.memory.tool_call(app.settings, store, "ses_1", input, "2027-01-01T00:00:00.000Z", { => false })
+    }
+}
+
+test "saved owners and memory writes are told to every open interface, without secrets" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("broadcast")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        // Memory runs git, which needs the environment.
+        let app = cn.server.App.new(.{ data: std.r#test.TempDir.path(temp).clone(),
+            env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let reader = app.feed.both.with({ mut b => b.hub.subscribe(true) })
+        let json = [("content-type", "application/json")]
+        let _ = cn.server.call(app, "PATCH", "/api/storage/config/server", json,
+            "{\"speech\":{\"apiKey\":\"secret-value\"}}")
+        let _ = cn.server.call(app, "PATCH", "/api/storage/state/ui", json, "{\"recentFolders\":[]}")
+        let _ = cn.server.call(app, "PUT", "/api/memory/settings", json, "{\"enabled\":true}")
+        let all = heard(app, reader, "memory.changed")
+        for mark in ["storage.configChanged", "storage.stateChanged", "memory.changed"] {
+            if !all.contains(mark) { std.test.assert_eq_str(mark, all, "told") }
+        }
+        assert !all.contains("secret-value")
+        // The interface only edits or deletes, so the agent's tool makes the entry it deletes.
+        let made = remembered(app, app.launch.env.clone())
+        let entry = cn.server.settings.json(match made { .Ok(text) => text.clone(), .Err(message) => message.clone() })
+        let id = cn.server.settings.text_of(entry, "id") ?? ""
+        let revision = cn.server.settings.text_of(entry, "revision") ?? ""
+        let gone = cn.server.call(app, "POST", "/api/memory", json,
+            "{\"operation\":{\"action\":\"delete\",\"scope\":\"global\",\"id\":\"$id\",\"revision\":\"$revision\"}}")
+        assert gone.status == 200
+        assert heard(app, reader, "memory.changed").contains("memory.changed")
+    }
+}

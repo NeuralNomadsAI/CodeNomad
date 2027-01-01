@@ -46,8 +46,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         let env = environment(app, id)
         if get { reply(mut ex, cn.server.plugin_controls.routes.get_controls(env, ex.query)) }
         if patch { reply(mut ex, cn.server.plugin_controls.routes.patch_controls(env, app.open, body)) }
-        // The published integration catalog is not fetched yet.
-        if post { reply(mut ex, cn.server.plugin_controls.routes.post_source(env, app.open, body, [])) }
+        if post {
+            let catalog = if link.is_some() { cn.server.integrations.published(app, false).entries } else { [] }
+            reply(mut ex, cn.server.plugin_controls.routes.post_source(env, app.open, body, catalog))
+        }
         if delete { reply(mut ex, cn.server.plugin_controls.routes.delete_source(env, app.open, body)) }
     }
     true

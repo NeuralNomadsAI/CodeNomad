@@ -49,6 +49,7 @@ test "the mounted routes read and edit a workspace's files through the OpenCode 
             opencode: cli.binary.clone(),
         })
         defer app.close()
+        app.integrations.releases = ""
         let opening = cn.server.workspaces.Opening {
             id: "w".clone(), path: project.clone(), binary: cli.binary.clone(),
             location: std.json.Value.parse("{\"directory\":\"native\"}")?,
