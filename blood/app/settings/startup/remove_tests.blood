@@ -19,7 +19,7 @@ test "only a closed profile which is neither the default nor the open one is del
         assert cn.app.platform.data_profiles.write_choice(p.choices_dir(), key, "work")
         let open = folder_of(p, "open")
         for (name, outcome) in [
-            ("stable", Removal.Failed), ("open", .Failed), ("held", .InUse), ("../work", .Failed), ("missing", .Failed), ("work", .Removed),
+            ("stable", Removal.Failed), ("open", .Failed), ("held", .InUse), ("../work", .Failed), ("never-opened", .Removed), ("work", .Removed),
         ] {
             assert remove_profile(p, name, open) == outcome
         }

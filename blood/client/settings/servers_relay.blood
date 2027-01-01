@@ -48,7 +48,10 @@ pub fn admit_profile(host: cn.client.Backend, profile: RemoteServerProfile) -> A
     if reply.status == 404 || reply.status == 426 { fail .Refused }
     if reply.status == 401 { fail .Unauthorized }
     if !reply.is_ok() {
-        if reply.status == 502 && profile_failure(reply) == .PinMismatch { fail .PinMismatch }
+        // 409 `needs_credentials`: the host holds no credential the server takes.
+        let why: ServerError = if reply.status == 502 || reply.status == 409 { profile_failure(reply) } else { .Unreachable }
+        if why == .PinMismatch { fail .PinMismatch }
+        if why == .Auth { fail .Unauthorized }
         fail .Unreachable
     }
     let proofs = reply.headers.get_all(PROOF_HEADER)

@@ -64,6 +64,16 @@ pub fn keep_server(stopping: || -> bool, tell: |move Report| -> ()) needs { std.
     }
 }
 
+/// A new session on this application's own server, once it ended this window's (Rust `ReauthRequired`).
+pub fn renew_session() -> Option<cn.client.Backend> needs { std.sys.Env, std.sys.Fs, std.sys.Process, cn.client.Api } {
+    let tried = try { plan()? }
+    let .Ok(config) = move tried else { return .None }
+    match cn.app.platform.host.renew(config.data_dir()) {
+        .Renewed { host } => .Some(host.backend)
+        _ => .None
+    }
+}
+
 fn plan() -> cn.app.platform.host.LaunchConfig needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { cn.app.platform.host.Error } {
     let chosen = profile()?
     let application = try { std.sys.Process.self_path()? } catch { _ => "" }

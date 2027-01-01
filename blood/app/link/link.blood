@@ -21,6 +21,8 @@ pub enum Msg {
     Retry
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
     Down { why: str }
+    /// The server ended this window's session.
+    Expired
     /// This application's server was replaced by another one.
     Replaced { backend: cn.client.Backend }
     Refused { attempt: u64, error: cn.client.Error }
@@ -43,6 +45,8 @@ pub enum Job {
     Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
     Listen { backend: cn.client.Backend, server: str = "" }
     Reopen { backend: cn.client.Backend, tab: u64, path: str, name: str, claim: str }
+    /// A new session on this application's own server, from the host.
+    Renew
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -82,6 +86,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if why == "unauthorized" { fx.act(.Tell { msg: .Launcher { msg: .SignedOut } }) }
             fx.act(.SetLink { link: .Failed { why: if why == "unauthorized" { "" } else { why } }, backend: .None })
             fx.after(RETRY_MS, .Retry)
+        }
+        // A new password ends every session; our own server signs this window in again.
+        .Expired => if s.address.is_empty() {
+            fx.leave("events")
+            fx.act(.SetLink { link: .Connecting, backend: .None })
+            fx.run(.Renew)
+        } else {
+            update(mut s, cx, .Down { why: "unauthorized" }, mut fx)
         }
         // The tabs and what they hold stay; their folders are opened there again.
         .Replaced { backend } => {
@@ -156,11 +168,15 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs, std.sys.Random } {
+pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match move job {
         .Open { address, attempt, store } => reach(address, attempt, store, tell)
         .Listen { backend, server } => listen(backend, server, live, tell)
         .Reopen { backend, tab, path, name, claim } => tell(try { .Reopened { tab, opened: cn.app.launcher.create_workspace(backend, path, name, claim)? } } catch { error => .NotReopened { tab, error } })
+        .Renew => tell(match cn.app.platform.boot.renew_session() {
+            .Some(b) => try { read(b)? } catch { e => .Down { why: e.message() ?? "$e" } }
+            .None => .Down { why: "unauthorized" }
+        })
     }
 }
 
@@ -188,7 +204,7 @@ priv fn listen(b: cn.client.Backend, server: str, live: cn.client.stream.Live, t
             .Skipped => tell(.Heard { event: .Gap, server: server.clone() })
             .Closed { auth_expired } => {
                 // A saved server signed out goes offline alone; the window's own signs in again.
-                if auth_expired { tell(if server.is_empty() { .Down { why: "unauthorized" } } else { .Stream { up: false, server: server.clone() } }); break }
+                if auth_expired { tell(if server.is_empty() { .Expired } else { .Stream { up: false, server: server.clone() } }); break }
                 tell(.Stream { up: false, server: server.clone() })
                 live.wait(id, 1000)
                 while !std.tasks.scope_cancelled() && live.connect(id, b) is .None { live.wait(id, 1000) }

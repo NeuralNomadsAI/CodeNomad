@@ -32,12 +32,16 @@ pub fn remove_profile(p: cn.app.platform.data_profiles.Profile, name: str, open:
     if name == cn.webview.DEFAULT_PROFILE_KEY || folder == "default" || folder == open { return .Failed }
     try {
         let dir = cn.app.platform.join(p.data_dir, folder)
-        if !(std.sys.Fs.lstat(p.data_dir)?.kind is .Dir && std.sys.Fs.lstat(dir)?.kind is .Dir) { return .Failed }
-        let got = std.sys.Fs.try_lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder))?
-        let .Some(lock) = move got else { return .InUse }
-        defer lock.release()
-        // Links inside are removed, never followed.
-        std.sys.Fs.remove_tree(dir)?
+        if !(std.sys.Fs.lstat(p.data_dir)?.kind is .Dir) { return .Failed }
+        // A profile chosen but never opened has no folder: forgetting the choice is all there is.
+        if std.sys.Fs.exists(dir)? {
+            if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return .Failed }
+            let got = std.sys.Fs.try_lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder))?
+            let .Some(lock) = move got else { return .InUse }
+            defer lock.release()
+            // Links inside are removed, never followed.
+            std.sys.Fs.remove_tree(dir)?
+        }
         // A deleted profile is not what the next launch opens.
         let choices = p.choices_dir()
         let key = cn.app.platform.data_profiles.choice_key(p.config_identity, p.os)
