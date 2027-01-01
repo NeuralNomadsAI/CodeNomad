@@ -1,0 +1,99 @@
+/// The published catalog from a stand-in for GitHub on this computer.
+namespace cn.server.integrations
+
+const CATALOG: str = "{\"schemaVersion\":1,\"integrations\":[{\"id\":\"mail\",\"package\":\"@neuralnomads/opencode-mail\",\"range\":\"^0.1\",\"displayName\":\"OpenCode for Mail\",\"family\":\"api\",\"plugin\":\"neuralnomads.mail\",\"rpc\":\"neuralnomads.mail\",\"summary\":{\"en\":\"Mail\"},\"app\":{\"name\":\"Mail\"},\"docs\":\"https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/mail\",\"status\":\"preview\"}]}"
+
+/// Answers one request on `door` per reply, in order; gives up after 10 seconds.
+priv fn answering(door: std.os.Fd, replies: Vec<str>) needs { std.sys.Net, std.sys.Clock } {
+    for reply in replies {
+        for _ in 0..1000u64 {
+            let found = try std.sys.Net.accept_nonblocking(door)
+            match move found {
+                .Ok(fd) => {
+                    std.sys.Net.set_nonblocking(fd, false) ?? ()
+                    let got = std.bytes.Bytes.new()
+                    while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") {
+                        if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
+                    }
+                    std.sys.Net.send(fd, reply) ?? ()
+                    std.sys.Net.close_quiet(move fd)
+                    break
+                },
+                .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+            }
+        }
+    }
+}
+
+priv fn http_of(status: str, extra: str, body: str) -> str {
+    "HTTP/1.1 $status\r\nconnection: close\r\ncontent-length: ${body.len()}\r\n$extra\r\n$body"
+}
+
+priv fn list_of(asset: str) -> str {
+    http_of("200 OK", "etag: \"one\"\r\n",
+        "[{\"tag_name\":\"catalog-v2\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"catalog.json\",\"url\":\"$asset\",\"id\":7,\"size\":10,\"updated_at\":\"2026-01-01T00:00:00Z\"}]}]")
+}
+
+priv fn summary(view: CatalogView) -> str {
+    "${view.state} ${std.text.join([e.id.clone() for e in view.entries], ",")}"
+}
+
+test "the newest catalog release is downloaded, kept on disk, and shown stale when GitHub is not asked" {
+    let local = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        provide { http.ClientFetch(local) } {
+            let temp = std.r#test.TempDir.with_prefix("cn-integrations")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let data = std.sys.Fs.resolve(temp.path())?
+            let door = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move door)
+            let root = "http://127.0.0.1:${std.sys.Net.local_port(door)?}"
+            let catalog = Catalog.new()
+            defer catalog.close()
+            catalog.releases = "$root/releases"
+            scope {
+                let site = fork {
+                    answering(door, [list_of("$root/asset"), http_of("302 Found", "location: $root/file\r\n", ""),
+                        http_of("200 OK", "", CATALOG)])
+                }
+                let changed = false
+                let view = catalog.view(data, false, mut changed)
+                std.test.assert_eq_str("downloaded", summary(view), "fresh mail")
+                assert changed
+                site.join_ok()
+            }
+            // Fresh enough: nothing answers any more.
+            let again = false
+            std.test.assert_eq_str("cached", summary(catalog.view(data, false, mut again)), "fresh mail")
+            assert !again
+            let offline = Catalog.new()
+            defer offline.close()
+            offline.releases = ""
+            std.test.assert_eq_str("disk", summary(offline.view(data, false, mut again)), "stale mail")
+        }
+    }
+}
+
+test "a catalog asset on another origin is never fetched" {
+    let local = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        provide { http.ClientFetch(local) } {
+            let temp = std.r#test.TempDir.with_prefix("cn-integrations")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let data = std.sys.Fs.resolve(temp.path())?
+            let door = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move door)
+            let root = "http://127.0.0.1:${std.sys.Net.local_port(door)?}"
+            let catalog = Catalog.new()
+            defer catalog.close()
+            catalog.releases = "$root/releases"
+            scope {
+                let site = fork { answering(door, [list_of("http://127.0.0.1:1/asset")]) }
+                let changed = false
+                std.test.assert_eq_str("foreign", summary(catalog.view(data, false, mut changed)), "unavailable ")
+                assert !changed
+                site.join_ok()
+            }
+        }
+    }
+}

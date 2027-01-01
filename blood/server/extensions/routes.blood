@@ -317,6 +317,14 @@ priv fn changed(app: cn.server.App, owner: str, value: std.json.Value) needs { c
     cn.server.publish(app, cn.server.settings.change_event(cn.server.settings.Kind.State, owner, value).encode())
 }
 
+/// After an integrations read: installed panels follow the updates of the `active` plugins at `directory`.
+pub fn follow_active(app: cn.server.App, link: cn.server.opencode.Link, directory: str, active: Set<str>)
+    needs { cn.server.Machine } {
+    let data = app.launch.data.clone()
+    provide { Connected(app, link, std.sys.Clock.now() + PANEL_NS) } {
+        if follow_panels(data, directory, active) { changed(app, "panelScripts", std.json.object().finish()) }
+    }
+}
 priv fn done(key: str) -> Option<std.json.Value> {
     let out = std.json.object()
     out.push(key.clone(), std.json.Value.Bool(true))

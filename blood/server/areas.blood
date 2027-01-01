@@ -33,6 +33,7 @@ pub struct App {
     pub speech: cn.server.speech.Gateway
     pub sessions: cn.server.sessions.State
     pub plugin_controls: cn.server.plugin_controls.Revisions
+    pub integrations: cn.server.integrations.Catalog
     pub diagnostics: std.sync.Mutex<diagnostics.Recent>
     pub direct: cn.server.direct.Live
     pub bridges: cn.server.bridge.Bridges
@@ -69,6 +70,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         speech: cn.server.speech.Gateway.new(),
         sessions: cn.server.sessions.State.new(),
         plugin_controls: cn.server.plugin_controls.Revisions.new(),
+        integrations: cn.server.integrations.Catalog.new(),
         diagnostics: std.sync.Mutex.new(diagnostics.Recent.new()),
         direct: cn.server.direct.Live.new(launch.data),
         bridges: cn.server.bridge.Bridges.new(launch.data),
@@ -107,9 +109,11 @@ pub fn App.close(move app: App) {
         direct,
         plugin_controls: _,
         bridges,
+        integrations,
     } = move app
     cn.server.bridge.Bridges.close(move bridges)
     cn.server.speech.Gateway.close(move speech)
+    cn.server.integrations.Catalog.close(move integrations)
     cn.server.direct.Live.close(move direct)
     cn.server.git_exec.Git.close(move git)
     cn.server.extensions.Jobs.close(move extensions)
@@ -186,6 +190,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if cn.server.settings.config_route(app, mut ex)? { return true }
     if cn.server.opencode_settings.route(app, mut ex)? { return true }
     if cn.server.plugin_controls.route(app, mut ex)? { return true }
+    if cn.server.integrations.route(app, mut ex)? { return true }
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
@@ -210,6 +215,7 @@ pub fn capabilities() -> Vec<str> {
     all.push("plugin-controls")
     all.push("websearch-settings")
     all.push("image-settings")
+    all.push("integrations")
     all
 }
 

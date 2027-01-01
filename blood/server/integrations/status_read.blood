@@ -1,0 +1,136 @@
+/// `GET /api/workspaces/:id/integrations`: the catalog matched against the configuration and runtime `plugin_controls`
+/// reads, plus the `status` answer of each loaded integration.
+namespace cn.server.integrations
+
+const STATUS_NS: u64 = 8_000_000_000
+/// Leaves time for the last ownership check within the client's 30 s deadline.
+const BUDGET_NS: u64 = 24_000_000_000
+
+priv fn scope_of(scope: cn.server.plugin_controls.snapshot.ConfigScope) -> ConfigScope {
+    match scope {
+        .Global => .Global,
+        .Project => .Project,
+        .Other => .Other,
+        .Virtual => .Virtual,
+    }
+}
+
+pub fn inventory_of(snapshot: cn.server.plugin_controls.snapshot.Snapshot) -> Inventory {
+    let sources: Vec<Source> = []
+    for s in snapshot.sources {
+        sources.push(Source {
+            target: s.target.clone(), package: cn.server.plugin_controls.spec.registry_package_name(s.target),
+            plugin_id: s.plugin_id.clone(), scope: scope_of(s.scope), path: s.path.clone(), entry_index: s.entry_index,
+        })
+    }
+    let rules: Vec<Rule> = []
+    for r in snapshot.rules {
+        rules.push(Rule {
+            selector: r.selector.clone(), enabled: r.enabled, scope: scope_of(r.scope), path: r.path.clone(),
+            entry_index: r.entry_index,
+        })
+    }
+    let runtime: Vec<Runtime> = []
+    for entry in snapshot.runtime {
+        let target: Option<str> = .None
+        let version: Option<str> = .None
+        let outdated = false
+        if entry.source is .Package(from, at, _, behind, _) {
+            target = .Some(from.clone())
+            version = at.clone()
+            outdated = behind
+        }
+        runtime.push(Runtime {
+            id: entry.id.clone(), target, version, outdated, failed: entry.failed is .Some(_), rpc: entry.rpc,
+        })
+    }
+    let targets: Vec<Target> = []
+    for t in snapshot.targets {
+        targets.push(Target { scope: t.scope.clone(), path: t.path.clone(), expected_revision: t.expected_revision.clone() })
+    }
+    Inventory { sources, rules, runtime, targets }
+}
+
+/// One request to OpenCode given up at `until`: the status, content type and JSON body when it is one within `max`.
+priv struct Got { status: u64, kind: str, body: Option<std.json.Value> }
+
+priv fn fetched(e: cn.server.opencode_wire.Endpoint, move call: cn.server.opencode_wire.Call, until: u64, max: u64) -> Option<Got>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= until { return .None }
+    let sent = try e.fetch((move call).within((until - now) / 1_000_000 + 1), max)
+    let .Ok(reply) = sent else { return .None }
+    let body: Option<std.json.Value> = .None
+    let value: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+    if value is .Some(v) { body = .Some(v.clone()) }
+    .Some(Got { status: reply.status.to_u64(), kind: reply.headers.get("content-type") ?? "".clone(), body })
+}
+
+priv fn rpc_path(rpc: str, method: str, directory: str) -> str {
+    let path = "/api/rpc/$rpc/$method?location%5Bdirectory%5D="
+    std.enc.push_percent(mut path, directory, .Component)
+    path
+}
+
+priv fn status_of(e: cn.server.opencode_wire.Endpoint, entry: Entry, directory: str, until: u64) -> Read
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let call = cn.server.opencode_wire.json_call(.Post, rpc_path(entry.rpc, "status", directory), "{\"input\":{}}")
+    let .Some(got) = fetched(e, move call, std.num.min(until, std.sys.Clock.now() + STATUS_NS), STATUS_RPC_MAX_BYTES) else {
+        return Read.State { state: "unknown".clone() }
+    }
+    read_status(got.status, got.kind, got.body.clone(), entry)
+}
+
+/// The view, and the plugins whose installed panels follow it.
+pub struct Seen {
+    pub view: std.json.Value
+    pub panels: Vec<str>
+    pub directory: str
+}
+
+/// `.None` when the Location was no longer this workspace's, or the OpenCode was replaced, by the time every answer
+/// had arrived.
+pub fn read_view(env: cn.server.plugin_controls.engine.Env, e: cn.server.opencode_wire.Endpoint,
+    location: cn.server.plugin_controls.engine.RequestLocation, catalog: CatalogView) -> Seen
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Net,
+        std.sys.Poll, std.sys.Clock, std.tasks.Tasks, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let until = std.sys.Clock.now() + BUDGET_NS
+    let identity = cn.server.plugin_controls.engine.Connection.identity()
+    let snapshot = cn.server.plugin_controls.engine.read(env, location)?
+    let inventory = inventory_of(snapshot)
+    let recognitions = recognize(catalog.entries, inventory)
+    let directory = snapshot.location.directory.clone()
+    // Every loaded integration is asked at once, each under its own deadline.
+    let reads: Vec<Read> = []
+    for at in 0..recognitions.len() {
+        let known = local_state(recognitions[at])
+        let failed = match recognitions[at].runtime { .Some(i) => inventory.runtime[i].failed, .None => false }
+        let state = known ?? (if failed { "failed".clone() } else { "unknown".clone() })
+        reads.push(Read.State { state })
+    }
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(u64, Read), std.tasks.NoError>>()
+        for at in 0..recognitions.len() {
+            let failed = match recognitions[at].runtime { .Some(i) => inventory.runtime[i].failed, .None => false }
+            if failed || local_state(recognitions[at]) is .Some(_) { continue }
+            let chosen = recognitions[at].entry
+            tasks.push_linear(fork { (at, status_of(e, catalog.entries[chosen], directory, until)) })
+        }
+        for t in move tasks {
+            let (at, answer) = t.join_ok()
+            reads[at] = move answer
+        }
+    }
+    if cn.server.subagent_depth.Host.owned(env.workspace, directory) != .Some(directory.clone()) {
+        fail cn.server.plugin_controls.engine.refuse(403, "Location is not owned by this workspace")
+    }
+    if cn.server.plugin_controls.engine.Connection.identity() != identity {
+        fail cn.server.plugin_controls.engine.refuse(503, "OpenCode service connection changed")
+    }
+    let at = std.json.object()
+    at.push("directory", std.json.Value.Str(directory.clone()))
+    if snapshot.location.workspace_id is .Some(id) { at.push("workspaceID", std.json.Value.Str(id.clone())) }
+    let view = view_json(at.finish(), catalog.state, catalog.fetched_at.clone(), catalog.entries, recognitions, reads, inventory)
+    Seen { view, panels: active_panel_ids(inventory), directory }
+}

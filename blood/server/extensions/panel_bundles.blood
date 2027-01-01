@@ -55,3 +55,31 @@ pub fn integration_package(p: BundleInstall, directory: str, enable: bool) -> Sc
     let bundle = plugin_bundle(rpc_id, bundle_answer(rpc_id, directory, PANEL_NS)?.view_of())?
     reviewed_bundle(p, move bundle, enable)?
 }
+
+/// Brings each installed panel that an active integration also ships up to its version, where [[may_follow]] needs no
+/// new review. Whether anything changed.
+pub fn follow_panels(data: str, directory: str, active: Set<str>) -> bool needs { Panel, std.sys.Fs, std.sys.Clock } {
+    let read = try read_scripts(data)
+    let .Ok(installed) = move read else { return false }
+    let wanted = follow_wanted(installed.view_of(), .Some(active.clone()))
+    if wanted.is_empty() { return false }
+    let .Some(plugins) = Panel.plugins(directory.clone()) else { return false }
+    let changed = false
+    for rpc_id in bundle_targets(running_plugins(plugins.view_of()).view_of(), .Some(wanted)) {
+        let found = try { plugin_bundle(rpc_id, bundle_answer(rpc_id, directory, PANEL_NS)?.view_of())? }
+        let .Ok(bundle) = move found else { continue }
+        let Bundle { record, .. } = move bundle
+        for current in installed {
+            if current.manifest.id != record.manifest.id || !may_follow(rpc_id, current, record) { continue }
+            // A store held by another write is worth another try; a change meanwhile wins.
+            for _ in 0..5u64 {
+                match try follow_script(data, record.clone(), current.digest.clone()) {
+                    .Ok(_) => { changed = true; break }
+                    .Err(.Busy) => std.sys.Clock.sleep(std.time.millis(200)),
+                    .Err(_) => break,
+                }
+            }
+        }
+    }
+    changed
+}

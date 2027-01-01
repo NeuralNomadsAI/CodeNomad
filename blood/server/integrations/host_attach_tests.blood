@@ -1,0 +1,114 @@
+/// Attaching a native host against a stand-in for OpenCode: what is written to the session, and what is refused.
+namespace cn.server.integrations
+
+const STATUS: str = "{\"output\":{\"contract\":1,\"integration\":{\"id\":\"fixture\",\"version\":\"0.1.0\",\"family\":\"native\",\"spec\":0}}}"
+
+priv layer Here: cn.server.subagent_depth.Host {
+    fn ready(id: str) -> bool { true }
+    fn exists(id: str) -> bool { true }
+    fn owned(id: str, directory: str) -> Option<str> { .Some(directory.clone()) }
+    fn checkout(id: str, location: str) -> Option<str> { .Some(location.clone()) }
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value> { .None }
+}
+
+priv layer Unchanged: cn.server.plugin_controls.engine.Connection {
+    fn identity() -> str { "1".clone() }
+}
+
+priv fn reply(status: str, body: str) -> str {
+    "HTTP/1.1 $status\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: ${body.len()}\r\n\r\n$body"
+}
+
+priv fn record(directory: str) -> str {
+    reply("200 OK", "{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":\"$directory\"},\"metadata\":{\"other\":1}}}")
+}
+
+/// Answers the next request on `door` with each reply in turn, and returns the requests; stops after 2 quiet seconds.
+priv fn opencode(door: std.os.Fd, replies: Vec<str>) -> Vec<str> needs { std.sys.Net, std.sys.Clock } {
+    let seen: Vec<str> = []
+    for answer in replies {
+        let came = false
+        for _ in 0..200u64 {
+            let found = try std.sys.Net.accept_nonblocking(door)
+            match move found {
+                .Ok(fd) => {
+                    std.sys.Net.set_nonblocking(fd, false) ?? ()
+                    let got = std.bytes.Bytes.new()
+                    loop {
+                        let text = std.text.from_utf8_lossy(got.view_of())
+                        if text.contains("\r\n\r\n") && (!text.starts_with("P") || text.ends_with("}")) { break }
+                        if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
+                    }
+                    seen.push(got.into_str_lossy())
+                    std.sys.Net.send(fd, answer) ?? ()
+                    std.sys.Net.close_quiet(move fd)
+                    came = true
+                    break
+                },
+                .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+            }
+        }
+        if !came { break }
+    }
+    seen
+}
+
+/// What attaching `offer_123456` to `ses_1` answers, then every request OpenCode received.
+priv fn attached(offers: str, directory: str) -> Vec<str> needs { cn.server.Machine } fails { std.sys.IoError } {
+    let door = cn.server.listen_local(0)?
+    defer std.sys.Net.close_quiet(move door)
+    let r = Reach {
+        e: cn.server.opencode_wire.Endpoint { url: "http://127.0.0.1:${std.sys.Net.local_port(door)?}", password: "pw" },
+        workspace: "w".clone(),
+        directory: "/work".clone(),
+        entry: Entry {
+            id: "fixture".clone(), family: "native".clone(), package: "@neuralnomads/opencode-fixture".clone(),
+            range: "^0.1".clone(), plugin: "neuralnomads.fixture".clone(), rpc: "neuralnomads.fixture".clone(),
+        },
+        identity: "1".clone(),
+        until: std.sys.Clock.now() + ATTACH_NS,
+    }
+    let session = record(directory)
+    let replies: Vec<str> = [
+        session.clone(), reply("200 OK", STATUS), session.clone(), reply("200 OK", offers), session.clone(),
+        reply("200 OK", "{\"output\":{\"outcome\":\"attached\"}}"), session.clone(), reply("204 No Content", ""), session,
+    ]
+    scope {
+        let server = fork { opencode(door, replies) }
+        let answer = provide { Here, Unchanged } {
+            match try attach(r, "offer_123456", "ses_1") {
+                .Ok(value) => value.encode(),
+                .Err(e) => e.code(),
+            }
+        }
+        let noted: Vec<str> = [answer]
+        for line in server.join_ok() { noted.push(line.clone()) }
+        noted
+    }
+}
+
+priv fn asked(noted: Vec<str>, part: str) -> bool {
+    for line in noted { if line.contains(part) { return true } }
+    false
+}
+test "attaching writes the hint into the session and keeps its other metadata" {
+    let offers = "{\"output\":{\"offers\":[{\"offerID\":\"offer_123456\",\"label\":\"Scene\",\"protocol\":\"ok\"}]}}"
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let noted = attached(offers, "/work")?
+        std.test.assert_eq_str("answer", noted[0], "{\"outcome\":\"attached\"}")
+        assert asked(noted, "PATCH /api/session/ses_1 ")
+        assert asked(noted, "{\"metadata\":{\"other\":1,\"codenomad.integrationAttachment\":{\"integration\":\"fixture\",\"label\":\"Scene\"")
+    }
+}
+
+test "a session of another folder, or a label showing a path, attaches nothing" {
+    let offers = "{\"output\":{\"offers\":[{\"offerID\":\"offer_123456\",\"label\":\"Scene\",\"protocol\":\"ok\"}]}}"
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let elsewhere = attached(offers, "/other")?
+        std.test.assert_eq_str("another folder", elsewhere[0], "forbidden")
+        assert !asked(elsewhere, "/api/rpc/")
+        let leaking = attached(offers.replace("Scene", "/home/me/scene"), "/work")?
+        std.test.assert_eq_str("path", leaking[0], "non-conforming")
+        assert !asked(leaking, "attachHost") && !asked(leaking, "PATCH")
+    }
+}

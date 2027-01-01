@@ -1,4 +1,5 @@
 # OpenCode integrations: what is missing
 
-- No route is served. Validators, recognition, the catalog view, the install spec and the attachment rules are ported; the integration catalog, the plugin inventory (`plugin_controls`) and the OpenCode connection they read are not.
-- With them: the RPC calls and their deadlines, the Location and daemon re-checks around each call, the per-session attach/detach queue and reading `/proc/version` for WSL.
+- The routes are type-checked but have no end-to-end test: the catalog fetch and host attachment are tested against stand-ins, the status read and install are not.
+- `plugin-sources` still receives no catalog: `plugin_controls/served.blood` passes `[]` where `cn.server.integrations.published(app, false).entries` now exists.
+- A write checks the OpenCode in use and the Location, not a principal revoked during the request.

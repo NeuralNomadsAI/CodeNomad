@@ -1,0 +1,53 @@
+/// `POST .../integrations/:id/install`: the reviewed catalog's package spec, written through `plugin_controls`.
+namespace cn.server.integrations
+
+const ADD_SECONDS: u64 = 20
+
+priv fn controls_refusal(e: cn.server.subagent_depth.Fail) -> InstallError {
+    match e {
+        .Status(status, message) => {
+            let code: Option<str> = .None
+            if message.starts_with("code:") { code = .Some("${message[5..message.len()]}") }
+            install_refusal(code, status)
+        }
+        .Generic => .Unavailable,
+    }
+}
+
+/// The Location is still this workspace's, on the same OpenCode.
+priv fn still_ours(env: cn.server.plugin_controls.engine.Env, directory: str, identity: str) -> bool
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection } {
+    cn.server.plugin_controls.engine.Connection.identity() == identity
+        && cn.server.subagent_depth.Host.owned(env.workspace, directory) == .Some(directory.clone())
+}
+
+pub fn install(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open, directory: str, id: str,
+    global: bool, catalog: CatalogView) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native }
+    fails { InstallError } {
+    let identity = cn.server.plugin_controls.engine.Connection.identity()
+    let location = cn.server.plugin_controls.engine.RequestLocation { directory: directory.clone(), workspace_id: .None }
+    let read = try cn.server.plugin_controls.engine.read(env, location)
+    let snapshot = match move read {
+        .Ok(found) => found,
+        .Err(e) => fail controls_refusal(e),
+    }
+    let spec = install_spec(catalog.state != "unavailable", catalog.entries, inventory_of(snapshot), id, global)?
+    let at = snapshot.location.directory.clone()
+    if !still_ours(env, at, identity) { fail InstallError.Forbidden }
+    let written = try cn.server.plugin_controls.sources.add(env, open,
+        cn.server.plugin_controls.engine.RequestLocation { directory: at.clone(), workspace_id: .None }, !global, spec,
+        catalog.entries, ADD_SECONDS)
+    let added = match move written {
+        .Ok(found) => found,
+        .Err(e) => fail controls_refusal(e),
+    }
+    // The write happened: a refusal now is an uncertain outcome, never a "nothing written" code.
+    if !still_ours(env, at, identity) { fail InstallError.Uncertain }
+    let out = std.json.object()
+    out.push("scope", std.json.Value.Str(added.scope.clone()))
+    out.push("spec", std.json.Value.Str(added.spec.clone()))
+    out.push("reloadPending", std.json.Value.Bool(true))
+    out.finish()
+}

@@ -1,0 +1,245 @@
+/// A native integration's hosts: listing, installing its part, reading a session's binding, attaching and detaching.
+/// `policy` judges every answer; this makes the calls and re-checks the Location and OpenCode around each one.
+namespace cn.server.integrations
+
+pub const ATTACH_NS: u64 = 8_000_000_000
+
+struct Reach {
+    e: cn.server.opencode_wire.Endpoint
+    workspace: str
+    directory: str
+    entry: Entry
+    identity: str
+    until: u64
+}
+
+priv fn controls_failure(e: cn.server.subagent_depth.Fail) -> AttachmentError {
+    match e {
+        .Status(status, _) => match status {
+            401 => .Unauthorized,
+            403 => .Forbidden,
+            404 => .NotFound,
+            422 => .Invalid,
+            _ => .Unavailable,
+        },
+        .Generic => .Unavailable,
+    }
+}
+
+/// The Location and OpenCode one attachment request speaks to: a native integration loaded there.
+pub fn reach(env: cn.server.plugin_controls.engine.Env, e: cn.server.opencode_wire.Endpoint, directory: str, id: str,
+    catalog: CatalogView, until: u64) -> Reach
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        cn.server.fs_util.Native }
+    fails { AttachmentError } {
+    let identity = cn.server.plugin_controls.engine.Connection.identity()
+    let read = try cn.server.plugin_controls.engine.read(env,
+        cn.server.plugin_controls.engine.RequestLocation { directory: directory.clone(), workspace_id: .None })
+    let snapshot = match move read {
+        .Ok(found) => found,
+        .Err(x) => fail controls_failure(x),
+    }
+    let at = attachment_entry(catalog.entries, inventory_of(snapshot), id)?
+    if snapshot.location.workspace_id is .Some(_) { fail AttachmentError.Forbidden }
+    let r = Reach {
+        e: e.clone(), workspace: env.workspace.clone(), directory: snapshot.location.directory.clone(), entry: catalog.entries[at].clone(),
+        identity, until,
+    }
+    authorize(r)?
+    r
+}
+
+priv fn in_time(r: Reach) needs { cn.server.plugin_controls.engine.Connection, std.sys.Clock } fails { AttachmentError } {
+    if std.sys.Clock.now() >= r.until || cn.server.plugin_controls.engine.Connection.identity() != r.identity {
+        fail AttachmentError.Unavailable
+    }
+}
+
+priv fn authorize(r: Reach)
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Clock }
+    fails { AttachmentError } {
+    in_time(r)?
+    if cn.server.subagent_depth.Host.owned(r.workspace, r.directory) != .Some(r.directory.clone()) {
+        fail AttachmentError.Forbidden
+    }
+    in_time(r)?
+}
+
+priv struct Reply { status: u64, kind: str, body: Option<std.json.Value> }
+
+priv fn sent_in_time(r: Reach, move call: cn.server.opencode_wire.Call, max: u64) -> Reply
+    needs { cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { AttachmentError } {
+    in_time(r)?
+    let left = (r.until - std.sys.Clock.now()) / 1_000_000 + 1
+    let sent = try r.e.fetch((move call).within(left), max)
+    let .Ok(reply) = sent else { fail AttachmentError.Unavailable }
+    let body: Option<std.json.Value> = .None
+    let value: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+    if value is .Some(v) { body = .Some(v.clone()) }
+    Reply { status: reply.status.to_u64(), kind: reply.headers.get("content-type") ?? "".clone(), body }
+}
+
+priv fn session_path(session: str) -> str {
+    let path = "/api/session/"
+    std.enc.push_percent(mut path, session, .Component)
+    path
+}
+
+/// The session's record, only when it is this session in this Location.
+priv fn record_of(r: Reach, session: str) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    authorize(r)?
+    let got = sent_in_time(r, cn.server.opencode_wire.call(session_path(session)), SESSION_RECORD_MAX_BYTES)?
+    let record = session_record(got.status, got.kind, got.body.clone(), session, r.directory)?
+    authorize(r)?
+    record
+}
+
+/// One host method. The Location (and session) are checked again after it, whatever it answered.
+priv fn host_call(r: Reach, method: str, move input: std.json.Value, session: Option<str>, verified: bool)
+    -> (std.json.Value, Option<std.json.Value>)
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    if !verified {
+        if session is .Some(id) { let _ = record_of(r, id)? } else { authorize(r)? }
+    }
+    let path = "/api/rpc/${r.entry.rpc}/$method?location%5Bdirectory%5D="
+    std.enc.push_percent(mut path, r.directory, .Component)
+    let body = std.json.object()
+    body.push("input", input)
+    let answer = try sent_in_time(r, cn.server.opencode_wire.json_call(.Post, path, body.finish().encode()), RPC_OUTPUT_MAX_BYTES)
+    let after: Option<std.json.Value> = .None
+    if session is .Some(id) { after = .Some(record_of(r, id)?) } else { authorize(r)? }
+    let got = match move answer {
+        .Ok(found) => found,
+        .Err(x) => fail x,
+    }
+    (rpc_output(got.status, got.kind, got.body.clone())?, after)
+}
+
+priv fn nothing() -> std.json.Value { std.json.object().finish() }
+
+priv fn one(key: str, value: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push(key, std.json.Value.Str(value.clone()))
+    out.finish()
+}
+
+priv fn verify_status(r: Reach, session: Option<str>, verified: bool)
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    let (output, _) = host_call(r, "status", nothing(), session, verified)?
+    check_status(output, r.entry)?
+}
+
+priv fn offers_of(r: Reach, session: Option<str>) -> Vec<HostOffer>
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    let (output, _) = host_call(r, "hosts", nothing(), session, true)?
+    checked_hosts(output)?
+}
+
+/// `GET .../hosts`.
+pub fn hosts(r: Reach) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    verify_status(r, .None, true)?
+    let offers = offers_of(r, .None)?
+    let list = std.json.Value.parse(std.json.encode(offers)) catch { _ => fail AttachmentError.NonConforming }
+    let out = std.json.object()
+    out.push("offers", list)
+    out.finish()
+}
+
+/// `POST .../install-host`.
+pub fn install_host(r: Reach) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    verify_status(r, .None, true)?
+    let (output, _) = host_call(r, "installHost", one("target", "default"), .None, true)?
+    one("outcome", checked_install_host(output)?)
+}
+
+priv fn bound(binding: Binding) -> std.json.Value {
+    match binding {
+        .Attached { label } => {
+            let out = std.json.object()
+            out.push("state", std.json.Value.Str("attached".clone()))
+            out.push("label", std.json.Value.Str(label.clone()))
+            out.finish()
+        }
+        .Unbound => one("state", "none"),
+        .Unknown => one("state", "unknown"),
+    }
+}
+
+/// `GET .../binding`.
+pub fn binding(r: Reach, session: str) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    let (output, _) = host_call(r, "bindingRead", one("sessionID", session), .Some(session.clone()), false)?
+    bound(checked_binding(output)?)
+}
+
+/// What `GET .../binding` answers when the read failed with `error`.
+pub fn unread(error: AttachmentError) -> std.json.Value fails { AttachmentError } { bound(binding_failure(error)?) }
+
+/// `session.update` replaces `metadata` as a whole, so `record` is the one just verified.
+priv fn write_hint(r: Reach, session: str, record: std.json.Value, hint: Option<std.json.Value>)
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    let .Some(metadata) = hint_metadata(record, r.entry.id, hint)? else { return }
+    let body = std.json.object()
+    body.push("metadata", metadata)
+    let call = cn.server.opencode_wire.json_call(.Patch, session_path(session), body.finish().encode())
+    let got = sent_in_time(r, move call, SESSION_RECORD_MAX_BYTES)?
+    if got.status != 204 { fail AttachmentError.Unavailable }
+    let _ = record_of(r, session)?
+}
+
+priv fn outcome_of(value: str) -> std.json.Value { one("outcome", value) }
+
+/// `POST .../attach`. The caller holds the session's turn.
+pub fn attach(r: Reach, offer_id: str, session: str) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    verify_status(r, .Some(session.clone()), false)?
+    let label = match offered(offers_of(r, .Some(session.clone()))?, offer_id) {
+        .Answer { outcome } => return outcome_of(outcome),
+        .Proceed { label } => label,
+    }
+    let input = std.json.object()
+    input.push("offerID", std.json.Value.Str(offer_id.clone()))
+    input.push("sessionID", std.json.Value.Str(session.clone()))
+    let (output, after) = host_call(r, "attachHost", input.finish(), .Some(session.clone()), true)?
+    let outcome = parse_attach_outcome(output) ?? fail AttachmentError.NonConforming
+    if outcome == "attached" {
+        let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+        let record = after ?? fail AttachmentError.Unavailable
+        write_hint(r, session, record, .Some(attachment_hint(r.entry.id, label, now)))?
+    }
+    outcome_of(outcome)
+}
+
+/// `POST .../detach`, which stays available when the application is gone or unsupported.
+pub fn detach(r: Reach, session: str) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Net, std.sys.Poll,
+        std.sys.Clock }
+    fails { AttachmentError } {
+    let (output, after) = host_call(r, "detachHost", one("sessionID", session), .Some(session.clone()), false)?
+    let outcome = parse_detach_outcome(output) ?? fail AttachmentError.NonConforming
+    let record = after ?? fail AttachmentError.Unavailable
+    write_hint(r, session, record, .None)?
+    outcome_of(outcome)
+}

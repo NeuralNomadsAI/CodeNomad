@@ -1,0 +1,237 @@
+/// `/api/workspaces/:id/integrations/...` over the running server.
+namespace cn.server.integrations
+
+const INVALID_READ: str = "Invalid integrations request"
+const INVALID_INSTALL: str = "Invalid integration install request"
+const INVALID_ATTACHMENT: str = "Invalid integration attachment request"
+const ROUTE: str = "/api/workspaces/:id/integrations"
+const BODY_MAX: u64 = 1024 * 1024
+
+priv layer Current(app: cn.server.App, link: cn.server.opencode.Link): cn.server.plugin_controls.engine.Connection {
+    fn identity() -> str { if app.opencode.is_current(link.id) { "${link.id}" } else { "".clone() } }
+}
+
+priv fn environment(app: cn.server.App, id: str) -> cn.server.plugin_controls.engine.Env {
+    cn.server.plugin_controls.engine.Env {
+        workspace: id.clone(),
+        // The same key as `plugin-controls`, so that its revisions hold here too.
+        key: app.plugin_controls.key.clone(),
+        cache: cn.server.sessions.history.cache_dir(app.launch.env, std.os.windows()) ?? "".clone(),
+        data: app.launch.data.clone(),
+    }
+}
+
+priv fn send(mut ex: cn.server.Ex, status: u64, move body: std.json.Value) needs { cn.server.Machine } {
+    ex.set("cache-control", "no-store")
+    ex.json(status.to_u16(), body.encode())
+}
+
+priv fn failed(mut ex: cn.server.Ex, status: u64, error: str, code: Option<str>) needs { cn.server.Machine } {
+    let out = std.json.object()
+    out.push("error", std.json.Value.Str(error.clone()))
+    if code is .Some(c) { out.push("code", std.json.Value.Str(c.clone())) }
+    send(mut ex, status, out.finish())
+}
+
+priv fn install_failed(mut ex: cn.server.Ex, e: InstallError) needs { cn.server.Machine } {
+    failed(mut ex, e.status(), "Integration install ${e.code()}", .Some(e.code()))
+}
+
+priv fn attachment_failed(mut ex: cn.server.Ex, e: AttachmentError) needs { cn.server.Machine } {
+    failed(mut ex, e.status(), "Integration attachment ${e.code()}", .Some(e.code()))
+}
+
+priv fn known(app: cn.server.App, id: str) -> bool { app.open.state.with({ mut tabs => tabs.store.index(id).is_some() }) }
+
+/// The published catalog, announcing a new revision.
+pub fn published(app: cn.server.App, reuse: bool) -> CatalogView needs { cn.server.Machine } {
+    let changed = false
+    let view = app.integrations.view(app.launch.data, reuse, mut changed)
+    if changed {
+        let event = std.json.object()
+        event.push("type", std.json.Value.Str("integrations.catalogChanged".clone()))
+        if view.fetched_at is .Some(at) { event.push("fetchedAt", std.json.Value.Str(at.clone())) }
+        cn.server.publish(app, event.finish().encode())
+    }
+    view
+}
+
+priv fn asked_cached(ex: cn.server.Ex) -> bool {
+    for line in ex.all("prefer") {
+        for part in line.split(",") { if std.text.lower(part.trim()) == "codenomad-cached-catalog" { return true } }
+    }
+    false
+}
+
+priv fn read(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.server.Machine } {
+    let .Some((directory, workspace_id)) = read_query(ex.query) else { failed(mut ex, 400, INVALID_READ, .None); return }
+    let .Some(link) = cn.server.opencode_settings.link_for(app, id) else {
+        if known(app, id) { failed(mut ex, 503, "OpenCode service is unavailable", .None) }
+        else { failed(mut ex, 404, "Workspace not found", .None) }
+        return
+    }
+    let catalog = published(app, asked_cached(ex))
+    let location = cn.server.plugin_controls.engine.RequestLocation { directory, workspace_id }
+    provide { cn.server.opencode_settings.Served(app, .Some(link.clone())), Current(app, link) } {
+        match try read_view(environment(app, id), link.e, location, catalog) {
+            .Ok(seen) => {
+                if !seen.panels.is_empty() { follow(app, link, seen.directory, seen.panels) }
+                send(mut ex, 200, seen.view.clone())
+            }
+            .Err(.Status(status, message)) => failed(mut ex, status, message, .None),
+            .Err(.Generic) => failed(mut ex, 500, "OpenCode integrations read failed", .None),
+        }
+    }
+}
+
+/// An updated integration's installed panel follows it.
+priv fn follow(app: cn.server.App, link: cn.server.opencode.Link, directory: str, panels: Vec<str>) needs { cn.server.Machine } {
+    let active: Set<str> = Set.new()
+    for id in panels { let _ = active.insert(id.clone()) }
+    cn.server.extensions.follow_active(app, link, directory, active)
+}
+
+/// The JSON body of a POST; the answer is already sent when there is none.
+priv fn posted(mut ex: cn.server.Ex, invalid: str) -> Option<std.json.Value>
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    match cn.server.settings.request_body(mut ex, BODY_MAX)? {
+        .Json(value) => .Some(value.clone()),
+        _ => {
+            failed(mut ex, 400, invalid, .Some("invalid"))
+            .None
+        }
+    }
+}
+
+priv fn post_install(app: cn.server.App, mut ex: cn.server.Ex, id: str, integration: str)
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let .Some(body) = posted(mut ex, INVALID_INSTALL)? else { return }
+    let directory = directory_query(ex.query)
+    let scope = install_body(body)
+    if !valid_params(id, integration) || directory is .None || scope is .None {
+        failed(mut ex, 400, INVALID_INSTALL, .Some("invalid"))
+        return
+    }
+    let .Some(link) = cn.server.opencode_settings.link_for(app, id) else {
+        install_failed(mut ex, if known(app, id) { .Unavailable } else { .NotFound })
+        return
+    }
+    let catalog = published(app, false)
+    provide { cn.server.opencode_settings.Served(app, .Some(link.clone())), Current(app, link) } {
+        match try install(environment(app, id), app.open, directory ?? "", integration, scope ?? false, catalog) {
+            .Ok(added) => send(mut ex, 200, added.clone()),
+            .Err(e) => install_failed(mut ex, e),
+        }
+    }
+}
+
+/// One of hosts, binding, install-host, attach and detach, with its request already checked.
+priv enum Asked { Hosts, Binding { session: str }, InstallHost, Attach { offer: str, session: str }, Detach { session: str } }
+
+/// Attaching and detaching one session take turns.
+priv fn with_turn(app: cn.server.App, session: str, r: Reach, offer: Option<str>) -> std.json.Value
+    needs { cn.server.Machine, cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection }
+    fails { AttachmentError } {
+    let key = "integration-attach\n$session"
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
+        if std.sys.Clock.now() >= r.until { fail AttachmentError.Unavailable }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    defer app.open.state.with({ mut tabs => tabs.fence.unlock(key) })
+    if offer is .Some(wanted) { attach(r, wanted, session)? } else { detach(r, session)? }
+}
+
+/// Hosts are out of reach from WSL, whether OpenCode or this server runs there.
+priv fn outside_wsl(app: cn.server.App, id: str) needs { std.sys.Fs } fails { AttachmentError } {
+    let binary = app.open.state.with({ mut tabs =>
+        if tabs.store.index(id) is .Some(at) { tabs.store.workspaces[at].binary.clone() } else { "".clone() }
+    })
+    if cn.server.opencode.is_wsl(binary) { fail AttachmentError.Unsupported }
+    if !std.os.linux() { return }
+    let kernel: Option<str> = try std.sys.Fs.read_text("/proc/version")
+    let distro = false
+    for entry in app.launch.env { distro = distro || entry.0 == "WSL_DISTRO_NAME" }
+    check_wsl(true, distro, kernel)?
+}
+
+priv fn reached(app: cn.server.App, id: str, integration: str, directory: str, asked: Asked) -> std.json.Value
+    needs { cn.server.Machine } fails { AttachmentError } {
+    let until = std.sys.Clock.now() + ATTACH_NS
+    if asked is .InstallHost { outside_wsl(app, id)? }
+    let .Some(link) = cn.server.opencode_settings.link_for(app, id) else {
+        fail (if known(app, id) { AttachmentError.Unavailable } else { AttachmentError.NotFound })
+    }
+    // Installing the application's part never fetches a catalog.
+    let catalog = published(app, asked is .InstallHost)
+    provide { cn.server.opencode_settings.Served(app, .Some(link.clone())), Current(app, link) } {
+        let r = reach(environment(app, id), link.e, directory, integration, catalog, until)?
+        match asked {
+            .Hosts => hosts(r)?,
+            .Binding { session } => binding(r, session)?,
+            .InstallHost => install_host(r)?,
+            .Attach { offer, session } => with_turn(app, session, r, .Some(offer.clone()))?,
+            .Detach { session } => with_turn(app, session, r, .None)?,
+        }
+    }
+}
+
+priv fn answered(app: cn.server.App, mut ex: cn.server.Ex, id: str, integration: str, directory: str, asked: Asked)
+    needs { cn.server.Machine } {
+    let binding_read = asked is .Binding
+    match try reached(app, id, integration, directory, asked) {
+        .Ok(value) => send(mut ex, 200, value.clone()),
+        .Err(e) => if binding_read {
+            match try unread(e) {
+                .Ok(value) => send(mut ex, 200, value.clone()),
+                .Err(x) => attachment_failed(mut ex, x),
+            }
+        } else { attachment_failed(mut ex, e) }
+    }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, ROUTE) {
+        read(app, mut ex, ex.params[0].clone())
+        return true
+    }
+    let install = ex.on(.Post, "$ROUTE/:integration/install")
+    let hosts_asked = !install && ex.on(.Get, "$ROUTE/:integration/hosts")
+    let binding_asked = !install && !hosts_asked && ex.on(.Get, "$ROUTE/:integration/binding")
+    let prepare = !install && !hosts_asked && !binding_asked && ex.on(.Post, "$ROUTE/:integration/install-host")
+    let attaching = !install && !hosts_asked && !binding_asked && !prepare && ex.on(.Post, "$ROUTE/:integration/attach")
+    let detaching = !install && !hosts_asked && !binding_asked && !prepare && !attaching
+        && ex.on(.Post, "$ROUTE/:integration/detach")
+    if !(install || hosts_asked || binding_asked || prepare || attaching || detaching) { return false }
+    let id = ex.params[0].clone()
+    let integration = ex.params[1].clone()
+    if install {
+        post_install(app, mut ex, id, integration)?
+        return true
+    }
+    let body: std.json.Value = .Null
+    if prepare || attaching || detaching {
+        let .Some(sent) = posted(mut ex, INVALID_ATTACHMENT)? else { return true }
+        body = sent
+    }
+    let request: Option<(str, Asked)> = .None
+    if !valid_params(id, integration) { request = .None }
+    else if binding_asked {
+        if binding_query(ex.query) is .Some((directory, session)) {
+            request = .Some((directory.clone(), Asked.Binding { session: session.clone() }))
+        }
+    } else if directory_query(ex.query) is .Some(directory) {
+        if hosts_asked { request = .Some((directory.clone(), Asked.Hosts)) }
+        if prepare && empty_body(body) { request = .Some((directory.clone(), Asked.InstallHost)) }
+        if attaching && attach_body(body) is .Some((offer, session)) {
+            request = .Some((directory.clone(), Asked.Attach { offer: offer.clone(), session: session.clone() }))
+        }
+        if detaching && detach_body(body) is .Some(session) {
+            request = .Some((directory.clone(), Asked.Detach { session: session.clone() }))
+        }
+    }
+    match move request {
+        .Some((directory, asked)) => answered(app, mut ex, id, integration, directory, asked),
+        .None => failed(mut ex, 400, INVALID_ATTACHMENT, .Some("invalid")),
+    }
+    true
+}

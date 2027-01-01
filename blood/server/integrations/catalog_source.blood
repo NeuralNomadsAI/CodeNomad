@@ -1,0 +1,325 @@
+/// The published integration catalog: the newest `catalog-vN` GitHub release, read over HTTPS, kept in the data folder
+/// for when it cannot be reached.
+namespace cn.server.integrations
+
+const RELEASES: str = "https://api.github.com/repos/NeuralNomadsAI/opencode-integrations/releases?per_page=100"
+/// An answer, good or bad, is not asked again before this.
+const CACHE_MS: u64 = 30_000
+const CATALOG_MAX: u64 = 256 * 1024
+const LIST_MAX: u64 = 1024 * 1024
+const PAGES: u64 = 5
+const FETCH_MS: u64 = 10_000
+const RATE_WAIT_MS: u64 = 60 * 60 * 1000
+
+/// A catalog release: `revision` is `tag#assetId@updatedAt`.
+priv struct Release { revision: str, asset_url: str }
+
+priv struct Known { document: std.json.Value, fetched_at: str, revision: str }
+
+priv struct Memory {
+    loaded: bool
+    known: Option<Known>
+    /// When GitHub was last asked and whether it answered, then until when it asked to wait.
+    attempt: Option<(u64, bool, u64)>
+    /// The first page's `ETag` with the release it named.
+    tag: Option<(str, Option<Release>)>
+}
+
+/// `App`'s field for the integrations area.
+pub struct Catalog {
+    /// Empty: never asked, only what is on disk.
+    pub releases: str
+    priv memory: std.sync.Mutex<Memory>
+    /// One refresh at a time.
+    priv refreshing: std.sync.Semaphore
+}
+
+pub fn Catalog.new() -> Catalog {
+    Catalog {
+        releases: RELEASES.clone(),
+        memory: std.sync.Mutex.new(Memory { loaded: false, known: .None, attempt: .None, tag: .None }),
+        refreshing: std.sync.Semaphore.new(1),
+    }
+}
+
+pub fn Catalog.close(move c: Catalog) {
+    let Catalog { releases: _, memory, refreshing: _ } = move c
+    let _ = memory.into_inner()
+}
+
+/// What the catalog holds now.
+pub struct CatalogView {
+    /// `fresh`, `stale` or `unavailable`.
+    pub state: str
+    pub fetched_at: Option<str>
+    pub entries: Vec<Entry>
+}
+
+priv fn json_of(bytes: [u8]) -> Option<std.json.Value> {
+    let text = if bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { bytes[3..] } else { bytes[..] }
+    let value = std.json.Value.parse_bytes(text) catch { _ => return .None }
+    .Some(move value)
+}
+
+priv fn string_of(value: std.json.Value, key: str) -> Option<str> {
+    let found = value.get_view(key) ?? return .None
+    let text = found.as_str() ?? return .None
+    .Some(text.clone())
+}
+
+priv fn number_of(value: std.json.Value, key: str) -> Option<u64> {
+    let found = value.get_view(key) ?? return .None
+    found.as_u64()
+}
+
+priv fn catalog_number(tag: str) -> Option<u64> {
+    if !tag.starts_with("catalog-v") || tag.len() < 10 || tag.len() > 24 || tag.byte(9) == '0' { return .None }
+    for i in 9..tag.len() { if !cn.server.opencode.is_digit(tag.byte(i)) { return .None } }
+    .Some(std.num.parse_u64(tag[9..tag.len()]) ?? return .None)
+}
+
+/// `https://host:port` of `url`, which an asset or a next page must share with the list.
+priv fn origin(url: str) -> str {
+    let start = (url.find("://") ?? return "".clone()) + 3
+    let rest = url[start..url.len()].clone()
+    url[0..start + (rest.find("/") ?? rest.len())].clone()
+}
+
+priv fn asset_of(release: std.json.Value, home: str) -> Option<Release> {
+    let assets = release.get_view("assets")?.to_owned()
+    let tag = string_of(release, "tag_name")?
+    for i in 0..assets.len() {
+        let .Some(found) = assets.at_view(i) else { continue }
+        let asset = found.to_owned()
+        if string_of(asset, "name") != .Some("catalog.json") { continue }
+        let url = string_of(asset, "url")?
+        if origin(url) != home { return .None }
+        if number_of(asset, "size") is .Some(size) && size > CATALOG_MAX { return .None }
+        let id = number_of(asset, "id")?
+        let updated = string_of(asset, "updated_at")?
+        let revision = "$tag#$id@$updated"
+        if revision.len() > 200 { return .None }
+        return .Some(Release { revision, asset_url: url })
+    }
+    .None
+}
+
+/// The highest published `catalog-vN` of one page of releases.
+priv fn newest(list: std.json.Value, home: str) -> Option<Release> {
+    let best: u64 = 0
+    let found: Option<Release> = .None
+    for i in 0..list.len() {
+        let .Some(at) = list.at_view(i) else { continue }
+        let release = at.to_owned()
+        let tag = string_of(release, "tag_name") ?? continue
+        let number = catalog_number(tag) ?? continue
+        let draft = match release.get_view("draft") { .Some(v) => v.as_bool() != .Some(false), .None => true }
+        let pre = match release.get_view("prerelease") { .Some(v) => v.as_bool() != .Some(false), .None => true }
+        if draft || pre || (found is .Some(_) && number <= best) { continue }
+        if asset_of(release, home) is .Some(asset) {
+            best = number
+            found = .Some(move asset)
+        }
+    }
+    found
+}
+
+priv fn next_page(link: str, home: str) -> Option<str> {
+    for part in link.split(",") {
+        let trimmed = part.trim()
+        let end = trimmed.find(">") ?? continue
+        if !trimmed.starts_with("<") || end < 1 { continue }
+        let url = trimmed[1..end].clone()
+        if trimmed[end + 1..trimmed.len()].clone().trim() == "; rel=\"next\"" && origin(url) == home { return .Some(move url) }
+    }
+    .None
+}
+
+/// Why a request gave nothing: `until` is when GitHub asks to be asked again.
+priv struct Refused { until: u64 }
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+priv fn seconds_in(reply: http.ClientResponse, header: str) -> Option<u64> {
+    let text = reply.header(header) ?? return .None
+    .Some(std.num.parse_u64(text.trim()) ?? return .None)
+}
+
+priv fn wait_of(reply: http.ClientResponse) -> u64 needs { std.sys.Clock } {
+    let status = reply.status
+    if status != 403 && status != 429 { return 0 }
+    let now = now_ms()
+    if seconds_in(reply, "retry-after") is .Some(seconds) {
+        return now + std.num.min(seconds, RATE_WAIT_MS / 1000) * 1000
+    }
+    if reply.header("x-ratelimit-remaining") == .Some("0") && seconds_in(reply, "x-ratelimit-reset") is .Some(seconds) {
+        return std.num.min(seconds, now / 1000 + RATE_WAIT_MS / 1000) * 1000
+    }
+    if status == 429 { now + CACHE_MS * 2 } else { 0 }
+}
+
+priv fn get(url: str, accept: str, tag: Option<str>, max: u64, started: u64) -> http.ClientResponse
+    needs { http.Client, std.sys.Clock } fails { Refused } {
+    let spent = (std.sys.Clock.now() - started) / 1_000_000
+    if spent >= FETCH_MS { fail Refused { until: 0 } }
+    let left = FETCH_MS - spent
+    let request = http.ClientRequest.get(url.clone())
+        .with_timeout(http.ClientTimeout { connect_ms: left, headers_ms: left, total_ms: left, idle_ms: left })
+        .with_max_response_bytes(max)
+    request.headers.set("accept", accept.clone()) ?? ()
+    request.headers.set("user-agent", "CodeNomad") ?? ()
+    request.headers.set("x-github-api-version", "2022-11-28") ?? ()
+    if tag is .Some(known) { request.headers.set("if-none-match", known.clone()) ?? () }
+    let got = try { http.Client.execute(request)? } catch { _ => fail Refused { until: 0 } }
+    got
+}
+
+/// The release the list names now, and what to remember of its first page.
+priv fn listed(releases: str, cached: Option<(str, Option<Release>)>) -> (Option<Release>, Option<(str, Option<Release>)>)
+    needs { http.Client, std.sys.Clock } fails { Refused } {
+    let started = std.sys.Clock.now()
+    let home = origin(releases)
+    let url = releases.clone()
+    let etag: Option<str> = .None
+    let found: Option<Release> = .None
+    let pages: u64 = 0
+    while pages < PAGES && found is .None {
+        let known: Option<str> = .None
+        if pages == 0 && cached is .Some(c) { known = .Some(c.0.clone()) }
+        let reply = get(url, "application/vnd.github+json", known, LIST_MAX, started)?
+        if reply.status == 304 && pages == 0 && cached is .Some(c) { return (c.1.clone(), .Some(c.clone())) }
+        if reply.status != 200 { fail Refused { until: wait_of(reply) } }
+        if pages == 0 && reply.header("etag") is .Some(value) { etag = .Some(value.clone()) }
+        let list = json_of(reply.bytes()) ?? fail Refused { until: 0 }
+        found = newest(list, home)
+        pages += 1
+        let link = reply.header("link") ?? break
+        url = next_page(link, home) ?? break
+    }
+    let keep: Option<(str, Option<Release>)> = .None
+    if etag is .Some(value) && (found is .None || pages == 1) { keep = .Some((value.clone(), found.clone())) }
+    (found, keep)
+}
+
+priv fn downloaded(url: str) -> std.json.Value needs { http.Client, std.sys.Clock } fails { Refused } {
+    let started = std.sys.Clock.now()
+    let target = url.clone()
+    // GitHub answers an asset with a redirect to its file host, which gets no credential of ours.
+    for hop in 0..4u64 {
+        let reply = get(target, "application/octet-stream", .None, CATALOG_MAX, started)?
+        if reply.status == 200 {
+            let value = json_of(reply.bytes()) ?? fail Refused { until: 0 }
+            if cn.server.plugin_controls.catalog.parse_catalog_value(value.clone()) is .None { fail Refused { until: 0 } }
+            return value
+        }
+        if reply.status != 302 && reply.status != 301 && reply.status != 307 { fail Refused { until: wait_of(reply) } }
+        let location = reply.header("location") ?? fail Refused { until: 0 }
+        let next = std.url.resolve(target, location) catch { _ => fail Refused { until: 0 } }
+        target = next.href()
+        if !target.starts_with("https://") && !url.starts_with("http://127.0.0.1:") { fail Refused { until: 0 } }
+    }
+    fail Refused { until: 0 }
+}
+
+priv fn state_file(data: str) -> str { "$data/integration-catalog.json" }
+
+priv fn persisted(data: str) -> Option<Known> needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded(state_file(data), CATALOG_MAX * 2)
+    let .Ok(bytes) = move read else { return .None }
+    let value = json_of(bytes.into_vec().view_of())?
+    let revision = string_of(value, "revision")?
+    let fetched_at = string_of(value, "fetchedAt")?
+    let ok = std.time.parse_rfc3339(fetched_at) catch { _ => return .None }
+    let document = value.get_view("catalog")?.to_owned()
+    if cn.server.plugin_controls.catalog.parse_catalog_value(document.clone()) is .None { return .None }
+    .Some(Known { document, fetched_at, revision })
+}
+
+priv fn persist(data: str, known: Known) needs { std.sys.Fs, std.sys.Process } {
+    let record = std.json.object()
+    record.push("version", std.json.Value.from_u64(1))
+    record.push("revision", std.json.Value.Str(known.revision.clone()))
+    record.push("fetchedAt", std.json.Value.Str(known.fetched_at.clone()))
+    record.push("catalog", known.document.clone())
+    let text = "${record.finish().encode()}\n"
+    // Best effort: without it the next start asks GitHub.
+    cn.server.fs_util.write_private(state_file(data), std.bytes.of_str(text)) ?? ()
+}
+
+priv fn view_of_memory(memory: Memory) -> CatalogView {
+    let .Some(known) = memory.known else { return CatalogView { state: "unavailable", fetched_at: .None, entries: [] } }
+    let answered = if memory.attempt is .Some(a) { a.1 } else { false }
+    CatalogView {
+        state: if answered { "fresh" } else { "stale" },
+        fetched_at: .Some(known.fetched_at.clone()),
+        entries: cn.server.plugin_controls.catalog.parse_catalog_value(known.document.clone()) ?? [],
+    }
+}
+
+priv fn Catalog.held(c: Catalog) -> CatalogView { c.memory.with({ mut m => view_of_memory(m) }) }
+
+priv fn Catalog.due(c: Catalog, now: u64) -> bool {
+    c.memory.with({ mut m => match m.attempt { .Some(a) => now >= std.num.max(a.0 + CACHE_MS, a.2), .None => true } })
+}
+
+/// The catalog, asked again when the last answer is old. With `reuse`, a known one is shown while another request asks.
+/// `changed` is set when a new revision was downloaded, which the caller announces.
+pub fn Catalog.view(c: Catalog, data: str, reuse: bool, mut changed: bool) -> CatalogView
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if !c.memory.with({ mut m => m.loaded }) {
+        let found = persisted(data)
+        c.memory.with({ mut m =>
+            if !m.loaded {
+                m.loaded = true
+                m.known = found.clone()
+            }
+        })
+    }
+    if c.releases.is_empty() || !c.due(now_ms()) { return c.held() }
+    if !c.refreshing.try_acquire_one() {
+        if reuse && c.memory.with({ mut m => m.known is .Some(_) }) { return c.held() }
+        c.refreshing.acquire(1)
+    }
+    defer c.refreshing.release(1)
+    if !c.due(now_ms()) { return c.held() }
+    let cached = c.memory.with({ mut m => m.tag.clone() })
+    let revision = c.memory.with({ mut m => if m.known is .Some(k) { k.revision.clone() } else { "".clone() } })
+    let answer = try listed(c.releases, cached)
+    match answer {
+        .Ok((found, tag)) => {
+            let ok = found is .Some(_)
+            let fresh: Option<Known> = .None
+            let failed: Option<u64> = .None
+            if found is .Some(release) && release.revision != revision {
+                let got = try downloaded(release.asset_url)
+                match got {
+                    .Ok(document) => fresh = .Some(Known {
+                        document,
+                        fetched_at: std.time.format_rfc3339(std.sys.Clock.wall()),
+                        revision: release.revision.clone(),
+                    }),
+                    .Err(refused) => failed = .Some(refused.until),
+                }
+            }
+            if fresh is .Some(known) {
+                persist(data, known)
+                changed = true
+            }
+            let now = now_ms()
+            c.memory.with({ mut m =>
+                if failed is .Some(until) { m.attempt = .Some((now, false, until)) }
+                else {
+                    m.tag = tag.clone()
+                    m.attempt = .Some((now, ok, 0))
+                    if fresh is .Some(known) { m.known = .Some(known.clone()) }
+                }
+            })
+        }
+        .Err(refused) => {
+            let now = now_ms()
+            let until = std.num.min(refused.until, now + RATE_WAIT_MS)
+            c.memory.with({ mut m => m.attempt = .Some((now, false, until)) })
+        }
+    }
+    c.held()
+}
