@@ -35,9 +35,14 @@ pub enum EarMsg {
     Written { id: u64 }
     /// The words, or a message key.
     Heard { id: u64, words: Result<str, str> }
+    /// Its tab left the screen.
+    Hidden
 }
 
 fn Ear.busy(e: Ear) -> bool { e.step != .Idle }
+
+/// The microphone records, or is about to.
+pub fn State.mic_open(s: State) -> bool { s.ear.step == .Opening || s.ear.step == .Recording }
 
 /// The mode is the same in every window.
 pub fn dictates(cx: cn.app.Cx) -> bool { cn.client.is_at(cx.ui_state, "composerVoiceMode", "dictation") }
@@ -82,6 +87,8 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
             fx.focus(field_id())
         }
         .Recheck => fx.run(.CheckEar)
+        // Words already on their way still reach their draft.
+        .Hidden => if s.mic_open() { s.hush(mut fx) }
         .Checked { problem } => s.ear.problem = .Some(problem)
         .Opened { id } => if id == s.ear.id && s.ear.step == .Opening { s.ear.step = .Recording }
         // The longest recording ends by itself.
@@ -158,7 +165,12 @@ priv fn may_upload() -> bool needs { std.sys.Env, std.sys.Fs } {
     (try cn.app.settings.speech.read_choice(dir)) is .Ok(c) && c.engine == .Some(.Api)
 }
 
-priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Calls, std.sys.Env, std.sys.Fs } {
+    // One microphone at a time.
+    if cn.app.speech.Calls.running() {
+        tell(.Ear { msg: .Heard { id, words: .Err("voice.microphone.conversation") } })
+        return
+    }
     let failed = "promptInput.voiceInput.error.transcribe"
     let words: Result<str, str> = try {
         cn.app.settings.speech.Audio.record(id, cn.app.settings.speech.API_PCM_RATE, cn.app.settings.speech.API_MAX_PCM_BYTES)?

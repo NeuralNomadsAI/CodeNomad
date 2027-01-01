@@ -1,0 +1,92 @@
+/// The sound layers over a fake device that counts the microphones it opens and closes.
+namespace cn.app.speech
+
+pub struct Counts {
+    pub opened: std.sync.Atomic<u64>
+    pub closed: std.sync.Atomic<u64>
+}
+
+pub fn Counts.shared() -> std.sync.Shared<Counts> {
+    std.sync.Shared.new(Counts { opened: std.sync.Atomic.new<u64>(0), closed: std.sync.Atomic.new<u64>(0) })
+}
+
+/// Opened and closed.
+pub fn counted(c: std.sync.Shared<Counts>) -> (u64, u64) { c.with { x => (x.opened.load(.Acquire), x.closed.load(.Acquire)) } }
+
+/// Waits for the microphone to be opened `n` times, two seconds at most.
+pub fn await_open(c: std.sync.Shared<Counts>, n: u64) needs { std.tasks.Tasks } {
+    for _ in 0..2000u64 {
+        if counted(c).0 >= n { return }
+        std.tasks.sleep(std.time.millis(1)) ?? return
+    }
+}
+
+priv fn drop_counts(move c: std.sync.Shared<Counts>) { std.sync.Shared.release(move c) }
+
+/// A microphone that hears a steady tone, 100 ms each 5 ms, and a speaker that swallows.
+pub layer FakeDevice(move counts: std.sync.Shared<Counts>): Device needs { std.tasks.Tasks } {
+    defer drop_counts(move counts)
+    fn microphone() -> bool { true }
+    fn speaker() -> bool { true }
+    fn record(rate: u32, max: u64, control: [u8] -> cn.host.audio.Control) -> Result<cn.host.audio.Recording, cn.host.audio.RecordError> {
+        let _ = counts.with { x => x.opened.fetch_add(1, .AcqRel) }
+        let pcm: Vec<u8> = []
+        let end = loop {
+            let command = control(pcm.view_of())
+            if command != .Record { break command }
+            std.tasks.sleep(std.time.millis(5)) ?? ()
+            for i in 0..3200u64 { if pcm.len() < max { pcm.push(if (i / 16) % 2 == 0 { 0x20 } else { 0 }) } }
+        }
+        let _ = counts.with { x => x.closed.fetch_add(1, .AcqRel) }
+        if end == .Cancel { .Err(.Cancelled) } else if pcm.is_empty() { .Err(.Empty) } else { .Ok(cn.host.audio.Recording { pcm, rate }) }
+    }
+    fn stream(rate: u32, on_chunk: [u8] -> bool) -> bool {
+        let _ = counts.with { x => x.opened.fetch_add(1, .AcqRel) }
+        let chunk: Vec<u8> = Vec.filled(3200, 0)
+        while on_chunk(chunk.view_of()) { std.tasks.sleep(std.time.millis(5)) ?? break }
+        let _ = counts.with { x => x.closed.fetch_add(1, .AcqRel) }
+        true
+    }
+    fn speak(rate: u32, next: || -> Out) {
+        loop {
+            match move next() {
+                .Stop => break
+                .Wait => std.tasks.sleep(std.time.millis(1)) ?? break
+                _ => ()
+            }
+        }
+    }
+    fn play(rate: u32, channels: u32, pcm: [u8], cancelled: () -> bool) -> bool { true }
+    fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool { true }
+}
+
+test "a recording closes the microphone when it is kept, dropped or left" {
+    for how in 0..3u64 {
+        let counts = Counts.shared()
+        defer std.sync.Shared.release(move counts)
+        let switch = Switch.shared()
+        defer drop_switch(move switch)
+        provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?), std.tasks.Tasks = std.tasks.PoolTasks, cn.host.system_voice.VoiceSys, FakeDevice(counts.share()), cn.app.settings.speech.Audio.Host(switch.share()) } {
+            let kept = scope {
+                let recording = fork {
+                    let _ = try { cn.app.settings.speech.Audio.record(9, RATE, 1_000_000)? }
+                    match move try { cn.app.settings.speech.Audio.take(9)? } {
+                        .Ok(clip) => clip.is_some()
+                        .Err(_) => false
+                    }
+                }
+                await_open(counts, 1)
+                if how == 2 {
+                    let _ = std.tasks.Task.cancel(move recording)
+                    false
+                } else {
+                    // What `Audio.finish` does.
+                    switch.with { s => if how == 0 { s.kept.store(9, .Release) } else { s.ended.store(9, .Release) } }
+                    std.tasks.Task.join(move recording) catch { _ => false }
+                }
+            }
+            assert kept == (how == 0)
+        } }
+        assert counted(counts) == (1, 1)
+    }
+}

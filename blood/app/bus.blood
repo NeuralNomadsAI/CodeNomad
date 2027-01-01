@@ -83,12 +83,12 @@ pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
 pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
-    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_reads() }
+    provide { cn.app.speech.Device.Host, cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_reads() }
 }
 
 /// The one that writes to the profile's folder.
 pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
-    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
+    provide { cn.app.speech.Device.Host, cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
 }
 
 priv fn Bus.take_reads(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
@@ -108,7 +108,7 @@ priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.setti
 
 /// Gives each job that lasts a task of its own.
 pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
-    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_longs() }
+    provide { cn.app.speech.Device.Host, cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_longs() }
 }
 
 priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {

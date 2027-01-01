@@ -40,7 +40,7 @@ pub enum Job {
 
 pub struct Lists { directory: str, agents: Vec<Agent>, models: Vec<cn.client.agent_api.Model> }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Calls, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match move job {
         .ChooseFiles { session } => {
             let paths = cn.host.files.choose()

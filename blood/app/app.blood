@@ -171,6 +171,14 @@ priv fn App.held_in(a: App, workspace: str) -> Vec<str> {
     out
 }
 
+/// A microphone never records behind a tab that is not on screen.
+priv fn close_hidden_mics(a: App, mut cmds: ui.Cmds<Msg>) {
+    for t in a.tabs {
+        let tab = t.project.tab
+        if t.composer.mic_open() && !a.wins.any({ w => w.tab == tab }) { cmds.send(.In { tab, msg: .Composer { msg: .Ear { msg: .Hidden } } }) }
+    }
+}
+
 priv fn App.open_tabs(a: App) -> Vec<OpenTab> {
     let out: Vec<OpenTab> = []
     for t in a.tabs {
@@ -207,6 +215,7 @@ priv fn App.win_of(a: App, tab: u64) -> u64 {
 }
 
 pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    defer close_hidden_mics(a, mut cmds)
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)

@@ -89,3 +89,15 @@ test "the More menu clears, and a server to set up opens Settings instead of lis
         assert ears(mut r).is_empty()
     }
 }
+
+test "a dictation stops when its tab is hidden" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        r.click(button("mic"))
+        ear(mut r, .Opened { id: r.tab().composer.ear.id })
+        r.send(.SelectTab { win: r.app.wins[0].id, tab: 0 })
+        // The tab's message is a command of its own, delivered after the switch.
+        r.lay()
+        assert ears(mut r) == ["listen", "drop"]
+    }
+}

@@ -75,6 +75,8 @@ pub service Calls {
     fn mute(id: u64, on: bool);
     /// Cuts the reply being played.
     fn interrupt(id: u64);
+    /// A call is under way, in this window or another.
+    fn running() -> bool;
 }
 
 /// Bytes of the server's 24 kHz mono PCM16 in a millisecond.
@@ -83,7 +85,7 @@ const OUTPUT_MS: u64 = 48
 const TAIL_MS: u64 = 300
 
 pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
-    needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+    needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, Device, std.tasks.Tasks } {
     defer drop_switch(move switch)
 
     fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason {
@@ -95,13 +97,14 @@ pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
 
     fn mute(id: u64, on: bool) { switch.with { s => s.muted.store(if on { id } else { 0 }, .Release) } }
     fn interrupt(id: u64) { let _ = switch.with { s => s.interrupts.fetch_add(1, .AcqRel) } }
+    fn running() -> bool { switch.with { s => s.calls.load(.Acquire) > 0 } }
 }
 
 /// The call itself. It is apart because the session's closure would otherwise take the `tell` that `run` still needs.
 priv fn converse(
     switch: std.sync.Shared<Switch>, id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> (), deaf: std.sync.Atomic<u64>,
 ) -> cn.client.live_voice.CloseReason
-    needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+    needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, Device, std.tasks.Tasks } {
         let commands = std.sync.Channel.new<cn.client.live_voice.Command>(cn.client.live_voice.COMMAND_QUEUE)
         let audio = std.sync.Channel.unbounded<Vec<u8>>()
         let timer = std.time.Timer.start()
@@ -110,21 +113,21 @@ priv fn converse(
         let ready = std.sync.Atomic.new<u64>(0)
         let over = std.sync.Atomic.new<u64>(0)
         let flushes = std.sync.Atomic.new<u64>(0)
+        let _ = switch.with { s => s.calls.fetch_add(1, .AcqRel) }
+        defer { let _ = switch.with { s => s.calls.fetch_sub(1, .AcqRel) } }
         let reason = scope {
             let mic = fork {
-                let heard = try {
-                    cn.host.audio.stream_input(engine.input_rate().to_u32(), { pcm =>
-                        if std.tasks.scope_cancelled() || over.load(.Acquire) == 1 { false } else {
-                            let muted = switch.with { s => s.muted.load(.Acquire) == id }
-                            let echo = timer.elapsed_ms() < until.load(.Acquire)
-                            if ready.load(.Acquire) == 1 && !muted && !echo && !pcm.is_empty() {
-                                let _ = cn.client.live_voice.push_audio(commands, pcm)
-                            }
-                            true
+                let heard = Device.stream(engine.input_rate().to_u32(), { pcm =>
+                    if std.tasks.scope_cancelled() || over.load(.Acquire) == 1 { false } else {
+                        let muted = switch.with { s => s.muted.load(.Acquire) == id }
+                        let echo = timer.elapsed_ms() < until.load(.Acquire)
+                        if ready.load(.Acquire) == 1 && !muted && !echo && !pcm.is_empty() {
+                            let _ = cn.client.live_voice.push_audio(commands, pcm)
                         }
-                    })?
-                }
-                if heard is .Err(_) { deaf.store(1, .Release) }
+                        true
+                    }
+                })
+                if !heard { deaf.store(1, .Release) }
                 cn.client.live_voice.close(commands)
             }
             let speaker = fork { play(audio, flushes, switch.with { s => s.interrupts.load(.Acquire) }, until, over, timer, { => switch.with { s => s.interrupts.load(.Acquire) } }) }
@@ -162,8 +165,6 @@ priv fn converse(
             audio.close()
             let _ = std.tasks.Task.join(move mic)
             let _ = std.tasks.Task.join(move speaker)
-            // Read here: after the scope, `build` refuses the slot as already moved.
-            if deaf.load(.Acquire) == 1 { tell(.Deaf) }
             reason
         }
         std.sync.Channel.release(move commands)
@@ -180,11 +181,11 @@ priv fn play(
     over: std.sync.Atomic<u64>,
     timer: std.time.Timer,
     interrupts: () -> u64,
-) needs { cn.host.audio.AudioSys, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let .Some(speaker) = move cn.host.audio.Speaker.open(cn.client.live_voice.OUTPUT_RATE.to_u32(), 1) else { return }
+) needs { Device, std.sys.Clock, std.tasks.Tasks } {
     let flushed: u64 = 0
     let cut = interrupted
-    while over.load(.Acquire) == 0 {
+    Device.speak(cn.client.live_voice.OUTPUT_RATE.to_u32(), { =>
+        if over.load(.Acquire) == 1 { return .Stop }
         let asked = flushes.load(.Acquire)
         let stopped = interrupts()
         if asked != flushed || stopped != cut {
@@ -195,12 +196,11 @@ priv fn play(
             }
             flushed = asked
             cut = stopped
-            let _ = speaker.flush()
+            return .Flush
         }
         match move audio.try_recv() {
-            .Ok(pcm) => { let _ = speaker.write(pcm.view_of()) }
-            .Err(_) => std.tasks.sleep(std.time.millis(20)) ?? break
+            .Ok(pcm) => .Write { pcm }
+            .Err(_) => .Wait
         }
-    }
-    let _ = speaker.close()
+    })
 }
