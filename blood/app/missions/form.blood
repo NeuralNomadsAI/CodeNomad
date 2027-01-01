@@ -31,20 +31,35 @@ pub struct Form {
     pub retained: bool = false
     /// The row whose type is being picked.
     pub picking: u64 = 0
+    /// Whose conversation coordinates a new schedule: its own, or `session`.
+    pub existing: bool = false
+    pub session: Option<str> = .None
     was_when: Vec<cn.client.missions.LaunchCriterion> = []
     /// What the form started from, so a save sends only what changed.
     was: Option<Was> = .None
+    /// How the edited Mission was launched; none on a server that does not say.
+    was_launch: Option<Launched> = .None
 }
 
 struct Was { title: str, notes: str = "", playbook: cn.client.missions.Template, parent: Option<str> }
 
+struct Launched {
+    scheduled: bool
+    /// Its schedule waits for a date.
+    waiting: bool
+    /// Nothing runs, so the schedule can be turned on or off.
+    settable: bool
+    armed: bool
+}
+
 pub fn Form.create() -> Form { Form {} }
 
-pub fn Form.edit(h: cn.client.missions.MapHeader) -> Form {
+/// `zone` is what a row takes when no saved time names one.
+pub fn Form.edit(h: cn.client.missions.MapHeader, zone: str) -> Form {
     let root: view cn.client.missions.Header = h.root
     let title = root.title.clone() ?? ""
     let parent: Option<str> = if root.edit is .Some(e) { e.parent_id.clone() } else { .None }
-    Form {
+    let f = Form {
         editing: .Some(root.id.clone())
         revision: root.revision
         title: title.clone()
@@ -53,32 +68,61 @@ pub fn Form.edit(h: cn.client.missions.MapHeader) -> Form {
         loading: true
         was: .Some(Was { title, playbook: root.template, parent })
     }
+    if root.edit is .Some(cfg) {
+        if cfg.launch is .Some(launch) {
+            if launch is .Criteria(policy) {
+                // A sole `now` is no schedule.
+                if policy.requires_calendar() {
+                    let rows: Vec<Row> = []
+                    for criterion in policy.when {
+                        if row_of(criterion) is .Some(row) {
+                            let next = row
+                            if !next.kind.timed() { next.zone = zone.clone() }
+                            rows.push(next)
+                        } else {
+                            f.retained = true
+                        }
+                    }
+                    f.was_when = policy.when.clone()
+                    f.rows = .Some(if f.retained { [] } else { rows })
+                }
+            } else {
+                f.retained = true
+                f.rows = .Some([])
+            }
+        }
+        f.autostart = cfg.status == "idle" || cfg.status == "running"
+        f.was_launch = .Some(Launched {
+            scheduled: f.rows.is_some()
+            waiting: cfg.status == "idle"
+            settable: !cfg.in_progress && cfg.status != "running"
+            armed: cfg.has_enabled_rule
+        })
+    }
+    f
 }
 
-/// The form of a scheduled Mission shows what each launch creates.
-pub fn Form.schedule_from(mut f: Form, view: cn.client.missions.CalendarView) {
-    f.calendar = view.id.clone()
-    let m: view cn.client.missions.CalendarMission = view.mission
-    if m.objective is .Some(o) {
-        f.objective = o.clone()
-        f.notes = m.notes.clone() ?? ""
-        f.loading = false
-        if std.mem.replace(mut f.was, .None) is .Some(was) {
-            let next = was
-            next.notes = f.notes.clone()
-            f.was = .Some(next)
-        }
+/// Whether the form offers to arm the schedule: always for a new Mission.
+fn Form.settable(f: Form) -> bool {
+    if f.editing is .None { return true }
+    let .Some(was) = f.was_launch else { return false }
+    f.rows.is_some() && was.settable && (was.armed || !was.scheduled || !f.retained)
+}
+
+/// Adds what the schedule changes to `r`; the catalogue key of what is wrong with it otherwise.
+pub fn Form.schedule_change(f: Form, mut r: cn.client.missions.UpdateRequest) -> str {
+    let .Some(was) = f.was_launch else { return "" }
+    let .Some(rows) = f.rows else {
+        if was.scheduled { r.launch = .Some(.None) }
+        return ""
     }
-    let rows: Vec<Row> = []
-    if view.launch_policy() is .Some(policy) {
-        for criterion in policy.when {
-            if row_of(criterion) is .Some(row) { rows.push(row) } else { f.retained = true }
-        }
-        f.was_when = policy.when.clone()
-    } else {
-        f.retained = true
+    if !f.retained {
+        let (policy, why) = policy_of(rows.view_of())
+        let .Some(made) = policy else { return why }
+        if made.when != f.was_when { r.launch = .Some(.Some(made.clone())) }
     }
-    f.rows = .Some(if f.retained { [] } else { rows })
+    if f.settable() && (!was.scheduled || f.autostart != was.waiting) { r.schedule_enabled = .Some(f.autostart) }
+    ""
 }
 
 /// One field of a schedule row.
@@ -128,37 +172,30 @@ fn path_lines(paths: str) -> Vec<str> {
     lines
 }
 
-/// The request that saves the schedule: a creation names every field, a change only what differs.
-/// The catalogue key of what is wrong otherwise.
+/// The request that creates a scheduled Mission, or the catalogue key of what is wrong with it.
 pub fn Form.calendar_save(f: Form, directory: str) -> (Option<cn.client.missions.CalendarSave>, str) {
-    let launch: Option<cn.client.missions.LaunchPolicy> = .None
-    if !f.retained {
-        let .Some(rows) = f.rows else { return (.None, "missions.scheduling.error.empty") }
-        let (policy, why) = policy_of(rows.view_of())
-        let .Some(made) = policy else { return (.None, why) }
-        if f.editing is .None || made.when != f.was_when { launch = .Some(made.clone()) }
-    }
-    let c = cn.client.missions.CalendarConfiguration { launch }
+    let .Some(rows) = f.rows else { return (.None, "missions.scheduling.error.empty") }
+    let (policy, why) = policy_of(rows.view_of())
+    let .Some(launch) = policy else { return (.None, why) }
+    if f.existing && f.session is .None { return (.None, "missions.scheduling.coordinatorUnavailable") }
     let title = f.title.trim()
-    if f.editing is .None {
-        let called = if title.is_empty() { short_title(f.objective) } else { title.clone() }
-        c.title = .Some(cut_title(called))
-        c.objective = .Some(f.objective.trim().clone())
-        if !f.notes.is_empty() { c.notes = .Some(f.notes.clone()) }
-        c.template = .Some(f.playbook)
-        c.profiles = f.profiles.clone()
-        c.task_mode = .Some(f.task_mode ?? .Native)
-        c.parent_id = f.parent.clone()
-        return (.Some(cn.client.missions.CalendarSave { configuration: c, directory: .Some(directory.clone()), paused: .Some(!f.autostart) }), "")
+    let called = if title.is_empty() { short_title(f.objective) } else { title.clone() }
+    let session: Option<str> = if f.existing { f.session.clone() } else { .None }
+    let c = cn.client.missions.CalendarConfiguration {
+        title: .Some(cut_title(called))
+        objective: .Some(f.objective.trim().clone())
+        notes: if f.notes.is_empty() { .None } else { .Some(f.notes.clone()) }
+        template: .Some(f.playbook)
+        profiles: f.profiles.clone()
+        task_mode: .Some(f.task_mode ?? .Native)
+        coordinator_session_id: session
+        parent_id: f.parent.clone()
+        launch: .Some(launch.clone())
     }
-    let .Some(was) = f.was else { return (.None, "missions.control.mutation.error") }
-    if title != was.title && !title.is_empty() { c.title = .Some(cut_title(title.clone())) }
-    c.objective = .Some(f.objective.trim().clone())
-    if f.notes != was.notes { c.notes = .Some(f.notes.clone()) }
-    if f.playbook != was.playbook { c.template = .Some(f.playbook) }
-    c.profiles = f.profiles.clone()
-    if f.parent != was.parent { c.parent_id = f.parent.clone() }
-    (.Some(cn.client.missions.CalendarSave { configuration: c, directory: .Some(directory.clone()) }), "")
+    let save = cn.client.missions.CalendarSave { configuration: c, directory: .Some(directory.clone()), paused: .Some(!f.autostart) }
+    // The client would refuse it before sending.
+    if save.problem() is .Some(_) { return (.None, "missions.control.mutation.error") }
+    (.Some(save), "")
 }
 
 /// A schedule's title holds 60 UTF-16 units.
@@ -184,6 +221,11 @@ pub enum FormMsg {
     Scheduled { on: bool }
     AddRow
     RemoveRow { at: u64 }
+    /// Swaps a row with the one before it.
+    MoveUp { at: u64 }
+    Coordinator { existing: bool }
+    PickSession { anchor: ui.Id }
+    Session { id: str }
     Row { at: u64, msg: RowMsg }
     PickKind { at: u64, anchor: ui.Id }
     Replace
@@ -274,11 +316,27 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         }
         .PickParent { at } => fx.popup("parent", .At { id: at })
         .Autostart => f.autostart = !f.autostart
-        .Scheduled { on } => f.rows = if on { .Some([Row { kind: .Daily }]) } else { .None }
+        .Scheduled { on } => {
+            f.rows = if on { .Some([Row { kind: .Daily, zone: s.zone.clone() }]) } else { .None }
+            f.retained = false
+        }
         .AddRow => if std.mem.replace(mut f.rows, .None) is .Some(rows) {
             let next = rows
-            if next.len() < cn.client.missions.CRITERIA_MAX { next.push(Row { kind: .Daily }) }
+            if next.len() < cn.client.missions.CRITERIA_MAX { next.push(Row { kind: .Daily, zone: s.zone.clone() }) }
             f.rows = .Some(next)
+        }
+        .MoveUp { at } => if std.mem.replace(mut f.rows, .None) is .Some(rows) {
+            let next = rows
+            if at > 0 && at < next.len() {
+                if (try next.remove(at)) is .Ok(row) { let _ = try next.insert(at - 1, row) }
+            }
+            f.rows = .Some(next)
+        }
+        .Coordinator { existing } => f.existing = existing
+        .PickSession { anchor } => fx.popup("session", .At { id: anchor })
+        .Session { id } => {
+            f.session = .Some(id)
+            fx.act(.ClosePopup)
         }
         .RemoveRow { at } => if std.mem.replace(mut f.rows, .None) is .Some(rows) {
             let next = rows
@@ -299,7 +357,7 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         }
         .Replace => {
             f.retained = false
-            f.rows = .Some([Row { kind: .Daily }])
+            f.rows = .Some([Row { kind: .Daily, zone: s.zone.clone() }])
         }
         .Saved { calendar, mission, key } => {
             f.busy = false
@@ -319,22 +377,26 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         .Cancel => return
         .Submit => if !f.busy && !f.loading && f.uncertain is .None {
             f.error = f.problem()
-            if f.error is .None && (f.rows.is_some() || !f.calendar.is_empty()) {
-                let (save, why) = f.calendar_save(p.path)
-                if save is .Some(save) && save.problem() is .Some(_) {
-                    // The client would refuse it before sending.
-                    f.error = .Some("missions.control.mutation.error")
-                } else if save is .Some(save) {
-                    f.busy = true
-                    fx.run(.Form { job: .Schedule { calendar: f.calendar.clone(), save: save.clone() } })
-                } else {
-                    f.error = .Some(why)
-                }
-            } else if f.error is .None {
-                f.busy = true
+            if f.error is .None {
                 if f.editing is .Some(id) {
-                    fx.run(.Form { job: .Update { id: id.clone(), request: f.update_request() } })
+                    let r = f.update_request()
+                    let why = f.schedule_change(mut r)
+                    if why.is_empty() {
+                        f.busy = true
+                        fx.run(.Form { job: .Update { id: id.clone(), request: r } })
+                    } else {
+                        f.error = .Some(why)
+                    }
+                } else if f.rows is .Some(_) {
+                    let (save, why) = f.calendar_save(p.path)
+                    if save is .Some(save) {
+                        f.busy = true
+                        fx.run(.Form { job: .Schedule { calendar: f.calendar.clone(), save: save.clone() } })
+                    } else {
+                        f.error = .Some(why)
+                    }
                 } else {
+                    f.busy = true
                     fx.run(.Form { job: .Create { request: f.create_request(p.path), autostart: f.autostart } })
                 }
             }
@@ -493,7 +555,32 @@ priv fn started(b: cn.client.Backend, mission: cn.client.missions.CreatedMission
     .Answered { outcome: .Done { id: mission.id.clone() }, started: ok }
 }
 
-fn form_draw(f: Form, s: State, directory: str, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+/// The conversations a schedule may be coordinated from.
+priv fn coordinators(sessions: cn.app.state.Sessions) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..sessions.rows.len() {
+        let row: view cn.app.state.Session = sessions.rows[i]
+        // A scheduled run's and a goal's conversations are the server's own.
+        if !row.archived && row.parent is .None && !row.id.starts_with("ses_cn_schedule_") && !row.id.starts_with("ses_cn_goal_") {
+            out.push(i)
+        }
+    }
+    out
+}
+
+fn session_popup(s: State, sessions: cn.app.state.Sessions, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    v.col("sessions", ui.Box { gap: 2.0, pad: ui.Insets.all(6.0), min_w: 220.0, max_w: 320.0 }) { mut v =>
+        v.scroll("list", ui.Box { max_h: 360.0, gap: 2.0 }) { mut v =>
+            for i in coordinators(sessions) {
+                let row: view cn.app.state.Session = sessions.rows[i]
+                let title = if row.title.is_empty() { row.id.clone() } else { row.title.clone() }
+                button(mut v, t, row.id, title, .Form { msg: .Session { id: row.id.clone() } })
+            }
+        }
+    }
+}
+
+fn form_draw(f: Form, s: State, sessions: cn.app.state.Sessions, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     let c = t.c
     let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
     let label = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
@@ -533,7 +620,7 @@ fn form_draw(f: Form, s: State, directory: str, t: cn.theme.Theme, mut v: ui.Vie
         }
         let at = v.scope_id().child("parent")
         button(mut v, t, "parent", "$parent ▾", .Form { msg: .PickParent { at } })
-        if f.editing is .None {
+        if f.editing is .None || f.was_launch is .Some(_) {
             v.text("whenLabel", t.tr("missions.scheduling.when"), label)
             cn.theme.radio(mut v, t, "now", t.tr("missions.scheduling.once"), f.rows is .None, cn.theme.ChoiceLook {}, .Form { msg: .Scheduled { on: false } })
             cn.theme.radio(mut v, t, "later", t.tr("missions.scheduling.group.schedule"), f.rows is .Some(_), cn.theme.ChoiceLook {}, .Form { msg: .Scheduled { on: true } })
@@ -552,7 +639,22 @@ fn form_draw(f: Form, s: State, directory: str, t: cn.theme.Theme, mut v: ui.Vie
             }
             button(mut v, t, "add", t.tr("missions.scheduling.addCriterion"), .Form { msg: .AddRow })
         }
-        if f.editing is .None {
+        // A schedule is coordinated from its own conversation or from one of the project's.
+        if f.editing is .None && f.rows is .Some(_) {
+            v.text("coordinatorLabel", t.tr("missions.scheduling.coordinatorMode"), label)
+            cn.theme.radio(mut v, t, "newSession", t.tr("missions.scheduling.coordinatorNew"), !f.existing, cn.theme.ChoiceLook {}, .Form { msg: .Coordinator { existing: false } })
+            cn.theme.radio(mut v, t, "oldSession", t.tr("missions.scheduling.coordinatorExisting"), f.existing, cn.theme.ChoiceLook {}, .Form { msg: .Coordinator { existing: true } })
+            if f.existing {
+                let chosen = if f.session is .Some(id) {
+                    if sessions.find(id) is .Some(found) && !found.title.is_empty() { found.title.clone() } else { id.clone() }
+                } else {
+                    t.tr("missions.scheduling.coordinatorSelect").to_owned()
+                }
+                let anchor = v.scope_id().child("session")
+                button(mut v, t, "session", "$chosen ▾", .Form { msg: .PickSession { anchor } })
+            }
+        }
+        if f.settable() {
             cn.theme.checkbox(mut v, t, "start", t.tr("missions.scheduling.startOnCreation"), f.autostart, cn.theme.ChoiceLook {}, .Form { msg: .Autostart })
         }
         if f.error is .Some(key) { v.text("error", t.tr(key), bad) }
@@ -617,6 +719,16 @@ priv fn row_draw(r: Row, at: u64, count: u64, t: cn.theme.Theme, mut v: ui.View<
             button(mut v, t, "kind", "${t.tr(r.kind.key())} ▾", .Form { msg: .PickKind { at, anchor } })
             v.spacer("gap", .Fill, .Fixed(1.0))
             if count > 1 {
+                let arrow = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted) }
+                let called = t.fill("missions.scheduling.dragHandle", [("number", "${at + 1}")])
+                if at > 0 {
+                    cn.app.press(mut v, "up", "↑", .Fixed(24.0), .Fixed(24.0), arrow, .Form { msg: .MoveUp { at } })
+                    v.describe_click_label("$called ↑")
+                }
+                if at + 1 < count {
+                    cn.app.press(mut v, "down", "↓", .Fixed(24.0), .Fixed(24.0), arrow, .Form { msg: .MoveUp { at: at + 1 } })
+                    v.describe_click_label("$called ↓")
+                }
                 let st = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted) }
                 cn.app.press(mut v, "remove", "×", .Fixed(24.0), .Fixed(24.0), st, .Form { msg: .RemoveRow { at } })
                 v.describe_click_label(t.fill("missions.scheduling.removeCriterion", [("number", "${at + 1}")]))

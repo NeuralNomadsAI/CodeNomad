@@ -17,7 +17,7 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
         }
     }
     v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-        if s.form is .Some(f) { form_draw(f, s, _p.path, t, mut v) }
+        if s.form is .Some(f) { form_draw(f, s, _p.data.sessions, t, mut v) }
         let nodes = visible(s.rows, s.expanded, s.filter)
         for node in nodes { row(s, t, node, mut v) }
         status_lines(s, t, nodes.is_empty(), mut v)
@@ -255,6 +255,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     let t: view cn.theme.Theme = cx.theme
     if which == "parent" { parent_popup(s, t, mut v) }
     if which == "kind" { kind_popup(s, t, mut v) }
+    if which == "session" { session_popup(s, _p.data.sessions, t, mut v) }
     if which == "reader" { reader_draw(s, cx, mut v) }
     if which == "briefs" { briefs_popup(s, t, mut v) }
     if which != "delete" { return }

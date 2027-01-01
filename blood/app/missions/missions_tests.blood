@@ -83,8 +83,14 @@ priv fn map(plan: str) -> cn.client.missions.MissionMap fails { std.NotFound } {
     cn.client.missions.decode_map(text, "p", "m").get()?
 }
 
+/// A Mission waiting for its date, with `extra` members.
+priv fn waiting(extra: str) -> cn.client.missions.MissionMap fails { std.NotFound } {
+    let text = "{\"projectID\":\"p\",\"directory\":\"/d\",\"mission\":{\"id\":\"m\",\"title\":\"Old\",\"excerpt\":\"\",\"status\":\"idle\",\"scheduled\":true,\"open\":false,\"sessionID\":\"ses\",\"revision\":7,\"updatedAt\":1,$extra\"plan\":[]}}"
+    cn.client.missions.decode_map(text, "p", "m").get()?
+}
+
 test "an edit sends what changed, and detaching says so" {
-    let f = cn.app.missions.Form.edit(map("")?.header)
+    let f = cn.app.missions.Form.edit(map("")?.header, "UTC")
     f.objective = "Goal"
     let same = f.update_request()
     assert same.title is .None && same.parent_id is .None && same.template is .None && same.expected_revision == 7
@@ -134,22 +140,32 @@ test "each schedule shortcut reads back as itself, and another expression is lef
     }
 }
 
-test "a changed schedule is saved, an untouched one is left alone" {
-    let f = cn.app.missions.Form.edit(map("")?.header)
-    let view = cn.client.missions.CalendarView {
-        id: "cal_1", title: "Nightly", paused: false, mission_id: .Some("m"), rules: [], last: .None
-        launch: .Some(.Criteria { policy: cn.client.missions.LaunchPolicy { when: [.Cron { expression: "0 9 * * *", zone: "UTC" }] } })
-        mission: cn.client.missions.CalendarMission { objective: .Some("Check"), notes: .Some("n") }
-    }
-    f.schedule_from(view)
-    let (same, _) = f.calendar_save("/d")
-    let same = same.get()?
-    assert same.configuration.launch is .None && same.configuration.notes is .None && same.paused is .None
+/// What an edit would send for the schedule.
+priv fn schedule_of(f: cn.app.missions.Form) -> cn.client.missions.UpdateRequest {
+    let r = f.update_request()
+    assert f.schedule_change(mut r) == ""
+    r
+}
+
+test "an untouched schedule is not sent, and a changed or removed one is" {
+    let cron = "\"launch\":{\"when\":[{\"kind\":\"cron\",\"expression\":\"0 9 * * *\",\"zone\":\"UTC\"}]},\"schedules\":[{\"enabled\":true}],"
+    let f = cn.app.missions.Form.edit(waiting(cron)?.header, "UTC")
+    let same = schedule_of(f)
+    assert same.launch is .None && same.schedule_enabled is .None
     if std.mem.replace(mut f.rows, .None) is .Some(rows) {
         let next = rows
         next[0].time = "10:30"
         f.rows = .Some(next)
     }
-    let (changed, _) = f.calendar_save("/d")
-    assert changed.get()?.configuration.launch is .Some(_)
+    f.autostart = false
+    let changed = schedule_of(f)
+    assert changed.launch is .Some(.Some(_)) && changed.schedule_enabled == .Some(false)
+    f.rows = .None
+    assert schedule_of(f).launch == .Some(.None)
+}
+
+test "a stored policy the rows cannot show is kept" {
+    let chained = "\"launch\":{\"when\":[{\"kind\":\"mission-completed\",\"missionID\":\"msn_other\"}]},"
+    let f = cn.app.missions.Form.edit(waiting(chained)?.header, "UTC")
+    assert f.retained && schedule_of(f).launch is .None
 }

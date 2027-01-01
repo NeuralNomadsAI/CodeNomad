@@ -16,6 +16,8 @@ pub struct State {
     pub now: u64 = 0
     /// Seconds east of UTC, for the dates of a schedule.
     pub offset: i64 = 0
+    /// The device's zone, which a new schedule starts in.
+    pub zone: str = "UTC"
     /// Tells the answer to the last read from an older one.
     pub read: u64 = 0
     pub filter: str = ""
@@ -191,13 +193,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Edit => {
             let .Some(d) = s.detail else { return }
             if s.selected != .Some(d.header.root.id.clone()) { return }
-            let f = Form.edit(d.header)
+            let f = Form.edit(d.header, s.zone)
             let id = d.header.root.id.clone()
-            if calendar_of(s.calendars, id) is .Some(i) { f.schedule_from(s.calendars[i]) }
-            let texts = f.loading
             s.form = .Some(f)
             s.notice = .None
-            if texts { fx.run(.Form { job: .Texts { id } }) }
+            fx.run(.Form { job: .Texts { id } })
         }
         .Form { msg } => form_update(mut s, p, move msg, mut fx)
         .Read { msg } => {
