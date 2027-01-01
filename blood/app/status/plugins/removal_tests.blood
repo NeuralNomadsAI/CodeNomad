@@ -1,0 +1,28 @@
+namespace cn.app.status.plugins
+
+priv fn removals(mut s: State, move m: Msg) -> u64 {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online }
+    let t = cn.app.status.Target { session: "ses_1", directory: "/p" }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx, t, move m, mut fx)
+    fx.jobs.count({ j => j is .Remove { .. } })
+}
+
+priv fn asked() -> Msg {
+    .AskRemove { removal: cn.client.plugins.Removal { scope: .Global, target: "a@1", entry_index: .Some(0), path: .None, expected_revision: "r" } }
+}
+
+test "a source is removed only by a yes to the dialog as it is shown" {
+    let s = State {}
+    assert removals(mut s, asked()) == 0 && removals(mut s, .Remove) == 0
+    assert removals(mut s, .Arm { serial: 1, on: true }) == 0 && removals(mut s, .KeepSource) == 0
+    assert removals(mut s, .Remove) == 0
+    let _ = removals(mut s, asked())
+    let _ = removals(mut s, .Arm { serial: 1, on: true })
+    assert removals(mut s, .Remove) == 0
+    let _ = removals(mut s, .Arm { serial: 2, on: true })
+    assert removals(mut s, .Remove) == 1 && removals(mut s, .Remove) == 0
+    let done = cn.client.plugins.Removal { scope: .Global, target: "a@1", entry_index: .Some(0), path: .None, expected_revision: "r" }
+    let _ = removals(mut s, .Removed { removal: done, error: "instanceServiceStatus.plugins.sources.errors.dependentRule" })
+    assert s.error.starts_with("a@1 ") && !s.removing
+}

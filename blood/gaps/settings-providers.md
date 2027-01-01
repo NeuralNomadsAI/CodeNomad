@@ -5,8 +5,6 @@
 - Missions: the saved configurations are read and removed here; their roles are not listed.
 - Integrations: the documents to attach are listed in the card, and are not read again before attaching (the
   server answers "gone").
-- Integrations: an installed one cannot be removed from the application. The Rust application removes it from
-  Status → Plugins (`app-status.md`: no plugin sources yet).
 - Stats: dates are numeric and counts use a comma in every language; the section shows even on a server without
   statistics, which then says so.
 - Providers: the sign-in and the voice provider form take the list's place instead of opening a dialog, the

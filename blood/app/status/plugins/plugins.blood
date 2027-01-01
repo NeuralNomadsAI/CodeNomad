@@ -1,5 +1,5 @@
-/// The plugins of the project's folder, each switched for this project, and the application
-/// integrations. Plugin sources and updates are managed elsewhere.
+/// The plugins of the project's folder, each switched for this project or removed, and the application
+/// integrations. Adding a plugin source and updates are done elsewhere.
 namespace cn.app.status.plugins
 
 pub struct State {
@@ -10,6 +10,12 @@ pub struct State {
     busy: Vec<str> = []
     error: str = ""
     apps: Apps = Apps {}
+    /// The removal asked for, and how many have been: a late timer is ignored.
+    confirm: Option<Confirm> = .None
+    asked: u64 = 0
+    removing: bool = false
+    /// A read was wanted while one was out.
+    again: bool = false
 }
 
 pub enum Msg {
@@ -20,12 +26,18 @@ pub enum Msg {
     Toggle { id: str, enabled: bool }
     Toggled { id: str, error: str }
     Apps { msg: AppsMsg }
+    AskRemove { removal: cn.client.plugins.Removal }
+    Arm { serial: u64, on: bool }
+    KeepSource
+    Remove
+    Removed { removal: cn.client.plugins.Removal, error: str }
 }
 
 pub enum Job {
     Read { directory: str }
     Toggle { directory: str, id: str, enabled: bool }
     Apps { job: AppsJob }
+    Remove { directory: str, removal: cn.client.plugins.Removal }
 }
 
 pub fn visible(s: State) -> bool {
@@ -45,6 +57,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Ms
             s.reading = false
             s.failed = false
             s.snapshot = .Some(snapshot)
+            revoke(mut s, mut fx)
+            if std.mem.replace(mut s.again, false) { read(mut s, t, mut fx) }
         }
         .ListFailed => {
             s.reading = false
@@ -56,22 +70,31 @@ pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Ms
         }
         .Toggle { id, enabled } => {
             let .Some(x) = s.snapshot else { return }
-            if !x.controls_available || s.reading || s.busy.contains(id) { return }
+            if !x.controls_available || s.reading || s.removing || s.busy.contains(id) { return }
             fx.run(.Toggle { directory: x.directory.clone(), id: id.clone(), enabled })
             s.busy.push(id)
             s.error = ""
         }
         .Toggled { id, error } => {
             s.busy.retain { x => x != id }
-            if !error.is_empty() { s.error = cx.theme.tr(error).to_owned() }
+            let scope: str = cx.theme.tr("instanceServiceStatus.plugins.scope.project").to_owned()
+            if !error.is_empty() { s.error = cx.theme.fill(error, [("name", id), ("scope", scope)]) }
             read(mut s, t, mut fx)
         }
         .Apps { msg } => apps_update(mut s.apps, cx, t, move msg, mut fx)
+        .AskRemove { removal } => ask(mut s, cx, move removal, mut fx)
+        .Arm { serial, on } => arm(mut s, serial, on)
+        .KeepSource => revoke(mut s, mut fx)
+        .Remove => remove(mut s, cx, t, mut fx)
+        .Removed { removal, error } => removed(mut s, cx, t, removal, error, mut fx)
     }
 }
 
 priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.reading { return }
+    if s.reading {
+        s.again = true
+        return
+    }
     s.reading = true
     fx.run(.Read { directory: t.directory.clone() })
 }
@@ -103,25 +126,53 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(x) = s.snapshot else { return }
     let controls = x.visible_controls()
     let others = x.unmatched_runtime()
-    if controls.is_empty() && others.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
+    let waiting = x.unmatched_sources()
+    let may = x.controls_available
+    if controls.is_empty() && others.is_empty() && waiting.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
     for i in 0..others.len() {
         let name: str = if others[i].id is .Some(id) { id.clone() } else { others[i].key.clone() }
-        v.text_box(others[i].key, name, .Fill, .Hug, label)
+        let removals: Vec<cn.client.plugins.Removal> = []
+        if may && others[i].source is .Package { target, .. } { removals = x.removable_for_target(target) }
+        v.row(others[i].key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("name", name, .Fill, .Hug, label)
+            removal_buttons(s, cx, removals, mut v)
+        }
     }
     for i in 0..controls.len() {
         let c: view cn.client.plugins.Control = controls[i]
+        let removals: Vec<cn.client.plugins.Removal> = []
+        if may { removals = x.removable_for_control(c) }
         v.row(c.id, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.text_box("name", c.id, .Fill, .Hug, label)
+            removal_buttons(s, cx, removals, mut v)
             let on = c.checked(.Project)
             let name = cx.theme.fill("instanceServiceStatus.plugins.toggleAriaLabel", [("name", c.id.clone())])
-            let look = cn.theme.ChoiceLook { text: false, compact: true, disabled: !x.controls_available || s.busy.contains(c.id) }
+            let look = cn.theme.ChoiceLook { text: false, compact: true, disabled: !may || s.removing || s.busy.contains(c.id) }
             cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { id: c.id.clone(), enabled: !on })
+        }
+    }
+    // Configured, and neither loaded nor switchable: one row for each, whatever declares it.
+    for i in 0..waiting.len() {
+        let target: str = waiting[i].target.clone()
+        if waiting[0..i].any({ w => w.target == target }) { continue }
+        let removals: Vec<cn.client.plugins.Removal> = []
+        if may { removals = x.removable_for_target(target) }
+        v.col(target, ui.Box { gap: 2.0 }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("name", target, .Fill, .Hug, label)
+                removal_buttons(s, cx, removals, mut v)
+            }
+            v.text_box("state", cx.theme.tr("instanceServiceStatus.plugins.sources.unconfirmedLabel"), .Fill, .Hug, muted)
         }
     }
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
-    if name == "integrations" { catalogue_popup(s.apps, cx, mut v) } else { consent_popup(s.apps, cx, mut v) }
+    match name {
+        "integrations" => catalogue_popup(s.apps, cx, mut v)
+        "remove-plugin" => remove_popup(s, cx, mut v)
+        _ => consent_popup(s.apps, cx, mut v)
+    }
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
@@ -133,6 +184,13 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             }
         } catch { _ => .ListFailed })
         .Apps { job } => apps_work(move job, b, tell)
+        .Remove { directory, removal } => {
+            let error = try {
+                cn.client.plugins.remove_source(b, directory, removal.clone())?
+                ""
+            } catch { e => refusal(e) }
+            tell(.Removed { removal, error })
+        }
         .Toggle { directory, id, enabled } => {
             let error = try {
                 let _ = cn.client.plugins.set_activation(b, directory, id, .Project, enabled, false)?

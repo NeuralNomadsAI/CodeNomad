@@ -1,0 +1,100 @@
+/// Removing a configured plugin source, an installed integration's included: one trash button per scope
+/// that declares it, and a confirmation. The server edits that scope's configuration and the rules that
+/// depended on the entry; a refusal is said and everything is read again.
+namespace cn.app.status.plugins
+
+/// The confirm button waits this long after the dialog opens, and stops working after the second.
+const ARM_MS: i64 = 600
+const EXPIRY_MS: i64 = 120_000
+
+pub struct Confirm { removal: cn.client.plugins.Removal, serial: u64, armed: bool = false }
+
+/// Nothing else is changed while what is shown may be old.
+priv fn locked(s: State, cx: cn.app.Cx) -> bool { s.reading || s.removing || !s.busy.is_empty() || cx.link != .Online }
+
+priv fn scope_name(cx: cn.app.Cx, scope: cn.client.plugins.Scope) -> str {
+    cx.theme.tr(if scope == .Global { "instanceServiceStatus.plugins.scope.global" } else { "instanceServiceStatus.plugins.scope.project" }).to_owned()
+}
+
+priv fn remove_name(cx: cn.app.Cx, scope: cn.client.plugins.Scope) -> str {
+    cx.theme.fill("instanceServiceStatus.plugins.sources.remove", [("scope", scope_name(cx, scope))])
+}
+
+priv fn refusal(e: cn.client.plugins.ActionError) -> str {
+    match e {
+        .Conflict => "instanceServiceStatus.plugins.sources.errors.removeStale"
+        .Code { code } => match code {
+            "stale" => "instanceServiceStatus.plugins.sources.errors.removeStale"
+            "dependent-rule" => "instanceServiceStatus.plugins.sources.errors.dependentRule"
+            _ => "instanceServiceStatus.plugins.sources.errors.remove"
+        }
+        _ => "instanceServiceStatus.plugins.sources.errors.remove"
+    }
+}
+
+priv fn ask(mut s: State, cx: cn.app.Cx, move removal: cn.client.plugins.Removal, mut fx: cn.app.Fx<Msg, Job>) {
+    if locked(s, cx) { return }
+    s.asked += 1
+    s.confirm = .Some(Confirm { removal, serial: s.asked })
+    s.error = ""
+    fx.popup("remove-plugin", .Dialog)
+    // Enter on a dialog just opened keeps the plugin.
+    fx.act(.FocusPopup { name: "remove-plugin", path: ["plugins", "confirm", "buttons", "keep"] })
+    fx.after(ARM_MS, .Arm { serial: s.asked, on: true })
+    fx.after(EXPIRY_MS, .Arm { serial: s.asked, on: false })
+}
+
+priv fn arm(mut s: State, serial: u64, on: bool) {
+    let .Some(c) = s.confirm else { return }
+    if c.serial == serial { s.confirm = .Some(Confirm { removal: c.removal.clone(), serial, armed: on }) }
+}
+
+/// A dialog about what is no longer shown closes: what it asked may not be true any more.
+priv fn revoke(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if std.mem.replace(mut s.confirm, .None) is .Some(_) { fx.act(.Dismiss { name: "remove-plugin" }) }
+}
+
+priv fn remove(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(c) = s.confirm else { return }
+    if !c.armed || locked(s, cx) { return }
+    let removal = c.removal.clone()
+    let directory: str = if s.snapshot is .Some(x) { x.directory.clone() } else { t.directory.clone() }
+    revoke(mut s, mut fx)
+    s.removing = true
+    fx.run(.Remove { directory, removal })
+}
+
+priv fn removed(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, removal: cn.client.plugins.Removal, error: str, mut fx: cn.app.Fx<Msg, Job>) {
+    s.removing = false
+    if !error.is_empty() { s.error = cx.theme.fill(error, [("name", removal.target.clone()), ("scope", scope_name(cx, removal.scope))]) }
+    read(mut s, t, mut fx)
+    read_apps(mut s.apps, t, mut fx)
+}
+
+priv fn removal_buttons(s: State, cx: cn.app.Cx, removals: [cn.client.plugins.Removal], mut v: ui.View<Msg>) {
+    for i in 0..removals.len() {
+        let removal = removals[i].clone()
+        let look = cn.theme.IconButtonLook { kind: .Danger, disabled: locked(s, cx) }
+        cn.theme.icon_button(mut v, cx.theme, "remove-$i", remove_name(cx, removal.scope), .Trash2, look, .AskRemove { removal })
+    }
+}
+
+priv fn remove_popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(c) = s.confirm else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let label = cn.app.status.label(cx, mut v)
+    let muted = cn.app.status.muted(cx, mut v)
+    let action = remove_name(cx, c.removal.scope)
+    let detail = "${c.removal.target}\n${t.tr("instanceServiceStatus.plugins.sources.removeWarning")}"
+    if c.removal.scope == .Global { detail = "$detail\n${t.tr("instanceServiceStatus.plugins.sources.removeGlobalWarning")}" }
+    detail = "$detail\n${t.tr("instanceServiceStatus.plugins.sources.removeRecovery")}"
+    v.col("confirm", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", action, label)
+        v.text_box("detail", detail, .Fill, .Hug, muted)
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.status.button(cx, mut v, "keep", t.tr("settings.providers.actions.close"), true, .KeepSource)
+            let look = cn.theme.ButtonLook { kind: .Danger, size: t.sized(.Small), disabled: !c.armed || locked(s, cx) }
+            cn.theme.button(mut v, t, "remove", action, look, .Remove)
+        }
+    }
+}
