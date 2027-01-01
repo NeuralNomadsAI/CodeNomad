@@ -9,7 +9,7 @@
 - Popups and `OpenProject` of the areas without a tab go to the first window: `Fx` does not say which window asked.
 - `shell/workspace_open` (reveal or open in an editor), the release link and the project links: no shared way to open a URL or a path. A release link is copied instead.
 - Updating the application from the notice (download, install) is not wired to `cn.host`/`cn.updater`.
-- `ui` has no password field: the text is drawn transparent under bullets, so copying from it copies the password. Unblocked by a secure `FieldSpec`.
+- `ui` has no password field: `cn.theme.password_field` draws bullets and blocks copy and cut, but screen readers read the value. Unblocked by a secure `FieldSpec`.
 - No native folder picker: every host browses through the server's listing.
 - The start screen has no logo.
 - A clone is given 5 minutes (`cn.client.workspaces_clone.TIMEOUT_MS`), Rune 30.

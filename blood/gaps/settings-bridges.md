@@ -1,4 +1,2 @@
-- No token input (`ui` has no masked field): a bridge cannot be set up or have its token replaced here, only managed once it has one. The portal links (BotFather, Discord, Slack) left with it.
-- No QR code for Telegram pairing: Blood has no encoder; the link and the command can be copied.
 - The request layer (`app/settings/bridges/requests.blood`) belongs in `cn.client`.
 - Events `telegram|discord|slack.statusUpdated` are handled, but nothing sends them to the application yet.

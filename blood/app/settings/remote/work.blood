@@ -104,6 +104,24 @@ priv fn restart(b: cn.client.Backend) -> Option<Text> needs { cn.client.Api, std
     }
 }
 
+/// Saving the password revokes this session: signs in again with it, on the same connection.
+priv fn send_password(b: cn.client.Backend, password: str, username: str) -> Option<Text> needs { cn.client.Api } {
+    let saved = try cn.client.settings.remote.set_password(b, password)
+    match move saved {
+        .Ok(_) => {
+            // A saved server is signed in by this computer's relay.
+            if b.relay is .None {
+                let body = std.json.object()
+                body.push("username", .Str { value: username.clone() })
+                body.push("password", .Str { value: password.clone() })
+                let _ = try cn.client.ask(b, cn.client.post("api/auth/login").json(body.finish().encode()))
+            }
+            .None
+        }
+        .Err(e) => .Some(Text.of(e, "settings.preferenceSaveFailed"))
+    }
+}
+
 priv fn direct_work(move job: DirectJob, b: cn.client.Backend) -> DirectMsg needs { cn.client.Api, std.sys.Clock } {
     match move job {
         .Read { seq } => read_direct(b, seq)
@@ -115,6 +133,7 @@ priv fn direct_work(move job: DirectJob, b: cn.client.Backend) -> DirectMsg need
             }
         }
         .Restart => .Restarted { error: restart(b) }
+        .Password { password, username } => .PasswordSaved { error: send_password(b, password, username) }
     }
 }
 

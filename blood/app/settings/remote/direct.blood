@@ -19,6 +19,11 @@ pub struct Direct {
     pub mode_error: Option<Text> = .None
     pub port: str = ""
     pub disclosure: Option<bool> = .None
+    /// The server password form: what is typed never outlives it.
+    pub password_open: bool = false
+    pub password: str = ""
+    pub confirm: str = ""
+    pub password_error: Option<Text> = .None
     pub show_other: bool = false
     /// The addresses whose QR code is shown.
     pub qrs: Vec<(str, Qr)> = []
@@ -34,6 +39,11 @@ pub enum DirectMsg {
     SavePort
     Restart
     ShowOther
+    PasswordForm
+    Password { text: str }
+    Confirm { text: str }
+    SavePassword
+    PasswordSaved { error: Option<Text> }
     ToggleQr { url: str }
     Read { seq: u64, meta: std.Result<cn.client.settings.remote.DirectAccessMeta, Text>, auth: std.Result<cn.client.settings.remote.AuthStatus, Text> }
     Saved { setting: cn.client.settings.remote.DirectSetting, result: std.Result<Option<str>, Text> }
@@ -44,6 +54,7 @@ pub enum DirectJob {
     Read { seq: u64 }
     Set { setting: cn.client.settings.remote.DirectSetting }
     Restart
+    Password { password: str, username: str }
 }
 
 priv fn port_text(port: Option<u16>) -> str { if port is .Some(p) { "$p" } else { "" } }
@@ -80,7 +91,37 @@ pub fn Direct.settable(d: Direct) -> bool {
     !m.listening_locked && m.saved_listening_mode is .Some(_)
 }
 
+pub fn Direct.close_password(mut d: Direct) {
+    d.password_open = false
+    d.password = ""
+    d.confirm = ""
+    d.password_error = .None
+}
+
+/// The password can be set: someone is signed in and nothing else is running.
+pub fn Direct.can_set_password(d: Direct) -> bool {
+    d.verified && !d.writing && !d.restarting && (if d.auth is .Some(a) { a.authenticated } else { false })
+}
+
+priv fn save_password(mut d: Direct, epoch: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if !d.password_open || !d.can_set_password() { return }
+    let length = 0u64
+    for _ in d.password.trim().chars() { length += 1 }
+    d.password_error = if length < 8 {
+        .Some(.Key("remoteAccess.password.error.tooShort"))
+    } else if d.password != d.confirm {
+        .Some(.Key("remoteAccess.password.error.mismatch"))
+    } else {
+        .None
+    }
+    if d.password_error is .Some(_) { return }
+    let username: str = if d.auth is .Some(a) && a.username is .Some(u) { u.clone() } else { "codenomad" }
+    d.writing = true
+    fx.run(.Direct { epoch, job: .Password { password: d.password.clone(), username } })
+}
+
 pub fn Direct.disconnect(mut d: Direct) {
+    d.close_password()
     d.loading = false
     d.writing = false
     d.restarting = false
@@ -158,6 +199,25 @@ pub fn update_direct(mut d: Direct, epoch: u64, move msg: DirectMsg, mut fx: cn.
             fx.run(.Direct { epoch, job: .Restart })
         }
         .ShowOther => d.show_other = !d.show_other
+        .PasswordForm => if d.password_open { d.close_password() } else if d.can_set_password() { d.password_open = true }
+        .Password { text } => {
+            d.password = text
+            d.password_error = .None
+        }
+        .Confirm { text } => {
+            d.confirm = text
+            d.password_error = .None
+        }
+        .SavePassword => save_password(mut d, epoch, mut fx)
+        .PasswordSaved { error } => {
+            d.writing = false
+            if error is .Some(e) {
+                d.password_error = .Some(e.copy_of())
+            } else {
+                d.close_password()
+            }
+            refresh_direct(mut d, epoch, mut fx)
+        }
         .ToggleQr { url } => {
             if d.qrs.find_index({ q => q.0 == url }) is .Some(_) {
                 d.qrs.retain { q => q.0 != url }

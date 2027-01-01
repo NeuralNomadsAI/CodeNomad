@@ -219,10 +219,32 @@ priv fn draw_password(d: Direct, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     if d.auth is .Some(a) && a.authenticated {
         let name: str = if a.username is .Some(u) { u.clone() } else { "codenomad" }
         words(mut v, t, "user", t.fill("remoteAccess.username", [("username", name)]))
+        v.row("toggle", ui.Box {}) { mut v =>
+            let label: str = if d.password_open { "remoteAccess.password.actions.cancel" }
+                else if a.password_user_provided { "remoteAccess.password.actions.change" }
+                else { "remoteAccess.password.actions.set" }
+            button(mut v, t, "button", t.tr(label), .Plain, d.password_open || d.can_set_password(), .Direct { msg: .PasswordForm })
+        }
+        if d.password_open { draw_password_form(d, t, mut v) }
     } else if d.auth_error is .Some(e) {
         words(mut v, t, "unavailable", e.show(t))
     } else {
         words(mut v, t, "unavailable", t.tr("remoteAccess.authStatus.unavailable"))
+    }
+}
+
+priv fn draw_password_form(d: Direct, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let look = cn.theme.FieldLook { disabled: d.writing }
+    let new_label = t.tr("remoteAccess.password.form.newPassword")
+    let confirm_label = t.tr("remoteAccess.password.form.confirmPassword")
+    words(mut v, t, "new-label", new_label)
+    cn.theme.password_field(mut v, t, "new", new_label, t.tr("remoteAccess.password.form.placeholder"), d.password, look, .None) { move text => Msg.Direct { msg: .Password { text } } }
+    words(mut v, t, "confirm-label", confirm_label)
+    cn.theme.password_field(mut v, t, "confirm", confirm_label, "", d.confirm, look, .Some(.Direct { msg: .SavePassword })) { move text => Msg.Direct { msg: .Confirm { text } } }
+    if d.password_error is .Some(e) { problem(mut v, t, "password-error", e.show(t)) }
+    v.row("save", ui.Box {}) { mut v =>
+        let label = t.tr(if d.writing { "remoteAccess.password.save.saving" } else { "remoteAccess.password.save.label" })
+        button(mut v, t, "button", label, .Primary, d.can_set_password(), .Direct { msg: .SavePassword })
     }
 }
 

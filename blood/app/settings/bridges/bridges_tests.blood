@@ -212,3 +212,22 @@ test "requests carry what the routes expect, and answers are read as the server 
         assert sent[sent.len() - 1].url == "http://127.0.0.1:4000/api/telegram/bindings/dth_a"
     }
 }
+
+test "a token is required, saved once, turns a new bridge on, and never stays in the page" {
+    let off = Status { configured: false, enabled: false, running: false, auto_mirror: false }
+    let table = [(Kind.Telegram, "{\"enabled\":true,\"botToken\":\"t-1\"}"), (Kind.Slack, "{\"enabled\":true,\"botToken\":\"t-1\",\"appToken\":\"a-1\"}")]
+    for row in table {
+        let k = row.0
+        let p = loaded(k, off.clone())
+        let _ = press(mut p, k, .TokenForm)
+        assert press(mut p, k, .SaveToken).jobs.is_empty()
+        assert !p.s.cards[k.index()].token_error.is_empty()
+        let _ = press(mut p, k, .Token { text: " t-1 " })
+        if k == .Slack { let _ = press(mut p, k, .AppToken { text: "a-1" }) }
+        let fx = press(mut p, k, .SaveToken)
+        assert writes(fx, .Put, "api/${k.name()}/config", row.1)
+        let _ = answer(mut p, k, fx, .Ok(.Status(configured())))
+        let c: view Card = p.s.cards[k.index()]
+        assert !c.token_form && c.token.is_empty() && c.app_token.is_empty()
+    }
+}

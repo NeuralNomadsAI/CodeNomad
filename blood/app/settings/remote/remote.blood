@@ -498,7 +498,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.CopyText { text: url })
         }
         .OpenLink { url } => fx.act(.OpenUrl { url })
-        .Leave => s.shown = false
+        .Leave => {
+            s.shown = false
+            s.direct.close_password()
+        }
         .Poll { gen } => {
             if gen != s.poll_gen { return }
             s.armed = false

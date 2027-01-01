@@ -187,7 +187,15 @@ priv fn bridge(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
             v.col("body", ui.Box { gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
                 bot(c, t, k, mut v)
                 let .Some(s) = c.status else { return }
-                if !s.configured { return }
+                if !s.configured {
+                    portal(t, k, mut v)
+                    token_form(c, t, k, mut v)
+                    return
+                }
+                if !s.error.is_empty() && !c.advanced {
+                    v.row("token-toggle", ui.Box {}) { mut v => replace_button(c, t, k, mut v) }
+                    if c.token_form { token_form(c, t, k, mut v) }
+                }
                 if s.chats.is_empty() || c.code is .Some(_) || s.pairing is .Some(_) { pairing_card(c, s, t, k, mut v) }
                 if !s.chats.is_empty() { linking(c, s, t, k, mut v) }
                 advanced(c, s, t, k, mut v)
@@ -217,6 +225,42 @@ priv fn bot(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
     }
 }
 
+priv fn replace_button(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    let label = if c.token_form { "remoteAccess.password.actions.cancel" } else { who(k, if k == .Slack { "replaceTokens" } else { "replaceToken" }) }
+    button(mut v, t, "replace", tr(t, label), .Secondary, c.ready(), .TokenForm)
+}
+
+/// Where the service hands out tokens.
+priv fn portal(t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    let (label, url) = match k {
+        .Telegram => ("openBotFather", "https://t.me/BotFather")
+        .Discord => ("openPortal", "https://discord.com/developers/applications")
+        .Slack => ("openPortal", "https://api.slack.com/apps")
+    }
+    v.row("portal", ui.Box {}) { mut v => button(mut v, t, "button", tr(t, who(k, label)), .Secondary, true, .Open { url: url.clone() }) }
+}
+
+priv fn token_form(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    let saving = c.writing is .Some(w) && w.kind == .Token
+    let look = cn.theme.FieldLook { disabled: c.writing is .Some(_), invalid: !c.token_error.is_empty() }
+    v.col("token-form", ui.Box { gap: 8.0 }) { mut v =>
+        let label = tr(t, who(k, if k == .Slack { "botTokenLabel" } else { "tokenLabel" }))
+        let hint = tr(t, who(k, if k == .Slack { "botTokenPlaceholder" } else { "tokenPlaceholder" }))
+        muted(mut v, t, "token-label", label.clone())
+        cn.theme.password_field(mut v, t, "token", label, hint, c.token, look, .Some(.SaveToken)) { move text => CardMsg.Token { text } }
+        if k == .Slack {
+            let label = tr(t, who(k, "appTokenLabel"))
+            muted(mut v, t, "app-label", label.clone())
+            cn.theme.password_field(mut v, t, "app-token", label, tr(t, who(k, "appTokenPlaceholder")), c.app_token, look, .Some(.SaveToken)) { move text => CardMsg.AppToken { text } }
+        }
+        if !c.token_error.is_empty() { failed(mut v, t, "token-error", tr(t, c.token_error)) }
+        v.row("save", ui.Box {}) { mut v =>
+            let label = who(k, if saving { "verifying" } else if k == .Slack { "saveTokens" } else { "saveToken" })
+            button(mut v, t, "button", tr(t, label), .Primary, c.ready(), .SaveToken)
+        }
+    }
+}
+
 priv fn pairing_card(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
     v.col("pairing", ui.Box { gap: 8.0 }) { mut v =>
         heading(mut v, t, "title", tr(t, key(k, "pairing.stepTitle")))
@@ -238,6 +282,9 @@ priv fn pairing(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<C
             .Slack => "pair $code"
         }
         status_box(mut v, t, "code", "connecting", tr(t, key(k, "pairing.active")), command, true, { mut _v => }, { mut _v => })
+        if k == .Telegram && username_ok(s.bot) && cn.app.settings.remote.qr_encode("https://t.me/${s.bot}?start=$code") is .Some(qr) {
+            cn.app.settings.remote.qr_draw(mut v, "qr", tr(t, key(k, "pairing.qrAlt")), qr, 4.0)
+        }
         v.row("copy-row", ui.Box { gap: 8.0 }) { mut v =>
             if k == .Telegram && username_ok(s.bot) {
                 let link = "https://t.me/${s.bot}?start=$code"
@@ -326,9 +373,12 @@ priv fn advanced(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<
             picker(mut v, t, "default", tr(t, default_key(k, "label")), current, c.ready(), true)
         }
         paired(c, s, t, k, mut v)
-        v.row("bot-actions", ui.Box {}) { mut v =>
+        v.row("bot-actions", ui.Box { gap: 8.0 }) { mut v =>
+            replace_button(c, t, k, mut v)
             button(mut v, t, "remove", tr(t, who(k, "remove")), .Danger, c.ready(), .Ask { confirm: .Delete })
+            if c.token_form { portal(t, k, mut v) }
         }
+        if c.token_form { token_form(c, t, k, mut v) }
         if c.confirm is .Some(.Delete) {
             confirm(c, t, tr(t, who(k, "removeConfirmTitle")), tr(t, who(k, "removeConfirmBody")), tr(t, who(k, "remove")), mut v)
         }

@@ -21,23 +21,20 @@ pub fn quiet<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, name
     v.describe_label(name)
 }
 
-/// A field under its `title`, if any; `hint` names it while empty. `Enter` sends `submit`. A `secret` one
-/// shows bullets, and copy and cut only send the value back: `ui` has no password field.
+/// A field under its `title`, if any; `hint` names it while empty. `Enter` sends `submit`. A `secret` one is a
+/// password field.
 pub fn input<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, title: str, hint: str, value: str, secret: bool, move submit: M, send: |move str| -> M) {
     if !title.is_empty() { words(mut v, "${key}-title", t, title, .Small, t.c.text_muted) }
-    let look = cn.theme.FieldLook { secret }
-    let (copy, cut) = (send(value.clone()), send(value.clone()))
+    let name = if title.is_empty() { hint } else { title }
+    if secret {
+        cn.theme.password_field(mut v, t, key, name, hint, value, cn.theme.FieldLook {}, .Some(submit), send)
+        return
+    }
     v.stack("${key}-box", ui.Box {}) { mut v =>
-        cn.theme.text_field(mut v, t, key, if title.is_empty() { hint } else { title }, hint, value, look, send)
+        cn.theme.text_field(mut v, t, key, name, hint, value, cn.theme.FieldLook {}, send)
         v.on_key(.Enter, ui.Mods {}, move submit)
-        if secret {
-            v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, move copy)
-            v.on_key(.Char { ch: 'x' }, ui.Mods { cmd: true }, move cut)
-            cn.theme.secret_dots(mut v, t, "mask", value, look)
-        }
     }
 }
-
 pub fn divider<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str) { cn.theme.divider(mut v, t, key) }
 /// A card: a header with a title and a count, then its body.
 pub fn card<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, title: str, count: str, box: ui.Box, body: |mut ui.View<M>| -> ()) {

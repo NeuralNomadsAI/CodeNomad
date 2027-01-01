@@ -235,3 +235,29 @@ test "a revoke that the server refuses still reads the devices back" {
         assert got[0] is .Got { reply: .Device { error: .Some(_), result: .Ok(read) }, .. } && read.devices is .Some(list) && list.is_empty()
     }
 }
+
+test "a password is saved only when long enough and repeated, then signs in again with it" {
+    let s = opened(off())
+    let auth = cn.client.settings.remote.AuthStatus { authenticated: true, username: .Some("sam"), password_user_provided: false }
+    direct_read(mut s, meta(.Local, .Some(.Local)))
+    s.direct.auth = .Some(auth)
+    let _ = say(mut s, .Direct { msg: .PasswordForm })
+    let table = [("short", "short", false), ("long-enough-1", "different-pass", false), ("long-enough-1", "long-enough-1", true)]
+    for row in table {
+        let _ = say(mut s, .Direct { msg: .Password { text: row.0.clone() } })
+        let _ = say(mut s, .Direct { msg: .Confirm { text: row.1.clone() } })
+        let jobs = say(mut s, .Direct { msg: .SavePassword })
+        assert jobs.is_empty() != row.2 && (s.direct.password_error is .Some(_)) != row.2
+    }
+    let _ = got(mut s, .Direct { msg: .PasswordSaved { error: .None } })
+    assert !s.direct.password_open && s.direct.password.is_empty() && s.direct.confirm.is_empty()
+
+    let stub = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/auth/password"), 200, "{\"ok\":true}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/auth/login"), 200, "{}"))
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let got = answers(.Direct { epoch: 0, job: .Password { password: "long-enough-1", username: "sam" } })?
+        assert got[0] is .Got { reply: .Direct { msg: .PasswordSaved { error: .None } }, .. }
+        assert http.ClientStubCtrl.requests().len() == 2
+    }
+}

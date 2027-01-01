@@ -1,5 +1,4 @@
-/// The Telegram, Discord and Slack cards of Settings -> Chat. A bridge is managed here once it has
-/// its token: there is no input for one (see `gaps/settings-bridges.md`).
+/// The Telegram, Discord and Slack cards of Settings -> Chat.
 namespace cn.app.settings.bridges
 
 const RECHECK_MS: i64 = 3000
@@ -16,6 +15,7 @@ pub enum Confirm { Delete, Unpair { place: str } }
 pub enum Writing {
     Config
     Delete
+    Token
     Pair
     CancelPair
     Test
@@ -52,6 +52,11 @@ pub struct Card {
     pub code: Option<(str, u64)> = .None
     pub copied: str = ""
     pub confirm: Option<Confirm> = .None
+    /// The token form: what is typed never outlives it. Slack has two tokens.
+    pub token_form: bool = false
+    pub token: str = ""
+    pub app_token: str = ""
+    pub token_error: str = ""
 }
 
 pub struct State {
@@ -76,6 +81,10 @@ pub enum CardMsg {
     Unlink { thread: str }
     /// Empty tests the default chat or channel.
     Test { thread: str }
+    TokenForm
+    Token { text: str }
+    AppToken { text: str }
+    SaveToken
     CreatePairing
     CancelPairing
     Ask { confirm: Confirm }
@@ -96,6 +105,34 @@ pub enum Msg {
 
 @derive(Eq)
 pub enum Job { Read { k: Kind, n: u64 }, Write { k: Kind, n: u64, call: Call } }
+
+priv fn Card.close_token_form(mut c: Card) {
+    c.token_form = false
+    c.token = ""
+    c.app_token = ""
+    c.token_error = ""
+}
+
+/// Saves what was typed; a first setup also turns the bridge on.
+priv fn save_token(mut s: State, cx: cn.app.Cx, k: Kind, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = k.index()
+    if !online(cx) || !s.cards[i].ready() { return }
+    let configured = if s.cards[i].status is .Some(x) { x.configured } else { false }
+    let bot: str = s.cards[i].token.trim().clone()
+    let app: str = if k == .Slack { s.cards[i].app_token.trim().clone() } else { "" }
+    let missing = if k != .Slack { bot.is_empty() }
+        else if configured { bot.is_empty() && app.is_empty() }
+        else { bot.is_empty() || app.is_empty() }
+    if missing {
+        s.cards[i].token_error = key(k, "error.invalidToken")
+        return
+    }
+    s.cards[i].token_error = ""
+    let bot_token: Option<str> = if bot.is_empty() { .None } else { .Some(move bot) }
+    let app_token: Option<str> = if app.is_empty() { .None } else { .Some(move app) }
+    let enabled: Option<bool> = if configured { .None } else { .Some(true) }
+    write(mut s, cx, k, .Token, configure(k, Patch { enabled, bot_token, app_token }), "", mut fx)
+}
 
 pub fn Card.busy(c: Card) -> bool { c.reading is .Some(_) || c.writing is .Some(_) }
 /// Whether the card's controls accept input.
@@ -272,11 +309,15 @@ priv fn card(mut s: State, cx: cn.app.Cx, k: Kind, move msg: CardMsg, mut fx: cn
             if !open {
                 s.cards[i].advanced = false
                 s.cards[i].confirm = .None
+                s.cards[i].close_token_form()
             }
         }
         .Advanced => {
             s.cards[i].advanced = !s.cards[i].advanced
-            if !s.cards[i].advanced { s.cards[i].confirm = .None }
+            if !s.cards[i].advanced {
+                s.cards[i].confirm = .None
+                s.cards[i].close_token_form()
+            }
         }
         .Info { at } => fx.popup("info:${k.name()}", .At { id: at })
         .Refresh => {
@@ -320,9 +361,25 @@ priv fn card(mut s: State, cx: cn.app.Cx, k: Kind, move msg: CardMsg, mut fx: cn
         }
         .Unlink { thread } => write(mut s, cx, k, .Other, unbind(k, thread), "", mut fx)
         .Test { thread } => write(mut s, cx, k, .Test, test_message(k, thread), thread, mut fx)
+        .TokenForm => {
+            s.cards[i].confirm = .None
+            if s.cards[i].token_form { s.cards[i].close_token_form() } else { s.cards[i].token_form = true }
+        }
+        .Token { text } => {
+            s.cards[i].token = text
+            s.cards[i].token_error = ""
+        }
+        .AppToken { text } => {
+            s.cards[i].app_token = text
+            s.cards[i].token_error = ""
+        }
+        .SaveToken => save_token(mut s, cx, k, mut fx)
         .CreatePairing => write(mut s, cx, k, .Pair, create_pairing(k), "", mut fx)
         .CancelPairing => write(mut s, cx, k, .CancelPair, cancel_pairing(k), "", mut fx)
-        .Ask { confirm } => s.cards[i].confirm = .Some(confirm)
+        .Ask { confirm } => {
+            s.cards[i].close_token_form()
+            s.cards[i].confirm = .Some(confirm)
+        }
         .Confirm => {
             match s.cards[i].confirm {
                 .Some(.Delete) => write(mut s, cx, k, .Delete, delete_config(k), "", mut fx)
@@ -376,11 +433,19 @@ priv fn wrote(mut c: Card, k: Kind, move answer: Result<Answer, Failure>) {
     }
     match move answer {
         .Err(f) => {
-            if w.kind == .Config { c.error = config_error(k, f) }
+            if w.kind == .Token { c.token_error = if f == .Invalid { key(k, "error.invalidToken") } else { config_error(k, f) } }
+            else if w.kind == .Config { c.error = config_error(k, f) }
             else { c.error = action_error(k, f) }
             c.pending = true
         }
-        .Ok(.Status(st)) => apply(mut c, k, move st, true)
+        .Ok(.Status(st)) => {
+            if w.kind == .Token {
+                c.close_token_form()
+                c.open = .Some(true)
+                c.pending = true
+            }
+            apply(mut c, k, move st, true)
+        }
         .Ok(.Done) => {
             if w.kind == .Delete {
                 c.advanced = false
@@ -428,6 +493,11 @@ priv fn apply(mut c: Card, k: Kind, move st: Status, clear_error: bool) {
     if k != .Telegram && c.status is .Some(was) && was.configured && !st.configured {
         c.advanced = false
         c.confirm = .None
+    }
+    // Slack closes a form the new status settles.
+    if k == .Slack {
+        if c.status is .Some(was) && was.configured && !st.configured { c.close_token_form() }
+        else if !c.advanced && st.configured && st.error.is_empty() { c.close_token_form() }
     }
     if c.tested is .Some(t) && !still_tested(t, st) { c.tested = .None }
     c.hidden = false

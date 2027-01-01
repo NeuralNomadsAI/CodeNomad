@@ -35,7 +35,7 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A button with only an icon | `icon_button(name, .Copy, look, msg)`: `name` is also its tooltip; `on` for a toggle, `kind: .Danger` to remove |
 | The X of a window or a panel | `close_button(name, msg)` |
 | Text input | `text_field(name, hint, value, look, { move s => ... })` |
-| A password | `text_field` with `secret: true`, then `secret_dots(value, look)` in the same `v.stack` |
+| A password | `password_field(name, hint, value, look, submit, { move s => ... })`: `submit` is what Enter sends |
 | Search or filter | `search_field(hint, value, status, look, { move s => ... })`; `band: true` at the top of a list |
 | On or off, applied at once | `switch(name, on, look, msg)`; `switch_track(on, look)` alone in a row that switches as a whole |
 | Any number of choices | `checkbox(name, on, look, msg)` |

@@ -123,6 +123,9 @@ priv fn place_id(k: Kind, place: str) -> std.json.Value {
 /// The fields of a configuration patch; `default_place` `.Some("")` clears the default.
 pub struct Patch {
     pub enabled: Option<bool> = .None
+    pub bot_token: Option<str> = .None
+    /// Slack only.
+    pub app_token: Option<str> = .None
     pub auto_mirror: Option<bool> = .None
     pub default_place: Option<str> = .None
 }
@@ -130,6 +133,8 @@ pub struct Patch {
 pub fn configure(k: Kind, p: Patch) -> Call {
     let pairs: Vec<(str, std.json.Value)> = []
     if p.enabled is .Some(on) { pairs.push(("enabled", .Bool(on))) }
+    if p.bot_token is .Some(x) { pairs.push(("botToken", .Str(x.clone()))) }
+    if p.app_token is .Some(x) { pairs.push(("appToken", .Str(x.clone()))) }
     if p.auto_mirror is .Some(on) { pairs.push(("autoMirrorNewThreads", .Bool(on))) }
     if p.default_place is .Some(id) {
         let key = if k == .Telegram { "defaultChatId" } else { "defaultChannelId" }
