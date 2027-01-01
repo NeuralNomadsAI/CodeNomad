@@ -213,7 +213,7 @@ priv fn catalogue_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if !some { v.text("all", t.tr("integrations.catalog.allInstalled"), muted) }
+            if !some && x.catalog_state != .Unavailable { v.text("all", t.tr("integrations.catalog.allInstalled"), muted) }
         }
         cn.app.status.button(cx, mut v, "close", t.tr("settings.providers.actions.close"), true, .Apps { msg: .Cancel })
     }
