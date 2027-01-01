@@ -354,16 +354,18 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
     })
 
     // A-3: toggling the entry off and back on re-installs it (write, daemon-reload,
-    // enable, reset-failed) without starting it: the re-installed unit stays enabled and
-    // inactive, and the cleared failure memory lets the start below begin cleanly. The
-    // running daemon is stopped first, so the re-install cannot strand it holding the port.
+    // enable, reset-failed) without starting it, and the toggle starts from a real
+    // pending failure: the daemon is SIGKILLed so the unit sits failed with nothing
+    // holding the port, and the re-install must clear that failure (install-time
+    // reset-failed) and leave the unit enabled and inactive — install without start.
     await cleanup.mutate(async () => {
       await verifyManagerEnvironment()
       await verifyOwnedUnit()
       assert.equal((await show()).ActiveState, "active", "the A-1 revival left the login unit running")
       daemon = await proof()
-      await stopAttested(daemon)
+      await unitMutation(["kill", "--signal=KILL", "--kill-whom=main", name])
       await stopped(daemon.restarts)
+      assert.equal((await show()).ActiveState, "failed", "SIGKILL must leave a real failed state before the toggle")
       assert.equal(await route(false), "off")
       await verifyAbsentUnit()
       assert.equal(await route(true), "on")
