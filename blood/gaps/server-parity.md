@@ -1,18 +1,14 @@
 # The Blood server against the Rust one
 
-Measured with `client/live` (254 ok against Rust; 247 ok, 7 failed against Blood) and `tools/compare-servers.ps1`, on
-`feat/blood` at `0cf3dbd233`. The reads the comparison makes and that are not named below answer as Rust's: among them
+Measured with `client/live` (254 ok against Rust; 249 ok, 5 failed against Blood) and `tools/compare-servers.ps1`, on
+`feat/blood` at `9b39f5947a`. The reads the comparison makes and that are not named below answer as Rust's: among them
 opening a project, sessions, messages, agents, models, files, Git and the OpenCode proxy.
 
 ## The application against Blood (`tools/journey.ps1 -Server`)
 
-With saved servers written, 15 of 17 steps pass, a saved server in its own tab and reopening among them. Two fail, passing against Rust:
-
-- The server's data, once the integration catalog was fetched · server-integrations · it writes `integration-catalog.json`, Rust `integrations-catalog.json`
-- A prompt that calls a tool: `Allow Once` shows "Control failed", and the conversation stays blocked · server-opencode · the relay answers 501 to `once` and `always`, only `reject` works (gaps/opencode.md)
-
-Refused on purpose until ported, and not met by the journey: a new conversation while the settings say Supervised, and a
-message relayed to a conversation whose rules CodeNomad wrote · server-opencode · status 503.
+All 18 steps pass, as against Rust: allowing a tool, a saved server in its own tab and reopening on the last conversation
+among them. Supervised conversations are not in the journey: the same scenario over HTTP, on a private OpenCode, gave the
+same answers on both servers (refused and accepted approvals, receipts, a fork, both default settings).
 
 ## Speed
 
@@ -47,7 +43,7 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 
 ## Differences in answers that succeed
 
-- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `opencode-admin`, `conversation-permissions`, `server-self-update`, `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
+- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `opencode-admin` and, where Rust can update itself, `server-self-update` and `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
 
 The comparison also shows 503 for the reads of Missions: only one server may run the Missions of an OpenCode, and there the
 Rust one does. Alone, Blood answers them.
