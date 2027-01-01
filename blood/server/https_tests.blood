@@ -27,7 +27,7 @@ test "the HTTPS listener: its certificate, its origins, and devices only" {
         defer std.sys.Net.close_quiet(move door)
         let h = host.open(host.Tls { bind, name: "localhost", dir: folder.clone(), key: "", cert: "", ca: "", sans: "" }, ["https://code.example"])?
         let port = h.about.port
-        let app = App.new(.{ port: 9899, data: dir.path().clone(), remote: h.about.clone(), devices: h.devices.clone() })
+        let app = App.new(.{ port: 9899, data: dir.path().clone(), remote: h.about.clone(), devices: h.devices.clone(), opencode: std.path.join(dir.path(), "absent") })
         defer app.close()
         assert h.about.url == "https://localhost:$port" && h.about.fingerprint.len() == 64
         assert h.channel.origins == ["https://localhost:$port", "https://127.0.0.1:$port", "https://code.example"]
@@ -43,6 +43,8 @@ test "the HTTPS listener: its certificate, its origins, and devices only" {
                     secure_ask(port, ca, "${own}GET /api/meta HTTP/1.1\r\nhost: elsewhere\r\n\r\n"),
                     secure_ask(port, ca, "GET /api/auth/status HTTP/1.1\r\nhost: code.example\r\nconnection: close\r\n\r\n"),
                     local(app, port, own),
+                    // The background tasks run beside the HTTPS listener: this search is answered, not left waiting.
+                    match try app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000) { .Ok(_) => "".clone(), .Err(why) => why.text() },
                 ]
                 app.stop()
                 seen
@@ -54,6 +56,7 @@ test "the HTTPS listener: its certificate, its origins, and devices only" {
         std.test.assert_eq_str("unpaired", seen[0][0..12].clone(), "HTTP/1.1 401")
         assert seen[1].contains("\"pairingRequired\":true")
         assert !seen[2].contains("HTTP/1.1")
+        assert !seen[3].is_empty() && !seen[3].contains("Timed out")
     }
 }
 
