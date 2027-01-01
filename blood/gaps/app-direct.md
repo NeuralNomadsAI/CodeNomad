@@ -9,3 +9,5 @@
 - Question forms with `when` or external fields are answered in the conversation.
 - Drafts follow the server's address: `cn.client` does not expose the server's identity, so another server at the same address would be offered them.
 - The `/api/direct/*` requests live in `app/direct/model.blood`: `cn.client` has no `direct` module.
+- A talk holds one of the shared workers while it lasts: the bus has no thread of its own to give.
+- A talk listens through the server only, shows no sound level, and Escape leaves the thread instead of dropping the words first.

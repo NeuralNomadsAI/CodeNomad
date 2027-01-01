@@ -24,9 +24,14 @@ pub fn sample(mut r: cn.app.testing.Rig, scene: str) {
         messages: [Message { id: "n1", text: "Build 812 is published to the alpha feed." }]
     }
     r.tell(0, .Direct { msg: .Listed { read: r.app.own.direct.listing, threads: [move line, other] } })
-    if scene == "direct-thread" {
+    if scene == "direct-thread" || scene == "direct-talk" {
         r.tell(0, .Direct { msg: .Open { id: "dth_a" } })
         r.tell(0, .Direct { msg: .Detailed { read: r.app.own.direct.reading, thread } })
-        r.tell(0, .Direct { msg: .Draft { text: "Publish after the fix." } })
+        if scene == "direct-talk" {
+            r.tell(0, .Direct { msg: .Talk { msg: .Toggle } })
+            r.tell(0, .Direct { msg: .Talk { msg: .Ready { id: (1 << 62) + 1, reads: true } } })
+        } else {
+            r.tell(0, .Direct { msg: .Draft { text: "Publish after the fix." } })
+        }
     }
 }

@@ -1,0 +1,248 @@
+/// Talking with a thread: what the microphone hears is written down and sent as a spoken reply, and
+/// the agent's new answers are read aloud.
+namespace cn.app.direct
+
+/// Stop flags are shared with the Voice page, whose ids count from 1.
+const TALK_IDS: u64 = 1 << 62
+
+pub struct Talk {
+    pub id: u64
+    pub thread: str
+    /// The microphone is open.
+    listening: bool = false
+    hearing: bool = false
+    utterances: Vec<Vec<u8>> = []
+    transcribing: bool = false
+    /// Words not sent yet.
+    words: str = ""
+    /// The messages that are not to be read: those already there, and those queued.
+    seen: Vec<str> = []
+    unread: Vec<str> = []
+    saying: bool = false
+    /// The server reads the answers aloud.
+    reads: bool = false
+}
+
+pub enum TalkMsg {
+    Toggle
+    Ready { id: u64, reads: bool }
+    /// Nothing here may transcribe.
+    Refused { id: u64 }
+    /// The microphone failed.
+    Failed { id: u64 }
+    Started { id: u64 }
+    Utterance { id: u64, wav: Vec<u8> }
+    Transcribed { id: u64, words: Option<str> }
+    Said { id: u64 }
+}
+
+pub enum TalkJob {
+    Listen { id: u64 }
+    Transcribe { id: u64, wav: Vec<u8> }
+    Say { id: u64, text: str }
+    Close { id: u64 }
+}
+
+pub fn Talk.status(t: Talk) -> str {
+    if !t.listening { "voice.live.status.connecting" }
+    else if !t.hearing && (t.transcribing || !t.utterances.is_empty()) { "promptInput.voiceInput.transcribing.title" }
+    else if t.saying { "voice.live.status.speaking" }
+    else { "voice.live.status.listening" }
+}
+
+priv fn toggle(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.talk_failed = ""
+    if s.talk is .Some(_) { return end_talk(mut s, mut fx) }
+    let .Some(i) = s.slot_at(s.view) else { return }
+    let .Some(d) = s.slots[i].detail else { return }
+    s.talks += 1
+    let id = TALK_IDS + s.talks
+    s.talk = .Some(Talk { id, thread: s.view.clone(), seen: [m.id.clone() for m in d.messages] })
+    fx.run(.Talk { job: .Listen { id } })
+}
+
+/// Closes the microphone. Words not sent yet stay in their thread's field.
+priv fn end_talk(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let taken = std.mem.replace(mut s.talk, .None)
+    let .Some(t) = move taken else { return }
+    fx.run(.Talk { job: .Close { id: t.id } })
+    if s.slot_at(t.thread) is .Some(i) { hold(mut s.slots[i].draft, t.words) }
+}
+
+priv fn hold(mut draft: str, words: str) {
+    if words.is_empty() { return }
+    if !draft.trim().is_empty() { draft.push(" ") }
+    draft.push(words)
+}
+
+priv fn update_talk(mut s: State, move msg: TalkMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    if msg is .Toggle { return toggle(mut s, mut fx) }
+    let taken = std.mem.replace(mut s.talk, .None)
+    let .Some(t) = move taken else { return }
+    match move msg {
+        .Toggle => ()
+        .Ready { id, reads } => if id == t.id {
+            t.listening = true
+            t.reads = reads
+        }
+        .Refused { id } => if id == t.id {
+            s.talk_failed = "voice.command.setupDictation"
+            return
+        }
+        .Failed { id } => if id == t.id {
+            s.talk_failed = "voice.live.status.device"
+            s.talk = .Some(move t)
+            return end_talk(mut s, mut fx)
+        }
+        .Started { id } => if id == t.id { t.hearing = true }
+        .Utterance { id, wav } => if id == t.id {
+            t.hearing = false
+            t.utterances.push(move wav)
+        }
+        .Transcribed { id, words } => if id == t.id {
+            t.transcribing = false
+            match move words {
+                .Some(w) => if has_words(w) { hold(mut t.words, w) }
+                .None => s.talk_failed = "promptInput.voiceInput.error.transcribe"
+            }
+        }
+        .Said { id } => if id == t.id { t.saying = false }
+    }
+    s.talk = .Some(move t)
+}
+
+/// A sound the server wrote only punctuation for is no reply.
+priv fn has_words(text: str) -> bool {
+    for c in text.chars() {
+        let code: u32 = c
+        // Any letter or digit: beyond ASCII, everything but the punctuation blocks counts.
+        let punctuation = (code >= 0x2000 && code < 0x2070) || (code >= 0x3000 && code < 0x3040)
+        if (code >= '0' && code <= '9') || (code >= 'A' && code <= 'Z') || (code >= 'a' && code <= 'z') || (code >= 0xc0 && !punctuation) { return true }
+    }
+    false
+}
+
+/// What a talk does next, after anything changed.
+priv fn advance(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    // Leaving the thread ends its talk.
+    if s.talk is .Some(t) && (t.thread != s.view || !s.open) { return end_talk(mut s, mut fx) }
+    let taken = std.mem.replace(mut s.talk, .None)
+    let .Some(t) = move taken else { return }
+    let .Some(i) = s.slot_at(t.thread) else {
+        s.talk = .Some(move t)
+        return
+    }
+    if s.slots[i].detail is .Some(d) {
+        for m in d.messages {
+            if m.from_user || t.seen.contains(m.id) { continue }
+            t.seen.push(m.id.clone())
+            if t.reads {
+                let text = spoken_text(m)
+                if !text.is_empty() { t.unread.push(text) }
+            }
+        }
+    }
+    if !t.transcribing && !t.utterances.is_empty() {
+        t.transcribing = true
+        fx.run(.Talk { job: .Transcribe { id: t.id, wav: t.utterances.remove(0) ?? [] } })
+    }
+    let quiet = !t.hearing && !t.transcribing && t.utterances.is_empty()
+    let free = s.slots[i].sending is .None
+    if quiet && free && !t.words.is_empty() && cx.backend is .Some(_) {
+        // What the user typed is theirs to send.
+        let alone = s.slots[i].draft.trim().is_empty()
+        hold(mut s.slots[i].draft, t.words)
+        t.words = ""
+        if alone { send_draft(mut s, cx, true, mut fx) }
+    } else if quiet && free && t.words.is_empty() && !t.saying && !t.unread.is_empty() {
+        t.saying = true
+        fx.run(.Talk { job: .Say { id: t.id, text: t.unread.remove(0) ?? "" } })
+    }
+    s.talk = .Some(move t)
+}
+
+/// A message without its code blocks; a question form says its title.
+pub fn spoken_text(m: Message) -> str {
+    if m.form is .Some(f) { return f.title.clone() }
+    let out = ""
+    let code = false
+    for line in std.text.split_views(m.text, "\n") {
+        if line.trim().starts_with("```") {
+            code = !code
+        } else if !code {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out.trim().clone()
+}
+
+pub fn talk_work(move job: TalkJob, b: cn.client.Backend, tell: |move TalkMsg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.sys.Env, std.sys.Fs } {
+    match move job {
+        .Listen { id } => listen(id, b, tell)
+        .Transcribe { id, wav } => tell(.Transcribed { id, words: words_of(b, move wav) })
+        .Say { id, text } => {
+            say(id, b, text)
+            tell(.Said { id })
+        }
+        .Close { id } => {
+            cn.app.speech.Mic.close(id)
+            cn.app.settings.speech.Audio.halt(id)
+        }
+    }
+}
+
+// ponytail: holds one of the shared workers while the talk lasts; the bus has no thread of its own to give.
+priv fn listen(id: u64, b: cn.client.Backend, tell: |move TalkMsg| -> ()) needs { cn.client.Api, cn.app.speech.Mic, std.sys.Env, std.sys.Fs } {
+    let base = cn.app.settings.speech.data_base()
+    // Nothing is uploaded with Hex or system dictation chosen.
+    let uploads = if base is .Some(dir) {
+        try { cn.app.settings.speech.read_choice(dir)? } is .Ok(c) && c.engine == .Some(.Api)
+    } else {
+        true
+    }
+    let caps: Option<cn.app.settings.speech.Capabilities> = match cn.app.settings.speech.read_caps(b) {
+        .Loaded(c) => .Some(c)
+        _ => .None
+    }
+    if !uploads || !(caps is .Some(c) && c.available && c.supports_stt && c.stt_configured) {
+        tell(.Refused { id })
+        return
+    }
+    let own = base is .Some(dir) && cn.app.settings.speech.reads_with_system(dir)
+    let reads = cn.app.settings.speech.voice_of(caps, .Buffered, .Wav, own, false) == .Some(.Server)
+    tell(.Ready { id, reads })
+    let d = cn.app.speech.Detector {}
+    let heard = cn.app.speech.Mic.listen(id, { pcm =>
+        match move d.hear(pcm, cn.app.speech.level(pcm)) {
+            .Started => tell(.Started { id })
+            .Speech(audio) => tell(.Utterance { id, wav: upload(audio) })
+            .Nothing => ()
+        }
+        true
+    })
+    if !heard { tell(.Failed { id }) }
+}
+
+/// A long utterance fits the server's body limit at half the rate.
+priv fn upload(pcm: Vec<u8>) -> Vec<u8> {
+    if pcm.len() > cn.app.settings.speech.API_MAX_PCM_BYTES {
+        cn.app.speech.wav(cn.app.speech.halve(pcm.view_of()).view_of(), cn.app.speech.RATE / 2)
+    } else {
+        cn.app.speech.wav(pcm.view_of(), cn.app.speech.RATE)
+    }
+}
+
+priv fn words_of(b: cn.client.Backend, move wav: Vec<u8>) -> Option<str> needs { cn.client.Api } {
+    try {
+        let recording = cn.client.speech.Recording { audio: wav, mime_type: "audio/wav", filename: .Some("direct.wav") }
+        .Some(cn.client.speech.transcribe(b, recording)?.text.trim().clone())
+    } catch { _ => .None }
+}
+
+priv fn say(id: u64, b: cn.client.Backend, text: str) needs { cn.client.Api, cn.app.settings.speech.Audio } {
+    try {
+        let s = cn.client.speech.synthesize(b, text, .Some("wav"), false)?
+        cn.app.settings.speech.Audio.play(id, cn.app.settings.speech.Clip { mime: s.mime_type.clone(), bytes: s.bytes.clone() })?
+    } catch { _ => () }
+}

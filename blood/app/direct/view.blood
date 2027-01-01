@@ -221,15 +221,20 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     foot(s, cx, x, mut v)
 }
 
-priv fn foot(_s: State, cx: cn.app.Cx, x: Slot, mut v: ui.View<Msg>) {
+priv fn foot(s: State, cx: cn.app.Cx, x: Slot, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let back = v.style(ui.Style { bg: .Some(c.surface_secondary) })
     line(cx, "foot-line", mut v)
     v.col("foot", ui.Box { style: back }) { mut v =>
+        let note = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.xy(8.0, 4.0) })
+        if s.talk is .Some(t) { v.text("talking", cx.theme.tr(t.status()), note) }
+        if !s.talk_failed.is_empty() { v.text("talk-failed", cx.theme.tr(s.talk_failed), v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error), pad: ui.Insets.xy(8.0, 4.0) })) }
         if x.send_failed { v.text("failed", cx.theme.tr("direct.error.send"), v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error), pad: ui.Insets.xy(8.0, 4.0) })) }
         v.row("line", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
             cn.theme.text_field(mut v, cx.theme, "reply", cx.theme.tr("direct.reply.placeholder"), cx.theme.tr("direct.reply.placeholder"), x.draft, cn.theme.FieldLook { size: .Large }, { move text => .Draft { text: text.clone() } })
             v.key(.Enter, ui.Mods {}, .Send)
+            let on = s.talk is .Some(_)
+            cn.theme.icon_button(mut v, cx.theme, "talk", cx.theme.tr("direct.talk"), .Mic, cn.theme.IconButtonLook { side: cx.theme.target(36.0), on: .Some(on) }, .Talk { msg: .Toggle })
             let ready = x.sending is .None && !x.draft.trim().is_empty()
             cn.theme.button(mut v, cx.theme, "send", cx.theme.tr("direct.reply.send"), cn.theme.ButtonLook { kind: .Primary, size: cx.theme.sized(.Large), disabled: !ready }, .Send)
         }

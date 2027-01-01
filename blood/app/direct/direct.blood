@@ -49,6 +49,10 @@ pub struct State {
     pub loaded: bool = false
     pub list_failed: bool = false
     pub forms: Forms = Forms {}
+    pub talk: Option<Talk> = .None
+    /// Why the last talk stopped.
+    pub talk_failed: str = ""
+    talks: u64 = 0
     /// The number of the list read in flight, or 0.
     listing: u64 = 0
     list_again: bool = false
@@ -87,6 +91,7 @@ pub enum Msg {
     Marked { id: str, revision: u64, thread: Thread }
     MarkFailed { id: str, gone: bool }
     Form { msg: FormMsg }
+    Talk { msg: TalkMsg }
 }
 
 pub enum Job {
@@ -95,6 +100,7 @@ pub enum Job {
     Send { seq: u64, id: str, reply: Reply }
     Mark { id: str, revision: u64, message: str }
     Settle { thread: str, form: str, answer: Option<std.json.Value> }
+    Talk { job: TalkJob }
 }
 
 pub fn State.unread(s: State) -> u64 {
@@ -145,7 +151,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             let i = s.slot_mut(s.view.clone())
             s.slots[i].draft = text
         }
-        .Send => send_draft(mut s, cx, mut fx)
+        .Send => send_draft(mut s, cx, false, mut fx)
         .Choose { message, choice } => choose(mut s, cx, message, choice, mut fx)
         .Retry { message } => retry(mut s, cx, message, mut fx)
         .Copy { message } => {
@@ -194,7 +200,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if gone { drop_thread(mut s, id, mut fx) }
         }
         .Form { msg } => update_form(mut s, move msg, mut fx)
+        .Talk { msg } => update_talk(mut s, move msg, mut fx)
     }
+    advance(mut s, cx, mut fx)
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
@@ -209,6 +217,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
         }
         _ => ()
     }
+    advance(mut s, cx, mut fx)
 }
 
 /// A thread changed on the server, or any of them when `id` is absent.
@@ -452,7 +461,7 @@ priv fn target_reply(x: Slot) -> (Option<str>, Option<Source>) {
     (.Some(t.messages[k].id.clone()), t.messages[k].source.clone())
 }
 
-priv fn send_draft(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn send_draft(mut s: State, cx: cn.app.Cx, spoken: bool, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.slot_at(s.view) else { return }
     if s.slots[i].sending is .Some(_) { return }
     let text = s.slots[i].draft.trim().clone()
@@ -460,7 +469,7 @@ priv fn send_draft(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     let (in_reply_to, source) = target_reply(s.slots[i])
     let reused: Option<str> = .None
     if s.slots[i].retry is .Some(r) && r.text == text && r.in_reply_to == in_reply_to && r.source == source { reused = .Some(r.client_id.clone()) }
-    let id = dispatch(mut s, cx, i, Reply { client_id: "", text: text.clone(), in_reply_to: in_reply_to.clone(), source: source.clone() }, reused, true, .None, mut fx)
+    let id = dispatch(mut s, cx, i, Reply { client_id: "", text: text.clone(), in_reply_to: in_reply_to.clone(), source: source.clone(), spoken }, reused, true, .None, mut fx)
     if id is .Some(client_id) { s.slots[i].retry = .Some(Retry { text, in_reply_to, source, client_id }) }
 }
 
@@ -564,8 +573,9 @@ priv fn send_failed(mut s: State, seq: u64, move id: str, conflict: bool, mut fx
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.sys.Env, std.sys.Fs } {
     match move job {
+        .Talk { job } => talk_work(move job, b, { move m => tell(.Talk { msg: m }) })
         .List { read } => tell(try { .Listed { read, threads: list_threads(b)? } } catch { _ => .ListFailed { read } })
         .Get { read, id } => tell(try { .Detailed { read, thread: get_thread(b, id)? } } catch { e => .DetailFailed { read, id: id.clone(), gone: e.status() == 404 } })
         .Send { seq, id, reply } => tell(try {

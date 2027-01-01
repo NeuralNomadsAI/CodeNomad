@@ -1,0 +1,122 @@
+namespace cn.app.direct.tests
+
+priv fn talk(mut r: cn.app.testing.Rig, move m: cn.app.direct.TalkMsg) { send(mut r, .Talk { msg: m }) }
+
+priv fn talk_jobs(mut r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in jobs(mut r) {
+        match j {
+            .Talk { job: .Listen { .. } } => out.push("listen")
+            .Talk { job: .Transcribe { .. } } => out.push("transcribe")
+            .Talk { job: .Say { text, .. } } => out.push("say $text")
+            .Talk { job: .Close { .. } } => out.push("close")
+            .Send { reply, .. } => out.push(if reply.spoken { "spoken ${reply.text}" } else { "typed ${reply.text}" })
+            _ => ()
+        }
+    }
+    out
+}
+
+/// A talk with thread A, its microphone open.
+priv fn talking() -> (cn.app.testing.Rig, u64) {
+    let r = opened([msg("q1", "Ship it?")])
+    let _ = jobs(mut r)
+    talk(mut r, .Toggle)
+    let id: u64 = 0
+    for j in jobs(mut r) { if j is .Talk { job: .Listen { id: n } } { id = n } }
+    assert id != 0
+    talk(mut r, .Ready { id, reads: true })
+    (r, id)
+}
+
+priv fn utter(mut r: cn.app.testing.Rig, id: u64, words: str) {
+    talk(mut r, .Started { id })
+    talk(mut r, .Utterance { id, wav: [1, 2] })
+    talk(mut r, .Transcribed { id, words: .Some(words.clone()) })
+}
+
+test "what is heard is sent as a spoken reply, unless the field holds what the user typed" {
+    for (typed, said, asked, left) in [
+        ("", "yes", "spoken yes", "yes"),
+        ("note", "yes", "", "note yes"),
+        ("", "… !", "", ""),
+    ] {
+        let (r, id) = talking()
+        send(mut r, .Draft { text: typed.clone() })
+        utter(mut r, id, said)
+        let done = talk_jobs(mut r)
+        assert done[0] == "transcribe" && done.len() == if asked.is_empty() { 1u64 } else { 2u64 }
+        if !asked.is_empty() { assert done[1] == asked }
+        assert r.app.own.direct.draft(A) == left
+    }
+}
+
+test "new answers are read once and without code; leaving closes the microphone and keeps the words" {
+    let (r, id) = talking()
+    let answer = msg("m2", "Done.\n```\nlet x = 1\n```\n")
+    let said: Vec<str> = []
+    for _ in 0..2 {
+        send(mut r, .Reload)
+        let read = get_read(mut r)
+        send(mut r, .Detailed { read, thread: thread(A, "Release notes", [msg("q1", "Ship it?"), answer.clone()]) })
+        said.append_move(talk_jobs(mut r))
+    }
+    assert said == ["say Done."]
+    talk(mut r, .Said { id })
+    assert talk_jobs(mut r).is_empty()
+    talk(mut r, .Started { id })
+    talk(mut r, .Transcribed { id, words: .Some("later") })
+    send(mut r, .Back)
+    assert talk_jobs(mut r) == ["close"]
+    assert r.app.own.direct.talk is .None && r.app.own.direct.draft(A) == "later"
+}
+
+/// Half a second of sound and a silence long enough to end it.
+layer Mic.Tone: cn.app.speech.Mic {
+    fn listen(id: u64, on_chunk: |view [u8]| -> bool) -> bool {
+        for k in 0..21u64 {
+            let chunk: Vec<u8> = []
+            for i in 0..1600u64 {
+                let v: u64 = if k >= 5 { 0 } else if (i / 8) % 2 == 0 { 3000 } else { 62_536 }
+                chunk.push((v % 256).to_u8())
+                chunk.push((v / 256).to_u8())
+            }
+            let _ = on_chunk(chunk.view_of())
+        }
+        true
+    }
+    fn close(id: u64) {}
+}
+
+test "nothing is uploaded with Hex chosen; else an utterance is handed over as a WAV" {
+    let caps = "{\"available\":true,\"configured\":true,\"supportsStt\":true,\"sttConfigured\":true}"
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-talk")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path().clone()
+        for hex in [false, true] {
+            let env = std.sys.EnvMap.from([("APPDATA", home.clone()), ("HOME", home.clone()), ("XDG_CONFIG_HOME", home.clone())])?
+            let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, .Exact("/api/speech/capabilities"), 200, caps))
+            provide { std.sys.Env.Fixed(move env), http.Client.Stub(move stub), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live, cn.app.settings.speech.Audio.Absent, Mic.Tone } {
+                if hex {
+                    let base = cn.app.settings.speech.data_base() ?? ""
+                    assert !base.is_empty() && base.starts_with(home)
+                    let _ = cn.app.settings.speech.write_choice(base, .Hex, "")?
+                }
+                let b = cn.client.Api.open("http://127.0.0.1:4000")?
+                let got: Vec<str> = []
+                cn.app.direct.talk_work(.Listen { id: 1 }, b, { move m =>
+                    got.push(match m {
+                        .Ready { .. } => "ready"
+                        .Refused { .. } => "refused"
+                        .Started { .. } => "started"
+                        .Utterance { wav, .. } => if cn.app.speech.parse_wav(wav.view_of()) is .Some(p) && p.rate == 16_000 { "utterance" } else { "broken" }
+                        _ => "other"
+                    })
+                })
+                let want: Vec<str> = if hex { ["refused"] } else { ["ready", "started", "utterance"] }
+                assert got == want
+            }
+        }
+    }
+}
