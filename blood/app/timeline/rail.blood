@@ -171,7 +171,7 @@ priv fn draw_mark(s: State, cx: cn.app.Cx, p: cn.app.Project, i: u64, mut v: ui.
     let id = v.scope_id().child("mark")
     v.row("mark", ui.Box { w: .Fill, h: .Fixed(MARK_H), align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Jump { at: i })
-        v.describe_click_label(s.label(cx, t, x))
+        v.describe_label(s.label(cx, t, x))
         let tool = s.marks.tool(x)
         let rest = if current || x.pending || found is .Some(_) { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.75) }
         cn.theme.icon(mut v, "glyph", glyph(x.block, tool), 12.0, rest, cn.theme.IconLook { hover: .Some(ink) })

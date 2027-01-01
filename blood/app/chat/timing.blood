@@ -58,7 +58,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => () } }
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => () } }
 
 fn report(what: str, move times: Vec<u64>) needs { std.sys.Stdio } {
     times.sort_u64()

@@ -1,4 +1,4 @@
-/// What follows the pointer in a window: its shape and the tooltip. The window reads both from what it just drew, so a
+/// What follows the pointer and the keyboard in a window: the pointer's shape, the tooltip and the focus ring. The window reads both from what it just drew, so a
 /// scroll area cuts neither, and controls need no message of their own.
 namespace cn.theme
 
@@ -79,5 +79,38 @@ pub fn hint_box<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, h: Hint) {
             })
             v.row("box", ui.Box { style: st, w: .Hug, max_w: HINT_W }) { mut v => label(mut v, "text", h.text, .Small, t.c.text_primary) }
         }
+    }
+}
+
+/// The ring around the control the keyboard is on. `ui` draws one only for shapes that ask for it, and a scroll area
+/// cuts that one.
+@derive(Copy, Eq)
+pub struct FocusRing { rect: ui.Rect = ui.Rect.zero(), radius: f32 = 0.0 }
+
+const RING: f32 = 2.0
+
+/// Call it after each frame. `own` says that the control shows the keyboard itself, as `ui`'s fields do. True when
+/// the window must be drawn again.
+pub fn FocusRing.follow<Msg>(mut r: FocusRing, scene: ui.Scene<Msg>, own: bool) -> bool {
+    let now = FocusRing {}
+    let id = scene.focused()
+    if !own && scene.focus_visible() && scene.field_route(id) is .None && scene.rect_of(id) is .Some(rect) && scene.slab.v.decl.find(id) is .Some(node) {
+        let i = node.to_u64()
+        now = FocusRing { rect: ui.engine.clip_to(scene.slab.shown.clip[i], rect), radius: scene.slab.shown.style[i].radius }
+    }
+    if now == r { return false }
+    r = now
+    true
+}
+
+/// Draws the ring. Draw it over everything in the window's root stack.
+pub fn focus_ring<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, r: FocusRing) {
+    if !(r.rect.w > 0.0 && r.rect.h > 0.0) { return }
+    let vp = v.vp()
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, direction: .LeftToRight, pad: ui.Insets { left: r.rect.x, top: r.rect.y, right: 0.0, bottom: 0.0 } })
+    let edge = v.style(ui.Style { overlay: true, blocks_input: false, border_w: RING, border: .Some(t.c.focus_ring), radius: r.radius })
+    v.col(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
+        v.decorative()
+        v.rect("ring", ui.Box { style: edge, w: .Fixed { pt: r.rect.w }, h: .Fixed { pt: r.rect.h } })
     }
 }

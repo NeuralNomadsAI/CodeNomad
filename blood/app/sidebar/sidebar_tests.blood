@@ -39,6 +39,23 @@ test "a session says it works, then that its answer was not seen; opening it cle
     assert status(r, "ses_a") == .Quiet
 }
 
+test "pressing the state of a session clears it, and its star saves a favorite" {
+    let r = loaded()
+    r.hears("session.execution.started", "{\"sessionID\":\"ses_a\"}")
+    r.hears("session.execution.interrupted", "{\"sessionID\":\"ses_a\"}")
+    let row = cn.app.testing.at(.Sidebar).child("rows").child("ses_a").child("row").child("row")
+    r.click(row.child("status"))
+    assert status(r, "ses_a") == .Quiet && r.tab().project.session == .None && !r.shows(row.child("status"))
+    // The buttons of a row show on the open session.
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    let star = row.child("actions").child("star")
+    r.click(star)
+    assert !r.app.work.any { w => w.job is .Sidebar { job: .SaveFavorite { .. } } }
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Tools { msg: .Favorites { snapshot: cn.client.session_actions.FavoritesSnapshot { source: "one", revision: 1, records: Set.new<str>() } } } })
+    r.click(star)
+    assert r.app.work.any { w => w.job is .Sidebar { job: .SaveFavorite { session, favorite } } && session == "ses_a" && favorite }
+}
+
 test "an interruption shows until its session is opened, and does not come back after" {
     let r = loaded()
     let tab = r.tab().project.tab

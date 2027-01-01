@@ -31,18 +31,27 @@ fn RightTabs.shift(mut l: RightTabs, all: Vec<Area>, area: Area, down: bool) {
     let order = l.ordered(all)
     let .Some(i) = order.find_index({ x => x == area }) else { return }
     if (down && i + 1 >= order.len()) || (!down && i == 0) { return }
-    let j = if down { i + 1 } else { i - 1 }
-    let other = order[j]
-    order[j] = area
-    order[i] = other
+    l.put(all, area, order[if down { i + 1 } else { i - 1 }])
+}
+
+/// Gives `area` the place of `target`, as a tab dragged over it.
+fn RightTabs.put(mut l: RightTabs, all: Vec<Area>, area: Area, target: Area) {
+    let order = l.ordered(all)
+    let .Some(from) = order.find_index({ x => x == area }) else { return }
+    let .Some(to) = order.find_index({ x => x == target }) else { return }
+    if from == to { return }
     let ids: Vec<str> = []
-    for a in order { ids.push(tab_id(a)) }
+    for i in 0..order.len() {
+        if i == from { continue }
+        if i == to && to < from { ids.push(tab_id(area)) }
+        ids.push(tab_id(order[i]))
+        if i == to && to > from { ids.push(tab_id(area)) }
+    }
     // The other applications' tabs keep their names in the file.
     for id in l.order { if !ids.contains(id) { ids.push(id.clone()) } }
     l.order = move ids
     l.unsaved = true
 }
-
 fn RightTabs.show(mut l: RightTabs, area: Area, on: bool) {
     let id = tab_id(area)
     if on { l.hidden.retain { x => x != id } } else if l.shows(area) && area != .Status { l.hidden.push(move id) }

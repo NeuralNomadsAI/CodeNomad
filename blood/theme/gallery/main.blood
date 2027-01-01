@@ -100,7 +100,7 @@ fn update(mut g: Gallery, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Strip { e } => {
             g.strip.apply(e, mut cmds)
             match e {
-                .Pick { at } => { g.tab = at }
+                .Pick { at, .. } => { g.tab = at }
                 .New => { g.names.push("Project ${g.names.len()}") }
                 .Close { at } => { let _ = g.names.remove(at) ?? "" }
                 .Move { from, to } => {

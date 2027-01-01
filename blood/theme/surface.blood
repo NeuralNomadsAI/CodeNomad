@@ -174,6 +174,25 @@ pub fn chip<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, tone: Tone,
     }
 }
 
+/// A chip that does `msg` when pressed; `name` says what.
+pub fn chip_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, name: str, tone: Tone, move msg: Msg) {
+    let (bg, ink, border) = t.tone(tone)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(glass(t.c.surface_secondary, ink, 0.3))
+        border_w: if border is .Some(_) { 1.0 } else { 0.0 }
+        border
+        corners: .Capsule
+        pad: ui.Insets.xy(SPACE_SM, 2.0)
+    })
+    v.row(key, ui.Box { style: st, w: .Hug, align: .Center }) { mut v =>
+        pressable(mut v, name, state_flags(.None, .None, false), move msg)
+        tip(mut v, t, name)
+        label(mut v, "text", text, .Tag, ink)
+        v.decorative()
+    }
+}
+
 /// A round status light: 8 points, or 6 in a chip. Say the state in words next to it.
 pub fn status_dot<Msg>(mut v: ui.View<Msg>, key: str, ink: ui.Color, side: f32 = 8.0) {
     let st = v.style(ui.Style { bg: .Some(ink), radius: side * 0.5 })

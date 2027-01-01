@@ -15,7 +15,8 @@ pub struct Tab {
 
 @derive(Copy, Eq)
 pub enum TabEvent {
-    Pick { at: u64 }
+    /// `keys`: reached with the arrows, so the keyboard follows. A press has already put it there, without a ring.
+    Pick { at: u64, keys: bool }
     Close { at: u64 }
     New
     /// A right click: open a menu under `TabsState.id(at)`.
@@ -65,14 +66,15 @@ pub fn TabsState.id(s: TabsState, at: u64) -> ui.Id { s.strip.child("view").chil
 /// Applies what concerns the strip itself. `Pick`, `Close`, `New`, `Menu`, `Rename` and `Move` are the caller's to carry out as well.
 pub fn TabsState.apply<Msg>(mut s: TabsState, e: TabEvent, mut cmds: ui.Cmds<Msg>) {
     match e {
-        .Pick { at } => {
+        .Pick { at, keys } => {
             s.held = .None
-            cmds.focus(s.id(at))
+            if keys { cmds.focus(s.id(at)) }
         }
         .Move { to, .. } => {
+            let dragged = s.held is .Some(_)
             s.held = .None
             s.seen = .None
-            cmds.focus(s.id(to))
+            if !dragged { cmds.focus(s.id(to)) }
         }
         .Scroll { to } => { s.shift = to }
         .Hold { at } => { s.held = .Some(TabHold { at, from: s.shift }) }
@@ -146,7 +148,7 @@ fn tab_places(widths: [f32], held: Option<TabHold>, shift: f32) -> (Vec<f32>, u6
 pub struct TabsLook {
     /// The name of the button for a new tab, after the others and lit when none is chosen. No button without it.
     add: str = ""
-    /// The tabs of a panel: the chosen one is as its panel, and they keep their order and stay.
+    /// The tabs of a panel: the chosen one is as its panel, and none has a menu.
     panel: bool = false
     /// The keys that send `Rename` from a tab.
     rename: Vec<(ui.KeyIn, ui.Mods)> = []
@@ -241,20 +243,20 @@ priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64
     })
     v.row_ix(i, ui.Box { style: at, h: .Fill }) { mut v =>
         v.row("tab", ui.Box { style: st, w: .Fixed { pt: w - 1.0 }, h: .Fixed { pt: h }, gap: SPACE_SM, align: .Center }) { mut v =>
-            v.on_click(send(.Pick { at: i }))
+            v.on_click(send(.Pick { at: i, keys: false }))
             if !look.panel { v.on_right_click(send(.Menu { at: i })) }
-            if !look.panel || (t.touch && most > 0.0) { v.on_drag { e =>
+            v.on_drag { e =>
                 match e.kind {
                     .Start => .Some(send(.Hold { at: i }))
                     .Move if t.touch && most > 0.0 => if s.held is .Some(hold) { .Some(send(.Scroll { to: std.f32.max(std.f32.min(hold.from - e.dx * sign, most), 0.0) })) } else { .None }
                     .Move => .Some(send(.Drag { by: e.dx * sign, x: e.x }))
                     .End => {
                         let .Some(hold) = s.held else { return .None }
-                        if hold.moved { .Some(send(if to == i { .Release } else { .Move { from: i, to } })) } else { .Some(send(if e.dx.abs() < DRAG_START { .Pick { at: i } } else { .Release })) }
+                        if hold.moved { .Some(send(if to == i { .Release } else { .Move { from: i, to } })) } else { .Some(send(if e.dx.abs() < DRAG_START { .Pick { at: i, keys: false } } else { .Release })) }
                     }
                     .Cancel => .Some(send(.Release))
                 }
-            } }
+            }
             v.describe_label(one.title)
             v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), if one.detail.is_empty() || one.activity is .None { "${one.detail}${t.activity(one.activity)}" } else { "${one.detail}, ${t.activity(one.activity)}" })
             tip(mut v, t, one.detail)
@@ -262,12 +264,12 @@ priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64
             let carry = ui.Mods { opt: true, shift: true }
             for (key, mods) in look.rename { v.on_key(key, mods, send(.Rename { at: i })) }
             if i > 0 {
-                v.on_key(before, ui.Mods {}, send(.Pick { at: i - 1 }))
-                if !look.panel { v.on_key(before, carry, send(.Move { from: i, to: i - 1 })) }
+                v.on_key(before, ui.Mods {}, send(.Pick { at: i - 1, keys: true }))
+                v.on_key(before, carry, send(.Move { from: i, to: i - 1 }))
             }
             if i + 1 < tabs.len() {
-                v.on_key(after, ui.Mods {}, send(.Pick { at: i + 1 }))
-                if !look.panel { v.on_key(after, carry, send(.Move { from: i, to: i + 1 })) }
+                v.on_key(after, ui.Mods {}, send(.Pick { at: i + 1, keys: true }))
+                v.on_key(after, carry, send(.Move { from: i, to: i + 1 }))
             }
             if one.icon is .Some(g) { icon(mut v, "icon", g, 16.0, ink) }
             cut_label(mut v, "title", one.title, if look.panel { .Body } else { .Label }, ink)

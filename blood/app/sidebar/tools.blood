@@ -29,7 +29,7 @@ pub enum ToolsMsg {
     SelectAll
     Clear
     DeleteSelected
-    Favorite
+    Favorite { id: str }
     Read
     Favorites { snapshot: cn.client.session_actions.FavoritesSnapshot }
     NoFavorites { again: bool }
@@ -148,9 +148,8 @@ fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut
             let favorite = targets.any({ t => s.holds_favorite(t.id) })
             fx.act(.Tell { msg: .Status { msg: .Sessions { msg: .AskDeleteMany { targets, favorite } } } })
         }
-        .Favorite => {
+        .Favorite { id } => {
             fx.act(.ClosePopup)
-            let id = s.menu.clone()
             if !s.tools.ready() || s.tools.saving.contains(id) { return }
             s.tools.saving.push(id.clone())
             fx.run(.SaveFavorite { session: id.clone(), favorite: !s.tools.favorites.contains(id) })

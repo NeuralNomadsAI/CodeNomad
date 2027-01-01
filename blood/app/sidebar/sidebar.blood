@@ -43,6 +43,8 @@ pub enum Msg {
     Rename
     Archive
     Delete
+    /// This session's state was seen.
+    Clear { id: str }
     /// Every session under the one of the menu was seen.
     Seen
     Tools { msg: ToolsMsg }
@@ -78,15 +80,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Delete => ask(s, .AskDelete { id: s.menu.clone(), title: title_of(s), favorite: s.holds_favorite(s.menu) }, mut fx)
         .Seen => {
             fx.act(.ClosePopup)
-            for id in s.under(s.menu) {
-                let r = p.data.sessions.find(id) ?? continue
-                if r.interrupted is .Some(at) { s.seen.insert(id.clone(), at) }
-                if p.data.sessions.is_unseen(id) { fx.act(cn.app.state.ask(.Seen { session: id.clone() })) }
-            }
-            s.from = Source {}
+            for id in s.under(s.menu) { s.clear(p, id, mut fx) }
         }
+        .Clear { id } => s.clear(p, id, mut fx)
         .Tools { msg } => tools(mut s, cx, p, move msg, mut fx)
     }
+}
+
+priv fn State.clear(mut s: State, p: cn.app.Project, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let r = p.data.sessions.find(id) ?? return
+    if r.interrupted is .Some(at) { s.seen.insert(id.clone(), at) }
+    if p.data.sessions.is_unseen(id) { fx.act(cn.app.state.ask(.Seen { session: id.clone() })) }
+    s.from = Source {}
 }
 
 priv fn archived(s: State) -> bool {
@@ -310,15 +315,27 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
                 v.decorative()
                 cn.theme.cut_label(mut v, "text", name, .Label, if on { c.text_primary } else { c.text_secondary })
             }
-            if r.favorite { cn.theme.icon(mut v, "star", .StarFilled, 12.0, c.accent) }
             if r.archived { cn.theme.chip(mut v, t, "archived", t.tr("sessionList.status.archived"), .Metadata) }
-            if said(p, r.id, r.status) is .Some((key, tone)) { cn.theme.chip(mut v, t, "status", t.tr(key), tone) }
+            if said(p, r.id, r.status) is .Some((key, tone)) {
+                if r.status == .Idle || r.status == .Interrupted {
+                    cn.theme.chip_button(mut v, t, "status", t.tr(key), t.fill("sessionList.status.clearAriaLabel", [("status", t.tr(key).to_owned())]), tone, .Clear { id: r.id.clone() })
+                } else { cn.theme.chip(mut v, t, "status", t.tr(key), tone) }
+            }
+            if r.favorite { star(s, t, r, mut v) }
             cn.theme.row_actions(mut v, t, on) { mut v =>
+                if !r.favorite { star(s, t, r, mut v) }
                 let more = v.scope_id().child("more")
                 cn.theme.icon_button(mut v, t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(20.0) }, .Menu { id: r.id.clone(), at: more })
             }
         }
     }
+}
+
+/// Adds the session to the favorites or takes it out.
+priv fn star(s: State, t: cn.theme.Theme, r: Row, mut v: ui.View<Msg>) {
+    let ink: Option<ui.Color> = if r.favorite { .Some(t.c.accent) } else { .None }
+    let look = cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0, ink, disabled: !s.tools.ready() || s.tools.saving.contains(r.id) }
+    cn.theme.icon_button(mut v, t, "star", t.tr(if r.favorite { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }), if r.favorite { .StarFilled } else { .Star }, look, .Tools { msg: .Favorite { id: r.id.clone() } })
 }
 
 priv fn item(cx: cn.app.Cx, label: str, glyph: cn.theme.Icon) -> cn.theme.MenuItem { cn.theme.MenuItem { label: cx.theme.tr(label).to_owned(), icon: .Some(glyph) } }
@@ -329,7 +346,7 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
     let star = s.tools.favorites.contains(s.menu)
     v.col("menu", ui.Box { w: .Fixed(220.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
         if s.tools.ready() && !s.tools.saving.contains(s.menu) {
-            cn.theme.menu_item(mut v, t, "favorite", item(cx, if star { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }, if star { .StarFilled } else { .Star }), false, .Tools { msg: .Favorite })
+            cn.theme.menu_item(mut v, t, "favorite", item(cx, if star { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }, if star { .StarFilled } else { .Star }), false, .Tools { msg: .Favorite { id: s.menu.clone() } })
         }
         if s.under(s.menu).any({ x => s.at(x) is .Some(i) && (s.rows[i].status == .Idle || s.rows[i].status == .Interrupted) }) {
             cn.theme.menu_item(mut v, t, "seen", item(cx, "sessionList.expand.markRead", .Check), false, .Seen)

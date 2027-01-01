@@ -221,7 +221,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
         let more = bus.exchange(mut a) { mut a, move m =>
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }
-        if more { r.wake_now() }
+        // What is measured after a picture needs another turn: without it the loop would sleep on sizes nobody read.
+        let again = more
         let later: Vec<(u64, cn.app.Msg)> = []
         let said: Vec<cn.app.Msg> = []
         for i in 0..r.open_count() {
@@ -266,15 +267,18 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                     }
                 }
                 said.append_move(views.turn(mut a, slot.id, handle, scale, slot.session.scene, a.cx.now))
+                if !(slot.session.scene.pending is .Idle) { again = true }
                 r.restore_slot(i, move slot)
             }
         }
+        if !later.is_empty() { again = true }
         for (win, m) in move later { let _ = r.send(mut a, win, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
         if std.mem.replace(mut a.pick, .None) is .Some(tab) {
             let path = cn.host.desktop.pick_file(a.cx.theme.tr("panelExtensions.install").to_owned(), "zip")
             said.push(.In { tab, msg: .Panels { msg: .Shop { msg: .Picked { path } } } })
         }
         said.append_move(scripts.turn(mut a, a.cx.now))
+        if again || !said.is_empty() { r.wake_now() }
         for m in move said {
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }

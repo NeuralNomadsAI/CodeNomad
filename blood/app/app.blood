@@ -61,6 +61,8 @@ pub struct App {
     pub next: u64 = 1
     /// Work the loop hands to the workers.
     pub work: Vec<Work> = []
+    /// The ring around what the keyboard is on, for each window that shows one.
+    rings: Vec<(u64, cn.theme.FocusRing)> = []
     /// Lasting jobs to end.
     pub left: Vec<Left> = []
     /// Text the loop puts on the clipboard.
@@ -325,7 +327,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PanelStrip { win, e } => if a.win_at(win) is .Some(w) {
             a.wins[w].panel_strip.apply(e, mut cmds)
             let all = a.shown_panels()
-            if e is .Pick { at } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
+            if e is .Pick { at, .. } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
+            if e is .Move { from, to } && from < all.len() && to < all.len() { a.right_tabs.put(panel_areas(), all[from], all[to]) }
         }
         .Caption { win, ask } => a.caption = .Some((win, ask))
         .LayoutMoved => cmds.after(std.time.millis(LAYOUT_MS), .LayoutDue { noted: a.noted.clone() })
@@ -388,8 +391,8 @@ fn Place.anchor(p: Place) -> Option<ui.Id> {
 
 /// Reads what a window just drew: the anchors of its popups and what the pointer is over. Says whether it must be drawn again.
 pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
-    let .Some(w) = a.win_at(win) else { return false }
-    let moved = false
+    let moved = a.follow_focus(win, scene)
+    let .Some(w) = a.win_at(win) else { return moved }
     for i in 0..a.wins[w].popups.len() {
         if a.wins[w].popups[i].place.anchor() is .Some(id) {
             let now = scene.rect_of(id)
@@ -421,6 +424,21 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         if a.tabs[i].sidebar.scrolled(a.cx, scene.scroll_of(list), all.h) { moved = true }
     }
     moved
+}
+
+priv fn App.follow_focus(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
+    // The prompt colours its own border.
+    let own = a.win_at(win) is .Some(w) && a.tab_at(a.wins[w].tab) is .Some(i) && a.tabs[i].composer.field.focused
+    let at = a.rings.find_index { r => r.0 == win }
+    let ring = if at is .Some(k) { a.rings[k].1 } else { cn.theme.FocusRing {} }
+    if !ring.follow(scene, own) { return false }
+    if at is .Some(k) { a.rings[k] = (win, ring) } else { a.rings.push((win, ring)) }
+    true
+}
+
+fn App.ring(a: App, win: u64) -> cn.theme.FocusRing {
+    let k = a.rings.find_index { r => r.0 == win } ?? return cn.theme.FocusRing {}
+    a.rings[k].1
 }
 
 /// The tab and the id of the panel extension a window shows.
@@ -475,6 +493,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
         if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
     }
+    if cn.app.agent.arrange(mut a.tabs[i].agent, host, centre_id().child("dock").child("agent"), { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Agent { msg: .Laid } }) }
     if cn.app.missions.arrange_fields(mut a.tabs[i].missions, host, { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Missions { msg: .Nothing } }) }
     for k in 0..a.wins[w].popups.len() {
         let at = ui.key("window").child("popup").index(k).child("place").child("panel").child("status").child("shells").child("output").child("frame")

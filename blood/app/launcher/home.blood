@@ -110,12 +110,13 @@ priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
             let note = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
+            let inset = ui.Insets.xy(12.0, 0.0)
             if s.failed {
                 v.text("failed", t.tr("integrations.line.failed"), note)
-                quiet(mut v, t, "retry", t.tr("sessionList.loadError.retry"), t.tr("sessionList.loadError.retry"), .Refresh)
+                v.row("act", ui.Box { pad: inset }) { mut v => quiet(mut v, t, "retry", t.tr("sessionList.loadError.retry"), t.tr("sessionList.loadError.retry"), .Refresh) }
             } else if s.recents.is_empty() {
                 v.text("empty", t.tr(if s.loading { "rune.loading" } else { "newInstanceLauncher.empty" }), note)
-                if !s.loading { button(mut v, t, "browse", t.tr("hotkeys.action.browse-folder"), false, true, .Browse) }
+                if !s.loading { v.row("act", ui.Box { pad: inset }) { mut v => button(mut v, t, "browse", t.tr("hotkeys.action.browse-folder"), false, true, .Browse) } }
             } else if shown.is_empty() {
                 v.text("none", t.tr("newInstanceLauncher.noMatch"), note)
             }

@@ -171,9 +171,10 @@ priv fn head(s: State, cx: cn.app.Cx, look: Looks, keys: Vec<str>, mut v: ui.Vie
         control(s, cx, mut v, "toggle", name, look.button, .Some(.Toggle { serial }))
         v.spacer("gap", .Fill, .Fixed(1.0))
         if keys.len() > 1 {
-            control(s, cx, mut v, "prev", t.tr("interruption.previous"), look.button, if at > 0 { .Some(.Step { serial, forward: false }) } else { .None })
+            let side = cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON) }
+            cn.theme.icon_button(mut v, t, "prev", t.tr("interruption.previous"), if t.rtl() { .ArrowRight } else { .ArrowLeft }, cn.theme.IconButtonLook { disabled: at == 0, ..side }, .Step { serial, forward: false })
             v.text("count", "${at + 1}/${keys.len()}", look.muted)
-            control(s, cx, mut v, "next", t.tr("interruption.next"), look.button, if at + 1 < keys.len() { .Some(.Step { serial, forward: true }) } else { .None })
+            cn.theme.icon_button(mut v, t, "next", t.tr("interruption.next"), if t.rtl() { .ArrowLeft } else { .ArrowRight }, cn.theme.IconButtonLook { disabled: at + 1 == keys.len(), ..side }, .Step { serial, forward: true })
         }
     }
 }
@@ -195,7 +196,7 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
     if !p.supported { v.text("unsupported", t.tr("permissionApproval.review.unavailable"), look.error) }
     match p.diff {
         .None => ()
-        .Some(.Source { text, path }) => {
+        .Some(.Source { path, .. }) => {
             let name = if path is .Some(x) { t.fill("toolCall.permission.requestedDiff.withPath", [("path", x.label.clone())]) } else { t.tr("toolCall.permission.requestedDiff.label").to_owned() }
             v.row("diff-head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.text("diff-title", name, look.muted)
@@ -203,7 +204,7 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
                 control(s, cx, mut v, "copy", t.tr(if s.copied { "markdown.codeBlock.copy.copied" } else { "toolCall.diff.copyPatch" }), look.button, .Some(.CopyPatch { serial: s.serial }))
             }
             let count = pages(p.diff.clone())
-            code(mut v, look, "diff", page_of(text, s.page))
+            draw_patch(s, cx, mut v)
             if count > 1 {
                 let serial = s.serial
                 v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>

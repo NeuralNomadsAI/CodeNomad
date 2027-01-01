@@ -16,7 +16,7 @@ priv fn tabs_draw(a: TabApp, mut v: ui.View<TabEvent>) {
 priv fn tabs_on(mut a: TabApp, move msg: TabEvent, move cmds: ui.Cmds<TabEvent>) -> ui.Cmds<TabEvent> {
     a.s.apply(msg, mut cmds)
     match msg {
-        .Pick { at } => { a.at = at }
+        .Pick { at, .. } => { a.at = at }
         .Close { at } => { a.closed = .Some(at) }
         .Move { from, to } => {
             let n = a.names.remove(from) ?? ""
@@ -141,4 +141,20 @@ test "the pointer takes the shape of what it is over, and a tooltip names an ico
     assert !h.follow(w)
     play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 180.0 }])
     assert h.follow(w) && h.id.is_none()
+}
+
+test "the keyboard puts a ring around what it reaches, and a click or a field none" {
+    let a = tab_app(2, false)
+    let sh = ui.FakeShell {}
+    let w = tab_scene(mut a, mut sh)
+    let r = FocusRing {}
+    play(mut w, mut a, mut sh, [.Key { key: .Tab }])
+    assert r.follow(w, false)
+    assert r.rect == (w.rect_of(w.focused()) ?? ui.Rect.zero())
+    assert !r.follow(w, false)
+    let x = middle(w, a, 1)
+    play(mut w, mut a, mut sh, [.Move { x, y: 20.0 }, .Down { x, y: 20.0 }, .Up { x, y: 20.0 }])
+    assert r.follow(w, false) && r == FocusRing {}
+    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 60.0 }, .Down { x: 300.0, y: 60.0 }, .Up { x: 300.0, y: 60.0 }])
+    assert !r.follow(w, false)
 }

@@ -330,3 +330,11 @@ test "a run which stops takes its requests with it" {
     loaded(mut r, "", "")
     assert r.tab().agent.permissions.is_empty()
 }
+
+test "a patch is numbered only when nothing of it would be hidden" {
+    let hunk = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n"
+    assert !cn.app.agent.patch_page(hunk, "x.rs", true).blocks[0].rows.is_empty()
+    assert cn.app.agent.patch_page(hunk, "x.rs", false).blocks[0].rows.is_empty()
+    assert cn.app.agent.patch_page("--- a/y.rs\n+++ b/y.rs\n$hunk", "x.rs", true).blocks[0].rows.is_empty()
+    assert cn.app.agent.patch_page("${hunk}rm -rf\n", "x.rs", true).blocks[0].rows.is_empty()
+}

@@ -1,0 +1,82 @@
+/// `cn.app.timing [WIDTH HEIGHT [MESSAGES]]`: what a frame of the whole window costs: three project tabs, 300 sessions, a long
+/// conversation with its timeline, a request, the prompt and the Status panel. Real fonts, no window on screen. Build it with
+/// `--release`. Prints the middle, 99 % and worst of 600 frames in microseconds: at rest, under the pointer, scrolling the
+/// conversation and the sessions, and while an answer is written; then the same rest without each side panel. Each line ends
+/// with the mean cost of a frame's steps: the event, the draw with its layout, the picture, and the text laid out after it.
+namespace cn.app.timing
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let w = (std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 1280).to_f32()
+        let h = (std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 800).to_f32()
+        let n = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 400
+        let sh = ui.Window.open(w, h, cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
+        defer sh.close()
+        if !sh.is_open() { return 2 }
+        let r = cn.app.shot.sample(w, h, "plain")
+        let rows: Vec<cn.app.state.Session> = [cn.app.state.Session { id: "ses_1", title: "Port the shell to Blood", updated: 900 }]
+        for i in 2..300u64 { rows.push(cn.app.state.Session { id: "ses_$i", title: "A session about something, number $i", updated: 900 - i, interrupted: if i % 5 == 0 { .Some(4) } else { .None } }) }
+        r.list(r.tab().project.tab, rows)
+        cn.app.chat.timing.send(mut r, cn.app.chat.sample.answer(r, cn.app.chat.sample.long(n)))
+        for _ in 0..30 { let _ = frame(mut r, mut sh) }
+        run(mut r, mut sh, "at rest", 0)
+        run(mut r, mut sh, "pointer moving over the sessions", 1)
+        run(mut r, mut sh, "scrolling the conversation", 2)
+        run(mut r, mut sh, "scrolling the sessions", 3)
+        cn.app.chat.timing.send(mut r, .Chat { msg: .Latest })
+        cn.app.chat.timing.live(mut r, "session.step.started", "")
+        cn.app.chat.timing.live(mut r, "session.text.started", "")
+        run(mut r, mut sh, "while an answer is written", 4)
+        for side in [cn.app.Side.Left, cn.app.Side.Right] {
+            r.send(.TogglePanel { win: r.app.wins[0].id, side })
+            for _ in 0..30 { let _ = frame(mut r, mut sh) }
+            run(mut r, mut sh, "at rest without the $side panel", 0)
+            r.send(.TogglePanel { win: r.app.wins[0].id, side })
+        }
+        0
+    }
+}
+
+priv fn run(mut r: cn.app.testing.Rig, mut sh: ui.Window, name: str, what: u64) needs { ui.WindowHost, std.sys.Stdio } {
+    let out: Vec<u64> = []
+    let steps: [u64; 4] = [0, 0, 0, 0]
+    let win = r.app.wins[0].id
+    let list = r.scene.rect_of(cn.app.testing.at(.Sidebar).child("rows")) ?? ui.Rect.zero()
+    for i in 0..600u64 {
+        let a = std.perf.now_ns()
+        match what {
+            1 => input(mut r, win, .Move { x: list.x + 60.0, y: list.y + 4.0 + (i * 7 % 300).to_f32() })
+            2 => cn.app.chat.timing.send(mut r, .Chat { msg: .Text { ev: ui.InputEvent { kind: .Wheel { dx: 0.0, dy: if i < 300 { -120.0 } else { 120.0 }, precise: true }, x: 300.0, y: 300.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 } } })
+            3 => input(mut r, win, .Wheel { x: list.x + 60.0, y: list.y + 60.0, dy: if i < 300 { 40.0 } else { -40.0 } })
+            4 => for _ in 0..4 { cn.app.chat.timing.live(mut r, "session.text.delta", ",\"delta\":\"some more words ${if i % 30 == 0 { "\\n\\n" } else { "" }}\"") }
+            _ => ()
+        }
+        steps[0] += std.perf.now_ns() - a
+        let f = frame(mut r, mut sh)
+        for k in 0..3u64 { steps[k + 1] += f[k] }
+        out.push(std.perf.now_ns() - a)
+    }
+    cn.app.chat.timing.report(name, out)
+    cn.app.chat.timing.say("    event ${steps[0] / 600_000}, draw ${steps[1] / 600_000}, picture ${steps[2] / 600_000}, text ${steps[3] / 600_000}, nodes ${r.scene.node_count()}")
+}
+
+priv fn input(mut r: cn.app.testing.Rig, win: u64, ev: ui.Input) {
+    r.scene.input_with(mut r.app, ev, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
+        cn.app.update(mut a, move m, mut c)
+        c
+    }
+}
+
+/// A turn of the application's loop: draw, picture, then read what was drawn and lay the text out. Says how long each took.
+priv fn frame(mut r: cn.app.testing.Rig, mut sh: ui.Window) -> [u64; 3] needs { ui.WindowHost } {
+    let win = r.app.wins[0].id
+    let a = std.perf.now_ns()
+    r.scene.invalidate()
+    let kind = r.scene.step_host_with(r.app, mut sh) { a, mut v => cn.app.draw(win, a, mut v) }
+    let b = std.perf.now_ns()
+    let _ = sh.present_offscreen(mut r.scene, kind, false)
+    let c = std.perf.now_ns()
+    let _ = r.app.anchor(win, r.scene)
+    let _ = r.arrange(sh.host_text().handle)
+    [b - a, c - b, std.perf.now_ns() - c]
+}

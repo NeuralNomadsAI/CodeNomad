@@ -84,6 +84,7 @@ pub struct State {
     reviewed: bool = false
     copied: bool = false
     detail_asked: u64 = 0
+    patch: Patch = Patch {}
 }
 
 /// A value sent without being judged here, with the field as it was defined.
@@ -106,6 +107,10 @@ pub enum Msg {
     Reason { id: str, text: str }
     LoadDetail { serial: u64 }
     CopyPatch { serial: u64 }
+    /// A pointer or key event inside the patch, and a selection dragged past its edge.
+    Patch { ev: ui.InputEvent }
+    PatchDrag
+    Laid
     /// The clipboard holds the whole patch.
     Copied { serial: u64 }
     Choose { serial: u64, field: str, value: str }
@@ -154,6 +159,9 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Page { serial, page } => if serial == s.serial { s.turn(page) }
         .Reason { id, text } => s.reasons.insert(id, text)
         .LoadDetail { serial } => if serial == s.serial { s.load_detail(mut fx) }
+        .Patch { ev } => s.read_patch(ev, mut fx)
+        .PatchDrag => s.drag_patch(mut fx)
+        .Laid => ()
         .CopyPatch { serial } => if serial == s.serial { s.copy_patch(mut fx) }
         .Copied { serial } => if serial == s.serial {
             s.copied = true

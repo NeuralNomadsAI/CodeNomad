@@ -1,6 +1,5 @@
 # app/agent gaps
 
-- The requested diff has no colours for added and removed lines, unlike a tool card's.
 - `ui` does not scroll a focused control into view, and ignores a focus on one below the fold: Enter or a digit cannot move to a question which is not on screen.
 - `ui` gives a window shortcut no repeat or release of a typed key: the key which last answered answers again only after 1.1 s without it, where Rune takes a second press at once.
 - `ui` names no physical key for typed characters (the host event has it): AZERTY's digit row is matched by the characters it types, and a QWERTY `'` or `-` also picks the 4th or 6th answer.

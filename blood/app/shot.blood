@@ -176,7 +176,7 @@ priv fn mission_settings(mut r: cn.app.testing.Rig) {
     r.tell(0, .Settings { msg: .Page { msg: .Missions { msg: .Depth { seq, snapshot: .Some(snapshot), problem: .None } } } })
 }
 /// What the picture shows. An area that lands adds its own sample state here.
-priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
+fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(w, h)
     let tab = r.tab().project.tab
     let win = r.app.wins[0].id

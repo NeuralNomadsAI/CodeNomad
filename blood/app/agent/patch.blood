@@ -1,0 +1,93 @@
+/// The patch of a permission request, coloured as the tool cards colour theirs.
+namespace cn.app.agent
+
+const PATCH_LINE: f32 = 18.0
+/// Lines on screen; the rest scrolls.
+const PATCH_LINES: f32 = 15.0
+
+pub struct Patch {
+    pub doc: cn.richtext.Doc = cn.richtext.Doc.new([cn.richtext.Page {}])
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    /// What the page was built from: the request on screen and the page of its patch, from 1.
+    serial: u64 = 0
+    page: u64 = 0
+    height: f32 = PATCH_LINE
+}
+
+priv fn Patch.shows(p: Patch, s: State) -> bool { p.serial == s.serial && p.page == s.page + 1 }
+
+/// Whether each line of `text` is a row of `file` or a header that says no more than the file's name.
+priv fn whole_in(text: str, file: cn.richtext.FileDiff) -> bool {
+    let rows: u64 = 0
+    let started = false
+    let lines = text.split("\n")
+    let last = lines.len() - (if text.ends_with("\n") { 1 } else { 0 })
+    for line in lines[0..last] {
+        if line.starts_with("@@ ") { started = true }
+        else if started { if line.trim_end() != "\\ No newline at end of file" { rows += 1 } }
+        else if !["diff --git ", "Index: ", "index ", "--- ", "+++ ", "====="].any({ h => line.starts_with(h) }) { return false }
+    }
+    rows > 0 && rows == file.lines.count({ l => !(l.row.kind is .Skip) })
+}
+
+/// Numbered lines when the whole patch is there and is about the file the request names. Otherwise its text as it
+/// was sent: what the user allows must not hide anything.
+fn patch_page(text: str, path: str, whole: bool) -> cn.richtext.Page {
+    let page = if whole {
+        let files = cn.richtext.parse_patch(text, path)
+        if files.len() == 1 && whole_in(text, files[0]) && (path.is_empty() || files[0].path == path) { return files[0].page(false, true, "⋯ {}") }
+        cn.richtext.Page {}
+    } else { cn.richtext.Page {} }
+    let b = cn.richtext.Block { panel: true, wrap: true, lang: "diff", ..cn.richtext.Block.plain(.Code, text.clone()) }
+    b.color()
+    page.blocks.push(b)
+    page
+}
+
+/// Lays out the patch on screen, between two pictures. `dock` is the id of the dock. Says whether to draw again.
+pub fn arrange(mut s: State, host: u64, dock: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> bool needs { ui.WindowHost } {
+    let .Some(i) = s.permission_at() else { return false }
+    let .Some(.Source { text, path }) = s.permissions[i].diff else { return false }
+    let .Some(room) = rect(dock.child("req").index(s.serial).child("body").child("content").child("diff")) else { return false }
+    let built = s.patch.shows(s)
+    if built && s.patch.host == host && s.patch.doc.width == room.w { return false }
+    if s.patch.fonts is .None || s.patch.host != host {
+        s.patch.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces(PATCH_LINE)))
+        s.patch.host = host
+        s.patch.doc.refont()
+    }
+    if !built {
+        s.patch.serial = s.serial
+        s.patch.page = s.page + 1
+        let whole = pages(s.permissions[i].diff.clone()) == 1
+        let name: str = if path is .Some(x) { x.label.clone() } else { "" }
+        s.patch.doc = cn.richtext.Doc.new([patch_page(page_of(text, s.page), name, whole)])
+        s.patch.doc.space = cn.richtext.Space { panel_x: 8.0, panel_y: 6.0 }
+    }
+    if s.patch.fonts is .Some(f) {
+        let _ = s.patch.doc.layout(f, room.w, PATCH_LINES * PATCH_LINE)
+        s.patch.height = std.f32.min(ui.engine.points(s.patch.doc.list.rows.total()), PATCH_LINES * PATCH_LINE)
+        let _ = s.patch.doc.layout(f, room.w, s.patch.height)
+    }
+    true
+}
+
+fn State.read_patch(mut s: State, ev: ui.InputEvent, mut fx: cn.app.Fx<Msg, Job>) {
+    let dragged = s.patch.doc.dragging
+    if s.patch.doc.input(ev) is .Copy { text } { fx.act(.CopyText { text }) }
+    if !dragged && s.patch.doc.dragging { fx.after(16, .PatchDrag) }
+}
+
+fn State.drag_patch(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.patch.doc.drag_on(1.0 / 60.0) || s.patch.doc.dragging { fx.after(16, .PatchDrag) }
+}
+
+fn draw_patch(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let ready = s.patch.shows(s)
+    v.col("diff", ui.Box { h: .Fixed(s.patch.height) }) { mut v =>
+        if ready && s.patch.fonts is .Some(f) {
+            s.patch.doc.draw(mut v, "doc", f, cn.app.rich.inks(cx.theme, .Diff), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Patch { ev } })
+        }
+    }
+}

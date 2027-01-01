@@ -42,7 +42,7 @@ fn App.strip(mut a: App, win: u64, e: cn.theme.TabEvent, mut cmds: ui.Cmds<Msg>)
     a.wins[w].strip.apply(e, mut cmds)
     let tabs = a.tabs_in(win)
     match e {
-        .Pick { at } if at < tabs.len() => cmds.send(.SelectTab { win, tab: tabs[at] })
+        .Pick { at, .. } if at < tabs.len() => cmds.send(.SelectTab { win, tab: tabs[at] })
         .Close { at } if at < tabs.len() => cmds.send(.CloseTab { tab: tabs[at] })
         .New => cmds.send(.SelectTab { win, tab: 0 })
         .Move { from, to } if from < tabs.len() => a.move_tab(tabs[from], to)

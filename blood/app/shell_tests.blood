@@ -221,3 +221,14 @@ test "a tab is renamed from its menu" {
     r.tell(0, .Launcher { msg: .SaveName })
     assert names(r) == "demo site tools"
 }
+
+test "a dragged tab of the right panel keeps its place, and the names of other applications stay" {
+    let r = three(1280.0)
+    let win = r.app.wins[0].id
+    r.app.right_tabs.order = ["files", "acme.notes", "status"]
+    r.send(.PanelStrip { win, e: .Move { from: 0, to: 2 } })
+    let all = r.app.right_tabs.order.clone()
+    assert all.len() == 5 && all[2] == "files" && all.contains("acme.notes")
+    r.send(.PanelStrip { win, e: .Pick { at: 2, keys: false } })
+    assert r.app.wins[0].panel == .Files
+}
