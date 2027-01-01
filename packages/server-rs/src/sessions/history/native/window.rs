@@ -147,13 +147,40 @@ fn select_by_position(
         NavigationTarget::Latest => (side("", None, false, PAGE_SIZE)?, Vec::new()),
         NavigationTarget::Oldest => (Vec::new(), side("", None, true, PAGE_SIZE)?),
         NavigationTarget::Around { .. } => {
-            (side("AND seq < ?", sequence, false, 80)?, side("AND seq >= ?", sequence, true, 120)?)
+            let mut later = side("AND seq >= ?", sequence, true, 120)?;
+            let prev_limit = PAGE_SIZE - later.len() as i64;
+            let prev = side("AND seq < ?", sequence, false, prev_limit)?;
+            if later.len() == 120 && prev.len() < prev_limit as usize {
+                let extra = PAGE_SIZE - prev.len() as i64 - later.len() as i64;
+                if extra > 0 {
+                    later.extend(side("AND seq > ?", later.last().map(|r| r.seq), true, extra)?);
+                }
+            }
+            (prev, later)
         }
         NavigationTarget::Before { .. } => {
-            (side("AND seq < ?", sequence, false, 184)?, side("AND seq >= ?", sequence, true, 16)?)
+            let mut prev = side("AND seq < ?", sequence, false, 184)?;
+            let next_limit = PAGE_SIZE - prev.len() as i64;
+            let later = side("AND seq >= ?", sequence, true, next_limit)?;
+            if prev.len() == 184 && later.len() < next_limit as usize {
+                let extra = PAGE_SIZE - prev.len() as i64 - later.len() as i64;
+                if extra > 0 {
+                    prev.extend(side("AND seq < ?", prev.last().map(|r| r.seq), false, extra)?);
+                }
+            }
+            (prev, later)
         }
         NavigationTarget::After { .. } => {
-            (side("AND seq <= ?", sequence, false, 16)?, side("AND seq > ?", sequence, true, 184)?)
+            let mut later = side("AND seq > ?", sequence, true, 184)?;
+            let prev_limit = PAGE_SIZE - later.len() as i64;
+            let prev = side("AND seq <= ?", sequence, false, prev_limit)?;
+            if later.len() == 184 && prev.len() < prev_limit as usize {
+                let extra = PAGE_SIZE - prev.len() as i64 - later.len() as i64;
+                if extra > 0 {
+                    later.extend(side("AND seq > ?", later.last().map(|r| r.seq), true, extra)?);
+                }
+            }
+            (prev, later)
         }
     };
     rows.reverse();

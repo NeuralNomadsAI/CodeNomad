@@ -191,10 +191,11 @@ database.
 - `window.rs` reconstructs up to 200 native messages by `seq` for
   `around`, `before`, `after`, `oldest` or `latest`. Undo-boundary lookup,
   anchor selection and message reconstruction share one SQLite read
-  transaction and snapshot. An around window can
-  contain 80 predecessors and 120 rows starting at the target. Neighbor
-  windows overlap by up to 16 rows, with fewer possible under the attachment
-  reference budget. Staged undo excludes the boundary and everything
+  transaction and snapshot. An around window aims for 80 predecessors and 120
+  rows starting at the target, and neighbor windows aim for up to 16 rows of
+  overlap, with fewer possible under the attachment reference budget. When one
+  side reaches the edge of the session without hitting the scan cap, its unused
+  rows from the 200-row budget are given to the other side. Staged undo excludes the boundary and everything
   after it in sequence. A missing boundary row leaves the full sequence
   visible. A target absent from the undo-visible sequence returns
   `anchor_missing`. The content-filter pass preserves an explicitly requested
