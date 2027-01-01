@@ -132,7 +132,10 @@ impl Reader {
                                 page.rows.clone()
                             };
                             self.replace_resident(next_resident);
-                            self.first = self.resident.first().map(|r| r.id.clone());
+                            self.first = self
+                                .resident
+                                .first()
+                                .map(|r| (r.id.clone(), self.resident.len()));
                             self.known = self.resident.iter().map(|r| r.id.clone()).collect();
                             self.owed.retain(|(id, _)| self.known.contains(id));
                             if let Some(raw_rows) = raw_rows.as_deref() {
@@ -245,7 +248,10 @@ impl Reader {
             crate::timeline::JumpOffer::Loaded(page, raw_rows, stamp) => {
                 self.historical = page.newer.is_some();
                 self.fence = stamp;
-                self.first = page.rows.first().map(|row| row.id.clone());
+                self.first = page
+                    .rows
+                    .first()
+                    .map(|row| (row.id.clone(), page.rows.len()));
                 self.older = page.older.clone();
                 self.newer = page.newer.clone();
                 self.known = page.rows.iter().map(|row| row.id.clone()).collect();

@@ -112,9 +112,14 @@ impl Reader {
                     return Ok(Turn::Next);
                 }
                 errors.publish(backend);
+                let added = offered.rows.len().saturating_sub(self.resident.len());
+                let prev_server_rows = self.first.as_ref().map_or(0, |(_, count)| *count);
                 let next_resident = std::mem::take(&mut offered.rows);
                 self.replace_resident(next_resident);
-                self.first = self.resident.first().map(|r| r.id.clone());
+                self.first = self
+                    .resident
+                    .first()
+                    .map(|r| (r.id.clone(), prev_server_rows.saturating_add(added)));
                 self.older = offered.older;
                 self.known = self.resident.iter().map(|r| r.id.clone()).collect();
                 let removed = dedup::drain_resident_inbox_overlaps(&mut self.inbox, &self.known);
@@ -188,7 +193,7 @@ mod tests {
                     user_row("live", "Live local copy"),
                     user_row("tail", "Streaming reply"),
                 ]);
-                reader.first = Some("live".into());
+                reader.first = Some(("live".into(), 1));
                 reader.older = Some(target.clone());
                 reader.newer = None;
                 reader.historical = false;
@@ -229,7 +234,7 @@ mod tests {
                 task.0.unwrap();
                 assert!(!reader.historical);
                 assert!(reader.newer.is_none());
-                assert_eq!(reader.first.as_deref(), Some("old-1"));
+                assert_eq!(reader.restore_anchor(), (Some("old-1"), 3));
                 assert_eq!(reader.older, Some(older_cursor));
                 assert_eq!(reader.resident.len(), 4);
                 assert_eq!(reader.resident[2].body, "Live local copy");
@@ -257,7 +262,7 @@ mod tests {
                 reader.dirty = false;
                 reader.historical = true;
                 reader.replace_resident(vec![user_row("mid", "Middle"), user_row("end", "End")]);
-                reader.first = Some("mid".into());
+                reader.first = Some(("mid".into(), 2));
                 reader.older = Some(target.clone());
                 reader.newer = Some(newer_cursor.clone());
                 let wire = setup_wire();
@@ -291,7 +296,7 @@ mod tests {
                 assert!(reader.historical);
                 assert_eq!(reader.newer, Some(newer_cursor));
                 assert!(reader.older.is_none());
-                assert_eq!(reader.first.as_deref(), Some("old"));
+                assert_eq!(reader.restore_anchor(), (Some("old"), 3));
                 assert_eq!(reader.resident.len(), 3);
             },
         );

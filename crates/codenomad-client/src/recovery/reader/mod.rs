@@ -67,7 +67,7 @@ pub(super) struct Reader {
     pub(super) execution_settlement: u8,
     pub(super) execution_ended_at: Option<u64>,
     pub(super) seen: Seen,
-    first: Option<String>,
+    first: Option<(String, usize)>,
     older: Option<Value>,
     newer: Option<Value>,
     pub(super) last_repair_at: Option<Instant>,
@@ -398,6 +398,12 @@ impl Reader {
                 self.inbox_quiet = Instant::now();
             }
         }
+    }
+
+    pub(super) fn restore_anchor(&self) -> (Option<&str>, usize) {
+        self.first
+            .as_ref()
+            .map_or((None, 0), |(id, count)| (Some(id.as_str()), *count))
     }
 
     pub(super) fn unpark(&mut self) {
