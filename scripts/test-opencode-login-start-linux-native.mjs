@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, open, readFile, readdir, readlink, rm } from "node:fs/promises"
+import { lstat, mkdir, open, readFile, readdir, readlink, rm } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
@@ -118,7 +118,7 @@ const registration = async state => {
 }
 assert.equal(await linger(), "no")
 
-await withLoginStartRoutes(account, cli, async route => {
+await withLoginStartRoutes(account, cli, async (route, http, root) => {
   let state, removed = false, portEdited = false
   const verifyOwnedUnit = async () => {
     assert.ok(state.proof, "The fixture receipt must identify its unit")
@@ -330,6 +330,28 @@ await withLoginStartRoutes(account, cli, async route => {
     daemon = await proof()
     await unitMutation(["kill", "--signal=KILL", "--kill-whom=main", name])
     await stopped(daemon.restarts)
+
+    // A-1: the server's acquisition revives the failed unit. SIGKILL left it failed with no
+    // daemon running; opening a workspace makes the server acquire, which resets the unit
+    // and starts it instead of spawning its own child daemon.
+    await cleanup.mutate(async () => {
+      await verifyManagerEnvironment()
+      await verifyOwnedUnit()
+      assert.equal((await show()).ActiveState, "failed", "SIGKILL leaves the login unit failed")
+      const workspace = path.join(root, "revive")
+      await mkdir(workspace)
+      const response = await http.fetch("/api/workspaces", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: workspace }),
+        signal: AbortSignal.timeout(90_000),
+      })
+      const opened = await response.text()
+      assert.equal(response.status, 201, `Workspace opening failed: ${opened}`)
+      await until(async () => (await show()).ActiveState === "active",
+        "the server acquisition revives the failed login unit", 60_000)
+      await proof()
+    })
 
     await cleanup.mutate(() => unitMutation(["start", name]))
     daemon = await proof()
