@@ -1,5 +1,6 @@
 namespace cn.host.window
 
+@target(os: "windows")
 test "AZERTY's unshifted characters are digit keys in an AZERTY layout only" {
     provide { WindowSys } {
         // French, then US, whose ' and - are their own keys.

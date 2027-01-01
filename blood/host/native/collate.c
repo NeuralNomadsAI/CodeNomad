@@ -15,11 +15,37 @@ int32_t cnh_collate(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_l
     int got = CompareStringEx(LOCALE_NAME_USER_DEFAULT, SORT_STRINGSORT, x, n, y, m, NULL, NULL, 0);
     return got ? got - CSTR_EQUAL : 0;
 }
+#elif defined(__linux__)
+// ICU, as the Rust application: glibc's own order ignores punctuation.
+#include <pthread.h>
+#include <stdio.h>
+#include <unicode/ucol.h>
+
+static UCollator *language;
+
+static void open_language(void) {
+    const char *name = getenv("LC_ALL");
+    if (!name || !*name) name = getenv("LC_COLLATE");
+    if (!name || !*name) name = getenv("LANG");
+    char locale[64] = {0};
+    if (name) snprintf(locale, sizeof locale, "%.*s", (int)strcspn(name, ".@"), name);
+    // An unconfigured system takes Unicode's root order.
+    if (!strcmp(locale, "C") || !strcmp(locale, "POSIX")) locale[0] = 0;
+    UErrorCode status = U_ZERO_ERROR;
+    language = ucol_open(locale, &status);
+}
+
+int32_t cnh_collate(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, open_language);
+    if (!language) return 0;
+    UErrorCode status = U_ZERO_ERROR;
+    int got = ucol_strcollUTF8(language, (const char *)a, (int32_t)a_len, (const char *)b, (int32_t)b_len, &status);
+    return U_SUCCESS(status) ? got : 0;
+}
 #else
 #include <locale.h>
-#ifdef __APPLE__
 #include <xlocale.h>
-#endif
 
 int32_t cnh_collate(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len) {
     static _Atomic(locale_t) language;

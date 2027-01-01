@@ -15,6 +15,8 @@ Package {
         linux: Link {
             c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c", "native/collate.c", "native/files.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
+            libs: ["icui18n", "icuuc"]
+            ld_flags: ["-pthread"]
         }
         macos: Link {
             frameworks: ["CoreFoundation"]
