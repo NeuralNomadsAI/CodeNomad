@@ -221,3 +221,58 @@ test "a tab is renamed from its menu" {
     r.tell(0, .Launcher { msg: .SaveName })
     assert names(r) == "demo site tools"
 }
+
+/// The server `id` answers, with these folders open.
+priv fn answers(mut r: cn.app.testing.Rig, id: str, folders: [str]) {
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test", server: id.clone() }
+    r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [cn.app.link.Found { workspace: "ws${p}", name: cn.app.link.tail(p).to_owned(), path: p.clone() } for p in folders] } })
+}
+
+priv fn bare() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1280.0, 800.0)
+    r.send(.CloseTab { tab: r.app.tabs[0].project.tab })
+    r
+}
+
+test "the next launch puts back the windows, their tabs and the one on screen, and waits for those the server lost" {
+    let r = bare()
+    answers(mut r, "srv_1", ["/repo/a", "/repo/b", "/repo/c"])
+    r.send(.MoveTab { tab: r.app.tabs[2].project.tab, to: 0 })
+    r.send(.SelectTab { win: r.app.wins[0].id, tab: r.app.tabs[1].project.tab })
+    r.send(.NewWindow)
+    r.app.tabs[2].project.win = r.app.wins[1].id
+    let left = r.app.arrangement()
+    let kept = Map.new<str, Vec<cn.app.KeptWin>>()
+    kept.insert("srv_1", left.clone())
+
+    let next = bare()
+    next.app.kept = cn.app.decode_windows(cn.app.encode_windows(kept))
+    next.app.work.clear()
+    answers(mut next, "srv_1", ["/repo/a", "/repo/b", "/repo/other"])
+    assert names(next) == "a b" && next.app.wins.len() == 2 && shown(next) == "a"
+    // The server opens the folder it lost; until then the next launch would still ask for it.
+    assert next.app.arrangement() == left
+    assert next.app.work.count({ w => w.job is .Link { job: .Reopen { path, .. } } && path == "/repo/c" }) == 1
+    next.tell(0, .Link { msg: .Reopened { path: "/repo/c", workspace: .Some("ws9"), gone: false } })
+    assert next.app.arrangement() == left && names(next) == "c a b" && shown(next) == "a"
+}
+
+test "a folder the server refuses is not asked for again, one it failed to open is" {
+    for gone in [true, false] {
+        let r = bare()
+        r.app.kept.insert("srv_1", [cn.app.KeptWin { tabs: [cn.app.KeptTab { path: "/repo/a", name: "a" }], front: "/repo/a" }])
+        answers(mut r, "srv_1", [])
+        r.tell(0, .Link { msg: .Reopened { path: "/repo/a", workspace: .None, gone } })
+        assert r.app.tabs.is_empty() && r.app.arrangement()[0].tabs.is_empty() == gone
+    }
+}
+
+test "another server shows its own tabs, and the same one started again keeps those on screen" {
+    let r = bare()
+    answers(mut r, "srv_1", ["/repo/a", "/repo/b"])
+    let was = r.app.tabs[0].project.tab
+    answers(mut r, "srv_1", ["/repo/b", "/repo/a", "/repo/else"])
+    assert names(r) == "a b" && r.app.tabs[0].project.tab == was
+    answers(mut r, "srv_2", ["/repo/z"])
+    assert names(r) == "z" && shown(r) == "z"
+}

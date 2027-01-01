@@ -122,7 +122,7 @@ fn purge(dir: str) -> ClearOutcome needs { std.sys.Fs } {
         true
     } catch { _ => false }
     ClearOutcome {
-        state_ok: done(dir, STATE_FILE) && blobs
+        state_ok: done(dir, STATE_FILE) && done(dir, cn.app.WINDOWS_FILE) && blobs
         outlines_ok: done(dir, OUTLINES_FILE)
         drafts_ok: done(dir, FILE_DRAFTS_FILE)
         preview_history_ok: done(dir, PREVIEW_HISTORY_FILE)

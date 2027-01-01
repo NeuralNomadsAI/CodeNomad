@@ -90,6 +90,8 @@ pub struct Project {
     pub backend: Option<cn.client.Backend> = .None
     /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
     pub data: cn.app.state.Data = cn.app.state.Data {}
+    /// Its place among the tabs put back from the last launch.
+    pub rank: Option<u64> = .None
 }
 
 /// The block kinds of a transcript, as the timeline marks them.
@@ -176,6 +178,10 @@ pub enum Act {
     /// Focuses the node at `path` inside this area's popup `name`.
     FocusPopup { name: str, path: Vec<str> }
     OpenProject { workspace: str, name: str, path: str }
+    /// The server answers, with the projects it has open.
+    Arrived { server: str, projects: Vec<cn.app.link.Found> }
+    /// A folder of the last launch has its workspace; `gone`, the server refuses the folder.
+    Returned { path: str, workspace: Option<str>, gone: bool }
     /// The user named a folder: its tabs show it.
     NameProject { path: str, name: str }
     CloseTab { tab: u64 }

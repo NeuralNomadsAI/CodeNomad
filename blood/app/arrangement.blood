@@ -1,0 +1,171 @@
+/// The windows and tabs of each server, as they were left: the next launch puts them back.
+namespace cn.app
+
+pub const WINDOWS_FILE: str = "windows.json"
+pub const WINDOWS_LIMIT: u64 = 262_144
+
+@derive(Eq)
+pub struct KeptTab { path: str, name: str }
+
+/// `front` is the folder of the tab on screen, or empty for the start screen.
+@derive(Eq)
+pub struct KeptWin { tabs: Vec<KeptTab>, front: str = "" }
+
+/// A tab to put back: the `rank`th of the `win`th window.
+pub struct Want { win: u64, rank: u64, path: str, name: str, front: bool }
+
+/// What to put back at the next launch. A temporary folder is not kept, a tab still on its way is.
+pub fn App.arrangement(a: App) -> Vec<KeptWin> {
+    let out: Vec<KeptWin> = []
+    for w in a.wins {
+        if w.settings { continue }
+        let n = out.len()
+        let kept = KeptWin { tabs: [] }
+        for t in a.tabs {
+            if t.project.win != w.id || t.status.temporary.holds() { continue }
+            kept.tabs.push(KeptTab { path: t.project.path.clone(), name: t.project.name.clone() })
+            if t.project.tab == w.tab { kept.front = t.project.path.clone() }
+        }
+        for m in a.missing {
+            if m.win != n { continue }
+            let _ = kept.tabs.insert(std.num.min(m.rank, kept.tabs.len()), KeptTab { path: m.path.clone(), name: m.name.clone() }) ?? ()
+            if m.front && w.tab == 0 { kept.front = m.path.clone() }
+        }
+        out.push(kept)
+    }
+    out
+}
+
+/// The projects a server has open, on a connection that just came up. The user's own tabs come back
+/// where they were; a server met for the first time shows all it has open.
+fn arrive(mut a: App, server: str, found: Vec<cn.app.link.Found>, mut cmds: ui.Cmds<Msg>) {
+    if server != a.server && !a.server.is_empty() { while !a.tabs.is_empty() { part(mut a, 0) } }
+    let again = server == a.server && !server.is_empty()
+    a.server = server.clone()
+    a.missing = []
+    let wanted: Vec<Want> = []
+    if again {
+        // The same server, started again: its workspaces may have other names.
+        for t in a.tabs { wanted.push(Want { win: 0, rank: 0, path: t.project.path.clone(), name: "", front: false }) }
+    } else if a.kept.get_view(server) is .Some(windows) {
+        for win in 0..windows.len() {
+            for rank in 0..windows[win].tabs.len() {
+                let t: view KeptTab = windows[win].tabs[rank]
+                wanted.push(Want { win, rank, path: t.path.clone(), name: t.name.clone(), front: t.path == windows[win].front })
+            }
+        }
+    } else {
+        for f in found { open_tab(mut a, 0, .None, f.workspace, f.name, f.path, true, mut cmds) }
+        return
+    }
+    for w in wanted {
+        let .Some(k) = found.find_index({ f => cn.client.server_path.same(f.path, w.path) }) else {
+            if !again { a.missing.push(w.clone()) }
+            continue
+        }
+        if again {
+            for i in 0..a.tabs.len() {
+                if a.tabs[i].project.path != w.path { continue }
+                a.tabs[i].project.workspace = found[k].workspace.clone()
+                a.tabs[i].project.backend = a.cx.backend_in(found[k].workspace)
+            }
+        } else { put_back(mut a, w, found[k].workspace, mut cmds) }
+    }
+    if !a.missing.is_empty() { cmds.send(.In { tab: 0, msg: .Link { msg: .Reopen { paths: [m.path.clone() for m in a.missing] } } }) }
+}
+
+/// A folder of the last launch has its workspace, or the server refuses it for good. One that only
+/// failed this time stays in what the next launch puts back.
+fn returned(mut a: App, path: str, workspace: Option<str>, gone: bool, mut cmds: ui.Cmds<Msg>) {
+    if workspace is .None && !gone { return }
+    for w in a.missing.clone() {
+        if w.path == path && workspace is .Some(id) { put_back(mut a, w, id, mut cmds) }
+    }
+    a.missing.retain { m => m.path != path }
+}
+
+priv fn put_back(mut a: App, w: Want, workspace: str, mut cmds: ui.Cmds<Msg>) {
+    let mains = [x.id for x in a.wins if !x.settings]
+    while mains.len() <= w.win {
+        let id = a.fresh()
+        a.wins.push(Win { id, panels: Panels { chosen: a.widths } })
+        mains.push(id)
+    }
+    let at = a.win_at(mains[w.win]) ?? return
+    // The user may have chosen another tab meanwhile.
+    open_tab(mut a, at, .Some(w.rank), workspace, w.name, w.path, w.front && a.wins[at].tab == 0, mut cmds)
+}
+
+/// Opens a project in the `w`th window, before the tabs that were after it, or last.
+fn open_tab(mut a: App, w: u64, rank: Option<u64>, workspace: str, name: str, path: str, front: bool, mut cmds: ui.Cmds<Msg>) {
+    let win = a.wins[w].id
+    if (a.tabs.find_index { t => t.project.workspace == workspace && t.project.win == win }) is .Some(i) {
+        if front { a.wins[w].tab = a.tabs[i].project.tab }
+        return
+    }
+    let id = a.fresh()
+    let backend = a.cx.backend_in(workspace)
+    let tab = Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace: workspace.clone(), name: name.clone(), path: path.clone(), backend, rank } }
+    a.cx.keys.push(tab.project.key.clone())
+    let at = a.tabs.len()
+    if rank is .Some(r) { at = a.tabs.find_index({ t => t.project.win == win && (t.project.rank ?? r) > r }) ?? at }
+    let _ = a.tabs.insert(at, move tab) ?? ()
+    if front { a.wins[w].tab = id }
+    if a.cx.link == .Online { tell_one(mut a, at, .Online, mut cmds) }
+}
+
+pub fn encode_windows(kept: Map<str, Vec<KeptWin>>) -> Vec<u8> {
+    let servers: Vec<std.json.Value> = []
+    for server in kept.keys() {
+        let windows: Vec<std.json.Value> = []
+        if kept.get_view(server) is .Some(list) {
+            for w in list {
+                let tabs: Vec<std.json.Value> = []
+                for t in w.tabs {
+                    let tab = std.json.object()
+                    tab.push("path", .Str(t.path.clone()))
+                    tab.push("name", .Str(t.name.clone()))
+                    tabs.push(tab.finish())
+                }
+                let one = std.json.object()
+                one.push("front", .Str(w.front.clone()))
+                one.push("tabs", .List { items: tabs.items })
+                windows.push(one.finish())
+            }
+        }
+        let one = std.json.object()
+        one.push("id", .Str(server.clone()))
+        one.push("windows", .List { items: windows.items })
+        servers.push(one.finish())
+    }
+    let root = std.json.object()
+    root.push("version", std.json.Value.from_f64(1.0))
+    root.push("servers", .List { items: servers.items })
+    std.bytes.of_str(root.finish().encode())
+}
+
+/// What can't be read is left out.
+pub fn decode_windows(bytes: [u8]) -> Map<str, Vec<KeptWin>> {
+    let out = Map.new<str, Vec<KeptWin>>()
+    let root = std.json.Value.parse_bytes(bytes) catch { _ => return out }
+    let servers = root.get_view("servers") ?? return out
+    for n in 0..servers.len() {
+        let server = servers.at_view(n) ?? continue
+        let id = cn.client.str_at(server, "id") ?? continue
+        let list = server.get_view("windows") ?? continue
+        let windows: Vec<KeptWin> = []
+        for i in 0..list.len() {
+            let w = list.at_view(i) ?? continue
+            let kept = KeptWin { tabs: [], front: (cn.client.str_at(w, "front") ?? "").to_owned() }
+            let tabs = w.get_view("tabs") ?? continue
+            for k in 0..tabs.len() {
+                let t = tabs.at_view(k) ?? continue
+                let path = cn.client.str_at(t, "path") ?? continue
+                if cn.client.apis.absolute(path.to_owned()) { kept.tabs.push(KeptTab { path: path.to_owned(), name: (cn.client.str_at(t, "name") ?? cn.app.link.tail(path.to_owned())).to_owned() }) }
+            }
+            windows.push(kept)
+        }
+        out.insert(id.to_owned(), windows)
+    }
+    out
+}

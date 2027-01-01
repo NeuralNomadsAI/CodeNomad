@@ -4,6 +4,8 @@ namespace cn.app
 /// The part of the header its buttons are centred in.
 pub const HEADER_LINE: f32 = 54.0
 const TITLE_H: f32 = 18.0
+/// From this width on, the connection is also said in words.
+const WORDS_W: f32 = 600.0
 
 fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
@@ -22,6 +24,11 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
             }
             let open = a.cx.with_keys(t.tr("instanceShell.commandPalette.openAriaLabel").to_owned(), "open-command-palette")
             cn.theme.icon_button(mut v, t, "palette", open, .Command, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .Palette { win: w.id })
+            if room >= WORDS_W {
+                cn.theme.label(mut v, "link", t.tr(cn.app.link.state_of(a.cx).1), .Small, t.c.text_muted)
+                // The dot says it to a screen reader.
+                v.decorative()
+            }
             draw_area(a, 0, .Link, mut v)
         }
         // The list names the open session; without it, the header does.

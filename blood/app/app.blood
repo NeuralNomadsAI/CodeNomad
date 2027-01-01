@@ -32,6 +32,12 @@ pub struct App {
     pub own: Own = Own {}
     pub tabs: Vec<Tab> = []
     pub wins: Vec<Win> = []
+    /// The server the tabs belong to, once it said who it is.
+    pub server: str = ""
+    /// What each server's windows and tabs were, from the last launch.
+    pub kept: Map<str, Vec<KeptWin>> = Map.new<str, Vec<KeptWin>>()
+    /// Tabs of the last launch whose workspace is not there yet.
+    missing: Vec<Want> = []
     /// Tabs closed while a prompt was on its way: its answer still says what to keep of it.
     leaving: Vec<Tab> = []
     /// When the application started, in Unix milliseconds: it makes the keys of its tabs unique.
@@ -429,7 +435,7 @@ pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } 
 }
 
 /// A tab closes. What it holds is saved.
-priv fn part(mut a: App, i: u64) {
+fn part(mut a: App, i: u64) {
     let t = a.tabs.remove(i) ?? return
     save_leaving(mut a, t)
 }
@@ -480,7 +486,7 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
 /// The rail shows what the conversation and the transcript hold after what just happened.
 priv fn mark_rail(mut t: Tab, cx: Cx) { cn.app.timeline.sync(mut t.timeline, cx, t.project, t.chat) }
 
-priv fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
+fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
     let tab = a.tabs[i].project.tab
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
@@ -545,19 +551,10 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             }
         }
         .OpenProject { workspace, name, path } => {
-            let win = a.wins[w].id
-            let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.win == win }
-            if found is .Some(i) {
-                a.wins[w].tab = a.tabs[i].project.tab
-                return
-            }
-            let id = a.fresh()
-            let backend = a.cx.backend_in(workspace)
-            a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace, name, path, backend } })
-            a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
-            a.wins[w].tab = id
-            if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
+            open_tab(mut a, w, .None, workspace, name, path, true, mut cmds)
         }
+        .Arrived { server, projects } => arrive(mut a, server, projects, mut cmds)
+        .Returned { path, workspace, gone } => returned(mut a, path, workspace, gone, mut cmds)
         .NameProject { path, name } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path { a.tabs[i].project.name = name.clone() } }
         .OpenSideCar { car } => {
             let i = a.tab_at(a.opener) ?? return

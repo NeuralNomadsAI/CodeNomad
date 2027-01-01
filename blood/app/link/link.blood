@@ -18,6 +18,9 @@ pub enum Msg {
     Connect { address: str }
     Retry
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
+    /// Folders open at the last launch that the server doesn't have open.
+    Reopen { paths: Vec<str> }
+    Reopened { path: str, workspace: Option<str>, gone: bool }
     Down { why: str }
     /// This application's server was replaced by another one.
     Replaced { backend: cn.client.Backend }
@@ -36,6 +39,7 @@ pub enum Msg {
 pub enum Job {
     Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
     Listen { backend: cn.client.Backend }
+    Reopen { backend: cn.client.Backend, path: str }
     Rebind { backend: cn.client.Backend, folders: Vec<(u64, str)> }
 }
 
@@ -64,9 +68,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             // Online once the events arrive: what the areas read then can't miss a change.
             fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()) })
             fx.act(.SetPrefs { prefs })
+            let server = backend.server.clone()
             fx.follow("events", .Listen { backend })
-            for p in move projects { fx.act(.OpenProject { workspace: p.workspace.clone(), name: p.name.clone(), path: p.path.clone() }) }
+            fx.act(.Arrived { server, projects })
         }
+        .Reopen { paths } => if s.backend is .Some(b) { for path in paths { fx.run(.Reopen { backend: b.clone(), path: path.clone() }) } }
+        .Reopened { path, workspace, gone } => fx.act(.Returned { path, workspace, gone })
         .Down { why } => {
             s.waiting = false
             s.backend = .None
@@ -119,13 +126,18 @@ priv fn open(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
 
 pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
 
-/// The dot of the title bar, with its state in words for a screen reader.
-pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    let (color, key) = match cx.link {
+/// The colour and the name of the connection's state.
+pub fn state_of(cx: cn.app.Cx) -> (ui.Color, str) {
+    match cx.link {
         .Online => (cx.theme.c.success, "instanceShell.connection.connected")
         .Connecting => (cx.theme.c.warning, "instanceShell.connection.connecting")
         .Offline | .Failed { .. } => (cx.theme.c.error, "instanceShell.connection.disconnected")
     }
+}
+
+/// The dot of the title bar, with its state in words for a screen reader.
+pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let (color, key) = state_of(cx)
     if cx.link is .Failed { why } {
         v.text_box("why", why, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.text_muted) }))
     }
@@ -139,6 +151,16 @@ pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) 
     match move job {
         .Open { address, attempt, store } => reach(address, attempt, store, tell)
         .Listen { backend } => listen(backend, live, tell)
+        .Reopen { backend, path } => {
+            let made = try {
+                let claim = cn.client.client_id()?
+                cn.app.launcher.create_workspace(backend, path, "", claim)?
+            }
+            match move made {
+                .Ok(o) => tell(.Reopened { path, workspace: .Some(o.workspace.clone()), gone: false })
+                .Err(e) => tell(.Reopened { path, workspace: .None, gone: e is .Status { status, .. } && status >= 400 && status < 500 && !e.is_unauthorized() })
+            }
+        }
         .Rebind { backend, folders } => tell(.Rebound { backend: backend.clone(), moved: reopen(backend, move folders) })
     }
 }
