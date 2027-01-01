@@ -6,12 +6,8 @@ What differs to the eye between CodeNomad in Rust and in Blood: same server, dat
 
 | Where | Rust | Blood | `ui.kit` alone | Advice | Why |
 | --- | --- | --- | --- | --- | --- |
-| Settings window | One bar in the application's colours, with its own buttons | The black Windows bar "Settings", then a second bar "Settings" | No window bar | Fix | The title twice; the black bar ignores the theme |
-| Direct window | Windows bar, then the filters and the call button on one row | Windows bar "Direct", a second bar "Direct" with a second X, then the filters | No window bar | Fix | Title and close button doubled, 50 px lost in a small window |
 | Edges between the three panels | One line of 1 px | A line with a dark band of 2 px on each side, 5 px in all | Divider of 1 px | Fix | Reads as a doubled line; the handle can stay wide and unseen |
-| "Customize right panel" | One button, left of the tabs | One in the panel header, the same icon again 50 px lower in Status | - | Fix | Same icon, two different lists |
 | Stop button | Deep red, bright red while running | Salmon, pale then bright | Danger colour of the theme | Fix | Its red is a choice already made |
-| Title of a permission request | Strip with a shield and the conversation's name | A bordered button beside nothing | - | Fix | A title that looks like an action to press |
 | Title of the conversation | Always in the header | Only when the window is narrow | - | Fix | With the sidebar closed nothing says where you are |
 | Diff in a tool card, frame | One border | Two borders one inside the other, "DIFF" then "Diff" on two rows | One thin border | Fix | Doubled lines and a doubled title |
 | Diff in a tool card, split button | Icon of two columns | The same fork icon as "Fork" just above | - | Fix | Two actions, one icon |
@@ -20,12 +16,10 @@ What differs to the eye between CodeNomad in Rust and in Blood: same server, dat
 | Selected tab of the right panel | Joins its panel, no line under it | The line runs under it, same colour as the others | 2 px accent line under it | Fix | Hard to see which one is open |
 | Rows of Browse | Aligned | "Browse for a folder" and "SideCars" 4 px left of "This computer", and smaller | - | Fix | Misaligned |
 | Rows of Missions | Arrow and flag at the left | 34 px empty at the left | - | Fix | An empty column where something seems missing |
-| Memory in Settings | One row with its switch | Title "Memory", a sentence, then "Memory" again | - | Fix | Name doubled |
-| Active account, when there is none | Empty selector and a + | A lone dash at the far right | - | Fix | Reads as a stray mark |
 | Folding groups in Settings | Same look on every page | Boxes on Chat, lines on Providers | - | Fix | One thing, two looks in the same window |
-| Long session titles and tool times | Use the free width | Cut early, and a gap after "1s", for buttons not shown | - | Fix | Space lost for nothing visible |
+| Tool times | Use the free width | A gap after "1s", for buttons not shown | - | Fix | Space lost for nothing visible |
 | Header above a Git diff | One row: path, four icons | Two rows of worded buttons, out of line | Icon buttons of 26 px | Fix | Takes the height of two lines of code |
-| Missing entries | Reload session, Edit menu, worktree in the composer, Fonts | None of them | - | Fix | Actions lost, not a matter of taste |
+| Missing entries | Edit menu, worktree in the composer, Fonts | None of them | - | Fix | Actions lost, not a matter of taste |
 
 ## Choices
 
