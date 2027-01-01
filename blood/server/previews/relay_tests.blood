@@ -76,7 +76,7 @@ test "request bodies cross the relay, sized or chunked" {
         let upstream = cn.server.listen_local(0)?
         defer std.sys.Net.close_quiet(move upstream)
         let there = std.sys.Net.local_port(upstream)?
-        let app = cn.server.App.new(.{ port })
+        let app = cn.server.App.new(.{ port, auth: .{ skip: true } })
         defer app.close()
         scope {
             let served = fork { cn.server.run(app, door) }
@@ -116,7 +116,7 @@ test "chunked and compressed answers cross the relay, and a preview.localhost or
         let upstream = cn.server.listen_local(0)?
         defer std.sys.Net.close_quiet(move upstream)
         let there = std.sys.Net.local_port(upstream)?
-        let app = cn.server.App.new(.{ port })
+        let app = cn.server.App.new(.{ port, auth: .{ skip: true } })
         defer app.close()
         scope {
             let served = fork { cn.server.run(app, door) }
