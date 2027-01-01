@@ -8,7 +8,7 @@ fn started(root: str) -> cn.server.App needs { cn.server.Machine } {
 
 /// Opens a tab on a folder of `root`, created when missing. Returns its path.
 fn opened(app: cn.server.App, name: str) -> str needs { cn.server.Machine } {
-    let path = std.path.join(app.launch.root, name)
+    let path = std.path.join_in(std.path.host_flavor(), app.launch.root, name)
     std.sys.Fs.make_dir_all(path) ?? ()
     let id = (std.Uuid.v4() ?? std.Uuid.nil()).text()
     app.open.state.with({ mut tabs =>

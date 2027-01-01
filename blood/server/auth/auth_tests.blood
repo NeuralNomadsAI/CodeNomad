@@ -124,6 +124,16 @@ test "the loopback gate refuses other hosts, origins and forged authority" {
     }
 }
 
+test "a request that read the time before another used the session is not an expiry" {
+    provide { cn.server.Machine } {
+        let app = opened(Settings { password: "local-secret" })
+        defer app.close()
+        let one = Session { key: "k", born: 2_000, seen: 3_000, username: "codenomad" }
+        assert !app.auth.expired(one, 1_000) && !app.auth.expired(one, 3_000)
+        assert app.auth.expired(one, 3_000 + app.auth.settings.idle)
+    }
+}
+
 test "pages without a session lead to the sign-in page, API calls to 401" {
     provide { cn.server.Machine } {
         let app = opened(Settings { username: "a\"<b", password: "local-secret-password" })
