@@ -1,0 +1,73 @@
+namespace cn.app.direct.tests
+
+priv fn call(mut r: cn.app.testing.Rig, move m: cn.app.direct.CallMsg) { send(mut r, .Call { msg: m }) }
+
+/// The call jobs asked for since the last call, with the consent to keep.
+priv fn call_jobs(mut r: cn.app.testing.Rig) -> (u64, Vec<str>) {
+    let id: u64 = 0
+    let out: Vec<str> = []
+    for j in jobs(mut r) {
+        match j {
+            .Call { job: .Find { id: n } } => {
+                id = n
+                out.push("find")
+            }
+            .Call { job: .Run { keep, .. } } => out.push(if keep is .Some(k) { "run keeping $k" } else { "run" })
+            .Call { job: .Mute { on, .. } } => out.push("mute $on")
+            _ => ()
+        }
+    }
+    (id, out)
+}
+
+priv fn found(on_host: bool) -> cn.app.direct.Found {
+    .Ready { engine: .GeminiLive, agreed: false, on_host, consent: "direct-gemini-live" }
+}
+
+priv fn place_call(mut r: cn.app.testing.Rig) -> u64 {
+    call(mut r, .Toggle)
+    let (id, asked) = call_jobs(mut r)
+    assert asked == ["find"]
+    id
+}
+
+test "a call asks for consent, keeps it where the server says, and shows why it ended" {
+    for (on_host, first, again) in [(true, "run keeping direct-gemini-live", ""), (false, "run", "run")] {
+        let r = inbox()
+        let _ = jobs(mut r)
+        let id = place_call(mut r)
+        call(mut r, .Found { id, found: found(on_host) })
+        assert call_jobs(mut r).1.is_empty() && r.shows(node(["panel", "call", "choose", "agree"]))
+        r.click(node(["panel", "call", "choose", "agree"]))
+        assert call_jobs(mut r).1 == [first.clone()]
+        call(mut r, .Said { id, event: .Ready })
+        r.click(node(["panel", "call", "bar", "mute"]))
+        assert call_jobs(mut r).1 == ["mute true"]
+        call(mut r, .Over { id, reason: .Connection })
+        assert r.app.own.direct.call is .Some(c) && !c.running() && c.status == "voice.live.status.connection"
+        // Only the application's own memory of the consent skips the question: the server is asked again.
+        let next = place_call(mut r)
+        call(mut r, .Found { id: next, found: found(on_host) })
+        assert call_jobs(mut r).1 == if again.is_empty() { [] } else { [again.clone()] }
+    }
+}
+
+test "hanging up, closing the window and talking each end the call" {
+    for end in 0..3u64 {
+        let r = opened([msg("q1", "Ship it?")])
+        let _ = jobs(mut r)
+        let id = place_call(mut r)
+        call(mut r, .Found { id, found: found(false) })
+        call(mut r, .Agree)
+        r.app.left.clear()
+        match end {
+            0 => call(mut r, .Toggle)
+            1 => send(mut r, .Close)
+            _ => send(mut r, .Talk { msg: .Toggle })
+        }
+        assert r.app.own.direct.call is .None && r.app.left.len() == 1
+        // A late word from the ended call changes nothing.
+        call(mut r, .Over { id, reason: .Stopped })
+        assert r.app.own.direct.call is .None
+    }
+}

@@ -9,7 +9,7 @@ priv fn talk_jobs(mut r: cn.app.testing.Rig) -> Vec<str> {
             .Talk { job: .Listen { .. } } => out.push("listen")
             .Talk { job: .Transcribe { .. } } => out.push("transcribe")
             .Talk { job: .Say { text, .. } } => out.push("say $text")
-            .Talk { job: .Close { .. } } => out.push("close")
+            .Talk { job: .Hush { .. } } => out.push("hush")
             .Send { reply, .. } => out.push(if reply.spoken { "spoken ${reply.text}" } else { "typed ${reply.text}" })
             _ => ()
         }
@@ -67,13 +67,14 @@ test "new answers are read once and without code; leaving closes the microphone 
     talk(mut r, .Started { id })
     talk(mut r, .Transcribed { id, words: .Some("later") })
     send(mut r, .Back)
-    assert talk_jobs(mut r) == ["close"]
+    assert talk_jobs(mut r) == ["hush"]
+    assert r.app.left.len() == 1
     assert r.app.own.direct.talk is .None && r.app.own.direct.draft(A) == "later"
 }
 
 /// Half a second of sound and a silence long enough to end it.
 layer Mic.Tone: cn.app.speech.Mic {
-    fn listen(id: u64, on_chunk: |view [u8]| -> bool) -> bool {
+    fn listen(on_chunk: |view [u8]| -> bool) -> bool {
         for k in 0..21u64 {
             let chunk: Vec<u8> = []
             for i in 0..1600u64 {
@@ -85,7 +86,6 @@ layer Mic.Tone: cn.app.speech.Mic {
         }
         true
     }
-    fn close(id: u64) {}
 }
 
 test "nothing is uploaded with Hex chosen; else an utterance is handed over as a WAV" {

@@ -27,6 +27,11 @@ priv fn line(cx: cn.app.Cx, key: str, mut v: ui.View<Msg>) {
     v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(cx.theme.c.border_base) }) })
 }
 
+priv fn call_button(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let on = s.call is .Some(c) && c.running()
+    sign(cx, "call", if on { .PhoneOff } else { .Phone }, cx.theme.tr(if on { "direct.call.end" } else { "direct.call.start" }), .Call { msg: .Toggle }, mut v)
+}
+
 /// The title bar's button, with the number of unread messages.
 pub fn trigger(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = cx.theme.c
@@ -105,8 +110,10 @@ priv fn inbox(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     head(cx, mut v) { mut v =>
         let title = v.style(ink(cx, .Button, c.text_primary))
         v.text_box("title", cx.theme.tr("direct.title"), .Fill, .Hug, title)
+        call_button(s, cx, mut v)
         sign(cx, "close", .XMark, cx.theme.tr("direct.close"), .Close, mut v)
     }
+    call_strip(s, cx, mut v)
     let waiting: u64 = 0
     for t in s.threads { if t.needs_reply { waiting += 1 } }
     v.row("filters", ui.Box { gap: 4.0, pad: ui.Insets.all(8.0), align: .Center }) { mut v =>
@@ -198,10 +205,12 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 v.text("title", cx.theme.tr("direct.title"), title)
             }
         }
+        call_button(s, cx, mut v)
         if target_of(s, s.view) is .Some(_) { sign(cx, "conversation", .ArrowUpRight, cx.theme.tr("direct.openConversation"), .Conversation, mut v) }
         sign(cx, "close", .XMark, cx.theme.tr("direct.close"), .Close, mut v)
     }
     v.key(.Escape, ui.Mods {}, .Back)
+    call_strip(s, cx, mut v)
     let .Some(i) = slot else { return status(cx, "direct.loading", false, mut v) }
     let x: view Slot = s.slots[i]
     if x.detail is .Some(d) {

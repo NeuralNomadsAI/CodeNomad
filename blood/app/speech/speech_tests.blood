@@ -69,3 +69,17 @@ test "a recording stopped before it starts never opens the microphone" {
     }
     drop_switch(move switch)
 }
+
+test "a call plays the reply until the user cuts it, and only OpenAI is told which reply" {
+    for (engine, told) in [(cn.client.live_voice.Engine.OpenAiRealtime, true), (.GeminiLive, false)] {
+        let s = Session { engine }
+        let _ = s.receive(.Thinking { response_id: .Some("r1") })
+        let spoken = s.receive(.Audio { pcm: "AAAAAA==", item_id: .None, content_index: .None })
+        assert spoken.play.len() == 4 && spoken.event == .Some(.Speaking)
+        assert s.interrupt().is_some() == told
+        assert s.receive(.Audio { pcm: "AAAAAA==", item_id: .None, content_index: .None }).play.is_empty()
+        let _ = s.receive(.TurnComplete { thinking: false })
+        assert s.receive(.Audio { pcm: "AAAAAA==", item_id: .None, content_index: .None }).play.len() == 4
+        assert s.receive(.SpeechStart).flush && s.receive(.Interrupted).flush
+    }
+}

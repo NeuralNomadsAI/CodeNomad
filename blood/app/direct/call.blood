@@ -1,0 +1,235 @@
+/// A voice call about the Direct threads. The server runs its tools, so the call needs no open
+/// conversation: the app asks for consent, streams the sound and shows what the call is doing.
+namespace cn.app.direct
+
+const CALL: str = "call"
+
+@derive(Copy, Eq, Show)
+pub enum CallPhase { Setup, Consent, Starting, Live, Ended }
+
+pub struct Call {
+    pub id: u64
+    pub phase: CallPhase = .Setup
+    /// The server it talks to.
+    base: str
+    engine: cn.client.live_voice.Engine = .GeminiLive
+    /// What the consent is kept under, and whether the server keeps it.
+    consent: str = ""
+    on_host: bool = false
+    muted: bool = false
+    /// The status line's message.
+    pub status: str = "voice.live.status.connecting"
+    failed: bool = false
+}
+
+@derive(Eq)
+pub enum Found {
+    Ready { engine: cn.client.live_voice.Engine, agreed: bool, on_host: bool, consent: str }
+    Unconfigured
+    Failed
+}
+
+pub enum CallMsg {
+    /// The call button: starts one, or hangs up.
+    Toggle
+    HangUp
+    Found { id: u64, found: Found }
+    Agree
+    Said { id: u64, event: cn.app.speech.CallEvent }
+    Over { id: u64, reason: cn.client.live_voice.CloseReason }
+    Mute
+    Interrupt
+}
+
+pub enum CallJob {
+    Find { id: u64 }
+    /// `keep` is the consent the server has to remember.
+    Run { id: u64, engine: cn.client.live_voice.Engine, keep: Option<str> }
+    Mute { id: u64, on: bool }
+    Interrupt { id: u64 }
+}
+
+pub fn Call.running(c: Call) -> bool { c.phase != .Ended }
+
+priv fn hang_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.call is .None { return }
+    s.call = .None
+    fx.leave(CALL)
+}
+
+priv fn start_call(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if calling(s) { return hang_up(mut s, mut fx) }
+    // One voice at a time.
+    end_talk(mut s, mut fx)
+    s.talks += 1
+    let id = TALK_IDS + s.talks
+    s.call = .Some(Call { id, base: s.base.clone() })
+    fx.run(.Call { job: .Find { id } })
+}
+
+priv fn calling(s: State) -> bool { s.call is .Some(c) && c.running() }
+
+priv fn connect(mut s: State, move call: Call, mut fx: cn.app.Fx<Msg, Job>) {
+    let c = move call
+    c.phase = .Starting
+    let keep: Option<str> = if c.on_host { .Some(c.consent.clone()) } else { .None }
+    fx.follow(CALL, .Call { job: .Run { id: c.id, engine: c.engine, keep } })
+    s.call = .Some(move c)
+}
+
+priv fn update_call(mut s: State, move msg: CallMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    if msg is .Toggle { return start_call(mut s, mut fx) }
+    if msg is .HangUp { return hang_up(mut s, mut fx) }
+    let taken = std.mem.replace(mut s.call, .None)
+    let .Some(c) = move taken else { return }
+    match move msg {
+        .Toggle => ()
+        .HangUp => ()
+        .Found { id, found } => if id == c.id && c.phase == .Setup {
+            match move found {
+                .Ready { engine, agreed, on_host, consent } => {
+                    c.engine = engine
+                    c.on_host = on_host
+                    let known = agreed || (!on_host && s.agreed.contains(consent))
+                    c.consent = consent.clone()
+                    if known { return connect(mut s, move c, mut fx) }
+                    c.phase = .Consent
+                }
+                .Unconfigured => ended(mut c, "voice.live.status.unconfigured", true)
+                .Failed => ended(mut c, "voice.live.status.connection", true)
+            }
+        }
+        .Agree => if c.phase == .Consent {
+            s.agreed.push(c.consent.clone())
+            return connect(mut s, move c, mut fx)
+        }
+        .Said { id, event } => if id == c.id && c.running() {
+            if event == .Ready { c.phase = .Live }
+            if event == .Deaf {
+                ended(mut c, "voice.live.status.device", true)
+            } else {
+                c.status = match event {
+                    .Thinking => "voice.live.status.thinking"
+                    .Speaking => "voice.live.status.speaking"
+                    .Waiting => "voice.live.status.waiting"
+                    _ => "voice.live.status.listening"
+                }
+            }
+        }
+        .Over { id, reason } => if id == c.id && c.running() {
+            let quiet = reason == .Stopped || reason == .Idle || reason == .Duration
+            ended(mut c, end_key(reason), !quiet)
+        }
+        .Mute => if c.phase == .Live {
+            c.muted = !c.muted
+            fx.run(.Call { job: .Mute { id: c.id, on: c.muted } })
+        }
+        .Interrupt => if c.phase == .Live {
+            c.status = "voice.live.status.listening"
+            fx.run(.Call { job: .Interrupt { id: c.id } })
+        }
+    }
+    s.call = .Some(move c)
+}
+
+priv fn ended(mut c: Call, status: str, failed: bool) {
+    c.phase = .Ended
+    c.status = status.clone()
+    c.failed = failed
+}
+
+priv fn end_key(reason: cn.client.live_voice.CloseReason) -> str {
+    match reason {
+        .Stopped => "voice.live.status.stopped"
+        .Idle => "voice.live.status.idle"
+        .Duration => "voice.live.status.duration"
+        .Busy => "voice.live.status.busy"
+        .Unconfigured => "voice.live.status.unconfigured"
+        .Connection => "voice.live.status.connection"
+        .SetupTimeout => "voice.live.status.connection"
+        .ProviderDisconnected => "voice.live.status.connection"
+        _ => "voice.live.status.error"
+    }
+}
+
+/// The server's speech settings, the provider to call and whether the user already agreed.
+priv fn find(b: cn.client.Backend) -> Found needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+    let read = try { cn.client.settings.speech.read_capabilities(b)? }
+    let .Ok(found) = move read else { return .Failed }
+    let .Some(caps) = move found else { return .Unconfigured }
+    let chosen: Option<cn.client.settings.speech.Engine> = if caps.desktop_voice_conversation_engine {
+        match move try { cn.client.settings.speech.read_engine(b, b.host_base())? } { .Ok(e) => e, .Err(_) => .None }
+    } else if cn.app.settings.speech.data_base() is .Some(dir) {
+        let origin = b.base.clone()
+        while origin.ends_with("/") { origin = origin[0..origin.len() - 1].clone() }
+        cn.client.settings.speech.engine_of(cn.app.settings.speech.read_engine(dir, origin).name())
+    } else {
+        .None
+    }
+    // The chosen one, else whichever has a key.
+    let (gemini, openai) = caps.voice_conversation ?? (false, false)
+    let openai_first = chosen == .Some(.OpenAiRealtime)
+    let engine: cn.client.live_voice.Engine = if openai && (openai_first || !gemini) { .OpenAiRealtime }
+        else if gemini { .GeminiLive }
+        else { return .Unconfigured }
+    let stored: cn.client.settings.speech.Engine = match engine { .GeminiLive => .GeminiLive, .OpenAiRealtime => .OpenAiRealtime }
+    let on_host = caps.desktop_voice_conversation_engine
+    .Ready {
+        engine, on_host
+        agreed: on_host && caps.has_live_voice_consent(stored, true)
+        consent: cn.client.settings.speech.consent_key(stored, true, caps.direct_call_conversations)
+    }
+}
+
+pub fn call_work(move job: CallJob, b: cn.client.Backend, tell: |move CallMsg| -> ()) needs { cn.client.Api, cn.app.speech.Calls, std.sys.Env, std.sys.Fs } {
+    match move job {
+        .Find { id } => tell(.Found { id, found: find(b) })
+        .Run { id, engine, keep } => {
+            if keep is .Some(consent) { let _ = try { cn.client.speech.save_live_voice_consent(b, consent)? } }
+            let reason = cn.app.speech.Calls.run(id, b, engine) { move event => tell(.Said { id, event }) }
+            tell(.Over { id, reason })
+        }
+        .Mute { id, on } => cn.app.speech.Calls.mute(id, on)
+        .Interrupt { id } => cn.app.speech.Calls.interrupt(id)
+    }
+}
+
+/// The call inside Direct: consent, then status and controls.
+priv fn call_strip(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(call) = s.call else { return }
+    let c = cx.theme.c
+    let back = v.style(ui.Style { bg: .Some(c.surface_secondary) })
+    let text = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    v.col("call", ui.Box { gap: 6.0, pad: ui.Insets.all(8.0), style: back }) { mut v =>
+        if call.phase == .Consent {
+            let (provider, company) = match call.engine {
+                .GeminiLive => (cx.theme.tr("voice.live.provider.gemini"), "Google")
+                .OpenAiRealtime => (cx.theme.tr("voice.live.provider.openai"), "OpenAI")
+            }
+            v.text("title", cx.theme.fill("voice.live.consent.title", [("provider", provider.to_owned())]), text)
+            v.text("audio", cx.theme.fill("voice.live.consent.audio", [("provider", provider.to_owned()), ("company", company.clone())]), muted)
+            v.text("shares", cx.theme.tr("direct.call.consent"), muted)
+            v.text("billing", cx.theme.fill("voice.live.consent.billing", [("company", company)]), muted)
+            v.row("choose", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                button(mut v, cx, "cancel", cx.theme.tr("alertDialog.actions.cancel"), false, .Call { msg: .HangUp })
+                button(mut v, cx, "agree", cx.theme.tr("voice.live.consent.start"), true, .Call { msg: .Agree })
+            }
+        } else {
+            let error = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) })
+            let status = if call.muted && call.phase == .Live { "voice.live.status.muted" } else { call.status[..] }
+            v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text_box("status", cx.theme.tr(status), .Fill, .Hug, if call.failed { error } else { text })
+                if call.phase == .Live {
+                    button(mut v, cx, "mute", cx.theme.tr("voice.live.mute"), call.muted, .Call { msg: .Mute })
+                    if call.status == "voice.live.status.speaking" {
+                        let label = cx.theme.tr(if call.engine == .GeminiLive { "voice.live.stopPlayback" } else { "voice.live.interrupt" })
+                        button(mut v, cx, "interrupt", label, true, .Call { msg: .Interrupt })
+                    }
+                }
+                let label = cx.theme.tr(if call.running() { "direct.call.end" } else { "toastHistory.close" })
+                button(mut v, cx, "hang-up", label, false, .Call { msg: .HangUp })
+            }
+        }
+    }
+}

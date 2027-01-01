@@ -53,6 +53,9 @@ pub struct State {
     /// Why the last talk stopped.
     pub talk_failed: str = ""
     talks: u64 = 0
+    pub call: Option<Call> = .None
+    /// The consents given that only this application keeps.
+    agreed: Vec<str> = []
     /// The number of the list read in flight, or 0.
     listing: u64 = 0
     list_again: bool = false
@@ -92,6 +95,7 @@ pub enum Msg {
     MarkFailed { id: str, gone: bool }
     Form { msg: FormMsg }
     Talk { msg: TalkMsg }
+    Call { msg: CallMsg }
 }
 
 pub enum Job {
@@ -101,6 +105,7 @@ pub enum Job {
     Mark { id: str, revision: u64, message: str }
     Settle { thread: str, form: str, answer: Option<std.json.Value> }
     Talk { job: TalkJob }
+    Call { job: CallJob }
 }
 
 pub fn State.unread(s: State) -> u64 {
@@ -201,6 +206,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Form { msg } => update_form(mut s, move msg, mut fx)
         .Talk { msg } => update_talk(mut s, move msg, mut fx)
+        .Call { msg } => update_call(mut s, move msg, mut fx)
     }
     advance(mut s, cx, mut fx)
 }
@@ -573,8 +579,9 @@ priv fn send_failed(mut s: State, seq: u64, move id: str, conflict: bool, mut fx
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, std.sys.Env, std.sys.Fs } {
     match move job {
+        .Call { job } => call_work(move job, b, { move m => tell(.Call { msg: m }) })
         .Talk { job } => talk_work(move job, b, { move m => tell(.Talk { msg: m }) })
         .List { read } => tell(try { .Listed { read, threads: list_threads(b)? } } catch { _ => .ListFailed { read } })
         .Get { read, id } => tell(try { .Detailed { read, thread: get_thread(b, id)? } } catch { e => .DetailFailed { read, id: id.clone(), gone: e.status() == 404 } })

@@ -308,7 +308,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
 }
 
 /// Runs on another thread. An area whose `work` listens to the server's events itself takes `live` here.
-pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let Work { tab, job, backend, .. } = move w
     let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
     match move job {

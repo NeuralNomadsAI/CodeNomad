@@ -2,6 +2,8 @@
 /// the agent's new answers are read aloud.
 namespace cn.app.direct
 
+/// The microphone's job.
+const MIC: str = "talk"
 /// Stop flags are shared with the Voice page, whose ids count from 1.
 const TALK_IDS: u64 = 1 << 62
 
@@ -40,7 +42,8 @@ pub enum TalkJob {
     Listen { id: u64 }
     Transcribe { id: u64, wav: Vec<u8> }
     Say { id: u64, text: str }
-    Close { id: u64 }
+    /// Cuts what is being read.
+    Hush { id: u64 }
 }
 
 pub fn Talk.status(t: Talk) -> str {
@@ -55,17 +58,20 @@ priv fn toggle(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.talk is .Some(_) { return end_talk(mut s, mut fx) }
     let .Some(i) = s.slot_at(s.view) else { return }
     let .Some(d) = s.slots[i].detail else { return }
+    // One voice at a time.
+    hang_up(mut s, mut fx)
     s.talks += 1
     let id = TALK_IDS + s.talks
     s.talk = .Some(Talk { id, thread: s.view.clone(), seen: [m.id.clone() for m in d.messages] })
-    fx.run(.Talk { job: .Listen { id } })
+    fx.follow(MIC, .Talk { job: .Listen { id } })
 }
 
 /// Closes the microphone. Words not sent yet stay in their thread's field.
 priv fn end_talk(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     let taken = std.mem.replace(mut s.talk, .None)
     let .Some(t) = move taken else { return }
-    fx.run(.Talk { job: .Close { id: t.id } })
+    fx.leave(MIC)
+    fx.run(.Talk { job: .Hush { id: t.id } })
     if s.slot_at(t.thread) is .Some(i) { hold(mut s.slots[i].draft, t.words) }
 }
 
@@ -124,6 +130,8 @@ priv fn has_words(text: str) -> bool {
 
 /// What a talk does next, after anything changed.
 priv fn advance(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    // A call ends with its window or its server.
+    if s.call is .Some(c) && (!s.open || c.base != s.base) { hang_up(mut s, mut fx) }
     // Leaving the thread ends its talk.
     if s.talk is .Some(t) && (t.thread != s.view || !s.open) { return end_talk(mut s, mut fx) }
     let taken = std.mem.replace(mut s.talk, .None)
@@ -185,14 +193,10 @@ pub fn talk_work(move job: TalkJob, b: cn.client.Backend, tell: |move TalkMsg| -
             say(id, b, text)
             tell(.Said { id })
         }
-        .Close { id } => {
-            cn.app.speech.Mic.close(id)
-            cn.app.settings.speech.Audio.halt(id)
-        }
+        .Hush { id } => cn.app.settings.speech.Audio.halt(id)
     }
 }
 
-// ponytail: holds one of the shared workers while the talk lasts; the bus has no thread of its own to give.
 priv fn listen(id: u64, b: cn.client.Backend, tell: |move TalkMsg| -> ()) needs { cn.client.Api, cn.app.speech.Mic, std.sys.Env, std.sys.Fs } {
     let base = cn.app.settings.speech.data_base()
     // Nothing is uploaded with Hex or system dictation chosen.
@@ -213,7 +217,7 @@ priv fn listen(id: u64, b: cn.client.Backend, tell: |move TalkMsg| -> ()) needs 
     let reads = cn.app.settings.speech.voice_of(caps, .Buffered, .Wav, own, false) == .Some(.Server)
     tell(.Ready { id, reads })
     let d = cn.app.speech.Detector {}
-    let heard = cn.app.speech.Mic.listen(id, { pcm =>
+    let heard = cn.app.speech.Mic.listen({ pcm =>
         match move d.hear(pcm, cn.app.speech.level(pcm)) {
             .Started => tell(.Started { id })
             .Speech(audio) => tell(.Utterance { id, wav: upload(audio) })

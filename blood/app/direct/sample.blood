@@ -24,6 +24,10 @@ pub fn sample(mut r: cn.app.testing.Rig, scene: str) {
         messages: [Message { id: "n1", text: "Build 812 is published to the alpha feed." }]
     }
     r.tell(0, .Direct { msg: .Listed { read: r.app.own.direct.listing, threads: [move line, other] } })
+    if scene == "direct-call" {
+        r.tell(0, .Direct { msg: .Call { msg: .Toggle } })
+        r.tell(0, .Direct { msg: .Call { msg: .Found { id: (1 << 62) + 1, found: .Ready { engine: .GeminiLive, agreed: false, on_host: false, consent: "direct-gemini-live" } } } })
+    }
     if scene == "direct-thread" || scene == "direct-talk" {
         r.tell(0, .Direct { msg: .Open { id: "dth_a" } })
         r.tell(0, .Direct { msg: .Detailed { read: r.app.own.direct.reading, thread } })

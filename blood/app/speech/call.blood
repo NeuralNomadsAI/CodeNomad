@@ -1,0 +1,195 @@
+/// A live voice call: the microphone streamed to the server, what it answers played. The microphone
+/// is deaf while the answer plays, for lack of echo cancellation; `interrupt` is how to cut it.
+namespace cn.app.speech
+
+/// What the call is doing.
+@derive(Copy, Eq, Show)
+pub enum CallEvent {
+    Ready
+    Listening
+    Thinking
+    Speaking
+    /// The server waits for an agent's answer.
+    Waiting
+    /// The microphone failed; the call ends.
+    Deaf
+}
+
+/// What a server message asks of the call.
+pub struct Effect {
+    play: Vec<u8> = []
+    /// Silence what is queued.
+    flush: bool = false
+    event: Option<CallEvent> = .None
+}
+
+pub struct Session {
+    engine: cn.client.live_voice.Engine
+    /// The reply being made, to name in an interruption.
+    response: Option<str> = .None
+    /// The user cut this reply: the rest of it is not played.
+    discard: bool = false
+}
+
+pub fn Session.receive(mut s: Session, message: cn.client.live_voice.ServerMessage) -> Effect {
+    match message {
+        .Ready { .. } => Effect { event: .Some(.Ready) }
+        .SpeechStart => {
+            s.discard = false
+            Effect { flush: true, event: .Some(.Listening) }
+        }
+        .Thinking { response_id } => {
+            s.response = response_id.clone()
+            s.discard = false
+            Effect { event: .Some(.Thinking) }
+        }
+        .Audio { pcm, .. } => {
+            if s.discard { return Effect {} }
+            let .Ok(bytes) = try std.enc.base64_decode_vec_with(pcm, .Standard, .Strict) else { return Effect {} }
+            Effect { play: bytes, event: .Some(.Speaking) }
+        }
+        .TurnComplete { .. } => {
+            s.discard = false
+            s.response = .None
+            Effect { event: .Some(.Listening) }
+        }
+        .Interrupted => Effect { flush: true, event: .Some(.Listening) }
+        .Waiting { active } => Effect { event: .Some(if active { .Waiting } else { .Listening }) }
+        // A Direct call's tools run on the server; transcripts are not shown.
+        _ => Effect {}
+    }
+}
+
+/// The user cut the reply. Answers what to tell the server.
+pub fn Session.interrupt(mut s: Session) -> Option<cn.client.live_voice.ClientMessage> {
+    // Gemini cannot be told: the rest of its reply is only silenced.
+    s.discard = true
+    if s.engine != .OpenAiRealtime { return .None }
+    let .Some(id) = std.mem.replace(mut s.response, .None) else { return .None }
+    .Some(.Interrupt { response_id: id })
+}
+
+pub service Calls {
+    /// Runs one call until the server ends it or the job is cancelled, and says why it ended.
+    fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason;
+    fn mute(id: u64, on: bool);
+    /// Cuts the reply being played.
+    fn interrupt(id: u64);
+}
+
+/// Bytes of the server's 24 kHz mono PCM16 in a millisecond.
+const OUTPUT_MS: u64 = 48
+/// How long the room may still ring after the last sample.
+const TAIL_MS: u64 = 300
+
+pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
+    needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+    defer drop_switch(move switch)
+
+    fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason {
+        let commands = std.sync.Channel.new<cn.client.live_voice.Command>(cn.client.live_voice.COMMAND_QUEUE)
+        let audio = std.sync.Channel.unbounded<Vec<u8>>()
+        let timer = std.time.Timer.start()
+        // When the last queued sample will have played, and whether the socket is over.
+        let until = std.sync.Atomic.new<u64>(0)
+        let ready = std.sync.Atomic.new<u64>(0)
+        let over = std.sync.Atomic.new<u64>(0)
+        let flushes = std.sync.Atomic.new<u64>(0)
+        let deaf = std.sync.Atomic.new<u64>(0)
+        let reason = scope {
+            let mic = fork {
+                let heard = try {
+                    cn.host.audio.stream_input(engine.input_rate().to_u32(), { pcm =>
+                        if std.tasks.scope_cancelled() || over.load(.Acquire) == 1 { false } else {
+                            let muted = switch.with { s => s.muted.load(.Acquire) == id }
+                            let echo = timer.elapsed_ms() < until.load(.Acquire)
+                            if ready.load(.Acquire) == 1 && !muted && !echo && !pcm.is_empty() {
+                                let _ = cn.client.live_voice.push_audio(commands, pcm)
+                            }
+                            true
+                        }
+                    })?
+                }
+                if heard is .Err(_) { deaf.store(1, .Release) }
+                cn.client.live_voice.close(commands)
+            }
+            let speaker = fork { play(audio, flushes, switch.with { s => s.interrupts.load(.Acquire) }, until, over, timer, { => switch.with { s => s.interrupts.load(.Acquire) } }) }
+            let session = Session { engine }
+            let seen = switch.with { s => s.interrupts.load(.Acquire) }
+            let reason = cn.client.live_voice.run(b, "engine=${engine.key()}", true, commands) { received =>
+                match received {
+                    .Connected => cn.client.live_voice.send(commands, .Start(.Direct { conversation: .None, memory: .None }))
+                    .Text(raw) => {
+                        let cut = switch.with { s => s.interrupts.load(.Acquire) }
+                        if cut != seen {
+                            seen = cut
+                            if session.interrupt() is .Some(m) { let _ = cn.client.live_voice.send(commands, m) }
+                        }
+                        if cn.client.live_voice.parse_server_message(engine, raw) is .Some(message) {
+                            let effect = session.receive(message)
+                            if effect.flush { let _ = flushes.fetch_add(1, .AcqRel) }
+                            if !effect.play.is_empty() {
+                                let now = timer.elapsed_ms() + TAIL_MS
+                                until.store(std.num.max(until.load(.Acquire), now) + effect.play.len() / OUTPUT_MS, .Release)
+                                let _ = audio.try_send(effect.play.clone())
+                            }
+                            if effect.event is .Some(e) {
+                                if e == .Ready { ready.store(1, .Release) }
+                                tell(e)
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+            over.store(1, .Release)
+            audio.close()
+            let _ = std.tasks.Task.join(move mic)
+            let _ = std.tasks.Task.join(move speaker)
+            reason
+        }
+        std.sync.Channel.release(move commands)
+        std.sync.Channel.release(move audio)
+        if deaf.load(.Acquire) == 1 { tell(.Deaf) }
+        reason
+    }
+
+    fn mute(id: u64, on: bool) { switch.with { s => s.muted.store(if on { id } else { 0 }, .Release) } }
+    fn interrupt(id: u64) { let _ = switch.with { s => s.interrupts.fetch_add(1, .AcqRel) } }
+}
+
+/// Plays what the socket queues until the call is over, dropping it all when told to.
+priv fn play(
+    audio: std.sync.Channel<Vec<u8>>,
+    flushes: std.sync.Atomic<u64>,
+    interrupted: u64,
+    until: std.sync.Atomic<u64>,
+    over: std.sync.Atomic<u64>,
+    timer: std.time.Timer,
+    interrupts: () -> u64,
+) needs { cn.host.audio.AudioSys, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(speaker) = move cn.host.audio.Speaker.open(cn.client.live_voice.OUTPUT_RATE.to_u32(), 1) else { return }
+    let flushed: u64 = 0
+    let cut = interrupted
+    while over.load(.Acquire) == 0 {
+        let asked = flushes.load(.Acquire)
+        let stopped = interrupts()
+        if asked != flushed || stopped != cut {
+            // A flush the server asked for comes before the audio that follows it.
+            if stopped != cut {
+                while audio.try_recv() is .Ok(_) {}
+                until.store(timer.elapsed_ms(), .Release)
+            }
+            flushed = asked
+            cut = stopped
+            let _ = speaker.flush()
+        }
+        match move audio.try_recv() {
+            .Ok(pcm) => { let _ = speaker.write(pcm.view_of()) }
+            .Err(_) => std.tasks.sleep(std.time.millis(20)) ?? break
+        }
+    }
+    let _ = speaker.close()
+}

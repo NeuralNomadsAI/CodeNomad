@@ -13,35 +13,36 @@ pub struct Switch {
     /// The playbacks running: the microphone is deaf while there are any, for lack of echo
     /// cancellation.
     playing: std.sync.Atomic<u64>
+    /// The muted call.
+    muted: std.sync.Atomic<u64>
+    /// How many times a call's reply was cut.
+    interrupts: std.sync.Atomic<u64>
 }
 
 // The layers hold a shared handle: Blood type-checks a layer with borrowed state but cannot lower it.
 pub fn Switch.shared() -> std.sync.Shared<Switch> {
-    std.sync.Shared.new(Switch { ended: std.sync.Atomic.new<u64>(0), kept: std.sync.Atomic.new<u64>(0), cut: std.sync.Atomic.new<u64>(0), playing: std.sync.Atomic.new<u64>(0) })
+    std.sync.Shared.new(Switch { ended: std.sync.Atomic.new<u64>(0), kept: std.sync.Atomic.new<u64>(0), cut: std.sync.Atomic.new<u64>(0), playing: std.sync.Atomic.new<u64>(0), muted: std.sync.Atomic.new<u64>(0), interrupts: std.sync.Atomic.new<u64>(0) })
 }
 
 pub fn drop_switch(move s: std.sync.Shared<Switch>) { std.sync.Shared.release(move s) }
 
 /// A microphone as a stream.
 pub service Mic {
-    /// Hands 16 kHz mono PCM16 to `on_chunk`, about 100 ms at a time, until it answers false or
-    /// `close(id)`. False when the device failed.
-    fn listen(id: u64, on_chunk: |view [u8]| -> bool) -> bool;
-    fn close(id: u64);
+    /// Hands 16 kHz mono PCM16 to `on_chunk`, about 100 ms at a time, until it answers false or the
+    /// job is cancelled. False when the device failed.
+    fn listen(on_chunk: |view [u8]| -> bool) -> bool;
 }
 
-pub layer Mic.Host(move switch: std.sync.Shared<Switch>): Mic needs { cn.host.audio.AudioSys, std.sys.Process } {
+pub layer Mic.Host(move switch: std.sync.Shared<Switch>): Mic needs { cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
     defer drop_switch(move switch)
-    fn listen(id: u64, on_chunk: |view [u8]| -> bool) -> bool {
+    fn listen(on_chunk: |view [u8]| -> bool) -> bool {
         try {
             cn.host.audio.stream_input(RATE.to_u32(), { chunk =>
-                let (ended, deaf) = switch.with { s => (s.ended.load(.Acquire) == id, s.playing.load(.Acquire) > 0) }
-                !ended && (deaf || on_chunk(chunk))
+                !std.tasks.scope_cancelled() && (switch.with { s => s.playing.load(.Acquire) > 0 } || on_chunk(chunk))
             })?
             true
         } catch { _ => false }
     }
-    fn close(id: u64) { switch.with { s => s.ended.store(id, .Release) } }
 }
 
 /// The sound the Voice page and spoken replies need.
