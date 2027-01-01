@@ -9,6 +9,9 @@ pub const WORKERS: u64 = 8
 /// Messages taken between two frames, and how long that may last; the rest wait for the next one.
 const PER_FRAME: u64 = 256
 const FRAME_NS: u64 = 6_000_000
+/// Each message draws the window again, and ten agents say 230 a second: after a turn that took some, the next ones wait
+/// this long. What the user does is drawn at once.
+pub const PACE_NS: u64 = 33_000_000
 
 /// A job that lasts, and the way to end it.
 priv linear struct Long { id: u64, area: Area, work: Work, stop: std.tasks.CancelSource }
@@ -146,8 +149,8 @@ priv fn Long.end(move l: Long) {
     stop.close()
 }
 
-/// Sends the work an update left and brings back what was said. Says whether more is waiting.
-pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool {
+/// Gives out the work an update left.
+pub fn Bus.give(b: Bus, mut a: App) {
     let open: Vec<u64> = [0]
     for t in a.tabs { open.push(t.project.tab) }
     let left: Vec<Left> = std.mem.replace(mut a.left, [])
@@ -156,6 +159,11 @@ pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool
     for w in a.wins { shown.push(w.tab) }
     b.queued.with { mut q => q.shown = shown.clone() }
     b.hand_out(left, open, work)
+}
+
+/// Gives out the work, then brings back what was said. Says whether more is waiting.
+pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool {
+    b.give(mut a)
     let since = std.perf.now_ns()
     for _ in 0..PER_FRAME {
         let .Ok(m) = b.back.try_recv() else { return false }

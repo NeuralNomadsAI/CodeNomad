@@ -25,6 +25,8 @@ pub linear struct Keeper {
     wanted: bool = false
     awake: Option<cn.host.desktop.KeepAwake>
     badge: u32 = 0
+    /// When the system last refused the count, as on a desktop without a taskbar.
+    refused: u64 = 0
 }
 
 pub fn Keeper.new(title: str) -> Keeper { Keeper { title: title.clone(), awake: .None } }
@@ -36,7 +38,10 @@ pub fn Keeper.tick(mut k: Keeper, now: Now) needs { cn.host.window.WindowSys, cn
         k.wanted = now.awake
         k.wake(if now.awake { cn.host.desktop.KeepAwake.acquire("CodeNomad keeping system awake", false) } else { .None })
     }
-    if now.waiting != k.badge && cn.host.window.set_badge(k.title, now.waiting, now.label) { k.badge = now.waiting }
+    // A refusal takes a millisecond: it is asked again a second later, not at every turn.
+    let at = std.perf.now_ns()
+    if now.waiting == k.badge || (k.refused > 0 && at - k.refused < 1_000_000_000) { return }
+    if cn.host.window.set_badge(k.title, now.waiting, now.label) { k.badge = now.waiting; k.refused = 0 } else { k.refused = at }
 }
 
 fn Keeper.wake(mut k: Keeper, move next: Option<cn.host.desktop.KeepAwake>) needs { cn.host.desktop.DesktopSys, std.sys.Process } {

@@ -178,6 +178,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
     let first = true
+    // No message is taken before.
+    let pause: u64 = 0
     // The windows that have their italic face.
     let faced: Vec<u64> = []
     while r.next(
@@ -234,11 +236,21 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
                 let _ = r.send(mut a, front, .In { tab: 0, msg: .Link { msg: .Connect { address: address.clone() } } }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
             }
         }
-        a.gathering = true
-        let more = bus.exchange(mut a) { mut a, move m =>
-            let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
+        let more = false
+        let turn = std.perf.now_ns()
+        if turn < pause {
+            bus.give(mut a)
+            r.set_idle_wait_ms((pause - turn) / 1_000_000 + 1)
+        } else {
+            r.set_idle_wait_ms(ui.app.DEFAULT_IDLE_WAIT_MS)
+            a.gathering = true
+            more = bus.exchange(mut a) { mut a, move m =>
+                pause = turn + cn.app.PACE_NS
+                let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
+            }
+            a.gathered()
+            if more { pause = 0 }
         }
-        a.gathered()
         // What is measured after a picture needs another turn: without it the loop would sleep on sizes nobody read.
         let again = more
         let later: Vec<(u64, cn.app.Msg)> = []
