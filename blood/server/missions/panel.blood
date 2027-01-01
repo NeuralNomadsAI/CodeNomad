@@ -78,7 +78,7 @@ fn list_page(source: str, project: str, rows: Vec<str>, total: u64, order: str, 
 
 fn header_page(project: str, canonical: str, directory: str, doc: std.json.Value, control: std.json.Value) -> std.json.Value {
     let shown: std.json.Value = if word(control, "requestID").is_some() { control.clone() } else { .Null }
-    page("mission", project, [std.json.encode(header(doc, project, canonical, directory, shown))], about(doc, [("header", flag(true))]))
+    page("mission", project, [cn.server.missions.canonical(header(doc, project, canonical, directory, shown))], about(doc, [("header", flag(true))]))
 }
 
 priv fn about(doc: std.json.Value, move more: Vec<(str, std.json.Value)>) -> Vec<(str, std.json.Value)> {
@@ -89,7 +89,7 @@ priv fn about(doc: std.json.Value, move more: Vec<(str, std.json.Value)>) -> Vec
 
 fn steps_page(project: str, doc: std.json.Value, wanted: std.json.Value) -> std.json.Value {
     let .Some(shown) = step_window(doc, wanted) else { return changed_page() }
-    page("tasks", project, [std.json.encode(shown)], about(doc, []))
+    page("tasks", project, [canonical(shown)], about(doc, []))
 }
 
 /// Where each step stands, those at work first, then the latest ones.
@@ -102,8 +102,8 @@ fn marks_page(project: str, doc: std.json.Value, request: std.json.Value) -> std
         let status = step_status(word(nodes[i], "status") ?? "ready")
         let at = held(nodes[i], "updatedAt", 0)
         if at > through { through = at }
-        marks.push((if status is "completed" | "failed" | "withdrawn" { 1u64 } else { 0 }, MOST - at, std.json.encode(object([
-            ("id", text(id)), ("key", text(step_key(word(nodes[i], "key") ?? id))), ("status", text(status)), ("updatedAt", num(at)),
+        marks.push((if status is "completed" | "failed" | "withdrawn" { 1u64 } else { 0 }, MOST - at, canonical(object([
+            ("id", text(id)), ("key", text(step_key(word(nodes[i], "key") ?? id))), ("status", text(status)), ("updatedAt", std.json.Value.from_f64(at.to_f64())),
             ("actorSessionId", opt(name(nodes[i], "sessionID"))), ("replacedByTaskKey", .Null),
         ]))))
     }
@@ -130,7 +130,7 @@ fn activity_page(project: str, directory: str, doc: std.json.Value, request: std
         ("sessionId", look(actor, "sessionID")), ("title", text(cut(said(actor, "title"), 240))), ("location", place(directory)),
         ("reportOwed", flag(false)), ("callOpen", flag(false)), ("taskContext", .Null),
     ]) for actor in actors_of(doc)]
-    let order = rows_digest([std.json.encode(actor) for actor in actors])
+    let order = rows_digest([canonical(actor) for actor in actors])
     if word(request, "actorOrder") is .Some(asked) { if asked != order { return changed_page() } }
     let from = least(count(request, "actorOffset") ?? 0, actors.len())
     let end = least(from + 160, actors.len())
@@ -144,5 +144,5 @@ fn activity_page(project: str, directory: str, doc: std.json.Value, request: std
         ("coverage", text("unknown")), ("requests", object([("state", text("unknown")), ("items", list([]))])),
         ("activity", object([("actors", list([])), ("family", object([("state", text("unknown")), ("members", list([]))]))])),
     ])
-    page("activity", project, [std.json.encode(seen)], about(doc, [("phase", text("observed")), ("observedAt", num(now))]))
+    page("activity", project, [canonical(seen)], about(doc, [("phase", text("observed")), ("observedAt", num(now))]))
 }

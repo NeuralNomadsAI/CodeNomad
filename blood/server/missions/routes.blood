@@ -43,7 +43,7 @@ pub fn route(m: Missions, mut ex: cn.server.Ex) -> bool
     for (method, path, name, most) in routes() {
         if !ex.on(method, path) { continue }
         let fields: Vec<(str, str)> = []
-        for key in ["offset", "order", "field", "step", "result", "kind", "taskKey", "reportID", "change", "digest", "deleteSessions"] {
+        for key in ["offset", "order", "field", "step", "result", "kind", "taskKey", "reportId", "change", "digest", "deleteSessions"] {
             if ex.field(key) is .Some(value) { fields.push((key.clone(), value)) }
         }
         let body: std.json.Value = .Null
@@ -204,7 +204,7 @@ priv fn Missions.slice(m: Missions, window: str, id: str, r: Request) -> std.jso
     let _ = target(id)?
     let wanted = Wanted {
         kind: r.field("kind") ?? "mission", field: r.field("field") ?? "objective", step: r.field("taskKey"),
-        report: r.field("reportID"), digest: r.field("digest") ?? "",
+        report: r.field("reportId"), digest: r.field("digest") ?? "",
     }
     if r.field("offset") is .Some(raw) {
         wanted.offset = std.text.parse_u64(raw) catch { _ => fail refuse(400, "Invalid content offset") }

@@ -51,7 +51,7 @@ priv fn folder_of(doc: std.json.Value, canonical: str) -> str {
     if own.is_empty() { "/" } else { cut(own, 20_000) }
 }
 priv fn title_of(doc: std.json.Value) -> std.json.Value { if plain(doc, "title") is .Some(title) { text(cut(title, 60)) } else { .Null } }
-priv fn time_of(doc: std.json.Value, key: str) -> std.json.Value { if look(doc, key).is_number() { look(doc, key) } else { num(0) } }
+priv fn time_of(doc: std.json.Value, key: str) -> std.json.Value { std.json.Value.from_f64(look(doc, key).as_f64() ?? 0.0) }
 priv fn place(directory: str) -> std.json.Value { object([("directory", text(directory))]) }
 fn coordinator_actor(session: str, directory: str) -> std.json.Value {
     object([("kind", text("coordinator")), ("sessionId", text(session)), ("location", place(directory))])
@@ -160,7 +160,7 @@ fn steps_and_results(doc: std.json.Value) -> Steps {
         counts.set(status, num(known + 1))
         tasks.push(row)
     }
-    let order = rows_digest([std.json.encode(row) for row in tasks])
+    let order = rows_digest([cn.server.missions.canonical(row) for row in tasks])
     Steps { tasks, reports, counts: counts.done(), order }
 }
 
@@ -224,7 +224,7 @@ fn header(doc: std.json.Value, project: str, canonical: str, directory: str, con
         ])),
         ("collections", object([
             ("actors", collection(rows_digest([]), actors_of(doc).len())), ("history", collection(rows_digest([]), 0)),
-            ("reports", collection(rows_digest([std.json.encode(row) for row in steps.reports]), steps.reports.len())),
+            ("reports", collection(rows_digest([cn.server.missions.canonical(row) for row in steps.reports]), steps.reports.len())),
         ])),
         ("coordinator", coordinator_actor(session, directory)), ("control", control.clone()),
     ])
