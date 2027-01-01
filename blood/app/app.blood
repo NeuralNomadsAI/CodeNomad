@@ -89,6 +89,8 @@ pub struct App {
     pub away: Vec<Away> = []
     /// Start again once everything is closed.
     pub relaunch: bool = false
+    /// A tab dropped out of its strip: the loop says over which window.
+    pub torn: Option<u64> = .None
 }
 
 pub struct Away { pub server: str, pub backend: cn.client.Backend, pub link: Link = .Connecting, pub identity: str = "" }
@@ -106,11 +108,17 @@ pub enum Msg {
     Caption { win: u64, ask: cn.host.window.Command }
     CloseTab { tab: u64 }
     MoveTab { tab: u64, to: u64 }
+    /// Puts a tab in another window, or in a new one, `win` being 0, which opens at `stands`.
+    SendTab { tab: u64, win: u64, stands: Option<cn.webview.Standing> }
+    /// To the window after its own.
+    SendTabOn { tab: u64 }
     Strip { win: u64, e: cn.theme.TabEvent }
     /// Opens the menu of a tab, and its line.
     TabMenu { win: u64, tab: u64, at: ui.Id }
     /// Runs a command by its name.
     Run { win: u64, id: str }
+    /// The same from a menu, which closes.
+    Pick { win: u64, id: str }
     /// Opens the palette, or closes it.
     Palette { win: u64 }
     PaletteQuery { win: u64, text: str }
@@ -247,9 +255,17 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .CloseTab { tab } => perform(mut a, tab, .Shell, .CloseTab { tab }, mut cmds)
         .MoveTab { tab, to } => a.move_tab(tab, to)
+        .SendTab { tab, win, stands } => a.send_tab(tab, win, stands, mut cmds)
+        .SendTabOn { tab } => if a.next_window(tab) is .Some(win) { a.send_tab(tab, win, .None, mut cmds) }
         .Strip { win, e } => a.strip(win, e, mut cmds)
         .TabMenu { win, tab, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab, area: .Shell, name: "tab", place: .At { id: at } }) }
         .Run { win, id } => a.run(win, id, mut cmds)
+        .Pick { win, id } => if a.win_at(win) is .Some(w) {
+            let n = a.wins[w].popups.len()
+            let at: Option<ui.Id> = if n > 0 { a.wins[w].popups[n - 1].place.anchor() } else { .None }
+            close_popup(mut a, w, mut cmds)
+            if id == "transcript" && at is .Some(at) { cmds.send(.ShellPopup { win, name: id, at }) } else { cmds.send(.Run { win, id }) }
+        }
         .Palette { win } => if a.win_at(win) is .Some(w) {
             if a.wins[w].palette is .Some(_) { a.wins[w].palette = .None } else {
                 a.wins[w].palette = .Some(Palette {})
@@ -742,13 +758,9 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             let w = a.win_at(a.tabs[i].project.win) ?? w
             let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0
             part(mut a, i)
-            a.wins[w].popups.retain { p => p.tab != gone }
+            let win = a.wins[w].id
             a.wins.retain { w => !(w.float is .Some(f) && f.0 == gone) }
-            if a.wins[w].tab == gone {
-                // The one that takes its place, or the last one.
-                let rest = a.tabs_in(a.wins[w].id)
-                a.wins[w].tab = if rest.is_empty() { 0 } else { rest[std.num.min(place, rest.len() - 1)] }
-            }
+            a.vacate(win, gone, place)
         }
         .OpenSession { tab: target, session } => {
             let .Some(i) = a.tab_at(target) else { return }

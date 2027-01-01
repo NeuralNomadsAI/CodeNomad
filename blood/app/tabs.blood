@@ -36,6 +36,48 @@ fn App.move_tab(mut a: App, tab: u64, to: u64) {
     let _ = a.tabs.insert(at, move moved) ?? ()
 }
 
+/// The tab `gone`, which was the `place`th, is no longer in the window: another one shows.
+fn App.vacate(mut a: App, win: u64, gone: u64, place: u64) {
+    let w = a.win_at(win) ?? return
+    a.wins[w].popups.retain { p => p.tab != gone }
+    if a.wins[w].tab != gone { return }
+    // The one that takes its place, or the last one.
+    let rest = a.tabs_in(win)
+    a.wins[w].tab = if rest.is_empty() { 0 } else { rest[std.num.min(place, rest.len() - 1)] }
+}
+
+/// The windows that hold tabs.
+fn App.homes(a: App) -> Vec<u64> { [w.id for w in a.wins if w.is_main()] }
+
+/// The window after the tab's own, around.
+fn App.next_window(a: App, tab: u64) -> Option<u64> {
+    let own = a.tabs[a.tab_at(tab)?].project.win
+    let homes = a.homes()
+    if homes.len() < 2 { return .None }
+    .Some(homes[((homes.find_index { w => w == own })? + 1) % homes.len()])
+}
+
+/// Puts a tab last in another window and shows it there. The window it leaves empty closes.
+fn App.send_tab(mut a: App, tab: u64, win: u64, stands: Option<cn.webview.Standing>, mut cmds: ui.Cmds<Msg>) {
+    let at = a.tab_at(tab) ?? return
+    let from = a.tabs[at].project.win
+    let order = a.tabs_in(from)
+    let to = win
+    if win == 0 {
+        if order.len() < 2 { return }
+        to = a.fresh()
+        a.wins.push(Win { id: to, panels: Panels { chosen: a.widths }, stands })
+    }
+    if to == from || !a.homes().contains(to) { return }
+    let moved = a.tabs.remove(at) ?? return
+    moved.project.win = to
+    a.tabs.push(move moved)
+    a.vacate(from, tab, order.find_index({ t => t == tab }) ?? 0)
+    if order.len() < 2 { a.wins.retain { w => w.id != from } }
+    a.raise = .Some(to)
+    cmds.send(.SelectTab { win: to, tab })
+}
+
 /// Carries out what the tab strip asks.
 fn App.strip(mut a: App, win: u64, e: cn.theme.TabEvent, mut cmds: ui.Cmds<Msg>) {
     let .Some(w) = a.win_at(win) else { return }
@@ -48,6 +90,7 @@ fn App.strip(mut a: App, win: u64, e: cn.theme.TabEvent, mut cmds: ui.Cmds<Msg>)
         .NewMenu => cmds.send(.In { tab: win, msg: .Launcher { msg: .Recent { at: strip_id().child("add") } } })
         .Move { from, to } if from < tabs.len() => a.move_tab(tabs[from], to)
         .Rename { at } if at < tabs.len() => cmds.send(.RenameTab { tab: tabs[at] })
+        .Out { at } if at < tabs.len() => a.torn = .Some(tabs[at])
         .Menu { at } if at < tabs.len() => cmds.send(.TabMenu { win, tab: tabs[at], at: a.wins[w].strip.id(at) })
         _ => ()
     }
@@ -82,9 +125,8 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
             }
             let rename: Vec<(ui.KeyIn, ui.Mods)> = []
             for k in a.cx.chords("instance-rename") { rename.push((k.key, k.mods)) }
-            cn.theme.tab_strip(mut v, t, "tabs", tabs, chosen, cn.theme.TabsLook { add, rename }, w.strip, { e => Msg.Strip { win, e } })
+            cn.theme.tab_strip(mut v, t, "tabs", tabs, chosen, cn.theme.TabsLook { add, rename, out: true }, w.strip, { e => Msg.Strip { win, e } })
         }
-        preview_button(a, w, mut v)
         // The header of a conversation shows it.
         if w.tab == 0 { draw_area(a, 0, .Link, mut v) }
         if wide < MENU_W {
@@ -179,10 +221,13 @@ fn shell_popup(a: App, w: Win, name: str, tab: u64, mut v: ui.View<Msg>) {
     if name == "actions" { return actions(a, w.id, mut v) }
     if name.starts_with("window.menu.") { return menu_popup(a, w, name, mut v) }
     if name == "transcript" { return cn.app.settings.transcript.filters(mut v, a.cx, { move patch => .In { tab: 0, msg: save_prefs(patch) } }) }
+    if name == "header" { return header_menu(a, w, mut v) }
     let t: view cn.theme.Theme = a.cx.theme
     if name == "tab" {
-        v.col("menu", ui.Box { w: .Fixed(220.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
+        v.col("menu", ui.Box { w: .Fixed(300.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
             cn.theme.menu_item(mut v, t, "rename", cn.theme.MenuItem { label: t.tr("instanceTab.actions.rename").to_owned(), icon: .Some(.Pencil), shortcut: a.cx.keys("instance-rename") }, false, .RenameTab { tab })
+            if a.tabs_in(w.id).len() > 1 { cn.theme.menu_item(mut v, t, "new-window", cn.theme.MenuItem { label: t.tr("instanceTab.actions.toNewWindow").to_owned(), icon: .Some(.ExternalLink) }, false, .SendTab { tab, win: 0, stands: .None }) }
+            if a.next_window(tab) is .Some(_) { cn.theme.menu_item(mut v, t, "next-window", cn.theme.MenuItem { label: t.tr("instanceTab.actions.toNextWindow").to_owned(), icon: .Some(.ArrowRight) }, false, .SendTabOn { tab }) }
             cn.theme.menu_item(mut v, t, "close", cn.theme.MenuItem { label: t.tr("instanceTab.actions.close.ariaLabel").to_owned(), icon: .Some(.XMark), shortcut: if tab == w.tab { a.cx.keys("close-instance") } else { "" } }, false, .CloseTab { tab })
         }
         return

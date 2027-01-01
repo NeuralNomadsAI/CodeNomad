@@ -109,17 +109,8 @@ priv fn rail(a: App, w: Win, room: bool, mut v: ui.View<Msg>) {
 }
 
 /// The preview takes the conversation's place.
-priv fn App.conversation_area(a: App, tab: u64) -> Area {
+fn App.conversation_area(a: App, tab: u64) -> Area {
     if a.tab_at(tab) is .Some(i) && a.tabs[i].preview.covers(a.tabs[i].project.session) { .Preview } else { .Chat }
-}
-
-fn preview_button(a: App, w: Win, mut v: ui.View<Msg>) {
-    let .Some(i) = a.tab_at(w.tab) else { return }
-    if a.tabs[i].project.session is .None { return }
-    let t: view cn.theme.Theme = a.cx.theme
-    let on = a.conversation_area(w.tab) == .Preview
-    let name: str = t.tr(if on { "sessionPreview.chat.button" } else { "sessionPreview.open.button" }).to_owned()
-    cn.theme.icon_button(mut v, t, "preview", name, .Globe, cn.theme.IconButtonLook { on: .Some(on) }, .In { tab: w.tab, msg: .Preview { msg: .Toggle } })
 }
 
 /// A panel the window has no room for, over the conversation.

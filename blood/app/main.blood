@@ -308,6 +308,10 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
         }
         a.right_tabs.flush()
         if a.moved() { let _ = r.send(mut a, front, .LayoutMoved) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
+        if std.mem.replace(mut a.torn, .None) is .Some(tab) && a.tab_at(tab) is .Some(t) {
+            let (win, stands) = drop_of(a, a.tabs[t].project.win) { win => r.window_handle(win) }
+            let _ = r.send(mut a, front, .SendTab { tab, win, stands }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
+        }
         desktop.tick(on_desktop(a))
         if widths != a.widths && a.cx.store is .Some(s) {
             widths = a.widths
@@ -345,4 +349,12 @@ priv fn follow(mut w: cn.app.Win, host: u64, info: ui.WindowInfo) needs { cn.web
     w.stands = now
     let usual = now is .None || (now is .Some(s) && !s.maximized)
     if usual && info.w >= 360.0 && info.h >= 360.0 { w.size = .Some(ui.Size { w: info.w, h: info.h }) }
+}
+
+/// Where a tab of the window `from` was dropped: another window, else 0 and where a new one opens, under the pointer.
+priv fn drop_of(a: cn.app.App, from: u64, host: |u64| -> u64) -> (u64, Option<cn.webview.Standing>) needs { cn.host.window.WindowSys, cn.webview.Places, cn.app.platform.desktop.Windowing } {
+    let (x, y, under) = cn.host.window.pointed() ?? return (0, .None)
+    for w in a.wins { if w.id != from && w.is_main() && under != 0 && cn.app.platform.desktop.Windowing.handle(host(w.id)) == under { return (w.id, .None) } }
+    let s = cn.webview.standing(host(from)) ?? return (0, .None)
+    (0, .Some(cn.webview.Standing { x: x - 120, y: y - 20, maximized: false, ..s }))
 }

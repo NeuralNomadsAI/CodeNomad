@@ -18,11 +18,14 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     out.push(Command { id: "new-instance", group: .Instance, label: "commands.newInstance.label", off: w.tab == 0, msg: .SelectTab { win, tab: 0 } })
     out.push(Command { id: "close-instance", group: .Instance, label: "commands.closeInstance.label", off: at is .None, msg: .CloseTab { tab: w.tab } })
     if at is .Some(_) { out.push(Command { id: "rename-tab", group: .Instance, label: "instanceTab.actions.rename", msg: .RenameTab { tab: w.tab } }) }
+    if at is .Some(_) && n > 1 { out.push(Command { id: "tab-to-new-window", group: .Instance, label: "instanceTab.actions.toNewWindow", msg: .SendTab { tab: w.tab, win: 0, stands: .None } }) }
+    if at is .Some(_) && a.next_window(w.tab) is .Some(_) { out.push(Command { id: "tab-to-next-window", group: .Instance, label: "instanceTab.actions.toNextWindow", msg: .SendTabOn { tab: w.tab } }) }
     out.push(Command { id: "instance-next", group: .Instance, label: "commands.nextInstance.label", off: still, msg: nth(w, tabs, next) })
     out.push(Command { id: "instance-prev", group: .Instance, label: "commands.previousInstance.label", off: still, msg: nth(w, tabs, back) })
     for i in 0..std.num.min(n, 9) {
         out.push(Command { id: "app-tab-${i + 1}", group: .Instance, label: "hotkeys.action.app-tab", quiet: true, msg: nth(w, tabs, i) })
     }
+    if at is .Some(_) { out.push(Command { id: "session-preview", group: .Session, label: "sessionPreview.open.button", quiet: true, msg: .In { tab: w.tab, msg: .Preview { msg: .Toggle } } }) }
     out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow })
     out.push(settings)
     if at is .Some(_) {

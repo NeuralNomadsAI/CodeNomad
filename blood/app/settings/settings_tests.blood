@@ -96,7 +96,8 @@ test "the header's filters apply a preset and an eye at once, and that eye makes
     let r = cn.app.testing.Rig.new(1100.0, 760.0)
     r.key(.Escape, ui.Mods {})
     r.send(.In { tab: r.tab().project.tab, msg: .Sidebar { msg: .Open { id: "ses_3" } } })
-    r.click(ui.key("window").child("frame").child("body").child("main").child("header").child("line").child("transcript"))
+    r.click(ui.key("window").child("frame").child("body").child("main").child("header").child("line").child("more"))
+    r.click(cn.app.testing.popup(0, "menu").child("transcript"))
     let filters = cn.app.testing.popup(0, "filters")
     r.click(filters.child("preset").index(1).child("item"))
     assert cn.app.settings.transcript.selected(r.app.cx.prefs) == "minimal"

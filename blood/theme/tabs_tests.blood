@@ -1,13 +1,13 @@
 namespace cn.theme
 
-struct TabApp { t: Theme, names: Vec<str>, at: u64 = 0, s: TabsState = TabsState {}, closed: Option<u64> = .None }
+struct TabApp { t: Theme, names: Vec<str>, at: u64 = 0, s: TabsState = TabsState {}, closed: Option<u64> = .None, out: Option<u64> = .None }
 
 priv fn tabs_draw(a: TabApp, mut v: ui.View<TabEvent>) {
     let tabs: Vec<Tab> = []
     for n in a.names { tabs.push(Tab { title: n.clone() }) }
     let st = v.style(ui.Style { direction: if a.t.rtl() { .RightToLeft } else { .LeftToRight } })
     v.col("page", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
-        tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), TabsLook { add: "New tab" }, a.s, { e => e })
+        tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), TabsLook { add: "New tab", out: true }, a.s, { e => e })
         splitter(mut v, a.t, "split", "Resize", 20.0, 10.0, 40.0, false, false, SplitState {}, { _ => TabEvent.New })
         text_field(mut v, a.t, "name", "Name", "", "", FieldLook {}, { move _s => TabEvent.New })
     }
@@ -18,6 +18,7 @@ priv fn tabs_on(mut a: TabApp, move msg: TabEvent, move cmds: ui.Cmds<TabEvent>)
     match msg {
         .Pick { at, .. } => { a.at = at }
         .Close { at } => { a.closed = .Some(at) }
+        .Out { at } => { a.out = .Some(at) }
         .Move { from, to } => {
             let n = a.names.remove(from) ?? ""
             let _ = a.names.insert(to, n) ?? ()
@@ -78,6 +79,17 @@ test "closing a tab does not choose it, and the arrows go from tab to tab" {
     play(mut w, mut a, mut sh, [.Key { key: .Left, mods: ui.Mods { opt: true, shift: true } }])
     assert a.names[1] == "Project number 2"
     assert a.at == 1
+}
+
+test "a tab dropped away from the strip leaves it, one dropped near it stays" {
+    let a = tab_app(3, false)
+    let sh = ui.FakeShell {}
+    let w = tab_scene(mut a, mut sh)
+    let x = middle(w, a, 1)
+    play(mut w, mut a, mut sh, [.Move { x, y: 20.0 }, .Down { x, y: 20.0 }, .Move { x, y: 70.0 }, .Up { x, y: 70.0 }])
+    assert a.out == .None && a.s.held is .None
+    play(mut w, mut a, mut sh, [.Move { x, y: 20.0 }, .Down { x, y: 20.0 }, .Move { x, y: 150.0 }, .Up { x, y: 150.0 }])
+    assert a.out == .Some(1) && a.s.held is .None && a.names[1] == "Project number 1"
 }
 
 test "a dragged tab lands past the neighbours it covers, and Escape puts it back" {

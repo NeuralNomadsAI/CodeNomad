@@ -1,4 +1,4 @@
-// Generates strings/<locale>.blood from the Rust catalogues. Run again after a message changes:
+// Generates strings/<locale>.blood from the Rust catalogues, and own-messages.json for what the Rust application does not say. Run again after a message changes:
 //   node blood/theme/strings/generate.mjs
 // One line per message, in key order; an empty line is a message this language does not translate.
 import fs from "node:fs"
@@ -12,6 +12,7 @@ const { locales } = json("catalogues.json")
 const catalogues = Object.fromEntries(locales.map((l) => [l, json(`catalogues/${l}.json`)]))
 const panel = json("rune-panel-messages.json")
 const ssh = json("ssh-messages.json")
+const own = JSON.parse(fs.readFileSync(path.join(here, "own-messages.json"), "utf8"))
 
 // Messages the Rust crate keeps in code (`rune_overlay` in catalogue.rs).
 const rust = fs.readFileSync(path.join(assets, "../src/catalogue.rs"), "utf8")
@@ -31,6 +32,7 @@ for (const l of locales) {
     ...ssh[l],
     ...panel[l],
     ...catalogues[l],
+    ...own[l],
   }
 }
 

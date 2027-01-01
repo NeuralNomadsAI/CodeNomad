@@ -1,4 +1,4 @@
-/// The band above the conversation: how full the model's context is, what the session is doing, the palette and the connection.
+/// The band above the conversation: how full the model's context is, what the session is doing, its buttons and the connection.
 namespace cn.app
 
 /// The part of the header its buttons are centred in.
@@ -6,6 +6,10 @@ pub const HEADER_LINE: f32 = 54.0
 const TITLE_H: f32 = 18.0
 /// From this width on, the connection is also said in words.
 const WORDS_W: f32 = 600.0
+/// Under these widths one menu stands for the buttons: the conversation's, then the room of the line, without and with a state.
+const FOLD_W: f32 = 480.0
+const FOLD_ROOM: f32 = 380.0
+const FOLD_ROOM_STATE: f32 = 460.0
 
 fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
@@ -18,15 +22,22 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
         v.row("line", ui.Box { h: .Fixed(HEADER_LINE), align: .Center, gap: cn.theme.SPACE_XS, pad: ui.Insets { left: edges[0], right: edges[1], top: 0.0, bottom: 0.0 } }) { mut v =>
             meter(a, p, context_limit(a.tabs[i]), room, mut v)
             v.spacer("before", .Fill, .Fixed(1.0))
-            if p.session is .Some(id) && cn.app.sidebar.state_of(p, id) is .Some((name, tone)) {
+            let state: Option<(str, cn.theme.Tone)> = if p.session is .Some(id) { cn.app.sidebar.state_of(p, id) } else { .None }
+            if state is .Some((name, tone)) {
                 cn.theme.chip(mut v, t, "state", t.tr(name), tone)
                 v.spacer("after", .Fill, .Fixed(1.0))
             }
-            let open = a.cx.with_keys(t.tr("instanceShell.commandPalette.openAriaLabel").to_owned(), "open-command-palette")
-            cn.theme.icon_button(mut v, t, "palette", open, .Command, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .Palette { win: w.id })
-            if p.session is .Some(_) {
-                let filters = v.scope_id().child("transcript")
-                cn.theme.icon_button(mut v, t, "transcript", t.tr("transcriptFilters.title"), .ListFilter, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .ShellPopup { win: w.id, name: "transcript", at: filters })
+            let look = cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }
+            let vp = v.vp()
+            if room + edges[0] + edges[1] < FOLD_W || room < (if state is .Some(_) { FOLD_ROOM_STATE } else { FOLD_ROOM }) || (t.touch && vp.h > vp.w) {
+                let id = v.scope_id().child("more")
+                let open = w.popups.any({ p => p.area == .Shell && p.name == "header" })
+                cn.theme.icon_button(mut v, t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, cn.theme.IconButtonLook { open: .Some(open), ..look }, .ShellPopup { win: w.id, name: "header", at: id })
+            } else {
+                for b in a.header_buttons(w) {
+                    let does: Msg = if b.id == "transcript" { .ShellPopup { win: w.id, name: b.id.clone(), at: v.scope_id().child(b.id) } } else { .Run { win: w.id, id: b.id.clone() } }
+                    cn.theme.icon_button(mut v, t, b.id, a.cx.with_keys(t.tr(b.name).to_owned(), b.id), b.icon, cn.theme.IconButtonLook { on: b.on, ..look }, does)
+                }
             }
             let (color, connection) = cn.app.link.state_of(a.cx, a.link_of(p.server))
             if room >= WORDS_W {
@@ -48,6 +59,33 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
         }
     }
     line(a, "under-header", mut v)
+}
+
+/// A button of the header: the command it runs.
+struct HeaderButton { id: str, name: str, icon: cn.theme.Icon, on: Option<bool> = .None }
+
+priv fn App.header_buttons(a: App, w: Win) -> Vec<HeaderButton> {
+    let out: Vec<HeaderButton> = [HeaderButton { id: "open-command-palette", name: "instanceShell.commandPalette.openAriaLabel", icon: .Command }]
+    let i = a.tab_at(w.tab) ?? return out
+    if a.tabs[i].project.session is .None { return out }
+    out.push(HeaderButton { id: "session-search", name: "messageSection.search.ariaLabel", icon: .Search })
+    out.push(HeaderButton { id: "transcript", name: "transcriptFilters.title", icon: .ListFilter })
+    let on = a.conversation_area(w.tab) == .Preview
+    out.push(HeaderButton { id: "session-preview", name: if on { "sessionPreview.chat.button" } else { "sessionPreview.open.button" }, icon: .Globe, on: .Some(on) })
+    out
+}
+
+/// What the menu of a narrow header lists.
+fn header_menu(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let all = a.header_buttons(w)
+    all.push(HeaderButton { id: "rename-tab", name: "instanceTab.actions.rename", icon: .Pencil })
+    v.col("menu", ui.Box { w: .Fixed(260.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
+        for b in all {
+            let name: str = if b.id == "open-command-palette" { "commandPalette.title" } else { b.name.clone() }
+            cn.theme.menu_item(mut v, t, b.id, cn.theme.MenuItem { label: t.tr(name).to_owned(), icon: .Some(b.icon), shortcut: a.cx.keys(b.id) }, b.on == .Some(true), .Pick { win: w.id, id: b.id.clone() })
+        }
+    }
 }
 
 priv fn title(a: App, p: Project) -> str {

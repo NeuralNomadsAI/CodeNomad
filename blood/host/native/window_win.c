@@ -193,6 +193,19 @@ bool cnh_window_command(uint64_t window, uint32_t command) {
 
 bool cnh_window_maximized(uint64_t window) { return IsZoomed((HWND)(uintptr_t)window); }
 
+// at: the pointer's x and y, then 1 once they are known.
+uint64_t cnh_window_pointed(int32_t *at, size_t n) {
+    POINT p;
+    DWORD pid = 0;
+    if (n < 3 || !GetCursorPos(&p)) return 0;
+    at[0] = p.x;
+    at[1] = p.y;
+    at[2] = 1;
+    HWND w = GetAncestor(WindowFromPoint(p), GA_ROOT);
+    if (w) GetWindowThreadProcessId(w, &pid);
+    return pid == GetCurrentProcessId() ? (uint64_t)(uintptr_t)w : 0;
+}
+
 // A red disc with the count, "9+" beyond one digit.
 static HICON disc(uint32_t count) {
     enum { SIDE = 32 };

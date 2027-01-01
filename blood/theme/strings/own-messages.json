@@ -1,0 +1,46 @@
+{
+  "en": {
+    "instanceTab.actions.toNewWindow": "Move Tab to New Window",
+    "instanceTab.actions.toNextWindow": "Move Tab to Next Window"
+  },
+  "de": {
+    "instanceTab.actions.toNewWindow": "Tab in neues Fenster verschieben",
+    "instanceTab.actions.toNextWindow": "Tab ins nächste Fenster verschieben"
+  },
+  "es": {
+    "instanceTab.actions.toNewWindow": "Mover la pestaña a una ventana nueva",
+    "instanceTab.actions.toNextWindow": "Mover la pestaña a la ventana siguiente"
+  },
+  "fr": {
+    "instanceTab.actions.toNewWindow": "Déplacer l’onglet dans une nouvelle fenêtre",
+    "instanceTab.actions.toNextWindow": "Déplacer l’onglet dans la fenêtre suivante"
+  },
+  "he": {
+    "instanceTab.actions.toNewWindow": "העברת הכרטיסייה לחלון חדש",
+    "instanceTab.actions.toNextWindow": "העברת הכרטיסייה לחלון הבא"
+  },
+  "ja": {
+    "instanceTab.actions.toNewWindow": "タブを新しいウィンドウに移動",
+    "instanceTab.actions.toNextWindow": "タブを次のウィンドウに移動"
+  },
+  "ne": {
+    "instanceTab.actions.toNewWindow": "ट्याबलाई नयाँ विन्डोमा सार्नुहोस्",
+    "instanceTab.actions.toNextWindow": "ट्याबलाई अर्को विन्डोमा सार्नुहोस्"
+  },
+  "pt-BR": {
+    "instanceTab.actions.toNewWindow": "Mover a aba para uma nova janela",
+    "instanceTab.actions.toNextWindow": "Mover a aba para a próxima janela"
+  },
+  "ru": {
+    "instanceTab.actions.toNewWindow": "Переместить вкладку в новое окно",
+    "instanceTab.actions.toNextWindow": "Переместить вкладку в следующее окно"
+  },
+  "tr": {
+    "instanceTab.actions.toNewWindow": "Sekmeyi yeni pencereye taşı",
+    "instanceTab.actions.toNextWindow": "Sekmeyi sonraki pencereye taşı"
+  },
+  "zh-Hans": {
+    "instanceTab.actions.toNewWindow": "将标签页移至新窗口",
+    "instanceTab.actions.toNextWindow": "将标签页移至下一个窗口"
+  }
+}

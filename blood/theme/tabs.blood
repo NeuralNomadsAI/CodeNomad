@@ -26,6 +26,8 @@ pub enum TabEvent {
     Rename { at: u64 }
     /// The tab `from` goes to the place `to`.
     Move { from: u64, to: u64 }
+    /// The tab was dropped away from the strip.
+    Out { at: u64 }
     // These only concern `TabsState.apply`.
     Scroll { to: f32 }
     Hold { at: u64 }
@@ -59,13 +61,15 @@ pub struct TabsState {
 }
 
 const DRAG_START: f32 = 6.0
+/// How far from the strip a tab is dropped out of it.
+const OUT: f32 = 48.0
 const EDGE: f32 = 28.0
 /// Points per second when a tab is held at an edge.
 const EDGE_SPEED: f32 = 640.0
 
 pub fn TabsState.id(s: TabsState, at: u64) -> ui.Id { s.strip.child("view").child("reel").child("all").index(at).child("tab") }
 
-/// Applies what concerns the strip itself. `Pick`, `Close`, `New`, `Menu`, `Rename` and `Move` are the caller's to carry out as well.
+/// Applies what concerns the strip itself. `Pick`, `Close`, `New`, `Menu`, `Rename`, `Move` and `Out` are the caller's to carry out as well.
 pub fn TabsState.apply<Msg>(mut s: TabsState, e: TabEvent, mut cmds: ui.Cmds<Msg>) {
     match e {
         .Pick { at, keys } => {
@@ -82,7 +86,7 @@ pub fn TabsState.apply<Msg>(mut s: TabsState, e: TabEvent, mut cmds: ui.Cmds<Msg
         .Hold { at } => { s.held = .Some(TabHold { at, from: s.shift }) }
         .Drag { by, x } => { if s.held is .Some(h) { s.held = .Some(TabHold { by, x, moved: h.moved || by.abs() >= DRAG_START, ..h }) } }
         .Release => { s.held = .None }
-        .Close { .. } | .New | .NewMenu | .Menu { .. } | .Rename { .. } => { s.held = .None }
+        .Close { .. } | .New | .NewMenu | .Menu { .. } | .Rename { .. } | .Out { .. } => { s.held = .None }
     }
 }
 
@@ -154,6 +158,8 @@ pub struct TabsLook {
     panel: bool = false
     /// The keys that send `Rename` from a tab.
     rename: Vec<(ui.KeyIn, ui.Mods)> = []
+    /// A tab may be dropped away from the strip.
+    out: bool = false
 }
 
 /// The height of a bar that holds the tabs: they stand on its bottom edge.
@@ -249,6 +255,7 @@ priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64
         v.row("tab", ui.Box { style: st, w: .Fixed { pt: w - 1.0 }, h: .Fixed { pt: h }, gap: SPACE_SM, align: .Center }) { mut v =>
             v.on_click(send(.Pick { at: i, keys: false }))
             if !look.panel { v.on_right_click(send(.Menu { at: i })) }
+            let window_w = v.vp().w
             v.on_drag { e =>
                 match e.kind {
                     .Start => .Some(send(.Hold { at: i }))
@@ -256,7 +263,8 @@ priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64
                     .Move => .Some(send(.Drag { by: e.dx * sign, x: e.x }))
                     .End => {
                         let .Some(hold) = s.held else { return .None }
-                        if hold.moved { .Some(send(if to == i { .Release } else { .Move { from: i, to } })) } else { .Some(send(if e.dx.abs() < DRAG_START { .Pick { at: i, keys: false } } else { .Release })) }
+                        let away = e.y < s.view.y - OUT || e.y > s.view.bottom() + OUT || e.x < 0.0 || e.x > window_w
+                        if look.out && away { .Some(send(.Out { at: i })) } else if hold.moved { .Some(send(if to == i { .Release } else { .Move { from: i, to } })) } else { .Some(send(if e.dx.abs() < DRAG_START { .Pick { at: i, keys: false } } else { .Release })) }
                     }
                     .Cancel => .Some(send(.Release))
                 }
