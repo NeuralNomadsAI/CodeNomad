@@ -77,6 +77,8 @@ pub struct Item {
     md: cn.richtext.Markdown = cn.richtext.Markdown {}
     /// How high `ui` made its card in the last picture that showed it.
     tall: f32 = 0.0
+    /// The attachments drawn under the text of `Words`.
+    files: u64 = 0
 }
 
 pub fn Item.is_user(i: Item) -> bool { i.role == "user" }
@@ -103,7 +105,7 @@ pub fn items_of(m: cn.client.Message, f: Filter) -> Vec<Item> {
             if m.meta.fault is .Some(f) { out.push(Item { key: "${m.id}/e", show: .Ended { stopped: f == .Stopped }, ..one }) }
             return out
         }
-        return [Item { show: .Words { from: 0, to: n }, ..one }]
+        return [Item { show: .Words { from: 0, to: n }, files: cn.app.chat.media.file_count(m.parts, 0, n), ..one }]
     }
     let start: Option<u64> = .None
     let named = false
@@ -125,7 +127,7 @@ pub fn items_of(m: cn.client.Message, f: Filter) -> Vec<Item> {
             }
         }
         if start is .Some(from) {
-            out.push(Item { key: "${m.id}/w$from", id: m.id.clone(), role: m.role.clone(), show: .Words { from, to: i }, first: !named })
+            out.push(Item { key: "${m.id}/w$from", id: m.id.clone(), role: m.role.clone(), show: .Words { from, to: i }, first: !named, files: cn.app.chat.media.file_count(m.parts, from, i) })
             named = true
             if last is .Some(at) && at >= from && at < i { out.push(Item { key: "${m.id}/u", id: m.id.clone(), role: m.role.clone(), show: .Usage { part: at } }) }
             start = .None

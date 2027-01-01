@@ -26,8 +26,8 @@ pub enum Msg {
     Session { id: str }
     /// Lets the running command or subagent go on while the conversation continues.
     Background
-    /// Show a picture of a call at full size: `pictures` gave its key.
-    Picture { key: str }
+    /// Of a picture of a call: the viewer and its save.
+    Media { msg: cn.app.chat.media.Msg }
     /// A pointer or key event inside a pane.
     Pane { key: str, ev: ui.InputEvent }
     /// The pointer drags a selection past an edge of a pane.
@@ -45,6 +45,7 @@ pub enum Reply {
     Background
     /// Send `msg` back in a sixtieth of a second.
     Later { msg: Msg }
+    Media { msg: cn.app.chat.media.Msg }
 }
 
 pub fn background(b: cn.client.Backend, session: str) needs { cn.client.Api } fails { cn.client.Error } {
@@ -83,7 +84,7 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
         .Copy { message, call, section } => return .Copy { message, call, section }
         .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
         .Background => return .Background
-        .Picture { key } => return .Act { act: .Popup { name: "picture:$key", place: .Dialog } }
+        .Media { msg } => return .Media { msg }
     }
     .Done
 }
@@ -423,15 +424,6 @@ fn waiting_or_empty(t: cn.theme.Theme, tool: cn.client.content.Tool, mut v: ui.V
 
 // ---------------------------------------------------------------- pictures
 
-/// The pictures a call returned: the key `card` draws each under, its type and where its bytes are.
-pub fn pictures_of(message: str, tool: cn.client.content.Tool) -> Vec<(str, str, cn.client.content.PictureSource)> {
-    let out: Vec<(str, str, cn.client.content.PictureSource)> = []
-    for i in 0..tool.pictures.len() {
-        out.push(("$message/${tool.id}/$i", tool.pictures[i].mime.clone(), tool.pictures[i].source.clone()))
-    }
-    out
-}
-
 fn pictures(c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
     if tool.pictures.is_empty() { return }
     let t: view cn.theme.Theme = c.t
@@ -439,10 +431,17 @@ fn pictures(c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
         for i in 0..tool.pictures.len() {
             let key = "${c.key}/$i"
             let name: str = if tool.pictures[i].name is .Some(n) { n.clone() } else { "${t.tr("messageItem.attachment.defaultName")}" }
-            v.col_at("picture", i, ui.Box { w: .Hug }) { mut v =>
-                v.on_click(.Picture { key: key.clone() })
-                v.describe_click_label(name)
-                cn.app.chat.media.picture(c.images, t, c.win, key, name, 320.0, 200.0, mut v)
+            let kept = tool.pictures[i].source != .Unavailable
+            v.row_at("picture", i, ui.Box { w: .Hug, gap: 4.0, align: .Start }) { mut v =>
+                v.col("open", ui.Box { w: .Hug }) { mut v =>
+                    v.on_click(.Media { msg: .Open { key: key.clone() } })
+                    v.describe_click_label(name)
+                    cn.app.chat.media.picture(c.images, t, c.win, key, name, 320.0, 200.0, mut v)
+                }
+                if kept {
+                    let label = t.fill("messageItem.attachment.downloadAriaLabel", [("name", name.clone())])
+                    cn.theme.icon_button(mut v, t, "save", label, .Download, cn.theme.IconButtonLook { side: t.target(24.0), glyph: 12.0 }, .Media { msg: .Save { key: key.clone() } })
+                }
             }
         }
     }

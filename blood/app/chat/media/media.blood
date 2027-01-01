@@ -1,8 +1,8 @@
 /// The pictures of a transcript: fetched and decoded on a worker, uploaded to the window by the
 /// loop, drawn from `Cx.images`.
 ///
-/// An area that shows pictures keeps a `State`, asks `want` for each one it shows (in `update` or
-/// `event`), runs the job with `work`, and hands the answer to `update`, whose `Act` it passes on.
+/// An area that shows pictures keeps a `State`, asks `need` for each one it shows, runs the jobs of
+/// `take` with `work`, and hands the answers to `update`.
 namespace cn.app.chat.media
 
 /// The longest side kept: enough for the full view.
@@ -23,6 +23,12 @@ pub struct Images {
 }
 
 fn full_key(win: u64, key: str) -> str { "$win:$key" }
+
+/// Fetched and decoded, not uploaded yet.
+fn Images.waiting(i: Images, win: u64, key: str) -> bool {
+    let full = full_key(win, key)
+    i.queue.any({ e => e.1 == full })
+}
 
 pub fn Images.get(i: Images, win: u64, key: str) -> Option<Uploaded> { 
     if i.all.get_view_str(full_key(win, key)) is .Some(u) { .Some(u) } else { .None }
@@ -62,45 +68,117 @@ pub fn Images.upload(mut i: Images, win: u64, mut sh: ui.Window) -> bool needs {
 pub struct State {
     /// Keys whose bytes are on their way.
     asked: Set<str> = Set.new()
+    /// Loads to start: pictures are noticed while laying out, where no job can be run.
+    pending: Vec<Job> = []
+    /// How the viewer shows the picture `shown`: magnified, and moved by `x`, `y` points.
+    shown: str = ""
+    zoom: f32 = 1.0
+    x: f32 = 0.0
+    y: f32 = 0.0
 }
 
-pub enum Job { Load { key: str, mime: str, source: cn.client.content.PictureSource } }
+pub enum Job {
+    Load { key: str, mime: str, source: cn.client.content.PictureSource }
+    Save { item: Item }
+}
 
 pub enum Msg {
     Loaded { key: str, rgba: Vec<u8>, w: u64, h: u64 }
     Failed { key: str }
+    /// Opens the viewer on a picture.
+    Open { key: str }
+    Close
+    /// Steps of the viewer's magnification; 0 fits the window again.
+    Zoom { by: i64 }
+    /// Drags a magnified picture, inside a stage `w` by `h`.
+    Pan { dx: f32, dy: f32, w: f32, h: f32 }
+    Save { key: str }
+    /// Where the file went; none when it could not be written.
+    Saved { path: Option<str> }
 }
 
-/// The job that fetches `key`, unless it is there or on its way.
-pub fn want(mut s: State, images: Images, win: u64, key: str, mime: str, source: cn.client.content.PictureSource) -> Option<Job> {
-    if images.get(win, key) is .Some(_) || s.asked.contains(key) { return .None }
+/// What an update asks of the area that holds the state.
+pub enum Reply {
+    Done
+    Act { act: cn.app.Act }
+    /// Give `find(rows, key)` to `State.save`.
+    Find { key: str }
+    Saved { path: Option<str> }
+}
+
+/// Asks for a picture unless it is there or on its way.
+pub fn State.need(mut s: State, images: Images, win: u64, key: str, mime: str, source: cn.client.content.PictureSource) {
+    if images.get(win, key) is .Some(_) || images.waiting(win, key) || s.asked.contains(key) { return }
     let _ = s.asked.insert(key.clone())
-    .Some(.Load { key: key.clone(), mime: mime.clone(), source: source.clone() })
+    s.pending.push(.Load { key: key.clone(), mime: mime.clone(), source: source.clone() })
 }
 
-pub fn update(mut s: State, win: u64, move msg: Msg) -> cn.app.Act {
+pub fn State.wanted(s: State) -> bool { !s.pending.is_empty() }
+
+pub fn State.take(mut s: State) -> Vec<Job> { std.mem.replace(mut s.pending, []) }
+
+const STEPS: [f32; 5] = [1.0, 1.5, 2.0, 3.0, 4.0]
+
+pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
     match move msg {
         .Loaded { key, rgba, w, h } => {
             let _ = s.asked.remove(key)
-            .Upload { win, key, rgba, w, h }
+            .Act { act: .Upload { win, key, rgba, w, h } }
         }
         .Failed { key } => {
             let _ = s.asked.remove(key)
-            .Upload { win, key, rgba: [], w: 0, h: 0 }
+            .Act { act: .Upload { win, key, rgba: [], w: 0, h: 0 } }
         }
+        .Open { key } => {
+            s.shown = key.clone()
+            s.zoom = 1.0
+            s.x = 0.0
+            s.y = 0.0
+            .Act { act: .Popup { name: "picture:$key", place: .Dialog } }
+        }
+        .Close => .Act { act: .ClosePopup }
+        .Zoom { by } => {
+            let at: i64 = 0
+            while at + 1 < STEPS.len().to_i64() && STEPS[at.to_u64()] < s.zoom { at += 1 }
+            let next = if by == 0 { 0 } else { std.num.max(std.num.min(at + by, STEPS.len().to_i64() - 1), 0) }
+            let zoom = STEPS[next.to_u64()]
+            // The middle of the stage stays.
+            let k = zoom / s.zoom
+            s.x *= k
+            s.y *= k
+            s.zoom = zoom
+            if zoom == 1.0 {
+                s.x = 0.0
+                s.y = 0.0
+            }
+            .Done
+        }
+        .Pan { dx, dy, w, h } => {
+            s.x = within(s.x + dx, w * (s.zoom - 1.0) / 2.0)
+            s.y = within(s.y + dy, h * (s.zoom - 1.0) / 2.0)
+            .Done
+        }
+        .Save { key } => .Find { key }
+        .Saved { path } => .Saved { path }
     }
 }
 
-pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api } {
-    let .Load { key, mime, source } = move job
-    let answer: Msg = try {
-        let bytes = source.bytes(b, mime)?
-        match decode(bytes) {
-            .Some(picture) => .Loaded { key: key.clone(), rgba: picture.0, w: picture.1, h: picture.2 }
-            .None => .Failed { key: key.clone() }
+priv fn within(v: f32, most: f32) -> f32 { std.f32.max(std.f32.min(v, most), 0.0 - most) }
+
+pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+    match move job {
+        .Load { key, mime, source } => {
+            let answer: Msg = try {
+                let bytes = source.bytes(b, mime)?
+                match decode(bytes) {
+                    .Some(picture) => .Loaded { key: key.clone(), rgba: picture.0, w: picture.1, h: picture.2 }
+                    .None => .Failed { key: key.clone() }
+                }
+            } catch { _ => .Failed { key: key.clone() } }
+            tell(move answer)
         }
-    } catch { _ => .Failed { key: key.clone() } }
-    tell(move answer)
+        .Save { item } => tell(.Saved { path: save(b, item) })
+    }
 }
 
 /// Straight RGBA no larger than `SIDE`.
@@ -137,21 +215,3 @@ pub fn picture<M>(images: Images, t: cn.theme.Theme, win: u64, key: str, name: s
     cn.theme.chip(mut v, t, "name", name, tone)
 }
 
-/// The picture as large as the window lets it, for a dialog.
-pub fn viewer<M>(images: Images, t: cn.theme.Theme, win: u64, key: str, name: str, mut v: ui.View<M>) {
-    let vp = v.vp()
-    let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
-    v.col("viewer", ui.Box { w: .Hug, style: pad }) { mut v =>
-        picture(images, t, win, key, name, vp.w * 0.85, vp.h * 0.8, mut v)
-    }
-}
-
-/// One file of a message: a thumbnail for a picture, its name for the rest.
-pub fn file<M>(images: Images, t: cn.theme.Theme, win: u64, key: str, f: cn.client.content.File, mut v: ui.View<M>) {
-    let name: str = if f.name is .Some(n) { n.clone() } else { "${t.tr("messageItem.attachment.defaultName")}" }
-    if f.picture is .Some(_) && cn.client.content.is_image(f.mime) {
-        picture(images, t, win, key, name, 320.0, 200.0, mut v)
-    } else {
-        cn.theme.chip(mut v, t, "name", name, .Attachment, .Some(.File))
-    }
-}

@@ -1,0 +1,208 @@
+/// The files of a message: their lines under the text, the viewer, and saving one to Downloads.
+namespace cn.app.chat.media
+
+/// The height of the line of one file. Fixed, so that a picture that arrives moves nothing.
+pub const FILE_H: f32 = 28.0
+const THUMB: f32 = 20.0
+/// Numbered names tried before a save gives up.
+const COPIES: u64 = 100
+
+/// A file of a conversation, as the viewer and a save need it.
+pub struct Item {
+    name: str
+    mime: str
+    /// Where its bytes are when the server keeps them.
+    reference: Option<cn.client.content.Reference> = .None
+    source: Option<cn.client.content.PictureSource> = .None
+}
+
+/// The key of the `ordinal`th picture a call returned.
+pub fn call_key(message: str, call: str, ordinal: u64) -> str { "$message/$call/$ordinal" }
+
+/// The key of a file of a message.
+pub fn file_key(message: str, id: str) -> str { "$message/file/$id" }
+
+pub fn find(rows: Vec<cn.client.Message>, key: str) -> Option<Item> {
+    for m in rows {
+        if !key.starts_with("${m.id}/") { continue }
+        for part in m.parts {
+            match part {
+                .Tool(t) => for i in 0..t.pictures.len() {
+                    if call_key(m.id, t.id, i) != key { continue }
+                    let name: str = if t.pictures[i].name is .Some(n) { n.clone() } else { "" }
+                    return .Some(Item { name, mime: t.pictures[i].mime.clone(), source: .Some(t.pictures[i].source.clone()) })
+                }
+                .File(f) => if file_key(m.id, f.id) == key {
+                    let name: str = if f.name is .Some(n) { n.clone() } else { "" }
+                    return .Some(Item { name, mime: f.mime.clone(), reference: f.reference.clone(), source: f.picture.clone() })
+                }
+                _ => ()
+            }
+        }
+    }
+    .None
+}
+
+/// A picture the window can show.
+pub fn is_picture(f: cn.client.content.File) -> bool { f.picture is .Some(_) && cn.client.content.is_image(f.mime) }
+
+/// The attachments among the parts `from..to`: each takes one line.
+pub fn file_count(parts: [cn.client.content.Part], from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..std.num.min<u64>(to, parts.len) {
+        if parts[i] is .File(_) || parts[i] is .Skill(_) { n += 1 }
+    }
+    n
+}
+
+/// One line for each attachment among the parts `from..to`.
+pub fn files(images: Images, t: cn.theme.Theme, win: u64, message: str, parts: [cn.client.content.Part], from: u64, to: u64, mut v: ui.View<Msg>) {
+    for i in from..std.num.min<u64>(to, parts.len) {
+        match parts[i] {
+            .Skill(s) => v.row_at("skill", i, ui.Box { h: .Fixed(FILE_H), w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                cn.theme.chip(mut v, t, "name", s.name, .Attachment, .Some(.SkillSpark))
+            }
+            .File(f) => v.row_at("file", i, ui.Box { h: .Fixed(FILE_H), w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let name: str = if f.name is .Some(n) { n.clone() } else { "${t.tr("messageItem.attachment.defaultName")}" }
+                let key = file_key(message, f.id)
+                if is_picture(f) {
+                    v.row("open", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.on_click(.Open { key: key.clone() })
+                        v.describe_click_label(t.fill("messageItem.attachment.enlarge", [("name", name.clone())]))
+                        v.col("thumb", ui.Box { w: .Fixed(THUMB), h: .Fixed(THUMB), align: .Center, justify: .Center }) { mut v =>
+                            if images.get(win, key) is .Some(u) && !u.id.is_none() {
+                                v.image("picture", fit(u.w, u.h, THUMB, THUMB), u.id)
+                                v.decorative()
+                            } else { cn.theme.icon(mut v, "icon", .Image, 14.0, t.c.text_muted) }
+                        }
+                        cn.theme.label(mut v, "name", name, .Label, t.c.text_secondary)
+                    }
+                } else {
+                    cn.theme.icon(mut v, "icon", .File, 14.0, t.c.text_muted)
+                    cn.theme.label(mut v, "name", name, .Label, t.c.text_secondary)
+                }
+                if f.reference is .Some(_) || (f.picture is .Some(source) && source != .Unavailable) {
+                    let label = t.fill("messageItem.attachment.downloadAriaLabel", [("name", name.clone())])
+                    cn.theme.icon_button(mut v, t, "save", label, .Download, cn.theme.IconButtonLook { side: 24.0, glyph: 12.0 }, .Save { key: key.clone() })
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+/// The picture in a dialog, magnified and dragged as `s` says. It is the content of the popup, which
+/// the application frames.
+pub fn viewer(s: State, images: Images, t: cn.theme.Theme, win: u64, key: str, name: str, mut v: ui.View<Msg>) {
+    let vp = v.vp()
+    // The popup keeps 24 points around, the title bar and the padding the rest.
+    let room = ui.Size { w: vp.w - 72.0, h: vp.h - 128.0 }
+    let zoom: f32 = if s.shown == key { s.zoom } else { 1.0 }
+    let x: f32 = if s.shown == key { s.x } else { 0.0 }
+    let y: f32 = if s.shown == key { s.y } else { 0.0 }
+    let title = if name.is_empty() { t.tr("messageItem.attachment.defaultName").to_owned() } else { name.clone() }
+    let found = images.get(win, key)
+    let stage = if found is .Some(u) && !u.id.is_none() { fit(u.w, u.h, room.w, room.h) } else { ui.Size { w: 240.0, h: 48.0 } }
+    // Room for the buttons of the title bar around a small picture.
+    let width = std.f32.min(std.f32.max(stage.w + 24.0, 360.0), vp.w - 48.0)
+    v.col("viewer", ui.Box { w: .Fixed(width) }) { mut v =>
+        cn.theme.window_header(mut v, t, "header", title, .Close, { mut v =>
+            let look = cn.theme.IconButtonLook { side: t.target(26.0) }
+            cn.theme.icon_button(mut v, t, "out", t.tr("window.menu.native.zoomOut"), .Minus, cn.theme.IconButtonLook { disabled: zoom <= STEPS[0], ..look }, .Zoom { by: -1 })
+            cn.theme.button(mut v, t, "fit", "${(zoom * 100.0).to_u64()}%", cn.theme.ButtonLook { kind: .Ghost, size: .Small }, .Zoom { by: 0 })
+            cn.theme.icon_button(mut v, t, "in", t.tr("window.menu.native.zoomIn"), .Plus, cn.theme.IconButtonLook { disabled: zoom >= STEPS[STEPS.len() - 1], ..look }, .Zoom { by: 1 })
+            cn.theme.icon_button(mut v, t, "save", t.fill("messageItem.attachment.downloadAriaLabel", [("name", title.clone())]), .Download, look, .Save { key: key.clone() })
+        })
+        v.row("middle", ui.Box { justify: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+            if found is .Some(u) && !u.id.is_none() {
+                let clip = v.style(ui.Style { clip_children: true })
+                v.stack("stage", ui.Box { w: .Fixed(stage.w), h: .Fixed(stage.h), style: clip }) { mut v =>
+                    v.on_drag { e => if e.kind != .Move || zoom == 1.0 { .None } else { .Some(.Pan { dx: e.dx, dy: e.dy, w: stage.w, h: stage.h }) } }
+                    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+                        if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Zoom { by: if dy < 0.0 { 1 } else { -1 } }) } else { .Pass }
+                    }
+                    let at = ui.Insets { left: x - stage.w * (zoom - 1.0) / 2.0, top: y - stage.h * (zoom - 1.0) / 2.0 }
+                    v.col("moved", ui.Box { pad: at, w: .Fixed(stage.w), h: .Fixed(stage.h), align: .Start }) { mut v =>
+                        v.image("picture", ui.Size { w: stage.w * zoom, h: stage.h * zoom }, u.id)
+                        v.describe_image(title)
+                    }
+                }
+            } else { cn.theme.chip(mut v, t, "name", title, if found is .Some(_) { .Attachment } else { .Metadata }) }
+        }
+    }
+}
+/// A name from a server or a model as one a folder takes: the last part of a path, without the
+/// characters and the device names Windows refuses.
+pub fn safe_name(name: str, mime: str) -> str {
+    let last: view str = after(after(name, 47), 92)
+    let out = ""
+    for c in last.chars() {
+        if out.len() >= 120 { break }
+        if c < ' ' || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' { out.push_char('_') } else { out.push_char(std.text.Char(c)) }
+    }
+    let end = out.len()
+    while end > 0 && (out[end - 1..end] == "." || out[end - 1..end] == " ") { end -= 1 }
+    let out: str = out[0..end].trim().clone()
+    if out.is_empty() {
+        out = "attachment"
+        let kind: view str = after(mime, 47)
+        if mime.starts_with("image/") && (kind == "png" || kind == "jpeg" || kind == "gif" || kind == "webp" || kind == "bmp" || kind == "avif") { out.push(".$kind") }
+    }
+    if is_device(out) { "_$out" } else { out }
+}
+
+/// What follows the last `c`; all of `s` without one.
+fn after(s: view str, c: u8) -> view str {
+    let from = s.len()
+    while from > 0 && s.byte(from - 1) != c { from -= 1 }
+    s[from..s.len()]
+}
+
+/// A name Windows keeps for a device, whatever its extension.
+fn is_device(name: str) -> bool {
+    let end: u64 = 0
+    while end < name.len() && name.byte(end) != 46 && name.byte(end) != 32 { end += 1 }
+    if end == 3 { return named(name, "con") || named(name, "prn") || named(name, "aux") || named(name, "nul") }
+    end == 4 && (named(name, "com") || named(name, "lpt")) && name.byte(3) >= 48 && name.byte(3) <= 57
+}
+
+/// `name` starts with the three letters of `word`.
+fn named(name: str, word: str) -> bool { name.is_char_boundary(3) && std.text.eq_ignore_ascii_case(name[0..3], word) }
+/// `name`, then `name (2)` and so on, before the extension.
+fn numbered(name: str, n: u64) -> str {
+    if n == 1 { return name.clone() }
+    let dot = after(name, 46).len()
+    if dot < name.len() && dot + 1 < name.len() {
+        let at = name.len() - dot - 1
+        "${name[0..at]} ($n)${name[at..name.len()]}"
+    } else { "$name ($n)" }
+}
+/// Writes `bytes` under `dir` as a new file, never over one that is there. Returns its path.
+pub fn write_new(dir: str, name: str, bytes: [u8]) -> Option<str> needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => return .None }
+    for n in 1..COPIES + 1 {
+        let path = cn.app.platform.join(dir, numbered(name, n))
+        let fd: std.os.Fd = try { std.sys.Fs.open(path, .CreateNew)? } catch {
+            std.sys.IoError { kind: .Exists, .. } => continue
+            _ => return .None
+        }
+        let written = try { std.sys.Fs.write_all(fd, bytes)?; true } catch { _ => false }
+        std.sys.Fs.close_quiet(move fd)
+        if written { return .Some(path) }
+        try { std.sys.Fs.remove(path)? } catch { _ => () }
+        return .None
+    }
+    .None
+}
+
+/// Fetches `item` and writes it to the Downloads folder.
+fn save(b: Option<cn.client.Backend>, item: Item) -> Option<str> needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+    let bytes: Vec<u8> = try {
+        if item.reference is .Some(reference) {
+            let .Some(b) = b else { return .None }
+            cn.client.attachments.bytes(b, reference)?
+        } else if item.source is .Some(source) { source.bytes(b, item.mime)? } else { return .None }
+    } catch { _ => return .None }
+    let home = cn.app.platform.data_profiles.home_directory() ?? return .None
+    write_new(cn.app.platform.join(home, "Downloads"), safe_name(item.name, item.mime), bytes)
+}

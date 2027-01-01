@@ -67,8 +67,10 @@ fn column(a: Sample, list: Vec<cn.client.content.Tool>, mut v: ui.View<cn.app.ch
         for i in 0..groups.len() {
             v.col_at("group", i, ui.Box {}) { mut v => cn.app.chat.tools.group_head(a.s, a.cx, groups[i], false, mut v) }
         }
-        let f = cn.client.content.File { id: "f", mime: "application/pdf", name: .Some("spec.pdf") }
-        cn.app.chat.media.file(a.cx.images, a.cx.theme, 1, "f", f, mut v)
+        let sent: Vec<cn.client.content.Part> = [.File(cn.client.content.File { id: "f", mime: "application/pdf", name: .Some("spec.pdf"), picture: .Some(.Unavailable) }), .File(cn.client.content.File { id: "g", mime: "image/png", name: .Some("mockup.png"), picture: .Some(.Inline("")) })]
+        v.col("files", ui.Box {}) { mut v =>
+            v.scope("file", { (move _m: cn.app.chat.media.Msg) -> cn.app.chat.tools.Msg => .Session { id: "" } }) { mut v => cn.app.chat.media.files(a.cx.images, a.cx.theme, 1, "m1", sent, 0, sent.len(), mut v) }
+        }
     }
     for i in 0..list.len() {
         v.col_at("card", i, ui.Box {}) { mut v => cn.app.chat.tools.card(a.s, a.cx, a.p, "m1", list[i], mut v) }

@@ -88,3 +88,35 @@ test "scrolling up onto a card never drawn moves what is read by the wheel alone
         assert std.f32.abs(place(r, next) - y + d) < 0.5
     }
 }
+
+/// The height of the page of `msg_7`, which sends two files.
+fn sent(r: cn.app.testing.Rig) -> f32 {
+    let s: view cn.app.chat.State = r.tab().chat
+    let i = s.items.find_index({ x => x.id == "msg_7" }) ?? 0
+    s.doc.pages[i].height()
+}
+
+test "a message shows its files under its text, and a picture that arrives moves nothing" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        let rows = thread(0, 6)
+        let files: Vec<cn.client.content.Part> = [
+            .File(cn.client.content.File { id: "a", mime: "image/png", name: .Some("shot.png"), picture: .Some(.Inline("")) })
+            .File(cn.client.content.File { id: "b", mime: "application/pdf", name: .Some("spec.pdf") })
+        ]
+        rows.push(cn.client.Message { id: "msg_7", role: "user", completed: true, body: "Look", usage: .None, parts: files })
+        put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows } })
+        let tall = sent(r)
+        // The text alone takes far less than two lines of files more.
+        assert tall > 2.0 * cn.app.chat.media.FILE_H + 40.0
+        assert r.app.work.any { w => w.job is .Chat { job: .Media { job: .Load { key, .. }, .. } } && key == "msg_7/file/a" }
+        tell(mut r, .Media { msg: .Loaded { key: "msg_7/file/a", rgba: Vec.filled(16, 255u8), w: 2, h: 2 } })
+        assert sent(r) == tall
+        tell(mut r, .Media { msg: .Open { key: "msg_7/file/a" } })
+        assert r.app.wins[0].popups.any { p => p.name == "picture:msg_7/file/a" }
+        tell(mut r, .Media { msg: .Save { key: "msg_7/file/a" } })
+        assert r.app.work.any { w => w.job is .Chat { job: .Media { job: .Save { .. }, .. } } }
+    }
+}

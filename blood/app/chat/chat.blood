@@ -23,6 +23,7 @@ pub struct State {
     all: bool = true
     filter: Filter = Filter {}
     pub cards: cn.app.chat.tools.State = cn.app.chat.tools.State {}
+    pub pictures: cn.app.chat.media.State = cn.app.chat.media.State {}
     /// The reader opened or closed something in a card, whose top then stays.
     acted: bool = false
     /// The items after those of the messages.
@@ -94,6 +95,8 @@ pub enum Msg {
     Show { target: cn.app.Target }
     /// A tool's card.
     Tool { msg: cn.app.chat.tools.Msg }
+    /// The pictures and the files.
+    Media { msg: cn.app.chat.media.Msg }
     Do { id: str, what: Do }
     Ended { session: str, id: str, what: Do, end: End }
     /// Agrees to `plan`.
@@ -124,6 +127,7 @@ pub enum Job {
     Background { session: str }
     Zones { days: Vec<u64> }
     Answers { session: str, message: str, next: Option<str> }
+    Media { session: str, job: cn.app.chat.media.Job }
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -145,8 +149,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 }
                 .Background => fx.run(.Background { session: t.session.clone() })
                 .Later { msg } => fx.after(DRAG_MS, .Tool { msg })
+                .Media { msg } => media(mut s, cx, p, move msg, mut fx)
             }
         }
+        .Media { msg } => media(mut s, cx, p, move msg, mut fx)
         .Do { id, what } => act(mut s, t, id, what, mut fx)
         .Ended { session, id, what, end } => ended(mut s, cx, p, session, id, what, move end, mut fx)
         .Clean => clean(mut s, t.session, mut fx)
@@ -177,6 +183,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             tick(mut s, t, mut fx)
             read_on(mut s, t, mut fx)
             report(mut s, t, mut fx)
+            for job in move s.pictures.take() { fx.run(.Media { session: t.session.clone(), job }) }
         }
         .Text { ev } => {
             if ev.kind is .Wheel { .. } { s.asked = .None }
@@ -262,8 +269,26 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
     }
 }
 
+priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.chat.media.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move cn.app.chat.media.update(mut s.pictures, p.win, move msg) {
+        .Done => ()
+        .Act { act } => fx.act(move act)
+        .Find { key } => if cn.app.chat.media.find(p.data.talk.rows, key) is .Some(item) {
+            fx.run(.Media { session: p.data.talk.session.clone(), job: .Save { item } })
+        }
+        .Saved { path } => fx.act(.Notify { text: if path is .Some(at) { at.clone() } else { cx.theme.tr("rune.save_error").to_owned() } })
+    }
+}
+
 /// Runs on a worker.
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if job is .Media { .. } {
+        match move job {
+            .Media { session, job } => cn.app.chat.media.work(move job, .Some(b.in_session(session, b.directory)), { move msg => tell(.Media { msg }) })
+            _ => ()
+        }
+        return
+    }
     if job is .Zones { days } {
         let found: Vec<(u64, i64)> = []
         for day in days { found.push((day, std.sys.Clock.zone_offset(std.time.Timestamp { ns: (day * DAY_MS).to_i64() * 1_000_000 }) catch { _ => 0 })) }
@@ -445,7 +470,8 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     }
     if fit_cards(mut s, cx, t, host, room) { size = true }
     if !size { s.acted = false }
-    if size || lost(s, t) || near(s, t) is .Some(_) { .Some(.Laid) } else { .None }
+    want_pictures(mut s, cx, p)
+    if size || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() { .Some(.Laid) } else { .None }
 }
 
 /// Lays out the text inside the cards on screen, before they are drawn.
@@ -473,6 +499,29 @@ priv fn light(mut s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
         if at == .Some(i) { first = s.doc.pages[i].mark(terms) } else { let _ = s.doc.pages[i].mark(none) }
     }
     first
+}
+
+/// Asks for the pictures of what is on screen.
+priv fn want_pictures(mut s: State, cx: cn.app.Cx, p: cn.app.Project) {
+    let t: view cn.app.state.Talk = p.data.talk
+    let at = s.doc.list.shown()
+    for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        let .Some(row) = row_at(t, s.items[r]) else { continue }
+        let m: view cn.client.Message = t.rows[row]
+        match s.items[r].show {
+            .Words { from, to } => for i in from..std.num.min<u64>(to, m.parts.len()) {
+                if m.parts[i] is .File(f) && cn.app.chat.media.is_picture(f) && f.picture is .Some(source) {
+                    s.pictures.need(cx.images, p.win, cn.app.chat.media.file_key(m.id, f.id), f.mime, source)
+                }
+            }
+            .Tool { part } => if part < m.parts.len() && m.parts[part] is .Tool(tool) && cn.app.chat.tools.expanded(s.cards, cx.prefs, m.id, tool) {
+                for i in 0..tool.pictures.len() {
+                    s.pictures.need(cx.images, p.win, cn.app.chat.media.call_key(m.id, tool.id, i), tool.pictures[i].mime, tool.pictures[i].source)
+                }
+            }
+            _ => ()
+        }
+    }
 }
 
 /// The message to show is not in what was read.
