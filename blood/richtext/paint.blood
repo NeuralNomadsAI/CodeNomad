@@ -379,6 +379,8 @@ fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
 
 fn Page.draw_table<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space, t: u64, page: u64, at: f32, y0: f32, y1: f32, sel: Option<Sel>) {
     let .Some(t) = p.tables.get_view(t) else { return }
+    // Its text came after the last layout: the next picture has it.
+    if t.xs.len() <= t.cols || t.ys.len() <= t.rows { return }
     let box = v.style(ui.Style { border: .Some(k.table_line), border_w: 1.0, clip_children: true })
     v.stack("in", ui.Box { h: .Fill, pad: ui.Insets { left: t.x, top: t.y - at } }, |mut v| {
         v.stack("table", ui.Box { w: fixed(t.w), h: fixed(t.h), style: box }, |mut v| {

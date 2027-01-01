@@ -241,6 +241,20 @@ test "the window's events reach the text through the list, and its buttons keep 
     }
 }
 
+test "a table whose text came after the last layout is left out of the picture, not read" {
+    provide { ui.WindowHost } {
+        let a = Probe { doc: sample(), fonts: test_fonts(), inks: test_inks() }
+        a.doc.pages[1].tables = [Table { first: 0, cols: 2, rows: 2 }]
+        let w = ui.Scene.open<Heard>(256, 400.0, 600.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, probe_draw)
+        a.doc.pages[1].tables = [Table { first: 0, cols: 2, rows: 1, split: true }]
+        w.invalidate()
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, probe_draw)
+        assert w.rect_of(ui.key("doc")) is .Some(_)
+    }
+}
+
 fn numbered(n: u64, from: u64, tall: u64) -> Vec<Page> {
     let pages: Vec<Page> = []
     for i in 0u64..n {
