@@ -161,11 +161,13 @@ fn legacy_owner(spec: Spec) -> Option<platform::Owner> {
 }
 
 /// Revives the OpenCode login entry when systemd left it `failed` (for example a
-/// start-limit lock-out): `true` when this call started the unit. No-op on Windows
-/// and macOS and under test/bench isolation, where `host_owner` is `None`.
-pub(crate) async fn revive_opencode_login() -> bool {
-    let Some(owner) = host_owner(OPENCODE_SPEC) else { return false };
-    owner.revive_failed().await.unwrap_or(false)
+/// start-limit lock-out): `Started` when this call started the unit, `Registering`
+/// when an owned unit is already running but may not have registered its daemon
+/// yet. No-op (`Idle`) on Windows and macOS and under test/bench isolation, where
+/// `host_owner` is `None`.
+pub(crate) async fn revive_opencode_login() -> LoginUnitRevival {
+    let Some(owner) = host_owner(OPENCODE_SPEC) else { return LoginUnitRevival::Idle };
+    owner.revive_failed().await.unwrap_or(LoginUnitRevival::Idle)
 }
 
 /// Removes the login entry of a configuration folder that was deleted.
@@ -316,6 +318,17 @@ impl InstalledEntry {
     }
 }
 
+/// What reviving this machine's OpenCode login unit did: `Started` when the call
+/// started the unit, `Registering` when an owned unit is already active or
+/// activating but its daemon may not be discoverable yet, `Idle` when there is
+/// nothing to wait for.
+#[derive(Debug, PartialEq)]
+pub(crate) enum LoginUnitRevival {
+    Started,
+    Registering,
+    Idle,
+}
+
 trait LoginOwner {
     async fn entry(&self) -> Result<InstalledEntry, Failure>;
     async fn is_installed(&self) -> Result<bool, Failure> {
@@ -329,9 +342,13 @@ trait LoginOwner {
         Ok(())
     }
 
-    /// `reset_failed` plus starting the entry again; `Ok(true)` only when this call started it.
-    async fn revive_failed(&self) -> Result<bool, Failure> {
-        Ok(false)
+    /// `reset_failed` plus starting the entry again when systemd left it `failed`
+    /// (a start-limit lock-out): `Started` when this call started the unit,
+    /// `Registering` when an owned unit is already active or activating but its
+    /// daemon may not be discoverable yet, `Idle` when there is nothing to wait
+    /// for. Never touches foreign artifacts.
+    async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
+        Ok(LoginUnitRevival::Idle)
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{Failure, InstalledEntry, Launch, Spec, command, install_file};
+use super::{Failure, InstalledEntry, Launch, LoginUnitRevival, Spec, command, install_file};
 use std::{io::ErrorKind, path::PathBuf};
 
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -151,19 +151,28 @@ impl Owner {
         Ok(())
     }
 
-    /// `reset-failed` plus `start`: `Ok(true)` only when this call started the unit.
+    /// `reset-failed` plus `start` on an owned, linked unit in systemd's `failed`
+    /// state (a start-limit lock-out): `Started` when this call started the unit,
+    /// `Registering` when the unit is already active or activating (its daemon may
+    /// not be discoverable yet), `Idle` when there is nothing to wait for.
     /// Best-effort; every failure is logged and swallowed.
-    pub async fn revive_failed(&self) -> Result<bool, Failure> {
-        if !self.owned_and_failed().await? {
-            return Ok(false);
+    pub async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
+        if self.wanted.is_none() || !matches!(self.entry().await?, InstalledEntry::Owned { .. }) {
+            return Ok(LoginUnitRevival::Idle);
         }
-        let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
-        match systemctl(&["start", self.spec.systemd_unit]).await {
-            Ok(_) => Ok(true),
-            Err(err) => {
-                eprintln!("[login-start] could not revive {}: {err:?}", self.spec.systemd_unit);
-                Ok(false)
+        match self.active_state().await.as_deref() {
+            Some("failed") => {
+                let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
+                match systemctl(&["start", self.spec.systemd_unit]).await {
+                    Ok(_) => Ok(LoginUnitRevival::Started),
+                    Err(err) => {
+                        eprintln!("[login-start] could not revive {}: {err:?}", self.spec.systemd_unit);
+                        Ok(LoginUnitRevival::Idle)
+                    }
+                }
             }
+            Some("active") | Some("activating") => Ok(LoginUnitRevival::Registering),
+            _ => Ok(LoginUnitRevival::Idle),
         }
     }
 }
@@ -185,7 +194,7 @@ impl super::LoginOwner for Owner {
         self.reset_failed().await
     }
 
-    async fn revive_failed(&self) -> Result<bool, Failure> {
+    async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
         self.revive_failed().await
     }
 }
@@ -480,26 +489,26 @@ async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone(
     let launch = super::server_launch_for("/fixture/codenomad-rs");
 
     // Absent entry: nothing to reset or revive.
-    assert_eq!(owner.revive_failed().await, Ok(false));
+    assert_eq!(owner.revive_failed().await, Ok(LoginUnitRevival::Idle));
     assert_eq!(owner.reset_failed().await, Ok(()));
 
     // Foreign unit file: never queried, never started.
     std::fs::create_dir_all(root.join("default.target.wants")).unwrap();
     std::fs::write(&unit_file, "[Unit]\nDescription=User custom service\n\n[Service]\nExecStart=/opt/custom\n")
         .unwrap();
-    assert_eq!(owner.revive_failed().await, Ok(false));
+    assert_eq!(owner.revive_failed().await, Ok(LoginUnitRevival::Idle));
     assert_eq!(owner.reset_failed().await, Ok(()));
     std::fs::remove_file(&unit_file).unwrap();
 
     // Owned unit file without the wants link: entry() reports Absent, systemd is never queried.
     owner.write_artifact(&launch).unwrap();
-    assert_eq!(owner.revive_failed().await, Ok(false));
+    assert_eq!(owner.revive_failed().await, Ok(LoginUnitRevival::Idle));
     assert_eq!(owner.reset_failed().await, Ok(()));
 
     // A macOS plist owner (no systemd) is never revived.
     let plist = Owner { spec: super::SERVER_SPEC, file: root.join("server.plist"), wanted: None };
     plist.install(&launch).await.unwrap();
-    assert_eq!(plist.revive_failed().await, Ok(false));
+    assert_eq!(plist.revive_failed().await, Ok(LoginUnitRevival::Idle));
     assert_eq!(plist.reset_failed().await, Ok(()));
 
     let _ = std::fs::remove_dir_all(&root);
