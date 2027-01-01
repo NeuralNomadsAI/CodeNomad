@@ -1,0 +1,312 @@
+/// Installs and updates OpenCode without Node nor npm, in the layout `npm install --global` gives it.
+/// The new package is complete and has run before it takes the place of the old one, which is kept.
+namespace cn.server.opencode
+
+const LOCK: str = ".codenomad-opencode-install.lock"
+const PREVIOUS: str = ".codenomad-opencode-previous"
+
+/// Why nothing was installed: `code` is what the interface knows, `why` goes to the log.
+pub struct Unfit { pub code: str = "upgrade_failed", pub why: str }
+
+pub fn Unfit.status(u: Unfit) -> u16 {
+    if ["installation_busy", "installation_in_use", "unsupported_binary", "legacy_replacement_required"].any({ c => c == u.code }) { return 409 }
+    if u.code == "binary_unavailable" { 422 } else { 502 }
+}
+fn unfit(r: Refusal) -> Unfit { Unfit { why: r.text() } }
+
+/// The OpenCode 1 the user agreed to replace, as they saw it.
+@derive(Eq)
+pub struct Consent { pub path: str, pub version: str }
+
+fn is_agreed(old: Legacy, consent: Option<Consent>) -> bool {
+    match consent { .Some(c) => key_of_path(c.path) == key_of_path(old.command) && c.version == old.version, .None => false }
+}
+
+/// A private folder of the installer: the next one removes it when it is left behind.
+fn Prefix.staging(p: Prefix) -> str needs { std.sys.Fs, std.sys.Random } fails { Unfit } {
+    let dir = within(p.root, [".codenomad-npm-${std.enc.hex_str(std.sys.Random.bytes(16) ?? [])}"])
+    std.sys.Fs.create_dir(dir) catch { _ => fail Unfit { why: "Cannot create the OpenCode installer folder" } }
+    dir
+}
+fn drop_tree(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
+
+/// Takes the installation of `p` from every other CodeNomad of this computer: the file to remove at
+/// the end. One that is there already is never taken.
+fn Prefix.lock(p: Prefix) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Unfit } {
+    std.sys.Fs.make_dir_all(p.root) catch { _ => fail Unfit { why: "Cannot create the npm prefix" } }
+    let lock = within(p.root, [LOCK])
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(lock), .CreateNew, 384) catch { e =>
+        fail if e.kind is .Exists { Unfit { code: "installation_busy", why: "OpenCode installation lock exists: $lock" } } else { Unfit { why: "Cannot create the OpenCode installation lock" } }
+    }
+    std.sys.Fs.write_all(fd, "{\"pid\":${std.sys.Process.pid()},\"started\":\"${std.time.format_rfc3339(std.sys.Clock.wall())}\"}") ?? ()
+    std.sys.Fs.close_quiet(move fd)
+    for f in std.sys.Fs.list(p.root) ?? [] {
+        if f.kind is .Dir && (f.name.starts_with(".codenomad-npm-") || f.name.starts_with(".codenomad-upgrade-")) { drop_tree(within(p.root, [f.name.clone()])) }
+    }
+    lock
+}
+
+/// Windows cannot replace a program that runs.
+fn must_be_free(program: str) needs { std.sys.Fs } fails { Unfit } {
+    if !std.os.windows() { return }
+    let fd = std.sys.Fs.open(program, .ReadWrite) catch { e => {
+        if e.kind is .NotFound { return }
+        fail Unfit { code: "installation_in_use", why: "The OpenCode executable is in use or not writable" }
+    } }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// The terminal commands a package declares.
+fn commands_of(package: str) -> Vec<str> needs { std.sys.Fs } fails { Unfit } {
+    let doc = std.json.Value.parse_bytes(manifest(package)) catch { _ => fail Unfit { why: "Invalid OpenCode package manifest" } }
+    let bin = cn.server.settings.at(doc, "bin")
+    let names = cn.server.settings.keys_of(bin)
+    if names.is_empty() { fail Unfit { why: "OpenCode package does not declare a binary" } }
+    for n in names { if cn.server.settings.text_of(bin, n) != Option.Some(DECLARED.clone()) { fail Unfit { why: "Unexpected OpenCode package binary" } } }
+    names
+}
+
+fn Prefix.must_be_vacant(p: Prefix, names: Vec<str>) needs { std.sys.Fs } fails { Unfit } {
+    for n in names {
+        if n.is_empty() || n.contains("/") || n.contains("\\") || n.contains(":") || n.contains(".") { fail Unfit { why: "Invalid OpenCode command name" } }
+        if p.occupied(n).is_some() { fail Unfit { why: "The OpenCode terminal command is occupied" } }
+    }
+}
+
+/// Puts the complete package `staged` in place; the current one becomes the previous one. Renames
+/// only, so a running OpenCode keeps its program, and a step that fails gives back what it moved.
+fn Prefix.swap(p: Prefix, staged: str, staging: str) needs { std.sys.Fs } fails { Unfit } {
+    let why = Unfit { why: "Cannot replace the OpenCode installation" }
+    let current = p.package()
+    let previous = within(p.root, [PREVIOUS])
+    let parked = within(staging, ["replaced-previous"])
+    std.sys.Fs.make_dir_all(cn.server.settings.parent_of(current)) catch { _ => fail why }
+    let had = is_taken(current)
+    let older = had && is_taken(previous)
+    if older { std.sys.Fs.rename(previous, parked) catch { _ => fail why } }
+    if had { std.sys.Fs.rename(current, previous) catch { _ => {
+        if older { std.sys.Fs.rename(parked, previous) ?? () }
+        fail why
+    } } }
+    std.sys.Fs.rename(staged, current) catch { _ => {
+        if had { std.sys.Fs.rename(previous, current) ?? () }
+        if older { std.sys.Fs.rename(parked, previous) ?? () }
+        fail why
+    } }
+}
+
+/// npm's commands for every name of the package. A companion script someone edited stays.
+fn Prefix.publish(p: Prefix, names: Vec<str>) needs { std.sys.Fs } fails { Unfit } {
+    p.must_be_vacant(names)?
+    let why = Unfit { why: "Cannot publish the OpenCode terminal command" }
+    std.sys.Fs.make_dir_all(p.commands()) catch { _ => fail why }
+    for n in names {
+        if !std.os.windows() {
+            if !is_taken(p.command(n)) { std.sys.Fs.symlink(LINK, p.command(n)) catch { _ => fail why } }
+            continue
+        }
+        if !is_taken(p.command(n)) { std.sys.Fs.write_atomic(p.command(n), cmd_script(WINDOWS_TARGET)) catch { _ => fail why } }
+        let target = WINDOWS_TARGET.replace("\\", "/")
+        for (file, text) in [("$n.ps1", ps1_script(target)), (n.clone(), sh_script(target))] {
+            let path = within(p.commands(), [file.clone()])
+            if !is_taken(path) || is_companion(path, p.binary()) { std.sys.Fs.write_atomic(path, text) catch { _ => fail why } }
+        }
+    }
+}
+
+/// The programs a running OpenCode 1 may hold: its own, and those of its platform packages.
+fn old_programs(package: str) -> Vec<str> needs { std.sys.Fs } {
+    let folders: Vec<str> = [within(package, ["bin"])]
+    for f in std.sys.Fs.list(within(package, ["node_modules"])) ?? [] {
+        let rest = if f.name.starts_with("opencode-") { f.name[9..f.name.len()].clone() } else { "" }
+        if f.kind is .Dir && !rest.is_empty() && all_bytes(rest, { b => (b >= 'a' && b <= 'z') || is_digit(b) || b == '-' }) { folders.push(within(package, ["node_modules", f.name.clone(), "bin"])) }
+    }
+    let out: Vec<str> = []
+    for d in folders { for f in std.sys.Fs.list(d) ?? [] { if f.kind is .File && out.len() < 64 { out.push(within(d, [f.name.clone()])) } } }
+    out
+}
+
+/// Removes the OpenCode 1 `old` of npm: its package first, by a rename that fails while it runs, then
+/// npm's own commands for it.
+fn Prefix.remove_old(p: Prefix, old: Legacy) needs { std.sys.Fs, std.sys.Random } fails { Unfit } {
+    let package = within(p.modules(), [LEGACY])
+    let programs = old_programs(package)
+    for x in programs { must_be_free(x)? }
+    let staging = p.staging()?
+    let parked = within(staging, ["legacy-opencode-ai"])
+    let code = "legacy_partially_removed"
+    std.sys.Fs.rename(package, parked) catch { e => {
+        drop_tree(staging)
+        fail p.not_removed(old, programs, e.kind)
+    } }
+    let scripts: Vec<str> = [old.command.clone()]
+    if std.os.windows() { for f in ["opencode.ps1", "opencode"] {
+        let path = within(p.commands(), [f.clone()])
+        if is_companion(path, old.binary) { scripts.push(path) }
+    } }
+    for script in scripts {
+        std.sys.Fs.remove(script) catch { e => if !(e.kind is .NotFound) {
+            std.sys.Fs.rename(parked, package) ?? ()
+            drop_tree(staging)
+            fail p.not_removed(old, programs, e.kind)
+        } }
+    }
+    let why = Unfit { code, why: "Could not completely remove the OpenCode 1.x package" }
+    std.sys.Fs.remove_tree(staging) catch { _ => fail why }
+    if is_taken(package) { fail why }
+}
+
+/// Why `old` stays, and whether all of it is still there.
+fn Prefix.not_removed(p: Prefix, old: Legacy, programs: Vec<str>, kind: std.sys.IoKind) -> Unfit needs { std.sys.Fs } {
+    let whole = legacy_at(old.command, p).is_some()
+    for x in programs { if !is_taken(x) { whole = false } }
+    if !whole { return Unfit { code: "legacy_partially_removed", why: "Removing OpenCode 1.x failed after changing the installation" } }
+    // 16 is a busy file, 32 and 33 a shared or locked one.
+    let held = match kind { .Denied | .NotPermitted => true, .Other { code } => code == 16 || code == 32 || code == 33, _ => false }
+    if held { return Unfit { code: "installation_in_use", why: "OpenCode 1.x is in use or not writable; it is still installed" } }
+    Unfit { why: "Removing OpenCode 1.x failed; it is still installed ($kind)" }
+}
+
+/// `cli` in `staging`: `@opencode/cli` at `version`, with the first platform package whose program
+/// runs and says it is that version. Returns the commands it declares.
+fn Host.stage(h: Host, p: Prefix, version: str, staging: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Unfit } {
+    let npm = h.npm(p)
+    let root = within(staging, ["cli"])
+    std.sys.Fs.make_dir_all(within(root, ["bin"])) catch { _ => fail Unfit { why: "Cannot write the OpenCode package" } }
+    npm.bring(CLI, version, within(staging, ["cli.tgz"]), [("package.json", within(root, ["package.json"]))]) catch { r => fail unfit(r) }
+    let said = manifest(root)
+    if cn.server.opencode_wire.json.str_or(said, ["name"], "") != CLI || cn.server.opencode_wire.json.str_or(said, ["version"], "") != version {
+        fail Unfit { why: "The OpenCode package does not match its registry version" }
+    }
+    let names = commands_of(root)?
+    let doc = std.json.Value.parse_bytes(said) catch { _ => fail Unfit { why: "Invalid OpenCode package manifest" } }
+    let list: Vec<str> = candidates(cn.server.settings.keys_of(cn.server.settings.at(doc, "optionalDependencies")), h.platform()) catch { r => fail unfit(r) }
+    let program = within(root, ["bin", "opencode.exe"])
+    let tried: Vec<str> = []
+    for name in list {
+        let pinned = cn.server.opencode_wire.json.str_or(said, ["optionalDependencies", name.clone()], "")
+        if !is_exact(pinned) { continue }
+        let short = if name.starts_with("@opencode/") { name[10..name.len()].clone() } else { "" }
+        if short.is_empty() || short.contains("/") || short.contains("\\") || short.contains(".") { fail Unfit { why: "Invalid OpenCode platform package" } }
+        tried.push("\"$name\"")
+        let file = if std.os.windows() { "opencode.exe" } else { "opencode" }
+        let folder = within(root, ["node_modules", "@opencode", short.clone()])
+        let binary = within(folder, ["bin", file.clone()])
+        std.sys.Fs.make_dir_all(within(folder, ["bin"])) catch { _ => fail Unfit { why: "Cannot write the OpenCode package" } }
+        let got = try {
+            npm.bring(name, pinned, within(staging, ["$short.tgz"]), [("package.json", within(folder, ["package.json"])), ("bin/$file", binary.clone())])?
+            place(binary, program)?
+        }
+        match got {
+            // Never passed over for another one.
+            .Err(r) => if is_tampered(r) { fail unfit(r) }
+            .Ok(_) => if h.probe(program).version == Option.Some(version.clone()) { return names }
+        }
+        std.sys.Fs.remove(program) ?? ()
+        drop_tree(within(root, ["node_modules"]))
+    }
+    fail Unfit { why: "Failed to install OpenCode. Try manually installing ${std.text.join(tried, " or ")}." }
+}
+
+/// The same file twice, as npm's package does it, or a copy where that cannot be.
+fn place(source: str, target: str) needs { std.sys.Fs } fails { Refusal } {
+    let linked = try std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(target))
+    if linked is .Err(_) { let _ = std.sys.Fs.copy_file(source, target) catch { _ => fail failed("Cannot place the OpenCode binary") } }
+}
+
+/// At least `version` in `p`, never an older one. Returns the installed version.
+fn Host.install_in(h: Host, p: Prefix, version: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Unfit } {
+    let probe = h.probe(p.binary())
+    let has = if probe.valid { probe.version ?? "unknown" } else { "" }
+    if has.is_empty() {
+        // The manifest can rule out an older release; it does not prove that the program works.
+        let said = manifest(p.package())
+        let left = if cn.server.opencode_wire.json.str_or(said, ["name"], "") == CLI { cn.server.opencode_wire.json.str_or(said, ["version"], "") } else { "" }
+        let sound = if left.is_empty() { !is_taken(p.binary()) } else { is_comparable(left) && !is_newer(left, version) }
+        if !sound { fail Unfit { why: "Cannot safely replace the installed OpenCode version" } }
+    } else if !is_comparable(has) { fail Unfit { why: "Cannot replace an unverified OpenCode version automatically" } }
+    let target = if is_exact(has) && is_newer(has, version) { has.clone() } else { version.clone() }
+    let published = p.launcher().is_some()
+    // Since 2.0.15 OpenCode lets its running program be replaced.
+    let replaceable = published && has != target && is_exact(has) && !is_newer("2.0.15", has)
+    if (has != target || !published) && !replaceable { must_be_free(p.binary())? }
+
+    let names: Vec<str> = []
+    if has == target { names = commands_of(p.package())? } else {
+        let staging = p.staging()?
+        defer drop_tree(staging)
+        names = h.stage(p, target, staging)?
+        p.must_be_vacant(names)?
+        p.swap(within(staging, ["cli"]), staging)?
+    }
+    p.publish(names)?
+    let now = h.probe(p.binary()).version ?? ""
+    if !is_exact(now) || is_newer(target, now) { fail Unfit { why: "Installed OpenCode version verification failed" } }
+    now
+}
+
+fn unagreed() -> Unfit { Unfit { code: "legacy_replacement_required", why: "Replacing OpenCode 1.x requires explicit confirmation of the current installation" } }
+
+/// Installs at least `version` where the plan says, and returns that prefix. An OpenCode 1 there is
+/// replaced only when `consent` names it, which is checked again under the lock.
+fn Connection.install(c: Connection, version: str, consent: Option<Consent>) -> Prefix needs { cn.server.Machine } fails { Unfit } {
+    if !is_exact(version) { fail Unfit { why: "Installation requires an exact stable OpenCode version" } }
+    if below_minimum(version) { fail unfit(Refusal.Unsupported { actual: version.clone(), reason: "native_contract" }) }
+    let first = c.plan(false)
+    let .Some(p) = first.prefix.clone() else { fail Unfit { why: "No writable npm installation for OpenCode" } }
+    if first.legacy is .Some(old) { if !is_agreed(old, consent) { fail unagreed() } }
+    let lock = p.lock()?
+    defer std.sys.Fs.remove(lock) ?? ()
+    let now = c.plan(false)
+    if now.prefix != Option.Some(p.clone()) { fail Unfit { why: "The OpenCode installation changed; check its status again" } }
+    if now.legacy is .Some(old) {
+        if !is_agreed(old, consent) { fail unagreed() }
+        p.remove_old(old)?
+        let _ = c.host.install_in(p, version) catch { u => {
+            if u.code == "installation_in_use" { fail u }
+            fail Unfit { code: "legacy_removed_install_failed", why: "OpenCode 1.x was removed, but installing OpenCode 2 failed: ${u.why}" }
+        } }
+    } else { let _ = c.host.install_in(p, version)? }
+    p
+}
+
+/// Brings the OpenCode in use to the newest release, and returns the version it then has. One at a time.
+pub fn Connection.upgrade(c: Connection, consent: Option<Consent>) -> str needs { cn.server.Machine } fails { Unfit } {
+    while !c.updating.acquire() { std.sys.Clock.sleep(std.time.millis(50)) }
+    defer c.updating.release()
+    let s = c.selected()
+    let plan = c.plan(false)
+    let probe = c.host.probe(s.path)
+    let is_foreign = match plan.foreign { .Some(f) => f.command == s.path, .None => false }
+    let is_old = match plan.legacy { .Some(l) => l.command == s.path && plan.prefix.is_some(), .None => false }
+    // One that cannot run is replaced, or another goes beside it: never repaired in place.
+    if !probe.valid && !probe.missing && !(s.default && (is_foreign || is_old)) { fail Unfit { code: "binary_unavailable", why: "Unable to read OpenCode version" } }
+    let has = if probe.valid { probe.version ?? "unknown" } else { "" }
+    let user = c.host.npm_prefix() ?? fail Unfit { why: "No user npm prefix" }
+    let newest = c.host.newest(plan.prefix ?? user) catch { r => fail Unfit { code: "update_check_failed", why: r.text() } }
+    if below_minimum(newest) { fail unfit(Refusal.Unsupported { actual: newest, reason: "native_contract" }) }
+    if !has.is_empty() && !is_comparable(has) { fail Unfit { code: "unsupported_binary", why: "Cannot order this custom OpenCode version for an automatic update" } }
+    if !has.is_empty() && !is_newer(newest, has) && s.source != "user" { return has }
+    if !s.default || is_wsl(s.path) || plan.prefix.is_none() { fail Unfit { code: "unsupported_binary", why: "Automatic updates require the default command and a writable npm installation" } }
+    if plan.legacy is .Some(old) { if consent != Option.Some(Consent { path: old.command.clone(), version: old.version.clone() }) { fail unagreed() } }
+    let target = if is_exact(has) && is_newer(has, newest) { has } else { newest.clone() }
+    let p = c.install(target, consent)?
+    c.host.register_path(p.commands()) catch { r => fail unfit(r) }
+    c.registered.store(true, .Relaxed)
+    let now = c.host.probe(c.host.locate(c.default().path)).version ?? ""
+    if !is_exact(now) || below_minimum(now) || is_newer(target, now) {
+        fail Unfit { code: "upgrade_verification_failed", why: "OpenCode reported $target, but the configured binary is $now instead of $newest" }
+    }
+    c.adopt(c.selected().path)
+    now
+}
+
+/// The `replaceLegacy` of a request: exactly the path and version the user saw.
+fn consent_of(body: std.json.Value) -> Option<Consent> {
+    let v = cn.server.settings.at(body, "replaceLegacy")
+    if !v.is_object() || cn.server.settings.keys_of(v).len() != 2 { return .None }
+    let path = cn.server.settings.text_of(v, "path") ?? return .None
+    let version = cn.server.settings.text_of(v, "version") ?? return .None
+    if path.is_empty() || std.utf16.utf8_to_utf16(path).len() > 4096 || !is_exact(version) { return .None }
+    .Some(Consent { path, version })
+}

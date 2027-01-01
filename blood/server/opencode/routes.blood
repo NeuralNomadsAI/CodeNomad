@@ -27,7 +27,18 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Get, "/api/opencode/update") {
         // `local` leaves the registry alone, for a client that only waits for the service to change.
         let local = ex.field("local") == Option.Some("1")
-        ex.json(200, app.opencode.status(app.opencode.plan(!local && ex.field("recheck") == Option.Some("1")), .None, !local))
+        let plan = app.opencode.plan(!local && ex.field("recheck") == Option.Some("1"))
+        ex.json(200, if local { app.opencode.status(plan, .None, false) } else { app.opencode.checked_status(plan) })
+        return true
+    }
+    if ex.on(.Post, "/api/opencode/update") {
+        match try app.opencode.upgrade(consent_of(asked(mut ex)?)) {
+            .Ok(version) => ex.json(200, "{\"success\":true,\"version\":${std.json.encode(version)}}")
+            .Err(u) => {
+                std.sys.Stdio.eprintln("Failed to update OpenCode: ${u.why}")
+                ex.json(u.status(), "{\"error\":\"${u.code}\",\"success\":false}")
+            }
+        }
         return true
     }
     if ex.on(.Post, "/api/opencode/service") {

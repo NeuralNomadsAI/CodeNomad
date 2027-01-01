@@ -1,0 +1,220 @@
+namespace cn.server.opencode
+
+/// An archive of npm holding `entries`: a path, what is there, and its kind.
+fn tgz(entries: Vec<(str, str, tar.Kind)>) -> Vec<u8> {
+    let w = tar.Writer.for_format(.Pax, tar.Options.raw())
+    let out: Vec<u8> = []
+    for e in entries {
+        let h = tar.Header.file(e.0, e.1.len())
+        h.kind = e.2
+        if !(e.2 is .Regular) { h.link = "elsewhere"; h.size = 0 }
+        w.write_entry(h, if e.2 is .Regular { e.1 } else { "" }, mut out) ?? ()
+    }
+    w.finish(mut out) ?? ()
+    std.compress.gzip.compress(out)
+}
+fn sri(bytes: [u8]) -> str { "sha512-${std.enc.base64_str(std.crypto.sha512(bytes), .Standard)}" }
+fn outcome<T>(r: Result<T, Refusal>) -> str { match r { .Ok(_) => "done", .Err(x) => x.text() } }
+fn told<T>(r: Result<T, Unfit>) -> str { match r { .Ok(_) => "done", .Err(u) => u.code.clone() } }
+
+fn unpacked(dir: str, bytes: Vec<u8>, wanted: Vec<(str, str)>) -> str needs { std.sys.Fs } {
+    let file = within(dir, ["p.tgz"])
+    std.sys.Fs.write(file, bytes) ?? ()
+    let fd = std.sys.Fs.open(file, .Read) ?? return "unreadable"
+    let out = outcome(try extract(fd, wanted))
+    std.sys.Fs.close_quiet(move fd)
+    out
+}
+
+test "only the named regular files leave a package, and a link or an unsafe path refuses all of it" {
+    provide { Real } {
+        let dir = scratch("extract")
+        let (json, bin) = (within(dir, ["package.json"]), within(dir, ["opencode"]))
+        let long = "package/${std.text.repeat("d", 90)}/${std.text.repeat("e", 90)}"
+        let good = tgz([("package/README", "x", .Regular), (long, "long", .Regular), ("./package//./package.json", "{}", .Regular), ("package/bin/opencode", std.text.repeat("BIN", 700_000), .Regular)])
+        std.test.assert_eq_str("good", unpacked(dir, good, [("package.json", json.clone()), ("bin/opencode", bin.clone())]), "done")
+        assert read(dir, "package.json") == "{}" && read(dir, "opencode").len() == 2_100_000 && !is_taken(within(dir, ["README"]))
+        std.sys.Fs.remove(json)?
+        for (path, kind, want) in [("package/bin/opencode", tar.Kind.Symlink, "link or special file"), ("package/bin/opencode", .Hardlink, "link or special file"), ("package/../../escape", .Regular, "path"), ("package", .Regular, "path")] {
+            std.test.assert_eq_str(path, unpacked(dir, tgz([(path.clone(), "x", kind)]), [("package.json", json.clone())]), "Unsafe OpenCode package ($want)")
+        }
+        std.test.assert_eq_str("absent", unpacked(dir, tgz([("package/other", "x", .Regular)]), [("package.json", json.clone())]), "The OpenCode package has no package.json")
+        std.test.assert_eq_str("cut", unpacked(dir, good[0..good.len() / 2].to_vec(), [("nothing", json.clone())]), "Unsafe OpenCode package (truncated)")
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a download is kept only when it is what the registry declares, and credentials reach that registry" {
+    provide { Real } {
+        let dir = scratch("download")
+        let bytes = tgz([("package/package.json", "{\"a\":1}", .Regular)])
+        let fake = cn.server.opencode_wire.Fake.new([("/x.tgz", cn.server.opencode_wire.Told { bytes: bytes.clone() })])
+        let base = Host.read("")
+        let seen = fake.run({ e =>
+            let n = Npm { env: base.clone() }
+            n.read("${e.url[5..e.url.len()]}/:_authToken=secret-token\n")
+            let out: Vec<str> = []
+            for sri in [sri(bytes), sri([]), "sha1-abc", "sha512-short"] {
+                let release = "{\"name\":\"@opencode/cli-x\",\"dist\":{\"tarball\":\"${e.url}/x.tgz\",\"integrity\":\"$sri\"}}"
+                std.sys.Fs.remove(within(dir, ["package.json"])) ?? ()
+                out.push("${outcome(try n.unpack(release, within(dir, ["x.tgz"]), [("package.json", within(dir, ["package.json"]))]))}|${read(dir, "package.json")}|${is_taken(within(dir, ["x.tgz"]))}")
+            }
+            out
+        })
+        std.test.assert_eq_str("good", seen[0], "done|{\"a\":1}|false")
+        std.test.assert_eq_str("tampered", seen[1], "integrity_mismatch: @opencode/cli-x does not match its registry integrity||false")
+        for i in 2..4u64 { std.test.assert_eq_str("undeclared", seen[i], "The registry package has no sha512 integrity||false") }
+        assert fake.asked().len() == 2 && fake.asked()[0].header("authorization") == "Bearer secret-token"
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "the platform packages are tried in the order of OpenCode's own installer" {
+    let all: Vec<str> = []
+    for n in ["windows-x64", "windows-x64-baseline", "windows-arm64", "linux-x64", "linux-x64-baseline", "linux-x64-musl", "linux-x64-baseline-musl", "linux-arm64", "linux-arm64-musl", "darwin-x64", "darwin-x64-baseline", "darwin-arm64"] { all.push("@opencode/cli-$n") }
+    for (system, cpu, musl, want) in [
+        ("windows", "x64", false, "windows-x64 windows-x64-baseline"), ("windows", "arm64", false, "windows-arm64 windows-x64-baseline windows-x64")
+        ("linux", "x64", true, "linux-x64-musl linux-x64-baseline-musl linux-x64 linux-x64-baseline"), ("linux", "arm64", false, "linux-arm64 linux-arm64-musl")
+        ("darwin", "arm64", false, "darwin-arm64")
+    ] { std.test.assert_eq_str("$system $cpu", std.text.join(candidates(all, Platform { system: system.clone(), cpu: cpu.clone(), musl }) ?? [], " ").replace("@opencode/cli-", ""), want) }
+    std.test.assert_eq_str("none", outcome(try candidates([], Platform { system: "linux", cpu: "x64" })), "OpenCode does not provide a binary for linux-x64")
+}
+
+test "a new package takes the place of the old one, which is kept" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("swap")
+        let p = Prefix { root: within(dir, ["prefix"]) }
+        std.sys.Fs.make_dir_all(p.root)?
+        for version in ["2.4.0", "2.5.0", "2.6.0"] {
+            let staging = p.staging() catch { u => { std.test.assert_eq_str("staging", u.why, ""); return } }
+            file(within(staging, ["cli", "package.json"]), "{\"name\":\"$CLI\",\"version\":\"$version\"}")
+            assert told(try p.swap(within(staging, ["cli"]), staging)) == "done"
+        }
+        assert manifest(p.package()).contains("2.6.0") && manifest(within(p.root, [PREVIOUS])).contains("2.5.0")
+        // The folders left by an interrupted installer go with the next one.
+        let lock = p.lock() catch { u => { std.test.assert_eq_str("lock", u.why, ""); return } }
+        assert (std.sys.Fs.list(p.root)?).all({ f => !f.name.starts_with(".codenomad-npm-") })
+        assert told(try p.lock()) == "installation_busy"
+        std.sys.Fs.remove(lock)?
+        assert told(try p.lock()) == "done"
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "npm's commands are written for OpenCode 2, except over a script someone edited" {
+    provide { Real } {
+        let dir = scratch("publish")
+        let p = Prefix { root: within(dir, ["prefix"]) }
+        install(p)
+        file(p.binary(), "program")
+        if std.os.windows() {
+            let target = WINDOWS_TARGET.replace("\\", "/")
+            file(within(p.commands(), ["opencode.ps1"]), ps1_script(target).replace("# Support pipeline input", "$$env:MINE = 1\n# Support pipeline input"))
+            file(within(p.commands(), ["opencode2"]), "$SH_FIRST$SH_V5$SH_BODY".replace("@T", target))
+            assert told(try p.publish(["opencode", "opencode2"])) == "done"
+            assert is_npm_script(read(p.commands(), "opencode.cmd")) && read(p.commands(), "opencode.ps1").contains("MINE")
+            assert read(p.commands(), "opencode2") == sh_script(target) && read(p.commands(), "opencode2.ps1") == ps1_script(target)
+        } else {
+            assert told(try p.publish(["opencode", "opencode2"])) == "done"
+            assert is_launcher(p.command("opencode"), p)
+        }
+        assert told(try p.publish(["../x"])) == "upgrade_failed"
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "an OpenCode 1 is removed whole with npm's own commands, or not at all while it runs" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("remove-old")
+        let p = Prefix { root: within(dir, ["prefix"]) }
+        install_old(p, "1.15.1")
+        let package = within(p.modules(), [LEGACY])
+        let program = within(package, ["node_modules", "opencode-windows-x64", "bin", "opencode.exe"])
+        file(program, "nested")
+        file(within(package, ["node_modules", "unrelated", "bin", "tool.exe"]), "other")
+        let .Some(old) = legacy_at(p.command("opencode"), p) else { assert false; return }
+        assert is_agreed(old, .Some(Consent { path: old.command.clone(), version: "1.15.1" })) && !is_agreed(old, .Some(Consent { path: old.command.clone(), version: "1.15.0" })) && !is_agreed(old, .None)
+        let programs = old_programs(package)
+        assert programs.len() == 2 && programs.contains(program) && programs.contains(old.binary)
+        if std.os.windows() {
+            let target = "node_modules/opencode-ai/bin/opencode.exe"
+            file(within(p.commands(), ["opencode.ps1"]), "$PS1_HEAD$PS1_NODE".replace("@T", target))
+            file(within(p.commands(), ["opencode"]), sh_script(target).replace("\nexec ", "\nexport MINE=1\nexec "))
+            let _ = std.sys.Fs.copy_file(within(std.sys.Env.var("SystemRoot") ?? "", ["System32", "ping.exe"]), program)?
+            let cmd = std.sys.command(program)
+            for a in ["-n", "30", "127.0.0.1"] { std.sys.arg(mut cmd, a) }
+            let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })?
+            let refused = told(try p.remove_old(old))
+            std.sys.IoChild.abort(move child)
+            std.test.assert_eq_str("running", refused, "installation_in_use")
+            assert legacy_at(old.command, p) == Option.Some(old.clone())
+            // Windows lets go of a program some time after its end.
+            for _ in 0..100u64 { if (try must_be_free(program)) is .Ok(_) { break }; std.sys.Clock.sleep(std.time.millis(50)) }
+        }
+        std.test.assert_eq_str("removed", told(try p.remove_old(old)), "done")
+        assert !is_taken(package) && !is_taken(old.command)
+        if std.os.windows() { assert !is_taken(within(p.commands(), ["opencode.ps1"])) && read(p.commands(), "opencode").contains("MINE") }
+        assert (std.sys.Fs.list(p.root)?).all({ f => !f.name.starts_with(".codenomad-") })
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a broken installation is repaired at its own release, never replaced by an older one" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("repair")
+        let p = Prefix { root: within(dir, ["prefix"]) }
+        install(p)
+        let old = Prefix { root: within(dir, ["old"]) }
+        install_old(old, "1.15.1")
+        let fake = cn.server.opencode_wire.Fake.new([("/@opencode%2Fcli", cn.server.opencode_wire.Told { body: "{\"dist-tags\":{\"latest\":\"2.9.0\"}}" })])
+        let base = Host.read("")
+        let seen = fake.run({ e =>
+            file(within(dir, ["home", ".npmrc"]), "@opencode:registry=${e.url}\n")
+            let h = Host { env: [("npm_config_prefix", p.root.clone()), ("npm_config_userconfig", within(dir, ["home", ".npmrc"])), ("SystemRoot", base.var("SystemRoot") ?? ""), ("PATH", p.commands())], cwd: dir.clone(), temp: dir.clone() }
+            let c = Connection.new(h.clone(), "", false)
+            let out: Vec<str> = []
+            out.push("${told(try c.install("2.6.7", .None))} ${fake.asked().len()}")
+            out.push("${told(try c.install("2.7.1", .None))} ${fake.asked().len()}")
+            let newest = h.newest(p) catch { r => r.text() }
+            out.push(newest)
+            // Nothing is installed where the lock is held, nor over an OpenCode 1 without the user's word.
+            file(within(p.root, [LOCK]), "{}")
+            out.push(told(try c.install("2.7.1", .None)))
+            c.close()
+            let legacy = Connection.new(Host { env: [("npm_config_prefix", old.root.clone()), ("PATH", old.commands())], cwd: dir.clone(), temp: dir.clone() }, "", false)
+            out.push(told(try legacy.install("2.7.1", .Some(Consent { path: old.command("opencode"), version: "1.15.0" }))))
+            legacy.close()
+            out
+        })
+        std.test.assert_eq_str("seen", std.text.join(seen, "|"), "upgrade_failed 0|upgrade_failed 1|2.9.0|installation_busy|legacy_replacement_required")
+        assert manifest(p.package()).contains("2.7.1") && legacy_at(old.command("opencode"), old).is_some()
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+fn agreed(body: str) -> Option<Consent> { consent_of(std.json.Value.parse_bytes(body) ?? .Null) }
+
+test "consent to replace OpenCode 1 is its exact path and version" {
+    assert agreed("{\"replaceLegacy\":{\"path\":\"/bin/opencode\",\"version\":\"1.15.1\"}}") == Option.Some(Consent { path: "/bin/opencode", version: "1.15.1" })
+    for bad in [
+        "null", "{}", "{\"replaceLegacy\":null}", "{\"replaceLegacy\":{\"path\":\"\",\"version\":\"1.15.1\"}}", "{\"replaceLegacy\":{\"path\":\"${std.text.repeat("a", 4097)}\",\"version\":\"1.15.1\"}}"
+        "{\"replaceLegacy\":{\"path\":\"/x\",\"version\":\"v1.15.1\"}}", "{\"replaceLegacy\":{\"path\":\"/x\",\"version\":\"1.15.1\",\"extra\":true}}"
+    ] { assert agreed(bad).is_none() }
+}
+
+test "the PATH of terminals is written quoted, once, in the profiles of the user's shell" {
+    provide { Real } {
+        assert windows_path_script("C:\\O'’Brien\\npm").contains("$$bin = 'C:\\O''’’Brien\\npm'\n")
+        let dir = scratch("path")
+        let h = Host { env: [("HOME", dir.clone()), ("SHELL", "/bin/bash")] }
+        file(within(dir, [".bash_profile"]), "mine\n")
+        for bad in ["/x\ny", "/x\ry", "/x\0y"] { assert outcome(try h.register_path(bad)) != "done" }
+        for _ in 0..2u64 { for f in h.profiles("/home/o'x/bin") ?? [] { add_line(f.0, f.1) ?? () } }
+        let line = "case \":$$PATH:\" in *:'/home/o'\\''x/bin':*) ;; *) export PATH=\"$$PATH\":'/home/o'\\''x/bin' ;; esac"
+        for name in [".profile", ".bashrc"] { std.test.assert_eq_str(name, read(dir, name), "\n# OpenCode user installation PATH (CodeNomad)\n$line\n") }
+        assert read(dir, ".bash_profile").starts_with("mine\n\n#") && !is_taken(within(dir, [".bash_login"]))
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

@@ -1,0 +1,72 @@
+/// The folder of npm's commands in the PATH of the user's terminals.
+namespace cn.server.opencode
+
+const MANUAL: str = "Register the OpenCode installation directory in this shell's PATH manually"
+const NOT_REGISTERED: str = "Could not register the user terminal PATH"
+
+/// Adds `folder` to the user's PATH in the registry, whose variables stay unexpanded, then tells the
+/// open programs. PowerShell takes the typographic quotes as quotes too.
+fn windows_path_script(folder: str) -> str {
+    let quoted = folder.clone()
+    for q in ["'", "\u{2018}", "\u{2019}", "\u{201a}", "\u{201b}"] { quoted = quoted.replace(q, "$q$q") }
+    r#"$ErrorActionPreference = 'Stop'
+$bin = '@F'
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+try {
+  $raw = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+  $found = @($raw -split ';' | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $bin.TrimEnd('\') }).Count -gt 0
+  if (-not $found) { $key.SetValue('Path', (($raw.TrimEnd(';') + ';' + $bin).TrimStart(';')), $kind) }
+} finally { $key.Dispose() }
+Add-Type -Namespace CodeNomad -Name EnvironmentBroadcast -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.UIntPtr w, string l, uint f, uint t, out System.UIntPtr r);'
+$result = [UIntPtr]::Zero
+[void][CodeNomad.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$result)
+"#.replace("@F", quoted)
+}
+
+/// The profiles of the user's shell and the line each needs.
+fn Host.profiles(h: Host, folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Refusal } {
+    let home = h.var("HOME") ?? fail failed(MANUAL)
+    let shell = name_of(h.var("SHELL") ?? (if std.os.target() is .MacOs { "/bin/zsh" } else { "/bin/bash" }))
+    let quoted = "'${folder.replace("'", "'\\''")}'"
+    let line = "case \":$$PATH:\" in *:$quoted:*) ;; *) export PATH=\"$$PATH\":$quoted ;; esac"
+    let out: Vec<(str, str)> = []
+    if shell == "fish" {
+        let name = "'${folder.replace("\\", "\\\\").replace("'", "\\'")}'"
+        let config = h.var("XDG_CONFIG_HOME") ?? within(home, [".config"])
+        out.push((within(config, ["fish", "conf.d", "opencode-path.fish"]), "if not contains -- $name $$PATH; set -gx PATH $$PATH $name; end"))
+    } else if shell == "zsh" {
+        for f in [".zprofile", ".zshrc"] { out.push((within(h.var("ZDOTDIR") ?? home.clone(), [f.clone()]), line.clone())) }
+    } else if shell == "bash" || shell == "sh" {
+        out.push((within(home, [".profile"]), line.clone()))
+        if shell == "bash" {
+            out.push((within(home, [".bashrc"]), line.clone()))
+            // Bash reads these instead of `.profile` when they exist.
+            for f in [".bash_profile", ".bash_login"] { if is_taken(within(home, [f.clone()])) { out.push((within(home, [f.clone()]), line.clone())) } }
+        }
+    } else { fail failed(MANUAL) }
+    out
+}
+
+fn Host.register_path(h: Host, folder: str) needs { std.sys.Process, std.sys.Fs } fails { Refusal } {
+    if folder.contains("\0") || folder.contains("\r") || folder.contains("\n") { fail failed(if std.os.windows() { NOT_REGISTERED } else { MANUAL }) }
+    if !std.os.windows() {
+        for p in h.profiles(folder)? { add_line(p.0, p.1)? }
+        return
+    }
+    let units = std.bytes.Bytes.new()
+    for u in std.utf16.utf8_to_utf16(windows_path_script(folder)) { units.push_u16_le(u) }
+    let cmd = std.sys.command(within(h.var("SystemRoot") ?? "C:\\Windows", ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"]))
+    for a in ["-NoProfile", "-NonInteractive", "-EncodedCommand", std.enc.base64_str(units.view_of(), .Standard)] { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = 15_000_000_000
+    let done = std.sys.Process.run_status(cmd) catch { _ => fail failed(NOT_REGISTERED) }
+    if done.timed_out || done.status != (.Code { code: 0 }) { fail failed(NOT_REGISTERED) }
+}
+
+fn add_line(file: str, line: str) needs { std.sys.Fs } fails { Refusal } {
+    if (std.sys.Fs.read_text(file) ?? "").split("\n").contains(line) { return }
+    let why = failed("Cannot update $file")
+    std.sys.Fs.make_dir_all(cn.server.settings.parent_of(file)) catch { _ => fail why }
+    if !is_taken(file) { std.sys.Fs.close_quiet(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 384) catch { _ => fail why }) }
+    append(file, "\n# OpenCode user installation PATH (CodeNomad)\n$line\n", false) catch { _ => fail why }
+}

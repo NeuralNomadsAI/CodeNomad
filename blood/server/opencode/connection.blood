@@ -46,12 +46,13 @@ pub struct Connection { pub host: Host, priv state: std.sync.Mutex<State>, priv 
     priv activation: std.sync.Mutex<Activation>
     /// This process put npm's folder in the user's PATH.
     priv registered: std.sync.Atomic<bool>
+    /// One update at a time.
+    priv updating: cn.updater.Gate
 }
-
 
 pub fn Connection.new(move host: Host, binary: str, pinned: bool) -> Connection {
     Connection {
-        host, work: std.sync.Channel.unbounded<Work>(), probes: std.sync.Mutex.new([]), registered: std.sync.Atomic.new(false)
+        host, work: std.sync.Channel.unbounded<Work>(), probes: std.sync.Mutex.new([]), registered: std.sync.Atomic.new(false), updating: cn.updater.Gate.new()
         activation: std.sync.Mutex.new(Activation { ids: 0, running: .None, ended: [] })
         state: std.sync.Mutex.new(State {
             binary: binary.clone(), pinned, link: .None, confirmed: .None, generation: 0, ids: 0, flight: 0, failure: .None, probing: 0, watches: Vec.new_linear<Watch>(), closed: false
@@ -60,7 +61,7 @@ pub fn Connection.new(move host: Host, binary: str, pinned: bool) -> Connection 
 }
 
 pub fn Connection.close(move c: Connection) {
-    let Connection { host: _, state, work, probes, activation, registered } = move c
+    let Connection { host: _, state, work, probes, activation, registered, updating: _ } = move c
     let _ = probes.into_inner()
     let _ = activation.into_inner()
     let _ = registered.into_inner()

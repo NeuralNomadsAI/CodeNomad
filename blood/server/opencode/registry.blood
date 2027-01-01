@@ -1,0 +1,249 @@
+/// The packages of npm's registry: what they declare, and downloads checked before anything reads them.
+namespace cn.server.opencode
+
+const MAX_PACKUMENT: u64 = 67_108_864
+const MAX_TARBALL: u64 = 1_073_741_824
+
+/// `s` between the quotes of a curl configuration.
+fn curl_quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")}\"" }
+
+/// Fetches `url` into the file `out` with the system's curl, which redirects do not carry credentials
+/// to another host with. They pass through its input: a command line is public.
+fn Npm.fetch(n: Npm, url: str, accept: str, out: str, limit: u64, secs: u64) -> u64 needs { std.sys.Process, std.sys.Fs } fails { Refusal } {
+    let (proxy, direct) = n.proxy(url)
+    let extra = n.authorities()?
+    let status = n.curl(url, accept, out, limit, secs, proxy, direct, "") catch { Curl { exit } => {
+        // Not signed by an authority of the system: one of the user's may have.
+        if exit != 60 || extra.is_empty() { fail failed("OpenCode registry request failed (unreachable)") }
+        let pem = "$out.pem"
+        std.sys.Fs.write(pem, std.slice.to_vec(extra)) catch { _ => fail failed("Cannot create the registry client") }
+        defer std.sys.Fs.remove(pem) ?? ()
+        n.curl(url, accept, out, limit, secs, proxy, direct, pem) catch { Curl { .. } => fail failed("OpenCode registry request failed (unreachable)") }
+    } }
+    if status < 200 || status >= 300 { fail failed("OpenCode registry responded with $status") }
+    status
+}
+
+struct Curl { exit: u8 }
+fn Npm.curl(n: Npm, url: str, accept: str, out: str, limit: u64, secs: u64, proxy: str, direct: str, pem: str) -> u64 needs { std.sys.Process, std.sys.Fs } fails { Curl } {
+    let program = if std.os.windows() { within(n.env.var("SystemRoot") ?? "C:\\Windows", ["System32", "curl.exe"]) } else { "curl" }
+    let cmd = std.sys.command(program)
+    for a in ["-q", "-sS", "--globoff", "-L", "--max-redirs", "10", "--proto", "=http,https", "--connect-timeout", "30", "--max-time", "$secs", "--max-filesize", "$limit", "-o", out.clone(), "-w", "%{http_code}", "-K", "-", "--", url.clone()] { std.sys.arg(mut cmd, a) }
+    let config = "header = ${curl_quoted("Accept: $accept")}\nproxy = ${curl_quoted(proxy)}\nnoproxy = ${curl_quoted(direct)}\n"
+    if n.authorization(url) is .Some(a) { config.push("header = ${curl_quoted("Authorization: $a")}\n") }
+    if n.get("strict-ssl") == Option.Some("false") { config.push("insecure\n") }
+    if !pem.is_empty() { config.push("cacert = ${curl_quoted(pem)}\n${if std.os.windows() { "ssl-no-revoke\n" } else { "" }}") }
+    let lost = Curl { exit: 0 }
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }) catch { _ => fail lost }
+    let told = try child.write_all(config)
+    child.close_stdin()
+    let ended: Option<std.sys.Exit> = child.wait_within((secs + 5) * 1_000_000_000) ?? .None
+    if ended.is_none() || told is .Err(_) { std.sys.IoChild.abort(move child); fail lost }
+    let done = std.sys.IoChild.close(move child) catch { _ => fail lost }
+    match done.status {
+        .Code { code } if code == 0 => std.num.parse_u64(done.stdout.trim()) ?? fail lost
+        .Code { code } => fail Curl { exit: code }
+        _ => fail lost
+    }
+}
+
+/// What the registry says of `name`: the shorter document npm asks for to install.
+fn Npm.packument(n: Npm, name: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refusal } {
+    let out = cn.server.settings.host_join(n.env.temp, "codenomad-registry-${std.sys.Process.pid()}-${std.sync.next_unique_id()}")
+    defer std.sys.Fs.remove(out) ?? ()
+    let slash = name.find("/") ?? name.len()
+    let escaped = if slash < name.len() { "${name[0..slash]}%2F${name[slash + 1..name.len()]}" } else { name.clone() }
+    let _ = n.fetch("${n.registry()?}$escaped", "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*", out, MAX_PACKUMENT, 60)?
+    let text = (std.sys.Fs.read_regular_bounded(out, MAX_PACKUMENT) catch { _ => fail failed("OpenCode registry request failed (invalid packument)") }).into_str_lossy()
+    if !cn.server.opencode_wire.json.valid(text) { fail failed("OpenCode registry request failed (invalid packument)") }
+    text
+}
+
+fn latest_of(packument: str) -> str fails { Refusal } {
+    let v = cn.server.opencode_wire.json.str_or(packument, ["dist-tags", "latest"], "")
+    if !is_exact(v) { fail failed("The latest channel did not resolve to a valid version") }
+    v
+}
+
+/// The newest release for `prefix`.
+fn Host.newest(h: Host, prefix: Prefix) -> str needs { std.sys.Process, std.sys.Fs } fails { Refusal } { latest_of(h.npm(prefix).packument(CLI)?)? }
+
+/// `name@version`, which must name itself.
+fn release_of(packument: str, name: str, version: str) -> str fails { Refusal } {
+    let m = cn.server.opencode_wire.json.raw_at(packument, ["versions", version.clone()])
+    if cn.server.opencode_wire.json.str_or(m, ["name"], "") != name || cn.server.opencode_wire.json.str_or(m, ["version"], "") != version {
+        fail failed("The registry does not provide $name@$version")
+    }
+    m
+}
+
+/// The sha512 a release declares; without one it is refused.
+fn integrity(release: str) -> Vec<u8> fails { Refusal } {
+    for h in std.text.split_whitespace(cn.server.opencode_wire.json.str_or(release, ["dist", "integrity"], "")) {
+        if !h.starts_with("sha512-") { continue }
+        let digest = std.enc.base64_decode_vec(h[7..h.find("?") ?? h.len()], .Standard) ?? break
+        if digest.len() == 64 { return digest }
+        break
+    }
+    fail failed("The registry package has no sha512 integrity")
+}
+
+fn tampered(release: str) -> Refusal { failed("integrity_mismatch: ${cn.server.opencode_wire.json.str_or(release, ["name"], "package")} does not match its registry integrity") }
+fn is_tampered(r: Refusal) -> bool { r.text().starts_with("integrity_mismatch") }
+
+/// Downloads `release` to `file`, checks it, and copies the files of `wanted` (paths in the package,
+/// and where each goes) out of it. `file` never stays.
+fn Npm.unpack(n: Npm, release: str, file: str, wanted: Vec<(str, str)>) needs { std.sys.Process, std.sys.Fs } fails { Refusal } {
+    let expected = integrity(release)?
+    let url = cn.server.opencode_wire.json.str_or(release, ["dist", "tarball"], "")
+    if !url.starts_with("https://") && !url.starts_with("http://") { fail failed("OpenCode registry request failed (tarball)") }
+    defer std.sys.Fs.remove(file) ?? ()
+    let _ = n.fetch(url, "*/*", file, MAX_TARBALL, 300)?
+    let fd = std.sys.Fs.open(file, .Read) catch { _ => fail failed("OpenCode registry request failed (tarball unreachable)") }
+    defer std.sys.Fs.close_quiet(move fd)
+    // The same open file is checked, then read: nothing can take its place between the two.
+    if digest_of(fd) != expected { fail tampered(release) }
+    extract(fd, wanted)?
+}
+
+/// Unpacks `name@version` as `unpack` does.
+fn Npm.bring(n: Npm, name: str, version: str, file: str, wanted: Vec<(str, str)>) needs { std.sys.Process, std.sys.Fs } fails { Refusal } {
+    n.unpack(release_of(n.packument(name)?, name, version)?, file, wanted)?
+}
+
+fn digest_of(fd: std.os.Fd) -> Vec<u8> needs { std.sys.Fs } {
+    let hash = std.crypto.Sha512.new()
+    let chunk = std.bytes.Bytes.with_capacity(1_048_576)
+    let at = 0u64
+    loop {
+        chunk.clear()
+        let got = std.sys.Fs.read_at(fd, at, 1_048_576, mut chunk) ?? return []
+        if got == 0 { break }
+        hash.update(chunk.view_of())
+        at += got
+    }
+    hash.finish()[..].to_vec()
+}
+
+/// A package being read: `into` is the file that receives the current entry, empty for none.
+struct Unpacking { wanted: Vec<(str, str)>, found: Vec<str> = [], into: str = "", over: bool = false }
+
+fn unsafe_package(why: str) -> Refusal { failed("Unsafe OpenCode package ($why)") }
+
+/// Where in the package an entry is, below the archive's top folder; absent for a path that leaves it.
+fn below_top(name: str) -> Option<str> {
+    if name.contains("\\") || name.contains("\0") || name.contains(":") || name.starts_with("/") { return .None }
+    let parts: Vec<str> = []
+    for p in name.split("/") { if !p.is_empty() && p != "." { parts.push(p.clone()) } }
+    if parts.len() < 2 || parts.contains("..") { return .None }
+    .Some(std.text.join(parts[1..].to_vec(), "/"))
+}
+
+/// Copies the regular files named in `wanted`, each to the caller's path. A link, a device or an unsafe
+/// path anywhere refuses the whole package.
+fn extract(fd: std.os.Fd, wanted: Vec<(str, str)>) needs { std.sys.Fs } fails { Refusal } {
+    let u = Unpacking { wanted: wanted.clone() }
+    let gzip = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: MAX_TARBALL * 2 })
+    let reader = tar.Reader.new()
+    let chunk = std.bytes.Bytes.with_capacity(65_536)
+    let out: Vec<u8> = []
+    let at = 0u64
+    while !u.over {
+        chunk.clear()
+        let got = std.sys.Fs.read_at(fd, at, 65_536, mut chunk) catch { _ => fail unsafe_package("unreadable") }
+        if got == 0 { fail unsafe_package("truncated") }
+        at += got
+        let fed = false
+        while !u.over {
+            out.clear()
+            let input: [u8] = if fed { chunk.view_of()[0..0] } else { chunk.view_of() }
+            let (_, produced) = gzip.push_bounded(input, 1_048_576, mut out) catch { _ => fail unsafe_package("compression") }
+            fed = true
+            if produced == 0 { break }
+            reader.push(out)
+            u.drain(mut reader)?
+        }
+    }
+    for w in wanted { if !u.found.contains(w.0) { fail failed("The OpenCode package has no ${w.0}") } }
+}
+
+fn Unpacking.drain(mut u: Unpacking, mut reader: tar.Reader) needs { std.sys.Fs } fails { Refusal } {
+    let unwritten = failed("Cannot write the OpenCode package")
+    loop {
+        let step = reader.next() catch { e => fail unsafe_package(match e {
+            .PathRejected { .. } | .LinkRejected { .. } => "path"
+            .UnsupportedType { .. } => "link or special file"
+            _ => "archive"
+        }) }
+        match step {
+            .NeedMore => return
+            .End => { u.over = true; return }
+            .Data { at, len } => if !u.into.is_empty() { append(u.into, reader.buffer()[at..at + len], false) catch { _ => fail unwritten } }
+            .EntryEnd => {
+                if !u.into.is_empty() { append(u.into, [], true) catch { _ => fail unwritten } }
+                u.into = ""
+            }
+            .Entry { header } => {
+                if header.kind is .Directory { continue }
+                if !(header.kind is .Regular) { fail unsafe_package("link or special file") }
+                let name = below_top(header.path) ?? fail unsafe_package("path")
+                for w in u.wanted.clone() { if w.0 == name {
+                    if u.found.contains(name) { fail unsafe_package("duplicate entry") }
+                    u.found.push(name.clone())
+                    u.into = w.1.clone()
+                    let mode: u32 = if name.ends_with(".json") { 420 } else { 493 }
+                    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(w.1), .CreateNew, mode) catch { _ => fail unwritten }
+                    std.sys.Fs.close_quiet(move fd)
+                } }
+            }
+        }
+    }
+}
+
+/// `last`: on the disk before the file is used.
+fn append(path: str, bytes: [u8], last: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    if last { std.sys.Fs.sync(fd, .Ordered)? }
+}
+
+/// The system and processor of the platform packages, and whether the C library is musl.
+struct Platform { system: str, cpu: str, musl: bool = false }
+
+fn Host.platform(h: Host) -> Platform needs { std.sys.Process, std.sys.Fs } {
+    let system = match std.os.target() { .Windows => "windows", .MacOs => "darwin", _ => "linux" }
+    let cpu = match std.os.host_cpu() { .X86_64 => "x64", .Aarch64 => "arm64" }
+    // An x64 server emulated on ARM still sees the real processor here.
+    if system == "windows" && (h.var("PROCESSOR_IDENTIFIER") ?? "").starts_with("ARM") { cpu = "arm64" }
+    let musl = false
+    if system == "linux" {
+        musl = std.sys.Fs.exists("/etc/alpine-release") ?? false
+        let said = std.sys.Process.run_status(std.sys.Command { program: "ldd", args: ["--version"], cwd: "", stdout: .Capture, stderr: .Capture, timeout_ns: PROBE_NS })
+            ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "" }
+        if "${said.stdout}${said.stderr}".lower().contains("musl") { musl = true }
+    }
+    Platform { system, cpu, musl }
+}
+
+/// The platform packages to try, the likeliest first. The one that runs is kept, so an older
+/// processor without AVX2 costs a second download rather than a wrong program.
+fn candidates(dependencies: Vec<str>, m: Platform) -> Vec<str> fails { Refusal } {
+    let suffix = "-${m.system}-${m.cpu}"
+    let base = ""
+    for d in dependencies { if d.ends_with(suffix) { base = d.clone(); break } }
+    if base.is_empty() { fail failed("OpenCode does not provide a binary for ${m.system}-${m.cpu}") }
+    let x64 = m.cpu == "x64"
+    let endings: Vec<str> = if m.system != "linux" { if x64 { ["", "-baseline"] } else { [""] } }
+        else if m.musl { if x64 { ["-musl", "-baseline-musl", "", "-baseline"] } else { ["-musl", ""] } }
+        else if x64 { ["", "-baseline", "-musl", "-baseline-musl"] } else { ["", "-musl"] }
+    let names: Vec<str> = []
+    for e in endings { names.push("$base$e") }
+    if m.system == "windows" && !x64 {
+        let other = "${base[0..base.len() - 6]}-x64"
+        names.push("$other-baseline")
+        names.push(other)
+    }
+    names.retain({ n => dependencies.contains(n) })
+    names
+}

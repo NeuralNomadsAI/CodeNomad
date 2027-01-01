@@ -1,0 +1,134 @@
+/// npm's configuration, as `npm install --global @opencode/cli` reads it. Credentials are never logged.
+namespace cn.server.opencode
+
+const PUBLIC_REGISTRY: str = "https://registry.npmjs.org/"
+
+/// The settings of npm's files and environment; the last one of a name counts.
+struct Npm { values: Vec<(str, str)> = [], env: Host }
+
+/// The setting a variable gives: `NPM_CONFIG_HTTPS_PROXY` is `https-proxy`. A leading `_` stays.
+fn npm_key(variable: str) -> Option<str> {
+    let low = variable.lower()
+    if !low.starts_with("npm_config_") || low.len() == 11 { return .None }
+    let key = low[11..low.len()].clone()
+    .Some(if key.starts_with("_") { "_${key[1..key.len()].clone().replace("_", "-")}" } else { key.replace("_", "-") })
+}
+
+/// `$${NAME}` is the variable's value; an odd number of `\` before it keeps it as text.
+fn expand(value: str, lookup: str -> str) -> str {
+    let out = ""
+    let from = 0u64
+    let i = 0u64
+    while i + 1 < value.len() {
+        if value.byte(i) != 36 || value.byte(i + 1) != '{' { i += 1; continue }
+        let end = i + 2
+        while end < value.len() && value.byte(end) != 36 && value.byte(end) != '{' && value.byte(end) != '}' { end += 1 }
+        if end == value.len() { break }
+        if end == i + 2 || value.byte(end) != '}' { i = end; continue }
+        let slash = i
+        while slash > from && value.byte(slash - 1) == '\\' { slash -= 1 }
+        let odd = (i - slash) % 2 == 1
+        out.push(value[from..if odd { i - 1 } else { i }])
+        out.push(if odd { value[i..end + 1].clone() } else { lookup(value[i + 2..end].clone()) })
+        from = end + 1
+        i = from
+    }
+    out.push(value[from..value.len()])
+    out
+}
+
+/// The `key = value` lines of an npmrc, comments and sections ignored.
+fn Npm.read(mut n: Npm, text: str) {
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with(";") || line.starts_with("#") || line.starts_with("[") { continue }
+        let cut = line.find("=") ?? line.len()
+        let key = line[0..cut].clone().trim()
+        let value = if cut == line.len() { "true" } else { line[cut + 1..line.len()].clone().trim() }
+        let quoted = value.len() >= 2 && value.byte(0) == value.byte(value.len() - 1) && (value.starts_with("\"") || value.starts_with("'"))
+        if quoted { value = value[1..value.len() - 1].clone() } else {
+            let end = 0u64
+            let escaped = false
+            while end < value.len() {
+                let b = value.byte(end)
+                if !escaped && (b == ';' || b == '#') { break }
+                escaped = !escaped && b == '\\'
+                end += 1
+            }
+            value = value[0..end].clone().trim()
+        }
+        if !key.is_empty() { n.values.push((expand(key, { v => n.env.exact(v) }), expand(value, { v => n.env.exact(v) }))) }
+    }
+}
+fn Host.exact(h: Host, name: str) -> str { h.var(name) ?? "" }
+
+/// The configuration of an installation into `prefix`: npm's global file, the user's, then the environment.
+fn Host.npm(h: Host, prefix: Prefix) -> Npm needs { std.sys.Fs } {
+    let n = Npm { env: h.clone() }
+    let given = Npm { env: h.clone() }
+    for v in h.env { if npm_key(v.0) is .Some(k) { if k != "registry" && k != "prefix" { given.values.push((k, v.1.clone())) } } }
+    let home = h.var(if std.os.windows() { "USERPROFILE" } else { "HOME" })
+    n.read(std.sys.Fs.read_text(given.get("globalconfig") ?? within(prefix.root, ["etc", "npmrc"])) ?? "")
+    let user = given.get("userconfig") ?? (match home { .Some(d) => within(d, [".npmrc"]), .None => "" })
+    if !user.is_empty() { n.read(std.sys.Fs.read_text(user) ?? "") }
+    for v in given.values { n.values.push(v.clone()) }
+    n
+}
+
+fn Npm.get(n: Npm, key: str) -> Option<str> {
+    let found: Option<str> = .None
+    for v in n.values { if v.0 == key { found = if v.1.is_empty() { .None } else { .Some(v.1.clone()) } } }
+    found
+}
+
+/// The registry of the `@opencode` scope, else the public one: npm's `registry` alone does not redirect OpenCode.
+fn Npm.registry(n: Npm) -> str fails { Refusal } {
+    let value = n.get("@opencode:registry") ?? PUBLIC_REGISTRY.clone()
+    if !value.ends_with("/") { value = "$value/" }
+    let bad = failed("Invalid @opencode registry in the npm configuration")
+    let u = std.url.parse(value) catch { _ => fail bad }
+    if (u.scheme != "http" && u.scheme != "https") || u.host.is_empty() || u.query.is_some() || u.fragment.is_some() { fail bad }
+    value
+}
+
+/// The `Authorization` for `url`: the longest `//host/path/` of the settings, never another host's.
+fn Npm.authorization(n: Npm, url: str) -> Option<str> {
+    let u = std.url.parse(url) ?? return .None
+    let usual: u16 = if u.scheme == "https" { 443 } else { 80 }
+    let port = match u.port { .Some(p) if p != usual => ":$p", _ => "" }
+    let path = u.path.clone()
+    loop {
+        path = path[0..std.text.rfind(path, "/") ?? return .None].clone()
+        let key = "//${u.host}$port$path/"
+        if n.get("$key:_authToken") is .Some(token) { return .Some("Bearer $token") }
+        if n.get("$key:_auth") is .Some(auth) { return .Some("Basic $auth") }
+        if n.get("$key:username") is .Some(user) { if n.get("$key:_password") is .Some(password) {
+            let plain = std.bytes.Bytes.new()
+            plain.push_bytes(std.enc.base64_decode_vec(password, .Standard) ?? return .None)
+            return .Some("Basic ${std.enc.base64_str("$user:${plain.into_str_lossy()}", .Standard)}")
+        } }
+    }
+}
+
+fn Npm.variable(n: Npm, names: [str]) -> Option<str> {
+    for name in names { if n.env.var(name) is .Some(v) { if !v.is_empty() { return .Some(v) } } }
+    .None
+}
+/// The proxy for `url`, empty for none, and the hosts that need none.
+fn Npm.proxy(n: Npm, url: str) -> (str, str) {
+    let http = n.get("proxy") ?? n.variable(["HTTP_PROXY", "http_proxy"]) ?? ""
+    let https = n.get("https-proxy") ?? n.variable(["HTTPS_PROXY", "https_proxy"]) ?? http.clone()
+    (if url.lower().starts_with("https:") { https } else { http }, n.get("noproxy") ?? n.variable(["NO_PROXY", "no_proxy"]) ?? "")
+}
+
+/// The certificate authorities given beside the system's, as PEM; empty for none.
+fn Npm.authorities(n: Npm) -> str needs { std.sys.Fs } fails { Refusal } {
+    let out = ""
+    for file in [n.get("cafile") ?? "", n.env.var("NODE_EXTRA_CA_CERTS") ?? ""] {
+        if file.is_empty() { continue }
+        out.push(std.sys.Fs.read_text(file) catch { _ => fail failed("Cannot read the certificate file $file") })
+        out.push("\n")
+    }
+    if n.get("ca") is .Some(ca) { out.push(ca.replace("\\n", "\n")) }
+    out
+}

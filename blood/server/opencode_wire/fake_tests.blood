@@ -3,8 +3,8 @@ namespace cn.server.opencode_wire
 
 @derive(Eq, Show)
 pub struct Asked { pub method: str, pub path: str, pub headers: Vec<(str, str)>, pub body: str }
-/// `status` 0 never answers, 1 hangs up. The answer ends `hold_ms` after its body.
-pub struct Told { pub status: u16 = 200, pub kind: str = "application/json", pub body: str = "", pub hold_ms: u64 = 0 }
+/// `bytes` follow `body`. `status` 0 never answers, 1 hangs up. The answer ends `hold_ms` after its body.
+pub struct Told { pub status: u16 = 200, pub kind: str = "application/json", pub body: str = "", pub bytes: Vec<u8> = [], pub hold_ms: u64 = 0 }
 
 pub fn Asked.header(a: Asked, name: str) -> str {
     for h in a.headers { if h.0 == name { return h.1.clone() } }
@@ -99,7 +99,8 @@ fn one(fds: std.sync.Channel<std.os.Fd>, f: Fake) needs { std.sys.Net } {
     let told = f.answer(move asked)
     if told.status == 0 { let _ = f.over.wait_timeout(20_000_000_000); return }
     if told.status == 1 { return }
-    let size = if told.hold_ms > 0 { "" } else { "content-length: ${told.body.len()}\r\n" }
+    let size = if told.hold_ms > 0 { "" } else { "content-length: ${told.body.len() + told.bytes.len()}\r\n" }
     std.sys.Net.send(fd, "HTTP/1.1 ${told.status} X\r\ncontent-type: ${told.kind}\r\n${size}connection: close\r\n\r\n${told.body}") ?? ()
+    std.sys.Net.send(fd, told.bytes) ?? ()
     if told.hold_ms > 0 { let _ = f.over.wait_timeout(told.hold_ms * 1_000_000) }
 }

@@ -1,0 +1,133 @@
+/// The scripts npm writes on Windows for a package's command, one per shell. Those of other npm
+/// versions are recognised, so that only npm's own are replaced or removed: a script someone edited stays.
+namespace cn.server.opencode
+
+const PS1_HEAD: str = r#"#!/usr/bin/env pwsh
+$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent
+
+$exe=""
+if ($PSVersionTable.PSVersion -lt "6.0" -or $IsWindows) {
+  # Fix case when both the Windows and Linux builds of Node
+  # are installed in the same directory
+  $exe=".exe"
+}
+"#
+const PS1_BODY: str = r#"# Support pipeline input
+if ($MyInvocation.ExpectingInput) {
+  $input | & "$basedir/@T"   $args
+} else {
+  & "$basedir/@T"   $args
+}
+exit $LASTEXITCODE
+"#
+const PS1_RETURNING: str = r#"$ret=0
+# Support pipeline input
+if ($MyInvocation.ExpectingInput) {
+  $input | & "$basedir/@T" $args
+} else {
+  & "$basedir/@T" $args
+}
+$ret=$LASTEXITCODE
+exit $ret
+"#
+/// OpenCode 1.0 to 1.15.0 was a Node script.
+const PS1_NODE: str = r#"$ret=0
+if (Test-Path "$basedir/node$exe") {
+  # Support pipeline input
+  if ($MyInvocation.ExpectingInput) {
+    $input | & "$basedir/node$exe" "$basedir/@T" $args
+  } else {
+    & "$basedir/node$exe" "$basedir/@T" $args
+  }
+  $ret=$LASTEXITCODE
+} else {
+  # Support pipeline input
+  if ($MyInvocation.ExpectingInput) {
+    $input | & "node$exe" "$basedir/@T" $args
+  } else {
+    & "node$exe" "$basedir/@T" $args
+  }
+  $ret=$LASTEXITCODE
+}
+exit $ret
+"#
+
+const SH_FIRST: str = r#"#!/bin/sh
+basedir=$(dirname "$(echo "$0" | sed -e 's,\\,/,g')")
+"#
+const SH_WSL: str = r#"basedir_win="$basedir"
+
+case `uname -a` in
+  *CYGWIN*|*MINGW*|*MSYS*)
+    if command -v cygpath > /dev/null 2>&1; then
+      basedir_win=`cygpath -w "$basedir"`
+    fi
+  ;;
+  *WSL2*)
+    if command -v wslpath > /dev/null 2>&1; then
+      basedir_win="$(wslpath -w "$basedir" 2> /dev/null)"
+      if [ $? -ne 0 ] || [ -z "$basedir_win" ]; then
+        echo "Error: wslpath failed to convert path. WSL environment may be misconfigured." >&2
+        exit 1
+      fi
+    fi
+  ;;
+esac
+
+"#
+const SH_V6: str = r#"case `uname` in
+  *CYGWIN*|*MINGW*|*MSYS*)
+    if command -v cygpath > /dev/null 2>&1; then
+      basedir=`cygpath -w "$basedir"`
+    fi
+  ;;
+esac
+"#
+const SH_V5: str = r#"case `uname` in
+  *CYGWIN*|*MINGW*|*MSYS*) basedir=`cygpath -w "$basedir"`;;
+esac
+"#
+const SH_V4: str = r#"case `uname` in
+  *CYGWIN*) basedir=`cygpath -w "$basedir"`;;
+esac
+"#
+const SH_BODY: str = r#"exec "$basedir/@T"   "$@"
+"#
+const SH_NODE: str = r#"if [ -x "$basedir/node@E" ]; then
+  exec "$basedir/node@E" "@B/@T" "$@"
+else
+  exec node "@B/@T" "$@"
+fi
+"#
+
+fn ps1_script(target: str) -> str { "$PS1_HEAD$PS1_BODY".replace("@T", target) }
+fn sh_script(target: str) -> str { "$SH_FIRST$SH_WSL$SH_BODY".replace("@T", target) }
+
+/// The lines that are not empty, their blanks reduced to one space.
+fn squeezed(text: str) -> str {
+    let out = ""
+    for l in text.split("\n") {
+        let w = std.text.split_whitespace(l)
+        if !w.is_empty() { out.push(std.text.join(w, " ")); out.push("\n") }
+    }
+    out
+}
+
+/// `path` is npm's PowerShell or `sh` script for `binary`.
+fn is_companion(path: str, binary: str) -> bool needs { std.sys.Fs } {
+    let folder = "${cn.server.settings.parent_of(path)}\\"
+    if !binary.lower().starts_with(folder.lower()) { return false }
+    let target = binary[folder.len()..binary.len()].clone().replace("\\", "/")
+    let actual = squeezed((std.sys.Fs.read_regular_bounded(path, 8192) ?? return false).into_str_lossy())
+    let forms: Vec<str> = []
+    if name_of(path).lower().ends_with(".ps1") {
+        for body in [PS1_BODY, PS1_RETURNING, PS1_NODE] { forms.push("$PS1_HEAD$body") }
+    } else if !name_of(path).contains(".") {
+        let node = [SH_NODE.replace("@E", "").replace("@B", "$$basedir"), SH_NODE.replace("@E", "").replace("@B", "$$basedir_win"), SH_NODE.replace("@E", ".exe").replace("@B", "$$basedir")]
+        for head in [SH_WSL, SH_V6, SH_V5, SH_V4] {
+            forms.push("$SH_FIRST$head$SH_BODY")
+            for body in node { forms.push("$SH_FIRST$head$body") }
+        }
+    }
+    forms.any({ f => squeezed(f.replace("@T", target)) == actual })
+}

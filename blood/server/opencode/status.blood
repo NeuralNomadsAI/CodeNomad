@@ -16,14 +16,36 @@ fn Connection.service(c: Connection, binary: str, current: str) -> Service needs
     }
 }
 
+/// What this computer says, whatever the registry does.
+struct Local { chosen: Selected, probe: Probe, service: Service }
+
+fn Connection.local(c: Connection) -> Local needs { cn.server.Machine } {
+    let chosen = c.selected()
+    let probe = c.host.probe(chosen.path)
+    let service = if probe.valid { c.service(chosen.path, probe.version ?? "unknown") } else { Service {} }
+    Local { chosen, probe, service }
+}
+
 /// `latest`: the newest release, absent when the registry did not say. `asked`: whether it was asked.
-pub fn Connection.status(c: Connection, plan: Plan, latest: Option<str>, asked: bool) -> str needs { cn.server.Machine } {
-    let s = c.selected()
+pub fn Connection.status(c: Connection, plan: Plan, latest: Option<str>, asked: bool) -> str needs { cn.server.Machine } { c.shown(plan, c.local(), latest, asked) }
+
+/// The status with the newest release, asked for while this computer is looked at.
+pub fn Connection.checked_status(c: Connection, plan: Plan) -> str needs { cn.server.Machine } {
+    let prefix = plan.prefix.clone() ?? c.host.npm_prefix() ?? return c.status(plan, .None, true)
+    scope {
+        let asking = fork { newest_or_empty(c.host, prefix) }
+        let local = c.local()
+        let newest = asking.join_ok()
+        c.shown(plan, local, if newest.is_empty() { .None } else { .Some(newest) }, true)
+    }
+}
+fn newest_or_empty(h: Host, p: Prefix) -> str needs { cn.server.Machine } { h.newest(p) ?? "" }
+
+fn Connection.shown(c: Connection, plan: Plan, local: Local, latest: Option<str>, asked: bool) -> str {
+    let Local { chosen: s, probe, service } = local.clone()
     let binary = s.path.clone()
-    let probe = c.host.probe(binary)
     let current: Option<str> = if probe.valid { .Some(probe.version ?? "unknown") } else { .None }
     let version = current ?? ""
-    let service = if probe.valid { c.service(binary, version) } else { Service {} }
     let state = if !probe.valid { if probe.missing { "missing" } else { "error" } } else if below_minimum(version) { "update_required" } else { "ready" }
     let restart = state == "ready" && ["ready", "restart_required", "restart_available"].any({ s => s == service.state }) && can_replace(version, service.version)
     if service.state == "ready" || service.state == "restart_available" { state = "ready" }

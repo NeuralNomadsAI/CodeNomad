@@ -1,0 +1,40 @@
+namespace cn.server.opencode
+
+fn npmrc(text: str, env: Vec<(str, str)>) -> Npm {
+    let n = Npm { env: Host { env: env.clone() } }
+    n.read(text)
+    n
+}
+
+test "only the scope's registry redirects OpenCode" {
+    assert (npmrc("registry=https://mirror.invalid/", []).registry() ?? "") == PUBLIC_REGISTRY
+    assert (npmrc("; comment\n@opencode:registry = \"http://127.0.0.1:9/npm\" \n", []).registry() ?? "") == "http://127.0.0.1:9/npm/"
+    assert (npmrc("@opencode:registry=ftp://x/", []).registry() ?? "refused") == "refused"
+}
+
+test "credentials follow the longest registry path, on the same host and port only" {
+    let n = npmrc("//r.invalid/:_authToken=host\n//r.invalid/npm/:_authToken=$${UNSET}x # trailing\n//b.invalid:8080/:username=u\n//b.invalid:8080/:_password=cA==\n//c.invalid/:_auth=YTpi\n", [])
+    for (url, want) in [
+        ("https://r.invalid/npm/@opencode%2fcli", "Bearer x"), ("https://r.invalid/npm/@opencode/cli/-/cli-1.tgz", "Bearer x")
+        ("https://r.invalid/other/x", "Bearer host"), ("http://b.invalid:8080/x", "Basic dTpw"), ("https://c.invalid/x", "Basic YTpi")
+        ("https://evil.invalid/npm/x", "none"), ("https://b.invalid/x", "none")
+    ] { std.test.assert_eq_str(url, n.authorization(url) ?? "none", want) }
+}
+
+test "variables name settings and expand in them as npm does" {
+    for (name, want) in [
+        ("npm_config_https_proxy", "https-proxy"), ("NPM_CONFIG_USERCONFIG", "userconfig"), ("npm_config_@opencode:registry", "@opencode:registry")
+        ("npm_configx", "none"), ("npm_config_", "none"), ("npm_config_é_foo", "é-foo"), ("npm_config__auth_x", "_auth-x")
+    ] { std.test.assert_eq_str(name, npm_key(name) ?? "none", want) }
+    let lookup: Vec<(str, str)> = [("A", "one"), ("B", "two")]
+    for (text, want) in [
+        ("plain", "plain"), ("$${A}-$${B}-$${MISSING}", "one-two-"), ("\\\\$${A}", "\\\\one"), ("a\\$${HOME}b", "a$${HOME}b"), ("\\\\\\$${A}", "\\\\$${A}")
+        ("$${}", "$${}"), ("$${A$${B}}", "$${Atwo}"), ("$${A\\$${B}}", "$${A$${B}}"), ("$${A", "$${A"), ("$${A}\\\\$${B}", "one\\\\two")
+    ] { std.test.assert_eq_str(text, expand(text, { v => Host { env: lookup.clone() }.exact(v) }), want) }
+}
+
+test "npm's proxies come before the environment's, and HTTPS falls back on HTTP's" {
+    let n = npmrc("proxy=http://p:1\nnoproxy=a.b\n", [("HTTPS_PROXY", "http://env:2"), ("NO_PROXY", "c")])
+    assert n.proxy("https://x/") == ("http://env:2", "a.b") && n.proxy("http://x/") == ("http://p:1", "a.b")
+    assert npmrc("", [("HTTP_PROXY", "http://h:3")]).proxy("https://x/").0 == "http://h:3" && npmrc("", []).proxy("https://x/") == ("", "")
+}
