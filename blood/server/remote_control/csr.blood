@@ -1,0 +1,90 @@
+/// A tunnel's P-256 key and its PKCS#10 certificate request (CN `host`, names `host` and `*.host`).
+/// Only the DER is written here: keys and signature come from `cn.tls`.
+namespace cn.server.remote_control
+
+priv fn tlv(tag: u8, parts: [Vec<u8>]) -> Vec<u8> {
+    let length: u64 = 0
+    for part in parts { length += part.len() }
+    let out: Vec<u8> = [tag]
+    if length < 128 {
+        out.push(length.to_u8())
+    } else if length < 256 {
+        out.push(0x81)
+        out.push(length.to_u8())
+    } else {
+        out.push(0x82)
+        out.push((length >> 8).to_u8())
+        out.push((length & 255).to_u8())
+    }
+    for part in parts { out.push_bytes(part.view_of()) }
+    out
+}
+
+priv fn bits(bytes: [u8]) -> Vec<u8> {
+    let unused: Vec<u8> = [0]
+    tlv(0x03, [unused, bytes.to_vec()])
+}
+
+/// A non-negative INTEGER from a big-endian number.
+priv fn integer(number: [u8]) -> Vec<u8> {
+    let at: u64 = 0
+    while at + 1 < number.len && number[at] == 0 { at += 1 }
+    let body: Vec<u8> = []
+    if number[at] >= 128 { body.push(0) }
+    body.push_bytes(number[at..number.len])
+    tlv(0x02, [body])
+}
+
+priv fn oid(bytes: [u8]) -> Vec<u8> { tlv(0x06, [bytes.to_vec()]) }
+
+priv fn pem(label: str, der: [u8]) -> str {
+    let body = std.enc.base64_str(der, .Standard)
+    let out = "-----BEGIN $label-----\n"
+    let at: u64 = 0
+    while at < body.len() {
+        let end = std.num.min(at + 64, body.len())
+        out.push(body[at..end])
+        out.push("\n")
+        at = end
+    }
+    out.push("-----END $label-----\n")
+    out
+}
+
+/// What the signature covers.
+pub fn request_info(host: str, point: [u8]) -> Vec<u8> {
+    let name = tlv(0x30, [tlv(0x31, [tlv(0x30, [oid([0x55u8, 0x04, 0x03]), tlv(0x0c, [std.slice.to_vec(std.bytes.of_str(host))])])])])
+    let algorithm = tlv(0x30, [
+        oid([0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]),
+        oid([0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]),
+    ])
+    let public = tlv(0x30, [algorithm, bits(point)])
+    let wildcard = "*.$host"
+    let names = tlv(0x30, [tlv(0x82, [std.slice.to_vec(std.bytes.of_str(host))]), tlv(0x82, [std.slice.to_vec(std.bytes.of_str(wildcard))])])
+    let extension = tlv(0x30, [oid([0x55u8, 0x1d, 0x11]), tlv(0x04, [names])])
+    let requested = tlv(0x30, [
+        oid([0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x0e]),
+        tlv(0x31, [tlv(0x30, [extension])]),
+    ])
+    let version: [u8; 1] = [0]
+    tlv(0x30, [integer(version), name, public, tlv(0xa0, [requested])])
+}
+
+/// `signature` is ES256's `r || s` over `info`.
+priv fn signed_request(move info: Vec<u8>, signature: [u8]) -> Vec<u8> {
+    let algorithm = tlv(0x30, [oid([0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])])
+    let pair = tlv(0x30, [integer(signature[0..32]), integer(signature[32..64])])
+    tlv(0x30, [info, algorithm, bits(pair.view_of())])
+}
+
+pub layer AwsRequests: CertificateRequests needs { cn.tls.Native } {
+    fn generate(hostname: str) -> KeyAndCsr fails { RelayError } {
+        let key = cn.tls.P256.new()
+        let info = request_info(hostname, key.point.view_of())
+        let signature = key.sign(info.view_of())
+        KeyAndCsr {
+            private_key: pem("PRIVATE KEY", key.der.view_of()),
+            csr: pem("CERTIFICATE REQUEST", signed_request(move info, signature.view_of()).view_of()),
+        }
+    }
+}

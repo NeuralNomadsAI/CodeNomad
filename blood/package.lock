@@ -26,28 +26,6 @@ Lock {
       path: "pkg/color"
     }
     LockedDep {
-      name: "crypto"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.28"
-      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
-      hash: "blake3:af00622aba5fb0bfcf51ee42ca4ca2c5e69a596cde2d53a7b727f53084a3a581"
-      path: "pkg/crypto"
-      test_only: true
-    }
-    LockedDep {
-      name: "crypto.awslc"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.28"
-      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
-      hash: "blake3:522945444fa4dda4330c6cc7ae03d30b7dbd21d214aa90d0427304e9a1f42231"
-      path: "pkg/crypto/awslc"
-      deps: ["crypto"]
-      test_only: true
-      allow_ffi: true
-    }
-    LockedDep {
       name: "diff"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

@@ -1,0 +1,122 @@
+/// `/api/push/*`.
+namespace cn.server.push
+
+/// The area's field in `App`.
+pub struct Service { pub state: std.sync.Mutex<PushState> }
+
+pub fn Service.new(data_dir: str) -> Service { Service { state: std.sync.Mutex.new(PushState.new(data_dir)) } }
+
+pub fn Service.close(move s: Service) {
+    let Service { state } = move s
+    let _ = state.into_inner()
+}
+
+/// What the device registry says of a device.
+pub layer Registry(app: cn.server.App): PairedDevices needs { std.sys.Clock } {
+    fn paired(device_id: str) -> bool { cn.server.devices.paired_name(app, device_id) is .Some }
+    fn server_device(device_id: str) -> bool { cn.server.devices.of_server(app, device_id) }
+}
+
+/// Ends the alerts of a device that signed out or lost its access.
+pub fn revoke_device(app: cn.server.App, id: str) needs { cn.server.Machine } {
+    provide { AwsLc } { app.push.state.with({ mut state => state.revoke(.Device { id: id.clone() }) }) }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.path.starts_with("/api/push/") { return false }
+    provide { AwsLc, Registry(app) } { serve(app, mut ex)? }
+}
+
+priv fn all(ex: cn.server.Ex, name: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for header in ex.headers { if header.0 == name { found.push(header.1.clone()) } }
+    found
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000 }
+
+priv fn identify(app: cn.server.App, ex: cn.server.Ex, host_fallback: bool) -> Caller
+    needs { Crypto, PairedDevices }
+    fails { cn.server.fs_util.Refusal }
+{
+    let device: Option<Admission> = if ex.caller is .Device { id, .. } {
+        .Some(Admission {
+            device_id: id.clone(), server_device: PairedDevices.server_device(id), paired: PairedDevices.paired(id),
+            session_live: ex.live(),
+        })
+    } else { .None }
+    let channel_origin: Option<str> = if ex.channel is .Some(channel) { .Some(channel.origin.clone()) } else { .None }
+    let (username, _) = cn.server.auth.identity(app)
+    let request = Requester {
+        device: move device,
+        human: ex.caller is .Local { .. },
+        username: move username,
+        channel_origin: move channel_origin,
+        server_request: ex.header("x-codenomad-server-request").is_some(),
+        origin: all(ex, "origin"),
+        referer: ex.header("referer"),
+        host: all(ex, "host"),
+        port: app.launch.port,
+    }
+    caller(request, host_fallback)?
+}
+
+/// Answers a route that is this area's; `ex.on` remembers the others for a 405.
+pub fn serve(app: cn.server.App, mut ex: cn.server.Ex) -> bool
+    needs { cn.server.Machine, Crypto, PairedDevices }
+    fails { cn.server.fs_util.Refusal }
+{
+    ex.set("cache-control", "no-store")
+    if ex.on(.Get, "/api/push/status") {
+        let who = identify(app, ex, true)?
+        let status = app.push.state.with({ mut state => try state.status(who) })
+        match move status {
+            .Ok(value) => ex.json(200, std.json.encode(value)),
+            .Err(error) => fail store_refusal(error),
+        }
+        return true
+    }
+    if ex.on(.Put, "/api/push/subscription") {
+        let who = identify(app, ex, false)?
+        let body = ex.body(MAX_BODY_BYTES)?
+        if !(ex.header("content-type") ?? "").lower().starts_with("application/json") {
+            fail cn.server.fs_util.refusal(400, "JSON request body is required")
+        }
+        let wanted = subscription_body(body.view_of())?
+        if !ex.live() { fail cn.server.fs_util.refusal(401, "This device session has ended") }
+        let now = now_ms()
+        let status = app.push.state.with({ mut state =>
+            try state.subscribe(who, wanted.endpoint, wanted.p256dh, wanted.auth, wanted.preferences, now)
+        })
+        match move status {
+            .Ok(value) => ex.json(200, std.json.encode(value)),
+            .Err(error) => fail store_refusal(error),
+        }
+        return true
+    }
+    if ex.on(.Delete, "/api/push/subscription") {
+        let who = identify(app, ex, false)?
+        let done = app.push.state.with({ mut state => try state.unsubscribe(who) })
+        match move done {
+            .Ok(_) => ex.send(204, "", ""),
+            .Err(error) => fail store_refusal(error),
+        }
+        return true
+    }
+    if ex.on(.Get, "/api/push/routes/:token") {
+        let who = identify(app, ex, true)?
+        let token = ex.params[0].clone()
+        let now = now_ms()
+        let found = app.push.state.with({ mut state => try state.resolve(who, token, now) })
+        match move found {
+            .Ok(.Some(target)) => {
+                if !ex.live() { fail cn.server.fs_util.refusal(401, "This device session has ended") }
+                ex.json(200, std.json.encode(target))
+            }
+            .Ok(.None) => fail cn.server.fs_util.refusal(404, "Not found"),
+            .Err(error) => fail store_refusal(error),
+        }
+        return true
+    }
+    false
+}

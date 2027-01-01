@@ -83,6 +83,8 @@ pub fn Lease.try_acquire(lease: Lease) -> bool needs { Processes, std.sys.Fs, st
 
 /// Releases the lease only if this backend still owns it.
 pub fn Lease.release(lease: Lease) needs { Processes, std.sys.Fs } {
+    // A server that never took the lease leaves no file behind.
+    if !lease.is_owner() { return }
     let guard = lease.lock() catch { std.sys.IoError { .. } => return }
     defer {
         let _ = try std.sys.Fs.close(move guard)

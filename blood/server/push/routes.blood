@@ -7,6 +7,8 @@ pub const MAX_BODY_BYTES: u64 = 16_384
 pub shareable service PairedDevices {
     /// Whether the device is still paired.
     fn paired(device_id: str) -> bool
+    /// Another server, which never subscribes end users.
+    fn server_device(device_id: str) -> bool
 }
 
 /// The paired device behind a request.

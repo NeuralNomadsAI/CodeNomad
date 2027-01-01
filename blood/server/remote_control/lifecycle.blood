@@ -68,6 +68,27 @@ priv fn Manager.prune(mut m: Manager, now_ms: u64) {
     m.cancelled.retain { _, at => now_ms < at + START_TIMEOUT_MS }
 }
 
+pub enum Progress {
+    Opening,
+    Up { url: str },
+    Failed { message: str },
+}
+
+/// Where the start of `generation` stands.
+pub fn Manager.progress(m: Manager, generation: u64) -> Progress {
+    if !m.enabled || m.generation != generation {
+        return .Failed { message: m.error.clone() ?? "Remote Control was stopped" }
+    }
+    let .Some(active) = m.tunnel else { return .Opening }
+    .Up { url: active.url.clone() }
+}
+
+/// Whether the tunnel of `generation` is still wanted.
+pub fn Manager.wants(m: Manager, generation: u64) -> bool { m.enabled && !m.shutting_down && m.generation == generation }
+
+/// Nothing wanted, live or opening: the launch lease can go.
+pub fn Manager.idle(m: Manager) -> bool { !m.enabled && m.tunnel is .None }
+
 /// Admits an explicit or launch start. The caller has persisted `startsOnLaunch` for an explicit
 /// one, and holds the launch lease for a launch one.
 pub fn Manager.begin(mut m: Manager, request: Option<str>, disabled: bool, now_ms: u64) -> Begin fails { StartError } {

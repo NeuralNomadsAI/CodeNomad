@@ -140,6 +140,7 @@ test "only a secure origin subscribes, and each device as itself" {
 }
 
 layer NoDevicePaired: PairedDevices {
+    fn server_device(_device_id: str) -> bool { false }
     fn paired(_device_id: str) -> bool { false }
 }
 

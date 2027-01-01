@@ -17,10 +17,6 @@ Package {
         Dep { name: "cn.sqlite", source: .Workspace, allow_ffi: true }
         Dep { name: "cn.updater", source: .Workspace, caps: [.Env, .Fs, .Process, .Random, .Clock], allow_ffi: true }
     ]
-    test_deps: [
-        Dep { name: "crypto", source: .Blood }
-        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
-    ]
     ffi: Ffi {
         symbols: [
             "cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_pid", "cn_pid_alive", "cn_process_started", "cn_host_name",

@@ -1,0 +1,155 @@
+/// The task that opens the tunnels the `Manager` asks for, and watches each until it ends.
+namespace cn.server.remote_control
+
+const WATCH_MS: u64 = 100
+
+pub layer AwsTermination: Termination needs { cn.tls.Endpoint } {
+    fn server(private_key: str, chain: str) -> tls.Server fails { TunnelError } {
+        try {
+            cn.tls.Endpoint.serve(cn.tls.Material { key: private_key.clone(), chain: chain.clone(), paired: .None, warnings: [] })?
+        } catch { _ => fail TunnelError { message: "the tunnel's key and certificate do not go together" } }
+    }
+}
+
+/// The relay's address for a tunnel's bridge: the API's origin as a WebSocket.
+pub fn connect_url(api: str, id: str) -> str {
+    let origin = if api.starts_with("https://") { "wss://${api[8..api.len()]}" } else { "ws://${api[7..api.len()]}" }
+    "$origin/api/tunnel/$id/connect"
+}
+
+/// The server's background task, until the server stops.
+pub fn run_tunnels(app: cn.server.App) needs { cn.server.Machine } {
+    let api = app.launch.remote_control_api.clone()
+    let base = if api.is_empty() { DEFAULT_API.clone() } else { api_base(api) ?? "" }
+    provide { HttpRelay(base), AwsRequests, AwsTermination, NativeProcesses } { run_jobs(app, base) }
+}
+
+pub fn run_jobs(app: cn.server.App, api: str)
+    needs {
+        cn.server.Machine, Relay, CertificateRequests, Termination, Processes,
+    }
+{
+    resume(app)
+    while !app.stops() {
+        match app.remote_control.jobs.try_recv() {
+            .Ok(generation) => {
+                open(app, api, generation)
+                if app.remote_control.manager.with({ mut m => m.idle() }) { lease(app).release() }
+            }
+            .Err(_) => { let _ = app.pause(WATCH_MS * 1_000_000) }
+        }
+    }
+    let _ = app.remote_control.manager.with({ mut m => m.shutdown() })
+    lease(app).release()
+}
+
+/// Reconnects at launch when Remote Control was left on, in the one backend that holds the lease.
+priv fn resume(app: cn.server.App) needs { Processes, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    if !cn.server.devices.starts_on_launch(app) || app.devices.settings.disabled { return }
+    if !lease(app).try_acquire() { return }
+    let now = std.sys.Clock.wall().ns.to_u64() / 1_000_000
+    let begun = app.remote_control.manager.with({ mut m => try m.begin(.None, false, now) })
+    if begun is .Ok(.Open { generation }) { let _ = app.remote_control.jobs.send(generation) }
+}
+
+priv struct Prepared {
+    bridge: Bridge
+    identity: Identity
+    origin: str
+}
+
+priv fn prepare(app: cn.server.App, storage: Storage, api: str, port: u16) -> Prepared
+    needs { cn.server.Machine, Relay, CertificateRequests }
+    fails { TunnelError }
+{
+    if api.is_empty() {
+        fail TunnelError { message: "Invalid CODENOMAD_REMOTE_CONTROL_API URL: expected an http or https origin" }
+    }
+    let label = try { cn.server.devices.route_name(app)? } catch { cn.server.devices.Broken { text } => fail TunnelError { message: text.clone() } }
+    let identity = try { ensure(storage, PROFILE, std.sys.Clock.wall())? } catch {
+        RelayError { message, .. } => fail TunnelError { message: message.clone() }
+    }
+    let bridge = Bridge {
+        url: connect_url(api, identity.id), token: identity.token.clone(), hostname: identity.hostname.clone(),
+        route: label.clone(), ingress: port,
+    }
+    let origin = "https://$label.${identity.hostname}"
+    Prepared { bridge, identity, origin }
+}
+
+priv fn open(app: cn.server.App, api: str, generation: u64)
+    needs { cn.server.Machine, Relay, CertificateRequests, Termination, Processes }
+{
+    if !app.remote_control.manager.with({ mut m => m.wants(generation) }) { return }
+    app.remote_control.live.with({ mut s => s = Option.Some(.Connecting) })
+    let listener = listen_ingress() catch {
+        std.sys.IoError { .. } => {
+            app.remote_control.manager.with({ mut m => m.failed(generation, "Remote Control could not open its ingress") })
+            app.remote_control.live.with({ mut s => s = Option.None })
+            return
+        }
+    }
+    let storage = Storage { root: app.launch.tunnel_root.clone() }
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let prepared = try prepare(app, storage, api, port)
+    match move prepared {
+        .Err(error) => app.remote_control.manager.with({ mut m => m.failed(generation, error.message) }),
+        .Ok(ready) => carry_tunnel(app, storage, ready, listener, generation),
+    }
+    std.sys.Net.close_quiet(move listener)
+    app.remote_control.live.with({ mut s => s = Option.None })
+}
+
+priv fn carry_tunnel(app: cn.server.App, storage: Storage, ready: Prepared, listener: std.os.Fd, generation: u64)
+    needs { cn.server.Machine, Relay, Termination, Processes }
+{
+    let shared = Shared.new(ready.identity.private_key, full_chain(ready.identity))
+    let failure: Option<str> = .None
+    let opened = false
+    let connected = false
+    scope {
+        let ingress = fork { serve_ingress(app, listener, ready.origin, shared.stop) }
+        let carrier = fork { run_bridge(ready.bridge, shared) }
+        let started = std.sys.Clock.now()
+        let renew_at = started
+        while !carrier.is_finished() {
+            let now = std.sys.Clock.now()
+            if app.stops() || !app.remote_control.manager.with({ mut m => m.wants(generation) }) { shared.stop.notify_all() }
+            let state = shared.state()
+            app.remote_control.live.with({ mut s => s = Option.Some(state) })
+            // The first attachment counts, even if the bridge has dropped again since.
+            if !opened && shared.attached.is_set() && state != .Stopped {
+                // The registry learns of the tunnel before the start answers with a pairing link.
+                connected = state == .Connected
+                cn.server.devices.set_tunnel(app, .Some(ready.origin.clone()), connected)
+                let at = std.time.format_rfc3339(std.sys.Clock.wall())
+                opened = app.remote_control.manager.with({ mut m => m.opened(generation, ready.identity.hostname, ready.origin, at) })
+                if opened && lease(app).is_owner() {
+                    cn.server.pair.open_tunnel(app) catch { e => std.sys.Stdio.eprintln("Local pair command unavailable: $e") }
+                }
+            } else if opened && connected != (state == .Connected) && app.remote_control.manager.with({ mut m => m.wants(generation) }) {
+                connected = state == .Connected
+                cn.server.devices.set_tunnel(app, .Some(ready.origin.clone()), connected)
+            }
+            if !opened && now - started > START_TIMEOUT_MS * 1_000_000 {
+                failure = .Some("Remote Control timed out while connecting")
+                shared.stop.notify_all()
+            }
+            if opened && now >= renew_at { renew_at = now + renew(storage, PROFILE, shared) }
+            std.sys.Clock.sleep(std.time.millis(WATCH_MS.to_i64()))
+        }
+        let ended = carrier.join_ok()
+        if ended is .Some(message) { failure = .Some(message.clone()) }
+        shared.stop.notify_all()
+        ingress.join_ok()
+    }
+    app.remote_control.manager.with({ mut m =>
+        if opened {
+            let _ = m.stopped_itself(generation, failure)
+        } else {
+            m.failed(generation, failure ?? "Remote Control was stopped")
+        }
+    })
+    drop_tunnel(app)
+    shared.close()
+}

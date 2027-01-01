@@ -1,0 +1,201 @@
+/// `/api/remote-control{,/status,/start,/stop}` and `--remote-control`. Devices, pairing codes and the
+/// previews switch belong to the device registry (`cn.server.devices`).
+namespace cn.server.remote_control
+
+pub const DISABLED: str = "Remote Control is disabled by the administrator"
+const START_REQUEST_HEADER: str = "x-codenomad-remote-start"
+const STOP_WAIT_POLLS: u64 = 150
+const POLL_NS: u64 = 100_000_000
+
+/// The area's field in `App`.
+pub struct Service {
+    pub manager: std.sync.Mutex<Manager>
+    /// Generations for the runner to open, one at a time.
+    jobs: std.sync.Channel<u64>
+    /// The tunnel session's state, while one runs.
+    live: std.sync.Mutex<Option<TunnelState>>
+    /// The registry is being told the tunnel closed: its devices are cut, not removed.
+    closing: std.sync.Atomic<bool>
+}
+
+pub fn Service.new() -> Service {
+    Service {
+        manager: std.sync.Mutex.new(Manager.new()),
+        jobs: std.sync.Channel.unbounded<u64>(),
+        live: std.sync.Mutex.new(Option.None),
+        closing: std.sync.Atomic.new(false),
+    }
+}
+
+pub fn Service.close(move s: Service) {
+    let Service { manager, jobs, live, closing: _ } = move s
+    let _ = manager.into_inner()
+    jobs.close_drain({ move _g => () })
+    let _ = live.into_inner()
+}
+
+/// Whether what the registry is cutting now comes from the tunnel closing.
+pub fn closing(app: cn.server.App) -> bool { app.remote_control.closing.load(.Acquire) }
+
+priv fn drop_tunnel(app: cn.server.App) needs { cn.server.Machine } {
+    app.remote_control.closing.store(true, .Release)
+    cn.server.devices.set_tunnel(app, .None, false)
+    app.remote_control.closing.store(false, .Release)
+    cn.server.pair.close_tunnel(app)
+}
+
+priv fn lease(app: cn.server.App) -> Lease { Lease.new(app.launch.data) }
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000 }
+
+/// The body of `GET /api/remote-control/status`: the registry's answer, with the tunnel's own fields.
+pub fn status_json(app: cn.server.App) -> str needs { std.sys.Clock } {
+    let session = app.remote_control.live.with({ mut s => s })
+    let view = app.remote_control.manager.with({ mut m => m.snapshot(session) })
+    let doc = std.json.Value.parse(cn.server.devices.status(app)) ?? cn.server.settings.obj()
+    cn.server.settings.put(mut doc, "enabled", cn.server.settings.jbool(view.enabled))
+    cn.server.settings.put(mut doc, "state", cn.server.settings.jstr(view.state))
+    for (key, value) in [("remoteUrl", view.remote_url), ("lastConnectedAt", view.last_connected_at), ("error", view.error)] {
+        match value {
+            .Some(text) => cn.server.settings.put(mut doc, key, cn.server.settings.jstr(text)),
+            .None => cn.server.settings.remove(mut doc, key),
+        }
+    }
+    if !view.enabled { cn.server.settings.remove(mut doc, "tunnelPairingId") }
+    doc.encode()
+}
+
+/// Asks the runner for a tunnel and answers its URL once it is up.
+priv fn bring_up(app: cn.server.App, request: Option<str>) -> str needs { std.sys.Clock } fails { StartError } {
+    let now = now_ms()
+    let (begun, generation) = app.remote_control.manager.with({ mut m =>
+        let step = try m.begin(request, false, now)
+        (step, m.generation)
+    })
+    match move begun {
+        .Err(.Disabled) => fail .Disabled,
+        .Err(.Failed { message }) => fail .Failed { message: message.clone() },
+        .Ok(.Open { .. }) => { let _ = app.remote_control.jobs.send(generation) }
+        .Ok(_) => {}
+    }
+    let url = ""
+    while true {
+        match app.remote_control.manager.with({ mut m => m.progress(generation) }) {
+            .Up { url: found } => { url = found.clone(); break }
+            .Failed { message } => fail .Failed { message: message.clone() },
+            .Opening => if !app.pause(POLL_NS) { fail .Failed { message: "Remote Control is shutting down" } },
+        }
+    }
+    url
+}
+
+priv fn keep_on(app: cn.server.App) needs { cn.server.Machine } fails { StartError } {
+    try { cn.server.devices.set_starts_on_launch(app, true)? } catch {
+        cn.server.devices.Broken { text } => fail .Failed { message: text.clone() }
+    }
+}
+
+priv fn link_json(app: cn.server.App, url: str) -> str needs { cn.server.Machine } fails { StartError } {
+    let link = try { cn.server.devices.issue(app, .None, url)? } catch {
+        cn.server.devices.Broken { text } => fail .Failed { message: text.clone() }
+    }
+    let w = std.json.Writer.new()
+    w.object({ mut w => link.write(mut w) })
+    w.finish()
+}
+
+/// Admits a start, waits for the tunnel and answers `{status, pairing}`.
+pub fn start(app: cn.server.App, request: Option<str>) -> str needs { cn.server.Machine, Processes } fails { StartError } {
+    if app.devices.settings.disabled { fail .Disabled }
+    keep_on(app)?
+    // An explicit start goes on even when another backend holds the launch lease.
+    let _ = lease(app).try_acquire()
+    let url = bring_up(app, request)?
+    let pairing = link_json(app, url)?
+    "{\"status\":${status_json(app)},\"pairing\":$pairing}"
+}
+
+/// `--remote-control`: opens the tunnel at launch and says where to pair.
+pub fn start_at_launch(app: cn.server.App, config: str, usual: str) needs { cn.server.Machine } {
+    provide { NativeProcesses } {
+        try {
+            let url = launch(app)?
+            if !std.sys.Stdio.is_tty(1) {
+                say(cn.server.pair.hint(config, usual))
+            } else {
+                let link = std.json.Value.parse(link_json(app, url)?) ?? cn.server.settings.obj()
+                say("Remote Control pairing link (expires ${cn.server.settings.text_of(link, "expiresAt") ?? ""}):\n${cn.server.settings.text_of(link, "url") ?? ""}")
+            }
+        } catch {
+            StartError.Disabled => std.sys.Stdio.eprintln("Remote Control startup: $DISABLED"),
+            StartError.Failed { message } => std.sys.Stdio.eprintln("Remote Control startup: $message"),
+        }
+    }
+}
+
+priv fn launch(app: cn.server.App) -> str needs { cn.server.Machine, Processes } fails { StartError } {
+    if app.devices.settings.disabled { fail .Disabled }
+    if !lease(app).try_acquire() { fail .Failed { message: "Could not acquire the Remote Control launch lease; another backend may own it" } }
+    keep_on(app)?
+    bring_up(app, .None)?
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+/// Stops the tunnel, or only cancels the start `request` made.
+pub fn halt(app: cn.server.App, request: Option<str>) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let now = now_ms()
+    let stopped = app.remote_control.manager.with({ mut m => try m.stop(request, now) })
+    match move stopped {
+        .Err(_) => fail cn.server.fs_util.Refusal { status: 429, message: "Too many cancelled starts", code: "remote_control_cancel_limit" },
+        .Ok(.Nothing) => {}
+        .Ok(.Close { .. }) => {
+            drop_tunnel(app)
+            try { cn.server.devices.set_starts_on_launch(app, false)? } catch {
+                cn.server.devices.Broken { text } => fail cn.server.fs_util.refusal(503, text)
+            }
+            let closed = false
+            for _ in 0..STOP_WAIT_POLLS {
+                if app.remote_control.live.with({ mut s => s }) is .None { closed = true; break }
+                std.sys.Clock.sleep(std.time.millis(100))
+            }
+            if !closed { fail cn.server.fs_util.refusal(503, "Remote Control tunnel is still closing") }
+        }
+    }
+    status_json(app)
+}
+
+priv fn start_request(ex: cn.server.Ex) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    let .Some(id) = ex.header(START_REQUEST_HEADER) else { return .None }
+    let _ = std.Uuid.parse(id) catch { std.Malformed { .. } => fail cn.server.fs_util.refusal(400, "Invalid start request") }
+    .Some(id.clone())
+}
+
+/// Before the registry's routes, whose status lacks the tunnel's fields.
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/remote-control/status") {
+        cn.server.devices.sync(app, true)
+        ex.json(200, status_json(app))
+        return true
+    }
+    if ex.on(.Post, "/api/remote-control/start") {
+        let request = start_request(ex)?
+        let started = provide { NativeProcesses } { try start(app, request) }
+        match move started {
+            .Ok(body) => ex.json(200, body),
+            .Err(.Disabled) => fail cn.server.fs_util.Refusal { status: 403, message: DISABLED, code: "remote_control_disabled" },
+            .Err(.Failed { message }) => fail cn.server.fs_util.refusal(502, message),
+        }
+        return true
+    }
+    if ex.on(.Post, "/api/remote-control/stop") {
+        let request = start_request(ex)?
+        ex.json(200, halt(app, request)?)
+        return true
+    }
+    if ex.on(.Delete, "/api/remote-control") {
+        ex.json(200, halt(app, .None)?)
+        return true
+    }
+    false
+}

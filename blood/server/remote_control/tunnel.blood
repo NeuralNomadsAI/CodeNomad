@@ -1,0 +1,82 @@
+/// A running tunnel: bridge sessions with their reconnection backoff, and certificate renewal.
+namespace cn.server.remote_control
+
+const RENEWAL_WINDOW_SECS: i64 = 2_592_000
+const CHECK_DUE_NS: u64 = 60_000_000_000
+const CHECK_FRESH_NS: u64 = 43_200_000_000_000
+
+/// The leaf and its issuers, as one PEM text.
+pub fn full_chain(identity: Identity) -> str { "${identity.certificate.trim_end()}\n${identity.chain}" }
+
+/// Carries the tunnel until `shared.stop`; the message of a failure no retry fixes otherwise.
+pub fn run_bridge(bridge: Bridge, shared: Shared) -> Option<str>
+    needs {
+        Termination, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, tls.Tls,
+    }
+{
+    let attempt: u32 = 0
+    let failure: Option<str> = .None
+    while !shared.stop.is_set() {
+        match bridge_session(bridge, shared) {
+            .Shutdown => break,
+            .Fatal { message } => { failure = .Some(message.clone()); break }
+            .Retry { attached, .. } => {
+                if attached { attempt = 0 }
+                shared.mark(.Reconnecting)
+                let (low, high) = backoff_ms(attempt)
+                let draw = std.sys.Random.bytes(2) ?? [0, 0]
+                let spread = ((draw[0].to_u64() << 8) | draw[1].to_u64()) % (high - low + 1)
+                attempt += 1
+                let _ = shared.stop.wait_cancel(.Some((low + spread) * 1_000_000))
+            }
+        }
+    }
+    shared.mark(.Stopped)
+    shared.attached.notify_all()
+    failure
+}
+
+pub fn backoff_ms(attempt: u32) -> (u64, u64) {
+    let base = std.num.min(RECONNECT_BACKOFF_MIN_MS << std.num.min(attempt, 16).to_u64(), RECONNECT_BACKOFF_MAX_MS)
+    (base / 2, base)
+}
+
+/// Within 30 days of its end, or unreadable.
+pub fn renewal_due(expiry: str, now: std.time.Timestamp) -> bool {
+    let parsed = std.time.parse_rfc3339(expiry) catch { std.Malformed { .. } => return true }
+    (parsed.ns - now.ns) / 1_000_000_000 < RENEWAL_WINDOW_SECS
+}
+
+/// Takes the relay's renewed certificate for the same key, saves it and hands it to new connections.
+/// Returns how long to wait before looking again.
+pub fn renew(storage: Storage, profile: str, shared: Shared) -> u64
+    needs { Relay, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
+{
+    let loaded = try { storage.load(profile)? } catch { StorageError { .. } => return CHECK_DUE_NS }
+    let .Some(identity) = move loaded else { return CHECK_DUE_NS }
+    let state = try { Relay.certificate(identity.token, identity.id)? } catch { RelayError { .. } => return CHECK_DUE_NS }
+    let expiry = identity.certificate_expiry.clone()
+    if state is .Ready { certificate, chain, expiry: renewed_expiry } {
+        if certificate != identity.certificate {
+            let renewed = Identity {
+                id: identity.id.clone(),
+                hostname: identity.hostname.clone(),
+                token: identity.token.clone(),
+                private_key: identity.private_key.clone(),
+                certificate: certificate.clone(),
+                chain: chain.clone(),
+                certificate_expiry: renewed_expiry.clone(),
+            }
+            try { storage.save(profile, renewed)? } catch {
+                StorageError { message } => std.sys.Stdio.eprintln("remote control: renewed certificate not saved: $message")
+            }
+            let pem = full_chain(renewed)
+            shared.material.with({ mut m =>
+                m.chain = pem.clone()
+                m.generation += 1
+            })
+            expiry = renewed_expiry.clone()
+        }
+    }
+    if renewal_due(expiry, std.sys.Clock.wall()) { CHECK_DUE_NS } else { CHECK_FRESH_NS }
+}

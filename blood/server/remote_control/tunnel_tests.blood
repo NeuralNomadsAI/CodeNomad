@@ -1,0 +1,202 @@
+namespace cn.server.remote_control
+
+/// A relay API that already holds `certificate` for the tunnel.
+priv layer Issued(certificate: str): Relay {
+    fn create() -> CreatedTunnel fails { RelayError } { fail RelayError { status: 0, tag: "Test", message: "unexpected create" } }
+    fn bind_certificate(_token: str, _id: str, _csr: str) fails { RelayError } {}
+    fn certificate(_token: str, _id: str) -> CertificateState fails { RelayError } {
+        .Ready { certificate: certificate.clone(), chain: "", expiry: "2099-01-01T00:00:00Z" }
+    }
+}
+
+/// The relay's end of one bridge WebSocket, over a blocking socket.
+priv struct Peer { rx: std.bytes.Bytes }
+
+priv fn send_frame(fd: std.os.Fd, op: u8, payload: [u8]) needs { std.sys.Net } fails { std.sys.IoError } {
+    let frame = http.ws_encode_frame(true, op, payload, .None)
+    std.sys.Net.send(fd, frame.view_of())?
+}
+
+/// The next text or binary message.
+priv fn next_frame(fd: std.os.Fd, mut peer: Peer) -> (bool, Vec<u8>) needs { std.sys.Net } fails { std.sys.IoError } {
+    while true {
+        match http.ws_decode_frame(peer.rx.view_of(), 1_048_576) {
+            .Frame { frame, consumed } => {
+                peer.rx.consume(consumed)
+                if frame.opcode == http.WS_OPCODE_TEXT { return (true, frame.payload.clone()) }
+                if frame.opcode == http.WS_OPCODE_BINARY { return (false, frame.payload.clone()) }
+            }
+            .Incomplete => {
+                if std.sys.Net.recv_upto(fd, mut peer.rx, 65_536)? == 0 { fail std.sys.io(.UnexpectedEof, "relay") }
+            }
+            _ => fail std.sys.io(.UnexpectedEof, "relay frame"),
+        }
+    }
+    (false, [])
+}
+
+priv fn upgrade(fd: std.os.Fd, mut peer: Peer) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let head = ""
+    while !head.contains("\r\n\r\n") {
+        if std.sys.Net.recv_upto(fd, mut peer.rx, 65_536)? == 0 { fail std.sys.io(.UnexpectedEof, "upgrade") }
+        head = std.text.from_utf8_lossy(peer.rx.view_of())
+    }
+    peer.rx.clear()
+    let key = ""
+    for line in head.split("\r\n") {
+        if line.lower().starts_with("sec-websocket-key:") { key = line[18..line.len()].trim() }
+    }
+    let out = std.bytes.Bytes.new()
+    assert http.write_websocket_upgrade(mut out, key, "sec-websocket-protocol: opentunnel\r\n", "Thu, 01 Jan 2030 00:00:00 GMT")
+    std.sys.Net.send(fd, out.view_of())?
+    head
+}
+
+/// Plays the relay and the visitor: opens `rc.demo.test`, sends one request through TLS and returns
+/// the upgrade the bridge sent, its attach message and what came back. It stays until `leave`.
+priv fn visit(listener: std.os.Fd, ca: str, leave: std.sync.WaitFlag) -> (str, str, str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { std.sys.IoError, tls.Error, std.Malformed }
+{
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let peer = Peer { rx: std.bytes.Bytes.new() }
+    let head = upgrade(fd, mut peer)?
+    let attach = std.text.from_utf8_lossy(next_frame(fd, mut peer)?.1)
+    send_frame(fd, http.WS_OPCODE_TEXT, "{\"type\":\"attached\",\"session\":\"s1\"}")?
+    send_frame(fd, http.WS_OPCODE_TEXT, "{\"type\":\"open\",\"conn\":7,\"peer\":\"203.0.113.9:5\",\"sni\":\"rc.demo.test\",\"alpn\":\"http/1.1\"}")?
+
+    let store = try { tls.TrustStore.from_pem(std.bytes.of_str(ca))? } catch { _ => fail std.Malformed { at: 0 } }
+    let name = try { tls.ServerName.parse("rc.demo.test")? } catch { _ => fail std.Malformed { at: 0 } }
+    let roots = std.sync.Shared.new(move store)
+    defer std.sync.Shared.release(move roots)
+    let seed: [u8; 32] = [1; 32]
+    let session = tls.Tls.open_client(name, roots, [], [], seed, std.sys.Clock.wall())?
+    defer tls.Tls.close(move session)
+    let cipher: Vec<u8> = []
+    let plain: Vec<u8> = []
+    let up = false
+    let asked = false
+    let done = false
+    while !done {
+        let tx = Vec.new<u8>()
+        if !up {
+            up = !(tls.Tls.step(session, mut cipher, mut tx)? is .NeedMore)
+        }
+        if up && !asked {
+            tls.Tls.seal_pair(session, "GET /api/auth/status HTTP/1.1\r\nhost: rc.demo.test\r\nconnection: close\r\n\r\n", [], mut tx)?
+            asked = true
+        }
+        if !tx.is_empty() { send_frame(fd, http.WS_OPCODE_BINARY, data_frame(7, tx.view_of()).view_of())? }
+        let (text, payload) = next_frame(fd, mut peer)?
+        if text {
+            done = std.text.from_utf8_lossy(payload).contains("\"end\"")
+        } else {
+            cipher.push_bytes(payload[4..payload.len()])
+            while up && !cipher.is_empty() {
+                let answer = Vec.new<u8>()
+                let out = Vec.new<u8>()
+                let opened = tls.Tls.open_record(session, mut cipher, mut answer, mut out)?
+                plain.push_bytes(answer.view_of())
+                if !(opened is .Data) { break }
+            }
+        }
+    }
+    let _ = leave.wait_cancel(.Some(20_000_000_000))
+    (head, attach, std.text.from_utf8_lossy(plain))
+}
+
+priv fn visited(listener: std.os.Fd, ca: str, leave: std.sync.WaitFlag) -> (str, str, str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls }
+{
+    try { visit(listener, ca, leave)? } catch { _ => ("the fake relay failed", "", "") }
+}
+
+test "a public request crosses the tunnel admitted as a remote one, and Stop closes it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        provide { AwsTermination, AwsRequests, NativeProcesses } {
+            let dir = std.r#test.TempDir.new()?
+            let root = dir.path().clone()
+            defer std.r#test.TempDir.close(move dir)?
+            let made = cn.tls.material(cn.tls.Settings {
+                dir: root.clone(), ip: "127.0.0.1", name: "localhost", sans: "rc.demo.test",
+            })?
+            let ca = std.sys.Fs.read_text(std.path.join(root, "ca-cert.pem"))?
+            let tunnel_root = std.path.join(root, "opentunnel")
+            Storage { root: tunnel_root.clone() }.save(PROFILE, Identity {
+                id: "t1", hostname: "demo.test", token: "secret", private_key: made.key.clone(),
+                certificate: made.chain.clone(), chain: "", certificate_expiry: "2099-01-01T00:00:00Z",
+            })?
+            std.sys.Fs.write_atomic(std.path.join(root, "remote-control-devices.json"), "{\"version\":1,\"route\":\"rc\",\"devices\":[]}")?
+            let record = std.path.join(root, "remote-control-cli.json")
+            let relay = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+            defer std.sys.Net.close_quiet(move relay)
+            let api = "http://127.0.0.1:${std.sys.Net.local_port(relay)?}"
+            provide { Issued(made.chain.clone()) } {
+                let app = cn.server.App.new(.{ data: root.clone(), tunnel_root, remote_control_api: api.clone() })
+                defer app.close()
+                let leave = std.sync.WaitFlag.new()
+                defer leave.close()
+                scope {
+                    let runner = fork { run_jobs(app, api) }
+                    let visitor = fork { visited(relay, ca, leave) }
+                    let started = try start(app, .None)
+                    let body = match move started {
+                        .Ok(body) => body,
+                        .Err(.Failed { message }) => message.clone(),
+                        .Err(.Disabled) => "disabled",
+                    }
+                    assert body.contains("\"state\":\"connected\"")
+                    assert body.contains("\"remoteUrl\":\"https://rc.demo.test\"")
+                    assert body.contains("\"url\":\"https://rc.demo.test/remote-pair#")
+                    // `codenomad pair` can ask for links from here on.
+                    assert std.sys.Fs.exists(record) ?? false
+
+                    leave.notify_all()
+                    let (head, attach, answer) = visitor.join_ok()
+                    assert head.starts_with("GET /api/tunnel/t1/connect HTTP/1.1")
+                    assert attach.contains("\"token\":\"secret\"") && attach.contains("\"routes\":[\"rc\"]")
+                    assert answer.contains("HTTP/1.1 200") && answer.contains("\"pairingRequired\":true")
+
+                    let stopped = halt(app, .None) catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+                    assert stopped.contains("\"state\":\"stopped\"")
+                    assert !(std.sys.Fs.exists(record) ?? true)
+                    app.stop()
+                    runner.join_ok()
+                }
+            }
+        }
+    }
+}
+test "a certificate request is signed by the key it names" {
+    provide { std.sys.Host, cn.tls.Native } {
+        provide { AwsRequests } {
+            let made = CertificateRequests.generate("demo.test")?
+            assert made.private_key.starts_with("-----BEGIN PRIVATE KEY-----\n")
+            let body = made.csr.replace("-----BEGIN CERTIFICATE REQUEST-----", "")
+                .replace("-----END CERTIFICATE REQUEST-----", "").replace("\n", "")
+            let der = std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)?
+            let key_body = made.private_key.replace("-----BEGIN PRIVATE KEY-----", "")
+                .replace("-----END PRIVATE KEY-----", "").replace("\n", "")
+            let key = cn.tls.P256.from_der(std.enc.base64_decode_vec(std.bytes.of_str(key_body), .Standard)?) ?? cn.tls.P256.new()
+            let info = request_info("demo.test", key.point.view_of())
+            // The request is a sequence whose first element is the signed information.
+            let head: u64 = if der[1] == 0x82 { 4 } else { 3 }
+            assert der[0] == 0x30 && der.len() > head + info.len()
+            assert cn.tls.equal(der.view_of()[head..head + info.len()], info.view_of())
+            // The signature's two numbers, taken back out of their DER form.
+            // Past the algorithm, the bit string's header and the pair's.
+            let at = head + info.len() + 12 + 3 + 2
+            let signature: Vec<u8> = []
+            for _ in 0..2u64 {
+                let at_value = at + 2
+                let length = der[at + 1].to_u64()
+                let skip = if length == 33 { 1u64 } else { 0 }
+                for _ in length - skip..32 { signature.push(0) }
+                signature.push_bytes(der.view_of()[at_value + skip..at_value + length])
+                at = at_value + length
+            }
+            assert cn.tls.p256_verify(key.point.view_of(), info.view_of(), signature.view_of())
+        }
+    }
+}

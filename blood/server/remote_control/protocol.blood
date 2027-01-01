@@ -47,7 +47,7 @@ pub fn route_for_sni(sni: str, hostname: str) -> Option<str> {
 /// The bridge's messages to the client.
 @derive(std.Eq, Show)
 pub enum ServerMessage {
-    Attached { session: str },
+    Attached { session: str, heartbeat_ms: u64, idle_timeout_ms: u64 },
     AttachError { code: str },
     Open { conn: u32, peer: str, sni: str, alpn: str },
     Ping { time_sent: u64 },
@@ -64,7 +64,11 @@ pub fn decode_message(text: str) -> Option<ServerMessage> fails { BadMessage } {
     let .Some(value) = cn.server.direct.parse_json(text) else { fail BadMessage {} }
     let .Some(kind) = cn.server.direct.json_str(value, "type") else { fail BadMessage {} }
     let message: ServerMessage = match kind {
-        "attached" => .Attached { session: field(value, "session")? },
+        "attached" => .Attached {
+            session: field(value, "session")?,
+            heartbeat_ms: std.num.max(cn.server.direct.json_at(value, "heartbeat_ms").as_u64() ?? HEARTBEAT_MS, 1_000),
+            idle_timeout_ms: std.num.max(cn.server.direct.json_at(value, "idle_timeout_ms").as_u64() ?? IDLE_TIMEOUT_MS, 5_000),
+        },
         "attach_error" => .AttachError { code: field(value, "code")? },
         "open" => .Open {
             conn: conn_of(value)?,

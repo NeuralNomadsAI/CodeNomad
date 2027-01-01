@@ -1,0 +1,169 @@
+/// A nonblocking socket, cleartext or under client TLS, buffered both ways.
+namespace cn.server.remote_control
+
+const DIAL_NS: i64 = 10_000_000_000
+
+pub linear struct Link {
+    priv fd: std.os.Fd
+    priv tls: Option<tls.Conn>
+    /// Ciphertext received and not yet opened.
+    priv raw: Vec<u8>
+    /// Bytes waiting for the socket.
+    priv out: std.bytes.Bytes
+    priv sent: u64
+    priv ended: bool
+}
+
+/// A connection to `host`; under TLS against the roots the program provides when `secure`.
+/// Blocks for the connection and the handshake, at most 10 seconds each.
+pub fn Link.dial(host: str, port: u16, secure: bool) -> Link
+    needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { TunnelError }
+{
+    let fd = connect(host, port)?
+    let link = Link { fd, tls: .None, raw: [], out: std.bytes.Bytes.new(), sent: 0, ended: false }
+    if !secure { return link }
+    let conn = client_tls(host) catch { e => { link.close(); fail TunnelError { message: e.message.clone() } } }
+    match move std.mem.replace(mut link.tls, .Some(move conn)) { .Some(old) => tls.Tls.close(move old), .None => {} }
+    link.handshake() catch { e => { link.close(); fail TunnelError { message: e.message.clone() } } }
+    link
+}
+
+priv fn unreachable() -> TunnelError { TunnelError { message: "could not reach the relay" } }
+priv fn insecure() -> TunnelError { TunnelError { message: "the relay's certificate or TLS was refused" } }
+
+priv fn connect(host: str, port: u16) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { TunnelError } {
+    let names = std.sys.Dns.resolve(host) catch { _ => fail unreachable() }
+    let addresses = std.sys.SocketAddr.from_dns(names, port) catch { _ => fail unreachable() }
+    for address in addresses {
+        match move try std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 10, nsec: 0 })) {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, true) catch { _ => {} }
+                return fd
+            }
+            .Err(_) => {}
+        }
+    }
+    fail unreachable()
+}
+
+priv fn client_tls(host: str) -> tls.Conn needs { std.sys.TlsRoots, std.sys.Clock, std.sys.Random, tls.Tls } fails { TunnelError } {
+    let store = try { tls.TrustStore.system()? } catch { _ => fail insecure() }
+    let name = try { tls.ServerName.parse(host)? } catch { _ => fail insecure() }
+    let seed: [u8; 32] = [0; 32]
+    let drawn = std.sys.Random.bytes(32) catch { _ => fail insecure() }
+    for i in 0..32u64 { seed[i] = drawn[i] }
+    let roots = std.sync.Shared.new(move store)
+    let opened = try tls.Tls.open_client(name, roots, [], [], seed, std.sys.Clock.wall())
+    std.sync.Shared.release(move roots)
+    match move opened { .Ok(conn) => conn, .Err(_) => fail insecure() }
+}
+
+priv fn Link.handshake(mut link: Link) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { TunnelError } {
+    let poller = std.sys.Poll.open() catch { _ => fail unreachable() }
+    defer { std.sys.Poll.close(mut poller) catch { _ => {} } }
+    let watched = try std.sys.Poll.register(mut poller, link.raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+    if !(watched is .Ok(_)) { fail unreachable() }
+    let events: Vec<std.sys.PollEvent> = []
+    let until = std.sys.Clock.now() + DIAL_NS.to_u64()
+    while std.sys.Clock.now() < until {
+        let step = try {
+            let .Some(conn) = link.tls else { fail insecure() }
+            let tx = Vec.new<u8>()
+            let step = try tls.Tls.step(conn, mut link.raw, mut tx)
+            link.out.push_bytes(tx)
+            step?
+        } catch {
+            _ => fail insecure()
+        }
+        link.flush()?
+        if !(step is .NeedMore) { return }
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(50_000_000)) ?? 0u64
+        let _ = link.receive()
+        if link.ended { fail unreachable() }
+    }
+    fail unreachable()
+}
+
+pub fn Link.raw_fd(link: Link) -> i32 { link.fd.borrow().raw_fd() }
+
+/// Reads what the socket holds into `raw`; false when nothing came.
+priv fn Link.receive(mut link: Link) -> bool needs { std.sys.Net } {
+    let got = std.bytes.Bytes.new()
+    let n = std.sys.Net.recv_upto(link.fd, mut got, 65_536) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .WouldBlock) { link.ended = true }
+            return false
+        }
+    }
+    if n == 0 {
+        link.ended = true
+        return false
+    }
+    link.raw.push_bytes(got.view_of())
+    true
+}
+
+/// Appends the plaintext that has arrived to `plain`; false once the peer is gone.
+pub fn Link.read(mut link: Link, mut plain: std.bytes.Bytes) -> bool needs { std.sys.Net, tls.Tls } {
+    let _ = link.receive()
+    match link.tls {
+        .None => {
+            plain.push_bytes(link.raw)
+            link.raw.clear()
+        }
+        .Some(conn) => {
+            while true {
+                let clear = Vec.new<u8>()
+                let tx = Vec.new<u8>()
+                let opened = try tls.Tls.open_record(conn, mut link.raw, mut clear, mut tx)
+                link.out.push_bytes(tx)
+                plain.push_bytes(clear)
+                match opened {
+                    .Ok(.Data) => {}
+                    .Ok(.NeedMore) => break,
+                    _ => { link.ended = true; break }
+                }
+            }
+        }
+    }
+    !link.ended
+}
+
+/// Queues `bytes` for the peer and sends what the socket takes now.
+pub fn Link.write(mut link: Link, bytes: [u8]) needs { std.sys.Net, tls.Tls } fails { TunnelError } {
+    match link.tls {
+        .None => link.out.push_bytes(bytes),
+        .Some(conn) => {
+            let tx = Vec.new<u8>()
+            try { tls.Tls.seal_pair(conn, bytes, [], mut tx)? } catch { _ => fail insecure() }
+            link.out.push_bytes(tx)
+        }
+    }
+    link.flush()?
+}
+
+pub fn Link.flush(mut link: Link) needs { std.sys.Net } fails { TunnelError } {
+    while link.sent < link.out.len() {
+        let n = std.sys.Net.send_from(link.fd, link.out, link.sent) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock { return }
+                link.ended = true
+                fail unreachable()
+            }
+        }
+        if n == 0 { return }
+        link.sent += n
+    }
+    link.out.clear()
+    link.sent = 0
+}
+
+/// Bytes queued and not yet taken by the socket.
+pub fn Link.pending(link: Link) -> u64 { link.out.len() - link.sent }
+
+pub fn Link.close(move link: Link) needs { std.sys.Net, tls.Tls } {
+    let Link { fd, tls: conn, raw: _, out: _, sent: _, ended: _ } = move link
+    match move conn { .Some(c) => tls.Tls.close(move c), .None => {} }
+    std.sys.Net.close_quiet(move fd)
+}

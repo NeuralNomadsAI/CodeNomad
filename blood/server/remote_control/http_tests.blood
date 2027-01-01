@@ -1,0 +1,19 @@
+namespace cn.server.remote_control
+
+test "only a signed-in caller manages Remote Control, and an administrator's refusal holds" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let app = cn.server.App.new(.{ data: root.clone(), devices: .{ disabled: true } })
+        defer app.close()
+        for (method, path) in [("GET", "/api/remote-control/status"), ("POST", "/api/remote-control/start"), ("DELETE", "/api/remote-control")] {
+            assert cn.server.ask(app, method, path, [], "").status == 401
+        }
+        let status = cn.server.call(app, "GET", "/api/remote-control/status", [], "")
+        assert status.body.contains("\"state\":\"stopped\"") && status.body.contains("\"disabledByAdministrator\":true")
+        let started = cn.server.call(app, "POST", "/api/remote-control/start", [], "")
+        assert started.status == 403 && started.body.contains("remote_control_disabled")
+        assert cn.server.call(app, "POST", "/api/remote-control/stop", [], "").status == 200
+    }
+}

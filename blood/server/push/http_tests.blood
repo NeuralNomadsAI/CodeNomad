@@ -1,0 +1,53 @@
+namespace cn.server.push
+
+const PHONE: str = "https://10.0.0.5:9898"
+
+priv fn subscription() -> str needs { cn.tls.Native } {
+    let keys = "{\"p256dh\":\"${b64u(cn.tls.P256.new().point.view_of())}\",\"auth\":\"${b64u(cn.tls.random(16).view_of())}\"}"
+    "{\"subscription\":{\"endpoint\":\"https://fcm.googleapis.com/fcm/send/x\",\"keys\":$keys}}"
+}
+
+test "a signed-in window subscribes, reads and leaves; nobody else does" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let app = cn.server.App.new(.{ data: root.clone(), port: 9 })
+        defer app.close()
+        let own = [("origin", "http://127.0.0.1:9"), ("content-type", "application/json")]
+        let refused = cn.server.ask(app, "GET", "/api/push/status", own, "")
+        assert refused.status == 401
+
+        assert cn.server.call(app, "PUT", "/api/push/subscription", own, subscription()).body.contains("\"subscribed\":true")
+        let status = cn.server.call(app, "GET", "/api/push/status", own, "")
+        assert status.body.contains("\"subscribed\":true") && status.header("cache-control") == "no-store"
+        assert cn.server.call(app, "GET", "/api/push/routes/0123456789abcdef0123", own, "").status == 404
+        assert cn.server.call(app, "DELETE", "/api/push/subscription", own, "").status == 204
+        assert cn.server.call(app, "GET", "/api/push/status", own, "").body.contains("\"subscribed\":false")
+    }
+}
+
+test "a revoked device's subscription is forgotten" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let app = cn.server.App.new(.{ data: root.clone(), devices: .{ origins: [PHONE] } })
+        defer app.close()
+        let link = cn.server.devices.issue(app, .Some(PHONE), PHONE) ?? return
+        let code = link.url[link.url.find("#") ?? 0..link.url.len()][1..].clone()
+        let paired = cn.server.devices.exchange(app, code, "Phone", .Some(PHONE), false) ?? return
+        let from: cn.server.Channel = .{ origin: PHONE, origins: [PHONE], ingress: false, proxied: [] }
+        let as_phone = [
+            ("host", "10.0.0.5:9898"), ("origin", PHONE), ("content-type", "application/json"),
+            ("cookie", "${cn.server.auth.DEVICE_COOKIE}=${paired.token}"),
+        ]
+        assert cn.server.reach(app, .Some(from), "PUT", "/api/push/subscription", as_phone, subscription()).status == 200
+        let saved = std.path.join(root, "web-push.json")
+        assert std.sys.Fs.read_text(saved)?.contains("fcm.googleapis.com")
+
+        let id = std.json.Value.parse(paired.device) ?? return
+        cn.server.devices.revoke(app, cn.server.settings.text_of(id, "id") ?? "")?
+        assert !std.sys.Fs.read_text(saved)?.contains("fcm.googleapis.com")
+    }
+}

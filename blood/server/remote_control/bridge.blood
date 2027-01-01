@@ -1,0 +1,518 @@
+/// One bridge session: a single task carries the relay's WebSocket, the TLS of every public
+/// connection and its plain connection to the ingress. Ported from `opentunnel` 0.7.0 (`tunnel.rs`).
+namespace cn.server.remote_control
+
+/// A local side that takes nothing for this long is reset, as it stalls every connection.
+const STALL_NS: u64 = 5_000_000_000
+const MAX_UPSTREAM: u64 = 2_097_152
+const MAX_OUTBOUND: u64 = 1_048_576
+const RELAY_TOKEN: u64 = 1
+
+pub struct TunnelError { pub message: str }
+
+/// The TLS server of a tunnel certificate. `cn.tls.Endpoint.serve` provides it.
+pub shareable service Termination {
+    fn server(private_key: str, chain: str) -> tls.Server fails { TunnelError }
+}
+
+/// Where a session connects and what it carries.
+pub struct Bridge {
+    /// `ws://` or `wss://`, ending in `/api/tunnel/<id>/connect`.
+    pub url: str
+    pub token: str
+    /// The tunnel's hostname; public connections name `<route>.<hostname>`.
+    pub hostname: str
+    pub route: str
+    /// The loopback port every connection is forwarded to.
+    pub ingress: u16
+}
+
+/// The certificate chain new connections are shown. A renewal bumps `generation`.
+pub struct Material {
+    pub generation: u64
+    pub key: str
+    pub chain: str
+}
+
+/// What the bridge task shares with the tasks that stop it, renew its certificate and read it.
+pub struct Shared {
+    pub stop: std.sync.WaitFlag
+    pub material: std.sync.Mutex<Material>
+    pub attached: std.sync.WaitFlag
+    priv state: std.sync.Mutex<TunnelState>
+}
+
+pub fn Shared.new(key: str, chain: str) -> Shared {
+    Shared {
+        stop: std.sync.WaitFlag.new(),
+        material: std.sync.Mutex.new(Material { generation: 0, key: key.clone(), chain: chain.clone() }),
+        attached: std.sync.WaitFlag.new(),
+        state: std.sync.Mutex.new(TunnelState.Connecting),
+    }
+}
+
+pub fn Shared.state(s: Shared) -> TunnelState { s.state.with({ t => t }) }
+
+pub fn Shared.mark(s: Shared, state: TunnelState) { s.state.with({ mut t => t = state }) }
+
+pub fn Shared.close(move s: Shared) {
+    let Shared { stop, material, attached, state } = move s
+    stop.close()
+    attached.close()
+    let _ = material.into_inner()
+    let _ = state.into_inner()
+}
+
+pub enum SessionEnd {
+    Shutdown,
+    /// No retry fixes it.
+    Fatal { message: str },
+    /// `attached`: it had worked, so the backoff starts again.
+    Retry { message: str, attached: bool },
+}
+
+priv linear struct Channel {
+    conn: u32
+    tls: tls.Conn
+    cipher: Vec<u8>
+    local: Option<std.os.Fd>
+    upstream: std.bytes.Bytes
+    sent: u64
+    established: bool
+    /// The relay ended its side; the local one is shut down once `upstream` is written.
+    ended: bool
+    shut: bool
+    progress_ns: u64
+}
+
+priv linear struct Wire {
+    link: Link
+    ws: http.WsClient
+    poller: std.sys.Poller
+    server: tls.Server
+    generation: u64
+}
+
+priv fn mask() -> [u8; 4] needs { std.sys.Random } {
+    let out: [u8; 4] = [0; 4]
+    let drawn = std.sys.Random.bytes(4) ?? [0, 0, 0, 0]
+    for i in 0..4u64 { out[i] = drawn[i] }
+    out
+}
+
+priv fn lost(message: str) -> TunnelError { TunnelError { message: message.clone() } }
+
+priv fn Wire.flush(mut w: Wire) needs { std.sys.Net, tls.Tls } fails { TunnelError } {
+    let tx = w.ws.tx_view().to_vec()
+    w.ws.consume_tx(tx.len())
+    w.link.write(tx)?
+}
+
+priv fn Wire.text(mut w: Wire, message: str) needs { std.sys.Net, std.sys.Random, tls.Tls } fails { TunnelError } {
+    try { w.ws.send_text(message, mask())? } catch { _ => fail lost("bridge closed") }
+    w.flush()?
+}
+
+/// TLS records of one connection, cut into data frames.
+priv fn Wire.frames(mut w: Wire, conn: u32, cipher: [u8]) needs { std.sys.Net, std.sys.Random, tls.Tls } fails { TunnelError } {
+    let at: u64 = 0
+    while at < cipher.len {
+        let end = std.num.min(at + MAX_PAYLOAD_SIZE, cipher.len)
+        let frame = data_frame(conn, cipher[at..end])
+        try { w.ws.send_binary(frame, mask())? } catch { _ => fail lost("bridge closed") }
+        at = end
+    }
+    w.flush()?
+}
+
+priv fn Channel.open(move w_conn: tls.Conn, conn: u32) -> Channel needs { std.sys.Clock } {
+    Channel {
+        conn, tls: move w_conn, cipher: [], local: .None, upstream: std.bytes.Bytes.new(), sent: 0,
+        established: false, ended: false, shut: false, progress_ns: std.sys.Clock.now(),
+    }
+}
+
+priv fn Channel.close(move ch: Channel, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    let Channel { conn: _, tls: session, cipher: _, local, upstream: _, sent: _, established: _, ended: _, shut: _, progress_ns: _ } = move ch
+    tls.Tls.close(move session)
+    match move local {
+        .Some(fd) => {
+            std.sys.Poll.deregister(mut poller, fd.borrow().raw_fd()) catch { _ => {} }
+            std.sys.Net.close_quiet(move fd)
+        }
+        .None => {}
+    }
+}
+
+/// Feeds what the public side sent. A reset code on failure.
+priv fn Channel.pump(mut ch: Channel, mut w: Wire, ingress: u16) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { TunnelError }
+{
+    while !ch.established {
+        let tx = Vec.new<u8>()
+        let step = try tls.Tls.step(ch.tls, mut ch.cipher, mut tx)
+        w.frames(ch.conn, tx)?
+        match step {
+            .Ok(.NeedMore) => return .None,
+            .Ok(_) => ch.established = true,
+            .Err(_) => return .Some("upstream_io_error"),
+        }
+        let target = std.sys.SocketAddr.localhost(ingress)
+        match move try std.sys.Net.connect(target, .Some(std.os.Timespec { sec: 10, nsec: 0 })) {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, true) catch { _ => {} }
+                let token = std.sys.Token { raw: ch.conn.to_u64() + 2 }
+                let raw = fd.borrow().raw_fd()
+                // Only reached before the connection is established, so there is none yet.
+                match move std.mem.replace(mut ch.local, .Some(move fd)) { .Some(old) => std.sys.Net.close_quiet(move old), .None => {} }
+                let watched = try std.sys.Poll.register(mut w.poller, raw, token, std.sys.Interest.of(.Readable))
+                if !(watched is .Ok(_)) { return .Some("upstream_connect_failed") }
+            }
+            .Err(_) => return .Some("upstream_connect_failed"),
+        }
+    }
+    while true {
+        let plain = Vec.new<u8>()
+        let tx = Vec.new<u8>()
+        let opened = try tls.Tls.open_record(ch.tls, mut ch.cipher, mut plain, mut tx)
+        w.frames(ch.conn, tx)?
+        ch.upstream.push_bytes(plain)
+        match opened {
+            .Ok(.Data) => {}
+            .Ok(.NeedMore) => break,
+            .Ok(.PeerClosed) => { ch.ended = true; break }
+            _ => return .Some("upstream_io_error"),
+        }
+    }
+    if ch.drain() { .None } else { .Some("upstream_io_error") }
+}
+
+/// Writes to the local side what it takes now; false when it failed.
+priv fn Channel.drain(mut ch: Channel) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let failed = false
+    match ch.local {
+        .None => return true,
+        .Some(fd) => {
+            while ch.sent < ch.upstream.len() {
+                let n = std.sys.Net.send_from(fd, ch.upstream, ch.sent) catch {
+                    std.sys.IoError { kind, .. } => { if !(kind is .WouldBlock) { failed = true }; 0u64 }
+                }
+                if n == 0 { break }
+                ch.sent += n
+                ch.progress_ns = std.sys.Clock.now()
+            }
+            if ch.sent >= ch.upstream.len() {
+                ch.upstream.clear()
+                ch.sent = 0
+                ch.progress_ns = std.sys.Clock.now()
+                if ch.ended && !ch.shut {
+                    ch.shut = true
+                    std.sys.Net.shutdown_write(fd) catch { _ => {} }
+                }
+            }
+        }
+    }
+    !failed
+}
+
+priv enum Local {
+    Open,
+    /// The ingress closed: `close_notify` then `end`.
+    Ended,
+    Failed,
+}
+
+/// Forwards what the local side answered.
+priv fn Channel.answer(mut ch: Channel, mut w: Wire) -> Local needs { std.sys.Net, std.sys.Random, tls.Tls } fails { TunnelError } {
+    let got = std.bytes.Bytes.new()
+    let state: Local = .Open
+    match ch.local {
+        .None => return .Open,
+        .Some(fd) => {
+            let n = std.sys.Net.recv_upto(fd, mut got, 32_768) catch {
+                std.sys.IoError { kind, .. } => { if !(kind is .WouldBlock) { state = .Failed }; 1u64 }
+            }
+            if n == 0 { state = .Ended }
+        }
+    }
+    if !got.is_empty() {
+        let tx = Vec.new<u8>()
+        match try tls.Tls.seal_pair(ch.tls, got.view_of(), [], mut tx) {
+            .Ok(_) => w.frames(ch.conn, tx)?,
+            .Err(_) => return .Failed,
+        }
+    }
+    state
+}
+
+priv fn take_channel(mut channels: Vec<Channel>, conn: u32) -> Option<Channel> {
+    for i in 0..channels.len_linear() {
+        if channels.view_linear()[i].conn == conn {
+            return match move try channels.swap_remove(i) { .Ok(ch) => .Some(move ch), .Err(_) => .None }
+        }
+    }
+    .None
+}
+
+/// Ends a connection the way the local side left it.
+priv fn Wire.end(mut w: Wire, move ch: Channel, how: Local) needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } fails { TunnelError } {
+    let conn = ch.conn
+    if how is .Ended {
+        let Channel { conn: _, tls: session, cipher: _, local, upstream: _, sent: _, established: _, ended: _, shut: _, progress_ns: _ } = move ch
+        let tx = Vec.new<u8>()
+        let _ = tls.Tls.close_notify(move session, mut tx)
+        match move local {
+            .Some(fd) => {
+                std.sys.Poll.deregister(mut w.poller, fd.borrow().raw_fd()) catch { _ => {} }
+                std.sys.Net.close_quiet(move fd)
+            }
+            .None => {}
+        }
+        w.frames(conn, tx)?
+        w.text(end_message(conn))?
+    } else {
+        ch.close(mut w.poller)
+        w.text(reset_message(conn, "upstream_io_error"))?
+    }
+}
+
+/// Connects, attaches and carries traffic until the relay drops or `shared.stop` is set.
+pub fn bridge_session(bridge: Bridge, shared: Shared) -> SessionEnd
+    needs {
+        Termination, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, tls.Tls,
+    }
+{
+    let w = try { dial(bridge, shared)? } catch { TunnelError { message } => return .Retry { message: message.clone(), attached: false } }
+    let channels = Vec.new_linear<Channel>()
+    let attached = false
+    let end = try { carry(bridge, shared, mut w, mut channels, mut attached)? } catch {
+        TunnelError { message } => SessionEnd.Retry { message: message.clone(), attached }
+    }
+    for ch in move channels { ch.close(mut w.poller) }
+    w.close()
+    end
+}
+
+priv fn Wire.close(move w: Wire) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    let Wire { link, ws: _, poller, server, generation: _ } = move w
+    link.close()
+    tls.Tls.close_server(move server)
+    std.sys.Poll.close(mut poller) catch { _ => {} }
+}
+
+priv fn dial(bridge: Bridge, shared: Shared) -> Wire
+    needs {
+        Termination, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, tls.Tls,
+    }
+    fails { TunnelError }
+{
+    let url = try { http.ws_parse_url(bridge.url)? } catch { _ => fail lost("invalid relay address") }
+    let secure = bridge.url.starts_with("wss:")
+    let host = if url.port == (if secure { 443u16 } else { 80u16 }) { url.host.clone() } else { "${url.host}:${url.port}" }
+    let nonce: [u8; 16] = [0; 16]
+    let drawn = std.sys.Random.bytes(16) ?? [0u8; 16].to_vec()
+    for i in 0..16u64 { nonce[i] = drawn[i] }
+    let ws = try {
+        http.WsClient.connect(host, url.target, nonce, [("User-Agent", "opentunnel/$CLIENT_VERSION")],
+            .Some(WEBSOCKET_SUBPROTOCOL.clone()), http.WsClientConfig {})?
+    } catch { _ => fail lost("invalid relay address") }
+    let (generation, key, chain) = shared.material.with({ m => (m.generation, m.key.clone(), m.chain.clone()) })
+    let server = Termination.server(key, chain)?
+    let link = Link.dial(url.host.trim_matches("[]"), url.port, secure) catch {
+        e => { tls.Tls.close_server(move server); fail lost(e.message) }
+    }
+    let poller = std.sys.Poll.open() catch {
+        _ => { link.close(); tls.Tls.close_server(move server); fail lost("no poller") }
+    }
+    let w = Wire { link, ws: move ws, poller: move poller, server: move server, generation }
+    let watched = try std.sys.Poll.register(mut w.poller, w.link.raw_fd(), std.sys.Token { raw: RELAY_TOKEN }, std.sys.Interest.of(.Readable))
+    let sent = try w.flush()
+    if !(watched is .Ok(_)) || !(sent is .Ok(_)) { w.close(); fail lost("could not reach the relay") }
+    w
+}
+
+priv fn carry(bridge: Bridge, shared: Shared, mut w: Wire, mut channels: Vec<Channel>, mut attached: bool) -> SessionEnd
+    needs { Termination, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { TunnelError }
+{
+    let started = std.sys.Clock.now()
+    let received_ns = started
+    let pinged_ns = started
+    let heartbeat_ns = HEARTBEAT_MS * 1_000_000
+    let idle_ns = IDLE_TIMEOUT_MS * 1_000_000
+    let found: Vec<std.sys.PollEvent> = []
+    while !shared.stop.is_set() {
+        let now = std.sys.Clock.now()
+        if !attached && now - started > CONNECT_TIMEOUT_MS * 1_000_000 { fail lost("bridge attach timed out") }
+        if now - received_ns > idle_ns { fail lost("bridge idle timeout") }
+        if attached && now - pinged_ns > heartbeat_ns {
+            pinged_ns = now
+            w.text(ping_message(std.sys.Clock.wall().ns.to_u64() / 1_000_000))?
+        }
+        let generation = shared.material.with({ m => m.generation })
+        if generation != w.generation {
+            let (key, chain) = shared.material.with({ m => (m.key.clone(), m.chain.clone()) })
+            let old = std.mem.replace(mut w.server, Termination.server(key, chain)?)
+            tls.Tls.close_server(move old)
+            w.generation = generation
+        }
+
+        // Stalled local sides first: they hold back the relay.
+        let busy = w.link.pending() > 0
+        let full = false
+        let at: u64 = 0
+        while at < channels.len_linear() {
+            let conn = channels.view_linear()[at].conn
+            let .Some(ch) = take_channel(mut channels, conn) else { break }
+            let ok = ch.drain()
+            let waiting = ch.upstream.len() - ch.sent
+            if !ok || (waiting > 0 && now - ch.progress_ns > STALL_NS) {
+                w.end(move ch, .Failed)?
+                continue
+            }
+            busy = busy || waiting > 0
+            full = full || waiting > MAX_UPSTREAM
+            channels.push_linear(move ch)
+            at += 1
+        }
+        w.link.flush()?
+        let blocked = w.link.pending() > MAX_OUTBOUND
+
+        // ponytail: a 100 ms tick to notice Stop and a 5 ms one while something is queued; a waker and
+        // write interest would replace both if an idle tunnel's wake-ups or throughput matter.
+        let wait: u64 = if busy { 5_000_000 } else { 100_000_000 }
+        if full || blocked { std.sys.Clock.sleep(std.time.millis(5)) }
+        let ready = std.sys.Poll.wait(mut w.poller, mut found, .Some(if full || blocked { 0u64 } else { wait })) ?? 0u64
+        let tokens: Vec<u64> = []
+        for i in 0..std.num.min(ready, found.len()) { tokens.push(found[i].token.raw) }
+
+        for token in tokens {
+            if token == RELAY_TOKEN {
+                if full { continue }
+                let bytes = std.bytes.Bytes.new()
+                let open = w.link.read(mut bytes)
+                if !bytes.is_empty() {
+                    let events = Vec.new<http.WsEvent>()
+                    try { w.ws.receive(bytes.view_of(), mut events)? } catch { _ => fail lost("bridge protocol error") }
+                    received_ns = std.sys.Clock.now()
+                    for event in events {
+                        if on_event(bridge, shared, mut w, mut channels, mut attached, event)? is .Some(end) {
+                            return end
+                        }
+                        if event is .Message(.Text(_)) && attached && heartbeat_ns == HEARTBEAT_MS * 1_000_000 {
+                            let (beat, idle) = timing(event, heartbeat_ns, idle_ns)
+                            heartbeat_ns = beat
+                            idle_ns = idle
+                        }
+                    }
+                    while w.ws.encode_next_reply(mask()) {}
+                    w.flush()?
+                }
+                if !open { fail lost("bridge closed") }
+            } else if !blocked {
+                let .Some(ch) = take_channel(mut channels, (token - 2).to_u32()) else { continue }
+                let answered = try ch.answer(mut w)
+                match move answered {
+                    .Ok(.Open) => channels.push_linear(move ch),
+                    .Ok(how) => w.end(move ch, how)?,
+                    .Err(error) => { ch.close(mut w.poller); fail lost(error.message) }
+                }
+            }
+        }
+    }
+    .Shutdown
+}
+
+/// The heartbeat the relay asked for in its `attached` message.
+priv fn timing(event: http.WsEvent, heartbeat_ns: u64, idle_ns: u64) -> (u64, u64) {
+    if event is .Message(.Text(text)) {
+        let decoded: Option<ServerMessage> = try { decode_message(text)? } catch { BadMessage {} => Option.None }
+        if decoded is .Some(.Attached { heartbeat_ms, idle_timeout_ms, .. }) {
+            return (heartbeat_ms * 1_000_000, idle_timeout_ms * 1_000_000)
+        }
+    }
+    (heartbeat_ns, idle_ns)
+}
+
+priv fn on_event(
+    bridge: Bridge, shared: Shared, mut w: Wire, mut channels: Vec<Channel>, mut attached: bool, event: http.WsEvent,
+) -> Option<SessionEnd>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { TunnelError }
+{
+    match event {
+        .Opened { .. } => w.text(attach_message(bridge.token, [bridge.route.clone()]))?,
+        .Message(.Text(text)) => {
+            let decoded: Option<ServerMessage> = try { decode_message(text)? } catch { BadMessage {} => Option.None }
+            let .Some(message) = decoded else { return .None }
+            match message {
+                .Attached { .. } => {
+                    attached = true
+                    shared.mark(.Connected)
+                    shared.attached.notify_all()
+                }
+                .AttachError { code } => {
+                    let message = "bridge refused the tunnel: $code"
+                    if is_fatal_attach_error(code) { return .Some(.Fatal { message }) }
+                    fail lost(message)
+                }
+                .Open { conn, sni, .. } => open_channel(bridge, mut w, mut channels, conn, sni)?,
+                .End { conn } => {
+                    if take_channel(mut channels, conn) is .Some(ch) {
+                        if !ch.established {
+                            ch.close(mut w.poller)
+                        } else {
+                            ch.ended = true
+                            if ch.drain() { channels.push_linear(move ch) } else { w.end(move ch, .Failed)? }
+                        }
+                    }
+                }
+                .Reset { conn, .. } => {
+                    if take_channel(mut channels, conn) is .Some(ch) { ch.close(mut w.poller) }
+                }
+                .Ping { time_sent } => w.text(pong_message(time_sent))?,
+                .Pong { .. } => {}
+                .Drain { reason } => fail lost("server draining: $reason"),
+            }
+        }
+        .Message(.Binary(frame)) => {
+            let .Some(conn) = frame_conn(frame) else { return .None }
+            let .Some(ch) = take_channel(mut channels, conn) else { return .None }
+            ch.cipher.push_bytes(frame[4..frame.len()])
+            let pumped = try ch.pump(mut w, bridge.ingress)
+            match move pumped {
+                .Ok(.None) => channels.push_linear(move ch),
+                .Ok(.Some(code)) => {
+                    ch.close(mut w.poller)
+                    w.text(reset_message(conn, code))?
+                }
+                .Err(error) => { ch.close(mut w.poller); fail lost(error.message) }
+            }
+        }
+        .Closed(_) => fail lost("bridge closed"),
+        _ => {}
+    }
+    .None
+}
+
+priv fn open_channel(bridge: Bridge, mut w: Wire, mut channels: Vec<Channel>, conn: u32, sni: str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { TunnelError }
+{
+    if route_for_sni(sni, bridge.hostname) != .Some(bridge.route.clone()) {
+        w.text(reset_message(conn, "unknown_route"))?
+        return
+    }
+    if channels.len_linear() >= MAX_CONNS.to_u64() {
+        w.text(reset_message(conn, "too_many_connections"))?
+        return
+    }
+    let seed: [u8; 32] = [0; 32]
+    let drawn = std.sys.Random.bytes(32) catch { _ => fail lost("random entropy unavailable") }
+    for i in 0..32u64 { seed[i] = drawn[i] }
+    match move try tls.Tls.accept(w.server, seed) {
+        .Ok(session) => channels.push_linear(Channel.open(move session, conn)),
+        .Err(_) => w.text(reset_message(conn, "upstream_io_error"))?,
+    }
+}

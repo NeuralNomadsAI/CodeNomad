@@ -51,35 +51,14 @@ fn point() -> [u8; 65] {
     out
 }
 
-/// Real HMAC and AES-GCM from AWS-LC, for the RFC 8291 vector.
-layer VectorCrypto: Crypto needs { crypto.Crypto } {
-    fn sha256(_data: [u8]) -> [u8; 32] { [0; 32] }
-    fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32] {
-        crypto.Crypto.hmac_sha256(key, data) ?? [0; 32]
-    }
-    fn aes128gcm_seal(key: [u8; 16], nonce: [u8; 12], plain: [u8]) -> Vec<u8> fails { CryptoError } {
-        let out: Vec<u8> = []
-        try {
-            crypto.Crypto.aes_gcm_seal_into(key, nonce, [], plain, mut out)?
-        } catch {
-            _ => fail CryptoError { what: "seal" }
-        }
-        out
-    }
-    fn p256_generate() -> Vec<u8> fails { CryptoError } { fail CryptoError { what: "unused" } }
-    fn p256_public(_pkcs8: [u8]) -> [u8; 65] fails { CryptoError } { fail CryptoError { what: "unused" } }
-    fn p256_sign(_pkcs8: [u8], _message: [u8]) -> [u8; 64] fails { CryptoError } { fail CryptoError { what: "unused" } }
-    fn p256_agree(_peer: [u8]) -> Agreement fails { CryptoError } { fail CryptoError { what: "unused" } }
-}
-
-fn fixed32(text: str) -> [u8; 32] fails { PushError } {
+fn vector32(text: str) -> [u8; 32] fails { PushError } {
     let bytes = decode_b64u(text)?
     let out: [u8; 32] = [0; 32]
     for i in 0..32u64 { out[i] = bytes[i] }
     out
 }
 
-fn fixed65(text: str) -> [u8; 65] fails { PushError } {
+fn vector65(text: str) -> [u8; 65] fails { PushError } {
     let bytes = decode_b64u(text)?
     let out: [u8; 65] = [0; 65]
     for i in 0..65u64 { out[i] = bytes[i] }
@@ -87,14 +66,14 @@ fn fixed65(text: str) -> [u8; 65] fails { PushError } {
 }
 
 test "RFC 8291 appendix A" {
-    provide { crypto.awslc.Sys, crypto.awslc.Live, VectorCrypto } {
+    provide { cn.tls.Native, AwsLc } {
         let keys = SubscriberKeys {
             p256dh: decode_b64u("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4")?,
             auth: decode_b64u("BTBZMqHH6r4Tts7J_aSIgg")?,
         }
         let agreement = Agreement {
-            public: fixed65("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8")?,
-            secret: fixed32("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs")?,
+            public: vector65("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8")?,
+            secret: vector32("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs")?,
         }
         let salt = decode_b64u("DGv6ra1nlYgDCS1FRnbzlw")?
         let body = seal_record(std.bytes.of_str("When I grow up, I want to be a watermelon"), keys, salt, agreement)?
@@ -102,6 +81,21 @@ test "RFC 8291 appendix A" {
     }
 }
 
+test "AWS-LC keys sign, agree and refuse what is not a key" {
+    provide { cn.tls.Native, AwsLc } {
+        let key = Crypto.p256_generate()?
+        let point = Crypto.p256_public(key)?
+        let signature = Crypto.p256_sign(key, std.bytes.of_str("claims"))?
+        assert cn.tls.p256_verify(point, std.bytes.of_str("claims"), signature)
+        let theirs = cn.tls.P256.from_der(key) ?? cn.tls.P256.new()
+        let agreement = Crypto.p256_agree(point)?
+        let shared = theirs.shared(agreement.public) ?? []
+        assert cn.tls.equal(shared, agreement.secret)
+        let refused: Option<[u8; 65]> = try { Option.Some(Crypto.p256_public([1, 2, 3])?) } catch { CryptoError { .. } => Option.None }
+        assert refused is .None
+        assert std.enc.hex_str(Crypto.sha256(std.bytes.of_str("abc"))).starts_with("ba7816bf")
+    }
+}
 test "VAPID header carries the claims of one push service" {
     provide { FakeCrypto } {
         let header = vapid_header([7, 7, 7, 7], "https://fcm.googleapis.com", 1_700_000_000)?

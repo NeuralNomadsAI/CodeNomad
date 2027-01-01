@@ -6,7 +6,7 @@ pub layer Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemStdio,
     std.sys.Random.Live, std.sys.Dns.Live, std.tasks.PoolTasks, http.DnsLookup, cn.tls.Native, cn.tls.Mozilla, cn.tls.Open,
     http.Client.Live, cn.server.fs_util.Native, cn.server.host.Native, cn.server.host.StartNative, cn.server.memory.Native, std.sys.ProcSys,
-    cn.host.desktop.DesktopSys, std.os.Libc
+    cn.host.desktop.DesktopSys, std.os.Libc, cn.server.remote_control.ProcessNative
 }
 
 pub const VERSION: str = cn.updater.VERSION
@@ -53,6 +53,10 @@ pub struct Launch {
     pub opencode: str = ""
     /// Finds OpenCode at once rather than with the first workspace.
     pub opencode_on_boot: bool = false
+    /// OpenTunnel's data folder, shared with its own client.
+    pub tunnel_root: str = ""
+    /// CODENOMAD_REMOTE_CONTROL_API.
+    pub remote_control_api: str = ""
 }
 
 /// A connection or listener to reach when a session ends or the server stops.

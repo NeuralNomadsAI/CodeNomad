@@ -20,6 +20,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
         scratch: cn.updater.temp_root(),
         env: cn.server.git_exec.environment_snapshot(),
         home: home.clone(),
+        tunnel_root: cn.server.remote_control.shared_root(
+            std.os.windows(), std.sys.Env.var("XDG_DATA_HOME"), std.sys.Env.var("HOME"), std.sys.Env.var("USERPROFILE"),
+            std.sys.Env.var("TEMP") ?? std.sys.Env.var("TMPDIR") ?? "/tmp",
+        ),
+        remote_control_api: std.sys.Env.var("CODENOMAD_REMOTE_CONTROL_API") ?? "",
     }
     let temp = cn.updater.temp_root()
     let cwd = std.sys.Fs.resolve(".") ?? ""
@@ -68,6 +73,7 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
         curl: releases.curl.clone(), scratch: releases.scratch.clone(),
         config: asked.config.clone(), opencode: asked.opencode.clone(), opencode_on_boot: asked.boot_opencode, temp: releases.temp.clone(), home: releases.home.clone(), env: releases.env.clone(),
+        tunnel_root: releases.tunnel_root.clone(), remote_control_api: releases.remote_control_api.clone(),
         start: begun.clone(), native_parent: asked.native_parent, background: asked.desktop_daemon, system: host.os_name(),
         remote: if remote is .Some(h) { h.about.clone() } else { host.Remote {} },
         devices: if remote is .Some(h) { h.devices.clone() } else { devices.Settings {} },
@@ -106,14 +112,16 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         .Ok(got) => got,
         .Err(e) => { std.sys.Stdio.eprintln("Local pair command unavailable: $e"); .None },
     }
-    if direct is .Some(_) && !app.launch.devices.disabled && std.sys.Stdio.is_tty(1) { say(pair.hint(asked.config, asked.usual)) }
+    if direct is .Some(_) && !asked.remote_control && !app.launch.devices.disabled && std.sys.Stdio.is_tty(1) { say(pair.hint(asked.config, asked.usual)) }
     scope {
         // Their reads cannot be interrupted: the process ends without them.
         let input = fork { read_commands(app, asked.native_parent) }
         let signals = fork { host.obey_signals(app) }
         let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app) } }
+        let tunnel = fork { if asked.remote_control { cn.server.remote_control.start_at_launch(app, asked.config, asked.usual) } }
         run_with(app, listener, remote)
         requests.join_ok()
+        tunnel.join_ok()
         if move direct is .Some(lock) { pair.close_direct(app, move lock) }
         if asked.desktop_daemon { host.withdraw(app) }
         std.sys.Process.exit(leave(app, asked))

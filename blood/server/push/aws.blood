@@ -1,0 +1,41 @@
+/// `Crypto` on AWS-LC (`cn.tls`).
+namespace cn.server.push
+
+priv fn fixed32(bytes: Vec<u8>) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = bytes[i] }
+    out
+}
+
+priv fn fixed64(bytes: Vec<u8>) -> [u8; 64] {
+    let out: [u8; 64] = [0; 64]
+    for i in 0..64u64 { out[i] = bytes[i] }
+    out
+}
+
+priv fn fixed65(bytes: Vec<u8>) -> [u8; 65] {
+    let out: [u8; 65] = [0; 65]
+    for i in 0..65u64 { out[i] = bytes[i] }
+    out
+}
+
+priv fn key(pkcs8: [u8]) -> cn.tls.P256 needs { cn.tls.Native } fails { CryptoError } {
+    let .Some(found) = cn.tls.P256.from_der(pkcs8) else { fail CryptoError { what: "not a P-256 key" } }
+    found
+}
+
+pub layer AwsLc: Crypto needs { cn.tls.Native } {
+    fn sha256(data: [u8]) -> [u8; 32] { fixed32(cn.tls.sha256(data)) }
+    fn hmac_sha256(secret: [u8], data: [u8]) -> [u8; 32] { fixed32(cn.tls.hmac_sha256(secret, data)) }
+    fn aes128gcm_seal(secret: [u8; 16], nonce: [u8; 12], plain: [u8]) -> Vec<u8> fails { CryptoError } {
+        cn.tls.aes128gcm_seal(secret, nonce, plain)
+    }
+    fn p256_generate() -> Vec<u8> fails { CryptoError } { cn.tls.P256.new().der.clone() }
+    fn p256_public(pkcs8: [u8]) -> [u8; 65] fails { CryptoError } { fixed65(key(pkcs8)?.point.clone()) }
+    fn p256_sign(pkcs8: [u8], message: [u8]) -> [u8; 64] fails { CryptoError } { fixed64(key(pkcs8)?.sign(message)) }
+    fn p256_agree(peer: [u8]) -> Agreement fails { CryptoError } {
+        let fresh = cn.tls.P256.new()
+        let .Some(secret) = fresh.shared(peer) else { fail CryptoError { what: "not a P-256 point" } }
+        Agreement { public: fixed65(fresh.point.clone()), secret: fixed32(secret) }
+    }
+}
