@@ -105,3 +105,19 @@ test "calls of one kind that follow each other fold into a group" {
     assert group_label(theme(), groups[0], false) == "Explored: 1 read, 1 search"
     assert group_label(theme(), groups[1], false) == "Shell: 2"
 }
+
+test "a followed subagent is read once, then again only after it spoke" {
+    let s = State {}
+    s.watch("ses_c")
+    assert s.take_reads() == ["ses_c"]
+    s.watch("ses_c")
+    assert !s.wants_reads() && !s.child_heard("ses_other")
+    // Several events make one pause, and nothing is read while a read runs.
+    assert s.child_heard("ses_c") && !s.child_heard("ses_c")
+    s.reread("ses_c")
+    s.watch("ses_c")
+    assert !s.wants_reads()
+    s.read("ses_c", .None)
+    s.watch("ses_c")
+    assert s.take_reads() == ["ses_c"]
+}

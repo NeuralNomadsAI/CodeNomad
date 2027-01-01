@@ -34,6 +34,12 @@ pub fn main() -> u8 {
             app.cx.images.push(1, "m1/read-completed/0", rgba, 320, 180)
             let _ = app.cx.images.upload(1, mut sh)
         }
+        // The running subagent, as its session was last read.
+        app.s.watch("ses_child")
+        let read = tool("read", "completed", r#"{"filePath":"/repo/demo/src/sessions.rs"}"#)
+        let grep = tool("grep", "error", r#"{"pattern":"list_sessions"}"#)
+        let shell = tool("shell", "running", r#"{"command":"cargo test sessions","description":"Run the tests"}"#)
+        app.s.read("ses_child", .Some(cn.app.chat.tools.Steps { steps: [read, grep, shell] }))
         for tool in move all { if app.left.len() < half { app.left.push(tool) } else { app.right.push(tool) } }
         // A column's width, inside a card.
         let inner = (w - 28.0) / 2.0 - 26.0

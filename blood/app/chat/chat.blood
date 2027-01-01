@@ -132,6 +132,8 @@ pub enum Job {
     List { root: str, folders: Vec<str>, now: u64 }
     Answers { session: str, message: str, next: Option<str> }
     Media { session: str, job: cn.app.chat.media.Job }
+    /// What the subagent `child` of `session` has done.
+    Steps { session: str, child: str }
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -142,7 +144,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             tick(mut s, t, mut fx)
         }
         .Tool { msg } => {
-            if !(msg is .Pane { .. }) && !(msg is .Drag { .. }) { s.acted = true }
+            if !(msg is .Pane { .. }) && !(msg is .Drag { .. }) && !(msg is .Steps { .. }) && !(msg is .Reread { .. }) { s.acted = true }
             // A group shows or leaves out its calls.
             if msg is .Open { .. } { s.remade = true }
             match move cn.app.chat.tools.update(mut s.cards, p, move msg) {
@@ -193,6 +195,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             read_on(mut s, t, mut fx)
             report(mut s, t, mut fx)
             for job in move s.pictures.take() { fx.run(.Media { session: t.session.clone(), job }) }
+            for child in move s.cards.take_reads() { fx.run(.Steps { session: t.session.clone(), child }) }
         }
         .Text { ev } => {
             if ev.kind is .Wheel { .. } { s.asked = .None }
@@ -268,9 +271,16 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
         .Prefs => s.all = true
         .Online => {
             for id in s.answers.keys() { stale_answers(mut s, id) }
+            s.cards.stale()
             rest(mut s, mut fx)
         }
-        .Server { data, .. } => if cn.client.is_at(data, "type", "permission.receiptsChanged") && cn.client.is_at(data, "sessionId", p.data.talk.session) {
+        .Gap => s.cards.stale()
+        .Server { data, .. } => if cn.client.is_at(data, "type", "instance.event") {
+            // A followed subagent spoke: it is read again, no more than twice a second.
+            if (cn.client.str_at(data, "event.type") ?? "").starts_with("session.tool.") && cn.client.str_at(data, "event.data.sessionID") is .Some(id) && s.cards.child_heard(id.to_owned()) {
+                fx.after(500, .Tool { msg: .Reread { child: id.to_owned() } })
+            }
+        } else if cn.client.is_at(data, "type", "permission.receiptsChanged") && cn.client.is_at(data, "sessionId", p.data.talk.session) {
             stale_answers(mut s, (cn.client.str_at(data, "messageId") ?? "").to_owned())
             rest(mut s, mut fx)
         }
@@ -291,6 +301,11 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
 
 /// Runs on a worker.
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if job is .Steps { session, child } {
+        let found = cn.app.chat.tools.read_steps(b.in_session(session, b.directory), child)
+        tell(.Tool { msg: .Steps { child: child.clone(), found } })
+        return
+    }
     if job is .Media { .. } {
         match move job {
             .Media { session, job } => cn.app.chat.media.work(move job, .Some(b.in_session(session, b.directory)), { move msg => tell(.Media { msg }) })
@@ -500,8 +515,8 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     // After the place is noted: what they change is laid out in the next turn.
     let linked = link_shown(mut s, cx, p)
     if picture_shown(mut s, cx, p) || linked { again = true }
-    want_pictures(mut s, cx, p)
-    if again || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() { .Some(.Laid) } else { .None }
+    want(mut s, cx, p)
+    if again || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
 }
 
 /// A card on screen has to be measured, a date placed, the clock started, or the timeline moved.
@@ -528,7 +543,7 @@ priv fn fit_cards(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, host: u64, 
         let m: view cn.client.Message = t.rows[row]
         if part >= m.parts.len() { continue }
         // Inside the card: its margins and its frame.
-        if m.parts[part] is .Tool(tool) && s.cards.fit(cx.prefs, m.id, tool, cn.app.chat.tools.Delivery {}, t.revs[row], host, room.w - 26.0, room.h) { changed = true }
+        if m.parts[part] is .Tool(tool) && s.cards.fit(cx.prefs, m.id, tool, cn.app.chat.tools.delivery_in(t.rows, tool), t.revs[row], host, room.w - 26.0, room.h) { changed = true }
     }
     changed
 }
@@ -547,8 +562,8 @@ priv fn light(mut s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
     first
 }
 
-/// Asks for the pictures of what is on screen.
-priv fn want_pictures(mut s: State, cx: cn.app.Cx, p: cn.app.Project) {
+/// Asks for the pictures and the subagents of what is on screen.
+priv fn want(mut s: State, cx: cn.app.Cx, p: cn.app.Project) {
     let t: view cn.app.state.Talk = p.data.talk
     let at = s.doc.list.shown()
     for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
@@ -561,6 +576,8 @@ priv fn want_pictures(mut s: State, cx: cn.app.Cx, p: cn.app.Project) {
                 }
             }
             .Tool { part } => if part < m.parts.len() && m.parts[part] is .Tool(tool) && cn.app.chat.tools.expanded(s.cards, cx.prefs, m.id, tool) {
+                let child = cn.app.chat.tools.child_of(tool)
+                if cn.app.chat.tools.is_subagent(tool) && !child.is_empty() { s.cards.watch(child) }
                 for i in 0..tool.pictures.len() {
                     s.pictures.need(cx.images, p.win, cn.app.chat.media.call_key(m.id, tool.id, i), tool.pictures[i].mime, tool.pictures[i].source)
                 }

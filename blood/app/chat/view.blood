@@ -203,7 +203,7 @@ priv fn tool(s: State, cx: cn.app.Cx, p: cn.app.Project, i: Item, h: f32, mut v:
         }
         v.scope("call", { move m => .Tool { msg: m } }) { mut v =>
             if i.group is .Some(g) { cn.app.chat.tools.group_head(s.cards, cx, g, m.completed, mut v) }
-            else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) { cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v) }
+            else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) { cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v, cn.app.chat.tools.delivery_in(p.data.talk.rows, t)) }
         }
     }
 }

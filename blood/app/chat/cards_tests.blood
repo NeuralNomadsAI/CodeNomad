@@ -120,3 +120,25 @@ test "a message shows its files under its text, and a picture that arrives moves
         assert r.app.work.any { w => w.job is .Chat { job: .Media { job: .Save { .. }, .. } } }
     }
 }
+
+test "an open subagent card follows its session and shows its steps" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        let task = cn.client.content.Tool { id: "call_t", name: "task", status: "running", input: std.json.Value.parse(r#"{"description":"Audit"}"#) ?? .Null, metadata: std.json.Value.parse(r#"{"sessionId":"ses_child"}"#) ?? .Null }
+        let rows = thread(0, 4)
+        rows.push(cn.client.Message { id: "msg_t", role: "assistant", body: "", completed: false, usage: .None, parts: [.Tool(task)] })
+        put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows } })
+        tell(mut r, .Tool { msg: .Open { key: "msg_t/call_t", open: true } })
+        assert r.app.work.any { w => w.job is .Chat { job: .Steps { child, .. } } && child == "ses_child" }
+        let (card, _) = heights(r, "msg_t/p0")
+        let steps: Vec<cn.client.content.Tool> = [
+            cn.client.content.Tool { id: "s1", name: "read", status: "completed" }
+            cn.client.content.Tool { id: "s2", name: "grep", status: "running" }
+        ]
+        tell(mut r, .Tool { msg: .Steps { child: "ses_child", found: .Some(cn.app.chat.tools.Steps { steps }) } })
+        let (more, _) = heights(r, "msg_t/p0")
+        assert more > card + 40.0
+    }
+}

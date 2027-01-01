@@ -128,7 +128,7 @@ pub fn launched_at(tool: cn.client.content.Tool) -> Option<u64> { if tool.starte
 
 /// Matches a launch with the reports of its child. `launches` are the start times of every call that
 /// ran the same child, `reports` that child's reports in transcript order.
-pub fn delivery(tool: cn.client.content.Tool, launches: [u64], reports: [view cn.client.content.SubagentReport]) -> Delivery {
+pub fn delivery(tool: cn.client.content.Tool, launches: [u64], reports: [cn.client.content.SubagentReport]) -> Delivery {
     if !detached(tool) { return Delivery {} }
     let out = Delivery { pending: true, running: true }
     let from = launched_at(tool) ?? 0
@@ -156,6 +156,24 @@ pub fn delivery(tool: cn.client.content.Tool, launches: [u64], reports: [view cn
         out.ended = if out.running { 0 } else { r.created }
     }
     out
+}
+
+/// `delivery` of a call, from the messages of its conversation.
+pub fn delivery_in(rows: Vec<cn.client.Message>, tool: cn.client.content.Tool) -> Delivery {
+    if !detached(tool) { return Delivery {} }
+    let child = child_of(tool)
+    let launches: Vec<u64> = []
+    let reports: Vec<cn.client.content.SubagentReport> = []
+    for m in rows {
+        for p in m.parts {
+            match p {
+                .Tool(t) => if is_subagent(t) && child_of(t) == child && launched_at(t) is .Some(at) { launches.push(at) }
+                .SubagentReport(r) => if r.child == child { reports.push(r.clone()) }
+                _ => ()
+            }
+        }
+    }
+    delivery(tool, launches, reports)
 }
 
 pub fn task_output(tool: cn.client.content.Tool, delivery: Delivery) -> str {

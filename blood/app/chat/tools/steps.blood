@@ -1,0 +1,137 @@
+/// The steps of the subagents whose cards are on screen: the child's session, read again as it speaks.
+namespace cn.app.chat.tools
+
+const KEPT_CHILDREN: u64 = 32
+/// The newest messages of the child that are read.
+const TAIL: u64 = 100
+const SHOWN: u64 = 30
+const MORE: u64 = 100
+
+struct Child {
+    session: str
+    steps: Vec<cn.client.content.Tool> = []
+    /// The session has more than what was read.
+    older: bool = false
+    reading: bool = false
+    /// It spoke, and a read is already planned.
+    heard: bool = false
+    /// A read is to be started.
+    due: bool = true
+}
+
+pub struct Steps {
+    pub steps: Vec<cn.client.content.Tool>
+    pub older: bool = false
+}
+
+/// The card of `child` is on screen: plans the read it needs.
+pub fn State.watch(mut s: State, child: str) {
+    if s.children.find_index({ c => c.session == child }) is .None {
+        if s.children.len() >= KEPT_CHILDREN { s.children.drop_front(1) }
+        s.children.push(Child { session: child.clone() })
+    }
+    let .Some(i) = s.children.find_index({ c => c.session == child }) else { return }
+    if !s.children[i].due || s.children[i].reading { return }
+    s.children[i].due = false
+    s.children[i].reading = true
+    s.reads.push(child.clone())
+}
+
+pub fn State.wants_reads(s: State) -> bool { !s.reads.is_empty() }
+
+/// The children to read now, each with `read_steps`.
+pub fn State.take_reads(mut s: State) -> Vec<str> { std.mem.replace(mut s.reads, []) }
+
+/// A tool of `session` moved. True when the caller is to send `.Reread` after a pause.
+pub fn State.child_heard(mut s: State, session: str) -> bool {
+    let .Some(i) = s.children.find_index({ c => c.session == session }) else { return false }
+    if s.children[i].heard { return false }
+    s.children[i].heard = true
+    true
+}
+
+/// Events were lost: every child is read again.
+pub fn State.stale(mut s: State) { for c in mut s.children { c.due = true } }
+
+fn State.reread(mut s: State, child: str) {
+    let .Some(i) = s.children.find_index({ c => c.session == child }) else { return }
+    s.children[i].heard = false
+    s.children[i].due = true
+}
+
+fn State.read(mut s: State, child: str, move found: Option<Steps>) {
+    let .Some(i) = s.children.find_index({ c => c.session == child }) else { return }
+    s.children[i].reading = false
+    if found is .Some(f) {
+        s.children[i].steps = f.steps.clone()
+        s.children[i].older = f.older
+    }
+}
+
+fn tail(b: cn.client.Backend, child: str) -> Option<Steps> needs { cn.client.Api, std.sys.Clock } fails { cn.client.history.ResidentLimit, cn.client.history.ReasoningLimit, cn.client.Error } {
+    let .Some(at) = cn.client.subagent(b, child, .None)? else { return .None }
+    let q = cn.client.get(at.instance("session/$child/message")).query("limit", "$TAIL").query("order", "desc")
+        .header("x-codenomad-media", "deferred").max(cn.client.history.WINDOW_BYTES)
+    let page = cn.client.history.decode_tail_messages(cn.client.ask_json(at, q)?, TAIL)?
+    let steps: Vec<cn.client.content.Tool> = []
+    for m in page.rows {
+        for p in m.parts { if p is .Tool(t) { steps.push(t.clone()) } }
+    }
+    let older = page.has_older || steps.len() > STEP_LIMIT
+    if steps.len() > STEP_LIMIT { steps.drop_front(steps.len() - STEP_LIMIT) }
+    .Some(Steps { steps, older })
+}
+
+/// The steps of `child`, a subagent of the session of `b`. Runs on a worker.
+pub fn read_steps(b: cn.client.Backend, child: str) -> Option<Steps> needs { cn.client.Api, std.sys.Clock } {
+    try { tail(b, child)? } catch { _ => .None }
+}
+
+/// The steps section of a subagent's card: the live session once it was read, before that what the
+/// call kept.
+fn steps_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let child = child_of(tool)
+    if s.children.find_index({ x => x.session == child }) is .Some(i) && !s.children[i].steps.is_empty() {
+        let n = s.children[i].steps.len()
+        let key = "${c.key}/steps"
+        let shown = SHOWN + (s.more.get_view_str(key) ?? 0) * MORE
+        let from = n - std.num.min(n, shown)
+        v.col("steps", ui.Box {}) { mut v =>
+            section_head(c, key, t.tr("toolCall.task.sections.steps"), "", .None, .None, mut v)
+            block("list", mut v) { mut v =>
+                let kind = text_style(mut v, .SmallMedium, t.c.text_primary)
+                let more = text_style(mut v, .Small, t.c.text_muted)
+                if from > 0 {
+                    cn.theme.button(mut v, t, "more", t.fill("messageBlock.hiddenText.showMore", [("count", "${std.num.min(from, MORE)}")]), cn.theme.ButtonLook { kind: .Link, size: .Small }, .More { key: key.clone() })
+                } else if s.children[i].older {
+                    v.text("older", t.fill("toolCall.task.steps.truncated", [("count", "$n")]), more)
+                }
+                for k in from..n {
+                    let (name, detail) = title(t, s.children[i].steps[k])
+                    let state = status(s.children[i].steps[k])
+                    v.row_at("step", k, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        status_mark(t, "status", state, t.tr(state.key()), false, mut v)
+                        v.text_box("kind", name, .Hug, .Fixed(18.0), kind)
+                        v.text_box("detail", detail, .Fill, .Fixed(18.0), more)
+                    }
+                }
+            }
+        }
+        return
+    }
+    let steps = legacy_steps(tool)
+    if steps.is_empty() { return }
+    v.col("steps", ui.Box {}) { mut v =>
+        section_head(c, "${c.key}/steps", t.tr("toolCall.task.sections.steps"), "", .None, .None, mut v)
+        block("list", mut v) { mut v =>
+            let name = text_style(mut v, .MonoSmall, t.c.text_primary)
+            for i in 0..steps.len() {
+                v.row_at("step", i, ui.Box { gap: 6.0 }) { mut v =>
+                    status_mark(t, "status", steps[i].1, t.tr(steps[i].1.key()), false, mut v)
+                    v.text_box("name", steps[i].0, .Fill, .Fixed(18.0), name)
+                }
+            }
+        }
+    }
+}

@@ -20,6 +20,9 @@ pub struct State {
     fitted: Map<str, str> = Map.new()
     /// Too narrow for two columns.
     compact: bool = false
+    /// The subagents followed, and those to read now.
+    children: Vec<Child> = []
+    reads: Vec<str> = []
 }
 
 struct Sought { card: str = "", terms: Vec<str> = [] }
@@ -38,6 +41,10 @@ pub enum Msg {
     /// The pointer drags a selection past an edge of a pane.
     Drag { key: str }
     Split { key: str, split: bool }
+    /// What `read_steps` answered.
+    Steps { child: str, found: Option<Steps> }
+    /// The pause after a subagent spoke is over.
+    Reread { child: str }
 }
 
 /// What a card's message leaves the transcript to do.
@@ -90,6 +97,8 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
         .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
         .Background => return .Background
         .Media { msg } => return .Media { msg }
+        .Steps { child, found } => s.read(child, move found)
+        .Reread { child } => s.reread(child)
     }
     .Done
 }
@@ -651,21 +660,7 @@ fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut 
             if open { pane(s, t, key, mut v) }
         }
     }
-    let steps = legacy_steps(tool)
-    if !steps.is_empty() {
-        v.col("steps", ui.Box {}) { mut v =>
-            section_head(c, "${c.key}/steps", t.tr("toolCall.task.sections.steps"), "", .None, .None, mut v)
-            block("list", mut v) { mut v =>
-                let name = text_style(mut v, .MonoSmall, t.c.text_primary)
-                for i in 0..steps.len() {
-                    v.row_at("step", i, ui.Box { gap: 6.0 }) { mut v =>
-                        status_mark(t, "status", steps[i].1, t.tr(steps[i].1.key()), false, mut v)
-                        v.text_box("name", steps[i].0, .Fill, .Fixed(18.0), name)
-                    }
-                }
-            }
-        }
-    }
+    steps_section(s, c, tool, mut v)
     let out = task_output(tool, delivery)
     if !out.trim().is_empty() {
         v.col("report", ui.Box {}) { mut v =>
