@@ -87,12 +87,41 @@ function Stop-Trial {
     for ($i = 0; $i -lt 20 -and (Test-Path $root); $i++) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
 }
 # Closes the window and waits until it is back on the same server and profile.
-function Restart-App {
+function Restart-App([scriptblock] $shown = {}) {
     $pid_ = (Read-Trial).pid
     New-Item "$root\again" -ItemType File | Out-Null
     Drive 'window:CodeNomad', 'close' | Out-Null
     Wait-Until 'the application again' { $now = Read-Trial; $now -and $now.pid -ne $pid_ } 90 | Out-Null
+    Wait-Until 'connect card' { Has 'Server address or link' } | Out-Null
+    & $shown | Out-Null
     Sign-In
+}
+function Start-Agents([int] $seconds) {
+    Start-Process node -PassThru -WindowStyle Hidden -RedirectStandardOutput "$Pictures\agents.log" -RedirectStandardError "$Pictures\agents.err" `
+        -ArgumentList "`"$PSScriptRoot\try-scale.mjs`"", 'work', "`"$root\home\.local\state\opencode\service.json`"", "`"$($script:trial.repository)`"", $seconds
+}
+# Agents work at once in other conversations: the window must answer all the while, whatever the project's size.
+function Measure-Stall([int] $seconds, [int] $most = 50) {
+    $work = Start-Agents ($seconds + 3)
+    Start-Sleep 2
+    $said = "$(Drive 'window:CodeNomad', 'watch', "wait:$($seconds * 1000)", 'watched')".Trim()
+    [void]$work.WaitForExit(90000)
+    if ($work.ExitCode) { throw "the agents: $(Get-Content "$Pictures\agents.err" -Raw)" }
+    "$(Answers $said $most); $(Get-Content "$Pictures\agents.log")"
+}
+# The minute after the application starts again: what the window leaves without an answer, and the processor time.
+function Measure-Launch([int] $seconds = 60, [int] $most = 50) {
+    $work = Start-Agents ($seconds + 20)
+    Restart-App { Drive 'window:CodeNomad', 'watch' }
+    $said = "$(Drive 'window:CodeNomad', "wait:$($seconds * 1000)", 'watched')".Trim()
+    $spent = (App-Process).TotalProcessorTime.TotalSeconds
+    Shot 'launched'
+    [void]$work.WaitForExit(90000)
+    "$(Answers "$said; $([Math]::Round($spent, 1)) s of processor time" $most)"
+}
+function Answers([string] $said, [int] $most = 50) {
+    if ($said -notmatch 'answers in (\d+)' -or [int]$Matches[1] -gt $most) { throw $said }
+    $said
 }
 function Measure-Idle {
     Start-Sleep 3

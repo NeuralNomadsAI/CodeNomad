@@ -1,6 +1,7 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
 # commands: window:<title, or the number list gives> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
 #   hover:<x>,<y> | over:<accessible name>[#n] | drag:<x>,<y>,<x>,<y> | wheel:<x>,<y>,<notches, negative down> | size:<w>x<h> (client pixels) | scale:<percent>
+#   watch (asks the window for an answer every 100 ms, during the commands after it) | watched (ends it: how long an answer took at worst, how many took over 50 ms, and when the longest came)
 #   focus (what has the keyboard) | tab:<n> (Tab n times, and what has the keyboard after each)
 param([string] $Desktop, [Parameter(ValueFromRemainingArguments)] [string[]] $Commands)
 $ErrorActionPreference = 'Stop'
@@ -45,7 +46,7 @@ public static class Drive {
         PostMessage(w, alt ? 0x105u : 0x101u, (IntPtr)vk, unchecked((IntPtr)(int)(0xC0000001 | (uint)flag))); Thread.Sleep(held ? 150 : 400);
         if (held) { SetKeyboardState(was); AttachThreadInput(ours, theirs, false); Thread.Sleep(200); }
     }
-    static IntPtr hover = IntPtr.Zero;
+    static IntPtr hover = IntPtr.Zero; static volatile bool watching; static Thread watcher; static List<double[]> waits; static bool deaf;
     static string Focus(IntPtr w) {
         var e = AutomationElement.FromHandle(w).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true));
         if (e == null) return "nothing"; var b = e.Current.BoundingRectangle;
@@ -123,6 +124,19 @@ public static class Drive {
                 SetWindowPos(w, IntPtr.Zero, 0, 0, int.Parse(p[0]) + o.R - o.L - c.R, int.Parse(p[1]) + o.B - o.T - c.B, 0x0016); Thread.Sleep(600); }
             else if (verb == "scale") { var dpi = int.Parse(arg) * 96 / 100; RECT o; GetWindowRect(w, out o); IntPtr done;
                 var ok = SendMessageTimeout(w, 0x2E0, (IntPtr)(dpi << 16 | dpi), ref o, 0, 5000, out done); if (ok == IntPtr.Zero) log.AppendLine("scale refused " + Marshal.GetLastWin32Error()); Thread.Sleep(800); }
+            else if (verb == "watch") {
+                waits = new List<double[]>(); watching = true; deaf = false; var of = w;
+                watcher = new Thread(() => { IntPtr done; RECT none = new RECT(); SetThreadDesktop(OpenDesktop(desktop, 0, false, 0x10000000)); var all = System.Diagnostics.Stopwatch.StartNew(); while (watching) {
+                    var from = all.Elapsed.TotalMilliseconds; var ok = SendMessageTimeout(of, 0, IntPtr.Zero, ref none, 0, 10000, out done); var took = all.Elapsed.TotalMilliseconds - from; waits.Add(new[] { took, from });
+                    if (ok == IntPtr.Zero && took < 9000) { deaf = true; return; }
+                    Thread.Sleep(Math.Max(0, 100 - (int)took));
+                } }); watcher.IsBackground = true; watcher.Start();
+            }
+            else if (verb == "watched") {
+                watching = false; watcher.Join(); if (deaf) throw new Exception("the window could not be asked"); waits.Sort((x, y) => y[0].CompareTo(x[0]));
+                log.Append("answers in " + (int)Math.Ceiling(waits[0][0]) + " ms at worst, 99% " + (int)Math.Ceiling(waits[waits.Count / 100][0]) + " ms, " + waits.FindAll(x => x[0] > 50).Count + " of " + waits.Count + " over 50 ms");
+                foreach (var x in waits.FindAll(x => x[0] > 50).GetRange(0, Math.Min(8, waits.FindAll(x => x[0] > 50).Count))) log.Append(", " + (int)x[0] + " ms at " + (x[1] / 1000).ToString("0.0") + " s"); log.AppendLine();
+            }
             else if (verb == "focus") log.AppendLine(Focus(w));
             else if (verb == "tab") for (var i = 0; i < int.Parse(arg); i++) { Key(w, "9"); log.AppendLine(Focus(w)); }
             else if (verb == "wait") Thread.Sleep(int.Parse(arg));

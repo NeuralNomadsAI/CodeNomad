@@ -54,7 +54,8 @@ function Server-Files {
 
 $first = 'First trial session'
 $second = 'Second trial session'
-Start-Trial '-Second'
+# Every step at the size of a large project: the first alpha froze on one.
+Start-Trial '-Second', '-Fill', "`"$PSScriptRoot\try-scale.mjs`""
 try {
     Step 'start the server, OpenCode and the application' -Needed {
         $script:trial = Wait-Until 'trial' { Read-Trial } 180
@@ -168,6 +169,7 @@ try {
         Wait-Until 'this server''s conversations' { $t = Tree; (Has $first $t) -and !(Has 'Other server session' $t) } | Out-Null
     }
     Step 'idle' { Measure-Idle }
+    Step 'ten agents at work never hold the window' { Measure-Stall 12 }
     Step 'close and reopen on the last conversation' {
         Restart-App
         Wait-Until 'the last conversation' { Has 'shell Read the history' } | Out-Null
