@@ -56,11 +56,27 @@ priv fn serve_call(app: App, g: cn.server.speech.Gateway, d: cn.server.direct.Di
     assert taken
 }
 
+/// Gemini answers in binary frames, and speaks only after `setup`.
+priv fn gemini(mut ex: Ex) needs { Machine } {
+    ex.upgrade() catch { fs_util.Refusal { .. } => return }
+    while ex.recv(1_000_000, .Some(5_000_000_000)) is .Text { text } {
+        let reply = if text.starts_with("{\"setup\"") {
+            let _ = ex.say_bytes(std.bytes.of_str("{\"setupComplete\":{}}"))
+            "{\"toolCall\":{\"functionCalls\":[{\"id\":\"fc_1\",\"name\":\"list_direct_threads\",\"args\":{}}]}}"
+        } else if text.contains("toolResponse") && text.contains("fc_1") {
+            "{\"serverContent\":{\"inputTranscription\":{\"text\":\"answered\",\"finished\":true}}}"
+        } else {
+            continue
+        }
+        if !ex.say_bytes(std.bytes.of_str(reply)) { return }
+    }
+}
+
 /// The application's side of one voice call: it hears `ready`, then the transcript, then hangs up.
-priv fn voice_call(port: u16) needs { Machine } {
+priv fn voice_call(port: u16, engine: str) needs { Machine } {
     let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
     let headers: [(str, str); 1] = [("Origin", "http://127.0.0.1:$port")]
-    let url = "ws://127.0.0.1:$port/api/speech/conversation/live?engine=openai-realtime"
+    let url = "ws://127.0.0.1:$port/api/speech/conversation/live?engine=$engine"
     let ws = try { http.WsConn.connect(url, headers, .None, config)? } catch {
         _ => {
             assert false
@@ -87,7 +103,7 @@ priv fn voice_call(port: u16) needs { Machine } {
     http.WsConn.abort(move ws)
 }
 
-test "a voice call runs a Direct tool and returns its answer to the provider" {
+test "a voice call of each engine runs a Direct tool and returns its answer to the provider" {
     provide { Machine, std.sys.SystemEnv } {
         let temp = std.r#test.TempDir.with_prefix("cn-call")?
         defer std.r#test.TempDir.close_quiet(move temp)
@@ -106,9 +122,15 @@ test "a voice call runs a Direct tool and returns its answer to the provider" {
         let log = std.path.join(temp.path(), "log")
         provide { cn.server.speech.SpeechHost.Local(""), cn.server.direct.Host.Logged(log) } {
             scope {
-                let answering = fork { once(app, far, { app, mut ex => realtime(mut ex) }) }
-                let serving = fork { once(app, door, { app, mut ex => serve_call(app, g, d, mut ex) }) }
-                voice_call(port)
+                let answering = fork {
+                    once(app, far, { app, mut ex => realtime(mut ex) })
+                    once(app, far, { app, mut ex => gemini(mut ex) })
+                }
+                let serving = fork {
+                    for _ in 0..2u64 { once(app, door, { app, mut ex => serve_call(app, g, d, mut ex) }) }
+                }
+                voice_call(port, "openai-realtime")
+                voice_call(port, "gemini-live")
                 serving.join_ok()
                 answering.join_ok()
             }

@@ -1,4 +1,4 @@
 - `/api/direct/*` routes: handlers are functions in `server/direct/reply.blood`; the HTTP core has to mount them with `Cache-Control: no-store`, the body bounds, and refuse them on preview hosts.
 - `Host` (`server/direct/host.blood`) has no live implementation: OpenCode calls, ownership, guards, permissions, events, Web Push and the app catalogue come from the integration.
 - OpenCode events and reconnection have to call `observe` and `reconcile`; the tool dispatch has to call `call_tool`.
-- The macOS Keychain side of `SystemVault` is neither compiled nor tried: it needs a macOS build.
+- The macOS Keychain side of `SystemVault`: its C (`direct/native/vault.c`) is tried on macOS 15.8, its Blood side has never been built there.
