@@ -131,12 +131,9 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let muted = cn.app.status.muted(cx, mut v)
     let label = cn.app.status.label(cx, mut v)
     let bad = cn.app.status.warn(cx, mut v)
-    v.row("modes", ui.Box { gap: 4.0 }) { mut v =>
-        for mode in [Mode.Autonomous, Mode.Supervised] {
-            let on = s.mode == .Some(mode)
-            let still = on || s.mode is .None || s.writing || s.reading
-            cn.theme.button(mut v, cx.theme, key(mode), cx.theme.tr(key(mode)), cn.theme.ButtonLook { size: cx.theme.sized(.Small), icon: if on { .Some(.Check) } else { .None }, on: .Some(on), disabled: still }, .Change { mode })
-        }
+    if s.mode is .Some(now) {
+        let modes = [Mode.Autonomous, Mode.Supervised]
+        cn.theme.segmented(mut v, cx.theme, "modes", cx.theme.tr("permissions.title"), [cx.theme.tr(key(.Autonomous)).to_owned(), cx.theme.tr(key(.Supervised)).to_owned()], if now == .Autonomous { 0 } else { 1 }, { i => .Change { mode: modes[i] } })
     }
     if s.writing { v.text("applying", cx.theme.tr("permissions.applying"), muted) }
     if s.failed {
