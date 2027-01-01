@@ -2,7 +2,7 @@
 namespace cn.app.timeline
 
 const PANEL_W: f32 = 420.0
-const EXCERPT_UNITS: u64 = 160
+const EXCERPT_UNITS: u64 = 400
 
 priv fn send(move msg: SearchMsg) -> Msg { .Search { msg } }
 
@@ -57,6 +57,16 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
     }
 }
 
+/// Runs of white space as one space.
+priv fn one_line(text: str) -> str {
+    let out = ""
+    for word in std.text.split_whitespace(text) {
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
 priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let h: view cn.client.search.Hit = s.found.hits[i]
@@ -74,7 +84,13 @@ priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<
             let name: view str = if s.titles.get_view(h.session) is .Some(found) && !found.is_empty() { found } else { cx.theme.tr("sessionList.session.untitled") }
             v.text_box("session", name, .Fill, .Hug, who)
         }
-        v.text_box("excerpt", cut(h.excerpt, EXCERPT_UNITS), .Fill, .Hug, said)
+        let kind = match h.kind {
+            .Text => "history.text"
+            .Tool => "history.tool"
+            .Reasoning => "history.reasoning"
+        }
+        v.text_box("kind", cx.theme.tr(kind), .Fill, .Hug, who)
+        v.text_box("excerpt", cut(one_line(h.excerpt), EXCERPT_UNITS), .Fill, .Hug, said)
     }
     if chosen && elsewhere {
         v.col_at("preview", i, ui.Box { pad: ui.Insets.xy(12.0, 6.0), gap: 6.0 }) { mut v =>
