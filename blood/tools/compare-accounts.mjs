@@ -132,13 +132,11 @@ async function session(name, provider, retryAfterMs) {
 }
 
 let events = 0
-function fail(id) {
-  const event = {
-    id: `evt_fixture_${Date.now()}_${events++}`, type: 'session.execution.failed', created: Date.now(), location: location(),
-    data: { sessionID: id, error: world.sessions.get(id).error },
-  }
+function emit(type, data) {
+  const event = { id: `evt_fixture_${Date.now()}_${events++}`, type, created: Date.now(), location: location(), data }
   for (const stream of streams) stream.write(`data: ${JSON.stringify(event)}\n\n`)
 }
+const fail = (id) => emit('session.execution.failed', { sessionID: id, error: world.sessions.get(id).error })
 
 async function until(check, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await check()) return true
@@ -192,6 +190,9 @@ async function play(name, exe, relayState) {
     await until(() => streams.size === 0)
   }
   const sentBy = (who) => world.synthetics.filter((row) => row.session === who)
+  // The quota notices heard, not the other events that name a conversation.
+  const notices = () => heard.split('\n').filter((line) => line.includes('"quotaWaits"'))
+  const announced = (id) => notices().some((line) => line.includes(`"${id}"`))
   const prompt = (id) => ask('POST', `workspaces/${workspace}/instance/api/session/${id}/prompt`, { text: 'hello' }).then((a) => a.status, () => 'cut')
   const policy = (enabled) => ask('PUT', `api/workspaces/${workspace}/provider-accounts/anthropic`, { directory: repository, enabled })
   const seen = {}
@@ -213,7 +214,7 @@ async function play(name, exe, relayState) {
     const two = await session('wait', 'fakeco', 20_000)
     fail(two)
     note('wait on disk', await until(() => waits().includes(two), 10_000))
-    note('wait announced', await until(() => heard.includes(`"${two}"`), 5000))
+    note('wait announced', await until(() => announced(two), 5000))
     await kill()
     await start()
     await until(() => sentBy('wait').length, 40_000)
@@ -226,6 +227,19 @@ async function play(name, exe, relayState) {
     const dropped = await ask('DELETE', `api/quota-waits/${three}`)
     await sleep(16_000)
     note('cancelled wait', { status: dropped.status, sent: sentBy('cancelled') })
+
+    // A stop made in OpenCode, and the server killed as soon as its clients are told the wait is gone.
+    const stopped = await session('stopped', 'fakeco', 10_000)
+    fail(stopped)
+    const shown = await until(() => announced(stopped) && waits().includes(stopped), 10_000)
+    heard = ''
+    emit('session.execution.interrupted', { sessionID: stopped })
+    const gone = await until(() => notices().length && !announced(stopped), 5000)
+    await kill()
+    note('stop: notice shown, then gone, row still on disk', { shown, gone, left: waits().includes(stopped) })
+    await start()
+    await sleep(16_000)
+    note('stopped then killed', { sent: sentBy('stopped') })
 
     world.active = 'cred_a'
     world.activations = []

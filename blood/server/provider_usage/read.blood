@@ -70,6 +70,8 @@ pub struct Readings {
     cache: Vec<Cached>
     codex: Vec<Cached>
     selected: Vec<Selected>
+    /// The slots being read.
+    flying: Vec<str>
 }
 
 pub struct Memory {
@@ -80,7 +82,7 @@ pub struct Memory {
 
 pub fn Memory.new() -> Memory {
     Memory {
-        readings: std.sync.Shared.new(std.sync.Mutex.new(Readings { cache: [], codex: [], selected: [] })),
+        readings: std.sync.Shared.new(std.sync.Mutex.new(Readings { cache: [], codex: [], selected: [], flying: [] })),
         google: std.sync.Shared.new(std.sync.Mutex.new(GoogleTokens.new())),
         claude: std.sync.Shared.new(std.sync.Mutex.new(ClaudeReads.new())),
     }
@@ -397,7 +399,7 @@ priv fn run_reader(
     provider: Provider,
     context: Context,
     auth: std.json.Value,
-) -> Usage needs { Net } fails { Failed } {
+) -> Usage needs { Net, std.tasks.Tasks } fails { Failed } {
     match provider.id {
         "codex" => fail missing(),
         "github-copilot" => copilot(["github-copilot", "copilot"], auth)?,
@@ -413,8 +415,34 @@ priv fn run_reader(
     }
 }
 
-/// A recent reading of the same credentials and settings, else a fresh one.
-priv fn reading_of(memory: Memory, provider: Provider, context: Context, auth: std.json.Value) -> Read needs { Net } {
+/// One read of a slot at a time, so that a waiter finds what the first one read. `false`: still taken at `deadline`.
+priv fn board(memory: Memory, slot: str, deadline: u64) -> bool needs { Net } {
+    while true {
+        let taken = std.sync.Shared.with_mutex(memory.readings, { mut r =>
+            if r.flying.contains(slot) { return false }
+            r.flying.push(slot.clone())
+            true
+        })
+        if taken { return true }
+        if Net.now_ms() >= deadline { return false }
+        Net.sleep(10)
+    }
+    false
+}
+
+priv fn land(memory: Memory, slot: str) {
+    std.sync.Shared.with_mutex(memory.readings, { mut r => r.flying = [one.clone() for one in r.flying if one != slot] })
+}
+
+/// A recent reading of the same credentials and settings, else a fresh one, asked before `until`; Google's three
+/// seconds earlier, and the Console's within fifteen of its own start.
+priv fn reading_of(
+    memory: Memory,
+    provider: Provider,
+    context: Context,
+    auth: std.json.Value,
+    until: u64,
+) -> Read needs { Net, std.tasks.Tasks } {
     let parts: Vec<std.json.Value> = []
     for alias in provider.aliases { parts.push(member(auth, alias)) }
     parts.push(cn.server.settings.jstr(context.integration))
@@ -423,10 +451,14 @@ priv fn reading_of(memory: Memory, provider: Provider, context: Context, auth: s
     parts.push(cn.server.settings.jstr(context.api_key))
     let identity = hash(cn.server.settings.jlist(move parts))
     let slot = "${provider.id}:$identity"
+    if !board(memory, slot, until) { return unread(failed()) }
+    defer land(memory, slot)
     let before = Net.now_ms()
     let cached = std.sync.Shared.with_mutex(memory.readings, { mut r => kept(r.cache, slot, identity, before) })
     if cached is .Some(found) { return Read { reading: found.0.clone(), stamp: found.1 } }
-    let value = try run_reader(memory, provider, context, auth)
+    let console = provider.id == "opencode-console" || provider.id == "opencode-free"
+    let limit = if console { before + 15_000 } else if provider.id == "google" { until - 3_000 } else { until }
+    let value = provide { Bounded(limit) } { try run_reader(memory, provider, context, auth) }
     let now = Net.now_ms()
     let ttl: u64 = 5_000
     let estimated = false
@@ -438,7 +470,6 @@ priv fn reading_of(memory: Memory, provider: Provider, context: Context, auth: s
         .Err(_) => {},
     }
     let expires = now + ttl
-    let console = provider.id == "opencode-console" || provider.id == "opencode-free"
     if console && path(auth, "opencode.type").as_str() == .Some("oauth") {
         if path(auth, "opencode.expires").as_f64() is .Some(deadline) && deadline.to_u64() < expires {
             expires = deadline.to_u64()
@@ -467,7 +498,8 @@ pub fn owned_read(
     q: Query,
     requested: str,
     retain_scope: bool,
-) -> std.json.Value needs { Source, Net, ClaudeHost } fails { Refused } {
+) -> std.json.Value needs { Source, Net, ClaudeHost, std.tasks.Tasks } fails { Refused } {
+    let until = Net.now_ms() + 15_000
     let .Some(workspace) = Source.workspace(q.instance) else { fail refuse(.Workspace) }
     let .Some(key) = Source.acquire() else { fail refuse(.Unavailable) }
     let owned = Owned { key, session: q.session.clone(), instance: q.instance.clone(), workspace: move workspace, directory: "" }
@@ -546,7 +578,7 @@ pub fn owned_read(
     let context = settings(info, requested, row.id)
     let antigravity = row.id == "google" && path(auth, "google.methodID").as_str() == .Some("antigravity")
     let name = if antigravity { "Antigravity" } else { row.name.clone() }
-    let read = reading_of(memory, row, context, auth)
+    let read = reading_of(memory, row, context, auth, until)
     let reading = read.reading.clone()
     let stamp = read.stamp
     if fenced && !Source.fence_holds(fence, owned.key, owned.directory, context.integration) {
@@ -564,7 +596,7 @@ pub fn owned_read(
 }
 
 /// `GET /api/usage/{provider}?instanceId=&sessionId=&modelId=`.
-pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value needs { Source, Net, ClaudeHost } fails { Refused } {
+pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value needs { Source, Net, ClaudeHost, std.tasks.Tasks } fails { Refused } {
     let requested: str = "${provider.trim()}"
     let .Some(q) = query(raw_query) else { fail refuse(.Invalid) }
     if requested.is_empty() { fail refuse(.Invalid) }

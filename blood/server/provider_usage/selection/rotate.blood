@@ -170,6 +170,10 @@ pub fn Rotation.activate(
 ) -> Activation needs { Native, Host, cn.server.provider_usage.Net } fails { Denied } {
     let integration = r.spec.integration.clone()
     let endpoint = r.endpoint
+    // A step check decides without the gate, so that no send waits for it; it holds it to switch, which a send waits for.
+    let held = r.gives_way
+    if held && !hold(s, endpoint, r.deadline) { return .Abandoned }
+    defer if held { release(s, endpoint) }
     if r.fenced(s) || !Host.owns(r.directory) { return .Abandoned }
     let .Some(latest) = native_integration(endpoint, integration, r.directory) else { return .Abandoned }
     let .Some(entries) = native_credentials(endpoint) else { return .Abandoned }

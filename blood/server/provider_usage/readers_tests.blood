@@ -52,6 +52,7 @@ priv layer FakeNet(move cell: std.sync.Shared<std.sync.Mutex<Upstream>>): Net {
         })
     }
     fn now_ms() -> u64 { NOW }
+    fn sleep(ms: u64) {}
 }
 
 priv fn json(source: str) -> std.json.Value { std.json.Value.parse(source) ?? std.json.Value.Null }

@@ -56,6 +56,47 @@ test "a server killed during a switch restarts the turn, once" {
     }
 }
 
+test "a server started long after a kill restarts on the account that is back" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    switched(w)
+    pick_by_hand(w, "one")
+    let (r, s) = restarted(w, file(w, false))
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    meter(w, "one", 5)
+    meter(w, "two", 100)
+    meter(w, "three", 100)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        advance(w, HOUR / 2)
+        wake(s, r, now(w))
+    }
+    assert sends(w) == 1 && active(w) == "one" && waiting(r).is_none()
+}
+
+test "a server killed before the Usage read still waits for the announced reset" {
+    let w = accounts("agy-agent", [])
+    defer std.sync.Shared.release_mutex(move w)
+    {
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            event(s, r, w, "evt_refused", "session.execution.failed",
+                "{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.quota\",\"retryAfterMs\":${5 * HOUR}}}")
+        }
+    }
+    let (r, s) = restarted(w, std.sync.Shared.with_mutex(w, { mut w => w.at_snapshot.clone() }))
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        advance(w, 3 * MINUTE)
+        wake(s, r, now(w))
+    }
+    assert sends(w) == 0 && waiting(r).is_some()
+}
+
 test "a server killed after the restart left does not send it again" {
     let w = codex(100, 20, 20)
     defer std.sync.Shared.release_mutex(move w)
@@ -117,4 +158,155 @@ test "auto-select turned off before the server starts again leaves the accounts 
     }
     assert active(w) == "one" && sends(w) == 0 && waiting(r).is_none()
     assert std.sync.Shared.with_mutex(w, { mut w => w.activations }) == 0
+}
+
+priv const MINUTE: u64 = 60_000
+
+/// The waits as the clients are given them.
+priv fn shown(r: Recovery) -> str { std.sync.Shared.with_mutex(r.waits, { mut w => w.json(false).encode() }) }
+
+priv fn disk(w: std.sync.Shared<std.sync.Mutex<World>>) -> str { std.sync.Shared.with_mutex(w, { mut w => w.disk.clone() }) }
+
+test "a restart that cannot be sent shows the notice at once and is tried until it goes" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w => w.undeliverable = true })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        event(s, r, w, "evt_refused", "session.execution.failed", FAILED)
+        assert shown(r).contains(SESSION) && !shown(r).contains("account") && sends(w) == 0
+        advance(w, HOUR / 2)
+        wake(s, r, now(w))
+        assert shown(r).contains(SESSION)
+        std.sync.Shared.with_mutex(w, { mut w => w.undeliverable = false })
+        advance(w, HOUR / 2)
+        wake(s, r, now(w))
+        assert r.save()
+    }
+    assert sends(w) == 1 && waiting(r).is_none() && disk(w) == "{}"
+    assert std.sync.Shared.with_mutex(w, { mut w => w.sent[0].contains("\"waited\":false") })
+}
+
+priv struct Done {
+    kind: str
+    data: str
+}
+
+test "what the user does cancels the restart past a server restart" {
+    for done in [
+        Done { kind: "session.execution.interrupted", data: "{\"sessionID\":\"ses_1\"}" },
+        Done { kind: "session.archived", data: "{\"sessionID\":\"ses_1\"}" },
+        Done { kind: "credential.switched", data: "{\"integrationID\":\"openai\",\"credentialID\":\"three\"}" },
+    ] {
+        // Waiting for the reset, and owed at once.
+        for full in [true, false] {
+            let w = codex(100, if full { 100 } else { 20 }, if full { 100 } else { 20 })
+            defer std.sync.Shared.release_mutex(move w)
+            std.sync.Shared.with_mutex(w, { mut w => w.undeliverable = true })
+            let s = cn.server.provider_usage.selection.Service.new()
+            defer cn.server.provider_usage.selection.Service.close(move s)
+            let r = Recovery.new()
+            defer Recovery.close(move r)
+            provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+                event(s, r, w, "evt_refused", "session.execution.failed", FAILED)
+                assert disk(w).contains(SESSION)
+                // Killed as soon as the event's own write is done.
+                assert seen(s, r, w, "evt_then", done.kind, done.data).is_empty()
+                assert r.save()
+            }
+            assert disk(w) == "{}"
+            std.sync.Shared.with_mutex(w, { mut w => w.undeliverable = false })
+            let (again, after) = restarted(w, disk(w))
+            defer Recovery.close(move again)
+            defer cn.server.provider_usage.selection.Service.close(move after)
+            provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), after.accounts.share()), FakeTurns(w.share()) } {
+                advance(w, 3 * HOUR)
+                wake(after, again, now(w))
+            }
+            assert sends(w) == 0 && waiting(again).is_none()
+        }
+    }
+}
+
+/// A wait for the reset, on disk, and no server.
+priv fn left_waiting(w: std.sync.Shared<std.sync.Mutex<World>>) -> str {
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+    }
+    disk(w)
+}
+
+test "what an event cancels before the file is read is taken off the disk" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let _ = left_waiting(w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        let _ = seen(s, r, w, "evt_gone", "session.archived", "{\"sessionID\":\"ses_1\"}")
+        assert r.save()
+    }
+    assert disk(w) == "{}"
+}
+
+test "a cancellation that cannot be written says so and keeps the wait" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let (r, s) = restarted(w, left_waiting(w))
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    std.sync.Shared.with_mutex(w, { mut w => w.read_only = true })
+    provide { FakeTurns(w.share()) } {
+        assert !r.cancel(SESSION)
+        assert waiting(r).is_some() && disk(w).contains(SESSION)
+        std.sync.Shared.with_mutex(w, { mut w => w.read_only = false })
+        assert r.cancel(SESSION)
+    }
+    assert waiting(r).is_none() && disk(w) == "{}"
+}
+
+test "a file that cannot be read or parsed is never written over" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let kept = left_waiting(w)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    std.sync.Shared.with_mutex(w, { mut w => w.unreadable = true })
+    provide { FakeTurns(w.share()) } {
+        assert !r.save() && disk(w) == kept
+        std.sync.Shared.with_mutex(w, { mut w => w.unreadable = false })
+        assert r.save() && waiting(r).is_some()
+        let broken = Recovery.new()
+        defer Recovery.close(move broken)
+        std.sync.Shared.with_mutex(w, { mut w => w.disk = "{broken" })
+        assert broken.save()
+    }
+    assert std.sync.Shared.with_mutex(w, { mut w => w.aside.clone() }) == "{broken"
+}
+
+test "a second refusal that comes to nothing keeps the restart already owed" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+        let owed = waiting(r)
+        // The account now asks to sign in again: nothing can take over.
+        std.sync.Shared.with_mutex(w, { mut w => w.needs_auth = ["one"] })
+        advance(w, MINUTE)
+        event(s, r, w, "evt_again", "session.execution.failed", FAILED)
+        assert waiting(r) == owed
+    }
 }

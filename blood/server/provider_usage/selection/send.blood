@@ -78,6 +78,30 @@ pub fn enter(s: Service, endpoint: u64, deadline: u64) -> bool needs { Host, cn.
     false
 }
 
+/// The gate for a step check, unless a send or a refusal is there.
+pub fn hold(s: Service, endpoint: u64, deadline: u64) -> bool needs { Host, cn.server.provider_usage.Net } {
+    while true {
+        let (foreground, taken) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            if a.connections[i].foreground > 0 { return (true, false) }
+            if a.connections[i].gate { return (false, false) }
+            a.connections[i].gate = true
+            (false, true)
+        })
+        if taken { return true }
+        if foreground || cn.server.provider_usage.Net.now_ms() > deadline { return false }
+        Host.sleep(10)
+    }
+    false
+}
+
+pub fn release(s: Service, endpoint: u64) {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].gate = false
+    })
+}
+
 pub fn exit(s: Service, endpoint: u64, taken: bool) {
     std.sync.Shared.with_mutex(s.accounts, { mut a =>
         let i = a.at(endpoint)

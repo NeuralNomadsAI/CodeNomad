@@ -303,6 +303,15 @@ pub fn schedule_retry(
     .Retry { delay_ms: left + margin }
 }
 
+/// How long until the reset the refusal itself announces, when there is one to wait for.
+pub fn announced_delay(session: str, error: std.json.Value, now: u64) -> Option<u64> {
+    let reset_at = cn.server.provider_usage.selection.error_reset(error, refusal_body(error), cn.server.settings.text_of(error, "message"), now)
+    match schedule_retry(session, true, .None, SnapshotReset { exhausted: true, reset_at }, .None, now, now) {
+        .Retry { delay_ms } => .Some(delay_ms),
+        _ => .None,
+    }
+}
+
 /// What `decide_retry` keeps of one refusal while it works.
 priv struct Refused {
     endpoint: u64

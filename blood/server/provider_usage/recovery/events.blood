@@ -30,7 +30,8 @@ pub fn observe(
     // A conversation that runs again, is stopped, archived or gone is not restarted at a reset.
     if cn.server.provider_usage.selection.one_of(kind, ["session.execution.started", "session.execution.interrupted",
         "session.archived", "session.deleted"]) && session_id is .Some(id) {
-        r.cancel(id)
+        // In memory only: this is the event stream, and a writer takes it to the disk at once.
+        let _ = std.sync.Shared.with_mutex(r.waits, { mut w => w.forget(id) })
     }
     if !handled(kind) { return jobs }
     // Most step ends call for no check: they leave before taking a place or a dedupe slot.

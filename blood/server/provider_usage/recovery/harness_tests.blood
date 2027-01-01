@@ -46,6 +46,13 @@ priv struct World {
     disk: str = ""
     at_activation: str = ""
     at_delivery: str = ""
+    at_snapshot: str = ""
+    /// The messages that cannot be sent, the file that cannot be written or read.
+    undeliverable: bool = false
+    read_only: bool = false
+    unreadable: bool = false
+    /// What was set aside.
+    aside: str = ""
 }
 
 
@@ -273,6 +280,7 @@ priv layer FakeNet(
         })
     }
     fn env(name: str) -> Option<str> { .None }
+    fn sleep(ms: u64) { std.sync.Shared.with_mutex(cell, { mut w => w.now += ms }) }
     /// Time moves at each look, as it does between two requests.
     fn now_ms() -> u64 {
         std.sync.Shared.with_mutex(cell, { mut w =>
@@ -285,6 +293,7 @@ priv layer FakeNet(
 priv layer FakeTurns(move cell: std.sync.Shared<std.sync.Mutex<World>>): Turns {
     fn snapshot(endpoint: u64, session: str, directory: str, provider: str, model: str) -> Option<std.json.Value> {
         std.sync.Shared.with_mutex(cell, { mut w =>
+            w.at_snapshot = w.disk.clone()
             if w.usage.is_empty() { return Option<std.json.Value>.None }
             .Some(parsed(w.usage))
         })
@@ -293,13 +302,26 @@ priv layer FakeTurns(move cell: std.sync.Shared<std.sync.Mutex<World>>): Turns {
     fn drives(session: str) -> Option<bool> { .None }
     fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool {
         std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.undeliverable { return false }
             w.sent.push(payload.encode())
             w.at_delivery = w.disk.clone()
+            true
         })
-        true
     }
     fn keep(text: str) -> bool {
-        std.sync.Shared.with_mutex(cell, { mut w => w.disk = text.clone() })
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.read_only { return false }
+            w.disk = text.clone()
+            true
+        })
+    }
+    fn read() -> Option<str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.unreadable { Option<str>.None } else { .Some(if w.disk.is_empty() { "{}" } else { w.disk.clone() }) }
+        })
+    }
+    fn set_aside() -> bool {
+        std.sync.Shared.with_mutex(cell, { mut w => w.aside = std.mem.replace(mut w.disk, "") })
         true
     }
 }

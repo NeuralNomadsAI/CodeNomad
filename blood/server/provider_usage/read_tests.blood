@@ -7,6 +7,9 @@ priv struct Server {
     auth: str
     method: str = "chatgpt-browser"
     quota_reads: u64 = 0
+    /// A quota answer takes a while.
+    slow: bool = false
+    budget: u64 = 0
 }
 
 priv fn server(directory: str) -> std.sync.Shared<std.sync.Mutex<Server>> {
@@ -45,10 +48,12 @@ priv layer FakeSource(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Sourc
     fn fence_holds(fence: u64, key: u64, directory: str, integration: str) -> bool { fence == 7 }
 }
 
-priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net {
+priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net needs { std.sys.Clock } {
     fn exchange(request: Request) -> Wire {
+        if std.sync.Shared.with_mutex(cell, { mut s => s.slow }) { std.sys.Clock.sleep(std.time.millis(200)) }
         std.sync.Shared.with_mutex(cell, { mut s =>
             s.quota_reads += 1
+            s.budget = request.timeout_ms
             let body = if request.url == "https://chatgpt.com/backend-api/wham/usage" {
                 "{\"rate_limit\":{\"primary_window\":{\"used_percent\":25,\"limit_window_seconds\":18000}}}"
             } else {
@@ -61,6 +66,7 @@ priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net {
     }
     fn env(name: str) -> Option<str> { .None }
     fn now_ms() -> u64 { 1_780_000_000_000 }
+    fn sleep(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
 }
 
 priv layer NoClaude: ClaudeHost {
@@ -101,7 +107,7 @@ test "a session of another directory is refused before any credential is read" {
     defer std.sync.Shared.release_mutex(move world)
     let memory = Memory.new()
     defer Memory.close(move memory)
-    provide { FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, FakeSource(world.share()), Quotas(world.share()), NoClaude } {
         let answer = try route(memory, "github-copilot", "instanceId=w&sessionId=ses_1")
         match answer {
             .Ok(_) => assert false,
@@ -116,7 +122,7 @@ test "a recent reading of the same credential is reused" {
     defer std.sync.Shared.release_mutex(move world)
     let memory = Memory.new()
     defer Memory.close(move memory)
-    provide { FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, FakeSource(world.share()), Quotas(world.share()), NoClaude } {
         for _ in 0..2 {
             let answer = try route(memory, "copilot", "instanceId=w&sessionId=ses_1")
             match answer {
@@ -132,12 +138,43 @@ test "a recent reading of the same credential is reused" {
     assert std.sync.Shared.with_mutex(world, { mut s => s.quota_reads }) == 1
 }
 
+test "two reads of one credential at once ask the provider once" {
+    let world = server(HERE)
+    defer std.sync.Shared.release_mutex(move world)
+    let memory = Memory.new()
+    defer Memory.close(move memory)
+    std.sync.Shared.with_mutex(world, { mut s => s.slow = true })
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+        scope {
+            let first = fork { let _ = try route(memory, "copilot", "instanceId=w&sessionId=ses_1") }
+            let second = fork { let _ = try route(memory, "copilot", "instanceId=w&sessionId=ses_1") }
+            first.join_ok()
+            second.join_ok()
+        }
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.quota_reads }) == 1
+}
+
+test "a provider request is cut at the deadline of its read, and none starts after it" {
+    let world = server(HERE)
+    defer std.sync.Shared.release_mutex(move world)
+    let call = Request { url: "https://example.test/quota", headers: [], body: .None, strict: true, timeout_ms: TIMEOUT_MS }
+    provide { std.sys.Clock.Live, Quotas(world.share()), Bounded(1_780_000_000_000 + 1_000) } {
+        let _ = Net.exchange(call.clone())
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.budget }) == 1_000
+    provide { std.sys.Clock.Live, Quotas(world.share()), Bounded(1_780_000_000_000) } {
+        assert Net.exchange(call.clone()) is .Broken { .. }
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.quota_reads }) == 1
+}
+
 test "Codex reads the account OpenCode routes to, and says why it cannot" {
     let world = server(HERE)
     defer std.sync.Shared.release_mutex(move world)
     let memory = Memory.new()
     defer Memory.close(move memory)
-    provide { FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, FakeSource(world.share()), Quotas(world.share()), NoClaude } {
         let answer = try route(memory, "openai", "instanceId=w&sessionId=ses_1")
         match answer {
             .Ok(found) => {

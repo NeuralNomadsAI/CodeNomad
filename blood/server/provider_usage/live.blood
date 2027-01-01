@@ -17,6 +17,7 @@ pub layer LiveNet(move vars: Vec<(str, str)>): Net needs { http.Client, std.sys.
         let ms = std.sys.Clock.wall().ns / 1_000_000
         if ms < 0 { 0 } else { ms.to_u64() }
     }
+    fn sleep(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
 }
 
 priv fn outgoing(request: Request, url: str, cap: u64) -> http.ClientRequest fails { http.InvalidHeader } {

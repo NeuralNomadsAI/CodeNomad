@@ -4,7 +4,7 @@ The account choice and the quota recovery are in `server/provider_usage/selectio
 
 ## Differences from the Rust server
 
-- A stopped turn is written to `quota-waits.json` before the account changes (a row marked `pending`, not announced), so a server killed during the switch still restarts it. Rust forgets it.
+- A restart owed at once is a `pending` row of `quota-waits.json`; a server killed before the account changed, and back within a minute or so, handles the refusal again. Rust only checks the accounts then.
 - A choice is not cut at 15 s while a call is out: the deadline is checked after each call, and each call has its own transport timeout.
 - A caller waits for the connection's turn by polling every 10 ms: `std.sync.Mutex` has no timed lock.
 - The work of the event stream runs on eight workers; Rust starts a task for each.

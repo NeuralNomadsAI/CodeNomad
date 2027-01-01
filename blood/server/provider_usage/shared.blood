@@ -96,6 +96,21 @@ pub service Net {
     fn exchange(request: Request) -> Wire;
     fn env(name: str) -> Option<str>;
     fn now_ms() -> u64;
+    fn sleep(ms: u64);
+}
+
+/// No request of the block outlives `deadline`: none starts after it, and each is cut there.
+pub layer Bounded(deadline: u64): Net needs { Net } {
+    fn exchange(request: Request) -> Wire {
+        let now = Net.now_ms()
+        if now >= deadline { return .Broken { status: 0 } }
+        let cut = request.clone()
+        if deadline - now < cut.timeout_ms { cut.timeout_ms = deadline - now }
+        Net.exchange(cut)
+    }
+    fn env(name: str) -> Option<str> { Net.env(name) }
+    fn now_ms() -> u64 { Net.now_ms() }
+    fn sleep(ms: u64) { Net.sleep(ms) }
 }
 
 pub const TIMEOUT_MS: u64 = 15_000

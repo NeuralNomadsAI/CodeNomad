@@ -532,7 +532,7 @@ priv fn console_activity(headers: Vec<Header>, free: bool) -> Activity needs { N
 }
 
 /// OpenCode Console usage and balance; `free` estimates what is left of the free tier.
-pub fn console(auth: std.json.Value, free: bool) -> Usage needs { Net } fails { Failed } {
+pub fn console(auth: std.json.Value, free: bool) -> Usage needs { Net, std.tasks.Tasks } fails { Failed } {
     let credential = try console_credential(member(auth, "opencode"))
     let token = ""
     let org = ""
@@ -549,11 +549,21 @@ pub fn console(auth: std.json.Value, free: bool) -> Usage needs { Net } fails { 
     let headers: Vec<Header> = []
     headers.push(header("Authorization", "Bearer $token"))
     if !org.is_empty() { headers.push(header("x-org-id", org)) }
-    let activity = try console_activity(headers.clone(), free)
-    // The balance is optional and waits three seconds at most.
+    // The balance is optional: asked alongside for three seconds at most, and waited for 250 ms past the usage.
     let billing = request("$CONSOLE/api/billing/status", headers.clone(), true)
     billing.timeout_ms = 3000
-    let held = try { checked(send(billing)?)? } catch { Failed { .. } => std.json.Value.Null }
+    let answered = std.sync.Channel.new<std.json.Value>(1)
+    let (activity, held) = scope {
+        let asked = fork {
+            let found = try { checked(send(billing)?)? } catch { Failed { .. } => std.json.Value.Null }
+            let _ = answered.try_send(found.clone())
+        }
+        let activity = try console_activity(headers.clone(), free)
+        let held = match answered.recv_timeout(250_000_000) { .Ok(found) => found, .Err(_) => std.json.Value.Null }
+        asked.cancel()
+        (activity, held)
+    }
+    answered.release()
     let balance = console_balance(held)
     match activity {
         .Ok(found) => {

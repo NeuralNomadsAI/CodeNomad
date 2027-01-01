@@ -203,8 +203,10 @@ pub fn snapshot_for_session(
     let none: Vec<Fence> = []
     let fenced = std.sync.Shared.new_mutex(move none)
     defer std.sync.Shared.release_mutex(move fenced)
+    let cut = (std.sys.Clock.wall().ns / 1_000_000).to_u64() + 8_000
     let read = provide {
-        LiveNet(app.launch.env.clone()), ThisHost(app), Served(app, .Some(link.clone()), std.sys.Clock.now() + 8_000_000_000, own, fenced)
+        LiveNet(app.launch.env.clone()), Bounded(cut), ThisHost(app),
+        Served(app, .Some(link.clone()), std.sys.Clock.now() + 8_000_000_000, own, fenced)
     } {
         try owned_read(app.provider_usage, q, requested, true)
     }

@@ -181,6 +181,25 @@ test "a step check gives way to a send that arrives while it reads" {
     }
 }
 
+test "a step check does not switch while someone else holds the connection" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(ENDPOINT)
+            a.connections[i].gate = true
+        })
+        assert step(s, w) == "one"
+        std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(ENDPOINT)
+            a.connections[i].gate = false
+        })
+        assert step(s, w) == "two"
+    }
+}
+
 test "a local account change in flight blocks every switch, and an unconfirmed one fails the send" {
     let w = codex(100, 20, 20)
     defer std.sync.Shared.release_mutex(move w)

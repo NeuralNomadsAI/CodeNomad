@@ -14,6 +14,8 @@ pub struct Live {
     priv jobs: std.sync.Channel<cn.server.provider_usage.recovery.Job>
     /// The waits changed: the timer writes, announces and sleeps anew.
     priv changed: std.sync.Channel<bool>
+    /// An event changed them: its own writer takes that to the disk, whatever the timer is busy with.
+    priv unsaved: std.sync.Channel<bool>
 }
 
 pub fn Live.new(move google: std.sync.Shared<std.sync.Mutex<cn.server.provider_usage.GoogleTokens>>) -> Live {
@@ -22,15 +24,17 @@ pub fn Live.new(move google: std.sync.Shared<std.sync.Mutex<cn.server.provider_u
         recovery: cn.server.provider_usage.recovery.Recovery.new(),
         jobs: std.sync.Channel.unbounded<cn.server.provider_usage.recovery.Job>(),
         changed: std.sync.Channel.new<bool>(1),
+        unsaved: std.sync.Channel.new<bool>(1),
     }
 }
 
 pub fn Live.close(move l: Live) {
-    let Live { selection, recovery, jobs, changed } = move l
+    let Live { selection, recovery, jobs, changed, unsaved } = move l
     cn.server.provider_usage.selection.Service.close(move selection)
     cn.server.provider_usage.recovery.Recovery.close(move recovery)
     jobs.release()
     changed.release()
+    unsaved.release()
 }
 
 // ---- The services
@@ -112,6 +116,29 @@ layer Turns(app: cn.server.App): cn.server.provider_usage.recovery.Turns needs {
             }
         }
     }
+    fn read() -> Option<str> {
+        try {
+            .Some(std.sys.Fs.read_text(file(app))?)
+        } catch {
+            // Text that is not UTF-8 does not parse either.
+            std.Malformed { .. } => .Some(""),
+            std.sys.IoError { kind, .. } => {
+                if kind is .NotFound { return .Some("{}") }
+                app.log.write(.Warn, "accounts", "Quota waits were not read")
+                .None
+            }
+        }
+    }
+    fn set_aside() -> bool {
+        let aside = "${file(app)}.unreadable"
+        match try std.sys.Fs.rename(file(app), aside) {
+            .Ok(_) => {
+                app.log.write(.Warn, "accounts", "Unreadable quota waits set aside as $aside")
+                true
+            }
+            .Err(_) => false,
+        }
+    }
 }
 
 priv fn file(app: cn.server.App) -> str { std.path.join(app.launch.data, cn.server.provider_usage.recovery.FILE) }
@@ -134,23 +161,36 @@ pub fn heard(app: cn.server.App, endpoint: u64, kind: str, event: str) needs { c
         let found = cn.server.provider_usage.recovery.observe(app.accounts.selection, app.accounts.recovery, endpoint, value)
         for job in move found { let _ = app.accounts.jobs.send(move job) }
     }
+    let _ = app.accounts.unsaved.try_send(true)
     let _ = app.accounts.changed.try_send(true)
+}
+
+/// Writes what the events change, as soon as they do.
+priv fn writer(app: cn.server.App) needs { cn.server.Machine } {
+    provide { Turns(app) } {
+        // The first write takes the file in, less what events have cancelled by then.
+        loop {
+            let _ = app.accounts.recovery.save()
+            match app.accounts.unsaved.recv() catch { std.sync.ChannelClosed {} => break } { _ => () }
+        }
+    }
 }
 
 /// Does the queued work and restarts the conversations whose time came, until the server stops.
 pub fn run(app: cn.server.App) needs { cn.server.Machine } {
-    let saved: Option<str> = try std.sys.Fs.read_text(file(app))
-    if saved is .Some(text) { std.sync.Shared.with_mutex(app.accounts.recovery.waits, { mut w => w.load(text) }) }
     scope {
+        let written = fork { writer(app) }
         let end = fork {
             while app.pause(STOP_LOOK_NS) {}
             app.accounts.jobs.close()
             app.accounts.changed.close()
+            app.accounts.unsaved.close()
         }
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..WORKERS { workers.push_linear(fork { work(app) }) }
         timer(app)
         end.join_ok()
+        written.join_ok()
         for one in move workers { one.join_ok() }
     }
 }
@@ -177,7 +217,7 @@ priv fn timer(app: cn.server.App) needs { cn.server.Machine } {
     } {
         let waits = app.accounts.recovery.waits
         while !app.stops() {
-            app.accounts.recovery.save()
+            let _ = app.accounts.recovery.save()
             if std.sync.Shared.with_mutex(waits, { mut w => w.announcement() }) is .Some(event) {
                 cn.server.publish(app, event.encode())
             }

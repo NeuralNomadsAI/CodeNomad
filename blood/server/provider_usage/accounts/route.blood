@@ -17,12 +17,9 @@ priv fn foreign() -> Denial { denied(403, "Location does not belong to workspace
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
     if ex.on(.Delete, "/api/quota-waits/:session") {
         // The user does not want the conversation restarted.
-        app.accounts.recovery.cancel(ex.params[0])
-        let own = std.sync.Shared.new_atomic(0u8)
-        defer own.release_atomic()
-        provide { Turns(app) } { app.accounts.recovery.save() }
+        let saved = provide { Turns(app) } { app.accounts.recovery.cancel(ex.params[0]) }
         let _ = app.accounts.changed.try_send(true)
-        ex.send(204, "", [])
+        ex.send(if saved { 204 } else { 503 }, "", [])
         return true
     }
     let path = "/api/workspaces/:id/provider-accounts/:integration"
@@ -164,8 +161,7 @@ priv fn put(app: cn.server.App, mut ex: cn.server.Ex, workspace: str, integratio
         })
     let .Ok(_) = move saved else { fail unavailable() }
     if !asked.enabled {
-        app.accounts.recovery.policy_written(app.accounts.selection, integration, false)
-        provide { Turns(app) } { app.accounts.recovery.save() }
+        provide { Turns(app) } { app.accounts.recovery.policy_written(app.accounts.selection, integration, false) }
         let _ = app.accounts.changed.try_send(true)
     }
     if !cn.server.admitted(session) { fail denied(401, "Unauthorized") }

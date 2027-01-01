@@ -11,8 +11,6 @@ pub const RESTART_TEXT: str = "The previous turn stopped on the account's quota.
 /// Before trying again when the conversation or its account could not be checked: doubled at each try, up to the second.
 const AGAIN_MS: u64 = 60000
 const AGAIN_MAX_MS: u64 = 1800000
-/// When the timer takes up a refusal whose handling never finished, on a server that is still running.
-const PENDING_MS: u64 = 120000
 
 /// What refused turns and waits need from the rest of the server, beside the account choice's services.
 pub service Turns {
@@ -27,6 +25,10 @@ pub service Turns {
     fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool;
     /// Writes the waits' file whole. False when it could not.
     fn keep(text: str) -> bool;
+    /// The waits' file, an empty object without one. None when it could not be read.
+    fn read() -> Option<str>;
+    /// Moves a file that does not parse out of the way of the next write. False when it could not.
+    fn set_aside() -> bool;
 }
 
 /// The waits, beside the account choice's state.
@@ -43,12 +45,23 @@ pub fn Recovery.close(move r: Recovery) {
     std.sync.Shared.release_mutex(move waits)
 }
 
-/// Writes the waits that changed.
-pub fn Recovery.save(r: Recovery) needs { Turns } {
+/// Takes in what the file holds, then writes what differs. A file that could not be read is read again at the next
+/// call, and nothing is written over it before that; one that does not parse is set aside. False when the file may not
+/// hold the rows.
+pub fn Recovery.save(r: Recovery) -> bool needs { Turns } {
     r.saving.acquire(1)
     defer r.saving.release(1)
-    let .Some(text) = std.sync.Shared.with_mutex(r.waits, { mut w => w.unsaved() }) else { return }
-    if Turns.keep(text) { std.sync.Shared.with_mutex(r.waits, { mut w => w.kept(text) }) }
+    if !std.sync.Shared.with_mutex(r.waits, { mut w => w.loaded }) {
+        let .Some(text) = Turns.read() else { return false }
+        if !std.sync.Shared.with_mutex(r.waits, { mut w => w.load(text) }) {
+            if !Turns.set_aside() { return false }
+            let _ = std.sync.Shared.with_mutex(r.waits, { mut w => w.load("{}") })
+        }
+    }
+    let .Some(text) = std.sync.Shared.with_mutex(r.waits, { mut w => w.unsaved() }) else { return true }
+    if !Turns.keep(text) { return false }
+    std.sync.Shared.with_mutex(r.waits, { mut w => w.kept(text) })
+    true
 }
 
 /// Whether nothing arrived since `since` that cancels the restart of this conversation.
@@ -56,15 +69,28 @@ pub fn Recovery.still_wanted(r: Recovery, since: u64, session: str, integration:
     std.sync.Shared.with_mutex(r.waits, { mut w => !w.cancelled(since, session, integration) })
 }
 
-/// The user does not want the conversation restarted (`DELETE /api/quota-waits/{session}`).
-pub fn Recovery.cancel(r: Recovery, session: str) {
-    std.sync.Shared.with_mutex(r.waits, { mut w => w.forget(session) })
+/// The user does not want the conversation restarted (`DELETE /api/quota-waits/{session}`). False when that could not
+/// be written: the wait stays, and so does the notice, to press again.
+pub fn Recovery.cancel(r: Recovery, session: str) -> bool needs { Turns } {
+    let removed = std.sync.Shared.with_mutex(r.waits, { mut w => w.forget(session) })
+    if r.save() { return true }
+    if move removed is .Some(wait) { std.sync.Shared.with_mutex(r.waits, { mut w => w.restore(session, move wait) }) }
+    false
 }
 
-/// After the auto-select policy of `integration` was written.
-pub fn Recovery.policy_written(r: Recovery, s: cn.server.provider_usage.selection.Service, integration: str, enabled: bool) {
+/// After the auto-select policy of `integration` was written. A row that stays on disk is inert: the timer drops the
+/// waits of an integration with auto-select off.
+pub fn Recovery.policy_written(
+    r: Recovery,
+    s: cn.server.provider_usage.selection.Service,
+    integration: str,
+    enabled: bool,
+) needs { Turns } {
     s.note_policy_change()
-    if !enabled { std.sync.Shared.with_mutex(r.waits, { mut w => w.forget_integration(integration) }) }
+    if !enabled {
+        std.sync.Shared.with_mutex(r.waits, { mut w => w.forget_integration(integration) })
+        let _ = r.save()
+    }
 }
 
 /// What a restart is about: the failed step and the conversation's model then.
@@ -74,11 +100,17 @@ pub enum Point {
     At { failed: str, model: std.json.Value, error: std.json.Value, directory: str }
 }
 
-/// The failed step to restart from, among `newest_first` messages. None for a subagent (its parent receives the
-/// failure), for a Mission or archived conversation, when the refusal is not the last thing that happened, or when the
-/// previous restart got nowhere. A restart at a reset (`waited`) may follow an immediate one that got nowhere, not
-/// another restart at a reset. `driven` is this server's own answer about Missions; without one, the mark on the
-/// conversations they create decides.
+/// A subagent (its parent receives the failure), a Mission or an archived conversation is never restarted. `driven` is
+/// this server's own answer about Missions; without one, the mark on the conversations they create decides.
+priv fn excluded(session: std.json.Value, driven: Option<bool>) -> bool {
+    let mission = driven ?? !cn.server.settings.at(cn.server.settings.at(session, "metadata"), "codenomad.mission").is_null()
+    mission || !cn.server.settings.at(session, "parentID").is_null()
+        || !cn.server.settings.at(cn.server.settings.at(session, "time"), "archived").is_null()
+}
+
+/// The failed step to restart from, among `newest_first` messages. None for an excluded conversation, when the refusal
+/// is not the last thing that happened, or when the previous restart got nowhere. A restart at a reset (`waited`) may
+/// follow an immediate one that got nowhere, not another restart at a reset.
 pub fn restart_point(
     session: std.json.Value,
     driven: Option<bool>,
@@ -86,11 +118,7 @@ pub fn restart_point(
     newest_first: Vec<std.json.Value>,
     waited: bool,
 ) -> Option<str> {
-    let mission = driven ?? !cn.server.settings.at(cn.server.settings.at(session, "metadata"), "codenomad.mission").is_null()
-    if !cn.server.settings.at(session, "parentID").is_null() || !cn.server.settings.at(session, "revert").is_null()
-        || !cn.server.settings.at(cn.server.settings.at(session, "time"), "archived").is_null() || !inbox.is_empty() || mission {
-        return .None
-    }
+    if excluded(session, driven) || !cn.server.settings.at(session, "revert").is_null() || !inbox.is_empty() { return .None }
     let failed: Option<str> = .None
     for message in newest_first {
         let kind = cn.server.settings.text_of(message, "type") ?? ""
@@ -187,38 +215,58 @@ pub fn handle_refusal(
     let usage_only = adapter.is_none()
     let integration = if adapter is .Some(spec) { spec.integration.clone() } else { provider_id.clone() }
     let noted = Wait { at: 0, due: 0, tries: 0, integration, usage_only, provider: provider_id.clone(), model: model_id.clone() }
-    // A stopped turn is on disk before anything changes: a server killed meanwhile takes it up again.
-    if ask == .Stopped {
+    // What a stopped turn is owed is on disk before anything changes: a server killed meanwhile takes it up again.
+    let owed: Option<Wait> = .None
+    let previous: Option<Wait> = .None
+    if ask == .Stopped && !excluded(record, Turns.drives(session))
+        && (usage_only || cn.server.provider_usage.selection.enabled_in(cn.server.provider_usage.selection.Host.policy(), noted.integration)) {
         let account = if usage_only { "" } else { active_account(endpoint, noted.integration, directory) ?? "" }
-        let at = cn.server.provider_usage.Net.now_ms() + PENDING_MS
-        let row = Wait { at, due: at, pending: true, account, ..noted.clone() }
-        std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move row, since) })
-        r.save()
+        let now = cn.server.provider_usage.Net.now_ms()
+        let at = now + AGAIN_MS
+        let pending = true
+        // Usage is still to be read: a refusal that announces its reset is a wait for it already, which a server
+        // killed meanwhile keeps. OpenCode's stored message need not repeat what the event announced.
+        if usage_only && announced_delay(session, error, now) is .Some(delay) {
+            at = now + delay
+            pending = false
+        }
+        let row = Wait { at, due: at, pending, account, ..noted.clone() }
+        previous = std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, row.clone(), since) })
+        // A row just read from the file is the one being handled again.
+        if previous is .Some(found) && found.at == 0 { previous = .None }
+        owed = .Some(move row)
+        // The account changes even when this cannot be written: holding it back would lose the restart for sure, going
+        // on loses it only if the server is also killed before a later write succeeds.
+        let _ = r.save()
     }
     let decision = decide_retry(s, endpoint, session, record, error, ask)
     if ask == .Server { return }
-    let done = true
+    // What takes the place of the row just written.
+    let left: Option<Wait> = .None
     match decision {
-        // A restart that could not be checked or sent stays pending, and the timer tries it.
-        .Retry { .. } => done = restart(r, endpoint, session, false, noted, since),
+        // Put off: the timer tries it, and the notice shows it, with Cancel.
+        .Retry { .. } => if !restart(r, endpoint, session, false, noted, since) {
+            if owed is .Some(row) { left = .Some(Wait { tries: 1, ..row.clone() }) }
+        },
         .Wait { delay_ms } => {
-            // Kept unless it was cancelled meanwhile.
-            match point(endpoint, session, true) {
-                .At { model: now_on, .. } => if noted.is_on(now_on) {
-                    let at = cn.server.provider_usage.Net.now_ms() + delay_ms
-                    let wait = Wait { at, due: at, ..noted }
-                    std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move wait, since) })
-                },
-                .Unreadable => done = false,
-                .Nothing => {}
+            // Kept unless it was cancelled meanwhile; a conversation that cannot be read now is checked at the reset.
+            let holds = match point(endpoint, session, true) {
+                .At { model: now_on, .. } => noted.is_on(now_on),
+                .Unreadable => true,
+                .Nothing => false,
+            }
+            if holds {
+                let at = cn.server.provider_usage.Net.now_ms() + delay_ms
+                let wait = Wait { at, due: at, ..noted.clone() }
+                let _ = std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move wait, since) })
             }
         }
-        .Keep | .Stop => {}
+        // Nothing comes of this refusal: what was owed before it still is.
+        .Keep | .Stop => left = move previous,
     }
-    if done { std.sync.Shared.with_mutex(r.waits, { mut w => w.handled(session) }) }
-    r.save()
+    if move owed is .Some(row) { std.sync.Shared.with_mutex(r.waits, { mut w => w.settle(session, row, move left) }) }
+    let _ = r.save()
 }
-
 priv fn active_account(endpoint: u64, integration: str, directory: str) -> Option<str> needs { cn.server.provider_usage.selection.Native } {
     let .Some(binding) = cn.server.provider_usage.selection.native_integration(endpoint, integration, directory) else { return .None }
     let connections = cn.server.provider_usage.selection.connections_of(binding)
@@ -259,15 +307,18 @@ pub fn resume(
     let again = std.num.min(AGAIN_MS << std.num.min(wait.tries, 5), AGAIN_MAX_MS)
     let later = Wait { at: now + again, tries: wait.tries + 1, ..wait.clone() }
     let .Some(endpoint) = Turns.acquire() else { return .Some(move later) }
-    // A pending row stands for a restart at once, which the guard against repeats treats as such.
-    let waited = !wait.pending
+    // A pending row stands for a restart at once, which the guard against repeats treats as such. A provider without
+    // accounts only ever restarts at a reset.
+    let waited = wait.usage_only || !wait.pending
     match point(endpoint, session, waited) {
         .Unreadable => return .Some(move later),
         .Nothing => return .None,
         .At { model, error, directory, .. } => {
             if !wait.is_on(model) { return .None }
-            // The server was killed before the account changed: the refusal is handled as when it arrived.
-            if wait.pending && (wait.usage_only || active_account(endpoint, wait.integration, directory) == .Some(wait.account.clone())) {
+            // The server was killed before the account changed: soon after, the refusal is handled as when it arrived;
+            // later, the ordinary check reads what is true by then.
+            if wait.pending && wait.at == 0 && now < wait.due + AGAIN_MS
+                && (wait.usage_only || active_account(endpoint, wait.integration, directory) == .Some(wait.account.clone())) {
                 handle_refusal(s, r, endpoint, session, error, .Stopped, since)
                 return .Some(move later)
             }
@@ -284,7 +335,9 @@ pub fn resume(
         .AllFull(reset_at) => {
             let active = SnapshotReset { exhausted: true, reset_at }
             match schedule_retry(session, true, .None, active, .None, now, now) {
-                .Retry { delay_ms } => .Some(Wait { at: now + delay_ms, due: now + delay_ms, tries: 0, ..wait.clone() }),
+                .Retry { delay_ms } => .Some(Wait {
+                    at: now + delay_ms, due: now + delay_ms, tries: 0, pending: false, account: "", ..wait.clone()
+                }),
                 // The announced reset passed while the accounts were being read.
                 _ => if reset_at is .Some(at) && at <= now { .Some(move later) } else { .None },
             }
