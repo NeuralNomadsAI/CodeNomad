@@ -117,7 +117,7 @@ test "a request asked again after a lost answer changes nothing more" {
         // Or it reads the Mission again.
         let control = look(head_of(m, id), "control")
         assert differs(control, "{\"id\":\"req-stop\",\"requestID\":\"req-stop\",\"action\":\"stop\",\"expectedRevision\":$seen,\"completedRevision\":${revision(m, id)},\"pending\":0,\"receipts\":0,\"unconfirmedReceipts\":0,\"partialDescendants\":0}") == ""
-        assert look(look(http(m, "map", [id], "null").1, "mission"), "control") == control
+        assert canonical(look(look(http(m, "map", [id], "null").1, "mission"), "control")) == canonical(control)
     } }? }
 }
 

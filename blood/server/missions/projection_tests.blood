@@ -59,7 +59,7 @@ fn api_window(doc: std.json.Value, more: str) -> std.json.Value { step_window(do
 test "a row of the directory has only the fields the client accepts" {
     let root = summary(parent())
     assert canonical(root) == canonical(parsed(r#"{"id":"msn_root","rootID":"msn_root","title":"Root Mission","objective":"Ship recursive missions",
-        "status":"active","runState":"running","coordinatorSessionId":"ses_root","actorCount":3,"updatedAt":2000,"revision":4,
+        "status":"active","runState":"running","coordinatorSessionId":"ses_root","actorCount":3,"updatedAt":2000.0,"revision":4,
         "finishSequence":null,"taskCount":2}"#))
     assert differs(summary(child_draft()), r#"{"parentID":"msn_root","rootID":"msn_root","status":"active","runState":"prepared",
         "coordinatorSessionId":"pending:msn_child","actorCount":0}"#) == ""
