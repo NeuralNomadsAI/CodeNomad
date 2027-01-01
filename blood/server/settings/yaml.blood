@@ -83,7 +83,7 @@ priv fn key_text(value: std.json.Value) -> (str, str) {
 }
 
 priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId, migrating: bool) -> std.json.Value {
-    let text = std.text.from_utf8_lossy(doc.as_bytes(id))
+    let text = std.text.from_utf8_lossy(doc.as_bytes(id) ?? [])
     let tag: str = if doc.tag(id) is .Some(t) { std.text.from_utf8_lossy(t) } else { "" }
     if tag == STR_TAG || tag == "!" { return jstr(text) }
     if tag == BINARY_TAG {

@@ -144,8 +144,8 @@ pub fn serve_pins() needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, 
 /// Offers no ALPN, and passes on the rest: after a renewal, the server still shows its first certificate,
 /// the one paired devices know, but only to them. Browsers always offer ALPN.
 layer Paired: tls.Tls needs { tls.Tls } {
-    fn open_client(name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>, _alpn: [str], schemes: [tls.SigScheme], seed: [u8; 32], now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
-        tls.Tls.open_client(name, roots, [], schemes, seed, now)?
+    fn open_client(name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>, _alpn: [str], schemes: [tls.SigScheme], groups: [tls.Group], seed: [u8; 32], now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
+        tls.Tls.open_client(name, roots, [], schemes, groups, seed, now)?
     }
     fn open_server(move config: tls.ServerConfig) -> tls.Server fails { tls.Error, tls.ServerConfigError } { tls.Tls.open_server(move config)? }
     fn accept(server: tls.Server, seed: [u8; 32]) -> tls.Conn fails { tls.Error } { tls.Tls.accept(server, seed)? }

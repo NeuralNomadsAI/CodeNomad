@@ -65,7 +65,7 @@ priv fn one_visit(fd: std.os.Fd, mut peer: Peer, ca: str, conn: u32, request: st
     let roots = std.sync.Shared.new(move store)
     defer std.sync.Shared.release(move roots)
     let seed: [u8; 32] = [1; 32]
-    let session = tls.Tls.open_client(name, roots, [], [], seed, std.sys.Clock.wall())?
+    let session = tls.Tls.open_client(name, roots, [], [], [], seed, std.sys.Clock.wall())?
     defer tls.Tls.close(move session)
     let cipher: Vec<u8> = []
     let plain: Vec<u8> = []

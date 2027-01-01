@@ -55,7 +55,7 @@ priv fn meet(m: Material, pin: Option<Pin>, roots: str, host: str, alpn: [str]) 
         defer tls.Tls.close_server(move server)
         let there = tls.Tls.accept(server, [0; 32])?
         defer tls.Tls.close(move there)
-        let here = tls.Tls.open_client(name, store, alpn, [], [0; 32], std.sys.Clock.wall())?
+        let here = tls.Tls.open_client(name, store, alpn, [], [], [0; 32], std.sys.Clock.wall())?
         defer tls.Tls.close(move here)
         let up: Vec<u8> = []
         let down: Vec<u8> = []
@@ -173,7 +173,7 @@ test "an answer that is not TLS is a protocol error, not a refused certificate" 
     provide { std.sys.Host, Native, Live(.None) } {
         let store = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.new())
         defer std.sync.Shared.release<tls.TrustStore>(move store)
-        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [0; 32], std.sys.Clock.wall())?
+        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [], [0; 32], std.sys.Clock.wall())?
         defer tls.Tls.close(move here)
         let down = std.bytes.of_str("HTTP/1.1 400 Bad Request\r\n\r\n")
         let up: Vec<u8> = []
@@ -189,12 +189,12 @@ test "a client needs a server's name, and a connection its handshake" {
         // `ServerName.parse` refuses both; AWS-LC would check no name for one, any subdomain for the other.
         for name in ["", ".example"] {
             let refused = try {
-                tls.Tls.close(tls.Tls.open_client(.Dns { name: name.clone() }, store, [], [], [0; 32], std.sys.Clock.wall())?)
+                tls.Tls.close(tls.Tls.open_client(.Dns { name: name.clone() }, store, [], [], [], [0; 32], std.sys.Clock.wall())?)
                 false
             } catch { _ => true }
             assert refused
         }
-        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [0; 32], std.sys.Clock.wall())?
+        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [], [0; 32], std.sys.Clock.wall())?
         defer tls.Tls.close(move here)
         let rx: Vec<u8> = []
         let plain: Vec<u8> = []

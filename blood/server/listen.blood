@@ -52,10 +52,10 @@ linear struct Guest {
 
 linear enum Visitor { New { it: Guest }, Known { ex: Ex } }
 
-fn Visitor.id(c: Visitor) -> u64 { match c { .New { it } => it.id, .Known { ex } => ex.peer } }
-fn Visitor.socket(c: Visitor) -> i32 { match c { .New { it } => it.fd.borrow().raw_fd(), .Known { ex } => ex.line.wire.socket() } }
-fn Visitor.until(c: Visitor) -> u64 { match c { .New { it } => it.until, .Known { ex } => ex.until } }
-fn Visitor.live(c: Visitor) -> bool { match c { .New { it } => it.state.with({ s => s.load(.Acquire) }) != GONE, .Known { ex } => ex.live() } }
+fn Visitor.id(c: view Visitor) -> u64 { match c { .New { it } => it.id, .Known { ex } => { let x: view Ex = ex; x.peer } } }
+fn Visitor.socket(c: view Visitor) -> i32 { match c { .New { it } => it.fd.borrow().raw_fd(), .Known { ex } => { let x: view Ex = ex; x.line.wire.socket() } } }
+fn Visitor.until(c: view Visitor) -> u64 { match c { .New { it } => it.until, .Known { ex } => { let x: view Ex = ex; x.until } } }
+fn Visitor.live(c: view Visitor) -> bool { match c { .New { it } => it.state.with({ s => s.load(.Acquire) }) != GONE, .Known { ex } => { let x: view Ex = ex; x.live() } } }
 
 /// Ends a connection nobody serves.
 fn Visitor.dismiss(move c: Visitor, app: App) needs { Machine } {
@@ -200,7 +200,7 @@ fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option
             for e in events {
                 if e.token == WIRE || e.token == BELL { continue }
                 let at = idle.len_linear()
-                for i in 0..idle.len_linear() { if token(idle.view_linear()[i].id()) == e.token { at = i } }
+                let quiet: view [Visitor] = idle.view_linear(); for i in 0..quiet.len() { if token(quiet[i].id()) == e.token { at = i } }
                 let found = try idle.swap_remove(at)
                 match move found {
                     .Ok(c) => { std.sys.Poll.deregister(mut poller, c.socket()) ?? (); ready.push_linear((std.sys.Clock.now() + BUSY_NS, move c)) }

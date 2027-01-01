@@ -129,7 +129,7 @@ pub fn synthesize(settings: SpeechSettings, text: str, format: Option<str>, live
     .Buffered { mime: "audio/wav", bytes }
 }
 
-pub fn Audio.mime(a: Audio) -> str {
+pub fn Audio.mime(a: view Audio) -> str {
     match a {
         .Upstream { mime, .. } => mime.clone(),
         .Buffered { mime, .. } => mime.clone(),

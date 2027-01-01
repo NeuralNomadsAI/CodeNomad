@@ -458,6 +458,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         roots: std.sync.Shared<tls.TrustStore>,
         alpn: [str],
         _sig_schemes: [tls.SigScheme],
+        _groups: [tls.Group],
         _seed: [u8; 32],
         now: std.time.Timestamp,
     ) -> tls.Conn fails { tls.Error } {
@@ -512,6 +513,7 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
         roots: std.sync.Shared<tls.TrustStore>,
         alpn: [str],
         _sig_schemes: [tls.SigScheme],
+        _groups: [tls.Group],
         _seed: [u8; 32],
         now: std.time.Timestamp,
     ) -> tls.Conn fails { tls.Error } {

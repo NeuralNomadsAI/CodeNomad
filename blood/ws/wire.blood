@@ -194,7 +194,7 @@ pub fn Wire.dial(mut w: Wire, host: str, port: u16, roots: Option<tls.TrustStore
                 if roots is .Some(store) {
                     let seed = seed()?
                     let shared = std.sync.Shared.new<tls.TrustStore>(store.clone())
-                    let made = try tls.Tls.open_client(name, shared, ["http/1.1"], [], seed, std.sys.Clock.wall())
+                    let made = try tls.Tls.open_client(name, shared, ["http/1.1"], [], [], seed, std.sys.Clock.wall())
                     std.sync.Shared.release<tls.TrustStore>(move shared)
                     match move made { .Ok(c) => w.shake(move c, until)?, .Err(e) => fail .Tls { err: e } }
                 }

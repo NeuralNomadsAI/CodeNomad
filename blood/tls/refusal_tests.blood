@@ -22,7 +22,7 @@ test "a handshake cut short is never a connection, and a damaged one ends it" {
             for share in [0u64, 1, 50, 99] {
                 let there = tls.Tls.accept(server, [0; 32])?
                 defer tls.Tls.close(move there)
-                let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [0; 32], std.sys.Clock.wall())?
+                let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [], [0; 32], std.sys.Clock.wall())?
                 defer tls.Tls.close(move here)
                 let up: Vec<u8> = []
                 let down: Vec<u8> = []
@@ -55,12 +55,12 @@ test "a protocol name TLS cannot carry is refused, and a server may refuse those
         defer std.sync.Shared.release<tls.TrustStore>(move store)
         for name in ["", "x".repeat(256)] {
             let refused = try {
-                tls.Tls.close(tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [name.clone()], [], [0; 32], std.sys.Clock.wall())?)
+                tls.Tls.close(tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [name.clone()], [], [], [0; 32], std.sys.Clock.wall())?)
                 false
             } catch { tls.Error.Protocol { rule: .IllegalParameter, .. } => true, _ => ? }
             assert refused
         }
-        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, ["x".repeat(255)], [], [0; 32], std.sys.Clock.wall())?
+        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, ["x".repeat(255)], [], [], [0; 32], std.sys.Clock.wall())?
         defer tls.Tls.close(move here)
         // The alert `no_application_protocol`.
         let down: Vec<u8> = [21, 3, 3, 0, 2, 2, 120]

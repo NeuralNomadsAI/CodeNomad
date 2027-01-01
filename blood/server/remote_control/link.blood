@@ -54,7 +54,7 @@ priv fn client_tls(host: str) -> tls.Conn needs { std.sys.TlsRoots, std.sys.Cloc
     let drawn = std.sys.Random.bytes(32) catch { _ => fail insecure() }
     for i in 0..32u64 { seed[i] = drawn[i] }
     let roots = std.sync.Shared.new(move store)
-    let opened = try tls.Tls.open_client(name, roots, [], [], seed, std.sys.Clock.wall())
+    let opened = try tls.Tls.open_client(name, roots, [], [], [], seed, std.sys.Clock.wall())
     std.sync.Shared.release(move roots)
     match move opened { .Ok(conn) => conn, .Err(_) => fail insecure() }
 }
