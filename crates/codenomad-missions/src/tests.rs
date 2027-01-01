@@ -3,6 +3,7 @@ mod old;
 mod parts;
 mod profiles;
 mod reattach;
+mod stuck_jobs;
 mod takeover;
 mod workflow;
 

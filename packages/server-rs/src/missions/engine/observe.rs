@@ -13,6 +13,12 @@ use crate::{
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: usize = 1024 * 1024;
+const MAX_DESCRIBED_JOBS: usize = 8;
+
+pub(super) struct Rest {
+    pub observed: Observed,
+    pub quiet_jobs: String,
+}
 
 #[derive(Debug)]
 pub(super) enum Unread {
@@ -74,15 +80,17 @@ pub(super) async fn rest(
     session: &str,
     stop: Option<Stop>,
     opened: Option<i64>,
-) -> Result<Observed, Unread> {
+) -> Result<Rest, Unread> {
     let jobs_path = format!("/api/experimental/job?sessionID={session}&descendants=true&status=running");
-    let jobs = read(app, endpoint, cancel, session, &jobs_path)
-        .await?
+    let jobs_value = read(app, endpoint, cancel, session, &jobs_path).await?;
+    let holding: Vec<&Value> = jobs_value
         .as_array()
         .ok_or_else(|| unexpected(&jobs_path))?
         .iter()
         .filter(|job| job_holds_pass(job, opened))
-        .count();
+        .collect();
+    let jobs = holding.len();
+    let latest_job_started = holding.iter().filter_map(|job| job["time"]["started"].as_i64()).max();
     let inbox_path = format!("/api/session/{session}/inbox");
     let inbox = read(app, endpoint, cancel, session, &inbox_path)
         .await?
@@ -90,10 +98,17 @@ pub(super) async fn rest(
         .map(Vec::len)
         .ok_or_else(|| unexpected(&inbox_path))?;
     let path = "/api/session/active";
-    let active = read(app, endpoint, cancel, session, path).await?;
-    let active = active.as_object().ok_or_else(|| unexpected(path))?.contains_key(session);
+    let active_value = read(app, endpoint, cancel, session, path).await?;
+    let active_map = active_value.as_object().ok_or_else(|| unexpected(path))?;
+    let active = active_map.contains_key(session);
+    let jobs_active = holding.iter().any(|job| job_session_active(job, active_map));
     let stop_again = latest_stop(app, endpoint, cancel, session).await?;
-    Ok(Observed { stop, jobs, inbox, active, stop_again, now: super::now() })
+    let now = super::now();
+    let quiet_jobs = describe_jobs(&holding, session, now);
+    Ok(Rest {
+        observed: Observed { stop, jobs, jobs_active, latest_job_started, inbox, active, stop_again, now },
+        quiet_jobs,
+    })
 }
 
 async fn read(
@@ -149,6 +164,55 @@ fn job_holds_pass(job: &Value, opened: Option<i64>) -> bool {
     true
 }
 
+fn job_session_active(job: &Value, active: &serde_json::Map<String, Value>) -> bool {
+    let ids = [
+        job["sessionID"].as_str(),
+        job["childSessionID"].as_str(),
+        (job["kind"] == "subagent").then(|| job["id"].as_str()).flatten(),
+    ];
+    ids.into_iter().flatten().any(|id| active.contains_key(id))
+}
+
+fn clean_field(raw: &str, max_chars: usize) -> String {
+    raw.trim().chars().filter(|ch| !ch.is_control()).take(max_chars).collect::<String>().trim().to_owned()
+}
+
+fn describe_jobs(holding: &[&Value], session: &str, now: i64) -> String {
+    let mut parts: Vec<String> = holding
+        .iter()
+        .take(MAX_DESCRIBED_JOBS)
+        .map(|job| {
+            let id = job["id"]
+                .as_str()
+                .map(|s| clean_field(s, 64))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "unknown".into());
+            let kind = job["kind"]
+                .as_str()
+                .map(|s| clean_field(s, 32))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "job".into());
+            let owner = job["sessionID"].as_str().map(|s| clean_field(s, 64)).filter(|s| !s.is_empty() && s != session);
+            let age = job["time"]["started"]
+                .as_i64()
+                .filter(|&started| started <= now)
+                .map(|started| now.saturating_sub(started) / 60_000);
+            let mut meta = match owner {
+                Some(owner) => format!("{kind} in {owner}"),
+                None => kind,
+            };
+            if let Some(mins) = age {
+                meta.push_str(&format!(", {mins}m"));
+            }
+            format!("{id} ({meta})")
+        })
+        .collect();
+    if holding.len() > MAX_DESCRIBED_JOBS {
+        parts.push(format!("+{} more", holding.len() - MAX_DESCRIBED_JOBS));
+    }
+    parts.join(", ")
+}
+
 fn unexpected(path: &str) -> Unread {
     Unread::Failed(format!("OpenCode gave an unexpected answer to {path}"))
 }
@@ -169,6 +233,7 @@ mod tests {
     #[derive(Default)]
     struct MockState {
         jobs: Mutex<Vec<Value>>,
+        active: Mutex<serde_json::Map<String, Value>>,
         cancelled: Mutex<Vec<String>>,
         interrupted: Mutex<Vec<String>>,
     }
@@ -224,7 +289,12 @@ mod tests {
                 }),
             )
             .route("/api/session/{id}/inbox", get(|| async { Json(json!({ "data": [] })) }))
-            .route("/api/session/active", get(|| async { Json(json!({ "data": {} })) }))
+            .route(
+                "/api/session/active",
+                get(|State(s): State<Arc<MockState>>| async move {
+                    Json(json!({ "data": Value::Object(s.active.lock().unwrap().clone()) }))
+                }),
+            )
             .route(
                 "/api/session/{id}/message",
                 get(|| async {
@@ -280,19 +350,65 @@ mod tests {
 
         let persistent = json!({ "id": "job_srv", "kind": "shell", "status": "running", "persistent": true, "time": { "started": 10 } });
         state.jobs.lock().unwrap().push(persistent);
-        let observed = rest(&app, &endpoint, &cancel, "ses_1", stop.clone(), Some(2)).await.unwrap();
-        assert_eq!(observed.jobs, 0);
+        let first = rest(&app, &endpoint, &cancel, "ses_1", stop.clone(), Some(2)).await.unwrap();
+        assert_eq!(first.observed.jobs, 0);
+        assert!(!first.observed.jobs_active);
+        assert!(first.quiet_jobs.is_empty());
 
-        state
-            .jobs
-            .lock()
-            .unwrap()
-            .push(json!({ "id": "job_cmd", "kind": "shell", "status": "running", "time": { "started": 10 } }));
-        let observed = rest(&app, &endpoint, &cancel, "ses_1", stop, Some(2)).await.unwrap();
-        assert_eq!(observed.jobs, 1);
+        let now = super::super::now();
+        let old = now - 20 * 60_000;
+        state.jobs.lock().unwrap().push(json!({
+            "id": "job_cmd",
+            "kind": "shell",
+            "sessionID": "ses_sub",
+            "status": "running",
+            "time": { "started": old }
+        }));
+        state.jobs.lock().unwrap().push(json!({
+            "id": "ses_sub",
+            "kind": "subagent",
+            "sessionID": "ses_1",
+            "status": "running",
+            "time": { "started": old }
+        }));
+
+        // Active descendant conversation keeps jobs_active true so the coordinator keeps waiting.
+        state.active.lock().unwrap().insert("ses_sub".into(), json!({}));
+        let active_rest = rest(&app, &endpoint, &cancel, "ses_1", stop.clone(), Some(2)).await.unwrap();
+        assert_eq!(active_rest.observed.jobs, 2);
+        assert!(active_rest.observed.jobs_active);
+        assert_eq!(active_rest.observed.latest_job_started, Some(old));
+
+        // Once the descendant is idle too, jobs_active clears and quiet_jobs names both jobs.
+        state.active.lock().unwrap().clear();
+        let quiet_rest = rest(&app, &endpoint, &cancel, "ses_1", stop, Some(2)).await.unwrap();
+        assert_eq!(quiet_rest.observed.jobs, 2);
+        assert!(!quiet_rest.observed.jobs_active);
+        assert!(quiet_rest.quiet_jobs.contains("job_cmd (shell in ses_sub, 20m)"), "{}", quiet_rest.quiet_jobs);
+        assert!(quiet_rest.quiet_jobs.contains("ses_sub (subagent, 20m)"), "{}", quiet_rest.quiet_jobs);
 
         super::super::stop::interrupt(&app, &endpoint, "ses_1", &[]).await.unwrap();
         assert_eq!(state.interrupted.lock().unwrap().as_slice(), ["ses_1"]);
-        assert_eq!(state.cancelled.lock().unwrap().as_slice(), ["job_srv", "job_cmd"]);
+        assert_eq!(state.cancelled.lock().unwrap().as_slice(), ["job_srv", "job_cmd", "ses_sub"]);
+    }
+
+    #[test]
+    fn describe_jobs_strips_control_chars_caps_list_and_omits_future_age() {
+        let now = 10 * 60_000;
+        let rows: Vec<Value> = (0..10)
+            .map(|i| {
+                json!({
+                    "id": format!("job_{i}\nignored"),
+                    "kind": "shell\t",
+                    "sessionID": if i == 0 { "ses_coord" } else { "ses_child" },
+                    "time": { "started": if i == 0 { now + 5_000 } else { now - 5 * 60_000 } }
+                })
+            })
+            .collect();
+        let refs: Vec<&Value> = rows.iter().collect();
+        let text = describe_jobs(&refs, "ses_coord", now);
+        assert!(!text.contains('\n') && !text.contains('\t'), "{text}");
+        assert!(text.starts_with("job_0ignored (shell), job_1ignored (shell in ses_child, 5m)"), "{text}");
+        assert!(text.ends_with(", +2 more"), "{text}");
     }
 }
