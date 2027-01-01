@@ -7,3 +7,18 @@ test "moving a section keeps those only the other application knows" {
     assert (l.moved("goal", true) ?? []).contains("later-section")
     assert l.moved("tokens", false) is .None
 }
+
+test "the panels start as the installed CodeNomad has them, and its file is never written" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let home = if std.os.target() is .Windows { "C:\\home" } else { "/home" }
+        std.sys.Env.Test.set(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }, home)
+        let rust = layout_file("codenomad") ?? ""
+        let theirs = "{\"tabOrder\":[\"files\",\"status\"]}"
+        std.sys.Fs.make_dir_all(std.path.parent_in(cn.app.platform.native_flavor(), rust) ?? "")?
+        std.sys.Fs.write(rust, std.bytes.of_str(theirs))?
+        assert strings(saved_layout(), "tabOrder") == ["files", "status"]
+        write_layout("{\"tabOrder\":[\"git\"]}")
+        assert strings(saved_layout(), "tabOrder") == ["git"]
+        assert std.sys.Fs.read_text(rust)? == theirs
+    }
+}

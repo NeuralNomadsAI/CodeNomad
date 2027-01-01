@@ -7,8 +7,8 @@ file both may open.
   profile, `CodeNomad/rune/<scope>` under `%LOCALAPPDATA%`, `~/Library/Application Support` or `$XDG_DATA_HOME`.
 - **Same** means read and written in the Rust form, so either version can follow the other.
 - *Both at once* says what happens when a Rust and a Blood server (or application) use the place together.
-- **The Blood application has its own places** (`CodeNomad-Blood`, `~/.config/codenomad-blood`). By itself it shares one
-  file with the Rust application: `right-panel-customization.json`.
+- **The Blood application has its own places** (`CodeNomad-Blood`, `~/.config/codenomad-blood`). By itself it
+  writes none of the Rust application's files.
 - **The Blood server opens `<data>` only when `--config` or `CLI_CONFIG` names it.** Without them it uses `~/.config/codenomad-blood` and, unless
   other ports are asked for, 9798 (HTTPS) and 9799 (HTTP) instead of 9898 and 9899. `pair` follows the same default.
 - A server of either version holds `server.lock` only when a desktop application started it (`--desktop-daemon`). Two
@@ -102,7 +102,7 @@ Rust application finds everything as it left it. Importing them is not ported.
 
 | Where | Form, written by | Blood keeps its own in `CodeNomad-Blood` | What a user does not find in Blood |
 | --- | --- | --- | --- |
-| `<data>/right-panel-customization.json` (or `RUNE_STATE_DIR`) | JSON: tab and section order, hidden ones; both applications | The same file, **shared** | Nothing. Last writer wins, as between two Rust windows |
+| `<data>/right-panel-customization.json` (or `RUNE_STATE_DIR`) | JSON: tab and section order, hidden ones | Read until the first change, then its own copy in `~/.config/codenomad-blood` | Nothing |
 | `<app>/windows-v1.json` and `.lock` | JSON: windows, tabs, active one | `windows.json` | Open windows and tabs |
 | `<app>/state.json` and `state.lock` | JSON: drafts, unread marks, expanded items, filters | `state.json` | Drafts, unread marks |
 | `<app>/composer-draft-blobs/` | Files named by SHA-256: images of drafts | Same name | Images of drafts |

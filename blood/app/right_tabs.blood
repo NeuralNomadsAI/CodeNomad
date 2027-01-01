@@ -66,8 +66,7 @@ fn RightTabs.reset(mut l: RightTabs) {
 }
 
 pub fn RightTabs.load(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(path) = cn.app.status.layout_file() else { return }
-    let saved = cn.app.status.layout_text(path)
+    let saved = cn.app.status.saved_layout()
     l.order = cn.app.status.strings(saved, "tabOrder")
     l.hidden = cn.app.status.strings(saved, "hiddenTabIds")
 }
@@ -75,16 +74,12 @@ pub fn RightTabs.load(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
 /// Writes a change. A file that cannot be written is tried again at the next one.
 pub fn RightTabs.flush(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
     if !std.mem.replace(mut l.unsaved, false) { return }
-    let .Some(path) = cn.app.status.layout_file() else { return }
     // The Status panel's sections share the file: they are kept.
-    let saved = cn.app.status.layout_text(path)
+    let saved = cn.app.status.saved_layout()
     let order = cn.app.status.strings(saved, "statusSectionOrder")
     let hidden = cn.app.status.strings(saved, "hiddenStatusSectionIds")
     let text = "{\"tabOrder\":${std.json.encode(l.order)},\"hiddenTabIds\":${std.json.encode(l.hidden)},\"statusSectionOrder\":${std.json.encode(order)},\"hiddenStatusSectionIds\":${std.json.encode(hidden)}}"
-    let _ = try {
-        std.sys.Fs.make_dir_all(std.path.parent(path) ?? return)?
-        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
-    }
+    cn.app.status.write_layout(text)
 }
 
 /// The right panel's tabs as the user arranged them.
