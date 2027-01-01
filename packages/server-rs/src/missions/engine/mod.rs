@@ -13,6 +13,8 @@ mod profile_tests;
 mod project_scope;
 #[cfg(test)]
 mod project_scope_tests;
+#[cfg(test)]
+mod resume_tests;
 pub(super) mod rpc;
 mod stop;
 mod switch;

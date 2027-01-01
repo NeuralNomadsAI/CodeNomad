@@ -192,7 +192,7 @@ pub(super) fn all_tools() -> Value {
         }),
         json!({
             "name": "control",
-            "description": "Control a Mission and its sub-Missions when requested.",
+            "description": "Control any project Mission (including your own paused or interrupted Mission) and its sub-Missions when requested.",
             "inputSchema": { "type": "object", "required": ["mission", "action"], "properties": {
                 "mission": text("Mission ID"),
                 "action": { "type": "string", "enum": ["start", "pause", "resume", "stop", "delete"] },

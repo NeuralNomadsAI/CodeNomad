@@ -34,7 +34,7 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 
 | Tool | Effect |
 |---|---|
-| `read` | The Mission and the state of each step: `waiting`, `ready`, or the state of its latest attempt. Reading the Mission clears pending user step-edit notices. With `step`, all its attempts in this pass. |
+| `read` | The Mission (including `paused`, the pause reason, while paused) and the state of each step: `waiting`, `ready`, or the state of its latest attempt. Reading the Mission clears pending user step-edit notices. With `step`, all its attempts in this pass. |
 | `plan` | Adds steps, changes the given fields of others, retires steps, and records an optional short `reason` on the resulting plan revision (`plan_note`). One transaction: a refused change leaves nothing. |
 | `start` | Opens an attempt, once every step it waits for has succeeded, freezes its resolved profile (`attempt_profile`) and assignment text (`attempt_assignment`), and returns them or launches its sub-Mission. Called again while it runs, it returns the same frozen attempt, profile, and assignment, and can name its conversation. On an older attempt without stored snapshots, it returns `assignment_state: "unrecorded"` and `profile_frozen: false` without rebuilding from current Mission state. |
 | `report` | Settles the open attempt. A repeated report is refused, so a lost answer never records twice. |
