@@ -64,6 +64,8 @@ pub enum Msg {
     Edit { id: str }
     CancelEdit
     Delete { id: str }
+    /// Shows it in the preview of the project in front.
+    Open { id: str }
     Written { outcome: Outcome }
     Direct { on: Option<bool> }
     ToggleDirect
@@ -214,6 +216,9 @@ priv fn written(mut s: State, move outcome: Outcome, mut fx: cn.app.Fx<Msg, Job>
 pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Refresh => read(mut s, true, mut fx)
+        .Open { id } => for x in s.cache.items {
+            if x.id == id { fx.act(.OpenSideCar { car: x.clone() }) }
+        }
         .Loaded { seq, items, complete, error } => {
             if s.cache.settle(seq, move items, complete, move error) is .Some(next) { fx.run(.Read { seq: next }) }
             reconcile(mut s, mut fx)
@@ -345,6 +350,9 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     cn.app.settings.note(mut v, t, "status", t.tr(if x.running { "sidecars.status.running" } else { "sidecars.status.stopped" }))
                 }
                 let mine = if s.writing is .Some((.Delete { id }, _)) { id == x.id } else { false }
+                if x.running && cx.front is .Some(_) {
+                    cn.app.settings.button(mut v, t, "open", t.tr("sessionPreview.open.confirm"), .Plain, true, .Open { id: x.id.clone() })
+                }
                 cn.app.settings.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, free && !mine, .Edit { id: x.id.clone() })
                 cn.app.settings.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, !s.blocked(), .Delete { id: x.id.clone() })
             }

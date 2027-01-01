@@ -527,6 +527,15 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
         }
         .NameProject { path, name } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path { a.tabs[i].project.name = name.clone() } }
+        .OpenSideCar { car } => {
+            let i = a.tab_at(a.opener) ?? return
+            let target = a.tabs[i].project.tab
+            let k = a.win_of(target)
+            a.wins[k].tab = target
+            a.raise = .Some(a.wins[k].id)
+            perform(mut a, target, .Shell, .ShowPanel { area: .Preview }, mut cmds)
+            cmds.send(.In { tab: target, msg: .Preview { msg: .ShowSideCar { car } } })
+        }
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }
             // A temporary folder first says whether it stays.

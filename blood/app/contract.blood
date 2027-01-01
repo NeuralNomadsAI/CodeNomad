@@ -179,6 +179,8 @@ pub enum Act {
     /// The user named a folder: its tabs show it.
     NameProject { path: str, name: str }
     CloseTab { tab: u64 }
+    /// Shows a SideCar in the preview of the tab Settings was opened from.
+    OpenSideCar { car: cn.client.sidecars.SideCar }
     OpenSession { tab: u64, session: Option<str> }
     /// Shows an area in the right panel of the window.
     ShowPanel { area: Area }
