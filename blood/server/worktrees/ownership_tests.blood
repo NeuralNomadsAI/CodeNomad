@@ -47,7 +47,7 @@ test "ownership admits checkouts and the folders in them, never a foreign or nes
         open_workspace(app, "w", main)
 
         std.test.assert_eq("opened", asked(app, "w", here, rows, base, main), "owns false true true false repo")
-        std.test.assert_eq("worktree", asked(app, "w", here, rows, base, nested), "owns false true true false repo/.codenomad/worktrees/feat")
+        std.test.assert_eq("worktree", asked(app, "w", here, rows, base, nested), "owns false true false false repo/.codenomad/worktrees/feat")
         std.test.assert_eq("subfolder", asked(app, "w", here, rows, base, join(s.external, "app")), "- true true true true aside")
         std.test.assert_eq("not yet there", asked(app, "w", here, rows, base, join(nested, "later/deeper")), "- false false false false repo/.codenomad/worktrees/feat")
         std.test.assert_eq("another repository", asked(app, "w", here, rows, base, foreign), "- false false false false -")
