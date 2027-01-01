@@ -332,11 +332,20 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Reopen { tab } => if a.tab_at(tab) is .Some(i) { a.tabs[i].project.why = "" }
     }
     a.fetch_away(mut cmds)
-    // A project that closed takes its settings with it.
-    if a.cx.front is .Some(_) && a.tab_at(a.opener) is .None {
-        a.cx.front = .None
-        cmds.send(.In { tab: 0, msg: .Settings { msg: .Front } })
+    follow_front(mut a, mut cmds)
+}
+
+/// A project that closed takes its settings with it, and one a restarted server gave another workspace moves them.
+priv fn follow_front(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    let .Some(f) = a.cx.front else { return }
+    let open = a.tab_at(a.opener)
+    if open is .Some(i) && a.tabs[i].project.workspace == f.workspace { return }
+    a.cx.front = if open is .Some(i) {
+        .Some(Front { workspace: a.tabs[i].project.workspace.clone(), session: a.tabs[i].project.session.clone() })
+    } else {
+        .None
     }
+    cmds.send(.In { tab: 0, msg: .Settings { msg: .Front } })
 }
 
 /// Opens Settings, or raises it, on a section.

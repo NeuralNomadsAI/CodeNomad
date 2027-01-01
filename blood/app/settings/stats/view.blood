@@ -1,7 +1,7 @@
 /// The Stats page: filters, the period, then the figures, tools, models and daily activity.
 namespace cn.app.settings.stats
 
-priv const CHART_H: f32 = 80.0
+priv const CHART_MAX_H: f32 = 256.0
 
 /// `1,234,567`.
 pub fn grouped(n: u64) -> str {
@@ -164,17 +164,16 @@ priv fn activity(mut v: ui.View<Msg>, t: cn.theme.Theme, stats: cn.client.settin
         if stats.activity.is_empty() { return }
         let most: u64 = 1
         for day in stats.activity { most = std.num.max(most, day.steps) }
-        let fill = v.style(ui.Style { bg: .Some(t.c.accent) })
-        let gap: f32 = if stats.activity.len() > 90 { 0.0 } else { 2.0 }
-        v.row("bars", ui.Box { h: .Fixed(CHART_H), gap }) { mut v =>
+        let date = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+        let count = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted), text_align: .Some(.Right) })
+        v.scroll("days", ui.Box { max_h: CHART_MAX_H, gap: 4.0 }) { mut v =>
             for i in 0..stats.activity.len() {
                 let day: view cn.client.settings.stats.Day = stats.activity[i]
                 let name = "${day.date} · ${t.tr("settings.usage.steps")}: ${grouped(day.steps)}"
-                let high: f32 = CHART_H * (day.steps.to_f64() / most.to_f64()).to_f32()
-                v.col_at("day", i, ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
-                    v.describe_label(name)
-                    cn.theme.tip(mut v, t, name)
-                    v.rect("bar", ui.Box { w: .Fill, h: .Fixed(high), style: fill })
+                v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.col("date", ui.Box { w: .Fixed(84.0) }) { mut v => v.text_box("text", day.date, .Fill, .Hug, date) }
+                    v.col("bar", ui.Box {}) { mut v => cn.theme.progress(mut v, t, "track", name, (day.steps.to_f64() / most.to_f64()).to_f32(), t.c.accent, 12.0) }
+                    v.col("count", ui.Box { w: .Fixed(56.0) }) { mut v => v.text_box("text", grouped(day.steps), .Fill, .Hug, count) }
                 }
             }
         }

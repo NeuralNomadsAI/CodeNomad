@@ -275,5 +275,5 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         let act: str = t.tr("integrations.installHost.install").to_owned()
         (act.clone(), t.fill("integrations.installHost.warning", [("app", i.app.clone()), ("name", i.name.clone()), ("version", i.version.clone())]), act)
     }
-    cn.theme.confirm(mut v, t, "confirm", title, message, action, false, .Cancel, .Confirm)
+    cn.app.settings.confirm(mut v, t, title, message, action, false, .Cancel, .Confirm)
 }

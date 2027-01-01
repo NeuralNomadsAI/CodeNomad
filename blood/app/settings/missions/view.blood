@@ -248,7 +248,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
                 .RemoveModel { name: model, .. } => (t.tr("missions.models.removeConfirm").to_owned().replace("{name}", model), t.tr("missions.models.remove").to_owned())
                 .ResetModels => (t.tr("missions.models.resetConfirm").to_owned(), t.tr("missions.models.reset").to_owned())
             }
-            cn.theme.confirm(mut v, t, "confirm", action.clone(), message, action, true, .Cancel, .Confirm)
+            cn.app.settings.confirm(mut v, t, action.clone(), message, action, true, .Cancel, .Confirm)
         }
         _ => ()
     }
