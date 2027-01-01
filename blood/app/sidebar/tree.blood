@@ -1,7 +1,8 @@
 /// Which sessions the list shows, in which order: families, with what needs the user first.
+///
+/// A project can hold 20,000 sessions, nearly all of them folded subagents: making the list costs what the
+/// main ones, the unfolded ones and those with something to say cost, never what the others would.
 namespace cn.app.sidebar
-
-pub const MAX_DEPTH: u64 = 32
 
 /// What a session is doing, from the least to the most urgent.
 @derive(Copy, Eq, Show)
@@ -16,101 +17,102 @@ pub fn Status.live(s: Status) -> bool { s.rank() >= 3 }
 @derive(Copy, Eq, Show)
 pub enum Sort { Activity, Created, Name, Worktree }
 
-@derive(Eq)
-pub struct Row {
-    id: str
-    title: str
-    parent: Option<str> = .None
-    directory: str = ""
-    /// The name of its checkout.
-    place: str = ""
-    updated: u64 = 0
-    created: u64 = 0
-    archived: bool = false
-    favorite: bool = false
-    status: Status = .Quiet
-}
-
 /// A line of the list.
 @derive(Eq)
 pub struct Line {
-    /// Its place in the rows it was made from.
-    row: u64
-    depth: u64
+    id: str
+    depth: u64 = 0
     children: bool = false
     open: bool = false
     /// The most urgent status under it.
     below: Status = .Quiet
 }
 
-priv struct Node { row: u64, depth: u64, live: bool, asks: bool, below: Status, kids: Vec<Node> }
+/// What a session and those under it say together.
+priv struct Kin { live: bool = false, asks: bool = false, below: Status = .Quiet }
 
-/// `open` holds the unfolded sessions, `selected` the one on screen, which never disappears.
-pub fn lines(rows: [Row], open: Set<str>, selected: Option<str>, sort: Sort) -> Vec<Line> {
-    let known = Map.new<str, u64>()
-    for i in 0..rows.len() { let _ = known.insert(rows[i].id.clone(), i) }
-    let kids = Map.new<str, Vec<u64>>()
-    let roots: Vec<u64> = []
-    for i in 0..rows.len() {
-        let r: view Row = rows[i]
-        if r.id.starts_with("ses_cn_schedule_") { continue }
-        if r.parent is .Some(p) && known.contains(p) {
-            kids.update_or_insert(p.clone(), { => [i] }) { mut l => l.push(i) }
-        } else if r.parent is .None || selected == .Some(r.id.clone()) {
-            // The open session is shown before its parent is known.
-            roots.push(i)
-        }
+/// A session to put in order: its place in the project's, and what orders it.
+struct Item { row: u64, asks: bool, favorite: bool, at: u64, word: str }
+
+fn State.status(s: State, id: str) -> Status { if s.said.get_view(id) is .Some(x) { x.to_owned() } else { .Quiet } }
+
+/// The families. `selected` is the session on screen, which never disappears.
+fn State.families(s: State, all: cn.app.state.Sessions, selected: Option<str>) -> Vec<Line> {
+    let kin = Map.new<str, Kin>()
+    for id in s.said.keys_view() { tell(all, id, s.status(id), false, mut kin) }
+    let top: Vec<str> = []
+    if all.kids_of("") is .Some(l) { for id in l { top.push(id.clone()) } }
+    if selected is .Some(id) {
+        tell(all, id, .Quiet, true, mut kin)
+        // The open session is shown before its parent is known.
+        if all.find(id) is .Some(r) && r.parent is .Some(up) && all.find(up) is .None { top.push(id.clone()) }
     }
-    let top: Vec<Node> = []
-    for i in roots { if node(rows, kids, selected, sort, i, 0, false) is .Some(n) { if keeps(rows, n) { top.push(n) } } }
-    order(rows, mut top, sort)
     let out: Vec<Line> = []
-    for n in top { flatten(rows, n, open, mut out) }
+    s.level(all, kin, top, 0, false, mut out)
     out
 }
 
-priv fn keeps(rows: [Row], n: Node) -> bool { n.live || !rows[n.row].archived }
-
-priv fn node(rows: [Row], kids: Map<str, Vec<u64>>, selected: Option<str>, sort: Sort, i: u64, depth: u64, archived: bool) -> Option<Node> {
-    let r: view Row = rows[i]
-    let gone = archived || r.archived
-    let n = Node {
-        row: i, depth, asks: r.status == .Asks, below: .Quiet, kids: []
-        live: r.status.live() || (selected is .Some(s) && s == r.id)
-    }
-    if depth < MAX_DEPTH && kids.get_view(r.id) is .Some(list) {
-        for k in list {
-            let .Some(c) = node(rows, kids, selected, sort, k, depth + 1, gone) else { continue }
-            n.live = n.live || c.live
-            n.asks = n.asks || c.asks
-            // An archived session says only that it works or asks.
-            let own = if gone && !rows[k].status.live() { Status.Quiet } else { rows[k].status }
-            for s in [own, c.below] { if s.rank() > n.below.rank() { n.below = s } }
-            if c.live || !(gone || rows[k].archived) { n.kids.push(c) }
+/// Tells those above a session what it says.
+priv fn tell(all: cn.app.state.Sessions, id: str, said: Status, shown: bool, mut kin: Map<str, Kin>) {
+    let line = all.above(id)
+    let live = said.live() || shown
+    let asks = said == .Asks
+    let told = said
+    // Under an archived session, only what works or asks is told.
+    if !said.live() { for i in 1..line.len() { if all.find(line[i]) is .Some(r) && r.archived { told = .Quiet } } }
+    for i in 0..line.len() {
+        if !kin.contains(line[i]) { kin.insert(line[i].clone(), Kin {}) }
+        let _ = kin.modify(line[i]) { mut k =>
+            k.live = k.live || live
+            k.asks = k.asks || asks
+            if i > 0 && told.rank() > k.below.rank() { k.below = told }
         }
     }
-    order(rows, mut n.kids, sort)
-    .Some(n)
 }
 
-priv fn order(rows: [Row], mut nodes: Vec<Node>, sort: Sort) {
-    nodes.sort_by { (a: Node, b: Node) -> Ordering =>
-        before(rows[a.row], rows[b.row], a.asks, b.asks, sort)
+priv fn keeps(all: cn.app.state.Sessions, kin: Map<str, Kin>, id: str, archived: bool) -> bool {
+    if id.starts_with("ses_cn_schedule_") { return false }
+    let r = all.find(id) ?? return false
+    !(archived || r.archived) || (kin.get_view(id) is .Some(k) && k.live)
+}
+
+/// The lines of sessions side by side, each with its own unfolded family.
+priv fn State.level(s: State, all: cn.app.state.Sessions, kin: Map<str, Kin>, ids: [str], depth: u64, archived: bool, mut out: Vec<Line>) {
+    let items: Vec<Item> = []
+    for id in ids {
+        if keeps(all, kin, id, archived) && all.place(id) is .Some(i) { items.push(s.item(all, i, kin.get_view(id) is .Some(k) && k.asks)) }
+    }
+    s.order(all, mut items)
+    for x in items {
+        let r: view cn.app.state.Session = all.rows[x.row]
+        let gone = archived || r.archived
+        let children = depth < cn.app.state.MAX_DEPTH && all.kids_of(r.id) is .Some(l) && l.any { kid => keeps(all, kin, kid, gone) }
+        let open = children && s.unfolded.contains(r.id)
+        out.push(Line { id: r.id.clone(), depth, children, open, below: if kin.get_view(r.id) is .Some(k) { k.below } else { .Quiet } })
+        if open && all.kids_of(r.id) is .Some(l) { s.level(all, kin, l.view_of(), depth + 1, gone, mut out) }
     }
 }
 
-/// The order of two sessions side by side. What asks for the user comes first, then favorites, unless names order them.
-fn before(x: Row, y: Row, x_asks: bool, y_asks: bool, sort: Sort) -> Ordering {
-    if sort == .Name { return named(x, y) }
-    if sort == .Worktree { return x.place.lower().cmp(y.place.lower()).then(named(x, y)) }
-    let (p, q) = if sort == .Created { (x.created, y.created) } else { (x.updated, y.updated) }
-    y_asks.cmp(x_asks).then(y.favorite.cmp(x.favorite)).then(q.cmp(p)).then(y.id.cmp(x.id))
+fn State.item(s: State, all: cn.app.state.Sessions, row: u64, asks: bool) -> Item {
+    let r: view cn.app.state.Session = all.rows[row]
+    let word = if s.sort == .Name || s.sort == .Worktree { r.title.trim().lower() } else { "" }
+    Item { row, asks, favorite: s.tools.favorites.contains(r.id), at: if s.sort == .Created { r.created } else { r.updated }, word }
 }
 
-priv fn named(x: Row, y: Row) -> Ordering { x.title.trim().lower().cmp(y.title.trim().lower()).then(x.id.cmp(y.id)) }
-
-priv fn flatten(rows: [Row], n: Node, open: Set<str>, mut out: Vec<Line>) {
-    let unfolded = !n.kids.is_empty() && open.contains(rows[n.row].id)
-    out.push(Line { row: n.row, depth: n.depth, children: !n.kids.is_empty(), open: unfolded, below: n.below })
-    if unfolded { for k in n.kids { flatten(rows, k, open, mut out) } }
+/// What asks for the user comes first, then favorites, unless names order them.
+fn State.order(s: State, all: cn.app.state.Sessions, mut items: Vec<Item>) {
+    if s.sort == .Worktree {
+        // Thousands of sessions share a few hundred folders.
+        let names = Map.new<str, str>()
+        for x in mut items {
+            let folder = all.rows[x.row].directory.clone()
+            if !names.contains(folder) { names.insert(folder.clone(), cn.client.server_path.basename(all.roots.holding(folder) ?? "").lower()) }
+            x.word = "${names.lookup(folder) ?? ""}\n${x.word}"
+        }
+    }
+    if s.sort == .Name || s.sort == .Worktree {
+        items.sort_by { (x: Item, y: Item) -> Ordering => x.word.cmp(y.word).then(all.rows[x.row].id.cmp(all.rows[y.row].id)) }
+    } else {
+        items.sort_by { (x: Item, y: Item) -> Ordering => y.asks.cmp(x.asks).then(y.favorite.cmp(x.favorite)).then(y.at.cmp(x.at)).then(all.rows[y.row].id.cmp(all.rows[x.row].id)) }
+    }
 }

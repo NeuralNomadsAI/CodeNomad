@@ -279,7 +279,6 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             if newer || gone || !d.sessions.owns(row.directory) { return }
             row.changed = d.count
             d.sessions.put(row)
-            d.sessions.sort()
         }
         .Active { since, ids, complete } => d.sessions.take_active(ids, complete, since)
         .At { place } => if d.talk.place != place {

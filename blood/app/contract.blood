@@ -94,7 +94,7 @@ pub struct Project {
     /// Where the project's new worktrees go by default, once the Git area has read them.
     pub worktree_home: Option<str> = .None
     /// Sessions whose deletion is on its way: no list offers them.
-    pub deleting: Vec<str> = []
+    pub deleting: Set<str> = Set.new<str>()
     pub backend: Option<cn.client.Backend> = .None
     /// The server has no workspace for its folder: none was asked for yet, it is being opened, or `why` says what failed.
     pub away: bool = false

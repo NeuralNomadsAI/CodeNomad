@@ -6,8 +6,9 @@ pub shareable extern service Bell {
 }
 
 pub const WORKERS: u64 = 8
-/// Messages taken between two frames; the rest wait for the next one.
+/// Messages taken between two frames, and how long that may last; the rest wait for the next one.
 const PER_FRAME: u64 = 256
+const FRAME_NS: u64 = 6_000_000
 
 /// A job that lasts, and the way to end it.
 priv linear struct Long { id: u64, area: Area, work: Work, stop: std.tasks.CancelSource }
@@ -155,9 +156,11 @@ pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool
     for w in a.wins { shown.push(w.tab) }
     b.queued.with { mut q => q.shown = shown.clone() }
     b.hand_out(left, open, work)
+    let since = std.perf.now_ns()
     for _ in 0..PER_FRAME {
         let .Ok(m) = b.back.try_recv() else { return false }
         take(mut a, move m)
+        if std.perf.now_ns() - since > FRAME_NS { return true }
     }
     true
 }

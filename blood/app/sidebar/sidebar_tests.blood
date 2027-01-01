@@ -23,10 +23,7 @@ test "a click opens a session; children and archived ones are not listed" {
     assert r.tab().project.session == .Some("ses_b")
 }
 
-priv fn status(r: cn.app.testing.Rig, id: str) -> cn.app.sidebar.Status {
-    for x in r.tab().sidebar.rows { if x.id == id { return x.status } }
-    .Quiet
-}
+priv fn status(r: cn.app.testing.Rig, id: str) -> cn.app.sidebar.Status { r.tab().sidebar.status(id) }
 
 test "a session says it works, then that its answer was not seen; opening it clears that" {
     let r = loaded()

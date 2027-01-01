@@ -1,7 +1,7 @@
 /// What `cn.app.shot OUT.png W H missions[-form|-agents|-models|-nodes|-step]` shows.
 namespace cn.app.missions
 
-priv fn sample_row(id: str, parent: Option<str>, title: str, run: cn.client.missions.RunState) -> cn.client.missions.Summary {
+fn sample_row(id: str, parent: Option<str>, title: str, run: cn.client.missions.RunState) -> cn.client.missions.Summary {
     cn.client.missions.Summary {
         id: id.clone(), parent_id: parent.clone(), title: .Some(title.clone()), objective: "", status: .Active
         run_state: .Some(run), coordinator_session_id: "ses_$id", updated_at: 1.0, revision: 3
@@ -49,7 +49,7 @@ pub fn sample(mut r: cn.app.testing.Rig, screen: str) {
     }
 }
 
-priv fn sample_map(id: str, plan: str) -> Option<cn.client.missions.MissionMap> {
+fn sample_map(id: str, plan: str) -> Option<cn.client.missions.MissionMap> {
     let text = "{\"projectID\":\"p\",\"directory\":\"/repo/demo\",\"mission\":{\"id\":\"$id\",\"title\":\"Port the Missions panel\",\"excerpt\":\"\",\"status\":\"running\",\"scheduled\":false,\"open\":true,\"sessionID\":\"ses_$id\",\"revision\":3,\"updatedAt\":1,\"template\":\"debug\",\"plan\":[$plan]}}"
     cn.client.missions.decode_map(text, "p", id)
 }

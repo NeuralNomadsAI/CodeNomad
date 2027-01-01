@@ -30,9 +30,9 @@ pub enum Asking {
 pub struct State {
     asking: Asking = .Nothing
     /// Confirmed and not settled.
-    pub pending: Vec<str> = []
-    /// Sub-conversations which go with a pending one, as (it, them).
-    under: Vec<(str, str)> = []
+    pub pending: Set<str> = Set.new<str>()
+    /// The sub-conversations which go with a pending one.
+    under: Map<str, Set<str>> = Map.new<str, Set<str>>()
     /// Of a bulk deletion: those not sent yet, those sent with their family, and how many failed.
     queue: Vec<Target> = []
     sent: Vec<(str, str)> = []
@@ -66,47 +66,34 @@ pub enum Job {
     Check { id: str, wait_ms: i64 }
 }
 
-pub fn State.deleting(s: State, id: str) -> bool { s.pending.contains(id) || s.under.any({ x => x.1 == id }) }
+pub fn State.deleting(s: State, id: str) -> bool { s.pending.contains(id) || s.under.values_view().any({ x => x.contains(id) }) }
 
 /// What no list offers.
-pub fn State.hidden(s: State) -> Vec<str> {
+pub fn State.hidden(s: State) -> Set<str> {
     let out = s.pending.clone()
-    for x in s.under { out.push(x.1.clone()) }
+    for x in s.under.values_view() { for id in x.items_view() { let _ = out.insert(id.clone()) } }
     out
 }
 
 /// The conversation on screen and those above it can't be deleted while it works.
 pub fn blocks(p: cn.app.Project, id: str) -> bool {
     let .Some(open) = p.session else { return false }
-    p.data.sessions.is_busy(open) && (open == id || below(p, id).contains(open))
+    p.data.sessions.is_busy(open) && p.data.sessions.above(open).contains(id)
 }
 
-/// Every conversation under `id`.
-priv fn below(p: cn.app.Project, id: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let next: u64 = 0
-    let at = id.clone()
-    loop {
-        for r in p.data.sessions.rows {
-            if r.parent == .Some(at.clone()) && r.id != id && !out.contains(r.id) { out.push(r.id.clone()) }
-        }
-        if next >= out.len() { return out }
-        at = out[next].clone()
-        next += 1
-    }
-}
 
 /// Hides what is confirmed and leaves the conversation on screen when it goes.
 priv fn State.take(mut s: State, p: cn.app.Project, id: str, mut fx: cn.app.Fx<Msg, Job>) {
-    let children = below(p, id)
-    if p.session is .Some(open) && (open == id || children.contains(open)) { fx.act(.OpenSession { tab: p.tab, session: .None }) }
-    s.pending.push(id.clone())
-    for child in children { s.under.push((id.clone(), child.clone())) }
+    if p.session is .Some(open) && p.data.sessions.above(open).contains(id) { fx.act(.OpenSession { tab: p.tab, session: .None }) }
+    let _ = s.pending.insert(id.clone())
+    let children = Set.new<str>()
+    for child in p.data.sessions.under(id) { if child != id { let _ = children.insert(child.clone()) } }
+    if !children.is_empty() { s.under.insert(id.clone(), children) }
 }
 
 priv fn State.settle(mut s: State, id: str) {
-    s.pending.retain { x => x != id }
-    s.under.retain { x => x.0 != id }
+    let _ = s.pending.remove(id)
+    let _ = s.under.remove(id)
 }
 
 priv fn State.send(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {

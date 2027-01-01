@@ -1,0 +1,86 @@
+/// `cn.app.sizes.main`: what the other large dimensions of a real profile cost the window, with the real fonts and no window:
+/// checkouts, recent folders, Missions, tool calls, and the words of conversations nobody looks at. Prints microseconds.
+namespace cn.app.sizes
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let sh = ui.Window.open(1280.0, 800.0, cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
+        defer sh.close()
+        if !sh.is_open() { return 2 }
+        cn.app.rich.load(mut sh)
+        let host = sh.host_text().handle
+        let r = cn.app.testing.Rig.new(1280.0, 800.0)
+        let win = r.app.wins[0].id
+        let sessions: Vec<cn.app.state.Session> = []
+        for i in 0..40 { sessions.push(cn.app.state.Session { id: "ses_$i", title: "Session $i", updated: 100 - i }) }
+        r.list(r.tab().project.tab, sessions)
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "first picture", { mut r => send(mut r, .Sidebar { msg: .Open { id: "ses_1" } }) })
+
+        // 200 calls in the last answer.
+        let parts: Vec<cn.client.content.Part> = []
+        for i in 0..200 { parts.push(.Tool(cn.client.content.Tool { id: "call_$i", name: if i % 3 == 0 { "bash" } else { "read" }, status: "completed", output: "line of output\n".repeat(40) })) }
+        let rows: Vec<cn.client.Message> = [
+            cn.client.Message { id: "msg_1", role: "user", completed: true, body: "Go", usage: .None, parts: [] }
+            cn.client.Message { id: "msg_2", role: "assistant", completed: false, body: "", usage: .None, parts }
+        ]
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "200 tool calls are read", { mut r => send(mut r, cn.app.chat.sample.answer(r, cn.app.state.Reading { page: cn.client.history.Page { rows: rows.clone() } })) })
+        said(mut r, mut sh, host, "a word under them", "session.text.delta", "ses_1", ",\"assistantMessageID\":\"msg_2\",\"ordinal\":200,\"delta\":\"word \"")
+        said(mut r, mut sh, host, "another call under them", "session.tool.called", "ses_1", ",\"assistantMessageID\":\"msg_2\",\"callID\":\"call_200\",\"tool\":\"read\",\"input\":{}")
+        said(mut r, mut sh, host, "a word elsewhere", "session.text.delta", "ses_9", ",\"assistantMessageID\":\"msg_9\",\"ordinal\":0,\"delta\":\"word \"")
+        said(mut r, mut sh, host, "a turn elsewhere", "session.step.started", "ses_9", ",\"assistantMessageID\":\"msg_9\"")
+
+        let trees: Vec<cn.client.git.Worktree> = []
+        for i in 0..212 { trees.push(cn.client.git.Worktree { slug: if i == 0 { "root" } else { "feature-$i" }, label: .None, service_directory: .None, missing: false, directory: if i == 0 { "/repo/demo" } else { "/repo/demo/.codenomad/worktrees/feature-$i" }, branch: .Some("feature-$i"), head: .Some("abc") }) }
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the Git panel", { mut r => cn.app.update(mut r.app, .Panel { win, area: .Git }, mut ui.Cmds.new<cn.app.Msg>()) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "212 checkouts are read", { mut r => send(mut r, .Git { msg: .Trees { read: r.tab().git.trees_read, trees: cn.client.git.Worktrees { trees: trees.clone(), repository: .Git, default_directory: .None, non_removable: Set.new<str>() } } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "their menu opens", { mut r => send(mut r, .Git { msg: .Browse { at: cn.app.testing.at(.Git) } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "one is picked", { mut r => send(mut r, .Git { msg: .Pick { slug: "feature-100" } }) })
+
+        let missions: Vec<cn.client.missions.Summary> = []
+        for i in 0..300 { missions.push(cn.app.missions.sample_row(if i == 0 { "m" } else { "m$i" }, .None, "Mission number $i", .Running)) }
+        let plan = ""
+        for i in 0..100 {
+            if i > 0 { plan.push(",") }
+            plan.push("{\"id\":\"t$i\",\"key\":\"k$i\",\"title\":\"Deliverable $i\",\"role\":\"implementer\",\"status\":\"completed\",\"blockedBy\":[${if i < 4 { "" } else { "\"k${i - 4}\"" }}],\"results\":[{\"id\":\"r$i\",\"outcome\":\"completed\",\"createdAt\":1,\"excerpt\":\"Done, with what follows.\"}]}")
+        }
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the Missions panel", { mut r => cn.app.update(mut r.app, .Panel { win, area: .Missions }, mut ui.Cmds.new<cn.app.Msg>()) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "300 Missions are read", { mut r => send(mut r, .Missions { msg: .Listed { read: r.tab().missions.read, project: "p", calendars: [], now: 1, rows: missions.clone() } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "one is searched", { mut r => send(mut r, .Missions { msg: .Filter { text: "number 29" } }) })
+        send(mut r, .Missions { msg: .Filter { text: "" } })
+        send(mut r, .Missions { msg: .Select { id: "m" } })
+        let map = cn.app.missions.sample_map("m", plan)
+        if map is .None { return 3 }
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "its 100 deliverables", { mut r => if map is .Some(map) { send(mut r, .Missions { msg: .Loaded { read: r.tab().missions.detail_read, map: map.clone() } }) } })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "its reader", { mut r => send(mut r, .Missions { msg: .Read { msg: .Open } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "its nodes", { mut r => send(mut r, .Missions { msg: .Read { msg: .Show { tab: .Nodes } } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
+        send(mut r, .Missions { msg: .Read { msg: .Close } })
+
+        let recents: Vec<cn.app.launcher.Recent> = []
+        for i in 0..200 { recents.push(cn.app.launcher.Recent { path: "/repo/demo/.codenomad/worktrees/feature-$i", at: 1 }) }
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "a new tab", { mut r => cn.app.update(mut r.app, .Run { win, id: "new-instance" }, mut ui.Cmds.new<cn.app.Msg>()) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "200 recent folders", { mut r => cn.app.update(mut r.app, .In { tab: win, msg: .Launcher { msg: .Recents { recents: recents.clone(), now: 2, on: "" } } }, mut ui.Cmds.new<cn.app.Msg>()) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
+        0
+    }
+}
+
+priv fn send(mut r: cn.app.testing.Rig, move msg: cn.app.AreaMsg) { cn.app.chat.timing.send(mut r, move msg) }
+
+/// Twenty events as the loop takes them, then a picture: the cost of one.
+priv fn said(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64, what: str, native: str, session: str, more: str) needs { ui.WindowHost, std.sys.Stdio } {
+    let v = std.json.Value.parse("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"created\":1,\"data\":{\"sessionID\":\"$session\"$more}}}") catch { _ => std.json.Value.Null }
+    r.app.gathering = true
+    let a = std.perf.now_ns()
+    for _ in 0..20 {
+        let cmds = ui.Cmds.new<cn.app.Msg>()
+        cn.app.tell(mut r.app, .Server { topic: "", workspace: "ws1", data: v.clone() }, mut cmds)
+        r.app.catch_up(mut cmds)
+    }
+    r.app.gathered()
+    let b = std.perf.now_ns()
+    cn.app.chat.timing.frame(mut r, mut sh, host)
+    cn.app.chat.timing.say("$what: update ${(b - a) / 20_000}, picture ${(std.perf.now_ns() - b) / 1000}")
+}

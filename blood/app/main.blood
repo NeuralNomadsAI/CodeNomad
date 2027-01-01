@@ -101,10 +101,9 @@ priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
     let working = false
     let waiting: u32 = 0
     for t in a.tabs {
-        for row in t.project.data.sessions.rows {
-            if t.project.data.sessions.is_busy(row.id) { working = true }
-            if t.project.data.sessions.is_unseen(row.id) { waiting += 1 }
-        }
+        let (busy, unseen) = t.project.data.sessions.summary()
+        working = working || busy
+        waiting += unseen
     }
     cn.app.platform.desktop.Now {
         awake: cn.app.platform.desktop.awake(local, a.cx.pref_bool("keepComputerAwake", false), working)
@@ -234,9 +233,11 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
                 let _ = r.send(mut a, front, .In { tab: 0, msg: .Link { msg: .Connect { address: address.clone() } } }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
             }
         }
+        a.gathering = true
         let more = bus.exchange(mut a) { mut a, move m =>
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }
+        a.gathered()
         // What is measured after a picture needs another turn: without it the loop would sleep on sizes nobody read.
         let again = more
         let later: Vec<(u64, cn.app.Msg)> = []

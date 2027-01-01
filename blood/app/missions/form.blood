@@ -618,16 +618,19 @@ priv fn started(b: cn.client.Backend, mission: cn.client.missions.CreatedMission
     .Answered { outcome: .Done { id: mission.id.clone() }, started: ok }
 }
 
-/// The conversations a schedule may be coordinated from.
+/// The conversations a schedule may be coordinated from, the latest first.
 priv fn coordinators(sessions: cn.app.state.Sessions) -> Vec<u64> {
     let out: Vec<u64> = []
-    for i in 0..sessions.rows.len() {
+    let main = sessions.kids_of("") ?? return out
+    for id in main {
+        let i = sessions.place(id) ?? continue
         let row: view cn.app.state.Session = sessions.rows[i]
         // A scheduled run's and a goal's conversations are the server's own.
-        if !row.archived && row.parent is .None && !row.id.starts_with("ses_cn_schedule_") && !row.id.starts_with("ses_cn_goal_") {
+        if !row.archived && !row.id.starts_with("ses_cn_schedule_") && !row.id.starts_with("ses_cn_goal_") {
             out.push(i)
         }
     }
+    out.sort_by { x, y => sessions.rows[y].updated.cmp(sessions.rows[x].updated) }
     out
 }
 

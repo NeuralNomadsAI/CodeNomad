@@ -1,47 +1,77 @@
 namespace cn.app.sidebar.tree_tests
 
-priv fn row(id: str, parent: str, updated: u64) -> cn.app.sidebar.Row {
-    cn.app.sidebar.Row { id: id.clone(), title: id.clone(), parent: if parent.is_empty() { .None } else { .Some(parent.clone()) }, updated, created: 100 - updated }
+priv struct Family { all: cn.app.state.Sessions = cn.app.state.Sessions {}, s: cn.app.sidebar.State = cn.app.sidebar.State {} }
+
+/// Sessions as "id parent updated".
+priv fn family(rows: [str]) -> Family {
+    let f = Family {}
+    for r in rows {
+        let w = r.split(" ")
+        let updated = std.num.parse_u64(w[2]) ?? 0
+        f.all.put(cn.app.state.Session { id: w[0].clone(), title: w[0].clone(), parent: if w[1] == "-" { .None } else { .Some(w[1].clone()) }, updated, created: 100 - updated })
+    }
+    f
 }
 
-priv fn shown(rows: [cn.app.sidebar.Row], open: [str], selected: str, sort: cn.app.sidebar.Sort) -> str {
-    let set = Set.new<str>()
-    for o in open { let _ = set.insert(o.clone()) }
+priv fn Family.archive(mut f: Family, id: str) {
+    let row = (f.all.find(id) ?? return).to_owned()
+    row.archived = true
+    f.all.put(row)
+}
+
+priv fn Family.shown(f: Family, open: [str], selected: str, sort: cn.app.sidebar.Sort) -> str {
+    let s = cn.app.sidebar.State { sort }
+    f.s.said.for_each { (id: str, x: cn.app.sidebar.Status) -> () => s.said.insert(id.clone(), x) }
+    for o in f.s.tools.favorites.items_view() { let _ = s.tools.favorites.insert(o.clone()) }
+    for o in open { let _ = s.unfolded.insert(o.clone()) }
     let out = ""
-    for l in cn.app.sidebar.lines(rows, set, if selected.is_empty() { .None } else { .Some(selected.clone()) }, sort) {
+    for l in s.families(f.all, if selected.is_empty() { .None } else { .Some(selected.clone()) }) {
         if !out.is_empty() { out.push(" ") }
         for _ in 0..l.depth { out.push(">") }
-        out.push(rows[l.row].id)
+        out.push(l.id)
     }
     out
 }
 
 test "families: newest first, what asks and favorites before, children under an unfolded parent only" {
-    let rows = [row("a", "", 1), row("b", "", 3), row("c", "", 2), row("a1", "a", 9), row("a2", "a", 8), row("a11", "a1", 7), row("lost", "gone", 9)]
-    assert shown(rows, [], "", .Activity) == "b c a"
-    assert shown(rows, [], "", .Created) == "a c b"
-    assert shown(rows, [], "", .Name) == "a b c"
-    assert shown(rows, ["a", "b"], "", .Activity) == "b c a >a1 >a2"
-    assert shown(rows, ["a", "a1"], "", .Activity) == "b c a >a1 >>a11 >a2"
-    assert shown(rows, [], "lost", .Activity) == "lost b c a"
-    rows[2].favorite = true
-    rows[5].status = .Asks
-    assert shown(rows, [], "", .Activity) == "a c b"
+    let f = family(["a - 1", "b - 3", "c - 2", "a1 a 9", "a2 a 8", "a11 a1 7", "lost gone 9"])
+    assert f.shown([], "", .Activity) == "b c a"
+    assert f.shown([], "", .Created) == "a c b"
+    assert f.shown([], "", .Name) == "a b c"
+    assert f.shown(["a", "b"], "", .Activity) == "b c a >a1 >a2"
+    assert f.shown(["a", "a1"], "", .Activity) == "b c a >a1 >>a11 >a2"
+    assert f.shown([], "lost", .Activity) == "lost b c a"
+    let _ = f.s.tools.favorites.insert("c")
+    f.s.said.insert("a11", .Asks)
+    assert f.shown([], "", .Activity) == "a c b"
 }
 
 test "an archived branch stays only while it works, asks or holds the open session" {
-    let rows = [row("root", "", 5), row("kid", "root", 4), row("deep", "kid", 3), row("other", "", 1)]
-    rows[0].archived = true
-    assert shown(rows, ["root", "kid"], "", .Activity) == "other"
-    assert shown(rows, ["root", "kid"], "deep", .Activity) == "root >kid >>deep other"
-    rows[1].status = .Working
-    assert shown(rows, ["root"], "", .Activity) == "root >kid other"
+    let f = family(["root - 5", "kid root 4", "deep kid 3", "other - 1"])
+    f.archive("root")
+    assert f.shown(["root", "kid"], "", .Activity) == "other"
+    assert f.shown(["root", "kid"], "deep", .Activity) == "root >kid >>deep other"
+    f.s.said.insert("kid", .Working)
+    assert f.shown(["root"], "", .Activity) == "root >kid other"
 }
 
 test "a folded parent tells the most urgent status below, and sessions that are each other's parent do not loop" {
-    let rows = [row("a", "", 1), row("b", "a", 1), row("c", "b", 1), row("x", "y", 1), row("y", "x", 1)]
-    rows[1].status = .Idle
-    rows[2].status = .Retrying
-    let l = cn.app.sidebar.lines(rows, Set.new<str>(), .None, .Activity)
+    let f = family(["a - 1", "b a 1", "c b 1", "x y 1", "y x 1"])
+    f.s.said.insert("b", .Idle)
+    f.s.said.insert("c", .Retrying)
+    f.s.said.insert("x", .Working)
+    let l = f.s.families(f.all, .None)
     assert l.len() == 1 && l[0].children && l[0].below == .Retrying
+}
+
+test "a session deleted, moved under another or listed no more leaves its family as it is" {
+    let f = family(["a - 1", "b - 3", "a1 a 9", "a2 a 8", "b1 b 2"])
+    f.all.drop("a1", 1)
+    f.all.put(cn.app.state.Session { id: "b1", title: "b1", parent: .Some("a"), updated: 2 })
+    assert f.shown(["a", "b"], "", .Activity) == "b a >a2 >b1"
+    f.all.drop("b", 2)
+    f.all.put(cn.app.state.Session { id: "a1", title: "a1", parent: .Some("a2"), updated: 9 })
+    assert f.shown(["a", "a2"], "", .Activity) == "a >a2 >>a1 >b1"
+    assert f.all.under("a").len() == 4 && f.all.above("a1").len() == 3
+    for id in ["a", "a1", "a2", "b1"] { assert f.all.find(id) is .Some(r) && r.id == id }
 }

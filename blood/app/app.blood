@@ -46,6 +46,8 @@ pub struct App {
     pub own: Own = Own {}
     pub tabs: Vec<Tab> = []
     pub wins: Vec<Win> = []
+    /// Several events are being told before the next picture: the session lists follow once, in `gathered`.
+    pub gathering: bool = false
     /// Tabs closed while a prompt was on its way: its answer still says what to keep of it.
     leaving: Vec<Tab> = []
     /// The server the tabs belong to, and what is kept of each one.
@@ -122,6 +124,8 @@ pub enum Msg {
     /// Opens the palette, or closes it.
     Palette { win: u64 }
     PaletteQuery { win: u64, text: str }
+    /// Sessions are left to rank.
+    PaletteMore { win: u64 }
     PaletteAt { win: u64, at: u64, scroll: f32 }
     PaletteRun { win: u64, at: u64 }
     /// Opens a popup of the shell itself.
@@ -275,17 +279,19 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PaletteQuery { win, text } => if a.win_at(win) is .Some(w) {
             let tab = a.wins[w].tab
             if tab != 0 { cmds.send(.In { tab, msg: .Files { msg: .Names { msg: .Find { typed: text.clone() } } } }) }
-            a.wins[w].palette = .Some(Palette { query: text })
+            a.retype(w, text)
+            if a.rank_sessions(w) { cmds.after(std.time.millis(0), .PaletteMore { win }) }
             cmds.animate(palette_id().child("lines"), .Scroll, 0.0, motion.SETTLE)
         }
+        .PaletteMore { win } => if a.win_at(win) is .Some(w) { if a.rank_sessions(w) { cmds.after(std.time.millis(0), .PaletteMore { win }) } }
         .PaletteAt { win, at, scroll } => if a.win_at(win) is .Some(w) && std.mem.replace(mut a.wins[w].palette, .None) is .Some(p) {
             a.wins[w].palette = .Some(Palette { at: .Some(at), ..p })
             cmds.animate(palette_id().child("lines"), .Scroll, scroll, motion.SETTLE)
         }
         .PaletteRun { win, at } => {
             let w = a.win_at(win) ?? return
-            let p = std.mem.replace(mut a.wins[w].palette, .None) ?? return
-            let list = entries(a, a.wins[w], p.query)
+            let list = if a.wins[w].palette is .Some(p) { entries(a, a.wins[w], p.query) } else { return }
+            a.wins[w].palette = .None
             if at >= list.len() || list[at].off { return }
             match list[at].go {
                 .Command { id } => a.run(win, id, mut cmds)
@@ -654,7 +660,7 @@ fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let tab = a.tabs[i].project.tab
     let own = a.aim(i)
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
-    a.tabs[i].sidebar.follow(a.tabs[i].project)
+    if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
     mark_rail(mut a.tabs[i], a.cx)
     a.cx.link = own
     settle(mut a, tab, .Shell, move out, mut cmds)
@@ -674,12 +680,18 @@ fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
         let own = a.aim(i)
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
-        a.tabs[i].sidebar.follow(a.tabs[i].project)
+        if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
         mark_rail(mut a.tabs[i], a.cx)
         a.cx.link = own
         if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden() }
     }
     settle(mut a, tab, area, move out, mut cmds)
+}
+
+/// The session lists catch up with all that was heard between two pictures.
+pub fn App.gathered(mut a: App) {
+    a.gathering = false
+    for i in 0..a.tabs.len() { a.tabs[i].sidebar.follow(a.tabs[i].project) }
 }
 
 /// Carries out what an update asked for.

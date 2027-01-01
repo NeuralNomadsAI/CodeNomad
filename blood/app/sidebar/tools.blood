@@ -7,7 +7,7 @@ const FAVORITE_TRIES: u64 = 4
 pub struct Tools {
     open: bool = false
     filter: Filter = Filter {}
-    selected: Vec<str> = []
+    selected: Set<str> = Set.new<str>()
     favorites: Set<str> = Set.new<str>()
     /// The server's copy they were read from and how old it is; empty until they are read.
     source: str = ""
@@ -49,10 +49,6 @@ priv fn Tools.apply(mut t: Tools, move snapshot: cn.client.session_actions.Favor
     t.favorites = records
 }
 
-/// The rows, as the filters show them, and how many matches are left out for being main sessions or subsessions.
-fn State.shown(s: State, p: cn.app.Project) -> (Vec<Line>, u64) {
-    if s.tools.filtered() { matches(s.rows, p.data.sessions.roots, s.tools.filter, s.sort) } else { (lines(s.rows, s.unfolded, p.session, s.sort), 0) }
-}
 
 priv fn save_sort(mut s: State, sort: Sort, mut fx: cn.app.Fx<Msg, Job>) {
     if s.sort == sort { return }
@@ -65,45 +61,29 @@ priv fn save_sort(mut s: State, sort: Sort, mut fx: cn.app.Fx<Msg, Job>) {
     }
 }
 
-/// The session `id` and those above it.
-priv fn State.line_of(s: State, id: str) -> Vec<str> {
-    let out: Vec<str> = [id.clone()]
-    let at = id.clone()
-    for _ in 0..MAX_DEPTH {
-        let i = s.at(at) ?? break
-        let .Some(up) = s.rows[i].parent.clone() else { break }
-        if out.contains(up) { break }
-        out.push(up.clone())
-        at = up
-    }
-    out
-}
 
 /// A favorite is this session or one under it: deleting it loses the mark.
-fn State.holds_favorite(s: State, id: str) -> bool {
-    s.rows.any({ r => r.favorite && s.line_of(r.id).contains(id) })
+fn State.holds_favorite(s: State, p: cn.app.Project, id: str) -> bool {
+    s.tools.favorites.items_view().any({ x => p.data.sessions.above(x).contains(id) })
 }
 
 /// The selection as a bulk deletion takes it: sub-conversations before the ones above them.
-priv fn State.targets(s: State) -> Vec<cn.app.status.sessions.Target> {
+priv fn State.targets(s: State, p: cn.app.Project) -> Vec<cn.app.status.sessions.Target> {
     let picked: Vec<(u64, cn.app.status.sessions.Target)> = []
-    for r in s.rows {
-        if !s.tools.selected.contains(r.id) { continue }
-        let above = s.line_of(r.id)
+    for id in s.tools.selected.items_view() {
+        let r = p.data.sessions.find(id) ?? continue
+        let above = p.data.sessions.above(id)
         let family = r.id.clone()
         for up in above { if s.tools.selected.contains(up) { family = up.clone() } }
         picked.push((above.len(), cn.app.status.sessions.Target { id: r.id.clone(), title: r.title.clone(), directory: r.directory.clone(), archived: r.archived, family }))
     }
-    let out: Vec<cn.app.status.sessions.Target> = []
-    for depth in 0..=MAX_DEPTH {
-        for x in picked { if x.0 == MAX_DEPTH + 1 - depth { out.push(x.1.clone()) } }
-    }
-    out
+    picked.sort_by { x, y => y.0.cmp(x.0) }
+    [x.1.clone() for x in picked]
 }
 
-fn State.listed(s: State, p: cn.app.Project) -> Vec<str> {
-    let out: Vec<str> = []
-    for l in s.lines { let id: str = s.rows[l.row].id.clone(); if !p.deleting.contains(id) { out.push(id) } }
+fn State.listed(s: State, p: cn.app.Project) -> Set<str> {
+    let out = Set.with_capacity<str>(s.lines.len())
+    for l in s.lines { if !p.deleting.contains(l.id) { let _ = out.insert(l.id.clone()) } }
     out
 }
 
@@ -134,18 +114,18 @@ fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut
             s.arrange(p)
         }
         .Select { id } => {
-            if s.tools.selected.contains(id) { s.tools.selected.retain { x => x != id } } else { s.tools.selected.push(id) }
+            if !s.tools.selected.remove(id) { let _ = s.tools.selected.insert(id) }
         }
         .SelectAll => {
             let all = s.listed(p)
             let every = all.len() > 0 && s.tools.selected.len() == all.len()
-            s.tools.selected = if every { [] } else { all }
+            s.tools.selected = if every { Set.new<str>() } else { all }
         }
         .Clear => s.tools.selected.clear()
         .DeleteSelected => {
-            let targets = s.targets()
+            let targets = s.targets(p)
             if targets.is_empty() { return }
-            let favorite = targets.any({ t => s.holds_favorite(t.id) })
+            let favorite = s.tools.favorites.items_view().any({ x => p.data.sessions.above(x).any({ up => s.tools.selected.contains(up) }) })
             fx.act(.Tell { msg: .Status { msg: .Sessions { msg: .AskDeleteMany { targets, favorite } } } })
         }
         .Favorite { id } => {
@@ -183,12 +163,12 @@ fn tools_bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     if !s.tools.open { return }
     v.col("filters", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
         search_bar(s, cx, p, mut v)
-        let all = s.listed(p)
-        cn.theme.checkbox(mut v, t, "all", t.tr("sessionList.selection.selectAllLabel"), all.len() > 0 && s.tools.selected.len() == all.len(), cn.theme.ChoiceLook { mixed: s.tools.selected.len() > 0 && s.tools.selected.len() < all.len() }, .Tools { msg: .SelectAll })
+        let all = s.lines.count({ l => !p.deleting.contains(l.id) })
+        cn.theme.checkbox(mut v, t, "all", t.tr("sessionList.selection.selectAllLabel"), all > 0 && s.tools.selected.len() == all, cn.theme.ChoiceLook { mixed: s.tools.selected.len() > 0 && s.tools.selected.len() < all }, .Tools { msg: .SelectAll })
         let n = s.tools.selected.len()
         if n > 0 {
             v.row("bulk", ui.Box { gap: 6.0 }) { mut v =>
-                let off = !s.tools.selected.any({ id => !cn.app.status.sessions.blocks(p, id) })
+                let off = !s.tools.selected.items_view().any({ id => !cn.app.status.sessions.blocks(p, id) })
                 cn.theme.button(mut v, t, "delete", t.fill("sessionList.bulkDelete.button", [("count", "$n")]), cn.theme.ButtonLook { kind: .Danger, size: .Small, disabled: off }, .Tools { msg: .DeleteSelected })
                 cn.theme.button(mut v, t, "clear", t.tr("sessionList.selection.clearLabel"), cn.theme.ButtonLook { size: .Small }, .Tools { msg: .Clear })
             }

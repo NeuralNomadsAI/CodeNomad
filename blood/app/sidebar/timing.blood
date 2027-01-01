@@ -50,15 +50,66 @@ pub fn main() -> u8 {
         cn.app.chat.timing.report("a session starts or ends", heard)
         cn.app.chat.timing.report("the picture after it", drawn)
         let opened: Vec<u64> = []
+        let shown: Vec<u64> = []
         for i in 0..20 {
             let a = std.perf.now_ns()
             cn.app.chat.timing.send(mut r, .Sidebar { msg: .Open { id: "ses_${i * 60}" } })
+            let b = std.perf.now_ns()
             cn.app.chat.timing.frame(mut r, mut sh, host)
-            opened.push(std.perf.now_ns() - a)
+            opened.push(b - a)
+            shown.push(std.perf.now_ns() - b)
         }
         cn.app.chat.timing.report("open a conversation", opened)
+        cn.app.chat.timing.report("the picture after it", shown)
+        // The next title and the list after it, as the loop gathers what ten working agents say between two pictures.
+        r.app.gathering = true
+        let a = std.perf.now_ns()
+        for i in 0..50 { hear(mut r, if i % 2 == 0 { "session.execution.started" } else { "session.execution.succeeded" }, "ses_${(i / 2) * 70 + 1}", 100 + i) }
+        r.app.gathered()
+        cn.app.chat.timing.report("fifty events at once", [std.perf.now_ns() - a])
+        one(mut r, mut sh, host, "scroll 9", { mut r => let _ = r.app.tabs[0].sidebar.scrolled(r.app.cx, 3000.0, 700.0) })
+        one(mut r, mut sh, host, "menu of a session", { mut r => cn.app.chat.timing.send(mut r, .Sidebar { msg: .Menu { id: "ses_600", at: ui.key("window") } }) })
+        one(mut r, mut sh, host, "close it", { mut r => cn.app.update(mut r.app, .ClosePopup { win: r.app.wins[0].id }, mut ui.Cmds.new<cn.app.Msg>()) })
+        bar(mut r, mut sh, host, "filters shown", .Toggle)
+        for text in ["n", "nu", "number 77", "number 7712"] { bar(mut r, mut sh, host, "search '$text'", .Narrow { filter: cn.app.sidebar.Filter { text: text.clone() } }) }
+        bar(mut r, mut sh, host, "search 'number' among all", .Narrow { filter: cn.app.sidebar.Filter { text: "number", kids: true } })
+        bar(mut r, mut sh, host, "one checkout", .Narrow { filter: cn.app.sidebar.Filter { folder: "D:\\repo", kids: true } })
+        bar(mut r, mut sh, host, "every session", .Narrow { filter: cn.app.sidebar.Filter { kids: true } })
+        bar(mut r, mut sh, host, "sort by name", .SortBy { sort: .Name })
+        bar(mut r, mut sh, host, "sort by checkout", .SortBy { sort: .Worktree })
+        bar(mut r, mut sh, host, "sort by activity", .SortBy { sort: .Activity })
+        one(mut r, mut sh, host, "an event, every session listed", { mut r => hear(mut r, "session.execution.started", "ses_7001", 900) })
+        bar(mut r, mut sh, host, "select all", .SelectAll)
+        // What these send to another area arrives too: their update holds a picture.
+        let tab = r.tab().project.tab
+        one(mut r, mut sh, host, "ask to delete them", { mut r => r.tell(tab, .Sidebar { msg: .Tools { msg: .DeleteSelected } }) })
+        one(mut r, mut sh, host, "delete them", { mut r => r.tell(tab, .Status { msg: .Sessions { msg: .Delete } }) })
+        one(mut r, mut sh, host, "one of them is deleted", { mut r => r.tell(tab, .Status { msg: .Sessions { msg: .Deleted { id: "ses_1", outcome: .Gone, wait_ms: 0 } } }) })
+        one(mut r, mut sh, host, "an event meanwhile", { mut r => hear(mut r, "session.execution.started", "ses_7003", 902) })
+        bar(mut r, mut sh, host, "filters hidden", .Toggle)
+        let win = r.app.wins[0].id
+        one(mut r, mut sh, host, "palette opens", { mut r => cn.app.update(mut r.app, .Palette { win }, mut ui.Cmds.new<cn.app.Msg>()) })
+        for text in ["n", "number 77", "se num 99"] { one(mut r, mut sh, host, "palette '$text'", { mut r => cn.app.update(mut r.app, .PaletteQuery { win, text: text.clone() }, mut ui.Cmds.new<cn.app.Msg>()) }) }
+        one(mut r, mut sh, host, "an event under the palette", { mut r => hear(mut r, "session.execution.started", "ses_7002", 901) })
         0
     }
+}
+
+/// What one act costs the update, then the picture after it.
+fn one(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64, what: str, act: |mut cn.app.testing.Rig| -> ()) needs { ui.WindowHost, std.sys.Stdio } {
+    let a = std.perf.now_ns()
+    act(mut r)
+    let b = std.perf.now_ns()
+    cn.app.chat.timing.frame(mut r, mut sh, host)
+    cn.app.chat.timing.say("$what: update ${(b - a) / 1000}, picture ${(std.perf.now_ns() - b) / 1000}")
+}
+
+priv fn bar(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64, what: str, move msg: cn.app.sidebar.ToolsMsg) needs { ui.WindowHost, std.sys.Stdio } {
+    let a = std.perf.now_ns()
+    cn.app.chat.timing.send(mut r, .Sidebar { msg: .Tools { msg } })
+    let b = std.perf.now_ns()
+    cn.app.chat.timing.frame(mut r, mut sh, host)
+    cn.app.chat.timing.say("$what: update ${(b - a) / 1000}, picture ${(std.perf.now_ns() - b) / 1000}")
 }
 
 /// An event of OpenCode, without the picture `Rig.hears` draws.

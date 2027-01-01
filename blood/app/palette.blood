@@ -7,9 +7,21 @@ const LINE_H: f32 = 28.0
 const TALL_H: f32 = 44.0
 const PALETTE_PAD: f32 = 8.0
 const MAX_SESSIONS: u64 = 100
+/// Sessions ranked between two pictures: a project can hold 20,000.
+const SLICE: u64 = 1000
 
 /// `at` is the chosen line, the first usable one when nothing was chosen.
-pub struct Palette { query: str = "", at: Option<u64> = .None }
+pub struct Palette {
+    query: str = ""
+    at: Option<u64> = .None
+    /// The best sessions found so far.
+    sessions: Vec<(cn.app.search.Rank, Entry)> = []
+    /// Those of the query before which still answer this one, shown until every session is ranked.
+    early: Vec<(cn.app.search.Rank, Entry)> = []
+    /// The tab and the session to go on from.
+    tab: u64 = 0
+    row: u64 = 0
+}
 
 pub enum Go { Command { id: str }, Session { tab: u64, id: str }, File { tab: u64, path: str } }
 
@@ -45,6 +57,57 @@ priv fn texts(move found: Vec<(cn.app.search.Rank, Entry)>) -> Vec<Entry> {
 priv fn beside(t: cn.theme.Theme, base: str, part: str) -> str {
     let key = "$base.$part"
     if !base.is_empty() && t.catalogue.has(key) { t.tr(key).to_owned() } else { "" }
+}
+
+priv fn Palette.keep_best(mut p: Palette) {
+    p.sessions.sort_by { x, y => y.0.cmp(x.0) }
+    p.sessions.truncate(MAX_SESSIONS)
+}
+
+priv fn rank_session(q: cn.app.search.Query, query: str, title: str, id: str, project: str) -> Option<cn.app.search.Rank> {
+    let id_role: cn.app.search.Role = if query.lower().contains("ses_") { .Name } else { .Detail }
+    q.rank([(.Name, title.clone()), (id_role, id.clone()), (.Context, project.clone())])
+}
+
+/// Another query is typed in the palette of the `w`th window.
+fn App.retype(mut a: App, w: u64, move query: str) {
+    let was = std.mem.replace(mut a.wins[w].palette, .None) ?? Palette {}
+    let p = Palette { query }
+    if cn.app.search.Query.read(p.query) is .Find { q } {
+        was.sessions.append_move(move was.early)
+        for (_, e) in move was.sessions {
+            let .Session { id, .. } = e.go else { continue }
+            if rank_session(q, p.query, e.name, id, e.detail) is .Some(rank) { p.early.push((rank, e)) }
+        }
+    }
+    a.wins[w].palette = .Some(p)
+}
+
+/// Ranks the next sessions for the palette of the `w`th window. Says whether some are left.
+fn App.rank_sessions(mut a: App, w: u64) -> bool {
+    let p = std.mem.replace(mut a.wins[w].palette, .None) ?? return false
+    let left = false
+    if cn.app.search.Query.read(p.query) is .Find { q } {
+        let room = SLICE
+        while p.tab < a.tabs.len() && room > 0 {
+            let project: view Project = a.tabs[p.tab].project
+            let n = if project.win == a.wins[w].id { project.data.sessions.rows.len() } else { 0 }
+            let end = std.num.min(p.row + room, n)
+            for i in p.row..end {
+                let r: view cn.app.state.Session = project.data.sessions.rows[i]
+                let name = if r.title.is_empty() { a.cx.theme.tr("sessionList.session.untitled").to_owned() } else { r.title.clone() }
+                let rank = rank_session(q, p.query, name, r.id, project.name) ?? continue
+                p.sessions.push((rank, Entry { heading: "commandPalette.category.sessions", name, detail: project.name.clone(), go: .Session { tab: project.tab, id: r.id.clone() } }))
+            }
+            room -= end.saturating_sub(p.row)
+            if end < n { p.row = end } else { p.tab += 1; p.row = 0 }
+        }
+        left = p.tab < a.tabs.len()
+        p.keep_best()
+    }
+    if !left { p.early.clear() }
+    a.wins[w].palette = .Some(p)
+    left
 }
 
 /// What the palette shows for `query`. Lines of the same heading follow each other; files come last.
@@ -87,20 +150,12 @@ priv fn known(a: App, w: Win, query: str) -> Vec<Entry> {
             found.push((rank, Entry { heading: heading(g).clone(), name, detail, keys: std.text.join(keys, " / "), off: c.off, go: .Command { id: c.id.clone() } }))
         }
     }
-    let .Some(q) = q else { return texts(move found) }
-    let sessions: Vec<(cn.app.search.Rank, Entry)> = []
-    for tab in a.tabs {
-        if tab.project.win != w.id { continue }
-        for r in tab.sidebar.rows {
-            let name = if r.title.is_empty() { t.tr("sessionList.session.untitled").to_owned() } else { r.title.clone() }
-            let id_role: cn.app.search.Role = if query.lower().contains("ses_") { .Name } else { .Detail }
-            let rank = q.rank([(.Name, name.clone()), (id_role, r.id.clone()), (.Context, tab.project.name.clone())]) ?? continue
-            sessions.push((rank, Entry { heading: "commandPalette.category.sessions", name, detail: tab.project.name.clone(), go: .Session { tab: tab.project.tab, id: r.id.clone() } }))
-        }
+    if q is .None { return texts(move found) }
+    if w.palette is .Some(p) && p.query == query {
+        let ids = Set.new<str>()
+        for x in p.sessions { if x.1.go is .Session { id, .. } && ids.insert(id.clone()) { found.push(x.clone()) } }
+        for x in p.early { if x.1.go is .Session { id, .. } && ids.insert(id.clone()) { found.push(x.clone()) } }
     }
-    sessions.sort_by { x, y => y.0.cmp(x.0) }
-    sessions.truncate(MAX_SESSIONS)
-    found.append_move(move sessions)
     found.sort_by { x, y => y.0.cmp(x.0) }
     // The headings come in the order of their best line.
     let order: Vec<str> = []

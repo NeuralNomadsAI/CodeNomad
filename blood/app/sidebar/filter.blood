@@ -16,23 +16,24 @@ pub struct Filter {
     favorites: bool = false
 }
 
-
-/// The sessions `f` keeps, without their families, and how many more it would with main sessions and subsessions.
-pub fn matches(rows: [Row], roots: cn.client.server_path.Roots, f: Filter, sort: Sort) -> (Vec<Line>, u64) {
+/// The sessions the filters keep, without their families, and how many more with main sessions and subsessions.
+fn State.found(s: State, all: cn.app.state.Sessions) -> (Vec<Line>, u64) {
+    let f: view Filter = s.tools.filter
     let want = f.text.trim().lower()
-    let found: Vec<u64> = []
+    let items: Vec<Item> = []
     let hidden: u64 = 0
-    for i in 0..rows.len() {
-        let r: view Row = rows[i]
-        if r.id.starts_with("ses_cn_schedule_") { continue }
+    for i in 0..all.rows.len() {
+        let r: view cn.app.state.Session = all.rows[i]
         if f.archive != .All && r.archived != (f.archive == .Archived) { continue }
-        if f.favorites && !r.favorite { continue }
-        if !f.folder.is_empty() && roots.holding(r.directory) != .Some(f.folder.clone()) { continue }
+        let fits = if r.parent is .Some(_) { f.kids } else { f.mains }
+        // Those left out are only counted for a search.
+        if !fits && want.is_empty() { continue }
+        if f.favorites && !s.tools.favorites.contains(r.id) { continue }
+        if r.id.starts_with("ses_cn_schedule_") { continue }
+        if !f.folder.is_empty() && all.roots.holding(r.directory) != .Some(f.folder.clone()) { continue }
         if !want.is_empty() && !r.title.lower().contains(want) && !r.id.lower().contains(want) { continue }
-        if if r.parent is .Some(_) { f.kids } else { f.mains } { found.push(i) } else { hidden += 1 }
+        if fits { items.push(s.item(all, i, s.status(r.id) == .Asks)) } else { hidden += 1 }
     }
-    found.sort_by { (a: u64, b: u64) -> Ordering => before(rows[a], rows[b], rows[a].status == .Asks, rows[b].status == .Asks, sort) }
-    let out: Vec<Line> = []
-    for i in found { out.push(Line { row: i, depth: 0 }) }
-    (out, if want.is_empty() { 0 } else { hidden })
+    s.order(all, mut items)
+    ([Line { id: all.rows[x.row].id.clone() } for x in items], hidden)
 }

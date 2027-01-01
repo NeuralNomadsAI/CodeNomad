@@ -46,7 +46,7 @@ A conversation that must check what it reads against the events keeps a listener
 
 `app/state/` keeps it current from the server's events, before any area hears of them. Read it, never write it.
 
-- `p.data.sessions`: `rows` (last active first, children and archived ones included), `find(id)`, `doing(id)`, `is_busy(id)`, `is_unseen(id)`, `folders`, `loading`, `failed`; `rev` changes with any of these.
+- `p.data.sessions`: `rows` (in no order, children and archived ones included; a project can hold 20,000: walk `kids_of(id)`, `under(id)`, `above(id)` or `telling()` instead), `find(id)`, `doing(id)`, `is_busy(id)`, `is_unseen(id)`, `folders`, `loading`, `failed`; `rev` changes with any of these.
 - `p.data.talk`, the open conversation: `phase`, `rows` (`cn.client.Message`, the reply being written included), `running`, `usage`, `queue`, `older`, `newer`. Draw only the first `shown()` rows: a staged undo hides the rest. `revs[i]` changes when row `i` does, `shape` when rows come, go or are replaced: a token changes one entry of `revs`, so lay out only that row.
 - `p.data.pending`: the permissions and forms waiting, of every session; `asks(id)` for one.
 - To ask: `fx.act(cn.app.state.ask(.Older))`, or `.Newer`, `.Around { message }`, `.Oldest`, `.Latest`, `.Retry`, `.Back`, `.Forward` (`visits.can_go` says whether they lead anywhere).

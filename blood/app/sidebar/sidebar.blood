@@ -10,14 +10,15 @@ const SPARE: u64 = 12
 struct Source { sessions: u64 = 0, asks: u64 = 0, open: Option<str> = .None }
 
 pub struct State {
-    rows: Vec<Row> = []
-    /// What the list shows, made from `rows` after each change.
+    /// What the list shows, made again after each change.
     lines: Vec<Line> = []
+    /// What sessions are doing, but for those with nothing to say.
+    said: Map<str, Status> = Map.new<str, Status>()
     unfolded: Set<str> = Set.new<str>()
     sort: Sort = .Activity
     /// The interruptions the user has seen: a session, and when it was interrupted.
     seen: Map<str, u64> = Map.new<str, u64>()
-    /// What `rows` was made from: the sessions, the requests, the open session.
+    /// What `lines` was made from: the sessions, the requests, the open session.
     from: Source = Source {}
     /// The open session whose parents were unfolded.
     revealed: Option<str> = .None
@@ -74,13 +75,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.act(.ClosePopup)
             fx.act(.CopyText { text: s.menu.clone() })
         }
-        .Rename => ask(s, .AskRename { id: s.menu.clone(), title: title_of(s) }, mut fx)
+        .Rename => ask(s, .AskRename { id: s.menu.clone(), title: title_of(s, p) }, mut fx)
         // The same entry restores an archived one.
-        .Archive => ask(s, .Archive { id: s.menu.clone(), archived: !archived(s) }, mut fx)
-        .Delete => ask(s, .AskDelete { id: s.menu.clone(), title: title_of(s), favorite: s.holds_favorite(s.menu) }, mut fx)
+        .Archive => ask(s, .Archive { id: s.menu.clone(), archived: !archived(s, p) }, mut fx)
+        .Delete => ask(s, .AskDelete { id: s.menu.clone(), title: title_of(s, p), favorite: s.holds_favorite(p, s.menu) }, mut fx)
         .Seen => {
             fx.act(.ClosePopup)
-            for id in s.under(s.menu) { s.clear(p, id, mut fx) }
+            for id in p.data.sessions.under(s.menu) { s.clear(p, id, mut fx) }
         }
         .Clear { id } => s.clear(p, id, mut fx)
         .Tools { msg } => tools(mut s, cx, p, move msg, mut fx)
@@ -94,24 +95,9 @@ priv fn State.clear(mut s: State, p: cn.app.Project, id: str, mut fx: cn.app.Fx<
     s.from = Source {}
 }
 
-priv fn archived(s: State) -> bool {
-    if (s.rows.find_index { r => r.id == s.menu }) is .Some(i) { s.rows[i].archived } else { false }
-}
+priv fn archived(s: State, p: cn.app.Project) -> bool { p.data.sessions.find(s.menu) is .Some(r) && r.archived }
 
-/// A session and those under it.
-priv fn State.under(s: State, id: str) -> Vec<str> {
-    let out: Vec<str> = [id.clone()]
-    let i: u64 = 0
-    while i < out.len() {
-        for r in s.rows { if r.parent is .Some(up) && up == out[i] && !out.contains(r.id) { out.push(r.id.clone()) } }
-        i += 1
-    }
-    out
-}
-
-priv fn title_of(s: State) -> str {
-    if (s.rows.find_index { r => r.id == s.menu }) is .Some(i) { s.rows[i].title.clone() } else { "" }
-}
+priv fn title_of(s: State, p: cn.app.Project) -> str { if p.data.sessions.find(s.menu) is .Some(r) { r.title.clone() } else { "" } }
 
 /// The menu's choice goes to the session tools, which confirm and follow it.
 priv fn ask(_s: State, move msg: cn.app.status.sessions.Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -157,40 +143,33 @@ pub fn State.follow(mut s: State, p: cn.app.Project) {
     if s.from == from { return }
     s.from = from
     if p.session is .Some(id) && p.data.sessions.find(id) is .Some(r) && r.interrupted is .Some(at) { s.seen.insert(id.clone(), at) }
-    let rows: Vec<Row> = []
-    // Thousands of sessions share a few folders.
-    let places = Map.new<str, str>()
-    for r in p.data.sessions.rows {
-        let place = places.get_or_insert_with(r.directory.clone()) { => cn.client.server_path.basename(p.data.sessions.roots.holding(r.directory) ?? "") }
-        rows.push(Row {
-            id: r.id.clone(), title: r.title.clone(), parent: r.parent.clone(), directory: r.directory.clone()
-            updated: r.updated, created: r.created, archived: r.archived, status: status_of(p, r, s.seen)
-            place
-        })
+    let all: view cn.app.state.Sessions = p.data.sessions
+    s.said.clear()
+    let telling = all.telling()
+    for x in p.data.pending.permissions { telling.push(x.session_id.clone()) }
+    for x in p.data.pending.forms { telling.push(cn.app.state.owner(x)) }
+    for id in telling {
+        let r = all.find(id) ?? continue
+        let now = status_of(p, r, s.seen)
+        if now != .Quiet { s.said.insert(r.id.clone(), now) }
     }
-    s.rows = rows
     if p.session is .None { s.revealed = .None }
-    if p.session is .Some(id) && s.revealed != p.session && s.at(id) is .Some(_) {
+    if p.session is .Some(id) && s.revealed != p.session && all.find(id) is .Some(_) {
         s.revealed = p.session.clone()
-        // Unfolds what holds the session; a parent met twice ends the walk.
-        let next = p.session.clone()
-        for _ in 0..MAX_DEPTH {
-            let i = s.at(next ?? break) ?? break
-            next = s.rows[i].parent.clone()
-            if next is .Some(up) { let _ = s.unfolded.insert(up.clone()) }
-        }
+        // Unfolds what holds the session.
+        let line = all.above(id)
+        for i in 1..line.len() { let _ = s.unfolded.insert(line[i].clone()) }
     }
     s.arrange(p)
 }
 
-fn State.at(s: State, id: str) -> Option<u64> { s.rows.find_index { r => r.id == id } }
-
 fn State.arrange(mut s: State, p: cn.app.Project) {
-    for i in 0..s.rows.len() { s.rows[i].favorite = s.tools.favorites.contains(s.rows[i].id) }
-    let (lines, hidden) = s.shown(p)
+    let all: view cn.app.state.Sessions = p.data.sessions
+    let (lines, hidden) = if s.tools.filtered() { s.found(all) } else { (s.families(all, p.session), 0u64) }
     s.lines = lines
     s.hidden = hidden
     // What is no longer listed is no longer selected.
+    if s.tools.selected.is_empty() { return }
     let listed = s.listed(p)
     s.tools.selected.retain { id => listed.contains(id) }
 }
@@ -223,18 +202,18 @@ pub fn State.scrolled(mut s: State, cx: cn.app.Cx, top: f32, tall: f32) -> bool 
 /// What the sessions of a project say together: the most pressing of their states.
 pub fn overall(s: State) -> Status {
     for most in [Status.Asks, Status.Working, Status.Retrying, Status.Compacting, Status.Idle] {
-        if s.rows.any({ r => r.status == most }) { return most }
+        if s.said.values_view().any({ x => x == most }) { return most }
     }
     .Quiet
 }
 
 /// Opens the `i`th line on screen.
-priv fn State.nth(s: State, i: u64) -> Msg { if i < s.lines.len() { .Open { id: s.rows[s.lines[i].row].id.clone() } } else { .Refresh } }
+priv fn State.nth(s: State, i: u64) -> Msg { if i < s.lines.len() { .Open { id: s.lines[i].id.clone() } } else { .Refresh } }
 
 pub fn commands(s: State, _cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
     let out: Vec<cn.app.Command<Msg>> = []
     let n = s.lines.len()
-    let at = s.lines.find_index { l => p.session is .Some(id) && s.rows[l.row].id == id }
+    let at = s.lines.find_index { l => p.session is .Some(id) && l.id == id }
     let round = std.num.max(n, 1)
     out.push(cn.app.Command { id: "session-new", group: .Session, label: "commands.newSession.label", msg: .New })
     out.push(cn.app.Command { id: "close-session", group: .Session, label: "commands.closeSession.label", off: p.session is .None, msg: .New })
@@ -263,7 +242,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         }
     }
     let list: Vec<u64> = []
-    for i in 0..s.lines.len() { if !p.deleting.contains(s.rows[s.lines[i].row].id) { list.push(i) } }
+    for i in 0..s.lines.len() { if !p.deleting.contains(s.lines[i].id) { list.push(i) } }
     let h = row_h(cx)
     let first = std.num.min(s.first, list.len())
     let end = std.num.min(s.first + s.count, list.len())
@@ -294,7 +273,9 @@ priv fn head(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
 priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let r: view Row = s.rows[l.row]
+    let r = p.data.sessions.find(l.id) ?? return
+    let status = s.status(r.id)
+    let favorite = s.tools.favorites.contains(r.id)
     let on = p.session is .Some(id) && id == r.id
     let name = if r.title.is_empty() { t.tr("sessionList.session.untitled").to_owned() } else { r.title.clone() }
     let look = cn.theme.RowLook { tone: .Session, selected: on, indent: l.depth.to_f32() * 12.0, open: if l.children { .Some(l.open) } else { .None } }
@@ -319,14 +300,14 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
                 cn.theme.cut_label(mut v, "text", name, .Label, if on { c.text_primary } else { c.text_secondary })
             }
             if r.archived { cn.theme.chip(mut v, t, "archived", t.tr("sessionList.status.archived"), .Metadata) }
-            if said(p, r.id, r.status) is .Some((key, tone)) {
-                if r.status == .Idle || r.status == .Interrupted {
+            if said(p, r.id, status) is .Some((key, tone)) {
+                if status == .Idle || status == .Interrupted {
                     cn.theme.chip_button(mut v, t, "status", t.tr(key), t.fill("sessionList.status.clearAriaLabel", [("status", t.tr(key).to_owned())]), tone, .Clear { id: r.id.clone() })
                 } else { cn.theme.chip(mut v, t, "status", t.tr(key), tone) }
             }
-            if r.favorite { star(s, t, r, mut v) }
+            if favorite { star(s, t, r.id, true, mut v) }
             cn.theme.row_actions(mut v, t, on) { mut v =>
-                if !r.favorite { star(s, t, r, mut v) }
+                if !favorite { star(s, t, r.id, false, mut v) }
                 let more = v.scope_id().child("more")
                 cn.theme.icon_button(mut v, t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(20.0) }, .Menu { id: r.id.clone(), at: more })
             }
@@ -335,10 +316,10 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
 }
 
 /// Adds the session to the favorites or takes it out.
-priv fn star(s: State, t: cn.theme.Theme, r: Row, mut v: ui.View<Msg>) {
-    let ink: Option<ui.Color> = if r.favorite { .Some(t.c.accent) } else { .None }
-    let look = cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0, ink, disabled: !s.tools.ready() || s.tools.saving.contains(r.id) }
-    cn.theme.icon_button(mut v, t, "star", t.tr(if r.favorite { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }), if r.favorite { .StarFilled } else { .Star }, look, .Tools { msg: .Favorite { id: r.id.clone() } })
+priv fn star(s: State, t: cn.theme.Theme, id: str, favorite: bool, mut v: ui.View<Msg>) {
+    let ink: Option<ui.Color> = if favorite { .Some(t.c.accent) } else { .None }
+    let look = cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0, ink, disabled: !s.tools.ready() || s.tools.saving.contains(id) }
+    cn.theme.icon_button(mut v, t, "star", t.tr(if favorite { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }), if favorite { .StarFilled } else { .Star }, look, .Tools { msg: .Favorite { id: id.clone() } })
 }
 
 priv fn item(cx: cn.app.Cx, label: str, glyph: cn.theme.Icon) -> cn.theme.MenuItem { cn.theme.MenuItem { label: cx.theme.tr(label).to_owned(), icon: .Some(glyph) } }
@@ -351,12 +332,12 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
         if s.tools.ready() && !s.tools.saving.contains(s.menu) {
             cn.theme.menu_item(mut v, t, "favorite", item(cx, if star { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }, if star { .StarFilled } else { .Star }), false, .Tools { msg: .Favorite { id: s.menu.clone() } })
         }
-        if s.under(s.menu).any({ x => s.at(x) is .Some(i) && (s.rows[i].status == .Idle || s.rows[i].status == .Interrupted) }) {
+        if p.data.sessions.under(s.menu).any({ x => s.status(x) == .Idle || s.status(x) == .Interrupted }) {
             cn.theme.menu_item(mut v, t, "seen", item(cx, "sessionList.expand.markRead", .Check), false, .Seen)
         }
         cn.theme.menu_item(mut v, t, "rename", item(cx, "sessionList.actions.rename.title", .Pencil), false, .Rename)
         cn.theme.menu_item(mut v, t, "copy", item(cx, "sessionList.actions.copyId.title", .Copy), false, .CopyId)
-        let keep = if archived(s) { item(cx, "sessionList.actions.restore.title", .ArchiveRestore) } else { item(cx, "sessionList.actions.archive.title", .Archive) }
+        let keep = if archived(s, p) { item(cx, "sessionList.actions.restore.title", .ArchiveRestore) } else { item(cx, "sessionList.actions.archive.title", .Archive) }
         cn.theme.menu_item(mut v, t, "archive", keep, false, .Archive)
         // Not the conversation at work on screen, nor one above it.
         if !cn.app.status.sessions.blocks(p, s.menu) { cn.theme.menu_item(mut v, t, "delete", item(cx, "sessionList.actions.delete.title", .Trash), false, .Delete) }

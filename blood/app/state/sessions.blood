@@ -1,6 +1,9 @@
 /// The sessions of a project, and what each is doing.
 namespace cn.app.state
 
+/// How deep a family goes.
+pub const MAX_DEPTH: u64 = 32
+
 @derive(Eq)
 pub struct Session {
     pub id: str
@@ -36,7 +39,7 @@ pub struct Wait { pub at: u64, pub integration: str }
 struct Activity { doing: Doing = .Idle, changed: u64 = 0, unseen: bool = false }
 
 pub struct Sessions {
-    /// The last active first. Children and archived ones included.
+    /// In no order. Children and archived ones included.
     pub rows: Vec<Session> = []
     /// Changes whenever `rows` or an activity does.
     pub rev: u64 = 0
@@ -49,6 +52,9 @@ pub struct Sessions {
     pub roots: cn.client.server_path.Roots = cn.client.server_path.Roots {}
     /// Where each session is in `rows`. A project can hold 20,000 of them.
     places: Map<str, u64> = Map.new<str, u64>()
+    /// The sessions right under each one, listed or not, and the main ones under "".
+    kids: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    stopped: Set<str> = Set.new<str>()
     activity: Map<str, Activity> = Map.new<str, Activity>()
     /// By session, as the server last said.
     pub waits: Map<str, Wait> = Map.new<str, Wait>()
@@ -64,12 +70,54 @@ pub fn Sessions.find(s: Sessions, id: str) -> Option<view Session> {
     s.rows.get_view(i)
 }
 
-fn Sessions.place(s: Sessions, id: str) -> Option<u64> { if s.places.get_view(id) is .Some(i) { .Some(i) } else { .None } }
+pub fn Sessions.place(s: Sessions, id: str) -> Option<u64> { if s.places.get_view(id) is .Some(i) { .Some(i) } else { .None } }
 
-/// After `rows` moved.
-fn Sessions.index(mut s: Sessions) {
-    s.places.clear()
-    for i in 0..s.rows.len() { s.places.insert(s.rows[i].id.clone(), i) }
+/// The sessions right under `id`, or the main ones for "".
+pub fn Sessions.kids_of(s: Sessions, id: str) -> Option<view Vec<str>> { s.kids.get_view(id) }
+
+/// A session, then all those under it.
+pub fn Sessions.under(s: Sessions, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    let known = Set.new<str>()
+    let _ = known.insert(id.clone())
+    let i: u64 = 0
+    while i < out.len() {
+        if s.kids_of(out[i].clone()) is .Some(l) { for kid in l { if known.insert(kid.clone()) { out.push(kid.clone()) } } }
+        i += 1
+    }
+    out
+}
+
+/// A session, then those above it.
+pub fn Sessions.above(s: Sessions, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    while out.len() <= MAX_DEPTH {
+        let r = s.find(out[out.len() - 1]) ?? break
+        let .Some(up) = r.parent else { break }
+        if out.contains(up) { break }
+        out.push(up.clone())
+    }
+    out
+}
+
+/// Those at work, unseen or interrupted. The others have nothing to say.
+pub fn Sessions.telling(s: Sessions) -> Vec<str> {
+    let out = s.stopped.items()
+    s.activity.for_each { (id: str, a: Activity) -> () => if (a.unseen || !(a.doing is .Idle)) && !s.stopped.contains(id) && s.places.contains(id) { out.push(id.clone()) } }
+    out
+}
+
+/// Whether one of them works, and how many were not seen.
+pub fn Sessions.summary(s: Sessions) -> (bool, u32) {
+    let busy = false
+    let unseen: u32 = 0
+    s.activity.for_each { (id: str, a: Activity) -> () =>
+        if (a.unseen || !(a.doing is .Idle)) && s.places.contains(id) {
+            if !(a.doing is .Idle) { busy = true }
+            if a.unseen { unseen += 1 }
+        }
+    }
+    (busy, unseen)
 }
 
 fn Sessions.set_folders(mut s: Sessions, move folders: Vec<str>) {
@@ -107,11 +155,6 @@ fn Sessions.owns(s: Sessions, directory: str) -> bool {
     s.folders.is_empty() || s.roots.holding(directory) is .Some(_)
 }
 
-fn Sessions.sort(mut s: Sessions) {
-    s.rows.sort_by { (a: Session, b: Session) -> Ordering => b.updated.cmp(a.updated).then(b.id.cmp(a.id)) }
-    s.index()
-    s.rev += 1
-}
 
 fn Sessions.set_doing(mut s: Sessions, id: str, move doing: Doing, at: u64) {
     let unseen = doing is .Idle && s.is_unseen(id)
@@ -127,16 +170,47 @@ fn Sessions.set_unseen(mut s: Sessions, id: str, unseen: bool) {
 
 /// Puts a session in the list, or its news in the one already there.
 fn Sessions.put(mut s: Sessions, move row: Session) {
-    if s.place(row.id) is .Some(i) { s.rows[i] = row } else {
+    if s.place(row.id) is .Some(i) {
+        if s.rows[i].parent != row.parent {
+            s.leave(s.rows[i].clone())
+            s.kids.push_entry(row.parent.clone() ?? "", row.id.clone())
+        }
+        s.rows[i] = row
+        s.interrupt(i, s.rows[i].interrupted)
+    } else {
         s.places.insert(row.id.clone(), s.rows.len())
+        s.kids.push_entry(row.parent.clone() ?? "", row.id.clone())
         s.rows.push(row)
+        s.interrupt(s.rows.len() - 1, s.rows[s.rows.len() - 1].interrupted)
+    }
+    s.rev += 1
+}
+
+fn Sessions.interrupt(mut s: Sessions, i: u64, at: Option<u64>) {
+    s.rows[i].interrupted = at
+    if at is .Some(_) { let _ = s.stopped.insert(s.rows[i].id.clone()) } else { let _ = s.stopped.remove(s.rows[i].id) }
+}
+
+/// Its parent holds it no more.
+priv fn Sessions.leave(mut s: Sessions, r: Session) {
+    let _ = s.kids.modify(r.parent.clone() ?? "") { mut l => l.retain { x => x != r.id } }
+}
+
+/// Takes a session out. The last one takes its place.
+priv fn Sessions.take_out(mut s: Sessions, id: str) {
+    let i = s.places.remove(id) ?? return
+    s.leave(s.rows[i].clone())
+    let _ = s.stopped.remove(id)
+    let last = s.rows.pop() ?? return
+    if i < s.rows.len() {
+        s.places.insert(last.id.clone(), i)
+        s.rows[i] = last
     }
 }
 
 fn Sessions.drop(mut s: Sessions, id: str, at: u64) {
     s.gone.insert(id.clone(), at)
-    s.rows.retain { r => r.id != id }
-    s.index()
+    s.take_out(id)
     let _ = s.activity.remove(id)
     s.rev += 1
 }
@@ -152,15 +226,15 @@ fn Sessions.take_page(mut s: Sessions, move rows: Vec<Session>) {
         }
         s.put(row)
     }
-    s.sort()
 }
 
 /// Every page was read: those it did not list are gone, but for those which appeared since.
 fn Sessions.finish(mut s: Sessions) {
     let read = s.read
     let since = s.since
-    s.rows.retain { r => r.listed == read || r.changed > since }
-    s.index()
+    let missing: Vec<str> = []
+    for r in s.rows { if r.listed != read && r.changed <= since { missing.push(r.id.clone()) } }
+    for id in missing { s.take_out(id) }
     s.gone.retain { (_: str, at: u64) -> bool => at > since }
     s.complete = true
     s.loading = false
@@ -172,7 +246,7 @@ fn Sessions.finish(mut s: Sessions) {
 fn Sessions.take_active(mut s: Sessions, ids: Vec<str>, complete: bool, since: u64) {
     if complete {
         for id in s.activity.keys() {
-            if ids.contains(id) || !s.is_busy(id) { continue }
+            if !s.is_busy(id) || ids.contains(id) { continue }
             let old = if s.activity.get_view(id) is .Some(a) { a.changed <= since } else { false }
             if old { s.set_doing(id, .Idle, since) }
         }
@@ -268,7 +342,6 @@ fn Sessions.hear(mut s: Sessions, kind: str, e: std.json.Value, at: u64) -> bool
                 id, title: cn.client.value.text(e, "data.title"), parent, directory, created
                 updated: ms_at(e, "data.time.updated") ?? created, changed: at
             })
-            s.sort()
         }
         "session.renamed" => {
             let .Some(i) = row else { return true }
@@ -308,14 +381,14 @@ fn Sessions.hear(mut s: Sessions, kind: str, e: std.json.Value, at: u64) -> bool
             let .Some(i) = row else { return true }
             let interrupted = kind == "session.execution.interrupted"
             if interrupted || !idle {
-                s.rows[i].interrupted = if interrupted { .Some(created) } else { .None }
+                s.interrupt(i, if interrupted { .Some(created) } else { .None })
                 s.rows[i].changed = at
             }
             // A turn that starts or ends brings its session to the top.
             if was != s.doing(id) && created > s.rows[i].updated {
                 s.rows[i].updated = created
                 s.rows[i].changed = at
-                s.sort()
+                s.rev += 1
             }
         }
     }

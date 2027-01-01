@@ -198,7 +198,7 @@ test "events win over a reading of the sessions which began before them" {
     b.msg(.Sessions { read, rows: [listed("ses_gone", 9), listed("ses_a", 10), listed("ses_new", 1)] })
     b.msg(.AllSessions { read })
     let s: view Sessions = b.d.sessions
-    assert s.rows.len() == 2 && s.rows[0].id == "ses_new" && s.rows[0].title == "Named" && s.rows[1].id == "ses_a"
+    assert s.rows.len() == 2 && s.find("ses_new") is .Some(r) && r.title == "Named" && s.find("ses_a") is .Some(_)
     // The next whole reading decides again.
     b.d.refresh("/repo", mut b.fx)
     let next = b.d.sessions.read
@@ -213,7 +213,7 @@ test "a session works, waits, ends unseen, and is seen once opened" {
     b.d.sessions.put(listed("ses_c", 2))
     let id = "{\"sessionID\":\"ses_b\"}"
     b.say("session.execution.started", id)
-    assert b.d.sessions.doing("ses_b") == .Working && b.d.sessions.rows[0].id == "ses_b"
+    assert b.d.sessions.doing("ses_b") == .Working
     b.say("session.retry.scheduled", "{\"sessionID\":\"ses_b\",\"attempt\":2,\"at\":77,\"error\":{\"status\":429,\"message\":\"Usage Limit reached\"}}")
     assert b.d.sessions.doing("ses_b") is .Retrying { attempt: 2, next_ms: 77, quota: true, .. }
     // A list of running sessions older than the news doesn't undo it.

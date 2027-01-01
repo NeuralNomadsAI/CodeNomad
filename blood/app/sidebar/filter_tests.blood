@@ -1,19 +1,18 @@
 namespace cn.app.sidebar.filter_tests
 
-priv fn rows() -> Vec<cn.app.sidebar.Row> {
-    [
-        cn.app.sidebar.Row { id: "ses_1", title: "Port the shell", directory: "/repo", updated: 1 }
-        cn.app.sidebar.Row { id: "ses_2", title: "Shell tests", directory: "/repo/wt/a", updated: 2, parent: .Some("ses_1"), favorite: true }
-        cn.app.sidebar.Row { id: "ses_3", title: "Old shell", directory: "/repo", updated: 3, archived: true }
-        cn.app.sidebar.Row { id: "ses_4", title: "Release", directory: "/repo/wt/a", updated: 4 }
-    ]
-}
-
 priv fn kept(f: cn.app.sidebar.Filter) -> (str, u64) {
-    let all = rows()
-    let (lines, hidden) = cn.app.sidebar.matches(all, cn.client.server_path.Roots.of(["/repo", "/repo/wt/a"]), f, .Activity)
+    let all = cn.app.state.Sessions {}
+    all.set_folders(["/repo", "/repo/wt/a"])
+    all.put(cn.app.state.Session { id: "ses_1", title: "Port the shell", directory: "/repo", updated: 1 })
+    all.put(cn.app.state.Session { id: "ses_2", title: "Shell tests", directory: "/repo/wt/a", updated: 2, parent: .Some("ses_1") })
+    all.put(cn.app.state.Session { id: "ses_3", title: "Old shell", directory: "/repo", updated: 3, archived: true })
+    all.put(cn.app.state.Session { id: "ses_4", title: "Release", directory: "/repo/wt/a", updated: 4 })
+    let s = cn.app.sidebar.State {}
+    s.tools.filter = f.clone()
+    let _ = s.tools.favorites.insert("ses_2")
+    let (lines, hidden) = s.found(all)
     let out = ""
-    for l in lines { out.push(all[l.row].id[4..]) }
+    for l in lines { out.push(l.id[4..]) }
     (out, hidden)
 }
 
