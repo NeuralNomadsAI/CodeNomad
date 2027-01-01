@@ -32,11 +32,9 @@ Package {
             "OpenProcess", "GetExitCodeProcess", "GetProcessTimes", "GetEnvironmentVariableW", "kill", "gethostname",
             "SetEnvironmentVariableW", "RegGetValueW", "IsProcessorFeaturePresent", "setenv", "unsetenv", "uname", "sysctlbyname",
             "ReplaceFileW", "MoveFileExW", "SetNamedSecurityInfoW", "lchown",
-            "cn_dpapi", "cn_keychain",
+            "CryptProtectData", "CryptUnprotectData", "LocalAlloc", "RtlZeroMemory",
+            "SecKeychainAddGenericPassword", "SecKeychainFindGenericPassword", "SecKeychainItemDelete", "SecKeychainItemFreeContent", "CFRelease", "memset_s",
         ]
-        common: Link {
-            c_sources: ["direct/native/vault.c"]
-        }
         windows: Link { libs: ["advapi32", "crypt32"] }
         macos: Link { frameworks: ["Security", "CoreFoundation"] }
     }
