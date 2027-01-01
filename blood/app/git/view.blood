@@ -73,7 +73,13 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                 }
             }
             .Unknown => if s.trees_failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
-            .Git => changes(s, cx, p, l, mut v)
+            .Git => {
+                v.row("modes", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(12.0, 2.0) }) { mut v =>
+                    button(cx, mut v, "changes", t.tr("gitPanel.changes"), !s.past, true, .Past { on: false })
+                    button(cx, mut v, "history", t.tr("filesPanel.commits"), s.past, true, .Past { on: true })
+                }
+                if s.past { history_view(s, cx, l, mut v) } else { changes(s, cx, p, l, mut v) }
+            }
         }
     }
 }

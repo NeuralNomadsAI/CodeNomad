@@ -1,0 +1,299 @@
+/// The diff of one file, shown in place of the conversation.
+namespace cn.app.git
+
+priv const MAX_LINES: u64 = 50000
+priv const MAX_LINE: u64 = 65536
+priv const DRAG_MS: i64 = 16
+
+@derive(Eq, Show)
+pub enum Source {
+    Local { section: cn.client.git.Section }
+    Commit { id: str, subject: str }
+}
+
+@derive(Eq, Show)
+pub struct Preview {
+    pub source: Source
+    pub path: str
+    pub original: Option<str> = .None
+}
+
+pub struct Reader {
+    pub target: Option<Preview> = .None
+    read: u64 = 0
+    pub content: Option<cn.client.git.Diff> = .None
+    pub failed: Option<Why> = .None
+    pub split: bool = false
+    /// Unchanged lines are shown too.
+    pub full: bool = false
+    pub wrap: bool = true
+    /// The pages no longer match the content or the choices above.
+    dirty: bool = false
+    /// Why the two texts differ without a visible line, or why they aren't shown.
+    pub notice: str = ""
+    pub doc: cn.richtext.Doc = cn.richtext.Doc.new([])
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+}
+
+pub enum ReaderMsg {
+    /// Shows a file's diff; the one already shown closes.
+    Open { target: Preview }
+    Close
+    Content { read: u64, diff: cn.client.git.Diff }
+    Failed { read: u64, why: Why }
+    Split
+    Full
+    Wrap
+    Text { ev: ui.InputEvent }
+    DragOn
+    Laid
+}
+
+pub struct ReaderJob { read: u64, tree: cn.client.git.Worktree, target: Preview }
+
+/// Reads the shown file again; what is on screen stays until it answers.
+pub fn State.read_preview(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(tree) = s.tree() else { return }
+    let .Some(target) = s.reader.target else { return }
+    if !s.online { return }
+    let target = Preview { source: copy_source(target.source), path: target.path.clone(), original: target.original.clone() }
+    s.reader.read += 1
+    fx.run(.Reader { job: ReaderJob { read: s.reader.read, tree, target } })
+}
+
+priv fn copy_source(s: Source) -> Source {
+    match s {
+        .Local { section } => .Local { section }
+        .Commit { id, subject } => .Commit { id: id.clone(), subject: subject.clone() }
+    }
+}
+
+pub fn State.close_preview(mut s: State) {
+    s.reader.target = .None
+    s.reader.content = .None
+    s.reader.failed = .None
+    s.reader.notice = ""
+    s.reader.read += 1
+    s.reader.dirty = true
+}
+
+/// After a status read: a local diff follows its row, and closes with it.
+pub fn State.reconcile_preview(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(target) = s.reader.target else { return }
+    let .Local { section } = target.source else { return }
+    let there = s.changes.rows.find_index({ r => r.section == section && r.path == target.path }) is .Some(_)
+    if there { s.read_preview(mut fx) } else { s.close_preview() }
+}
+
+priv fn same_diff(a: cn.client.git.Diff, b: cn.client.git.Diff) -> bool {
+    match a {
+        .Text { before, after } => b is .Text { before: x, after: y } && before == x && after == y
+        .Binary => b is .Binary
+        .Image { .. } => false
+    }
+}
+
+pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Open { target } => {
+            if s.reader.target is .Some(open) && open == target {
+                s.close_preview()
+                return
+            }
+            s.close_preview()
+            s.reader.doc.follow = false
+            let _ = s.reader.doc.scroll_by(-s.reader.doc.offset())
+            s.reader.target = .Some(move target)
+            s.read_preview(mut fx)
+        }
+        .Close => s.close_preview()
+        .Content { read, diff } => {
+            if read != s.reader.read { return }
+            s.reader.failed = .None
+            if s.reader.content is .Some(old) && same_diff(old, diff) { return }
+            s.reader.content = .Some(move diff)
+            s.reader.dirty = true
+        }
+        .Failed { read, why } => if read == s.reader.read {
+            s.reader.content = .None
+            s.reader.failed = .Some(why)
+            s.reader.dirty = true
+        }
+        .Split => {
+            s.reader.split = !s.reader.split
+            s.reader.dirty = true
+        }
+        .Full => {
+            s.reader.full = !s.reader.full
+            s.reader.dirty = true
+        }
+        .Wrap => {
+            s.reader.wrap = !s.reader.wrap
+            s.reader.dirty = true
+        }
+        .Text { ev } => {
+            match s.reader.doc.input(ev) {
+                .Copy { text } => fx.act(.CopyText { text })
+                _ => ()
+            }
+            if ev.kind is .Down { .. } && s.reader.doc.dragging { fx.after(DRAG_MS, .Reader { msg: .DragOn }) }
+        }
+        .DragOn => if s.reader.doc.dragging {
+            let _ = s.reader.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
+            fx.after(DRAG_MS, .Reader { msg: .DragOn })
+        }
+        .Laid => ()
+    }
+}
+
+/// `\r\n` and lone `\r` as `\n`, without a byte order mark.
+fn model(text: str) -> str {
+    let text: str = if text.starts_with("\u{feff}") { text[3..].clone() } else { text.clone() }
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+fn fits(text: str) -> bool {
+    let lines: u64 = 0
+    for line in text.split("\n") {
+        lines += 1
+        if line.len() > MAX_LINE { return false }
+    }
+    lines <= MAX_LINES + 1
+}
+
+/// Two texts whose lines differ only by the spaces and tabs at their ends.
+fn blank_ends(old: str, new: str) -> bool {
+    let (a, b) = (old.split("\n"), new.split("\n"))
+    if old.is_empty() || new.is_empty() || a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].trim() != b[i].trim() { return false }
+    }
+    true
+}
+
+/// The page of a diff, and why it shows no changed line when the texts differ.
+fn diff_page(before: str, after: str, path: str, split: bool, full: bool, wrap: bool, skipped: str) -> (cn.richtext.Page, str) {
+    let (old, new) = (model(before), model(after))
+    let notice = if before == after { "" } else if old == new { "instanceShell.diff.lineEndingsOnly" } else if blank_ends(old, new) { "instanceShell.diff.whitespaceOnly" } else { "" }
+    let context = if full || old == new { MAX_LINES } else { 3u64 }
+    // Equal texts have no hunk: a marked copy gives one to read, and the mark is dropped again.
+    let file = if old == new { plain(new, path) } else { cn.richtext.compare(old, new, path, context) }
+    (file.page(split, wrap, skipped), notice)
+}
+
+priv fn plain(text: str, path: str) -> cn.richtext.FileDiff {
+    let end = if text.ends_with("\n") { text.len() - 1 } else { text.len() }
+    let body: str = text[0..end].clone()
+    let count = body.split("\n").len()
+    let patch: str = "--- a/context\n+++ b/context\n@@ -1,$count +1,$count @@\n"
+    for line in body.split("\n") {
+        patch.push(" ")
+        patch.push(line)
+        patch.push("\n")
+    }
+    let files = cn.richtext.parse_patch(patch, path)
+    files.try_pop() ?? cn.richtext.FileDiff { path: path.clone(), old_path: path.clone() }
+}
+
+fn State.rebuild(mut s: State, t: cn.theme.Theme) {
+    s.reader.dirty = false
+    s.reader.notice = ""
+    let pages: Vec<cn.richtext.Page> = []
+    if s.reader.target is .Some(target) && s.reader.content is .Some(content) {
+        match content {
+            .Text { before, after } => if fits(before) && fits(after) {
+                let built = diff_page(before, after, target.path, s.reader.split, s.reader.full, s.reader.wrap, "⋯ {}")
+                s.reader.notice = built.1.clone()
+                pages.push(built.0.clone())
+            } else {
+                s.reader.notice = "toolCall.output.tooLarge"
+            }
+            .Binary | .Image { .. } => s.reader.notice = "instanceShell.gitChanges.binaryViewer"
+        }
+    }
+    let shown = s.reader.doc.pages.len()
+    s.reader.doc.splice(0, shown, move pages)
+}
+
+/// Lays the diff out for the room it has, between two pictures.
+pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<Msg> needs { ui.WindowHost } {
+    let changed = s.reader.doc.width != room.w || s.reader.doc.view_h != room.h
+    if s.reader.fonts is .None || s.reader.host != host {
+        s.reader.host = host
+        s.reader.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.chat.faces()))
+        s.reader.doc.refont()
+        changed = true
+    }
+    if s.reader.dirty {
+        s.rebuild(cx.theme)
+        changed = true
+    }
+    if s.reader.fonts is .Some(f) { s.reader.doc.layout(f, room.w, room.h) }
+    if changed { .Some(.Reader { msg: .Laid }) } else { .None }
+}
+
+pub fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move ReaderMsg| -> ()) needs { cn.client.Api } {
+    let ReaderJob { read, tree, target } = move job
+    tell(try {
+        let diff = match target.source {
+            .Local { section } => cn.client.git.local_diff_of(b, tree, section, target.path, target.original.clone())?
+            .Commit { id, .. } => cn.client.git.commit_diff(b, tree, id, target.path)?
+        }
+        .Content { read, diff }
+    } catch {
+        cn.client.git.Refusal { status, code, message } => .Failed { read, why: .Raw { text: message ?? "HTTP $status" } }
+        cn.client.git.GitError.CheckoutUnavailable => .Failed { read, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
+        cn.client.git.GitError.OversizedContent => .Failed { read, why: .Key { key: "toolCall.output.tooLarge" } }
+        cn.client.git.GitError.UnsupportedImageType => .Failed { read, why: .Key { key: "instanceShell.gitChanges.binaryViewer" } }
+        cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .Failed { read, why: .Key { key: "settings.info.actions.failed" } }
+        e => .Failed { read, why: .Raw { text: e.message() ?? "$e" } }
+    })
+}
+
+/// The chat's colours, and those of a diff.
+priv fn diff_inks(t: cn.theme.Theme) -> cn.richtext.Inks {
+    let c = t.c
+    let ink = cn.app.chat.inks(t)
+    ink.diff = cn.richtext.DiffInks {
+        number: c.text_muted, added: c.success, removed: c.error, skip: c.text_muted
+        added_back: cn.theme.glass(c.surface_canvas, c.success, 0.14), removed_back: cn.theme.glass(c.surface_canvas, c.error, 0.14)
+        added_word: cn.theme.glass(c.surface_canvas, c.success, 0.32), removed_word: cn.theme.glass(c.surface_canvas, c.error, 0.32)
+        skip_back: c.surface_secondary, blank_back: c.surface_secondary
+    }
+    ink
+}
+
+pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let l = look(cx, mut v)
+    let .Some(target) = s.reader.target else { return }
+    v.col("reader", ui.Box.fill()) { mut v =>
+        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+            button(cx, mut v, "back", t.tr("gitPanel.backChat"), false, true, .Reader { msg: .Close })
+            v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.text_box("path", target.path, .Fill, .Hug, l.title)
+                let from: str = match target.source {
+                    .Local { section } => section_name(t, section)
+                    .Commit { id, subject } => "${id[0..std.num.min(8, id.len())]} · $subject · ${t.tr("gitPanel.parentDiff")}"
+                }
+                v.text_box("source", "${s.label_of(s.slug)} · $from", .Fill, .Hug, l.muted)
+            }
+        }
+        v.row("options", ui.Box { h: .Hug, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            button(cx, mut v, "split", t.tr(if s.reader.split { "instanceShell.diff.switchToUnified" } else { "instanceShell.diff.switchToSplit" }), false, true, .Reader { msg: .Split })
+            button(cx, mut v, "full", t.tr(if s.reader.full { "instanceShell.diff.hideUnchanged" } else { "instanceShell.diff.showFull" }), false, true, .Reader { msg: .Full })
+            button(cx, mut v, "wrap", t.tr(if s.reader.wrap { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), false, !s.reader.split, .Reader { msg: .Wrap })
+        }
+        if s.reader.failed is .Some(why) { v.text("failed", why.text(cx.theme), l.bad) }
+        if !s.reader.notice.is_empty() { v.text("notice", t.tr(s.reader.notice), l.note) }
+        if s.reader.content is .None && s.reader.failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+        v.col("body", ui.Box.fill()) { mut v =>
+            if s.reader.fonts is .Some(f) {
+                s.reader.doc.draw(mut v, "doc", f, diff_inks(t), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
+            }
+        }
+        v.key(.Escape, ui.Mods {}, .Reader { msg: .Close })
+    }
+}

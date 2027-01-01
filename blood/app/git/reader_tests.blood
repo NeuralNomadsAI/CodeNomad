@@ -1,0 +1,67 @@
+namespace cn.app.git.tests
+
+priv fn centre(name: str) -> ui.Id { ui.key("window").child("frame").child("body").child("centre").child(name) }
+
+priv fn reads(r: cn.app.testing.Rig) -> u64 {
+    let n: u64 = 0
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Git { job: .Reader { .. } } { n += 1 }
+    }
+    n
+}
+
+priv fn commit(id: str) -> cn.client.git.Commit { cn.client.git.Commit { id: id.clone(), subject: "s", author: "a", date: "2027-01-01", refs: "" } }
+
+priv fn content(mut r: cn.app.testing.Rig, before: str, after: str) {
+    let read = r.tab().git.reader.read
+    git(mut r, .Reader { msg: .Content { read, diff: .Text { before: before.clone(), after: after.clone() } } })
+}
+
+test "a clicked change is read where the conversation was, and its diff goes with its row" {
+    let r = loaded()
+    r.click(row("unstaged", "src/a.rs"))
+    assert reads(r) == 1 && r.shows(centre("reader")) && !r.shows(centre("chat"))
+    content(mut r, "a\nb\n", "a\nc\n")
+    provide { ui.WindowHost } { r.lay() }
+    assert r.tab().git.reader.doc.pages.len() == 1
+    r.click(row("unstaged", "src/a.rs"))
+    assert r.tab().git.reader.target is .None && r.shows(centre("chat"))
+
+    r.click(row("unstaged", "src/a.rs"))
+    answer(mut r, [entry("new.txt", "", "untracked")], false)
+    assert r.tab().git.reader.target is .None
+}
+
+test "older commits are added below, a commit's file opens its diff, and another checkout starts over" {
+    let r = loaded()
+    git(mut r, .Past { on: true })
+    let read = r.tab().git.history.reading
+    git(mut r, .History { msg: .Page { read, page: cn.client.git.Page { head: .Some("h"), commits: [commit("1111111")], has_more: true }, more: false } })
+    git(mut r, .History { msg: .More })
+    let read = r.tab().git.history.reading
+    git(mut r, .History { msg: .Page { read, page: cn.client.git.Page { head: .Some("h"), commits: [commit("2222222")], has_more: false }, more: true } })
+    assert r.tab().git.history.commits.len() == 2 && !r.tab().git.history.has_more
+
+    git(mut r, .History { msg: .Open { id: "1111111" } })
+    let read = r.tab().git.history.detail_read
+    git(mut r, .History { msg: .Details { read, details: cn.client.git.Details { id: "1111111", message: "one\n", files: [cn.client.git.CommitFile { path: "src/a.rs", original_path: .None, kind: "modified" }] } } })
+    r.app.work.clear()
+    r.click(panel().child("detail").child("file").index(0))
+    assert reads(r) == 1 && r.tab().git.reader.target is .Some(_)
+
+    git(mut r, .Pick { slug: "feat" })
+    assert r.tab().git.reader.target is .None && r.tab().git.history.commits.is_empty()
+}
+
+test "texts that differ without a visible line say why and stay readable" {
+    for row in [
+        ("a\nb", "a\nc", "")
+        ("a\r\nb\r\n", "a\nb\n", "instanceShell.diff.lineEndingsOnly")
+        ("  a\nb", "a\nb  ", "instanceShell.diff.whitespaceOnly")
+        ("same", "same", "")
+    ] {
+        let (page, notice) = cn.app.git.diff_page(row.0, row.1, "f.txt", false, false, true, "{}")
+        assert notice == row.2
+        assert page.blocks.len() == 1 && page.blocks[0].text.contains("b") != (row.0 == "same")
+    }
+}

@@ -74,6 +74,10 @@ pub struct State {
     /// The row whose menu is open.
     pub menu: str = ""
     pub dialogs: cn.app.git.Dialogs = cn.app.git.Dialogs {}
+    /// The history is on screen rather than the changes.
+    pub past: bool = false
+    pub history: cn.app.git.History = cn.app.git.History {}
+    pub reader: cn.app.git.Reader = cn.app.git.Reader {}
 }
 
 pub enum Msg {
@@ -102,6 +106,9 @@ pub enum Msg {
     Menu { id: str, at: ui.Id }
     CopyPath
     Dialog { msg: cn.app.git.DialogMsg }
+    Past { on: bool }
+    History { msg: cn.app.git.HistoryMsg }
+    Reader { msg: cn.app.git.ReaderMsg }
 }
 
 pub enum Job {
@@ -110,6 +117,8 @@ pub enum Job {
     Status { read: u64, tree: cn.client.git.Worktree, hide: bool }
     Write { epoch: u64, tree: cn.client.git.Worktree, write: Write }
     Dialog { job: cn.app.git.DialogJob }
+    History { job: cn.app.git.HistoryJob }
+    Reader { job: cn.app.git.ReaderJob }
 }
 
 pub fn hide_whitespace(cx: cn.app.Cx) -> bool { cx.pref_bool("hideDiffWhitespaceChanges", true) }
@@ -206,6 +215,8 @@ fn State.switch(mut s: State, cx: cn.app.Cx, slug: str, mut fx: cn.app.Fx<Msg, J
     s.amend = false
     s.prefilled = .None
     s.error = .None
+    s.history = cn.app.git.History {}
+    s.close_preview()
     s.status_failed = .None
     s.reading = false
     s.checked = false
@@ -247,6 +258,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             let same = if before is .Some(a) && s.tree() is .Some(b) { a.directory == b.directory && a.head == b.head } else { false }
             if !same || !s.changes.loaded { s.invalidate(cx, mut fx) }
+            if !same && (s.past || s.history.loaded) { s.read_history(mut fx) }
         }
         .SessionAt { directory } => {
             s.session_directory = directory
@@ -259,6 +271,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.changes.truncated = status.truncated
             let _ = s.changes.replace(move status.rows, hide_whitespace(cx))
             if s.discard is .Some(d) && (status.truncated || !s.changes.still(d)) { s.drop_discard(mut fx) }
+            s.reconcile_preview(mut fx)
         }
         .Wrote { epoch, write } => {
             s.busy = false
@@ -304,7 +317,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.cooling = false
             }
         }
-        .Select { id, toggle, range } => s.changes.select(id, toggle, range)
+        .Select { id, toggle, range } => {
+            s.changes.select(id, toggle, range)
+            // A plain click also reads the file.
+            if !toggle && !range && s.changes.find(id) is .Some(i) {
+                let row: view cn.app.git.Row = s.changes.rows[i]
+                let original: Option<str> = if row.original is .Some(o) { .Some(o.clone()) } else { .None }
+                let target = cn.app.git.Preview { source: .Local { section: row.section }, path: row.path.clone(), original }
+                cn.app.git.reader_update(mut s, .Open { target }, mut fx)
+            }
+        }
         .ClearBulk => { let _ = s.changes.clear_bulk() }
         .More { section } => { let _ = s.changes.show_more(section) }
         .Stage { id } => {
@@ -374,6 +396,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.changes.find(s.menu) is .Some(i) { fx.act(.CopyText { text: s.changes.rows[i].path.clone() }) }
         }
         .Dialog { msg } => cn.app.git.dialog_update(mut s, cx, p, move msg, mut fx)
+        .Past { on } => {
+            s.past = on
+            if on && !s.history.loaded && s.history.reading == 0 { s.read_history(mut fx) }
+        }
+        .History { msg } => cn.app.git.history_update(mut s, move msg, mut fx)
+        .Reader { msg } => cn.app.git.reader_update(mut s, move msg, mut fx)
     }
 }
 
@@ -458,6 +486,16 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         cn.app.git.dialog_work(move job, b, { move m => tell(.Dialog { msg: m }) })
         return
     }
+    if job is .History { .. } {
+        let .History { job } = move job else { return }
+        cn.app.git.history_work(move job, b, { move m => tell(.History { msg: m }) })
+        return
+    }
+    if job is .Reader { .. } {
+        let .Reader { job } = move job else { return }
+        cn.app.git.reader_work(move job, b, { move m => tell(.Reader { msg: m }) })
+        return
+    }
     let ticket: Ticket = match job {
         .Trees { read, .. } => .Trees { read }
         .Status { read, .. } => .Status { read }
@@ -494,6 +532,6 @@ priv fn answer(move job: Job, b: cn.client.Backend) -> Msg needs { cn.client.Api
             }
             .Wrote { epoch, write: move write }
         }
-        .Dialog { .. } => fail cn.client.git.GitError.InvalidRequest
+        .Dialog { .. } | .History { .. } | .Reader { .. } => fail cn.client.git.GitError.InvalidRequest
     }
 }

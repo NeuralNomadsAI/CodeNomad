@@ -1,0 +1,194 @@
+/// The commits of the checkout on screen, and the files of one of them.
+namespace cn.app.git
+
+pub struct History {
+    pub commits: Vec<cn.client.git.Commit> = []
+    pub head: Option<str> = .None
+    pub has_more: bool = false
+    pub loaded: bool = false
+    /// The number of the page read under way, 0 when none.
+    pub reading: u64 = 0
+    pub failed: Option<Why> = .None
+    /// The commit on screen.
+    pub selected: str = ""
+    pub details: Option<cn.client.git.Details> = .None
+    detail_read: u64 = 0
+    pub detail_failed: Option<Why> = .None
+    pub filter: str = ""
+    next: u64 = 0
+}
+
+pub enum HistoryMsg {
+    More
+    Page { read: u64, page: cn.client.git.Page, more: bool }
+    PageFailed { read: u64, why: Why }
+    Open { id: str }
+    Details { read: u64, details: cn.client.git.Details }
+    DetailsFailed { read: u64, why: Why }
+    Back
+    Filter { text: str }
+}
+
+pub enum HistoryJob {
+    Page { slug: str, previous: Option<(str, u64)>, read: u64 }
+    Details { tree: cn.client.git.Worktree, id: str, read: u64 }
+}
+
+/// Reads the first page again; the rows stay until it answers.
+pub fn State.read_history(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.online || s.repository() != .Git || s.tree() is .None { return }
+    s.history.next += 1
+    s.history.reading = s.history.next
+    s.history.failed = .None
+    fx.run(.History { job: .Page { slug: s.slug.clone(), previous: .None, read: s.history.next } })
+}
+
+pub fn history_update(mut s: State, move msg: HistoryMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .More => {
+            if !s.online || s.history.reading != 0 || !s.history.has_more { return }
+            let .Some(head) = s.history.head.clone() else { return }
+            s.history.next += 1
+            s.history.reading = s.history.next
+            fx.run(.History { job: .Page { slug: s.slug.clone(), previous: .Some((head, s.history.commits.len())), read: s.history.next } })
+        }
+        .Page { read, page, more } => {
+            if read != s.history.reading { return }
+            s.history.reading = 0
+            s.history.loaded = true
+            s.history.head = page.head.clone()
+            s.history.has_more = page.has_more
+            if more {
+                s.history.commits.append_move(page.commits.clone())
+            } else {
+                s.history.commits = page.commits.clone()
+            }
+        }
+        .PageFailed { read, why } => if read == s.history.reading {
+            s.history.reading = 0
+            s.history.failed = .Some(why)
+        }
+        .Open { id } => {
+            let .Some(tree) = s.tree() else { return }
+            if !s.online { return }
+            s.close_preview()
+            s.history.selected = id.clone()
+            s.history.details = .None
+            s.history.detail_failed = .None
+            s.history.next += 1
+            s.history.detail_read = s.history.next
+            fx.run(.History { job: .Details { tree, id: id.clone(), read: s.history.next } })
+        }
+        .Details { read, details } => if read == s.history.detail_read { s.history.details = .Some(move details) }
+        .DetailsFailed { read, why } => if read == s.history.detail_read { s.history.detail_failed = .Some(why) }
+        .Back => {
+            s.close_preview()
+            s.history.selected = ""
+            s.history.details = .None
+            s.history.detail_read = 0
+        }
+        .Filter { text } => s.history.filter = text
+    }
+}
+
+pub fn history_work(move job: HistoryJob, b: cn.client.Backend, tell: |move HistoryMsg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Page { slug, previous, read } => {
+            let more = previous is .Some(_)
+            tell(try {
+                let page = if previous is .Some(at) {
+                    cn.client.git.history_of(b, slug, .Some((at.0.clone(), at.1)))?
+                } else {
+                    cn.client.git.history_of(b, slug, .None)?
+                }
+                .Page { read, page, more }
+            } catch {
+                cn.client.git.Refusal { status, code, message } => .PageFailed { read, why: .Raw { text: message ?? "HTTP $status" } }
+                cn.client.git.GitError.CheckoutUnavailable => .PageFailed { read, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
+                cn.client.git.GitError.OversizedContent => .PageFailed { read, why: .Key { key: "toolCall.output.tooLarge" } }
+                cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.UnsupportedImageType | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .PageFailed { read, why: .Key { key: "settings.info.actions.failed" } }
+                e => .PageFailed { read, why: .Raw { text: e.message() ?? "$e" } }
+            })
+        }
+        .Details { tree, id, read } => tell(try {
+            .Details { read, details: cn.client.git.commit_details(b, tree, id)? }
+        } catch {
+            cn.client.git.Refusal { status, code, message } => .DetailsFailed { read, why: .Raw { text: message ?? "HTTP $status" } }
+            cn.client.git.GitError.CheckoutUnavailable => .DetailsFailed { read, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
+            cn.client.git.GitError.OversizedContent => .DetailsFailed { read, why: .Key { key: "toolCall.output.tooLarge" } }
+            cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.UnsupportedImageType | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .DetailsFailed { read, why: .Key { key: "settings.info.actions.failed" } }
+            e => .DetailsFailed { read, why: .Raw { text: e.message() ?? "$e" } }
+        })
+    }
+}
+
+priv fn short(id: str) -> str { id[0..std.num.min(7, id.len())].clone() }
+
+priv fn matches(c: cn.client.git.Commit, filter: str) -> bool {
+    filter.is_empty() || std.text.ascii_lower_str("${c.subject} ${c.author} ${c.id}").contains(filter)
+}
+
+pub fn history_view(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let h: view cn.app.git.History = s.history
+    let side = t.target(cn.theme.CONTROL_H)
+    let quiet = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), pad: ui.Insets.xy(8.0, 0.0), hover_color: .Some(c.text_primary), hover_bg: .Some(c.surface_hover) }
+    if !h.selected.is_empty() {
+        cn.app.press(mut v, "back", "← ${t.tr("filesPanel.commits")}", .Hug, .Fixed(side), quiet, .History { msg: .Back })
+        if h.detail_failed is .Some(why) { v.text("failed", why.text(cx.theme), l.bad) }
+        v.scroll("detail", ui.Box { h: .Fill }) { mut v =>
+            let .Some(d) = h.details else {
+                if h.detail_failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+                return
+            }
+            v.col("summary", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+                v.text("message", d.message.trim(), l.text)
+                v.text("id", "${short(d.id)} · ${t.count("gitPanel.files", d.files.len())}", l.muted)
+            }
+            for i in 0..d.files.len() {
+                let file: view cn.client.git.CommitFile = d.files[i]
+                let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
+                v.row_at("file", i, ui.Box { h: .Fixed(t.target(24.0)), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+                    let subject = d.message.split("\n")[0].clone()
+                    let original: Option<str> = if file.original_path is .Some(o) { .Some(o.clone()) } else { .None }
+                    v.on_click(.Reader { msg: .Open { target: Preview { source: .Commit { id: d.id.clone(), subject }, path: file.path.clone(), original } } })
+                    v.describe_click_label(file.path)
+                    v.text_box("path", file.path, .Fill, .Hug, l.text)
+                    v.text_box("kind", file.kind, .Hug, .Hug, l.muted)
+                }
+            }
+        }
+        return
+    }
+    v.col("filter-row", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+        cn.theme.text_field(mut v, t, "filter", t.tr("gitPanel.filter"), t.tr("gitPanel.filter"), h.filter, cn.theme.FieldLook {}, { move text => .History { msg: .Filter { text: text.clone() } } })
+    }
+    if h.failed is .Some(why) { v.text("failed", why.text(cx.theme), l.bad) }
+    let filter = std.text.ascii_lower_str(h.filter)
+    let shown: u64 = 0
+    v.scroll("commits", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..h.commits.len() {
+            let commit: view cn.client.git.Commit = h.commits[i]
+            if !matches(commit, filter) { continue }
+            shown += 1
+            let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
+            v.col(commit.id, ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets.xy(12.0, 4.0), style: st }) { mut v =>
+                v.on_click(.History { msg: .Open { id: commit.id.clone() } })
+                v.describe_click_label(commit.subject)
+                v.text_box("subject", commit.subject, .Fill, .Hug, l.text)
+                if !commit.refs.is_empty() { v.text_box("refs", commit.refs, .Fill, .Hug, l.plus) }
+                let date = commit.date[0..std.num.min(10, commit.date.len())].clone()
+                v.text_box("meta", "${commit.author} · $date · ${short(commit.id)}", .Fill, .Hug, l.muted)
+            }
+        }
+        if h.reading != 0 {
+            v.text("loading", t.tr("instanceInfo.loading"), l.note)
+        } else if shown == 0 && h.loaded {
+            v.text("empty", t.tr(if h.commits.is_empty() { "gitPanel.emptyHistory" } else { "gitPanel.noMatchingCommits" }), l.note)
+        }
+        if h.has_more {
+            button(cx, mut v, "more", t.tr("gitPanel.more"), false, s.online && h.reading == 0, .History { msg: .More })
+        }
+    }
+}
