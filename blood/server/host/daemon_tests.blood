@@ -72,3 +72,15 @@ test "one server per data folder, found through its record until it stops" {
         assert app.stops() && !std.sys.Fs.exists(std.path.join(data, STOP_FILE))?
     }
 }
+
+test "a log someone chose is written where its own path says" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("log")?
+        defer dir.close_quiet()
+        let file = cn.server.settings.host_join(cn.server.settings.host_join(dir.path(), "own"), "my.log")
+        let log = Log.new(log_to(file, "", "/cfg"))
+        defer log.close()
+        log.write(.Info, "app", "hello")
+        assert std.sys.Fs.read_text(file)?.contains("[app] hello")
+    }
+}

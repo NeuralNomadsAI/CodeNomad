@@ -21,8 +21,11 @@ assert(rust, "Set RUNE_SERVER_EXE")
 // The harness starts one executable: each server takes that place in turn, while none runs.
 const place = mkdtempSync(path.join(tmpdir(), "cn-server-"))
 const executable = path.join(place, "server.exe")
-const use = server => copyFileSync(server, executable)
-use(rust)
+const use = async server => {
+  // Windows keeps the file of a killed process for a moment.
+  for (let left = 40; ; left--) try { return copyFileSync(server, executable) } catch (error) { if (!left) throw error; await delay(250) }
+}
+await use(rust)
 process.env.RUNE_SERVER_EXE = executable
 
 const model = { providerID: "fixture", id: "fixture" }
@@ -69,8 +72,10 @@ if (!m.steps.length) { await tools.missions.plan({ set: [{ key: "x", title: "X",
 return "OK " + (await tools.missions.finish({ outcome: "failed", summary: "RESULT" })).status`,
   DONE: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: ${JSON.stringify(WORDS)} })).status`,
   BROKEN: `return "OK " + (await tools.missions.finish({ outcome: "failed", summary: "Nothing worked" })).status`,
+  AGAIN: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "Found again" })).status`,
   LOST: `return "OK " + (await tools.missions.finish({ outcome: "completed", summary: "Found again" })).status`,
 }
+codes.NEXT = codes.STEPS
 const calls = new Map()
 const sends = new Map()
 let backend, frozen = false, killOnSend = false, killing, toolCalls = 0, lastToolError = ""
@@ -117,7 +122,8 @@ try { await withCodenomadRs({
     db.exec("BEGIN IMMEDIATE"); db.exec(schema); db.exec("COMMIT")
     let workspace
     const start = async server => {
-      use(server)
+      await use(server)
+      process.env.CODENOMAD_FIXTURE_SERVER = server === blood ? path.join(import.meta.dirname, "fixture-server.mjs") : ""
       backend = backend ? await backend.restart() : await fixture.startBackend()
       assert.equal(backend.data, data)
       workspace = (await backend.openWorkspace()).id
@@ -206,8 +212,14 @@ try { await withCodenomadRs({
       frozen = true
       await start(server)
       const out = {}
-      const note = async (method, route, body) => { out[`${method} ${route}${body ? ` ${JSON.stringify(body)}` : ""}`] = await ask(method, route, body) }
-      await wanted(async () => (await ask("GET", "/v3")).status === 200, "the record")
+      const note = async (method, route, body) => {
+        const answer = await ask(method, route, body)
+        // The time of the reading.
+        if (Math.abs(Date.now() - answer.body?.observedAt) < 60_000) answer.body.observedAt = "now"
+        out[`${method} ${route}${body ? ` ${JSON.stringify(body)}` : ""}`] = answer
+      }
+      let said
+      await wanted(async () => (said = await ask("GET", "/v3")).status === 200, "the record").catch(error => { throw Error(JSON.stringify(said), { cause: error }) })
       for (const route of ["/api/missions/playbooks", "/api/missions/v3/playbooks", "/v3", "/v3/summaries", "/calendars"]) await note("GET", route)
       for (const source of ["summaries", "cleanups"]) await note("POST", "/panel-page", { source, initial: true })
       for (const { id } of db.query("SELECT id FROM mission ORDER BY created, id").all()) {
@@ -260,7 +272,62 @@ try { await withCodenomadRs({
       return
     }
     await same("written-by-rust")
-  } finally {
+
+    /// Every turn sent is in its conversation once, and nothing is there that the record does not know.
+    const once = async label => {
+      let count = 0
+      for (const { session } of db.query("SELECT DISTINCT session FROM turn").all()) {
+        const there = ((await (await fixture.fetchNative(`/api/session/${session}/message?type=synthetic&limit=100&order=asc`)).json()).data ?? []).map(turn => turn.id)
+        const rows = db.query("SELECT message, sent FROM turn WHERE session = ?1").all(session)
+        assert.equal(new Set(there).size, there.length, `A turn twice in ${session}`)
+        assert.deepEqual(there.filter(id => !rows.some(row => row.message === id)), [], `Unknown turns in ${session}`)
+        assert.deepEqual(rows.filter(row => row.sent && !there.includes(row.message)), [], `Lost turns in ${session}`)
+        count += there.length
+      }
+      console.log(`PASS ${label}: ${count} turns, each in its conversation once`)
+    }
+    const died = async mode => {
+      killing = undefined
+      killOnSend = true
+      await create(mode)
+      await wanted(() => killing !== undefined, "the send that kills the server")
+      await killing
+    }
+    const attempts = mode => db.query(`SELECT step, number, effect, state, verdict, summary, evidence, artifact FROM attempt
+      WHERE pass IN (SELECT id FROM pass WHERE mission = ?1) ORDER BY id`).all(ids[mode])
+    const passes = mode => one("SELECT count(*) AS n FROM pass WHERE mission = ?1", ids[mode]).n
+
+    // ---- The Blood server goes on, and is killed during a send too.
+    await start(blood)
+    released.resolve()
+    await wanted(() => ["LOST", "STEPS", "PARENT"].every(mode => statusOf(mode) === "completed"), "the ends after Blood took over", 180_000)
+    assert.equal(statusOf("PART"), "failed")
+    await create("NEXT")
+    await call("PATCH", `/v3/${ids.DRAFT}`, { notes: `${WORDS} again` })
+    for (const mode of ["PAUSED", "INTERRUPTED"]) { const before = calls.get(mode); await control(mode, "resume"); await wanted(() => calls.get(mode) > before, `a turn for ${mode}`) }
+    const launches = passes("WATCH")
+    await call("PATCH", `/v3/${ids.WATCH}`, { scheduleEnabled: true })
+    writeFileSync(path.join(fixture.root, "watched.txt"), "two")
+    await wanted(() => passes("WATCH") === launches + 1, "the launch of the calendar")
+    await delay(12_000)
+    assert.equal(passes("WATCH"), launches + 1, "One launch per change")
+    await control("WATCH", "pause")
+    await call("DELETE", `/v3/${ids.BROKEN}`)
+    delete ids.BROKEN
+    await wanted(() => statusOf("NEXT") === "completed", "a Mission of the Blood server alone", 120_000)
+    assert.deepEqual(attempts("NEXT"), attempts("STEPS"))
+    await died("AGAIN")
+    await once("after the Blood server")
+    await same("continued-by-blood")
+
+    // ---- The Rust server takes its record back and ends what is left.
+    await start(rust)
+    await wanted(() => statusOf("AGAIN") === "completed", "the turn the Blood server lost")
+    for (const mode of ["PAUSED", "INTERRUPTED", "STALLED", "FAIL", "DAILY", "WATCH"]) await control(mode, "stop")
+    await delay(7_000)
+    await once("after the Rust server")
+    await backend.killServer()
+    await same("ended-by-rust")  } finally {
     released.resolve()
     db.close()
   }

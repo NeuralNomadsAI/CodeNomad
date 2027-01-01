@@ -55,7 +55,7 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 
 - `GET api/meta` · each area · `capabilities` leaves out the areas whose routes are still missing: `workspace-files`, `history-prefetch`, `service-usage`, `provider-usage`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `missions`, `server-self-update`, `desktop-update`. Each adds its name to `capabilities` in `server/areas.blood`.
 
-## Calls that fail (86)
+## Calls that fail (77)
 
 - `settings.config_files.list` · GET api/config-files · server-settings (logic ported, no route) · status 501
 - `settings.images.save` · PUT api/workspaces/{id}/image-settings · server-settings (logic ported, no route) · status 501
@@ -70,15 +70,6 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 - `settings.servers.probe_with_pin` · POST api/remote-servers/probe · server-previews (not written) · status 501
 - `settings.servers.forget` · POST api/remote-servers/trial-none/forget · server-previews (not written) · status 501
 - `agent_api.saved_permissions` · GET api/workspaces/{id}/permission/saved · server-sessions (not routed yet in its worktree) · status 501
-- `missions.playbooks` · GET api/missions/playbooks · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.create` · POST api/workspaces/{id}/missions · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.calendars` · GET api/workspaces/{id}/missions/calendars · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.save_calendar` · PUT api/workspaces/{id}/missions/calendars/trial-calendar · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.control_calendar` · POST api/workspaces/{id}/missions/calendars/trial-calendar/pause · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.delete_calendar` · DELETE api/workspaces/{id}/missions/calendars/trial-calendar · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.calendar_for unknown` · GET api/workspaces/{id}/missions/calendars · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.control_calendar_at_revision unknown` · POST api/workspaces/{id}/missions/calendars/trial-none/pause · server-missions (written in its worktree, not landed (mounted there)) · status 501
-- `missions.summaries` · GET api/workspaces/{id}/missions/v3/summaries · server-missions (written in its worktree, not landed (mounted there)) · status 501
 - `files.list` · GET api/workspaces/{id}/files · server-git (written in its worktree, not landed) · status 501
 - `files.preview_of` · GET api/workspaces/{id}/files/preview · server-git (written in its worktree, not landed) · status 501
 - `files.preview_path` · GET api/workspaces/{id}/files/preview · server-git (written in its worktree, not landed) · status 501
@@ -150,7 +141,6 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 - `GET api/workspaces/{id}/sessions/{session}/goal|context/usage|jobs|export`, `permission-mode`, `permission-receipts` · server-sessions
 - `GET api/workspaces/{id}/session-media/…`, `session-attachment/…`, `POST …/sessions/import`, `session-pruning/…`, `session-history/…` · server-sessions
 - `GET|PUT api/workspaces/{id}/provider-accounts/{x}`, `DELETE api/quota-waits/{x}` · server-usage (logic ported, no route)
-- `POST api/workspaces/{id}/missions/…`, `PATCH|DELETE …/missions/v3/{x}` · server-missions (written in its worktree, not landed)
 - `GET|POST api/desktop/update`, `POST api/server/update` · server-core (not ported by decision)
 - `PUT|DELETE api/sidecars/{id}` · server-previews + settings (logic ported, no route)
 - `GET api/remote-servers/ssh-hosts`, `POST api/remote-servers/{id}/connect|browse` · server-previews (not written)

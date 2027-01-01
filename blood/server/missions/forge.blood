@@ -1,0 +1,36 @@
+/// One read of a forge, as the launch conditions of a calendar make it.
+namespace cn.server.missions
+
+shareable service Forge { fn read(repo: cn.server.extensions.Repository, route: str) -> Result<cn.server.extensions.ForgeReply, str>; }
+
+/// As the user, with the environment `main` read.
+layer Forge.SignedIn(app: cn.server.App): Forge needs { cn.server.Machine } {
+    fn read(repo: cn.server.extensions.Repository, route: str) -> Result<cn.server.extensions.ForgeReply, str> {
+        cn.server.extensions.forge_read(repo, route, app.launch.env.view_of())
+    }
+}
+
+fn provider_named(name: str) -> Option<cn.server.extensions.Provider> {
+    match name { "github" => .Some(.GitHub), "gitlab" => .Some(.GitLab), "gitea" => .Some(.Gitea), _ => .None }
+}
+
+/// A date of an HTTP answer, such as `Fri, 01 Jan 2027 02:16:59 GMT`, in milliseconds.
+fn http_date(text: str) -> Option<i64> {
+    let parts: Vec<str> = [p.clone() for p in text.split(" ") if !p.is_empty()]
+    if parts.len() != 6 || parts[5] != "GMT" { return .None }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    for i in 0..12u64 {
+        if months[i] == parts[2] { return instant("${parts[3]}-${two("${i + 1}")}-${two(parts[1])}T${parts[4]}Z") }
+    }
+    .None
+}
+priv fn two(n: str) -> str { if n.len() < 2 { "0$n" } else { n.clone() } }
+
+/// A date of an API, in milliseconds.
+fn instant(text: str) -> Option<i64> { .Some((std.time.parse_rfc3339(text) ?? return .None).ns / 1_000_000) }
+
+test "the clock of a forge is the date of its answer" {
+    assert http_date("Fri, 01 Jan 2027 02:16:59 GMT") == instant("2027-01-01T02:16:59Z")
+    assert http_date("Fri, 1 Jan 2027 02:16:59 GMT") == instant("2027-01-01T03:16:59+01:00")
+    assert http_date("soon").is_none() && http_date("Fri, 01 Jan 2027 02:16:59 CET").is_none()
+}

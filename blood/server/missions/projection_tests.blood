@@ -260,3 +260,19 @@ test "the keys of the older routes and the time zones" {
     for zone in ["UTC", "Europe/Paris", "europe/paris", "+02", "-0330", "+05:45"] { assert valid_zone(zone) }
     for zone in ["", "Mars/Base", "Europe", "+24", "+02:60", "02:00", "act aet"] { assert !valid_zone(zone) }
 }
+
+priv fn root_of(doc: std.json.Value) -> std.json.Value { look(header(doc, "proj_1", "/repo", "/repo", .Null), "root") }
+
+test "a pause that lets agents finish names the ones at work, beyond the first page" {
+    let doc = with(put(put(parent(), "status", "\"paused\""), "nodes.0.status", "\"running\""), "gracefulPause", flag(true))
+    let nodes = rows(doc, "nodes").clone()
+    for i in 2..52 { nodes.push(parsed("{\"id\":\"node_$i\",\"key\":\"task_$i\",\"kind\":\"task\",\"status\":\"${if i < 50 { "completed" } else { "running" }}\",\"sessionID\":\"ses_late\"}")) }
+    for id in ["", "global", "ses_root", "ses bad", std.text.repeat("x", 241)] { nodes.push(parsed("{\"kind\":\"task\",\"status\":\"running\",\"sessionID\":\"$id\"}")) }
+    assert words(root_of(with(doc, "nodes", list(move nodes))), "runningTaskSessionIDs") == ["ses_worker_1", "ses_late"]
+    for (status, graceful) in [("paused", false), ("running", true), ("stopped", true)] {
+        let root = root_of(with(put(doc, "status", "\"$status\""), "gracefulPause", flag(graceful)))
+        assert !has(root, "gracefulPause") && !has(root, "runningTaskSessionIDs")
+    }
+    let stopping = root_of(with(put(doc, "runs", "[{\"status\":\"completed\"}]"), "stopPending", flag(true)))
+    assert yes(stopping, "stopPending") && is(stopping, "runState", "paused") && !has(stopping, "gracefulPause")
+}

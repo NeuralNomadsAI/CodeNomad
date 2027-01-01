@@ -48,6 +48,7 @@ pub struct App {
     pub diagnostics: std.sync.Mutex<diagnostics.Recent>
     pub direct: cn.server.direct.Live
     pub bridges: cn.server.bridge.Bridges
+    pub missions: cn.server.missions.Area
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
@@ -92,10 +93,11 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         diagnostics: std.sync.Mutex.new(diagnostics.Recent.new()),
         direct: cn.server.direct.Live.new(launch.data),
         bridges: cn.server.bridge.Bridges.new(launch.data),
+        missions: cn.server.missions.Area.new(launch),
     }
 }
 
-pub fn App.close(move app: App) {
+pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
     let App {
         launch: _,
         auth,
@@ -135,8 +137,10 @@ pub fn App.close(move app: App) {
         plugin_controls: _,
         bridges,
         integrations,
+        missions,
     } = move app
     cn.server.bridge.Bridges.close(move bridges)
+    cn.server.missions.Area.close(move missions)
     cn.server.speech.Gateway.close(move speech)
     cn.server.integrations.Catalog.close(move integrations)
     cn.server.direct.Live.close(move direct)
@@ -230,6 +234,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if speech.serve(app, mut ex)? { return true }
     if direct.route(app, mut ex)? { return true }
     if cn.server.bridge.offer(app, mut ex)? { return true }
+    if missions.dispatch(app, mut ex)? { return true }
     if events.route(app, mut ex)? { return true }
     if opencode.route(app, mut ex)? { return true }
     if sessions.route(app, mut ex)? { return true }
@@ -259,6 +264,7 @@ pub fn capabilities() -> Vec<str> {
     all.push("background-shells")
     all.push("speech")
     all.push("direct-attachments")
+    all.push("missions")
     all.push("server-shutdown")
     all.push("linked-worktrees")
     all.push("force-worktree-delete")
@@ -328,14 +334,12 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { app.direct.run(app) })
         tasks.push_linear(fork { session_instructions.follow(app) })
         tasks.push_linear(fork { sessions.run(app) })
-        // Tasks cannot share the keys of the HTTPS listener: it runs on this one.
-        if remote is .Some(_) { listen(app, listener, remote) }
-        tasks.push_linear(fork { sessions.run(app) })
         tasks.push_linear(fork { agent_tools.run(app) })
         tasks.push_linear(fork { if app.launch.background { opencode.login.refresh(app) } })
         tasks.push_linear(fork { cn.server.push.watch(app) })
         tasks.push_linear(fork { app.bridges.run(app) })
         tasks.push_linear(fork { native_browser.run(app) })
+        tasks.push_linear(fork { missions.run(app) })
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) }
         tasks.push_linear(fork { sidecars.probe(app) })

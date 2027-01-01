@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createAttestedRelay, fixtureTarget, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
@@ -162,7 +163,11 @@ export async function withCodenomadRs({
         // The injected, attested daemon bypasses executable discovery and lifecycle.
         // This positional label exercises the selected-distro policy without WSL IO.
         const binary = selectedWsl ? "\\\\wsl.localhost\\codenomad-fixture\\opencode" : "fixture-opencode"
-        host = launchRustFixture(server, [root, identity, "0", binary], {
+        // Another server under the same contract: a module that knows how to start it. Read at each start.
+        const other = process.env.CODENOMAD_FIXTURE_SERVER && await import(pathToFileURL(process.env.CODENOMAD_FIXTURE_SERVER).href)
+        const start = other ? options => other.launch(server, root, identity, options)
+          : options => launchRustFixture(server, [root, identity, "0", binary], options)
+        host = start({
           cwd: root,
           noGit: runtimeOptions.noGit,
           env: {
@@ -198,7 +203,7 @@ export async function withCodenomadRs({
         })
         if (afterShutdown) backendOutputs.push(captureFixtureOutput(host.child, root, `fixture-rust-${occurrence}`))
         relay.allowClientPid(host.pid(), host.closed)
-        const origin = await host.ready(rustOrigin)
+        const origin = await host.ready(other?.origin ?? rustOrigin)
         const pid = await host.pid()
         const signedIn = await signInFixture(origin, password, pid, { connections: httpConnections })
         if (lifetime.signal.aborted) await signedIn.dispose()

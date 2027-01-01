@@ -1,7 +1,6 @@
 - `/api/meta` lacks `serverId`, `system.name`, `updateInProgress`, `serverSelfUpdate` and the remote-channel fields: their areas have not landed.
 - The release offer is `bloodUpdate`, so Rust clients never take it; no Blood client reads it yet. The counted update check is not sent.
 - Versions compare by SemVer, not by the locale collation of pre-release labels.
-- Nothing clears an older CodeNomad's plugin yet: the Rust server does it from the Missions engine, whose `Installed` service nobody provides. Providing it must leave the user's installed CodeNomad alone.
 - Internal errors are kept with their request path, not a code location; nothing reads them until `codenomad.inspect` is ported. No panic hook: a trap ends the Blood server without one.
 - `release_sources` is `cn.updater` (free sources and API), not a server area.
 - Builds: no Windows setup and no Linux AppImage, so neither updates in place; the Windows executables carry no icon.

@@ -1,0 +1,324 @@
+/// What the conditions of a calendar show: files, branches and forge activity since the last look.
+namespace cn.server.missions
+
+priv const LOOK_NS: u64 = 30_000_000_000
+priv const WATCHED_BYTES: u64 = 4_194_304
+priv const ASKED: u64 = 50
+priv const ASKED_PAGES: u64 = 4
+priv const KINDS: [str; 3] = ["issues", "pull-requests", "releases"]
+
+struct Condition {
+    kind: str
+    paths: Vec<str> = []
+    branch: str = ""
+    directory: str = ""
+    repo: cn.server.extensions.Repository = cn.server.extensions.Repository { provider: .GitHub, host: "github.com", path: "" }
+    event: str = ""
+    activity: str = ""
+    author: str = ""
+}
+
+priv fn invalid(what: str) -> cn.missions.Error { waits("Invalid launch condition: $what") }
+priv fn needed(v: std.json.Value, key: str) -> str fails { cn.missions.Error } { word(v, key) ?? fail invalid("missing field `$key`") }
+
+/// Nothing in it can reach another folder, host or route.
+fn condition_of(v: std.json.Value) -> Condition fails { cn.missions.Error } {
+    let c = Condition { kind: needed(v, "kind")?, directory: said(v, "directory"), author: said(v, "author") }
+    match c.kind {
+        "files-changed" => {
+            c.paths = words(v, "paths")
+            if c.paths.is_empty() || c.paths.len() != rows(v, "paths").len() || !c.paths.all({ p => is_relative(p) }) { fail invalid("file paths") }
+        }
+        "branch-commits" => { c.branch = needed(v, "ref")? }
+        "remote-branch-commits" | "repository-activity" => {
+            c.repo.provider = provider_named(needed(v, "provider")?) ?? fail invalid("provider")
+            c.repo.host = std.text.ascii_lower_str(needed(v, "host")?)
+            c.repo.path = needed(v, "repository")?
+            if !is_forge_host(c.repo.host) { fail invalid("host") }
+            if c.kind == "remote-branch-commits" { c.branch = needed(v, "ref")? } else {
+                c.event = said(v, "event")
+                c.activity = said(v, "activity")
+                let known = match c.event { "" => KINDS.any({ k => k == c.activity }) || c.activity == "all", "issue-created" | "pull-request-opened" | "pull-request-merged" => c.activity.is_empty(), _ => false }
+                if !known { fail invalid("event") }
+            }
+        }
+        "github-issue" | "github-pull-request" | "github-security-alert" => { c.repo.path = needed(v, "repository")? }
+        "github-notification" => { c.repo.path = said(v, "repository") }
+        _ => fail invalid("unknown kind `${c.kind}`")
+    }
+    let named = c.kind != "files-changed" && c.kind != "branch-commits" && !(c.kind == "github-notification" && word(v, "repository").is_none())
+    if named && !is_repository(c.repo.path) { fail invalid("repository") }
+    if c.kind.ends_with("branch-commits") && !is_branch_name(c.branch) { fail invalid("branch") }
+    c
+}
+
+priv fn plain_bytes(s: str, more: str) -> bool {
+    for i in 0..s.len() { if !std.text.is_ascii_alnum(s.byte(i)) && !more.contains(s[i..i + 1]) { return false } }
+    !s.is_empty()
+}
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() { let u: u32 = c; if is_control(u) { return true } }
+    false
+}
+priv fn is_repository(path: str) -> bool {
+    path.contains("/") && path.split("/").all({ part => part != "." && part != ".." && plain_bytes(part, "._-") })
+}
+priv fn is_forge_host(host: str) -> bool { !host.starts_with("-") && plain_bytes(host, ".-:") }
+priv fn is_branch_name(name: str) -> bool {
+    !name.is_empty() && !name.starts_with("-") && !has_control(name) && name.split_whitespace().len() == 1 && name.trim() == name
+}
+priv fn is_relative(path: str) -> bool {
+    !path.contains("\\") && !path.contains(":") && !has_control(path)
+        && path.split("/").all({ part => part != "" && part != "." && part != ".." })
+}
+
+/// `directory` is a checkout of the project; `before` is what the last look returned.
+fn look_at(git: cn.server.git_exec.Git, directory: str, asked: std.json.Value, before: Option<std.json.Value>) -> Shown
+    needs { cn.server.git_exec.Machine, Forge, std.sys.Clock } fails { cn.missions.Error } {
+    let c = condition_of(asked)?
+    let until = std.sys.Clock.now() + LOOK_NS
+    match c.kind {
+        "files-changed" => compared(text(fingerprint(directory, c.paths)?), before, "files changed (${std.text.join(c.paths, ", ")})")
+        "branch-commits" => {
+            // Every checkout of the project shows the same branches: only a nested repository has another folder.
+            let inside = !c.directory.is_empty() && !cn.server.fs_util.workspace_absolute(c.directory)
+            if inside && !is_relative(c.directory) { fail waits("Invalid folder ${c.directory}") }
+            let place = if inside { nested(directory, c.directory)? } else { directory.clone() }
+            let args: Vec<str> = ["rev-parse", "--verify", "--end-of-options", c.branch.clone()]
+            let read = try { cn.server.git_exec.run(git, place, args.view_of(), 4096)?.ok()? }
+            match read {
+                .Ok(out) => compared(text(out.text().trim()), before, "new commits on ${c.branch}")
+                .Err(_) => fail waits("Branch ${c.branch} could not be read")
+            }
+        }
+        "remote-branch-commits" => {
+            let name = if c.branch.starts_with("refs/heads/") { c.branch["refs/heads/".len()..c.branch.len()].clone() } else { c.branch.clone() }
+            let route = if c.repo.provider == .GitLab { "projects/${encoded(c.repo.path)}/repository/branches/${encoded(name)}" } else { "repos/${c.repo.path}/branches/${encoded(name)}" }
+            let commit = look(requested(c.repo, route, until)?.1, "commit")
+            let id = word(commit, "sha") ?? word(commit, "id") ?? fail waits("The forge did not name the commit of the branch")
+            compared(text(id), before, "new commits on $name in ${c.repo.path}")
+        }
+        "repository-activity" => {
+            if !c.event.is_empty() { return activity(c.repo, events_feed(c), before, until)? }
+            let (seen, events): (Vec<std.json.Value>, Vec<str>) = ([], [])
+            for kind in KINDS {
+                if c.activity != "all" && c.activity != kind { continue }
+                let last = if before is .Some(all) { (try items(all).get(seen.len())).ok() } else { Option<std.json.Value>.None }
+                let shown = activity(c.repo, activity_feed(c, kind), last, until)?
+                seen.push(shown.seen.clone())
+                if shown.event is .Some(event) { events.push(event.clone()) }
+            }
+            Shown { seen: list(move seen), event: if events.is_empty() { .None } else { .Some(std.text.join(events, "; ")) } }
+        }
+        "github-issue" => activity(c.repo, Feed { name: "issue activity", route: "repos/${c.repo.path}/issues?state=all&sort=updated&direction=desc", issues: .Some(true), author: c.author.clone() }, before, until)?
+        "github-pull-request" => activity(c.repo, Feed { name: "pull request activity", route: "repos/${c.repo.path}/pulls?state=all&sort=updated&direction=desc", author: c.author.clone() }, before, until)?
+        "github-security-alert" => activity(c.repo, Feed { name: "security alerts", route: "repos/${c.repo.path}/dependabot/alerts?sort=updated&direction=desc", paged: false }, before, until)?
+        _ => activity(c.repo, Feed { name: "notifications", route: "${if c.repo.path.is_empty() { "" } else { "repos/${c.repo.path}/" }}notifications?all=true" }, before, until)?
+    }
+}
+
+priv fn compared(seen: std.json.Value, before: Option<std.json.Value>, event: str) -> Shown {
+    let changed = if before is .Some(last) { canonical(last) != canonical(seen) } else { false }
+    Shown { seen: seen.clone(), event: if changed { .Some(event.clone()) } else { .None } }
+}
+
+/// A path below `root`, unless a link on the way leads elsewhere.
+priv fn nested(root: str, path: str) -> str needs { std.sys.Fs } fails { cn.missions.Error } {
+    let place = root.clone()
+    for part in path.split("/") {
+        place = std.path.join(place, part)
+        match try std.sys.Fs.lstat(place) {
+            .Ok(s) => if s.kind is .Symlink { fail waits("$path goes through a link") }
+            .Err(e) => if e.kind != .NotFound { fail waits("$path: $e") }
+        }
+    }
+    place
+}
+
+priv fn fingerprint(root: str, paths: Vec<str>) -> str needs { std.sys.Fs } fails { cn.missions.Error } {
+    // An unreadable project must never look like deleted files.
+    if (try std.sys.Fs.list(root)) is .Err(e) { fail waits("The project folder could not be read: $e") }
+    let hash = std.crypto.Sha256.new()
+    let sorted = paths.clone()
+    sorted.sort()
+    sorted.dedup()
+    let total: u64 = 0
+    for path in sorted {
+        hash.update(std.bytes.of_str(path))
+        let place = nested(root, path)?
+        match try std.sys.Fs.stat(place) {
+            .Ok(s) => {
+                if !(s.kind is .File) { fail waits("$path is not a file") }
+                total += s.len
+                if total > WATCHED_BYTES { fail waits("The watched files are too large") }
+                let bytes = std.sys.Fs.read(place) catch { e => fail waits("$path: $e") }
+                hash.update([1u8])
+                hash.update(std.crypto.sha256(bytes))
+            }
+            .Err(e) => if e.kind == .NotFound { hash.update([0u8]) } else { fail waits("$path: $e") }
+        }
+    }
+    std.enc.hex_str(hash.finish())
+}
+
+priv fn encoded(s: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, s, .Component)
+    out
+}
+
+/// The forge's clock in milliseconds, and its answer.
+priv fn requested(repo: cn.server.extensions.Repository, route: str, until: u64) -> (Option<i64>, std.json.Value)
+    needs { Forge, std.sys.Clock } fails { cn.missions.Error } {
+    if std.sys.Clock.now() >= until { fail waits("No answer in time") }
+    let reply = match Forge.read(repo, route) {
+        .Ok(reply) => reply.clone()
+        .Err("sign_in") => fail waits("Sign in to ${repo.host} to read it")
+        .Err(_) => fail waits("${repo.host} is unavailable")
+    }
+    if reply.status != 200 { fail waits("${repo.host} answered ${reply.status}") }
+    let body = std.json.Value.parse_bytes(reply.body) catch { _ => fail waits("${repo.host} sent an unreadable answer") }
+    (http_date(reply.header("date") ?? ""), body)
+}
+
+/// A list of the forge, the most recent first.
+struct Feed {
+    name: str
+    route: str
+    /// The field the list is sorted by, if the forge sorts it: nothing older than the last look needs reading.
+    order: str = "updated_at"
+    /// The field that dates the event itself.
+    at: str = "updated_at"
+    /// Keep only the issues, or only the pull requests, of a list that mixes them.
+    issues: Option<bool> = .None
+    author: str = ""
+    paged: bool = true
+    /// One page always holds what is new.
+    short: bool = false
+    size: str = "per_page"
+}
+
+fn events_feed(c: Condition) -> Feed {
+    let (issue, merged) = (c.event == "issue-created", c.event == "pull-request-merged")
+    let sort = if merged { "updated" } else { "created" }
+    let f = Feed {
+        name: if issue { "issues created" } else if merged { "pull requests merged" } else { "pull requests opened" }, route: "",
+        order: "${sort}_at", at: if merged { "merged_at" } else { "created_at" }, author: c.author.clone(),
+    }
+    match c.repo.provider {
+        .GitHub => {
+            f.route = "repos/${c.repo.path}/${if issue { "issues" } else { "pulls" }}?state=${if merged { "closed" } else { "all" }}&sort=$sort&direction=desc"
+            if issue { f.issues = .Some(true) }
+        }
+        .GitLab => { f.route = "projects/${encoded(c.repo.path)}/${if issue { "issues" } else { "merge_requests" }}?scope=all&state=${if merged { "merged" } else { "all" }}&order_by=${f.order}&sort=desc" }
+        .Gitea => {
+            f.size = "limit"
+            f.order = if issue { "" } else { "updated_at" }
+            f.route = if issue { "repos/${c.repo.path}/issues?type=issues&state=all" } else { "repos/${c.repo.path}/pulls?state=all&sort=recentupdate" }
+        }
+    }
+    f
+}
+
+priv fn activity_feed(c: Condition, kind: str) -> Feed {
+    let (lab, tea) = (c.repo.provider == .GitLab, c.repo.provider == .Gitea)
+    let project = if lab { "projects/${encoded(c.repo.path)}" } else { "repos/${c.repo.path}" }
+    let size = if tea { "limit" } else { "per_page" }
+    // Its creation dates from the commit, so only its publication tells that a release is new.
+    if kind == "releases" {
+        return Feed { name: "releases", route: "$project/releases?", order: "", at: if lab { "released_at" } else { "published_at" }, author: c.author.clone(), short: true, size }
+    }
+    let issue = kind == "issues"
+    let name = if issue { "issue activity" } else if lab { "merge request activity" } else { "pull request activity" }
+    let rows = if issue { "issues" } else if lab { "merge_requests" } else { "pulls" }
+    let sort = if lab { "&scope=all&order_by=updated_at&sort=desc" } else if !tea { "&sort=updated&direction=desc" } else if issue { "&type=issues" } else { "&sort=recentupdate" }
+    Feed {
+        name, route: "$project/$rows?state=all$sort", order: if tea && issue { "" } else { "updated_at" }, author: c.author.clone(), size
+        issues: if issue && !lab && !tea { .Some(true) } else { .None }
+    }
+}
+
+priv fn Feed.keeps(f: Feed, row: std.json.Value) -> bool {
+    let who = word(look(row, "user"), "login") ?? word(look(row, "author"), "username") ?? said(look(row, "author"), "login")
+    let wanted = f.author.trim().clone()
+    while wanted.starts_with("@") { wanted = wanted[1..wanted.len()].clone() }
+    (f.issues.is_none() || f.issues == .Some(look(row, "pull_request").is_null())) && (f.author.is_empty() || wanted.eq_ignore_ascii_case(who))
+}
+
+/// Counts the events dated after the last look, up to the forge's clock at this one.
+struct Tally {
+    /// The forge's clock at the last look, none at the first one.
+    last: Option<i64>
+    /// Events already counted in that very second: others can still come with the same date.
+    known: Vec<str>
+    now: i64
+    found: Vec<str> = []
+    edge: Vec<str> = []
+}
+
+fn Tally.new(before: Option<std.json.Value>, clock: i64) -> Tally {
+    let seen = before ?? std.json.Value.Null
+    let last = look(seen, "at").as_i64()
+    let known = words(seen, "ids")
+    let now = if last is .Some(l) && l > clock { l } else { clock }
+    Tally { last, edge: if last == .Some(now) { known.clone() } else { [] }, known, now }
+}
+
+priv fn add(mut into: Vec<str>, id: str) { if !into.contains(id) { into.push(id.clone()) } }
+
+/// Reads one page. True once the rest of the list is older than the last look.
+fn Tally.read(mut t: Tally, feed: Feed, rows: Vec<std.json.Value>) -> bool {
+    for row in rows {
+        if !feed.order.is_empty() && t.last is .Some(last) {
+            if instant(said(row, feed.order)) is .Some(order) { if order < last { return true } }
+        }
+        // What is dated after this look belongs to the next one.
+        let .Some(when) = instant(said(row, feed.at)) else { continue }
+        if when > t.now || !feed.keeps(row) { continue }
+        let id = ""
+        for field in ["number", "iid", "tag_name", "id"] {
+            let value = look(row, field)
+            if id.is_empty() && !value.is_null() { id = value.as_str() ?? std.json.encode(value) }
+        }
+        if id.is_empty() { continue }
+        if when == t.now { add(mut t.edge, id) }
+        if t.last is .Some(last) { if when > last || when == last && !t.known.contains(id) { add(mut t.found, id) } }
+    }
+    // The first look only needs the clock.
+    t.last.is_none()
+}
+
+fn Tally.shown(mut t: Tally, feed: Feed, place: str, overflow: bool) -> Shown {
+    t.edge.sort()
+    t.found.sort()
+    let first: Vec<str> = []
+    for id in t.found { if first.len() < 10 { first.push("#$id") } }
+    let event: Option<str> = if overflow {
+        // More happened than was read: better a launch too many than an event lost.
+        .Some("many ${feed.name}$place")
+    } else if t.found.is_empty() { .None } else { .Some("${t.found.len()} ${feed.name}$place: ${std.text.join(first, ", ")}") }
+    Shown { seen: object([("at", std.json.Value.from_i64(t.now)), ("ids", texts(t.edge))]), event }
+}
+
+priv fn activity(repo: cn.server.extensions.Repository, feed: Feed, before: Option<std.json.Value>, until: u64) -> Shown
+    needs { Forge, std.sys.Clock } fails { cn.missions.Error } {
+    let since = ""
+    if feed.order.is_empty() { if before is .Some(seen) { if look(seen, "at").as_i64() is .Some(last) {
+        since = "&since=${std.time.format_rfc3339(std.time.Timestamp { ns: last / 1000 * 1_000_000_000 })}"
+    } } }
+    let tally: Option<Tally> = .None
+    let overflow = false
+    for page in 1..=ASKED_PAGES {
+        let (date, body) = requested(repo, "${feed.route}&${feed.size}=$ASKED$since${if feed.paged { "&page=$page" } else { "" }}", until)?
+        if !body.is_array() { fail waits("${repo.host} sent an unexpected answer") }
+        let t = tally ?? Tally.new(before, date ?? fail waits("${repo.host} did not date its answer"))
+        let rows = items(body)
+        let over = t.read(feed, rows)
+        tally = .Some(t)
+        if over || rows.len() < ASKED || feed.short { break }
+        overflow = !feed.paged || page == ASKED_PAGES
+        if overflow { break }
+    }
+    let .Some(t) = tally else { fail waits("The forge was not read") }
+    t.shown(feed, if repo.path.is_empty() { "" } else { " in ${repo.path}" }, overflow)
+}

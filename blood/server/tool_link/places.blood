@@ -16,6 +16,8 @@ struct Work {
     places: Vec<Place> = []
     /// There are tools to give.
     served: bool = false
+    /// The Missions run: they link their folders themselves.
+    missions: bool = false
     /// Another server runs: each then links the folders of its own open projects only.
     shared: bool = false
 }
@@ -39,7 +41,23 @@ pub fn Desk.seen(d: Desk, kind: str, session: str) {
         _ => return
     }
     if session.is_empty() { return }
-    d.work.with({ mut w => if w.served && !w.callers.contains(session) { w.callers.push(session.clone()) } })
+    d.work.with({ mut w => if (w.served || w.missions) && !w.callers.contains(session) { w.callers.push(session.clone()) } })
+}
+
+/// Whether the Missions run.
+pub fn Desk.for_missions(d: Desk, on: bool) {
+    d.work.with({ mut w =>
+        w.missions = on
+        if !on && !w.served { w.callers = [] }
+    })
+}
+
+/// The folders the Missions link: the open projects, and those of them where a conversation worked.
+pub fn inside(app: cn.server.App, link: cn.server.opencode.Link) -> Vec<str> needs { cn.server.Machine } { look(app, link); projects(app) }
+fn projects(app: cn.server.App) -> Vec<str> {
+    let out: Vec<str> = app.tools.work.with({ mut w => [p.folder.clone() for p in w.places if p.tab.is_some()] })
+    for t in tabs(app) { out.push(t.1.clone()) }
+    out
 }
 
 fn Desk.note(d: Desk, p: Place) {
@@ -63,7 +81,7 @@ fn place(app: cn.server.App, folder: str) -> Option<Place> needs { cn.server.Mac
 }
 
 /// The tab whose project `folder` belongs to, none for a folder served without one; absent for a foreign one.
-fn tab_of(app: cn.server.App, folder: str) -> Option<Option<str>> needs { cn.server.Machine } {
+pub fn tab_of(app: cn.server.App, folder: str) -> Option<Option<str>> needs { cn.server.Machine } {
     let open: Vec<str> = app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] })
     for id in open {
         if cn.server.opencode.plain_subfolder(app, id, folder) || (try cn.server.opencode.owns(app, id, folder)) is .Ok(.Some(_)) { return .Some(.Some(id.clone())) }
@@ -144,8 +162,7 @@ pub layer Folders(app: cn.server.App): cn.server.agent_tools.Links needs { cn.se
     fn publish(tools: Vec<std.json.Value>) { app.tools.links.replace(tools) }
     fn set_shared(shared: bool) { app.tools.work.with({ mut w => w.shared = shared }) }
     fn set_served(served: bool) { app.tools.work.with({ mut w => w.served = served }) }
-    // Missions do not run in this server yet.
-    fn missions_built() -> bool { false }
+    fn missions_built() -> bool { app.tools.work.with({ mut w => w.missions }) }
     fn forget_callers() { app.tools.work.with({ mut w => w.callers = [] }) }
     fn endpoint() -> Option<u64> { match app.opencode.link() { .Some(l) => .Some(l.id), .None => .None } }
     fn lately() -> Vec<str> {
@@ -157,11 +174,7 @@ pub layer Folders(app: cn.server.App): cn.server.agent_tools.Links needs { cn.se
         let now = std.sys.Clock.now()
         app.tools.work.with({ mut w => cn.server.tool_link.lately(w, now) })
     }
-    fn places(endpoint: u64) -> Vec<str> {
-        let out: Vec<str> = app.tools.work.with({ mut w => [p.folder.clone() for p in w.places if p.tab.is_some()] })
-        for t in tabs(app) { out.push(t.1.clone()) }
-        out
-    }
+    fn places(endpoint: u64) -> Vec<str> { projects(app) }
     fn add(folders: Vec<str>) { app.tools.links.add(folders) }
     fn keep(folders: Vec<str>) { app.tools.links.keep(folders) }
     fn wait() -> bool {

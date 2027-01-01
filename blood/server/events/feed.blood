@@ -72,6 +72,13 @@ pub fn Feed.relay(f: Feed, text: str) needs { std.sys.Clock } {
     f.settle()
 }
 
+/// Publishes one event to every open workspace, as if OpenCode had sent it there.
+pub fn Feed.tell(f: Feed, app: cn.server.App, event: str) {
+    let open: Vec<str> = app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] })
+    f.both.with({ mut b => for id in open { b.hub.publish_event(id, event, .None, false) } })
+    f.settle()
+}
+
 /// Publishes what the workspaces area just changed, in order, and follows the open ones.
 pub fn Feed.workspaces(f: Feed, app: cn.server.App) {
     let any = f.both.with({ mut b =>

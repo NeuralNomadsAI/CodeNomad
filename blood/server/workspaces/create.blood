@@ -33,9 +33,18 @@ fn opened(app: cn.server.App, mut ex: cn.server.Ex) -> Option<str> needs { cn.se
         if claimed is .Err(x) { fail not_opened(x.message) }
         asked.key = key
     }
-    let done: Result<Option<str>, NotOpened> = try open_folder(app, asked, ex)
+    let done: Result<Option<str>, NotOpened> = try open_folder(app, asked) { => ex.live() }
     if !asked.key.is_empty() { app.open.state.with({ mut tabs => tabs.store.finish(asked.key) }) }
     done?
+}
+
+/// Opens a folder for the server itself: no window asked for it. Why it does not open, if so.
+pub fn open(app: cn.server.App, folder: str) -> Option<str> needs { cn.server.Machine } {
+    let done = try open_folder(app, Creation { path: folder.clone(), name: .None, key: "" }) { => !app.stops() }
+    match done {
+        .Ok(_) => { app.feed.workspaces(app); .None }
+        .Err(x) => .Some(if x.json { cn.server.opencode_wire.json.str_or(x.text, ["message"], "OpenCode must be updated") } else { x.text.clone() })
+    }
 }
 
 fn optional(body: std.json.Value, key: str) -> Option<str> fails { NotOpened } {
@@ -44,13 +53,13 @@ fn optional(body: std.json.Value, key: str) -> Option<str> fails { NotOpened } {
     .Some(v.as_str() ?? fail not_opened(INVALID_CLAIM))
 }
 
-fn open_folder(app: cn.server.App, c: Creation, ex: cn.server.Ex) -> Option<str> needs { cn.server.Machine } fails { NotOpened } {
+fn open_folder(app: cn.server.App, c: Creation, wanted: || -> bool) -> Option<str> needs { cn.server.Machine } fails { NotOpened } {
     let scope = app.launch.scope()
     let path = authorize_dir(app.launch.root, scope, scope.is_empty(), c.path) ?? fail not_opened("Workspace directory is not authorized")
     let going = not_opened("Workspace directory is being removed")
     if app.open.state.with({ mut tabs => tabs.fence.is_deleting_root(path) }) { fail going }
     let directory = locate(app, c, path)?
-    if !ex.live() { return .None }
+    if !wanted() { return .None }
     if (try cn.server.fs_util.canonicalize(path)).unwrap_or("") != path || !cn.server.fs_util.is_dir(path) { fail not_opened("Workspace folder changed during opening") }
     let temporary = app.temporary.holds(path)
     let location = cn.server.settings.obj()

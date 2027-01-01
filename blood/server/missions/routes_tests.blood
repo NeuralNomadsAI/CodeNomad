@@ -214,3 +214,33 @@ test "a server that stays running does not hold the turn, and stops with the Mis
         assert interrupt(1, SESSION, []) && ended(cell).contains("POST /api/experimental/job/job_srv/cancel")
     } }? }
 }
+
+test "a Mission that ends while its control is answered shows how it ended" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        for (outcome, rules) in [("completed", ""), ("failed", ""), ("completed", DAILY), ("failed", DAILY)] {
+            let id = said(http(m, "old-create", [], "{\"objective\":\"O\"}").1, "missionID")
+            if !rules.is_empty() { let _ = http(m, "old-update", [id.clone()], "{\"schedules\":[$rules]}") }
+            let seen = revision(m, id)
+            let (o, before) = m.document(WINDOW, id)?
+            let _ = m.act_on(o, before, "start", false)?
+            m.with({ s =>
+                let pass = pass_of(s, id)?
+                s.give_session(pass, "ses_of_$id")?
+                let failed = outcome == "failed"
+                let _ = s.close_pass(pass, if failed { .Failed } else { .Completed }, "S",
+                    if !rules.is_empty() { .Idle } else if failed { .Failed } else { .Completed }, now_ms())?
+            })?
+            let doc = m.document(WINDOW, id)?.1
+            let answer = controlled_answer(doc, o, Asked { action: "start", request: .Some("req-start"), expected: .Some(seen) }, .None, list([]))
+            m.record_control(o, doc, look(look(answer, "mission"), "control"), .None)
+            let at = revision(m, id)
+            assert at > seen + 1
+            assert differs(answer, "{\"mission\":{\"status\":\"$outcome\",\"revision\":$at,\"control\":{\"action\":\"start\",\"completedRevision\":$at}}}") == ""
+            assert differs(head_of(m, id), "{\"root\":{\"revision\":$at},\"control\":{\"requestID\":\"req-start\",\"expectedRevision\":$seen,\"completedRevision\":$at}}") == ""
+            // Asked again, nothing starts twice.
+            let again = older(m, id, "req-start", "start", seen, "")
+            assert again.0 == 200 && revision(m, id) == at && is(look(again.1, "mission"), "status", outcome)
+        }
+    } }? }
+}

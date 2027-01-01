@@ -1,4 +1,2 @@
-- Missions do not run in the server yet: `cn.server.missions.Host`, `Installed` and `cn.server.direct.Host` have no live layer. They need the OpenCode client, the tool link (`agent_tools` with its WebSocket), launch conditions (Git `signals`, integrations), the proof of the database OpenCode writes, its configuration folder, and the event hub of `App`. Then `areas.blood` takes `missions.route`, `Missions.new`/`close` and `Missions.run`.
-- `Host.common_directory` and `Host.checkouts` must read Git's own files without running Git, deleted worktrees included, as `strict_discover_common_directory` and `linked_worktree_roots` do in Rust. The project tests fake them.
-- Time zones follow the rules of 2026 on (IANA 2026f): a date before 2026 in a zone that changed its rules since is off by that change.
-- No record written by the Rust server was opened by a test: the schema, `user_version` and JSON shapes are the same by construction.
+- Trying the Blood server takes no Mission of the installed application: `CODENOMAD_MISSIONS_ENGINE=server` turns the engine on. That test of the environment goes away (`Installed.takes`) when this server replaces the Rust one.
+- Time zones are known since 1970 (IANA 2026f): an earlier date takes the offset of 1970.

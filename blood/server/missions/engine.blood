@@ -159,7 +159,7 @@ priv fn open_project(m: Missions, mission: str, place: Option<str>)
     let project = m.with({ s => s.mission(mission)?.directory.clone() })?
     // Opening it again would not help a conversation that left it.
     for folder in [place.clone() ?? project.clone(), project.clone()] {
-        if cn.server.direct.Host.resolve(folder).is_some() { return }
+        if Host.window_of(folder).is_some() { return }
     }
     if Host.open_project(project) is .Some(why) { fail waits("its project does not open: $why") }
 }

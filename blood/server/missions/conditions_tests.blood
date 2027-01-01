@@ -1,0 +1,95 @@
+/// Launch conditions: what they may name, and what counts as new.
+namespace cn.server.missions
+
+priv fn refused_condition(raw: str) -> bool { (try condition_of(parsed(raw))) is .Err(_) }
+
+test "a condition that could reach elsewhere is refused" {
+    for raw in [
+        r#"{"kind":"files-changed","paths":["../secret"]}"#, r#"{"kind":"files-changed","paths":[]}"#, r#"{"kind":"files-changed","paths":["a",1]}"#,
+        r#"{"kind":"branch-commits","ref":"--upload-pack=x"}"#, r#"{"kind":"github-issue","repository":"owner/../x"}"#,
+        r#"{"kind":"github-issue","repository":"owner/name?state=open"}"#,
+        r#"{"kind":"remote-branch-commits","provider":"gitea","host":"-x","repository":"a/b","ref":"m"}"#,
+        r#"{"kind":"repository-activity","provider":"github","host":"github.com","repository":"a/b"}"#,
+        r#"{"kind":"repository-activity","provider":"github","host":"github.com","repository":"a/b","event":"issue-created","activity":"all"}"#,
+        r#"{"kind":"unknown"}"#,
+    ] { assert refused_condition(raw) }
+    for raw in [
+        r#"{"kind":"files-changed","paths":["src/a b.txt"]}"#, r#"{"kind":"branch-commits","ref":"refs/heads/main"}"#, r#"{"kind":"github-notification"}"#,
+        r#"{"kind":"repository-activity","provider":"gitlab","host":"forge.example:8080","repository":"a/b/c","activity":"all"}"#,
+    ] { assert !refused_condition(raw) }
+}
+
+priv layer Silent: Forge { fn read(repo: cn.server.extensions.Repository, route: str) -> Result<cn.server.extensions.ForgeReply, str> { .Err("sign_in") } }
+
+fn dated(body: str) -> cn.server.extensions.ForgeReply {
+    let headers: Map<str, str> = Map.new()
+    headers.insert("date", "Wed, 23 Dec 2026 10:00:30 GMT")
+    cn.server.extensions.ForgeReply { status: 200, headers, body: std.slice.to_vec(body), access: "cli" }
+}
+
+/// Answers each route it knows, dated as the list says.
+priv layer Listed(answers: Vec<(str, str)>): Forge {
+    fn read(repo: cn.server.extensions.Repository, route: str) -> Result<cn.server.extensions.ForgeReply, str> {
+        for a in answers { if route.starts_with(a.0) {
+            return .Ok(dated(a.1))
+        } }
+        .Err("unavailable")
+    }
+}
+
+test "files show a change only after a first look" {
+    provide { std.sys.Host, cn.server.fs_util.Native, Silent } {
+        let t = std.r#test.TempDir.with_prefix("cn-conditions")?
+        defer t.close_quiet()
+        let git = cn.server.git_exec.Git.new([])
+        defer git.close()
+        let files = parsed(r#"{"kind":"files-changed","paths":["later.txt","a.txt"]}"#)
+        std.sys.write_text(std.path.join(t.path(), "a.txt"), "1")?
+        let first = look_at(git, t.path(), files, .None)?
+        assert first.event.is_none() && look_at(git, t.path(), files, .Some(first.seen.clone()))?.event.is_none()
+        std.sys.write_text(std.path.join(t.path(), "later.txt"), "")?
+        let second = look_at(git, t.path(), files, .Some(first.seen.clone()))?
+        assert second.event == .Some("files changed (later.txt, a.txt)")
+        assert (try look_at(git, std.path.join(t.path(), "gone"), files, .Some(second.seen))) is .Err(_)
+        let why = try look_at(git, t.path(), parsed(r#"{"kind":"repository-activity","provider":"github","host":"Git.Example","repository":"a/b","activity":"all"}"#), .None)
+        assert why is .Err(e) && e.message() == "Sign in to git.example to read it"
+    }
+}
+
+test "the activity of a repository keeps one starting point per list" {
+    let rows = r#"[{"number":7,"updated_at":"2026-12-23T10:00:20Z"}]"#
+    provide { std.sys.Host, cn.server.fs_util.Native, Listed([("repos/a/b/issues?", rows), ("repos/a/b/pulls?", "[]"), ("repos/a/b/releases?", r#"[{"tag_name":"v2","published_at":"2026-12-23T10:00:25Z"}]"#)]) } {
+        let git = cn.server.git_exec.Git.new([])
+        defer git.close()
+        let all = parsed(r#"{"kind":"repository-activity","provider":"github","host":"github.com","repository":"a/b","activity":"all"}"#)
+        assert std.json.encode(look_at(git, "", all, .None)?.seen) == r#"[{"at":1798020030000,"ids":[]},{"at":1798020030000,"ids":[]},{"at":1798020030000,"ids":[]}]"#
+        let later = look_at(git, "", all, .Some(parsed(r#"[{"at":1798020010000,"ids":[]},{"at":1798020010000,"ids":[]},{"at":1798020010000,"ids":[]}]"#)))?
+        assert later.event == .Some("1 issue activity in a/b: #7; 1 releases in a/b: #v2")
+    }
+}
+
+priv fn merge(number: u64, login: str, merged: str, updated: str) -> std.json.Value {
+    parsed("{\"number\":$number,\"user\":{\"login\":\"$login\"},\"merged_at\":${if merged.is_empty() { "null" } else { "\"2026-12-23T10:00:${merged}Z\"" }},\"updated_at\":\"2026-12-23T10:00:${updated}Z\"}")
+}
+priv fn looked(feed: Feed, before: Option<std.json.Value>, now: str, rows: Vec<std.json.Value>) -> (Shown, bool) {
+    let t = Tally.new(before, instant("2026-12-23T10:00:${now}Z") ?? 0)
+    let over = t.read(feed, rows)
+    (t.shown(feed, "", false), over)
+}
+
+test "each event counts once even within one second" {
+    let feed = events_feed(condition_of(parsed(r#"{"kind":"repository-activity","provider":"github","host":"github.com","repository":"a/b","event":"pull-request-merged","author":"@Ana"}"#))?)
+    // The first look starts from now, whatever was merged before, and remembers this very second.
+    let first = looked(feed, .None, "10", [merge(1, "ana", "10", "10")]).0
+    assert first.event.is_none()
+    let all: Vec<std.json.Value> = [
+        merge(4, "ana", "21", "21"), merge(3, "bob", "15", "15"), merge(5, "ana", "", "12"), merge(2, "ana", "10", "10"),
+        merge(1, "ana", "10", "10"), merge(9, "ana", "01", "09"),
+    ]
+    let second = looked(feed, .Some(first.seen), "20", all)
+    assert second.0.event == .Some("1 pull requests merged: #2") && second.1
+    let third = looked(feed, .Some(second.0.seen), "30", all).0
+    assert third.event == .Some("1 pull requests merged: #4")
+    let last = looked(feed, .Some(third.seen.clone()), "30", all).0
+    assert last.event.is_none() && last.seen == third.seen
+}

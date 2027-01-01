@@ -1,0 +1,30 @@
+/// What the running server reads and changes around the Missions.
+namespace cn.server.missions
+
+test "the tools are allowed after the mark of the plugin, before the rules of the user" {
+    let mark = r#"{"action":"codenomad_mission_tick","resource":"*","effect":"allow"}"#
+    let edit = r#"{"action":"missions","resource":"*","effect":"deny"}"#
+    let tool = r#"{"action":"missions","resource":"*","effect":"allow"}"#
+    assert canonical(list(allowed(items(parsed("[$mark,$edit]")), ["missions"]) ?? [])) == canonical(parsed("[$mark,$tool,$edit]"))
+    // Already there, in a conversation the plugin did not make, or rules this server cannot read: left alone.
+    for raw in ["[$mark,$tool]", "[$edit]", "[$mark,{\"action\":\"missions\"}]", "[]"] { assert allowed(items(parsed(raw)), ["missions"]).is_none() }
+}
+
+test "the checkouts of a repository hold the one deleted without Git" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let t = std.r#test.TempDir.with_prefix("cn-missions")?
+        defer t.close_quiet()
+        let repo = cn.server.git_exec.repository(t.path(), "repo")?
+        let _ = cn.server.git_exec.fixture_git(repo, ["commit", "--allow-empty", "-m", "a"])?
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let (kept, gone) = (cn.server.fs_util.join(base, "kept"), cn.server.fs_util.join(base, "gone"))
+        for folder in [kept.clone(), gone.clone()] { let _ = cn.server.git_exec.fixture_git(repo, ["worktree", "add", "--detach", folder.clone()])? }
+        std.sys.Fs.remove_tree(gone)?
+        let git = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer git.close()
+        let common = match cn.server.worktrees.discover(git, kept)? { .Some(found) => found.common.clone(), .None => "" }
+        let listed = [folder_key(folder) for folder in registered(git, common)]
+        assert listed.len() == 3
+        for folder in [repo, kept, gone] { assert listed.contains(folder_key(folder)) }
+    }
+}

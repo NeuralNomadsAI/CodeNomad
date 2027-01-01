@@ -1,0 +1,85 @@
+/// What an older CodeNomad left, in the running server.
+namespace cn.server.missions
+
+priv fn variable(app: cn.server.App, name: str) -> Option<str> {
+    for v in app.launch.env { if (if std.os.windows() { v.0.eq_ignore_ascii_case(name) } else { v.0 == name }) && !v.1.is_empty() { return .Some(v.1.clone()) } }
+    .None
+}
+
+/// The environment `main` read, for what reads it from a task.
+priv fn environment(app: cn.server.App) -> std.sys.EnvMap {
+    std.sys.EnvMap.from([v.clone() for v in app.launch.env if !v.0.is_empty() && !v.0.starts_with("=")]) ?? std.sys.EnvMap.empty()
+}
+
+priv fn bridges(app: cn.server.App) -> str { cn.server.older_install.bridges_folder(app.launch.env.view_of()) }
+
+pub layer Installed.Served(app: cn.server.App): Installed needs { cn.server.Machine } {
+    // Until this server replaces the Rust one, trying it must not take the Missions of the installed application.
+    fn takes() -> bool { variable(app, "CODENOMAD_MISSIONS_ENGINE") == .Some("server") }
+    fn older_runs() -> bool { provide { cn.server.older_install.Older.Native(bridges(app)) } { cn.server.older_install.Older.older_runs() } }
+    fn database(endpoint: u64) -> Result<str, str> {
+        match try written(app, endpoint) { .Ok(path) => .Ok(path.clone()), .Err(.Fallback(cause)) => .Err(cause.clone()), .Err(_) => .Err("the server is stopping") }
+    }
+    fn leave(endpoint: u64, missions: bool) -> Result<str, str> {
+        let .Some(link) = link_at(app, endpoint) else { return .Err("OpenCode is not available") }
+        let folder = match try link.e.config_folder() { .Ok(f) => cn.server.fs_util.node_path.Style.host().normalize(f), .Err(e) => return .Err("OpenCode configuration folder unavailable (${e.reason})") }
+        if !cn.server.fs_util.workspace_absolute(folder) { return .Err("OpenCode did not report an absolute configuration folder") }
+        try {
+            provide { cn.server.older_install.Older.Native(bridges(app)) } { cn.server.older_install.leave(folder, missions)? }
+            Result<str, str>.Ok(folder.clone())
+        } catch {
+            cn.server.older_install.Refused.OlderRuns => .Err(cn.server.older_install.OLDER_RUNS)
+            std.sys.IoError { path, .. } => .Err("$path cannot be cleaned")
+        }
+    }
+    fn leave_local(missions: bool) -> Result<Vec<str>, str> {
+        let usual = provide { std.sys.Env.Fixed(environment(app)) } { cn.server.older_install.default_folder() }
+        try {
+            let folders = provide { cn.server.older_install.Older.Native(bridges(app)) } { cn.server.older_install.leave_local(app.launch.data, usual, .None, missions, false)? }
+            Result<Vec<str>, str>.Ok(folders)
+        } catch {
+            cn.server.older_install.Refused.OlderRuns => .Err(cn.server.older_install.OLDER_RUNS)
+            std.sys.IoError { path, .. } => .Err("$path cannot be cleaned")
+        }
+    }
+    fn returned(folders: Vec<str>, missions: bool) -> bool { cn.server.older_install.returned(folders, .None, missions) }
+    fn opened() -> Vec<str> { app.open.state.with({ mut tabs => [word(w.location, "directory") ?? w.path.clone() for w in tabs.store.workspaces] }) }
+}
+
+/// The running OpenCode, for the proof of its database.
+priv layer Daemon(app: cn.server.App): cn.server.sessions.history.Upstream needs { cn.server.Machine } {
+    fn alive(daemon: cn.server.sessions.history.Daemon) -> bool {
+        app.opencode.is_current(daemon.generation) && cn.server.memory.lookup(daemon.pid.to_i64()) != .Dead
+    }
+    fn write_space(daemon: cn.server.sessions.history.Daemon, space: str, key: str, value: str) -> i64 fails { cn.server.sessions.history.Stop } {
+        let failed = cn.server.sessions.history.Stop.Fallback("proof_write_failed")
+        let .Some(link) = link_at(app, daemon.generation) else { fail failed }
+        let body = object([("changes", list([object([("space", text(space)), ("key", text(key)), ("value", text(value))])]))])
+        let r = link.e.fetch(cn.server.opencode_wire.json_call(.Post, "/api/experimental/space/write", std.json.encode(body)).within(30_000), 65_536) catch { _ => fail failed }
+        if r.status is 404 | 405 { fail cn.server.sessions.history.Stop.Fallback(cn.server.sessions.history.NO_ROUTE) }
+        if !r.ok() { fail failed }
+        let spaces = rows(parsed(r.text()), "spaces")
+        if spaces.is_empty() { fail failed }
+        look(spaces[0], "revision").as_i64() ?? fail failed
+    }
+}
+priv layer Going(app: cn.server.App): cn.server.sessions.history.Cancel { fn requested() -> bool { app.stops() } }
+
+priv fn unproven(why: str) -> cn.server.sessions.history.Stop { .Fallback(why.clone()) }
+
+/// The database this OpenCode writes: among those it could, the one that receives a value it was just given.
+priv fn written(app: cn.server.App, endpoint: u64) -> str needs { cn.server.Machine } fails { cn.server.sessions.history.Stop } {
+    let .Some(link) = link_at(app, endpoint) else { fail unproven("daemon_not_alive") }
+    if !cn.server.sessions.history.is_loopback_url(link.e.url) { fail unproven("non_local_or_unattested_endpoint") }
+    if link.e.pid == 0 { fail unproven("no_local_daemon_lifecycle") }
+    let channel = cn.server.sessions.history.channel_of(link.e.version) ?? fail unproven("unknown_channel")
+    let daemon = cn.server.sessions.history.Daemon { url: link.e.url.clone(), pid: link.e.pid, version: link.e.version.clone(), generation: link.id }
+    let env = cn.server.opencode.Host.of(app.launch).daemon_environment() catch { _ => fail unproven("daemon_env_unavailable") }
+    let (usual, named) = cn.server.sessions.history.candidates(env, variable(app, "OPENCODE_DB"), channel)?
+    let files: Vec<cn.server.sessions.history.Candidate> = [usual]
+    if named is .Some(n) { files.push(n.clone()) }
+    for f in files { if app.missions.proven.with({ mut b => b.is_proven(daemon, f.path, f.file) }) { return f.path.clone() } }
+    let at = provide { Daemon(app), Going(app) } { cn.server.sessions.history.prove(daemon, files)? }
+    app.missions.proven.with({ mut b => b.prove(daemon, files[at].path, files[at].file) })
+    files[at].path.clone()
+}

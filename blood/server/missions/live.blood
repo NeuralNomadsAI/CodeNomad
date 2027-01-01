@@ -1,0 +1,176 @@
+/// The Missions of the running server: what they ask of it, their tools in OpenCode, and the life of their loops.
+namespace cn.server.missions
+
+pub struct Area {
+    pub missions: Missions
+    /// The folders where OpenCode's models have the tools named `missions`.
+    pub links: cn.server.tool_link.Links
+    /// The databases that running OpenCodes were seen to write.
+    priv proven: std.sync.Mutex<cn.server.sessions.history.Bindings>
+}
+
+pub fn Area.new(launch: cn.server.Launch) -> Area {
+    Area { missions: Missions.new(launch.data, launch.scope()), links: cn.server.tool_link.Links.new(), proven: std.sync.Mutex.new(cn.server.sessions.history.Bindings.new()) }
+}
+
+pub fn Area.close(move a: Area) needs { cn.sqlite.Sqlite } {
+    let Area { missions, links, proven } = move a
+    missions.close()
+    links.close()
+    let _ = proven.into_inner()
+}
+
+/// Until the server stops.
+pub fn run(app: cn.server.App) needs { cn.server.Machine } {
+    app.missions.links.replace(items(all_tools()))
+    scope {
+        let linked = fork { provide { Tools(app) } { app.missions.links.run(app) } }
+        provide { Host.Served(app), cn.server.direct.Host.Served(app), Installed.Served(app) } { app.missions.missions.run() }
+        app.missions.links.stop()
+        linked.join_ok()
+    }
+}
+
+pub fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    provide { Host.Served(app), cn.server.direct.Host.Served(app) } { route(app.missions.missions, mut ex)? }
+}
+
+/// The MCP server of the agents. A call given up by OpenCode still finishes: its change is whole.
+layer Tools(app: cn.server.App): cn.server.tool_link.Served needs { cn.server.Machine } {
+    fn name() -> str { "missions" }
+    fn at_once() -> u64 { 1 }
+    fn call(params: std.json.Value, cancel: std.tasks.CancelSource) -> std.json.Value {
+        provide { Host.Served(app), cn.server.direct.Host.Served(app) } { app.missions.missions.answer(cn.server.tool_link.caller(params), params) }
+    }
+}
+
+priv fn link_at(app: cn.server.App, endpoint: u64) -> Option<cn.server.opencode.Link> {
+    let link = app.opencode.link()?
+    if link.id == endpoint { .Some(link) } else { .None }
+}
+
+pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
+    fn stopping() -> bool { app.stops() }
+    fn pause(ns: u64) -> bool { app.pause(ns) }
+    fn principal() -> cn.server.direct.Caller { cn.server.direct.SERVER }
+    fn connected() -> Option<u64> { .Some((app.opencode.link()?).id) }
+    fn window(id: str) -> Option<Window> {
+        app.open.state.with({ mut tabs =>
+            for w in tabs.store.workspaces {
+                if w.id == id {
+                    return .Some(Window { id: id.clone(), path: w.path.clone(), created: w.created_at.clone(), directory: said(w.location, "directory"), display: tabs.fence.capture_display(w.path) })
+                }
+            }
+            .None
+        })
+    }
+    fn shown(display: cn.server.worktrees.Display, path: str) -> bool { app.open.state.with({ mut tabs => tabs.fence.still_shown(display, path) }) }
+    fn window_of(folder: str) -> Option<str> { cn.server.tool_link.tab_of(app, folder) ?? .None }
+    fn open_project(directory: str) -> Option<str> { cn.server.workspaces.open(app, directory) }
+    fn link(folders: Vec<str>) {
+        // A conversation at work is only looked for while the Missions run.
+        app.tools.for_missions(switched_on(app.missions.missions.data))
+        app.missions.links.keep(folders)
+    }
+    fn linked(folder: str) -> bool { app.missions.links.listed(folder) == .Some(true) }
+    fn places(endpoint: u64) -> Vec<str> {
+        match link_at(app, endpoint) { .Some(link) => cn.server.tool_link.inside(app, link), .None => [] }
+    }
+    fn allow_tools(endpoint: u64, session: str, actions: Vec<str>) -> Option<str> {
+        match try allow(app, endpoint, session, actions) { .Ok(_) => .None, .Err(e) => .Some(e.message()) }
+    }
+    fn tell(event: str) { app.feed.tell(app, event) }
+    fn defaults() -> std.json.Value {
+        let ui = app.settings.raw_config_owner("ui") catch { _ => return .Null }
+        look(look(ui, "settings"), "missionProfileDefaults")
+    }
+    fn look(directory: str, condition: std.json.Value, seen: Option<std.json.Value>) -> Result<Shown, str> {
+        match (provide { Forge.SignedIn(app) } { try look_at(app.git, directory, condition, seen) }) { .Ok(s) => .Ok(s.clone()), .Err(e) => .Err(e.message()) }
+    }
+    fn refuses(condition: std.json.Value) -> Option<str> { match try condition_of(condition) { .Ok(_) => .None, .Err(e) => .Some(e.message()) } }
+    fn common_directory(folder: str) -> Option<str> {
+        match try cn.server.worktrees.discover(app.git, folder) { .Ok(.Some(d)) => .Some(d.common.clone()), _ => .None }
+    }
+    fn checkouts(common: str) -> Vec<str> { registered(app.git, common) }
+    fn warn(text: str) { app.log.write(.Warn, "missions", text) }
+    fn info(text: str) { app.log.write(.Info, "missions", text) }
+}
+
+// ---- The conversations the plugin made
+
+/// The plugin allowed it in its own conversations only.
+priv const MARK: str = "codenomad_mission_tick"
+
+priv fn allows(rule: std.json.Value, action: str) -> bool { is(rule, "effect", "allow") && is(rule, "action", action) && is(rule, "resource", "*") }
+priv fn is_rule(rule: std.json.Value) -> bool {
+    rule is .Object { keys, .. } && keys.len() == 3 && word(rule, "action").is_some() && word(rule, "resource").is_some() && said(rule, "effect") is "allow" | "ask" | "deny"
+}
+
+/// Its rules with the missing tools after the mark: those the user added later still decide. None when nothing changes.
+fn allowed(rules: Vec<std.json.Value>, actions: Vec<str>) -> Option<Vec<std.json.Value>> {
+    if !rules.all({ r => is_rule(r) }) { return .None }
+    let mark = 0u64
+    while mark < rules.len() && !allows(rules[mark], MARK) { mark += 1 }
+    if mark == rules.len() { return .None }
+    let out = rules[..mark + 1].to_vec()
+    for action in actions {
+        if !rules.any({ r => allows(r, action) }) { out.push(object([("action", text(action)), ("resource", text("*")), ("effect", text("allow"))])) }
+    }
+    if out.len() == mark + 1 { return .None }
+    for r in rules[mark + 1..] { out.push(r.clone()) }
+    .Some(out)
+}
+
+priv fn allow(app: cn.server.App, endpoint: u64, session: str, actions: Vec<str>) needs { cn.server.Machine } fails { cn.missions.Error } {
+    let gone = waits("the permissions of its conversation are unavailable")
+    let .Some(link) = link_at(app, endpoint) else { fail gone }
+    // One writer of these rules at a time, whoever it is.
+    let key = "permission-mode\n$session"
+    let until = std.sys.Clock.now() + 30_000_000_000
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
+        if std.sys.Clock.now() > until || !app.pause(20_000_000) { fail gone }
+    }
+    defer app.open.state.with({ mut tabs => tabs.fence.unlock(key) })
+    let before = look(parsed(link.e.record(session, cn.server.opencode_wire.Budget.new()) catch { _ => fail gone }), "permissions")
+    let .Some(rules) = allowed(items(before), actions) else { return }
+    let wanted = list(move rules)
+    let call = cn.server.opencode_wire.json_call(.Patch, "/api/session/$session", std.json.encode(object([("permissions", wanted.clone())])))
+    // A lost answer may have changed them: only what is read back counts.
+    let _ = try link.e.fetch(call.within(15_000), 65_536)
+    let after = look(parsed(link.e.record(session, cn.server.opencode_wire.Budget.new()) catch { _ => fail gone }), "permissions")
+    if canonical(after) != canonical(wanted) { fail waits("the permissions of its conversation changed meanwhile") }
+}
+
+// ---- The checkouts of a repository
+
+priv const MOST_CHECKOUTS: u64 = 512
+
+priv fn belongs(git: cn.server.git_exec.Git, dir: str, common: str) -> bool needs { cn.server.git_exec.Machine } {
+    (try cn.server.worktrees.discover(git, dir)) is .Ok(.Some(d)) && d.common == common
+}
+
+/// Registered under this Git common directory, its main one included. A folder that is there must still belong to it;
+/// one that was deleted without Git stays listed.
+fn registered(git: cn.server.git_exec.Git, common: str) -> Vec<str> needs { cn.server.git_exec.Machine } {
+    let out: Vec<str> = []
+    if cn.server.fs_util.split_leaf(common) is .Some(at) { if at.1.eq_ignore_ascii_case(".git") && belongs(git, at.0, common) { out.push(at.0.clone()) } }
+    let entries = std.sys.Fs.list(std.path.join(common, "worktrees")) catch { _ => return out }
+    for i in 0..std.num.min(entries.len(), MOST_CHECKOUTS) {
+        let entry = entries[i].clone()
+        if !(entry.kind is .Dir) { continue }
+        let admin = std.path.join(std.path.join(common, "worktrees"), entry.name)
+        let .Some(line) = cn.server.git_exec.small(std.path.join(admin, "gitdir")) else { continue }
+        let .Some(file) = cn.server.git_exec.resolve_git_pointer(admin, line.trim()) else { continue }
+        let .Some(at) = cn.server.fs_util.split_leaf(cn.server.fs_util.node_path.Style.host().normalize(file)) else { continue }
+        if !at.1.eq_ignore_ascii_case(".git") { continue }
+        match try std.sys.Fs.lstat(at.0) {
+            .Ok(_) => if belongs(git, at.0, common) {
+                let real = cn.server.fs_util.canonicalize(at.0) ?? at.0.clone()
+                if real != at.0 { out.push(real) }
+                out.push(at.0.clone())
+            }
+            .Err(e) => if e.kind is .NotFound { out.push(at.0.clone()) }
+        }
+    }
+    out
+}

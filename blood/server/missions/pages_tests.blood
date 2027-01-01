@@ -1,0 +1,26 @@
+/// A busy list is read page by page, as each forge names them.
+namespace cn.server.missions
+
+/// Full pages of events newer than any look; answers only the requests it is meant to get.
+priv layer Busy(routes: Vec<str>): Forge {
+    fn read(repo: cn.server.extensions.Repository, route: str) -> Result<cn.server.extensions.ForgeReply, str> {
+        let at = 0u64
+        while at < routes.len() && routes[at] != route { at += 1 }
+        if at == routes.len() { return .Err("unavailable") }
+        let rows: Vec<str> = ["{\"number\":${at * 50 + i},\"created_at\":\"2026-12-23T10:00:20Z\"}" for i in 0..50u64]
+        .Ok(dated("[${std.text.join(rows, ",")}]"))
+    }
+}
+
+test "a long list is read by pages, then counted as many" {
+    let before = parsed(r#"{"at":1798020010000,"ids":[]}"#)
+    for (provider, list, size) in [("github", "repos/a/b/pulls?state=all&sort=created&direction=desc", "per_page"), ("gitea", "repos/a/b/pulls?state=all&sort=recentupdate", "limit")] {
+        let routes: Vec<str> = ["$list&$size=50&page=$page" for page in 1..=4u64]
+        provide { std.sys.Host, cn.server.fs_util.Native, Busy(routes) } {
+            let git = cn.server.git_exec.Git.new([])
+            defer git.close()
+            let asked = parsed("{\"kind\":\"repository-activity\",\"provider\":\"$provider\",\"host\":\"github.com\",\"repository\":\"a/b\",\"event\":\"pull-request-opened\"}")
+            assert look_at(git, "", asked, .Some(before.clone()))?.event == .Some("many pull requests opened in a/b")
+        }
+    }
+}

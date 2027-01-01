@@ -263,7 +263,7 @@ pub fn forge_read(repo: Repository, route: str, env: [(str, str)]) -> Result<For
     }
     let .Some(got) = move sent else { return .Err("unavailable") }
     let headers: Map<str, str> = Map.new()
-    for name in ["x-ratelimit-remaining", "x-total", "x-total-count", "x-next-page", "link"] {
+    for name in ["date", "x-ratelimit-remaining", "x-total", "x-total-count", "x-next-page", "link"] {
         if got.header(name) is .Some(value) { headers.insert(name.clone(), value.clone()) }
     }
     .Ok(ForgeReply { status: got.status.to_u64(), headers, body: got.bytes().to_vec(), access: "anonymous" })

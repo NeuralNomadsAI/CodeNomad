@@ -10,6 +10,9 @@ const ENDPOINT_LOST: str = "OpenCode endpoint changed before delivery"
 /// Who a `Caller` stands for.
 pub enum Admitted { Password { session: str }, Paired { id: str, epoch: u64 } }
 
+/// The server itself, as the Missions send.
+pub const SERVER: Caller = Caller { id: 0 }
+
 priv struct Held {
     next: u64 = 0
     callers: Map<u64, Admitted> = []
@@ -79,6 +82,7 @@ pub fn Live.follow(l: Live, endpoint: u64, text: str) needs { Host, std.sys.Fs, 
 pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     fn emit(event: str) { app.feed.emit(event.clone()) }
     fn caller_live(caller: Caller) -> bool {
+        if caller.id == SERVER.id { return !app.stops() }
         if app.bridges.caller_live(caller) is .Some(live) { return live }
         match (app.direct.held.with { mut h => h.callers.lookup(caller.id) }) {
             .Some(.Password { session }) => cn.server.auth.admits(app, session),
