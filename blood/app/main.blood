@@ -1,5 +1,5 @@
 /// `cn.app [ADDRESS]`: opens the window on the server at ADDRESS, else on this application's
-/// own.
+/// own, else on the one this device is paired with.
 namespace cn.app.main
 
 pub fn main() -> u8 {
@@ -19,6 +19,7 @@ pub fn main() -> u8 {
                 owner = cn.host.second_launch.Owner.open(claim)
             }
             let held: Option<std.sys.Fs.Lock> = if profile is .Some(p) { p.hold() } else { .None }
+            let address: Option<str> = if std.sys.Env.arg(0) is .Some(given) { .Some(given.clone()) } else if profile is .Some(p) { paired_with(p) } else { .None }
             let bus = cn.app.Bus.new()
             let (code, again) = scope {
                 let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -29,10 +30,10 @@ pub fn main() -> u8 {
                 workers.push_linear(fork { toast_clicks(bus) })
                 workers.push_linear(fork { follow_look(bus) })
                 let launches = fork { answer_launches(owner) }
-                let server = fork { if local { keep_server(bus) } }
+                let server = fork { if address is .None { keep_server(bus) } }
                 let writer = fork { bus.serve_ordered() }
                 let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
-                let code = window(bus, owner, mut a)
+                let code = window(bus, owner, address, mut a)
                 // Written at once: the server can keep a worker waiting.
                 a.stop()
                 bus.flush(mut a)
@@ -74,6 +75,13 @@ priv fn toast_clicks(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.notifications
 /// Brings the window forward for another launch of this profile, until the owner stops.
 priv fn answer_launches(owner: Option<cn.host.second_launch.Owner>) needs { cn.host.second_launch.LaunchSys, cn.host.window.WindowSys } {
     if owner is .Some(o) { o.serve { _ => { let _ = cn.host.window.raise_window(cn.app.TITLE) } } }
+}
+
+/// The server this device is paired with, when the application comes without one of its own.
+priv fn paired_with(p: cn.app.platform.data_profiles.Profile) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if cn.app.platform.boot.own_server() is .Some(_) { return .None }
+    let store = cn.app.platform.storage.Store.open(p.state_dir()) catch { _ => return .None }
+    if cn.app.link.saved_pairing(store) is .Some(saved) { .Some(saved.origin.clone()) } else { .None }
 }
 
 /// Keeps this application's own server, and tells the link area what becomes of it.
@@ -144,7 +152,7 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let profile = profile()
@@ -222,8 +230,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
         bus.host.store(r.window_handle(front), .Release)
         if first {
             first = false
-            if std.sys.Env.arg(0) is .Some(address) {
-                let _ = r.send(mut a, front, .In { tab: 0, msg: .Link { msg: .Connect { address } } }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
+            if address is .Some(address) {
+                let _ = r.send(mut a, front, .In { tab: 0, msg: .Link { msg: .Connect { address: address.clone() } } }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
             }
         }
         let more = bus.exchange(mut a) { mut a, move m =>

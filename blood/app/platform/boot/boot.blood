@@ -74,10 +74,14 @@ pub fn renew_session() -> Option<cn.client.Backend> needs { std.sys.Env, std.sys
     }
 }
 
+/// The program of this application's own server.
+pub fn own_server() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let application = try { std.sys.Process.self_path()? } catch { _ => "" }
+    cn.app.platform.host.find_server(std.sys.Env.var("CODENOMAD_BLOOD_SERVER") ?? "", application)
+}
+
 fn plan() -> cn.app.platform.host.LaunchConfig needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { cn.app.platform.host.Error } {
     let chosen = profile()?
-    let application = try { std.sys.Process.self_path()? } catch { _ => "" }
-    let server = cn.app.platform.host.find_server(std.sys.Env.var("CODENOMAD_BLOOD_SERVER") ?? "", application)
-        ?? fail refused("Desktop server executable unavailable")
+    let server = own_server() ?? fail refused("Desktop server executable unavailable")
     cn.app.platform.host.LaunchConfig.desktop(server, chosen, std.sys.Env.vars())?
 }
