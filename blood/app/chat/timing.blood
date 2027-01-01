@@ -46,7 +46,7 @@ pub fn main() -> u8 {
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => () } }
 
-priv fn report(what: str, move times: Vec<u64>) needs { std.sys.Stdio } {
+fn report(what: str, move times: Vec<u64>) needs { std.sys.Stdio } {
     times.sort_u64()
     let n = times.len()
     say("$what: middle ${times[n / 2] / 1000}, 99% ${times[n * 99 / 100] / 1000}, worst ${times[n - 1] / 1000}")
@@ -55,18 +55,18 @@ priv fn report(what: str, move times: Vec<u64>) needs { std.sys.Stdio } {
 /// An update alone, without the picture `Rig.tell` draws.
 priv fn change(mut r: cn.app.testing.Rig, move msg: cn.app.chat.Msg) { send(mut r, .Chat { msg }) }
 
-priv fn send(mut r: cn.app.testing.Rig, move msg: cn.app.AreaMsg) {
+fn send(mut r: cn.app.testing.Rig, move msg: cn.app.AreaMsg) {
     let cmds = ui.Cmds.new<cn.app.Msg>()
     cn.app.update(mut r.app, .In { tab: r.tab().project.tab, msg }, mut cmds)
 }
 
-priv fn live(mut r: cn.app.testing.Rig, native: str, more: str) {
+fn live(mut r: cn.app.testing.Rig, native: str, more: str) {
     let v = std.json.Value.parse("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"created\":1,\"data\":{\"sessionID\":\"ses_1\",\"assistantMessageID\":\"msg_new\",\"ordinal\":0$more}}}") catch { _ => std.json.Value.Null }
     let cmds = ui.Cmds.new<cn.app.Msg>()
     cn.app.tell(mut r.app, .Server { topic: "", workspace: "ws1", data: v }, mut cmds)
 }
 
-priv fn frame(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64) needs { ui.WindowHost } {
+fn frame(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64) needs { ui.WindowHost } {
     let win = r.app.wins[0].id
     for _ in 0..3 {
         let again = r.arrange(host)

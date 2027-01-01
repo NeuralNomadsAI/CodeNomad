@@ -137,6 +137,7 @@ priv fn Menu.fill(mut m: Menu, t: cn.theme.Theme) {
     if m.slash() {
         let all: Vec<Item> = []
         for c in m.offers.commands { if !is_own(c.name) { all.push(.Command { name: c.name.clone(), detail: c.description.clone(), own: false }) } }
+        all.push(.Command { name: "btw", detail: t.tr("promptInput.btw.commandDescription").to_owned(), own: true })
         all.push(.Command { name: "compact", detail: t.tr("commands.compactSession.description").to_owned(), own: true })
         all.push(.Command { name: "undo", detail: t.tr("commands.undoLastMessage.description").to_owned(), own: true })
         all.push(.Command { name: "redo", detail: t.tr("commands.redoLastMessage.description").to_owned(), own: true })

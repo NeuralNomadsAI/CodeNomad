@@ -9,6 +9,7 @@ pub const READY: bool = true
 /// What the server holds of a conversation is asked again that often when it can't be read.
 const RETRY_MS: i64 = 2000
 const MAX_TRIES: u64 = 5
+const SETTLE_MS: i64 = 300
 const MIN_H: f32 = 104.0
 
 pub struct State {
@@ -24,6 +25,8 @@ pub struct State {
     n: u64 = 0
     last: u64 = 0
     ctl: Controls = Controls {}
+    /// The agents and the models changed since they were read.
+    dated: bool = false
     /// Chosen before there is a conversation.
     agent: Option<str> = .None
     model: Option<std.json.Value> = .None
@@ -50,6 +53,7 @@ pub struct State {
     inserts: Vec<(str, bool)> = []
     /// What Keep as draft found, for an attempt.
     check: Option<(str, Check)> = .None
+    aside: Aside = Aside {}
     // Its drafts on disk: see `saved`.
     recall: Recall = .Waiting
     /// A save is about to start.
@@ -79,9 +83,11 @@ pub enum Msg {
     Move { at: u64 }
     Choose { key: str }
     KeepDraft
+    Aside { msg: AsideMsg }
     // From `work`.
     Read { read: u64, snap: cn.client.agent_api.Snapshot, lists: Option<Lists>, seen: Vec<str> }
     Again { read: u64 }
+    Reread
     Offered { session: str, offers: Offers }
     Search { read: u64 }
     Found { session: str, read: u64, files: Option<Vec<cn.client.prompt_catalogue.ProjectMatch>> }
@@ -148,6 +154,9 @@ pub fn State.can_send(s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
     if cx.link != .Online || s.ctl.changing || s.compacting || !d.sendable() { return false }
     // A list being typed in answers Enter itself.
     if s.menu.open() && !s.menu.rows.is_empty() { return false }
+    // These are about a conversation, and never a prompt.
+    if !d.shell && aside_from(d.text) is .Some(from) { return !here(p).is_empty() && d.args(from) is .Some(asked) && (asked.trim().is_empty() || !s.aside.busy) }
+    if own(d) is .Some(_) && here(p).is_empty() { return false }
     if s.kind(d) is .Some(k) { !s.slots[i].blocks(k) && (k == .Prompt || !here(p).is_empty()) } else { false }
 }
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -156,6 +165,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Typing { ev } => s.typed.push(ev)
         .Send { other } => s.send(cx, p, other, mut fx)
         .Escape => s.escaped(cx, p, mut fx)
+        .Aside { msg } => s.aside_said(cx, p, msg, mut fx)
         .Take { at } => s.take = .Some((at, false, false))
         .Unpart { at } => {
             let i = s.slot(here(p))
@@ -205,13 +215,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Chosen { session, snap, ok: _ } => if session == here(p) {
             s.ctl.changing = false
-            if move snap is .Some(now) { s.ctl.snap = now }
+            if move snap is .Some(now) {
+                // Until the next read says which model it runs without one of its own.
+                if now.current is .None { now.current = s.ctl.snap.current.clone() }
+                s.ctl.snap = now
+            }
             s.refresh(p, mut fx)
         }
         .Read { read, snap, lists, seen } => if read == s.read {
             let session = here(p)
             let snap_known = snap.session_known || session.is_empty()
             if move lists is .Some(l) {
+                s.dated = false
                 s.ctl.directory = l.directory.clone()
                 s.ctl.agents = l.agents.clone()
                 s.ctl.models = l.models.clone()
@@ -233,6 +248,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
         }
         .Again { read } => if read == s.read { s.refresh(p, mut fx) }
+        .Reread => s.refresh(p, mut fx)
         .Created { n, session } => {
             let i = s.slot("")
             if s.slots[i].out is .Some(o) && o.n == n {
@@ -356,6 +372,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.compacting = false
             s.escape = 0
             s.menu.close()
+            // What an event asks for is not in this area's name.
+            fx.send(.Aside { msg: .Forget })
             s.slots.retain { x => !x.is_free() || x.out is .Some(_) || x.rev != x.kept }
             s.refresh(p, mut fx)
         }
@@ -364,6 +382,13 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             // Another window chose.
             let kind = cn.client.str_at(data, "event.type") ?? ""
             if (kind == "session.agent.selected" || kind == "session.model.selected") && !s.ctl.changing && cn.client.str_at(data, "event.data.sessionID") is .Some(id) && id == here(p) { s.refresh(p, mut fx) }
+            // OpenCode loads a project's configuration after it first answers: what was read before is not it.
+            if kind == "model.updated" || kind == "provider.updated" || kind == "agent.updated" || kind == "config.updated" || kind == "plugin.updated" || kind == "models-dev.refreshed" {
+                // They come in bursts.
+                if !s.dated { fx.after(SETTLE_MS, .Reread) }
+                s.dated = true
+            }
+            if kind == "command.updated" || kind == "agent.updated" || kind == "skill.updated" { s.offering = "" }
         }
         _ => ()
     }
@@ -385,7 +410,7 @@ priv fn State.prove(mut s: State, p: cn.app.Project) {
 priv fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.read += 1
     let ids: Vec<str> = if s.find(here(p)) is .Some(i) { [h.id.clone() for h in s.slots[i].holds] } else { [] }
-    fx.run(.Read { read: s.read, session: here(p), directory: p.path.clone(), known: s.ctl.directory.clone(), ids })
+    fx.run(.Read { read: s.read, session: here(p), directory: p.path.clone(), known: if s.dated { "" } else { s.ctl.directory.clone() }, ids })
 }
 
 priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut fx: cn.app.Fx<Msg, Job>) {
@@ -393,7 +418,17 @@ priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, 
     let session = here(p)
     let i = s.slot(session)
     s.why = ""
-    if own(s.slots[i].draft) is .Some(name) && !session.is_empty() {
+    if !s.slots[i].draft.shell && aside_from(s.slots[i].draft.text) is .Some(from) {
+        let question = s.slots[i].draft.args(from) ?? ""
+        s.slots[i].draft.edit("")
+        s.slots[i].draft.parts.retain { x => !(x is .Pasted { .. }) }
+        s.slots[i].touched()
+        s.slots[i].reset += 1
+        s.menu.close()
+        s.launch(session, question, mut fx)
+        return
+    }
+    if own(s.slots[i].draft) is .Some(name) {
         let t: view cn.app.state.Talk = p.data.talk
         let last: Option<str> = .None
         for k in 0..t.shown() { if t.rows[k].role == "user" { last = .Some(t.rows[k].id.clone()) } }
@@ -630,6 +665,7 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.F
         stale = true
     }
     if stale { s.lay() }
+    s.catch_up_aside(cx, p, mut fx)
 }
 
 /// Finds a place for every text, and has the changed ones saved.
@@ -657,6 +693,7 @@ pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.Window
     if first {
         s.host = host
         s.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
+        s.aside.refont()
     }
     let max_h = std.f32.max(std.f32.floor((room.y + room.h) * 0.6), MIN_H)
     // Borders are outside the field.

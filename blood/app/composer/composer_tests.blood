@@ -562,3 +562,74 @@ test "other areas put text and files at the caret" {
         assert r.tab().composer.slots[0].draft.parts == [cn.app.composer.Part.Project { name: "main.rs", path: "./src/main.rs", uri: "file:///repo/demo/src/main.rs", directory: false }]
     }
 }
+
+test "/btw asks on the side: nothing is sent, and only the last question's answer shows, in its conversation" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "/btw why?")
+        press(mut r, .Enter)
+        assert sent(r).is_empty() && shown(r).is_empty()
+        assert r.tab().composer.aside.busy && r.tab().composer.aside.field.text() == "why?"
+        // A second question waits for the first one, and stays in the field.
+        let n = r.tab().composer.aside.n
+        r.input(.Focus { id: input() })
+        write(mut r, "/btw and how?")
+        press(mut r, .Enter)
+        assert shown(r) == "/btw and how?" && r.tab().composer.aside.n == n
+        let window = cn.app.testing.popup(0, "composer").child("aside")
+        r.click(window.child("do").child("cancel"))
+        r.lay()
+        say(mut r, .Aside { msg: .Answered { n, text: "late", why: .None } })
+        assert !r.tab().composer.aside.busy && r.tab().composer.aside.text.is_empty()
+        r.click(window.child("do").child("ask"))
+        r.lay()
+        say(mut r, .Aside { msg: .Answered { n: r.tab().composer.aside.n, text: "Because **it** is.", why: .None } })
+        assert r.shows(window.child("answer"))
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
+        r.lay()
+        assert r.tab().composer.aside.text.is_empty()
+        assert r.app.wins[0].popups.is_empty()
+    }
+}
+
+test "the models are read again, once, when OpenCode says they changed" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        live(mut r, "provider.updated", "")
+        live(mut r, "model.updated", "")
+        say(mut r, .Reread)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Read { known: "", .. } } }) == 1
+        answer(mut r, false, [])
+        assert !r.tab().composer.dated
+    }
+}
+
+test "CodeNomad's own commands are never a first prompt" {
+    provide { ui.WindowHost } {
+        for text in ["/btw why?", "/compact", "/undo"] {
+            let r = open("")
+            write(mut r, text)
+            r.app.tabs[0].composer.menu.close()
+            press(mut r, .Enter)
+            assert sent(r).is_empty() && shown(r) == text
+        }
+    }
+}
+
+test "a conversation without a model of its own shows the one it runs: its agent's, else the default" {
+    let record = "{\"data\":{\"id\":\"ses_a\",\"agent\":\"AGENT\",\"location\":{\"directory\":\"/repo\"},\"time\":{\"created\":1}}}"
+    let root = "/workspaces/ws1/instance/api/"
+    for (agent, want) in [("plan", ("openai", "gpt")), ("build", ("trial", "trial"))] {
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Get, .Exact("${root}session/ses_a"), 200, record.replace("AGENT", agent)))
+            .with_route(http.StubRoute.text(.Get, .Exact("${root}agent"), 200, AGENTS))
+            .with_route(http.StubRoute.text(.Get, .Exact("${root}model/default"), 200, "{\"data\":{\"providerID\":\"trial\",\"id\":\"trial\"}}"))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.Random.Live, cn.client.Api.Live } {
+            let got = ("", "")
+            cn.app.composer.work(.Read { read: 1, session: "ses_a", directory: "/repo", known: "/repo", ids: [] }, backend()?) { move m =>
+                if m is .Read { snap, .. } && snap.current is .Some(now) { got = cn.app.composer.pair(now) }
+            }
+            assert got == want
+        }
+    }
+}

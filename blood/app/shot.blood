@@ -46,6 +46,7 @@ pub fn main() -> u8 {
         if section == "file" || section == "markdown" { reader_sample(mut r, section) }
         if section == "chat" || section == "empty" { cn.app.chat.sample.scene(mut r, section) }
         if section.starts_with("missions") { cn.app.missions.sample(mut r, section) }
+        if section == "btw" { cn.app.composer.sample.btw(mut r) }
         if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
         if section == "status" || section == "notices" {
             r.key(.Escape, ui.Mods {})
@@ -54,6 +55,8 @@ pub fn main() -> u8 {
         let win = if section.starts_with("direct") { cn.app.direct.WINDOW } else { r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id }
         // The host's fonts are measured after a first pass.
         for _ in 0..4 {
+            let cmds = ui.Cmds.new<cn.app.Msg>()
+            r.app.catch_up(mut cmds)
             r.scene.invalidate()
             let kind = r.scene.step_host_with(r.app, mut sh) { a, mut v => cn.app.draw(win, a, mut v) }
             let _ = sh.present_offscreen(mut r.scene, kind, false)

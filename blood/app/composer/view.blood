@@ -3,6 +3,9 @@ namespace cn.app.composer
 
 /// Narrower, the choices drop their "Agent:" and the like.
 const PREFIX_W: f32 = 640.0
+/// Under this width the three choices stand closer, and under the next their names take the room of the arrows.
+const COMPACT_W: f32 = 460.0
+const ARROW_W: f32 = 260.0
 
 pub fn faces() -> cn.richtext.Faces {
     let body = cn.theme.font(.Body)
@@ -137,15 +140,14 @@ priv fn list(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
 priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let h = t.target(cn.theme.CONTROL_H)
-    let prefix = s.field.width >= PREFIX_W
     let (model, there) = s.ctl.model_name()
     let level = if s.ctl.snap.current is .Some(now) { variant(now) } else { "" }
     v.row("bar", ui.Box { h: .Fixed(h), align: .Center, style: v.style(ui.Style { bg: .Some(t.c.surface_chrome) }) }) { mut v =>
         v.grid("choices", ui.Box { h: .Fill }, [.Fr { n: 0.85 }, .Fr { n: 1.35 }, .Fr { n: 0.8 }]) { mut v =>
-            selector(s, t, "agent", .Agent, "agentSelector.trigger.primary", "agent", or(s.ctl.agent_name(), t.tr("agentSelector.none")), prefix, mut v)
+            selector(s, t, "agent", .Agent, "agentSelector.trigger.primary", "agent", or(s.ctl.agent_name(), t.tr("agentSelector.none")), mut v)
             let name = if model.is_empty() { t.tr("modelSelector.none").to_owned() } else if there { model } else { t.fill("modelSelector.unavailableModel", [("model", model)]) }
-            selector(s, t, "model", .Model, "modelSelector.trigger.primary", "model", name, prefix, mut v)
-            selector(s, t, "thinking", .Thinking, "thinkingSelector.label", "variant", or(level, t.tr("thinkingSelector.variant.default")), prefix, mut v)
+            selector(s, t, "model", .Model, "modelSelector.trigger.primary", "model", name, mut v)
+            selector(s, t, "thinking", .Thinking, "thinkingSelector.label", "variant", or(level, t.tr("thinkingSelector.variant.default")), mut v)
         }
         upright(t, "before-stop", mut v)
         square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !running(p), .Stop, mut v)
@@ -161,10 +163,11 @@ priv fn upright(t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
 }
 
 /// `label` is a message like "Agent: {agent}", whose words around the value go in a quieter ink.
-priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, arg: str, value: str, prefix: bool, mut v: ui.View<Msg>) {
+priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, arg: str, value: str, mut v: ui.View<Msg>) {
+    let prefix = s.field.width >= PREFIX_W
     let off = s.ctl.changing || s.ctl.models.is_empty() && s.ctl.agents.is_empty()
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 0.0)
+        pad: ui.Insets.xy(if s.field.width < COMPACT_W { 4.0 } else { 8.0 }, 0.0)
         hover_bg: if off { .None } else { .Some(t.c.surface_hover_overlay) }
         opacity: if off { cn.theme.DISABLED_OPACITY } else { 1.0 }
     })
@@ -178,7 +181,7 @@ priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, 
         }
         cn.theme.cut_label(mut v, "value", value, .Label, t.c.text_primary)
         v.decorative()
-        cn.theme.icon(mut v, "open", .ChevronDown, 12.0, t.c.text_muted)
+        if s.field.width >= ARROW_W { cn.theme.icon(mut v, "open", .ChevronDown, 12.0, t.c.text_muted) }
     }
 }
 
@@ -197,8 +200,12 @@ priv fn square(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, fil
     }
 }
 
-/// The list of agents, models or thinking levels.
-pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
+/// The side question, or the list of agents, models or thinking levels.
+pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    if name == "btw" {
+        s.draw_aside(cx, p, mut v)
+        return
+    }
     let t: view cn.theme.Theme = cx.theme
     let rows = s.rows(cx)
     let n = rows.len()

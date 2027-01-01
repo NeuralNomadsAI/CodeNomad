@@ -1,0 +1,18 @@
+/// What `shot` shows of the composer: a side question with its answer.
+namespace cn.app.composer.sample
+
+pub fn btw(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
+    let tab = r.tab().project.tab
+    r.key(.Escape, ui.Mods {})
+    let agents: Vec<cn.app.composer.Agent> = [cn.app.composer.Agent { id: "build", name: "Build" }]
+    let models: Vec<cn.client.agent_api.Model> = [cn.client.agent_api.Model { included: true, limit: .None, label: "Trial · trial", reference: std.json.Value.parse("{\"providerID\":\"trial\",\"id\":\"trial\"}") catch { _ => std.json.Value.Null } }]
+    let snap = cn.client.agent_api.Snapshot { session_known: true, agent: .Some("build"), current: .Some(models[0].reference.clone()) }
+    r.tell(tab, .Composer { msg: .Read { read: r.tab().composer.read, snap, lists: .Some(cn.app.composer.Lists { directory: "/repo/demo", agents, models }), seen: [] } })
+    r.lay()
+    r.tell(tab, .Composer { msg: .Insert { text: "/btw Why does the list keep its place?" } })
+    r.lay()
+    r.tell(tab, .Composer { msg: .Send { other: false } })
+    r.lay()
+    r.tell(tab, .Composer { msg: .Aside { msg: .Answered { n: r.tab().composer.aside.n, why: .None, text: "Because the line at the **top of the view** is the anchor:\n\n- its page and offset are kept in `list.anchor`\n- a new width lays the pages out again around it\n\n```blood\nlet held = d.hit(0.0, 0.0)\nd.list.scroll_by(d.line_top(held) - kept)\n```" } } })
+    r.lay()
+}

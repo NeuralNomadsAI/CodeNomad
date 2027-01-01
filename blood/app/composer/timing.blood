@@ -1,0 +1,44 @@
+/// `cn.app.composer.timing [MESSAGES]`: from a typed letter to its picture, with the real fonts and no window.
+/// Prints microseconds: the middle and the worst of 600 letters at rest, while an answer is written, then in a long prompt.
+namespace cn.app.composer.timing
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let n = std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 1000
+        let sh = ui.Window.open(1280.0, 800.0, cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
+        defer sh.close()
+        if !sh.is_open() { return 2 }
+        let host = sh.host_text().handle
+        let r = cn.app.testing.Rig.new(1280.0, 800.0)
+        cn.app.chat.timing.send(mut r, .Sidebar { msg: .Open { id: "ses_1" } })
+        cn.app.chat.timing.frame(mut r, mut sh, host)
+        cn.app.chat.timing.send(mut r, cn.app.chat.sample.answer(r, cn.app.chat.sample.long(n)))
+        cn.app.chat.timing.frame(mut r, mut sh, host)
+        cn.app.chat.timing.report("typing, at rest", letters(mut r, mut sh, host, false))
+        cn.app.chat.timing.live(mut r, "session.step.started", "")
+        cn.app.chat.timing.live(mut r, "session.text.started", "")
+        cn.app.chat.timing.report("typing, while an answer is written", letters(mut r, mut sh, host, true))
+        for _ in 0..200 { letter(mut r, "A line of a long prompt, as wide as the field lets it be before it wraps.\n") }
+        cn.app.chat.timing.report("the same, in a prompt of 15,000 letters", letters(mut r, mut sh, host, true))
+        0
+    }
+}
+
+priv fn letter(mut r: cn.app.testing.Rig, text: str) {
+    let ev = ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    cn.app.chat.timing.send(mut r, .Composer { msg: .Typing { ev } })
+}
+
+priv fn letters(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64, writing: bool) -> Vec<u64> needs { ui.WindowHost } {
+    let out: Vec<u64> = []
+    for i in 0..600 {
+        let a = std.perf.now_ns()
+        if writing { for _ in 0..4 { cn.app.chat.timing.live(mut r, "session.text.delta", ",\"delta\":\"some more words \"") } }
+        letter(mut r, if i % 6 == 5 { " " } else { "a" })
+        let cmds = ui.Cmds.new<cn.app.Msg>()
+        r.app.catch_up(mut cmds)
+        cn.app.chat.timing.frame(mut r, mut sh, host)
+        out.push(std.perf.now_ns() - a)
+    }
+    out
+}

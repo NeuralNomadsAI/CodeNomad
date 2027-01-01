@@ -16,6 +16,7 @@ pub enum Job {
     Offers { session: str, directory: str }
     Files { session: str, read: u64, directory: str, words: str }
     Compact { session: str }
+    Aside { n: u64, session: str, question: str }
     ReadPast { folder: str }
     Remember { folder: str, texts: Vec<str> }
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
@@ -45,6 +46,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 let (now, dir) = cn.client.agent_api.read_session(at)
                 snap = now
                 if dir is .Some(d) { folder = d }
+                if snap.session_known && snap.current is .None { snap.current = used_model(b, folder, snap.agent) }
             }
             let lists: Option<Lists> = .None
             if folder != known {
@@ -114,6 +116,14 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let done = try cn.client.btw.compact(b.in_session(session, .None))
             tell(.Compacted { session, ok: done is .Ok(_) })
         }
+        .Aside { n, session, question } => {
+            let said = try cn.client.btw.ask(b.in_session(session, .None), question)
+            tell(.Aside { msg: match said {
+                .Ok(text) => .Answered { n, text: text.clone(), why: .None }
+                .Err(.ServerMessage(why)) => .Answered { n, text: "", why: .Some(why.clone()) }
+                .Err(_) => .Answered { n, text: "", why: .Some("") }
+            } })
+        }
         .ReadPast { folder } => if (try cn.client.prompt_history.read(b.in_session("", .Some(folder.clone())))) is .Ok(d) { tell(.PastRead { folder, entries: d.history().to_vec() }) }
         .Remember { folder, texts } => {
             let ok = remember(b.in_session("", .Some(folder.clone())), texts)
@@ -124,6 +134,23 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             tell(.Checked { session, id, found })
         }
     }
+}
+
+/// What OpenCode runs when the conversation names no model: its agent's, else the configured one.
+priv fn used_model(b: cn.client.Backend, folder: str, agent: Option<str>) -> Option<std.json.Value> needs { cn.client.Api } {
+    if (try cn.client.ask_json(b, cn.client.get(b.instance("agent")).query("location[directory]", folder))) is .Ok(v) {
+        let c = Controls { snap: cn.client.agent_api.Snapshot { agent: agent.clone() }, agents: agents_of(v) }
+        let id = c.agent() ?? ""
+        for a in c.agents {
+            if a.id == id && a.model is .Some(m) {
+                let o = std.json.object()
+                o.push("providerID", .Str(m.0.clone()))
+                o.push("id", .Str(m.1.clone()))
+                return .Some(o.finish())
+            }
+        }
+    }
+    cn.client.catalog.default_model_only(b, cn.client.catalog.Project { id: b.workspace.clone(), path: folder.clone() }, .Some(folder.clone()))
 }
 
 priv fn agent_choices(b: cn.client.Backend, folder: str) -> Option<Vec<cn.client.agent_api.AgentChoice>> needs { cn.client.Api } {
