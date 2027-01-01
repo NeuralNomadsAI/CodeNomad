@@ -249,6 +249,23 @@ test "First and Latest stand under the rail when asked, in place of the transcri
     }
 }
 
+test "a closed group of calls is one mark, a jump to it leaves it closed, and opening it shows each" {
+    provide { ui.WindowHost } {
+        let r = cn.app.chat.tests.open(0, 2)
+        cn.app.chat.tests.put(mut r, cn.app.chat.sample.short())
+        assert railed(r).contains("msg_2:T msg_2:X:read msg_2:T")
+        let tab = r.tab().project.tab
+        let s: view cn.app.timeline.State = r.tab().timeline
+        let at: u64 = 0
+        while at < s.marks.len() && s.marks.at(at).block != .Tool { at += 1 }
+        r.tell(tab, .Timeline { msg: .Jump { at } })
+        r.lay()
+        assert r.tab().chat.cards.open.get_view_str("group-msg_2/call_1") is .None
+        cn.app.chat.tests.tell(mut r, .Tool { msg: .Open { key: "group-msg_2/call_1", open: true } })
+        assert railed(r).contains("msg_2:T msg_2:X:read msg_2:X:grep msg_2:T")
+    }
+}
+
 priv fn hit(session: str, n: u64) -> cn.client.search.Hit {
     cn.client.search.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: .Text, excerpt: "needle $n" }
 }
@@ -381,13 +398,13 @@ pub fn bench_word_10k(mut b: std.perf.Bencher) -> u64 {
         revs.push(1)
     }
     r.app.tabs[0].project.data.talk = cn.app.state.Talk { session: "ses_1", phase: .Ready, rows, revs, rev: 1 }
-    let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project)
+    let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project, r.app.tabs[0].chat)
     let n: u64 = 1
     while b.step() {
         n += 1
         r.app.tabs[0].project.data.talk.revs[99] = n
         r.app.tabs[0].project.data.talk.rev = n
-        let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project)
+        let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project, r.app.tabs[0].chat)
     }
     r.tab().timeline.marks.len()
 }

@@ -293,10 +293,11 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
-    if arrange_rail(mut a.tabs[i], a.cx) is .Some(m) { out.push(.In { tab, msg: .Timeline { msg: m } }) }
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
+    // After the transcript: the rail folds what it folds.
+    if arrange_rail(mut a.tabs[i], a.cx) is .Some(m) { out.push(.In { tab, msg: .Timeline { msg: m } }) }
     if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
@@ -309,7 +310,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     out
 }
 
-priv fn arrange_rail(mut t: Tab, cx: Cx) -> Option<cn.app.timeline.Msg> { cn.app.timeline.arrange(mut t.timeline, cx, t.project) }
+priv fn arrange_rail(mut t: Tab, cx: Cx) -> Option<cn.app.timeline.Msg> { cn.app.timeline.arrange(mut t.timeline, cx, t.project, t.chat) }
 
 priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
     cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, rect)

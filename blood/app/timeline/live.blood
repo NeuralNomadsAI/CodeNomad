@@ -6,6 +6,8 @@ struct Row {
     id: str
     rev: u64
     marks: Vec<Mark>
+    /// The calls the transcript shows, by tool ordinal, under the name groups give them.
+    calls: Vec<(u32, str)> = []
 }
 
 pub struct Live {
@@ -15,6 +17,8 @@ pub struct Live {
     pending: u64 = 0
     /// Every message has to be marked again.
     stale: bool = true
+    /// The closed groups of calls on the transcript: the first call's name, and how many.
+    closed: Vec<(str, u64)> = []
     /// Where each indexed message stands.
     positions: Map<str, u32> = Map.new<str, u32>()
 }
@@ -84,6 +88,45 @@ priv fn marks_of(mut names: Vec<str>, m: cn.client.Message, calls: Vec<str>, fil
     out
 }
 
+priv fn calls_of(m: cn.client.Message, prefs: std.json.Value) -> Vec<(u32, str)> {
+    let out: Vec<(u32, str)> = []
+    let tools: u64 = 0
+    for part in m.parts {
+        if part is .Tool(t) {
+            let ordinal = t.tool_ordinal ?? tools
+            if cn.app.chat.tools.visible(prefs, t) { out.push((ordinal.to_u32(), cn.app.chat.tools.key_of(m.id, t.id))) }
+            tools = ordinal + 1
+        }
+    }
+    out
+}
+
+/// The marks of each resident message, a closed group keeping the first of its calls the rail shows.
+priv fn folded(rows: Vec<Row>, closed: Vec<(str, u64)>) -> Vec<Vec<Mark>> {
+    let out: Vec<Vec<Mark>> = []
+    let left: u64 = 0
+    let shown = false
+    for row in rows {
+        let dropped: Vec<u32> = []
+        for c in row.calls {
+            if left == 0 && closed.find_index({ g => g.0 == "group-${c.1}" }) is .Some(i) {
+                left = closed[i].1
+                shown = false
+            }
+            if left == 0 { continue }
+            left -= 1
+            if row.marks.any({ x => x.block == .Tool && x.ordinal == c.0 && !x.pending }) {
+                if shown { dropped.push(c.0) }
+                shown = true
+            }
+        }
+        let marks: Vec<Mark> = []
+        for x in row.marks { if x.block != .Tool || !dropped.contains(x.ordinal) { marks.push(x) } }
+        out.push(marks)
+    }
+    out
+}
+
 /// Marks the messages which changed and puts them over the index. Says whether the rail changed.
 fn State.overlay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
     let t: view cn.app.state.Talk = p.data.talk
@@ -99,11 +142,11 @@ fn State.overlay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
         if !all && s.live.rows[i].rev == t.revs[i] { continue }
         let m: view cn.client.Message = t.rows[i]
         let marks = marks_of(mut s.marks.names, m, waiting(p, t.session, m.id), filters)
-        let row = Row { id: m.id.clone(), rev: t.revs[i], marks }
+        let row = Row { id: m.id.clone(), rev: t.revs[i], marks, calls: calls_of(m, cx.prefs) }
         if all {
             s.live.rows.push(row)
         } else {
-            if s.live.rows[i].marks != row.marks { changed = true }
+            if s.live.rows[i].marks != row.marks || s.live.rows[i].calls != row.calls { changed = true }
             s.live.rows[i] = row
         }
     }
@@ -135,18 +178,19 @@ priv fn State.splice(mut s: State, historical: bool) {
     let live: Vec<Mark> = []
     let unlisted: Vec<str> = []
     let next = first ?? 0
+    let own = folded(s.live.rows, s.live.closed)
     for r in 0..s.live.rows.len() {
         if places[r] is .Some(i) && i >= next {
             // Indexed messages between two resident ones keep their marks.
             if first is .Some(_) { for k in s.marks.start_of(next)..s.marks.start_of(i) { live.push(s.marks.list[k]) } }
-            for x in s.live.rows[r].marks {
+            for x in own[r] {
                 let y = x
                 y.entry = i.to_u32()
                 live.push(y)
             }
             next = i + 1
         } else if first is .Some(_) || !historical {
-            for x in s.live.rows[r].marks {
+            for x in own[r] {
                 let y = x
                 y.entry = UNLISTED + unlisted.len().to_u32()
                 live.push(y)

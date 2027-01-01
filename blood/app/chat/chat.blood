@@ -511,19 +511,12 @@ priv fn unfold(mut s: State, t: cn.app.state.Talk, g: cn.app.Target) {
     let m: view cn.client.Message = t.rows[r]
     let .Some(k) = part_of(m, g) else { return }
     if k >= m.parts.len() { return }
-    if m.parts[k] is .Tool(tool) {
-        let own = "${m.id}/p$k"
-        if !s.items.any({ i => i.key == own }) {
-            // The last group that starts at or before the call.
-            let group = ""
-            for i in s.items {
-                let .Some(b) = i.group else { continue }
-                let here = i.row == r && m.parts.view_of()[..k + 1].any({ x => x is .Tool(first) && "group-${cn.app.chat.tools.key_of(m.id, first.id)}" == b.key })
-                if i.row < r || here { group = b.key.clone() }
-            }
-            if !group.is_empty() { s.cards.open.insert(group, true) }
+    // From the timeline a closed group stays closed, and its line is shown.
+    if m.parts[k] is .Tool(tool) && g.part is .Some(_) {
+        if !s.items.any({ i => i.key == "${m.id}/p$k" }) && group_line(s, m, r, k) is .Some(at) && s.items[at].group is .Some(b) {
+            s.cards.open.insert(b.key.clone(), true)
         }
-        if g.part is .Some(_) { s.cards.open.insert(cn.app.chat.tools.key_of(m.id, tool.id), true) }
+        s.cards.open.insert(cn.app.chat.tools.key_of(m.id, tool.id), true)
         s.all = true
     } else if m.parts[k] is .Reasoning(_) && g.part is .Some(_) && !s.filter.thinking_open {
         let _ = s.turned.insert("${m.id}/p$k")
@@ -546,7 +539,20 @@ priv fn page_of(s: State, t: cn.app.state.Talk, g: cn.app.Target) -> Option<u64>
         }
         if here { return .Some(i) }
     }
+    // A call with no page of its own is inside a closed group.
+    if part is .Some(k) && k < t.rows[r].parts.len() && t.rows[r].parts[k] is .Tool(_) && group_line(s, t.rows[r], r, k) is .Some(i) { return .Some(i) }
     first
+}
+
+/// The line of the last group starting at or before the call `k` of the `r`th message.
+priv fn group_line(s: State, m: cn.client.Message, r: u64, k: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for at in 0..s.items.len() {
+        let .Some(b) = s.items[at].group else { continue }
+        let here = s.items[at].row == r && m.parts.view_of()[..k + 1].any({ x => x is .Tool(first) && "group-${cn.app.chat.tools.key_of(m.id, first.id)}" == b.key })
+        if s.items[at].row < r || here { found = .Some(at) }
+    }
+    found
 }
 
 /// The prompts that wait, to see when they change.
