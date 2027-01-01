@@ -165,7 +165,7 @@ pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
 
 priv fn within(v: f32, most: f32) -> f32 { std.f32.max(std.f32.min(v, most), 0.0 - most) }
 
-pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     match move job {
         .Load { key, mime, source } => {
             let answer: Msg = try {

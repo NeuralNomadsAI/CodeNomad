@@ -281,7 +281,7 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
 }
 
 /// Runs on a worker.
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if job is .Media { .. } {
         match move job {
             .Media { session, job } => cn.app.chat.media.work(move job, .Some(b.in_session(session, b.directory)), { move msg => tell(.Media { msg }) })

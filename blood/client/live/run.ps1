@@ -90,6 +90,7 @@ $repo = "$Root\trial-repository"
 New-Item -ItemType Directory "$repo\src" -Force | Out-Null
 Set-Content "$repo\README.md" '# Trial repository'
 Set-Content "$repo\src\main.txt" "first line`nsecond line"
+[IO.File]::WriteAllBytes("$repo\pixel.png", [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='))
 git -C $repo init -q -b main
 git -C $repo config user.name Trial
 git -C $repo config user.email trial@example.invalid

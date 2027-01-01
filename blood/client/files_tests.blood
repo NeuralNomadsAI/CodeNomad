@@ -93,3 +93,11 @@ test "videos are known by their extension, and a block must be the one asked" {
     assert try { block_bounds(206, "bytes 0-1/600000", 0)? } is .Err(_)
     assert try { block_bounds(200, "bytes 0-524287/600000", 0)? } is .Err(_)
 }
+
+test "a browser's address carries a relayed server's proof, and only to its relay" {
+    let here = cn.client.Backend { conn: 1, base: "http://h/api/backends/x/", client_id: "c", workspace: "w",
+        relay: .Some(cn.client.Relay { base: "http://h/api/backends/x/", proof: "a b" }) }
+    let url = download_url(here, "/trial", "clip.mp4")?
+    assert url.starts_with("http://h/api/backends/x/api/workspaces/w/files/media?") && url.ends_with("&__codenomad_authority=a+b")
+    assert browser_url(here, "http://elsewhere/clip.mp4") == "http://elsewhere/clip.mp4"
+}

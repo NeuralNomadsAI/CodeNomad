@@ -1,5 +1,5 @@
 /// What a preferences subscriber has to read again, gathered from the shared stream's items until
-/// it looks. The stream itself, its reconnection and its pings belong to `cn.client.stream`.
+/// it looks. Reading the stream and answering its pings belong to `cn.client.stream`.
 namespace cn.client.settings.watch
 
 /// Threads, SideCar changes or Mission notices kept before asking for a whole reread.
@@ -43,6 +43,44 @@ pub struct Notices {
 }
 
 pub fn Notices.new() -> Notices { Notices {} }
+
+/// What was gathered since the last take; what the stream is doing stays.
+pub fn Notices.take(mut n: Notices) -> Notices {
+    let fresh = Notices { connected: n.connected, opened: n.opened }
+    std.mem.replace(mut n, fresh)
+}
+
+/// Follows the server until cancelled or signed out, telling what is to be read again and opening the
+/// stream anew when it ends. One task runs this beside `Live.serve`.
+pub fn follow(b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Notices| -> ()) needs { std.tasks.Tasks } {
+    // Not `Preferences`: Mission activity is told by session events.
+    let id = live.listen(.Catalogue, .None)
+    defer live.forget(id)
+    let notices = Notices.new()
+    let failures = 0u32
+    let _ = live.connect(id, b)
+    while !std.tasks.scope_cancelled() {
+        let news = false
+        let ended = false
+        while !ended {
+            let next = live.with { mut h => h.next(id) }
+            let .Some((item, _)) = move next else { break }
+            if item is .Opened { failures = 0 }
+            if item is .Closed { .. } { ended = true }
+            if notices.observe(item) { news = true }
+        }
+        let signed_out = notices.authentication_required
+        if news { tell(notices.take()) }
+        if signed_out { break }
+        if !ended {
+            live.wait(id, 60_000)
+            continue
+        }
+        live.wait(id, backoff_ms(failures))
+        if failures < 5 { failures += 1 }
+        while !std.tasks.scope_cancelled() && live.connect(id, b) is .None { live.wait(id, 1000) }
+    }
+}
 
 fn Notices.everything(mut n: Notices) {
     n.config = true

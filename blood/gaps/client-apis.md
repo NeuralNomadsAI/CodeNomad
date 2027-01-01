@@ -1,2 +1,2 @@
-- `cn.client.settings.watch` gathers what to reread from stream items; opening the preferences stream, and reconnecting with `backoff_ms` wait for a loop over `stream.Live`, which answers pings and checks the server.
-- Markdown pictures: the source policy and size bounds are ported (`cn.client.images`); the credential-free fetch (15 s, 5 `http(s)` redirects, size cap), reading dimensions from encoded bytes and the Web playback and download URLs of media files are not.
+- `cn.client.settings.watch.follow` reads the preferences stream and opens it anew after a loss; no window runs it yet.
+- Markdown pictures: AVIF and SVG are refused, `image` decodes neither.

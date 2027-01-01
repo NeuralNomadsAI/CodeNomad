@@ -22,7 +22,10 @@ priv fn deferred_bytes(b: cn.client.Backend, path: str, mime: str) -> Vec<u8> ne
 }
 
 /// `b` is needed for what the server keeps: deferred images and attachments.
-pub fn PictureSource.bytes(s: PictureSource, b: Option<cn.client.Backend>, mime: str) -> Vec<u8> needs { cn.client.Api } fails { cn.client.Error } {
+pub fn PictureSource.bytes(s: PictureSource, b: Option<cn.client.Backend>, mime: str) -> Vec<u8>
+    needs { cn.client.Api, http.Client, std.sys.Clock }
+    fails { cn.client.Error }
+{
     match s {
         .Inline(encoded) => {
             if !inline_fits(encoded) { fail cn.client.invalid("oversized transcript image") }
@@ -36,8 +39,9 @@ pub fn PictureSource.bytes(s: PictureSource, b: Option<cn.client.Backend>, mime:
             let .Some(b) = b else { fail cn.client.invalid("attachment connection unavailable") }
             cn.client.attachments.bytes(b, reference)?
         }
-        // See gaps/client-content.md.
-        .Http(_) => fail cn.client.invalid("external images are not fetched"),
+        .Http(source) => cn.client.images.fetch(if b is .Some(at) { at.base.clone() } else { "" }, source, cn.client.files.MAX_FILE_BYTES) catch {
+            _ => fail cn.client.invalid("unavailable image"),
+        }
         .Unavailable => fail cn.client.invalid("image unavailable"),
     }
 }

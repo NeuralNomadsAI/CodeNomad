@@ -1,7 +1,7 @@
 /// Files, folders, Git, worktrees and workspaces, all inside the trial folder.
 namespace cn.live
 
-fn repositories(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+fn repositories(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, http.Client } {
     files(t)
     folders(t)
     git(t)
@@ -9,7 +9,7 @@ fn repositories(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
     workspaces(t)
 }
 
-fn files(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+fn files(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, http.Client } {
     let repository = t.repository.clone()
     report("files.list", try { "${cn.client.files.list(t.b, repository, ".")?.len()} entries" })
     expect("files.preview_of", try {
@@ -43,6 +43,18 @@ fn files(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
         },
         _ => report("files.open_media", .None),
     }
+    picture(t)
+}
+
+/// The app reads the picture, and the same address asked for as a Markdown picture is refused: the
+/// fetch carries no sign-in.
+fn picture(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, http.Client } {
+    let address = try cn.client.files.download_url(t.b, t.repository, "pixel.png")
+    let .Ok(url) = move address else { report("files.download_url", .None); return }
+    let signed = try { cn.client.Api.send(t.b, cn.client.get(url.clone()))?.status }
+    expect("files.download_url", if signed is .Ok(status) { .Some((status == 200, "read signed in: $status")) } else { .None })
+    let bare: Result<Vec<u8>, cn.client.images.ImageError> = try cn.client.images.fetch(t.b.base, url, 4096)
+    expect("images.fetch carries no sign-in", .Some((bare is .Err(.Unavailable), "refused without one")))
 }
 
 fn folders(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {

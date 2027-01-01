@@ -196,7 +196,7 @@ pub fn write_new(dir: str, name: str, bytes: [u8]) -> Option<str> needs { std.sy
 }
 
 /// Fetches `item` and writes it to the Downloads folder.
-fn save(b: Option<cn.client.Backend>, item: Item) -> Option<str> needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+fn save(b: Option<cn.client.Backend>, item: Item) -> Option<str> needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let bytes: Vec<u8> = try {
         if item.reference is .Some(reference) {
             let .Some(b) = b else { return .None }

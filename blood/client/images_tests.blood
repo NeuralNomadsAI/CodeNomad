@@ -1,0 +1,53 @@
+namespace cn.client.images
+
+test "Markdown picture sources never become file or authorized requests" {
+    let base = "https://host.invalid/app/"
+    assert source_url(base, "//images.invalid/sample.png") == .Some("https://images.invalid/sample.png")
+    for source in [
+        "./private.png", "/api/private.png", "file:///C:/secret.png", r"\\host\private.png",
+        "data:text/html,<script>", "https://name:token@host.invalid/image.png", "javascript:alert(1)",
+    ] { assert source_url(base, source).is_none() }
+    assert transcript_dimensions(8192, 1024) && !transcript_dimensions(8193, 1) && !transcript_dimensions(8192, 1025)
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    for _ in 0..width.to_u64() * height.to_u64() * 4 { pixels.push(0) }
+    image.png_encode(image.Image { w: width, h: height, pixels }) catch { _ => [] }
+}
+
+fn moved(location: str) -> http.StubRoute fails { http.InvalidHeader } {
+    let headers = http.ClientHeaders.new()
+    headers.set("Location", location)?
+    http.StubRoute.ok(.Get, .Exact("/moved"), 302, move headers, [])
+}
+
+test "a picture is fetched with nothing of the app's, through redirects to the network only" {
+    let picture = png(1, 1)
+    let stub = http.ClientStubConfig.empty()
+        .with_route(moved("/picture")?)
+        .with_route(http.StubRoute.ok(.Get, .Exact("/picture"), 200, http.ClientHeaders.new(), picture.clone()))
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed } {
+        assert fetch("", "https://images.invalid/moved", 4096)? == picture
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent[1].url == "https://images.invalid/picture"
+        assert !sent.any({ q => q.headers.contains("Cookie") || q.headers.contains("Referer") || q.headers.contains("Authorization") })
+    }
+    let away = http.ClientStubConfig.empty().with_route(moved("file:///C:/secret.png")?)
+    provide { http.Client.Stub(move away), std.sys.Clock.Fixed } {
+        assert (try fetch("", "https://images.invalid/moved", 4096)) is .Err(.Unavailable)
+    }
+}
+
+test "what the transcript doesn't decode is refused" {
+    let stub = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("/gzip"), 200, http.ClientHeaders.new(), [0x1f, 0x8b, 8]))
+        .with_route(http.StubRoute.ok(.Get, .Exact("/huge"), 200, http.ClientHeaders.new(), png(8193, 1)))
+        .with_route(http.StubRoute.text(.Get, .Exact("/page"), 200, "<html>"))
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed } {
+        assert (try fetch("", "https://images.invalid/gzip", 4096)) is .Err(.Compressed)
+        assert (try fetch("", "https://images.invalid/huge", 4096)) is .Err(.Unavailable)
+        assert (try fetch("", "https://images.invalid/page", 4096)) is .Err(.Unavailable)
+        assert (try fetch("", "https://images.invalid/page", 2)) is .Err(.Oversized)
+    }
+}

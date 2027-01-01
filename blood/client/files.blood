@@ -357,6 +357,19 @@ pub fn media_url(base: str, workspace: str, directory: str, path: str, version: 
     workspace_url(base, workspace, ["files", "media"], query.view_of())
 }
 
+/// An address a web page's own player or download opens. Those send no header, so a relayed server's
+/// proof goes in the query.
+pub fn browser_url(b: cn.client.Backend, url: str) -> str {
+    let .Some(relay) = b.relay else { return url.clone() }
+    if !url.starts_with(relay.base) { return url.clone() }
+    cn.client.get(url).query("__codenomad_authority", relay.proof).path.clone()
+}
+
+/// Where the web build saves a file from.
+pub fn download_url(b: cn.client.Backend, directory: str, path: str) -> str fails { FileError } {
+    browser_url(b, media_url(b.base, b.workspace, directory, path, .None)?)
+}
+
 /// The `Range` header asking for the block at `start`.
 pub fn block_range(start: u64) -> str {
     "bytes=$start-${std.num.min<u64>(start, std.u64.MAX - MEDIA_BLOCK) + MEDIA_BLOCK - 1}"

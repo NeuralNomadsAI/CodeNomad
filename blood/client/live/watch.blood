@@ -1,0 +1,38 @@
+/// A saved setting reaches the preferences subscriber over the server's own event stream.
+namespace cn.live
+
+/// The next thing the subscriber is told, within 10 s.
+fn told(heard: std.sync.Channel<bool>) -> Option<bool> needs { std.sys.Clock } {
+    for _ in 0..1000 {
+        if heard.try_recv() is .Ok(config) { return .Some(config) }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    .None
+}
+
+fn watching(t: Target) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, Tape, std.sys.Stdio, http.Client,
+    http.ClientReactorCtrl, http.HostLookup, tls.Tls, std.sys.TlsRoots, cn.tls.Native, std.sys.Net, std.sys.Poll,
+    std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+{
+    let live = cn.client.stream.Live.new()
+    defer live.close()
+    let heard = std.sync.Channel.new<bool>(16)
+    defer heard.release()
+    scope {
+        let serving = fork { live.serve() }
+        let following = fork {
+            cn.client.settings.watch.follow(t.server, live, { move notices => let _ = heard.try_send(notices.config) })
+        }
+        let opened = told(heard)
+        report("settings.watch.follow opens", if opened is .Some(_) { .Some("told to read everything") } else { .None })
+        let patch = std.json.object()
+        let value = std.json.object()
+        value.push("trialWatch", .Bool { value: true })
+        patch.push("settings", value.finish())
+        let config: cn.client.settings.Owner = .Config
+        let _ = config.patch(t.server, patch.finish(), false)
+        expect("settings.watch.follow change", .Some((told(heard) == .Some(true), "a saved setting was told")))
+        std.tasks.Task.cancel(move following)
+        std.tasks.Task.cancel(move serving)
+    }
+}

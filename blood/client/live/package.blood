@@ -7,5 +7,6 @@ Package {
         Dep { name: "cn.client", source: .Path { path: ".." }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "cn.tls", source: .Path { path: "../../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
     ]
 }

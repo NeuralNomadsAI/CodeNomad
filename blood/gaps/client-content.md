@@ -1,2 +1,1 @@
-- `PictureSource.Http` bytes are not fetched: the bounded external image reader (`files/images`) isn't ported.
 - `PictureSource` has no redacting `Show`: `std.fmt` offers no formatter to write one.
