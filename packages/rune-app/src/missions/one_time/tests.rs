@@ -130,7 +130,9 @@ fn unattended_create_and_edit_drafts_only_send_changes() {
         let http = Http::new().await;
         let mut panel = make_panel(&http);
         panel.one_time.prefs_loaded = true;
-        panel.one_time.open_create();
+        panel
+            .one_time
+            .open_create(&panel.backend, &panel.reads, &panel.wake);
         let crate::missions::one_time::Mode::Create(draft) = panel.one_time.mode.as_mut().unwrap()
         else {
             panic!("expected create mode");

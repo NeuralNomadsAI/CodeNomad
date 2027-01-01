@@ -631,12 +631,9 @@ fn waiting_input_status_differs_from_paused_and_drawer_dispatches_answer_resume_
         ));
         panel.selected = Some("msn_1".into());
         panel.reader.open_overview("msn_1".into());
-        let answered = Arc::new(std::sync::Mutex::new(Vec::<RequestIdentity>::new()));
-        let answered_cb = answered.clone();
         let mut rt = rune::Runtime::new(
             super::TestState::new(panel),
-            move |s, _| {
-                let answered_inner = answered_cb.clone();
+            |s, _| {
                 crate::strings::with_locale("en", || {
                     crate::missions::reader_view_with_open(
                         &s.panel,
@@ -644,8 +641,8 @@ fn waiting_input_status_differs_from_paused_and_drawer_dispatches_answer_resume_
                         |s: &mut super::TestState, _| s.panel.reader.workflow_graph_mut(),
                         [1100.0, 720.0],
                         None,
-                        Some(std::rc::Rc::new(move |_, req, _| {
-                            answered_inner.lock().unwrap().push(req);
+                        Some(std::rc::Rc::new(|s: &mut super::TestState, req, _| {
+                            s.answered.push(req);
                         })),
                         |s: &mut super::TestState, _| {
                             s.panel.close_reader();
@@ -690,7 +687,7 @@ fn waiting_input_status_differs_from_paused_and_drawer_dispatches_answer_resume_
         rt.frame(0.0);
         assert!(rt.find("workflow-drawer-answer-mission").is_some());
         click_node(&mut rt, "workflow-drawer-answer-mission");
-        assert_eq!(*answered.lock().unwrap(), vec![question]);
+        assert_eq!(rt.state.answered, vec![question]);
 
         // Unblock & resume dispatches POST .../control with action=resume and message.
         rt.update(|p, _| {

@@ -936,13 +936,7 @@ fn new_calendar_build_request_preserves_parent_id_and_uses_native_task_mode() {
         .expect("valid calendar save request");
     assert_eq!(enabled.configuration.unattended, Some(true));
 
-    let mut value = calendar_json(
-        "cal_unattended",
-        json!({ "version": 2, "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }] }),
-        false,
-        None,
-        vec![],
-    );
+    let mut value = calendar_json("cal_unattended", "Nightly audit", false, None, None, None);
     value["mission"]["unattended"] = json!(true);
     let view = decode_calendar(value);
     let mut ed = CalendarEditor::from_view(&view);

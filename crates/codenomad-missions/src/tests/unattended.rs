@@ -1,4 +1,5 @@
 use super::{ended, idle, manual, task, try_call};
+use crate::playbook::{assignment, opening};
 use crate::*;
 use serde_json::json;
 

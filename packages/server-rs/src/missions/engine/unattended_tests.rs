@@ -44,7 +44,7 @@ async fn handler(State(fake): State<Arc<Fake>>, request: Request) -> Response {
         let mut parts = rest.splitn(2, '/');
         let sid = parts.next().unwrap_or_default().to_owned();
         let tail = parts.next().unwrap_or_default();
-        match (method, tail) {
+        match (method.clone(), tail) {
             (Method::GET, "") => {
                 return ok(json!({ "id": sid, "time": { "created": 1 }, "location": { "directory": fake.directory } }));
             }
