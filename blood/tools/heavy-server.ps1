@@ -1,7 +1,9 @@
 # Puts a server under the weight of a year of use, in the throwaway profile of try.ps1 filled by heavy-fill.mjs -Large:
 # 19,197 sessions, 18,893 of them subagents, 212 checkouts, ten projects. OpenCode is real, its model is try-model.mjs.
 # Usage: pwsh -NoProfile -File blood\tools\heavy-server.ps1 -Mode scale|endure|kill|crowd -Blood EXE -Rust EXE [-Out FOLDER]
-#   scale   the same reads on both, in turn, -Rounds times, nothing else building: times, processor, memory
+#   scale   the same reads on both, in turn, -Rounds times: times, processor, memory. Nobody else builds meanwhile,
+#           for five minutes at a time and fifteen minutes apart (quiet.ps1); the other modes leave them alone
+#           CN_THREADS=1 also gives the processor each thread used at rest
 #   endure  ten conversations streaming and four windows, two of which leave and come back, for -Minutes: memory,
 #           handles and threads, and each event held against what OpenCode said
 #   kill    killed -Kills times while it writes: every answered write must be found again, and every file whole

@@ -188,7 +188,9 @@ async function readAll(server, round) {
   const heavy = (await server.good(`${native}/session?${q({ directory: repo, search: "Heavy conversation", limit: 5 })}`)).json.data.find((s) => s.title === "Heavy conversation")
   await time("window on the heavy conversation", async () => `${(await server.good(`api/workspaces/${w}/session-history/window`, { method: "POST", body: { sessionID: heavy.id, target: { kind: "latest" } } })).text.length} bytes`)
   await time("outline of the heavy conversation", async () => `${(await server.good(`api/workspaces/${w}/session-history/outline`, { method: "POST", body: { sessionID: heavy.id } })).text.length} bytes`)
+  const before = process.env.CN_THREADS && JSON.parse(await meter(`threads ${server.pid}`))
   await time("30 seconds at rest", () => sleep(30_000, ""))
+  if (before) { const names = new Map([...fs.readFileSync(path.join(out, `scale-${server.name}.log`), "utf8").matchAll(/WHO (\d+) (\S+)/g)].map((m) => [m[1], m[2]])); const now = JSON.parse(await meter(`threads ${server.pid}`)); for (const [id, ms] of Object.entries(now).map(([id, ms]) => [id, ms - (before[id] ?? 0)]).sort((a, b) => b[1] - a[1]).slice(0, 25)) if (ms) say("thread", id, names.get(id) ?? "?", ms) }
   const s = await sample(server.pid)
   say(round, server.name, "at the end", s)
   rows.end = s
@@ -201,13 +203,27 @@ async function scale() {
   await servers.rust.start(); await servers.rust.open([repo]); await servers.rust.missions()
   const made = await fillMissions(servers.rust)
   fs.mkdirSync(data("blood"), { recursive: true }); fs.copyFileSync(made, path.join(data("blood"), "missions.sqlite"))
-  if (!process.env.CN_SMALL) { say("waiting for the machine"); say("builds still running when it began:", await meter("quiet")) }
+  // The others can start nothing meanwhile: five minutes at most, then fifteen for them.
+  const HELD = 300_000, FREE = 900_000
+  let since = 0, guard, longest = 0
+  const leave = async () => { clearTimeout(guard); if (since) { since = 0; await meter("release") } }
+  const take = async () => {
+    if (process.env.CN_SMALL || (since && Date.now() - since + longest < HELD)) return
+    if (since) { await leave(); await sleep(FREE) }
+    say("builds still running when the machine was taken:", await meter("quiet")); since = Date.now()
+    guard = setTimeout(() => { say("the machine was given back during what follows"); void leave() }, HELD)
+  }
   const rounds = number("CN_ROUNDS", 5)
   const all = { rust: [], blood: [] }
   try {
     // The first round warms OpenCode and both profiles up, and is not counted.
-    for (let r = 0; r <= rounds; r++) for (const name of r % 2 ? ["blood", "rust"] : ["rust", "blood"]) { const rows = await readAll(servers[name], r); if (r) all[name].push(rows) }
-  } finally { await meter("release") }
+    for (let r = 0; r <= rounds; r++) {
+      if (r) await take()
+      const began = Date.now()
+      for (const name of r % 2 ? ["blood", "rust"] : ["rust", "blood"]) { const rows = await readAll(servers[name], r); if (r) all[name].push(rows) }
+      longest = Math.max(longest, Date.now() - began)
+    }
+  } finally { await leave() }
   results.rounds = all
   say("\n" + "median of".padEnd(36), `${rounds} rounds: Rust ms (cpu) | Blood ms (cpu) | ratio | OpenCode cpu, Rust then Blood`)
   for (const what of Object.keys(all.rust[0])) {
@@ -250,8 +266,8 @@ async function endure() {
   for (let i = 0; i < 10; i++) { const { data } = await opencode("/api/session", "POST", { title: `Endurance ${i}`, location: { directory: i < 4 ? repo : trees[i] ?? repo } }); sessions.set(data.id, { turns: 0 }) }
   // What OpenCode itself says, in order, for each of those conversations.
   const said = new Map([...sessions.keys()].map((id) => [id, { from: 0, list: [] }]))
-  let heard = 0
-  const source = follow(`${daemon.url}/api/event`, { authorization: daemon.authorization }, (e) => { const s = said.get(e.data?.sessionID); if (s && e.id) { s.list.push({ id: e.id, type: e.type, text: textOf(e), at: Date.now() }); heard++ } }, () => fault("the reference stream ended"))
+  let heard = 0, over = false
+  const source = follow(`${daemon.url}/api/event`, { authorization: daemon.authorization }, (e) => { const s = said.get(e.data?.sessionID); if (s && e.id) { s.list.push({ id: e.id, type: e.type, text: textOf(e), at: Date.now() }); heard++ } }, () => { if (!over) fault("the reference stream ended") })
   await sleep(2000)
 
   const kinds = {}
@@ -324,7 +340,7 @@ async function endure() {
       await sleep(60_000 + Math.random() * 180_000)
       await sleep(1500); settle(c, false); c.on = false; c.request.destroy()
       await sleep(5_000 + Math.random() * 55_000)
-      connect(c)
+      if (Date.now() < until) connect(c)
     }
   })
   // The reads windows make meanwhile.
@@ -340,7 +356,7 @@ async function endure() {
   for (let minute = 0; Date.now() < until; minute++) {
     const s = await sample(server.pid)
     if (server.ended) { fault("the server ended"); break }
-    track.push({ minute, ...s }); if (minute % 5 === 0) say(minute, s, "heard", heard, clients.map((c) => `${c.events}/${c.connects}`)); keep()
+    track.push({ minute, ...s }); if (minute % 5 === 0) say(minute, await meter("load"), s, "heard", heard, clients.map((c) => `${c.events}/${c.connects}`)); keep()
     for (let i = 0; i < 60 && Date.now() < until; i++) {
       await sleep(1000); for (const c of clients) if (c.on) settle(c, false)
       // Older ones are settled by everyone connected.
@@ -359,7 +375,7 @@ async function endure() {
   for (const key of ["private", "ram", "handles", "threads"]) say(key, "by sixths of the run:", Array.from({ length: 6 }, (_, i) => mean(timed.slice(i * part, (i + 1) * part).length ? timed.slice(i * part, (i + 1) * part) : timed.slice(-1), key)))
   // A place held by a task that never ended would be missing here.
   await crowdOf(server, 250, "after the endurance")
-  source.destroy(); void moving
+  over = true; source.destroy(); void moving
   await server.stop()
 }
 
@@ -412,7 +428,7 @@ async function kills() {
     starts.push(await server.start()); await server.open([repo]); await server.missions()
     for (const w of writers) { const now = Number(await w.read()); if (!(now >= w.owed && now <= w.sent)) fault(`kill ${k}: ${w.name} holds ${now}, ${w.owed} was answered and ${w.sent} sent`); w.owed = now; w.sent = Math.max(now, w.sent) }
     for (const a of adders) { const now = await a.read(); for (const n of a.owed) if (!now.includes(`"${a.key(n)}"`)) fault(`kill ${k}: ${a.name} lost ${a.key(n)}`) }
-    say(k, "killed; writes answered so far", answered, "temporary files left", before.filter((f) => /\.tmp|\.part|\.lock/.test(f)).length, writers.map((w) => `${w.owed}/${w.sent}`))
+    say(k, k % 5 ? "" : await meter("load"), "killed; writes answered so far", answered, "temporary files left", before.filter((f) => /\.tmp|\.part|\.lock/.test(f)).length, writers.map((w) => `${w.owed}/${w.sent}`))
   }
   const { DatabaseSync } = await import("node:sqlite")
   await server.stop()
@@ -438,6 +454,7 @@ async function crowdOf(server, size, when) {
     say(when, what, by, `median ${Math.round(median(times))} ms, worst ${Math.round(times.at(-1))} ms`, odd ? `${odd.status} after ${Math.round(odd.ms)} ms: ${odd.text} retry-after ${odd.retry}` : "")
     return by
   }
+  say(when, "machine:", await meter("load"))
   const all = (n, options) => Promise.all(Array.from({ length: n }, (_, i) => ask(i, options)))
   tell(`${size} short reads at once:`, await all(size))
   tell(`${size} reads through OpenCode at once:`, await all(size, { route: `/workspaces/${server.w}/instance/api/session?${q({ directory: repo, parentID: "null", limit: 20, order: "desc" })}` }))
