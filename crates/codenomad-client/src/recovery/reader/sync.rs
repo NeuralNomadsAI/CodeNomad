@@ -70,6 +70,7 @@ impl Reader {
         let was_streaming_reconcile = std::mem::take(&mut self.streaming_reconcile);
         self.dirty = false;
         let first = self.first.clone();
+        let min_rows = self.resident.len();
         let live_open_assistants: HashSet<String> = self
             .resident
             .iter()
@@ -97,7 +98,7 @@ impl Reader {
             } else {
                 let read = async {
                     let page = async {
-                        let mut page = backend.restore(first.as_deref()).await?;
+                        let mut page = backend.restore_floor(first.as_deref(), min_rows).await?;
                         if !page.rows.iter().any(|row| {
                             row.role == "assistant"
                                 && !row.completed
@@ -272,7 +273,7 @@ impl Reader {
                 backend.empty().await.map(|page| (page, Default::default()))
             } else {
                 backend
-                    .restore(self.first.as_deref())
+                    .restore_floor(self.first.as_deref(), self.resident.len())
                     .await
                     .map(|page| (page, Default::default()))
             }

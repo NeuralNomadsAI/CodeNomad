@@ -520,7 +520,11 @@ async fn ux_fixture(
                                 } else {
                                     rows.len().min(at + 8)
                                 };
-                                (at.saturating_sub(4), end)
+                                // Match the server's budget redistribution (#4193) when hitting session end.
+                                (at.saturating_sub(4).min(end.saturating_sub(12)), end)
+                            }
+                            (Some("before"), Some(at)) => {
+                                (at.saturating_sub(11), (at + 1).min(rows.len()))
                             }
                             _ => (rows.len().saturating_sub(12), rows.len()),
                         };

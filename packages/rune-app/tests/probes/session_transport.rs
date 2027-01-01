@@ -140,6 +140,8 @@ pub fn contract() {
             | Event::Older(_)
             | Event::PageOffered { .. }
             | Event::PageFailed(_)
+            | Event::OlderBackfillOffered { .. }
+            | Event::OlderBackfillFailed(_)
             | Event::Anchor { .. }
             | Event::AnchorFailed(_)
             | Event::Reconnecting
