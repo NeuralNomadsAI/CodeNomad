@@ -47,7 +47,8 @@ launcher keeps “Keep this draft” and displays the send error.
 If the log contains two creation POSTs, compare the status and the bodies.
 `create_untitled_session_with_model` can retry once without `model` after
 an HTTP 400 on a request carrying that field. An agent or model chosen before
-the conversation exists is never dropped that way (`strict_selection`).
+the conversation exists is never dropped that way (`strict_selection` of
+`create_untitled_session_with_selection`).
 A lost response calls for a different check: the [root creation fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs)
 shows that passive listings can update the sidebar while `creation_uncertain`
 still blocks another creation. An explicit directory refresh clears that hold.

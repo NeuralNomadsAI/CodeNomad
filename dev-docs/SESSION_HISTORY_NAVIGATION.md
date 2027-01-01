@@ -184,7 +184,7 @@ database.
   before scanning its bounded checkpoint ranges and projecting changed ranges.
 - `preview.rs` reads up to 12 IDs in priority order, with up to 4,096
   UTF-16 units each of prose and tool excerpt per message. For a background
-  subagent, it also reads the later `synthetic` rows that hold its report.
+  subagent, it also reads the `synthetic` rows that hold its report.
   Missing rows are
   skipped; a requested body over 16 MiB blocks the request with
   `unsupported_storage`.
