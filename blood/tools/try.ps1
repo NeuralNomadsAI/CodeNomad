@@ -216,7 +216,8 @@ if ($pairing) { "Pairing    $pairing" }
 # written in it is the one it is opened on.
 do {
     $given = "$(Get-Content "$Root\again" -Raw -ErrorAction SilentlyContinue)".Trim()
-    $command = "cmd.exe /s /c `"`"$App`" $($Rust ? '' : "`"$($given ? $given : $url)`"") >> `"$Root\app.log`" 2>&1`""
+    $to = $Rust ? '' : ('"{0}"' -f ($given ? $given : $url))
+    $command = "cmd.exe /s /c `"`"$App`" $to >> `"$Root\app.log`" 2>&1`""
     Remove-Item "$Root\again" -ErrorAction SilentlyContinue
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
     @{ root = $Root; url = $url; password = $password; repository = $repo; second = $other; pairing = $pairing; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid; opencode = $daemon.Id } |
