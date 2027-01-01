@@ -22,6 +22,27 @@ Calls block their task. Never call from the window's thread: `fork` a task and s
 - An answer with a fixed shape: a type with `@derive(std.Json)`, read by `reply.decode<T>()`.
 - An open or partial one: `str_at(v, "event.data.sessionID")`, `u64_at`, `bool_at`, `len_at` (`json.blood`). A missing key and a wrong type are both `.None`.
 
+## Live events
+
+One `stream.Live` serves the application: `fork { live.serve() }`. Its streams are shared by connection.
+
+- Something which refreshes when told: `live.listen(scope, .None)`, `live.connect(id, b)`, then `live.wait(id, ms)` and `live.with { mut h => h.next(id) }`. `.Skipped` and `.Closed` mean that events were missed: read again.
+- After a sleep or a network change: `live.probe()`.
+
+An open conversation does more: it reads the rows, adds live events to them without a gap or a repeat, reads again after a loss, and sends prompts once. `recovery/desk.blood` runs it:
+
+```blood
+let desk = cn.client.recovery.Desk.open(live, b)
+fork { desk.run(live) }                                                          // needs recovery.Window
+desk.post(live, .Show { generation, target: .Some(.Latest), older_page: false }) // never waits
+for e in desk.take() { ... }                                                     // when Window.wake was called
+```
+
+- `Event` (`recovery/reader.blood`) is what the window applies, in order. Ignore events of rows until the `Reading` of the last generation shown.
+- A `Send` is answered by exactly one `Sent`. `Unconfirmed` is never sent again: the rows tell.
+- `Event.Ended` is followed only by the `Sent` still awaited. Keep `run` going until it returns.
+- `reader.blood` and `events.blood` decide, `talk.blood` adds the stream and the commands: none has a clock, a task or a request. Test them with `recovery/bench_tests.blood`.
+
 ## HTTPS and paired servers
 
 `main` provides, once for the application:

@@ -1,0 +1,162 @@
+/// A conversation without a server or a clock: tests send events, answer reads and compare what the
+/// window is told, in words.
+namespace cn.client.recovery
+
+struct Bench {
+    h: cn.client.stream.Hub
+    stream: u64
+    t: Talk
+    now: u64 = 10_000
+    out: Vec<Event> = []
+    todo: Vec<Todo> = []
+    /// The last read asked for.
+    read: u64 = 0
+    serial: u64 = 0
+}
+
+/// Opened, looking at `target`.
+fn bench(target: Option<cn.client.windows.Target>) -> Bench { bench_over(target, false) }
+
+fn bench_over(target: Option<cn.client.windows.Target>, older_page: bool) -> Bench {
+    let h = cn.client.stream.Hub.new()
+    let id = h.listen(.Conversation { workspace: "ws", session: "ses" }, .None)
+    let b = Bench { h, stream: 0, t: Talk.new(id, "") }
+    b.connect()
+    b.tell(.Show { generation: 1, target: target.clone(), older_page })
+    b
+}
+
+fn Bench.connect(mut b: Bench) {
+    assert b.t.wants_stream
+    if b.h.attach(b.t.id, "k") is .Start { stream } { b.stream = stream }
+    b.t.connected()
+    assert b.h.opened(b.stream)
+    b.step()
+}
+
+/// Does what is due. The queue of prompts is empty, unless a test takes its read.
+fn Bench.step(mut b: Bench) {
+    let _ = b.t.turn(mut b.h, b.now, mut b.out, mut b.todo)
+}
+
+fn Bench.after(mut b: Bench, ms: u64) { b.now += ms; b.step() }
+
+fn Bench.tell(mut b: Bench, move c: Command) { b.t.command(mut b.h, b.now, c, mut b.out); b.step() }
+
+/// An event of this conversation; `data`: its fields after `sessionID`.
+fn Bench.event(mut b: Bench, kind: str, data: str) { b.hold(kind, data); b.step() }
+
+/// The same, received while the task is busy elsewhere.
+fn Bench.hold(mut b: Bench, kind: str, data: str) {
+    b.serial += 1
+    let rest = if data.is_empty() { "" } else { ",$data" }
+    b.raw("{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"id\":\"evt_${b.serial}\",\"type\":\"$kind\",\"created\":${b.serial},\"data\":{\"sessionID\":\"ses\"$rest}}}")
+}
+
+fn Bench.raw(mut b: Bench, data: str) { b.h.frame(b.stream, cn.client.stream.Frame.read("message", data)) }
+
+fn Bench.status(mut b: Bench, state: str) {
+    b.raw("{\"type\":\"instance.eventStatus\",\"instanceId\":\"ws\",\"status\":\"$state\"}")
+    b.step()
+}
+
+fn on(id: str) -> str { "\"assistantMessageID\":\"$id\"" }
+fn words(id: str, text: str) -> str { "\"assistantMessageID\":\"$id\",\"ordinal\":0,\"delta\":\"$text\"" }
+
+/// The reads asked for since the last call.
+fn Bench.asked(mut b: Bench) -> str {
+    let said: Vec<str> = []
+    let rest: Vec<Todo> = []
+    for x in b.todo {
+        if x is .Read { id, ask, .. } {
+            b.read = id
+            said.push(match ask {
+                .Sync { first, .. } => "sync ${first ?? "end"}",
+                .Reach { target, .. } => match target { .Around(m) => "around $m", .Oldest => "oldest", _ => "latest" },
+                .Edge { edge, .. } => match edge { .Before => "before", .After => "after", .Oldest => "first" },
+                .Jump { id: m, .. } => "jump $m",
+            })
+        } else { rest.push(x.clone()) }
+    }
+    b.todo = rest
+    std.text.join(said, " ")
+}
+
+fn Bench.reply(mut b: Bench, move r: Reply) { assert b.t.reply(mut b.h, b.now, r, mut b.out); b.step() }
+
+/// Answers the last read asked for.
+fn Bench.answer(mut b: Bench, move w: cn.client.windows.Window) { b.reply(.Page { id: b.read, got: .Ok(w) }) }
+fn Bench.fail_with(mut b: Bench, move e: cn.client.windows.Failure) { b.reply(.Page { id: b.read, got: .Err(e) }) }
+
+/// The read is given up: its request is cancelled.
+fn Bench.dropped(b: Bench) -> bool { !b.t.reader.wants(b.read) }
+
+/// Rows as the server sends them.
+fn user(id: str, text: str) -> str { "{\"id\":\"$id\",\"type\":\"user\",\"text\":\"$text\"}" }
+fn open_row(id: str, content: str) -> str { "{\"id\":\"$id\",\"type\":\"assistant\",\"time\":{\"created\":1},\"content\":[$content]}" }
+fn done_row(id: str, content: str) -> str { "{\"id\":\"$id\",\"type\":\"assistant\",\"time\":{\"created\":1,\"completed\":2},\"content\":[$content]}" }
+fn txt(text: str) -> str { "{\"type\":\"text\",\"text\":\"$text\"}" }
+fn tool(id: str, status: str) -> str { "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"read\",\"state\":{\"status\":\"$status\"}}" }
+
+fn edge(kind: str, id: str) -> str { if id.is_empty() { "null" } else { "{\"kind\":\"$kind\",\"messageID\":\"$id\"}" } }
+
+fn page_of(rows: [str], older: str, newer: str, busy: bool) -> cn.client.windows.Window {
+    let v = std.json.Value.parse("{\"status\":\"window\",\"latest\":${newer.is_empty()},\"older\":${edge("before", older)},\"newer\":${edge("after", newer)},\"messages\":[${std.text.join(rows.to_vec(), ",")}]}") ?? .Null
+    let w = cn.client.windows.decode(v, cn.client.windows.cursor("latest", "")) ?? cn.client.windows.Window { page: cn.client.history.Page {} }
+    assert w.page.rows.len() == rows.len()
+    w.page.running = busy
+    w
+}
+
+/// The last rows, with nothing before or after them.
+fn window(rows: [str], busy: bool) -> cn.client.windows.Window { page_of(rows, "", "", busy) }
+
+fn shown(row: cn.client.Message) -> str {
+    let out = "${row.id}:${row.body}"
+    for p in row.parts { if p is .Tool(t) { out.push("{${t.id} ${t.status}}") } }
+    out
+}
+
+fn told(e: Event) -> str {
+    match e {
+        .Reading { .. } => "",
+        .Rows { page, .. } => "(${std.text.join([shown(r) for r in page.rows], " ")})",
+        .Paged { page, .. } => "paged(${std.text.join([shown(r) for r in page.rows], " ")})",
+        .PageFailed { .. } => "nopage",
+        .Row { row, .. } => "+${row.id}",
+        .Text { id, event } => match event { .Start { .. } => "$id^", .Delta { text, .. } => "$id+$text", .End { text, .. } => "$id=$text" },
+        .Reasoning { id, event } => match event { .Start { .. } => "$id~", .Delta { text, .. } => "$id~$text", .End { text, .. } => "$id~=$text" },
+        .Tool { id, tool } => "$id{${tool.id} ${tool.status}}",
+        .Usage { id, .. } => "$id#",
+        .Running(busy) => if busy { "busy" } else { "idle" },
+        .Trouble { .. } => "trouble",
+        .Queue(all) => "[${std.text.join([q.id.clone() for q in all], " ")}]",
+        .QueueChange(d) => match d { .Upsert(q) => "queued:${q.id}", .Delivery { id, .. } => "delivery:$id", .Removed(id) => "unqueued:$id" },
+        .QueueFailed => "noqueue",
+        .Lost => "lost", .Back => "back",
+        .Unread { never, .. } => if never.is_some() { "never" } else { "unread" },
+        .Undone => "undone", .Rewritten => "rewritten",
+        .Sent { attempt, outcome } => "$attempt:${match outcome { .Confirmed => "sent", .Rejected { .. } => "refused", .Unconfirmed => "unsure" }}",
+        .ShellSeen { id } => "shell:$id",
+        .Ended(how) => match how { .Closed => "closed", .Moved => "moved", .Deleted => "deleted", .Stopped => "stopped", .SignedOut => "signedout" },
+    }
+}
+
+/// What the window was told since the last call.
+fn Bench.said(mut b: Bench) -> str {
+    let all: Vec<str> = []
+    for e in std.mem.replace(mut b.out, []) { let word = told(e); if !word.is_empty() { all.push(word) } }
+    std.text.join(all, " ")
+}
+
+/// Waits for the read which is due, `ms` at most, then checks that it is `want`.
+fn Bench.expect(mut b: Bench, ms: u64, want: str) needs { std.test.Asserts } {
+    b.after(ms)
+    same(b.asked(), want)
+}
+
+/// What the window was told since the last call is `want`.
+fn Bench.says(mut b: Bench, want: str) needs { std.test.Asserts } { same(b.said(), want) }
+
+/// Says both when they differ.
+fn same(got: str, want: str) needs { std.test.Asserts } { std.test.assert_eq("got <$got>, not <$want>", got, want) }

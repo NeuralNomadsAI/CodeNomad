@@ -69,7 +69,10 @@ pub fn read(b: cn.client.Backend, target: std.json.Value) -> Window needs { cn.c
     let body = cn.client.value.with(cn.client.value.with(cn.client.value.object(), "sessionID", .Str(b.session.clone())), "target", target.clone())
     let r = cn.client.post(b.api("session-history/window")).header("x-codenomad-user-files", "reference-v1").json(body.encode())
     if !b.window_filter.is_empty() { r = r.header("x-codenomad-window-filter", b.window_filter) }
-    let v = ask(b, r)?
+    decode(ask(b, r)?, target)?
+}
+
+pub fn decode(v: std.json.Value, target: std.json.Value) -> Window fails { Failure } {
     let page = cn.client.history.decode_target(v, target) catch {
         cn.client.history.AnchorMissing { .. } => fail Failure.AnchorMissing
         cn.client.history.HistoryUnavailable { .. } => fail if cn.client.history.Unreadable.of(v) is .Some(cause) { Failure.Never(cause) } else { Failure.Later("window unavailable") }

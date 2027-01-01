@@ -7,6 +7,8 @@ const HELLO_MS: u64 = 250
 /// Events taken before the lock is released.
 const TURN: u64 = 256
 const MAX_SHELLS: u64 = 100
+/// How long a conversation which ends waits for what is being sent.
+const DRAIN_MS: u64 = 120_000
 
 pub enum Command {
     /// Where the reader looks. `.None`: elsewhere, only runs, the queue and sends are followed.
@@ -65,6 +67,8 @@ pub struct Talk {
     pub wants_stream: bool = true
     pub ended: Option<End> = .None
     closing: bool = false
+    /// When sends stop being waited for, once closing or ended.
+    give_up: u64 = 0
     closed: bool = false
     retry: Option<u64> = .None
     attempts: u64 = 0
@@ -87,12 +91,15 @@ pub struct Talk {
 
 pub fn Talk.new(id: u64, filter: str) -> Talk { Talk { id, reader: Reader { filter: filter.clone() } } }
 
-/// Everything is settled: nothing will be said any more.
-pub fn Talk.is_over(t: Talk) -> bool { t.ended.is_some() && t.sending == 0 }
+/// Everything is settled, or was waited for long enough: nothing will be said any more.
+pub fn Talk.is_over(t: Talk, now: u64) -> bool { t.ended.is_some() && (t.sending == 0 || now >= t.give_up) }
 
-priv fn Talk.end(mut t: Talk, how: End, mut out: Vec<Event>) {
+priv fn Talk.end(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, how: End, mut out: Vec<Event>) {
     if t.ended.is_some() { return () }
     t.ended = .Some(how)
+    if t.give_up == 0 { t.give_up = now + DRAIN_MS }
+    // What was still being prepared must not leave.
+    h.edit(t.id) { mut w => w.placement_closed = true }
     let _ = t.reader.drop_flight()
     t.reader.drop_queue_flight()
     t.wants_stream = false
@@ -130,7 +137,7 @@ pub fn Talk.command(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, move c: 
         },
         .ReadQueue => t.reader.read_queue(now),
         .Send(d) => t.sends.push_back(d),
-        .Close => t.closing = true,
+        .Close => { t.closing = true; t.give_up = now + DRAIN_MS },
     }
 }
 
@@ -149,8 +156,8 @@ pub fn Talk.turn(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, mut out: Ve
     if t.retry is .Some(at) && now >= at { t.retry = .None; t.closed = false; t.wants_stream = true }
     t.send(mut todo)
     if t.closing {
-        if t.sending == 0 && t.sends.is_empty() { t.end(.Closed, mut out) }
-        return .None
+        if (t.sending == 0 && t.sends.is_empty()) || now >= t.give_up { t.end(mut h, now, .Closed, mut out) }
+        return .Some(t.give_up)
     }
     let .Some(w) = h.wire(t.id) else { return .None }
     while !t.reader.holds() && !t.pages.is_empty() {
@@ -216,7 +223,10 @@ priv fn Talk.lose(mut t: Talk, mut out: Vec<Event>) {
 priv fn Talk.take(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, item: cn.client.stream.Item, mark: cn.client.stream.Mark, mut out: Vec<Event>) {
     match item {
         .Opened => {
-            h.edit(t.id) { mut w => w.alive = true }
+            h.edit(t.id) { mut w =>
+                w.alive = true
+                if mark.inbox >= w.disconnect_mark { w.upstream = true }
+            }
             t.opened = true
             t.reader.stream_opened(now, true)
         },
@@ -225,9 +235,9 @@ priv fn Talk.take(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, item: cn.c
             if t.reader.missed_since(mark.version) { t.reader.read_after(now + SOON_MS) }
         },
         .Closed { auth_expired } => {
-            if auth_expired { t.end(.SignedOut, mut out); return () }
+            if auth_expired { t.end(mut h, now, .SignedOut, mut out); return () }
             // The queue may have overflowed on its last word.
-            if h.wire(t.id) is .Some(w) && w.workspace_stopped { t.end(.Stopped, mut out); return () }
+            if h.wire(t.id) is .Some(w) && w.workspace_stopped { t.end(mut h, now, .Stopped, mut out); return () }
             t.opened = false
             t.closed = true
             t.lose(mut out)
@@ -245,10 +255,10 @@ priv fn Talk.hear(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, frame: cn.
     match frame.change {
         .Status { connected, .. } => { t.status(mut h, now, connected, mark, mut out); return () },
         .Ended { .. } => { t.status(mut h, now, false, mark, mut out); return () },
-        .Stopped { .. } => { t.end(.Stopped, mut out); return () },
-        .Deleted { session: s, .. } => if s == session { t.end(.Deleted, mut out); return () },
+        .Stopped { .. } => { t.end(mut h, now, .Stopped, mut out); return () },
+        .Deleted { session: s, .. } => if s == session { t.end(mut h, now, .Deleted, mut out); return () },
         .Moved { session: s, destination, foreign, .. } => {
-            if s == session && cn.client.stream.moves_away(w.directory, destination, foreign) { t.end(.Moved, mut out) }
+            if s == session && cn.client.stream.moves_away(w.directory, destination, foreign) { t.end(mut h, now, .Moved, mut out) }
             return ()
         },
         _ => {},
@@ -300,20 +310,20 @@ pub fn Talk.reply(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, r: Reply, 
             let gone = got is .Err(.Gone)
             let .Some(w) = h.wire(t.id) else { return true }
             let then = t.reader.arrived(w, now, id, got.clone(), mut t.lost, mut out)
-            if then == .SignedOut { t.end(.SignedOut, mut out) } else if gone { t.end(.Stopped, mut out) }
+            if then == .SignedOut { t.end(mut h, now, .SignedOut, mut out) } else if gone { t.end(mut h, now, .Stopped, mut out) }
         },
         .Queue { id, got } => {
             if t.ended.is_some() { return true }
             let .Some(at) = t.reader.queue_mark(id) else { return true }
             let state = h.check_inbox(t.id, at)
             if state == .Deferred { return false }
-            if t.reader.queue_arrived(now, state == .Valid, got.clone(), mut out) == .SignedOut { t.end(.SignedOut, mut out) }
+            if t.reader.queue_arrived(now, state == .Valid, got.clone(), mut out) == .SignedOut { t.end(mut h, now, .SignedOut, mut out) }
         },
         .Sent { sent, outcome, signed_out } => {
             t.sending -= 1
             t.settle(now, sent, outcome)
             out.push(.Sent { attempt: sent.attempt.clone(), outcome: outcome.clone() })
-            if signed_out { t.end(.SignedOut, mut out) }
+            if signed_out { t.end(mut h, now, .SignedOut, mut out) }
         },
         .Shells { seen, history, epoch } => {
             t.shells_running = false

@@ -10,7 +10,7 @@ namespace cn.client.recovery
 pub enum Event {
     /// What follows answers the `Command.Show` of this generation. Drop the rows' events before it.
     Reading { generation: u64 }
-    /// These rows replace all others.
+    /// These rows replace all others. A row without `facts` keeps those it had.
     Rows { page: cn.client.history.Page, facts: Vec<std.json.Value> }
     /// The same, for the `Command.Page` or `Command.Jump` of this ticket. Show them even if the
     /// reader changed their mind: the live events which follow are for these rows.
@@ -81,7 +81,7 @@ struct QueueFlight { id: u64, at: cn.client.stream.InboxMarks }
 
 pub struct Reader {
     /// Someone looks at the rows.
-    active: bool = true
+    active: bool = false
     /// Where they asked to be, until a page gets there.
     anchored: Option<cn.client.windows.Target> = .None
     /// The rows stop before the last message: live ones aren't added.
@@ -97,7 +97,7 @@ pub struct Reader {
     newer: Option<std.json.Value> = .None
 
     /// A read is due at `quiet`.
-    dirty: bool = true
+    dirty: bool = false
     quiet: u64 = 0
     /// Reads failed for good, until something changes.
     parked: bool = false
@@ -136,7 +136,7 @@ pub struct Reader {
     activity: u64 = 0
 
     queue: Vec<cn.client.inbox.QueuedPrompt> = []
-    queue_dirty: bool = true
+    queue_dirty: bool = false
     queue_quiet: u64 = 0
     /// The server has a queue.
     queued: bool = true
@@ -597,6 +597,15 @@ priv fn Reader.turn_page(mut r: Reader, w: cn.client.stream.Wire, now: u64, f: F
     if !fits(f, page, r.rows) || (jump && page.newer.is_none() && !untouched) {
         if jump { r.resume(now) } else if !r.historical && !r.parked { r.due(now) }
         out.push(.PageFailed(f.ticket()))
+        return ()
+    }
+    if page.rows.is_empty() && !(jump || f.ask is .Edge { edge: .Oldest, .. }) {
+        // Nothing more there: only the ends are known better.
+        page.rows = r.rows.clone()
+        r.older = page.older.clone()
+        r.newer = page.newer.clone()
+        r.resume(now)
+        out.push(.Paged { ticket: f.ticket(), page, facts })
         return ()
     }
     let settled = [call.clone() for call in r.owed_tools.keys() if tool_settled(page.rows, call)]

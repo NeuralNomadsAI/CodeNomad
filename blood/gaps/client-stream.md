@@ -1,5 +1,8 @@
 - Blood: on Windows, when several tasks wait in `std.sys.Net.accept` on one listener, a single connection wakes them all; the losers then block in the raw `accept` and cancelling their scope never returns. Accept from one task (`client/stream/live_tests.blood`). Unblocked by a non-blocking listener inside `std`.
 - Blood: `fork` can't take an owned value, only plain numbers or shared borrows, so `Live` passes a stream's target through a map.
+- `app/chat` still follows a conversation by itself (`app/chat/live.blood`, `read.blood`): it misses what `recovery.Desk` covers (reads beside live events, settlement, queue, sends once). Unblocked by the chat giving its state to `Desk` events.
+- Going to the end shows the page once its running state was read too, one small request later than Rust, which shows a preview first. Unblocked by an `Event` for a page that events can't follow yet.
+- Blood: in `Desk.run`, calling a closure parameter in the loop is refused (`UseUninit: reading from an uninitialized or already-moved slot`), though the same call passes in every smaller function tried. `recovery.Window` replaces it.
 - `app/main.blood` still provides `http.Client.Host` and `tls.Disabled`: no HTTPS, no private address and no paired server until it provides the layers of `client/README.md` ("HTTPS and paired servers") and forks `serve_pins()`.
 - After a certificate renewal, a pin whose key was never learned is refused: the server shows its first certificate only to clients offering no ALPN, and the `http` package always offers `http/1.1`. Unblocked by `cn.tls.Live(.Some(pin))` dropping ALPN.
 - Web pages of a paired server get no cookie (`Api.cookies_for`): a WebView can't check our pin. Unblocked by a local relay for its pages.

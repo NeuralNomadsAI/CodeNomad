@@ -1,0 +1,131 @@
+/// What leaves this computer for a conversation, from `recovery/{receipts_tests,tail_catchup_tests}`
+/// of the Rust client, and the loop which does it.
+namespace cn.client.recovery
+
+priv const SESSION: str = "/workspaces/ws/instance/api/session/ses"
+priv const ENTRIES: str = "/workspaces/ws/instance/api/experimental/session/ses/instructions/entries/"
+priv const WINDOW: str = "/api/workspaces/ws/session-history/window"
+
+priv fn at(path: str) -> http.StubMatch { .Exact(path.clone()) }
+
+priv fn here() -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    b.workspace = "ws"
+    b.session = "ses"
+    b
+}
+
+priv fn last_word(url: str) -> str { let parts = url.split("/"); parts[parts.len() - 1].clone() }
+
+/// The last words of the paths asked for.
+priv fn paths() -> str needs { http.ClientStubCtrl } {
+    std.text.join([last_word(r.url) for r in http.ClientStubCtrl.requests()], " ")
+}
+
+priv fn outcome(o: Outcome) -> str { match o { .Confirmed => "sent", .Rejected { .. } => "refused", .Unconfirmed => "unsure" } }
+
+test "only a refusal before the send proves that nothing left" {
+    let marked = http.ClientHeaders.new()
+    marked.set("x-codenomad-before-dispatch", "1")?
+    let bare = http.ClientHeaders.new()
+    for (status, is_marked, auth, want, out) in [
+        (204u16, false, "{}", "sent", false),
+        // A server which can't say is treated as one which refuses.
+        (401, true, "", "refused", true), (401, false, "", "unsure", true),
+        (401, false, "{\"authenticated\":true}", "unsure", false), (401, true, "{\"authenticated\":false}", "refused", true),
+        (502, true, "", "refused", false), (502, false, "", "unsure", false),
+    ] {
+        let headers = if is_marked { marked.clone() } else { bare.clone() }
+        let body = if status == 204 { "" } else { "{}" }
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.ok(.Post, at("$SESSION/shell"), status, move headers, []))
+            .with_route(http.StubRoute.text(.Get, at("/api/auth/status"), if auth.is_empty() { 500 } else { 200 }, auth))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let (got, signed_out) = dispatch(here()?, Dispatch { attempt: "msg_1", what: .Shell("echo 1") }) { => true }
+            same("$status $is_marked $auth ${outcome(got)}", "$status $is_marked $auth $want")
+            assert signed_out == out
+        }
+    }
+}
+
+test "the instructions come before each send, which a revocation stops at any point" {
+    for (what, path) in [
+        (What.Shell("echo"), "shell"), (What.Slash { name: "review", text: "" }, "command"),
+        (What.Prompt(cn.client.prompt.Prompt { id: .Some("msg_1"), text: "hello" }), "prompt"),
+    ] {
+        // Revoked after so many questions.
+        for (revoked, asked) in [
+            (0u64, ""), (1, "codenomad.voice-mode"), (2, "codenomad.voice-mode codenomad.session-placement"),
+            (99, "codenomad.voice-mode codenomad.session-placement $path"),
+        ] {
+            let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: if path == "shell" { 204 } else { 200 }, body: b"{\"id\":\"msg_1\",\"sessionID\":\"ses\"}" })
+            provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+                let n: u64 = 0
+                let sent = Dispatch { attempt: "msg_1", what: what.clone(), instructions: .Some(cn.client.session_instructions.SessionInstructions {}) }
+                let (got, _) = dispatch(here()?, sent) { => n += 1; n <= revoked }
+                same(paths(), asked)
+                std.test.assert_eq("$path $revoked", outcome(got), if revoked == 99 { "sent" } else { "refused" })
+            }
+        }
+    }
+    // Without its instructions, an answer would work in the wrong folder.
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 500, body: b"{}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let sent = Dispatch { attempt: "msg_1", what: .Shell("echo"), instructions: .Some(cn.client.session_instructions.SessionInstructions {}) }
+        let (got, _) = dispatch(here()?, sent) { => true }
+        assert outcome(got) == "refused" && paths() == "codenomad.voice-mode codenomad.session-placement"
+    }
+}
+
+priv layer Counted: Window { let n: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0); fn wake() { let _ = n.fetch_add(1, .AcqRel) } }
+
+/// Waits up to 5 s for the window to have been told `want`.
+priv fn until_told(d: Desk, mut log: str, want: str) -> bool needs { std.sys.Clock } {
+    for _ in 0..500 {
+        for e in d.take() { log.push("${told(e)} ") }
+        if log.contains(want) { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "the loop opens the stream, reads, sends and closes" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, at(WINDOW), 200, "{\"status\":\"window\",\"latest\":true,\"older\":null,\"newer\":null,\"messages\":[${user("u1", "hi")}]}"))
+        .with_route(http.StubRoute.text(.Get, at(SESSION), 200, "{\"id\":\"ses\",\"time\":{}}"))
+        .with_route(http.StubRoute.text(.Get, at("$SESSION/inbox"), 200, "{\"data\":[]}"))
+        .with_route(http.StubRoute.text(.Post, at("$SESSION/prompt"), 200, "{\"id\":\"msg_1\",\"sessionID\":\"ses\"}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, Counted, cn.client.Api.Live } {
+        let live = cn.client.stream.Live.new()
+        defer live.close()
+        let desk = Desk.open(live, here()?)
+        defer desk.close(live)
+        let log = ""
+        scope {
+            let running = fork { desk.run(live) }
+            desk.post(live, .Show { generation: 1, target: .Some(.Latest), older_page: false })
+            let stream: u64 = 0
+            while stream == 0 {
+                stream = live.with { mut h => cn.client.stream.stream_of(h, desk.id) }
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert live.with { mut h => h.opened(stream) }
+            assert until_told(desk, mut log, "idle (u1:hi)")
+            desk.post(live, .Send(Dispatch { attempt: "msg_1", what: .Prompt(cn.client.prompt.Prompt { id: .Some("msg_1"), text: "go" }) }))
+            if !until_told(desk, mut log, "msg_1:sent") { same("$log ${paths()}", "") }
+            // A lost stream is opened again without being asked.
+            live.with { mut h => h.finish(stream, false) }
+            assert until_told(desk, mut log, "lost")
+            let next: u64 = 0
+            for _ in 0..400 {
+                next = live.with { mut h => cn.client.stream.stream_of(h, desk.id) }
+                if next != 0 { break }
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert next != 0 && next != stream
+            desk.post(live, .Close)
+            std.tasks.Task.join_ok(move running)
+        }
+        assert until_told(desk, mut log, "closed")
+    }
+}

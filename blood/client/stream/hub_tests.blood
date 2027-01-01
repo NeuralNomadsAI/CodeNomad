@@ -248,6 +248,31 @@ test "a refused ping is told whatever comes first, the refusal or the end" {
     }
 }
 
+/// The stream which the listener is on, or 0.
+fn stream_of(h: Hub, id: u64) -> u64 {
+    for s in h.streams { if s.wires.contains(id) { return s.id } }
+    0
+}
+
+test "an event counts by what it may change in the rows" {
+    // In turn: version, execution, interruption, history.
+    for (data, want) in [
+        (own("ws", "session.text.delta", "ses"), "1000"), (own("ws", "session.execution.succeeded", "ses"), "1100"),
+        (own("ws", "permission.asked", "ses"), "1010"), (own("ws", "form.created", "ses"), "1010"), (own("ws", "form.created", "global"), "1000"),
+        (own("ws", "session.revert.committed", "ses"), "1001"), (own("ws", "server.connected", ""), "1000"),
+        (own("ws", "session.renamed", "ses"), "0000"), (own("ws", "session.permissions", "ses"), "0000"), (own("ws", "session.text.delta", "other"), "0000"),
+        (own("other", "session.text.delta", "ses"), "0000"), (own("ws", "command.updated", ""), "0000"),
+        (status("ws", "connected", ""), "1000"), (status("ws", "disconnected", ""), "1001"),
+    ] {
+        let (h, s, ids) = open([talk("ws", "ses")])
+        send(mut h, s, data)
+        let w = seen(h, ids[0])
+        std.test.assert_eq(data, "${w.version}${w.execution}${w.interruption}${w.history}", want)
+        // The reader is told the same place.
+        if h.next(ids[0]) is .Some((_, mark)) { assert mark.version == w.version && mark.inbox == w.inbox.ingress }
+    }
+}
+
 test "a stream lives as long as one listener, and leaving late harms nobody" {
     let (h, s, ids) = open([talk("ws", "ses"), .Catalogue])
     h.detach(ids[1])

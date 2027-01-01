@@ -1,0 +1,559 @@
+/// An open conversation, from `recovery/{wake_tests,tail_catchup_tests,receipts_tests}` of the Rust
+/// client.
+namespace cn.client.recovery
+
+/// Opened on `rows`; an answer is being written if `busy`.
+fn opened(rows: [str], busy: bool) -> Bench needs { std.test.Asserts } {
+    let b = bench(.Some(.Latest))
+    b.expect(0, "latest")
+    b.answer(window(rows, busy))
+    let _ = b.said()
+    b
+}
+
+/// A read in the background is due.
+priv const SHELL: str = "session.shell.started"
+
+test "live events go on beside a read, and nothing is lost or said twice" {
+    let b = opened([user("u1", "hi"), open_row("m1", txt("Base"))], true)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.event("session.step.started", on("m2"))
+    b.event("session.text.started", "${on("m2")},\"ordinal\":0")
+    b.event("session.text.delta", words("m2", "Hello"))
+    b.says("busy +m2 m2^ m2+Hello")
+    // Older than what is on screen, and it says that nothing runs.
+    b.answer(window([user("u1", "hi"), open_row("m1", txt("B"))], false))
+    b.says("(u1:hi m1:Base m2:Hello)")
+    b.event("session.text.delta", words("m2", "!"))
+    b.says("m2+!")
+
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.event("session.text.delta", words("m2", " world"))
+    b.says("m2+ world")
+    // Ahead of an event which is still on its way.
+    b.answer(window([user("u1", "hi"), open_row("m1", txt("Base")), open_row("m2", txt("Hello! world plus"))], true))
+    b.says("busy (u1:hi m1:Base m2:Hello! world plus)")
+    b.event("session.text.delta", words("m2", " plus"))
+    b.event("session.text.delta", words("m2", "?"))
+    b.says("m2+?")
+}
+
+test "what ended during a read stays ended" {
+    let first = [user("u1", "hi"), open_row("a1", txt("Hel"))]
+    let b = opened(first, true)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.event("session.text.ended", "${on("a1")},\"ordinal\":0,\"text\":\"Hello complete\"")
+    b.says("a1=Hello complete")
+    b.answer(window(first, true))
+    b.says("busy (u1:hi a1:Hello complete)")
+
+    let running = [user("u1", "hi"), open_row("a1", tool("c1", "running"))]
+    b = opened(running, true)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.event("session.tool.success", "${on("a1")},\"id\":\"c1\",\"name\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]")
+    b.says("a1{c1 completed}")
+    b.answer(window(running, true))
+    b.says("busy (u1:hi a1:{c1 completed})")
+    // It is read until the server has the end too.
+    b.expect(2000, "sync u1")
+    b.answer(window([user("u1", "hi"), done_row("a1", tool("c1", "completed"))], false))
+    b.says("idle (u1:hi a1:{c1 completed})")
+    b.expect(60_000, "")
+}
+
+test "a short failure is tried again, a lasting one is told" {
+    let b = opened([user("u1", "hi")], false)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    for ms in [150u64, 300, 600, 1200] {
+        b.fail_with(.Later("503"))
+        b.says("")
+        b.expect(ms - 1, "")
+        b.expect(1, "sync u1")
+    }
+    b.fail_with(.Later("503"))
+    b.says("unread")
+    b.expect(60_000, "")
+    // The end of a step, or someone, gets it going again.
+    b.event("session.step.failed", on("a1"))
+    b.expect(100, "sync u1")
+    b.fail_with(.Refused("bogus"))
+    b.says("unread")
+    b.tell(.Retry)
+    b.expect(0, "sync u1")
+    b.answer(window([user("u1", "hi")], false))
+    b.says("idle (u1:hi)")
+}
+
+test "a read is given up when its answer can't be used" {
+    let b = opened([user("u1", "hi")], false)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.status("disconnected")
+    assert b.dropped(); b.says("lost")
+    b.expect(60_000, "")
+    // OpenCode greets, or not, right after it is back.
+    b.status("connected")
+    b.expect(249, "")
+    b.expect(1, "sync u1")
+    b.answer(window([user("u1", "hi"), user("u2", "after")], false))
+    b.says("back idle (u1:hi u2:after)")
+
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.tell(.Show { generation: 2, target: .None, older_page: false })
+    assert b.dropped()
+    b.expect(60_000, "")
+    b.tell(.Show { generation: 3, target: .Some(.Latest), older_page: false })
+    let stale = b.read
+    b.expect(0, "latest")
+    b.reply(.Page { id: stale, got: .Ok(window([user("old", "")], false)) })
+    b.says("")
+    b.answer(window([user("u1", "hi")], false))
+    b.says("idle (u1:hi)")
+
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.tell(.Show { generation: 4, target: .Some(.JumpLatest), older_page: false })
+    assert b.dropped(); b.expect(0, "latest")
+    b.answer(window([user("u1", "hi")], false))
+    b.says("idle (u1:hi)")
+}
+
+test "the greeting of OpenCode ends the wait, and other news start no read" {
+    let b = opened([user("u1", "hi")], false)
+    b.status("disconnected")
+    b.status("connected")
+    b.event("server.connected", "")
+    b.expect(0, "sync u1")
+    b.hold("session.permissions", "")
+    b.raw("{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"command.updated\",\"data\":{}}}")
+    b.answer(window([user("u1", "hi")], false))
+    b.says("lost back idle (u1:hi)")
+    b.expect(60_000, "")
+}
+
+test "a prompt outdates the read under way, and the conversation stays busy" {
+    let b = opened([user("u1", "hi")], false)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    let _ = b.send("p1", .Prompt(cn.client.prompt.Prompt { id: .Some("p1"), text: "go" }))
+    b.settled("p1", .Confirmed)
+    assert b.dropped(); b.says("p1:sent")
+    b.expect(100, "sync u1")
+    b.answer(window([user("u1", "hi"), user("p1", "go")], true))
+    b.says("busy (u1:hi p1:go)")
+}
+
+fn Bench.send(mut b: Bench, attempt: str, move what: What) -> u64 {
+    b.tell(.Send(Dispatch { attempt: attempt.clone(), what }))
+    let n: u64 = 0
+    for x in b.todo { if x is .Send(d) && d.attempt == attempt { n += 1 } }
+    n
+}
+
+fn Bench.settled(mut b: Bench, attempt: str, outcome: Outcome) {
+    let sent: Option<Dispatch> = .None
+    for x in b.todo { if x is .Send(d) && d.attempt == attempt { sent = .Some(d.clone()) } }
+    b.todo.retain { x => !(x is .Send(d) && d.attempt == attempt) }
+    let .Some(d) = move sent else { return () }
+    b.reply(.Sent { sent: d, outcome: outcome.clone(), signed_out: false })
+}
+
+test "prompts leave one by one, Shell lines at once, and none twice" {
+    let b = opened([user("u1", "hi")], false)
+    assert b.send("one", .Slash { name: "review", text: "diff" }) == 1
+    assert b.send("two", .Prompt(cn.client.prompt.Prompt { id: .Some("two"), text: "x" })) == 0
+    assert b.send("sh", .Shell("echo")) == 1
+    b.settled("one", .Unconfirmed)
+    b.says("one:unsure")
+    // Only the history tells whether it was received: it is read at once.
+    b.expect(0, "sync u1")
+    b.answer(window([user("u1", "hi"), user("seen", "/review")], false))
+    b.settled("two", .Confirmed)
+    b.settled("sh", .Confirmed)
+    b.says("idle (u1:hi seen:/review) two:sent sh:sent")
+    b.after(60_000)
+    for x in b.todo { assert !(x is .Send(_)) }
+}
+
+test "a page asked for replaces a check, which comes after it" {
+    let first = [user("u1", "hi"), open_row("m1", txt("Base"))]
+    let fixed = [user("u1", "hi"), done_row("m1", "${txt("Base")},${txt("Fixed")}")]
+    let b = opened(first, false)
+    b.event("session.text.delta", "${on("m1")},\"ordinal\":1,\"delta\":\"missing\"")
+    b.expect(100, "sync u1")
+    b.tell(.Page { ticket: 7, edge: .Oldest })
+    assert b.dropped(); b.expect(0, "first")
+    b.answer(window(first, false))
+    b.says("paged(u1:hi m1:Base)")
+    b.expect(2000, "sync u1")
+    b.answer(window(fixed, false))
+    assert b.said().starts_with("idle (u1:hi m1:Base")
+    b.expect(60_000, "")
+
+    b = bench(.Some(.Latest))
+    b.expect(0, "latest")
+    b.answer(page_of(first, "u1", "", false))
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.event("session.text.delta", words("m1", " live"))
+    b.answer(page_of(first, "u1", "", true))
+    let _ = b.said()
+    b.event("session.text.delta", "${on("m1")},\"ordinal\":1,\"delta\":\"missing\"")
+    b.event("session.text.delta", words("m1", "!"))
+    b.says("m1+!")
+    b.expect(1600, "sync u1")
+    b.tell(.Page { ticket: 8, edge: .Before })
+    assert b.dropped(); b.expect(0, "before")
+    b.answer(window([], false))
+    b.says("paged(u1:hi m1:Base live!)")
+    b.expect(3000, "sync u1")
+}
+
+test "going to the end follows what is written meanwhile" {
+    let b = bench(.None)
+    b.status("connected")
+    let _ = b.said()
+    b.tell(.Show { generation: 2, target: .Some(.JumpLatest), older_page: false })
+    b.expect(0, "latest")
+    // The page has "B" already, not "C".
+    b.hold("session.text.delta", "${on("tail")},\"delta\":\"B\"")
+    b.hold("session.text.delta", "${on("tail")},\"delta\":\"C\"")
+    b.answer(window([open_row("tail", txt("AB"))], true))
+    b.event("session.text.delta", "${on("tail")},\"delta\":\"D\"")
+    b.says("busy (tail:AB) tail+C tail+D")
+}
+
+test "a place in the past is read once, and an undo gives it up" {
+    let b = bench(.None)
+    b.status("connected")
+    let _ = b.said()
+    b.tell(.Show { generation: 2, target: .Some(.Around("m4")), older_page: false })
+    b.expect(0, "around m4")
+    b.status("connected")
+    b.event("permission.asked", "\"permissionID\":\"p\"")
+    b.answer(page_of([user("m4", "here")], "m4", "m4", false))
+    b.says("idle (m4:here) back")
+    b.expect(60_000, "")
+    // Live rows aren't after it.
+    b.event("session.step.started", on("m9"))
+    b.says("busy")
+
+    b.tell(.Show { generation: 3, target: .Some(.Around("m5")), older_page: false })
+    b.expect(0, "around m5")
+    b.hold("session.step.started", on("m6"))
+    b.answer(page_of([user("m5", "tail")], "m5", "", false))
+    b.says("idle (m5:tail) busy +m6")
+
+    b.tell(.Show { generation: 4, target: .Some(.Around("m4")), older_page: false })
+    b.expect(0, "around m4")
+    b.event("session.revert.committed", "\"to\":\"m1\"")
+    b.says("rewritten"); b.expect(0, "sync end")
+}
+
+test "a long answer is shown at once, and settles when it ends" {
+    let b = bench(.Some(.Latest))
+    b.expect(0, "latest")
+    for word in ["B", "C", "D", "E"] { b.after(25); b.hold("session.text.delta", "${on("m1")},\"delta\":\"$word\""); b.step() }
+    b.answer(window([user("u1", "hi"), open_row("m1", txt("ABCDE"))], true))
+    b.event("session.text.delta", "${on("m1")},\"delta\":\"F\"")
+    b.says("busy (u1:hi m1:ABCDE) m1+F")
+    b.event("session.execution.succeeded", "")
+    b.says("idle")
+    b.expect(100, "sync u1")
+    b.answer(window([user("u1", "hi"), done_row("m1", txt("ABCDEF"))], false))
+    b.says("idle (u1:hi m1:ABCDEF)")
+    b.expect(60_000, "")
+}
+
+test "words which came before their page are only dropped if it has them" {
+    let b = bench(.Some(.Latest))
+    b.expect(0, "latest")
+    b.hold("session.text.delta", words("old", "B"))
+    b.hold("session.text.delta", words("new", "Chunk0 "))
+    b.hold("session.reasoning.started", "${on("new")},\"ordinal\":0")
+    b.hold("session.reasoning.delta", words("new", "Reason0"))
+    b.answer(window([user("u1", "hi"), open_row("old", txt("AB")), open_row("new", txt(""))], true))
+    b.event("session.text.delta", words("new", "Chunk1"))
+    b.says("busy (u1:hi old:AB new:) new+Chunk0  new~ new~Reason0 new+Chunk1")
+}
+
+test "a lost stream is opened again, later each time, or when asked" {
+    let b = opened([user("u1", "hi")], false)
+    for ms in [500u64, 1000, 2000] {
+        b.h.finish(b.stream, false)
+        b.step()
+        b.says("lost"); assert !b.t.wants_stream
+        b.after(ms - 1)
+        assert !b.t.wants_stream
+        b.after(1)
+        b.connect()
+        b.expect(0, "sync u1")
+    }
+    b.h.finish(b.stream, false)
+    b.step()
+    b.tell(.Retry)
+    b.connect()
+    b.expect(0, "sync u1")
+    b.h.finish(b.stream, true)
+    b.step()
+    b.says("lost signedout")
+}
+
+test "the end of a run is read until the server has it all" {
+    let b = opened([user("u1", "go"), open_row("a1", tool("c1", "running"))], true)
+    b.event("session.execution.succeeded", "")
+    b.after(100)
+    for ms in [100u64, 200, 400, 800] {
+        b.expect(0, "sync u1")
+        b.answer(window([user("u1", "go"), open_row("a1", tool("c1", "running"))], true))
+        b.expect(ms - 1, "")
+        b.after(1)
+    }
+    b.expect(0, "sync u1")
+    b.answer(window([user("u1", "go"), done_row("a1", tool("c1", "completed"))], false))
+    b.expect(60_000, "")
+}
+
+test "repairs keep their distance" {
+    let r = Reader {}
+    r.dirty = false
+    r.repair(1000, false)
+    assert r.dirty && r.quiet == 1100
+    r.repair(1020, false)
+    assert r.quiet == 1100
+    let now: u64 = 1150
+    for _ in 0..4 {
+        r.dirty = false
+        let last = r.last_repair ?? 0
+        r.repair(now, false)
+        assert r.dirty && r.quiet == std.num.max<u64>(last + REPAIR_COOLDOWN_MS, now + 100)
+        now = r.quiet + 50
+    }
+    r.dirty = false
+    r.last_repair = .None
+    r.repair(now, false)
+    assert r.quiet == now + 100
+}
+
+test "a compaction and a failed step are read, even after a failure" {
+    let b = opened([user("u1", "hello")], false)
+    b.event("session.compaction.ended", "")
+    b.expect(100, "sync u1")
+    b.answer(window([user("u1", "hello"), user("c1", "summary")], false))
+    b.says("idle (u1:hello c1:summary)")
+    b.event("session.compaction.started", "")
+    b.expect(100, "sync u1")
+    b.fail_with(.Refused("bad"))
+    b.says("unread")
+    b.event("session.step.failed", on("a1"))
+    b.expect(100, "sync u1")
+}
+
+test "a history which can't be read is asked for once, and live rows go on" {
+    for (target, older_page) in [(cn.client.windows.Target.Latest, false), (cn.client.windows.Target.JumpLatest, false), (cn.client.windows.Target.JumpLatest, true)] {
+        let b = bench_over(.Some(target.clone()), older_page)
+        b.expect(0, "latest")
+        b.fail_with(.Never(.UnsupportedOpencode))
+        b.says("never")
+        // An answer under way has no row here: its text is lost, the next is not.
+        b.event("session.text.delta", words("a1", "x"))
+        b.event("session.step.started", on("a2"))
+        b.event("session.text.started", "${on("a2")},\"ordinal\":0")
+        b.says("busy +a2 a2^")
+        b.expect(60_000, "")
+        // Another OpenCode may answer after a lost connection.
+        b.status("disconnected")
+        b.status("connected")
+        assert !b.t.reader.unreadable
+    }
+}
+
+test "a reading position survives failures" {
+    let b = bench(.Some(.Around("u1")))
+    b.expect(0, "around u1")
+    b.fail_with(.Later("503"))
+    b.expect(150, "around u1")
+    b.answer(page_of([user("u1", "q")], "", "", false))
+    b.says("idle (u1:q)")
+
+    // The screen still shows an older page: its read stays due.
+    b = bench_over(.Some(.Around("u1")), true)
+    b.expect(0, "around u1")
+    b.fail_with(.Never(.OtherSystem))
+    b.says("never")
+    b.status("disconnected")
+    b.status("connected")
+    b.expect(250, "around u1")
+
+    b = bench(.Some(.Around("gone")))
+    b.expect(0, "around gone")
+    b.fail_with(.AnchorMissing)
+    b.expect(0, "latest")
+}
+
+priv fn put(mut r: Reader, id: str, role: str, completed: bool) {
+    let _ = r.push(cn.client.Message { id: id.clone(), role: role.clone(), completed, body: "x", usage: .None, parts: [] })
+    r.trim_unread()
+}
+
+test "without a history only the last rows and the answer being written are kept" {
+    let r = Reader {}
+    r.live_only()
+    for i in 0..5000u64 { assert r.owe_text(Spot { message: "x$i", ordinal: 0 }) }
+    assert r.owed.is_empty()
+    put(mut r, "a", "assistant", false)
+    for i in 0..100u64 { put(mut r, "m$i", "user", true) }
+    assert r.rows.len() == 64 && r.known.len() == 64 && r.rows[0].id == "a" && r.rows[1].id == "m37"
+    r.unpark()
+    r.settle_unread(.Some("a"))
+    put(mut r, "last", "user", true)
+    assert r.rows.len() == 64 && r.rows[0].id != "a"
+}
+
+test "text which left the screen doesn't keep a run from settling" {
+    let b = opened([], true)
+    let long = "a".repeat(cn.client.content.LIVE_TEXT_BUDGET + 1)
+    for id in ["old", "pivot", "late"] {
+        b.event("session.step.started", on(id))
+        if id != "pivot" { b.event("session.text.started", "${on(id)},\"ordinal\":0"); b.event("session.text.delta", words(id, long)) }
+    }
+    b.event("session.execution.succeeded", "")
+    let _ = b.said()
+    b.expect(100, "sync end")
+    b.answer(page_of([done_row("pivot", txt("middle")), done_row("late", txt(long))], "pivot", "", false))
+    b.says("idle (pivot:middle late:$long)")
+    b.expect(60_000, "")
+}
+
+test "paging back to the end settles a run which ended meanwhile" {
+    let b = bench(.Some(.Oldest))
+    b.expect(0, "oldest")
+    b.answer(page_of([user("pivot", "go")], "", "pivot", true))
+    b.event("session.execution.succeeded", "")
+    b.says("busy (pivot:go) idle")
+    b.tell(.Page { ticket: 3, edge: .After })
+    b.expect(0, "after")
+    b.answer(window([user("pivot", "go"), done_row("reply", tool("c1", "running"))], false))
+    b.says("paged(pivot:go reply:{c1 running})")
+    b.expect(2000, "sync pivot")
+    b.answer(window([user("pivot", "go"), done_row("reply", tool("c1", "completed"))], false))
+    b.says("idle (pivot:go reply:{c1 completed})")
+}
+
+test "a conversation which ends refuses what didn't leave and waits for the rest" {
+    let stopped = "{\"type\":\"workspace.stopped\",\"workspaceId\":\"ws\"}"
+    let b = opened([user("u1", "hi")], false)
+    assert b.send("one", .Shell("echo")) == 1
+    assert b.send("two", .Slash { name: "x", text: "" }) == 1
+    assert b.send("three", .Slash { name: "y", text: "" }) == 0
+    b.raw(stopped)
+    b.step()
+    b.says("three:refused stopped"); assert !b.t.is_over(b.now)
+    assert b.h.wire(b.t.id) is .Some(w) && w.placement_closed
+    b.tell(.Send(Dispatch { attempt: "four", what: .Shell("late") }))
+    b.settled("one", .Confirmed)
+    b.settled("two", .Rejected(.None))
+    b.says("four:refused one:sent two:refused"); assert b.t.is_over(b.now)
+
+    // Closing sends what was asked before, and doesn't wait for ever.
+    b = opened([user("u1", "hi")], false)
+    assert b.send("one", .Slash { name: "x", text: "" }) == 1
+    assert b.send("two", .Slash { name: "y", text: "" }) == 0
+    b.tell(.Close)
+    b.settled("one", .Confirmed)
+    b.settled("two", .Confirmed)
+    b.step()
+    b.says("one:sent two:sent closed"); assert b.t.is_over(b.now)
+    b = opened([user("u1", "hi")], false)
+    assert b.send("one", .Shell("sleep")) == 1
+    b.tell(.Close)
+    b.after(DRAIN_MS)
+    b.says("closed"); assert b.t.is_over(b.now)
+}
+
+test "the end of a conversation is told by its own events only" {
+    for (raw, want) in [
+        ("{\"type\":\"workspace.stopped\",\"workspaceId\":\"other\"}", ""),
+        ("{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"other\"}}}", ""),
+        ("{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses\"}}}", "deleted"),
+    ] {
+        let b = opened([user("u1", "hi")], false)
+        b.raw(raw)
+        b.step()
+        b.says(want)
+    }
+}
+
+/// The queue's read, if one was asked for.
+fn Bench.queue_asked(mut b: Bench) -> Option<u64> {
+    let id: Option<u64> = .None
+    for x in b.todo { if x is .Queue { id: q } { id = .Some(q) } }
+    b.todo.retain { x => !(x is .Queue { .. }) }
+    id
+}
+
+priv fn prompt_in_queue(id: str) -> cn.client.inbox.QueuedPrompt {
+    cn.client.inbox.QueuedPrompt { id: id.clone(), delivery: .Queue, text: "text", parts: [], created: .Some(1), editable: true }
+}
+
+test "a queue read is only believed if nothing was said since" {
+    let b = opened([user("u1", "hi")], false)
+    b.after(100)
+    let .Some(first) = b.queue_asked() else { assert false; return () }
+    b.hold("session.inbox.cancelled", "\"inboxID\":\"q1\"")
+    b.reply(.Queue { id: first, got: .Ok(.Some([prompt_in_queue("q1")])) })
+    b.says("unqueued:q1")
+    b.after(100)
+    let .Some(second) = b.queue_asked() else { assert false; return () }
+    // In the middle of a chunk, what follows may say otherwise.
+    b.h.begin_chunk(b.stream)
+    assert !b.t.reply(mut b.h, b.now, .Queue { id: second, got: .Ok(.Some([prompt_in_queue("q2")])) }, mut b.out)
+    b.h.end_chunk(b.stream, true)
+    b.reply(.Queue { id: second, got: .Ok(.Some([prompt_in_queue("q2")])) })
+    b.says("[q2]")
+    // The agent takes it: it becomes a row at once.
+    b.event("session.inbox.delivered", "\"inboxID\":\"q2\"")
+    b.says("unqueued:q2 +q2")
+}
+
+test "the queue is read whatever the history does, and gives up after three tries" {
+    let b = opened([user("u1", "hi")], false)
+    b.event(SHELL, "")
+    b.expect(100, "sync u1")
+    b.fail_with(.Refused("bad"))
+    b.says("unread")
+    let _ = b.queue_asked()
+    b.tell(.ReadQueue)
+    for ms in [200u64, 400, 600] {
+        let .Some(id) = b.queue_asked() else { assert false; return () }
+        b.reply(.Queue { id, got: .Err(.Later("503")) })
+        b.after(ms - 1)
+        assert b.queue_asked().is_none()
+        b.after(1)
+    }
+    let .Some(id) = b.queue_asked() else { assert false; return () }
+    b.reply(.Queue { id, got: .Err(.Later("503")) })
+    b.after(60_000)
+    assert b.queue_asked().is_none() && b.said() == "noqueue"
+}
+
+test "a Shell line is looked for when the screen shows older rows" {
+    let b = bench(.Some(.Around("m4")))
+    b.expect(0, "around m4")
+    b.answer(page_of([user("m4", "here")], "m4", "m4", false))
+    assert b.send("sh", .Shell("echo")) == 1
+    b.settled("sh", .Unconfirmed)
+    let asked: u64 = 0
+    for x in b.todo { if x is .Shells(ids) && ids.len() == 1 && ids[0] == "sh" { asked += 1 } }
+    assert asked == 1
+    let .Some(w) = b.h.wire(b.t.id) else { assert false; return () }
+    let (epoch, history) = (w.epoch, w.history)
+    b.reply(.Shells { seen: ["sh"], history, epoch })
+    b.says("idle (m4:here) sh:unsure shell:sh")
+}

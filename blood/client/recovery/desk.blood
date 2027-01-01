@@ -5,6 +5,11 @@ namespace cn.client.recovery
 const FRAME_MS: u64 = 16
 /// The longest sleep: whatever was missed is noticed then.
 const LONG_MS: u64 = 60_000
+/// Longer than any request.
+const NEVER_MS: u64 = 86_400_000
+
+/// The window: `wake` says that `Desk.take` has something for it. Called from any task.
+pub shareable service Window { fn wake(); }
 
 pub struct Desk {
     pub id: u64
@@ -13,11 +18,12 @@ pub struct Desk {
     priv replies: std.sync.Mutex<Vec<Reply>>
     /// Work by number: a task can only be handed plain values.
     priv todos: std.sync.Mutex<Map<u64, Todo>>
+    priv told: std.sync.Mutex<Vec<Event>>
 }
 
 pub fn Desk.open(l: cn.client.stream.Live, b: cn.client.Backend) -> Desk {
     let id = l.listen(.Conversation { workspace: b.workspace.clone(), session: b.session.clone() }, b.directory)
-    Desk { id, b: b.clone(), commands: std.sync.Mutex.new([]), replies: std.sync.Mutex.new([]), todos: std.sync.Mutex.new(Map.new<u64, Todo>()) }
+    Desk { id, b: b.clone(), commands: std.sync.Mutex.new([]), replies: std.sync.Mutex.new([]), todos: std.sync.Mutex.new(Map.new<u64, Todo>()), told: std.sync.Mutex.new([]) }
 }
 
 /// Never waits.
@@ -26,29 +32,32 @@ pub fn Desk.post(d: Desk, l: cn.client.stream.Live, move c: Command) {
     l.ring(d.id)
 }
 
+/// What happened since the last call, in order. Never waits.
+pub fn Desk.take(d: Desk) -> Vec<Event> { d.told.with { mut all => std.mem.replace(mut all, []) } }
+
 /// After `run`.
 pub fn Desk.close(move d: Desk, l: cn.client.stream.Live) {
-    let Desk { id, commands, replies, todos, .. } = move d
+    let Desk { id, commands, replies, todos, told, .. } = move d
     l.forget(id)
     let _ = std.sync.Mutex.into_inner(move commands)
     let _ = std.sync.Mutex.into_inner(move replies)
     let _ = std.sync.Mutex.into_inner(move todos)
+    let _ = std.sync.Mutex.into_inner(move told)
 }
 
-priv linear struct Work { id: u64, task: std.tasks.Task<(), std.tasks.NoError> }
+priv linear struct Work { id: u64, read: bool, task: std.tasks.Task<(), std.tasks.NoError> }
 
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-/// Until the conversation ends and what was sent is settled, or the task is cancelled. `tell`
-/// receives its events in order; `Ended` can only be followed by `Sent`.
-pub fn Desk.run(d: Desk, l: cn.client.stream.Live, tell: |move Vec<Event>| -> ()) needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+/// Until the conversation ends and what was sent is settled, or the task is cancelled. `Ended` can
+/// only be followed by `Sent`.
+pub fn Desk.run(d: Desk, l: cn.client.stream.Live) needs { Window, cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
     let t = Talk.new(d.id, d.b.window_filter)
     let out: Vec<Event> = []
     let told: u64 = 0
     scope {
         let running: Vec<Work> = Vec.new_linear<Work>()
         while !std.tasks.scope_cancelled() {
-            if t.wants_stream && l.connect(d.id, d.b).is_some() { t.connected() }
             let todo: Vec<Todo> = []
             let commands = d.commands.with { mut all => std.mem.replace(mut all, []) }
             let replies = d.replies.with { mut all => std.mem.replace(mut all, []) }
@@ -57,46 +66,62 @@ pub fn Desk.run(d: Desk, l: cn.client.stream.Live, tell: |move Vec<Event>| -> ()
             let next = l.with { mut h =>
                 for c in commands { t.command(mut h, now, c.clone(), mut out) }
                 let first = t.turn(mut h, now, mut out, mut todo)
-                if replies.is_empty() { return first }
                 for r in replies { if !t.reply(mut h, now, r, mut out) { again.push(r.clone()) } }
-                t.turn(mut h, now, mut out, mut todo)
+                if replies.is_empty() { first } else { t.turn(mut h, now, mut out, mut todo) }
             }
             if !again.is_empty() { d.replies.with { mut all => for r in again { all.push(r.clone()) } } }
             for x in todo {
-                let id = match x { .Read { id, .. } | .Queue { id } => id, _ => std.sync.next_unique_id() }
+                let (id, read) = match x { .Read { id, .. } | .Queue { id } => (id, true), _ => (std.sync.next_unique_id(), false) }
                 d.todos.with { mut all => all.insert(id, x.clone()) }
-                running.push_linear(Work { id, task: fork { d.work(l, id) } })
+                l.add_bell(id)
+                running.push_linear(Work { id, read, task: fork { d.work(l, id) } })
             }
-            sweep(mut running, t.reader)
+            sweep(mut running, l, t.reader)
             let wait = if next is .Some(at) { at.saturating_sub(now) } else { LONG_MS }
+            let over = t.is_over(now)
             if !out.is_empty() {
                 let since = now - told
-                if since >= FRAME_MS || !out.view_of().all({ e => e.is_words() }) {
-                    tell(std.mem.replace(mut out, []))
+                if over || since >= FRAME_MS || !out.view_of().all({ e => e.is_words() }) {
+                    d.told.with { mut all => for e in out { all.push(e.clone()) } }
+                    out.clear()
+                    Window.wake()
                     told = now
                 } else { wait = std.num.min<u64>(wait, FRAME_MS - since) }
             }
-            if t.is_over() { break }
+            if over { break }
+            // Otherwise the previous stream is still ending: it rings once it has.
+            if t.wants_stream && l.connect(d.id, d.b).is_some() { t.connected(); continue }
             if wait > 0 { l.wait(d.id, std.num.min<u64>(wait, LONG_MS)) }
         }
-        running.drain_with { move w => { let Work { task, .. } = move w; std.tasks.Task.cancel(move task) } }
+        running.drain_with { move w => { let Work { id, task, .. } = move w; std.tasks.Task.cancel(move task); l.forget(id) } }
     }
-    if !out.is_empty() { tell(out) }
 }
 
-/// Lets go of the work done, and stops the reads nobody waits for.
-priv fn sweep(mut running: Vec<Work>, r: Reader) needs { std.tasks.Tasks } {
+/// Lets go of the work done, and stops the reads nobody waits for: cancelling their task would
+/// cancel all the others with it.
+priv fn sweep(mut running: Vec<Work>, l: cn.client.stream.Live, r: Reader) needs { std.tasks.Tasks } {
+    for w in running { if w.read && !r.wants(w.id) { l.ring(w.id) } }
     while running.find_index({ w => w.task.is_finished() }) is .Some(i) {
-        match move (try running.swap_remove(i)) { .Ok(w) => { let Work { task, .. } = move w; std.tasks.Task.join_ok(move task) }, .Err(_) => {} }
+        match move (try running.swap_remove(i)) {
+            .Ok(w) => { let Work { id, task, .. } = move w; std.tasks.Task.join_ok(move task); l.forget(id) },
+            .Err(_) => {},
+        }
     }
 }
 
 /// Only extends an answer.
 priv fn Event.is_words(e: Event) -> bool { e is .Text { event: .Delta { .. }, .. } || e is .Reasoning { event: .Delta { .. }, .. } || e is .Tool { .. } }
 
-priv fn Desk.work(d: Desk, l: cn.client.stream.Live, id: u64) needs { cn.client.Api } {
-    let .Some(todo) = d.todos.with({ mut all => all.remove(id) }) else { return () }
-    let r = match move todo {
+/// Does it, unless rung first.
+priv fn Desk.work(d: Desk, l: cn.client.stream.Live, id: u64) needs { cn.client.Api, std.tasks.Tasks } {
+    let done = race { d.reply(l, id), { l.wait(id, NEVER_MS); Option<Reply>.None } }
+    if done is .Some(r) { d.replies.with { mut all => all.push(r.clone()) } }
+    l.ring(d.id)
+}
+
+priv fn Desk.reply(d: Desk, l: cn.client.stream.Live, id: u64) -> Option<Reply> needs { cn.client.Api } {
+    let .Some(todo) = d.todos.with({ mut all => all.remove(id) }) else { return .None }
+    .Some(match move todo {
         .Read { id, ask, lost } => Reply.Page { id, got: read(d.b, ask, lost) },
         .Queue { id } => {
             let got = try cn.client.inbox.read(d.b)
@@ -116,9 +141,7 @@ priv fn Desk.work(d: Desk, l: cn.client.stream.Live, id: u64) needs { cn.client.
             }
             Reply.Shells { seen, history, epoch }
         },
-    }
-    d.replies.with { mut all => all.push(r) }
-    l.ring(d.id)
+    })
 }
 
 priv fn read(b: cn.client.Backend, ask: Ask, lost: bool) -> std.Result<cn.client.windows.Window, cn.client.windows.Failure> needs { cn.client.Api } {

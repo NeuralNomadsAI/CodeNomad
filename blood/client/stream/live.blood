@@ -31,6 +31,9 @@ pub fn Live.ring(l: Live, id: u64) { l.bells.ring(id) }
 /// The computer woke up or the network changed: streams check at once whether they still live.
 pub fn Live.probe(l: Live) { l.bells.ring_all() }
 
+/// A bell of its own, for something to wait for. `forget` ends it.
+pub fn Live.add_bell(l: Live, id: u64) { l.bells.add(id) }
+
 /// Sleeps until the listener is rung, `ms` passed or the task is cancelled.
 pub fn Live.wait(l: Live, id: u64, ms: u64) { l.bells.wait(id, ms) }
 /// A listener for `scope`, bound to a folder if it follows a conversation.
