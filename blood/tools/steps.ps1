@@ -107,7 +107,9 @@ function Start-Agents([int] $seconds) {
 function Measure-Stall([int] $seconds, [int] $most = 50) {
     $work = Start-Agents ($seconds + 3)
     Start-Sleep 2
+    $before = (App-Process).TotalProcessorTime; $time = [Diagnostics.Stopwatch]::StartNew()
     $said = "$(Drive 'window:CodeNomad', 'watch', "wait:$($seconds * 1000)", 'watched')".Trim()
+    $said += "; {0:n1} % of one core" -f (((App-Process).TotalProcessorTime - $before).TotalMilliseconds / $time.ElapsedMilliseconds * 100)
     [void]$work.WaitForExit(90000)
     if ($work.ExitCode) { throw "the agents: $(Get-Content "$Pictures\agents.err" -Raw)" }
     "$(Answers $said $most); $(Get-Content "$Pictures\agents.log")"

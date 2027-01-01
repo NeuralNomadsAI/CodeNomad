@@ -31,6 +31,9 @@ function Median($v) { $s = @($v | Sort-Object); [Math]::Round($s[[int][Math]::Fl
 function Point($label, $nth = 0) { $at = [Meter]::Find($label, $nth); if (!$at) { [Meter]::Shot("$Out\$name-missing.png"); throw "Nothing named $label (see $name-missing.png)" }; $at }
 function Click($at, $quiet = 800) { [Meter]::Settle("click:$at", $quiet, 20000) }
 function Mine { Get-Process ([IO.Path]::GetFileNameWithoutExtension($App)) -ErrorAction SilentlyContinue | Where-Object Path -eq $App }
+# Windows puts a hidden window on any core. The slow ones of a mixed processor take twice as long: a window in front of
+# the user runs on the fast ones, which come first.
+function Fast { $p = Mine; if ((Get-CimInstance Win32_Processor).Name -match '14900') { $p | ForEach-Object { $_.ProcessorAffinity = 0xFFFF } } }
 function Memory {
     $p = Mine; $gpu = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction SilentlyContinue | Where-Object Name -like "pid_$($p.Id)_*" | Measure-Object DedicatedUsage -Sum).Sum
     "$([int]($p.PrivateMemorySize64 / 1MB)) MB private, $([int]($p.WorkingSet64 / 1MB)) MB in RAM, $([int]($gpu / 1MB)) MB on the GPU"
@@ -63,7 +66,7 @@ try {
     # What had started ends first.
     for ($i = 0; $i -lt 600 -and (Get-Process blood, clang, lld-link, rustc -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
     $from = Get-Date; Note 'builds still running when it began' @(Get-Process blood, clang, lld-link, rustc -ErrorAction SilentlyContinue).Count
-    [Meter]::Open($desk); $null = [Meter]::Attach((Mine).Id, 20000); [Meter]::Resize(1400, 900); $null = [Meter]::Settle('', 1500, 15000)
+    [Meter]::Open($desk); $null = [Meter]::Attach((Mine).Id, 20000); Fast; [Meter]::Resize(1400, 900); $null = [Meter]::Settle('', 1500, 15000)
     Note 'memory on the sign-in screen' (Memory)
     [Meter]::Ask(); $null = Sign-In; $rest = [Meter]::Rest(120000)
     Note 'first sign-in: until the application rests, ms' $rest; Note 'first sign-in: longest without an answer, then in total, ms' ([Meter]::Answers() -join ' / ')
@@ -84,7 +87,7 @@ try {
     for ($n = 0; $n -lt $Launches; $n++) {
         # Another conversation is left on screen: the heavy one is then opened cold.
         $null = Click (Point 'Second trial session') 800
-        $id = Again; $window += [Meter]::Attach($id, 20000); $s = [Meter]::Settle('', 1000, 15000); $sign += [Math]::Max($s[2], $window[-1])
+        $id = Again; $window += [Meter]::Attach($id, 20000); Fast; $s = [Meter]::Settle('', 1000, 15000); $sign += [Math]::Max($s[2], $window[-1])
         [Meter]::Resize(1400, 900); $null = [Meter]::Settle('', 500, 5000)
         [Meter]::Ask(); $s = Sign-In; $tabs += $s[1]; $rests += [Meter]::Rest(120000); $longest += [Meter]::Answers()[0]; [Meter]::Shot("$Out\$name-connected.png")
         if (![Meter]::Find('Heavy conversation', 0)) { 1..4 | ForEach-Object { [Meter]::Send($strip); Start-Sleep -Milliseconds 120 }; $null = Click (Point 'trial-repository') 1500 }
