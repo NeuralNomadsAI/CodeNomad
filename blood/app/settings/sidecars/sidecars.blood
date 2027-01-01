@@ -305,7 +305,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         cn.app.settings.field(mut v, t, "name", t.tr("sidecars.form.name"), s.draft.name, free) { move text => Msg.Name { text } }
         cn.app.settings.note(mut v, t, "base", "${t.tr("sidecars.basePath")}: ${base_path(s)}")
         cn.app.settings.line(mut v, t, "port-label", t.tr("sidecars.form.port"))
-        cn.app.settings.field(mut v, t, "port", "3000", s.draft.port, free) { move text => Msg.Port { text } }
+        cn.app.settings.field(mut v, t, "port", t.tr("sidecars.form.port"), s.draft.port, free) { move text => Msg.Port { text } }
         cn.app.settings.note(mut v, t, "host", "127.0.0.1")
         v.row("protocol", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             cn.app.settings.line(mut v, t, "label", t.tr("sidecars.form.protocol"))

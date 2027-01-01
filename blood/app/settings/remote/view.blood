@@ -185,7 +185,7 @@ priv fn draw_listening(d: Direct, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             words(mut v, t, "port-label", t.tr("remoteAccess.port.label"))
             v.row("port", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("input", ui.Box { w: .Fixed(120.0) }) { mut v =>
-                    cn.app.settings.field(mut v, t, "value", "${cn.client.settings.remote.DEFAULT_HTTPS_PORT}", d.port, settable) { move text => Msg.Direct { msg: .Port { text } } }
+                    cn.app.settings.field(mut v, t, "value", t.tr("remoteAccess.port.label"), d.port, settable) { move text => Msg.Direct { msg: .Port { text } } }
                     v.on_key(.Enter, ui.Mods {}, .Direct { msg: .SavePort })
                 }
                 let saved: Option<u16> = if d.meta is .Some(m) { m.saved_https_port } else { .None }
