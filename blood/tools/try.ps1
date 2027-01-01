@@ -11,8 +11,10 @@
 #   -Desktop  the hidden desktop: one per trial, for trials at the same time
 #   -Second   adds a second server, with its own OpenCode, to the first one's saved servers
 #   -Pair     the first server also listens over HTTPS on the Hyper-V switch and prints a pairing link
+#   -Fill     a script that fills the profile, as heavy-fill.mjs does
+#   -Rust     -App is the Rust application: it takes the address and the password from its environment
 param(
-    [switch] $Visible, [switch] $Build, [switch] $Keep, [switch] $Second, [switch] $Pair,
+    [switch] $Visible, [switch] $Build, [switch] $Keep, [switch] $Rust, [string] $Fill, [switch] $Second, [switch] $Pair,
     [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
     [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
     [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
@@ -33,6 +35,8 @@ if (!$Inner) {
     if ($Visible) { $pass += '-Visible' }
     if ($Second) { $pass += '-Second' }
     if ($Pair) { $pass += '-Pair' }
+    if ($Rust) { $pass += '-Rust' }
+    if ($Fill) { $pass += '-Fill', $Fill }
     try { & (Get-Process -Id $PID).Path @pass; $code = $LASTEXITCODE }
     finally {
         if (!$Keep) {
@@ -110,6 +114,14 @@ function Start-Web($side, $port, $password, [string[]] $extra, $log) {
     Remove-Item env:CODENOMAD_SERVER_PASSWORD
 }
 
+function Fill-Profile([hashtable] $vars) {
+    $vars.TRY_ROOT = $Root
+    foreach ($v in $vars.GetEnumerator()) { Set-Item "env:$($v.Key)" $v.Value }
+    & $node $Fill | Out-Host
+    if ($LASTEXITCODE) { throw "$Fill failed" }
+    foreach ($v in $vars.Keys) { Remove-Item "env:$v" }
+}
+
 # One server with its OpenCode, whose folder and test repository with its sessions are under $side.
 function Start-Side($side, $repository, [string[]] $titles, [string[]] $extra, $suffix) {
     $repo = "$side\$repository"
@@ -127,6 +139,7 @@ function Start-Side($side, $repository, [string[]] $titles, [string[]] $extra, $
         Get-Content "$($env:XDG_STATE_HOME)\opencode\service.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
     }
     $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$($service.password)")) }
+    if ($Fill -and !$suffix) { Fill-Profile @{ TRY_REPO = $repo; TRY_OPENCODE = $service.url.TrimEnd('/'); TRY_AUTH = $auth.Authorization } }
     foreach ($title in $titles) {
         $body = @{ location = @{ directory = $repo }; title = $title } | ConvertTo-Json -Compress
         # On a busy machine OpenCode can still be starting.
@@ -172,6 +185,8 @@ if ($Pair) {
 }
 $first = Start-Side $Root 'trial-repository' 'First trial session', 'Second trial session' $extra ''
 $url, $password, $repo, $daemon, $web = $first.url, $first.password, $first.repository, $first.daemon, $first.web
+if ($Fill) { Fill-Profile @{ TRY_REPO = $repo; TRY_SERVER = $url; TRY_PASSWORD = $password } }
+if ($Rust) { $env:RUNE_BACKEND = "$url/"; $env:RUNE_PASSWORD = $password; $env:RUNE_STATE_DIR = "$Root\rust-state" }
 $pairing = if ($Pair) { Pairing-Link "$Root\server\config.json" $address }
 $other = $null
 if ($Second) {
@@ -201,7 +216,7 @@ if ($pairing) { "Pairing    $pairing" }
 # written in it is the one it is opened on.
 do {
     $given = "$(Get-Content "$Root\again" -Raw -ErrorAction SilentlyContinue)".Trim()
-    $command = "cmd.exe /s /c `"`"$App`" `"$($given ? $given : $url)`" >> `"$Root\app.log`" 2>&1`""
+    $command = "cmd.exe /s /c `"`"$App`" $($Rust ? '' : "`"$($given ? $given : $url)`"") >> `"$Root\app.log`" 2>&1`""
     Remove-Item "$Root\again" -ErrorAction SilentlyContinue
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
     @{ root = $Root; url = $url; password = $password; repository = $repo; second = $other; pairing = $pairing; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid; opencode = $daemon.Id } |
