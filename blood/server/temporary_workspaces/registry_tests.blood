@@ -136,7 +136,7 @@ test "the sidecar is the Rust server's, on NTFS and on ReFS" {
             std.sys.Fs.create_dir(kept)?
             std.sys.Fs.create_dir(other)?
             // What Windows answers the Rust server.
-            let index = cn.server.fs_util.Native.file_index(std.bytes.of_str(kept))
+            let index = cn.server.fs_util.file_index(kept)
             let .Directory(id) = entry(kept)? else { assert false; return }
             let rust = identities_body([(kept.clone(), Recorded { dev: id.dev, ino: index })])
             assert rust.contains("{\n      \"dev\": ${id.dev},\n      \"ino\": $index\n    }")

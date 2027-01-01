@@ -21,7 +21,7 @@ pub struct Recorded {
 /// What to record for the folder `id` at `path`. On ReFS only Windows knows how its index packs the 128-bit ID.
 pub fn recorded(path: str, id: DirIdentity) -> Recorded needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
     if id.ino_hi == 0 { return Recorded { dev: id.dev, ino: id.ino } }
-    let index = cn.server.fs_util.Native.file_index(std.bytes.of_str(path))
+    let index = cn.server.fs_util.file_index(path)
     // All ones: the ID does not fit, so it would match any other that does not.
     if index == 0 || index == std.u64.MAX { fail std.sys.io(std.sys.IoKind.Invalid, path) }
     if entry(path)? is .Directory(now) && now == id { return Recorded { dev: id.dev, ino: index } }

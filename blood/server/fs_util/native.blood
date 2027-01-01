@@ -1,36 +1,99 @@
 namespace cn.server.fs_util
 
 shareable extern service Native {
-    fn realpath(path: [u8], mut out: [u8]) -> i64 = "cn_realpath"
-    fn private_dir(path: [u8]) -> i32 = "cn_private_dir"
-    fn directory_entry(path: [u8]) -> i32 = "cn_directory_entry"
-    fn file_index(path: [u8]) -> u64 = "cn_file_index"
+    @target(os: "windows") priv fn attributes(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    @target(os: "windows") priv fn descriptor(@ptr text: [u16], revision: u32, mut out: u64, size: u64) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+    @target(os: "windows") priv fn secure(@ptr path: [u16], what: u32, descriptor: u64) -> i32 = "SetFileSecurityW"
+    @target(os: "windows") priv fn local_free(memory: u64) -> u64 = "LocalFree"
+    @target(os: "windows") priv fn open(@ptr path: [u16], access: u32, share: u32, @ptr security: Option<[u64]>, how: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    @target(os: "windows") priv fn information(file: u64, mut out: FileInformation) -> i32 = "GetFileInformationByHandle"
+    @target(os: "windows") priv fn close(file: u64) -> i32 = "CloseHandle"
+    @target(os: "windows") priv fn last_error() -> u32 = "GetLastError"
+    @target(os: "windows") priv fn final_path(file: u64, @ptr mut out: [u16], units: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW"
+    @target(os: "linux", os: "macos") priv fn change_mode(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+    @target(os: "linux", os: "macos") priv fn realpath(@ptr path: [u8], @ptr mut out: [u8]) -> Option<std.ffi.Ptr<u8>> = "realpath"
+    @target(os: "linux", os: "macos") priv fn access(@ptr path: [u8], mode: i32) -> i32 fails { std.os.Errno } = "access"
 }
 
-fn io_of(code: i64, path: str) -> std.sys.IoError {
-    if std.os.windows() {
-        std.sys.win_error_to_io(code.to_u32(), path)
-    } else {
-        std.sys.io_of(code.to_i32(), path)
-    }
+/// BY_HANDLE_FILE_INFORMATION: the file index is its last two words, high then low.
+@derive(Copy) @repr(C)
+priv struct FileInformation { words: [u32; 13] }
+
+/// The path as Windows takes it; none for one it would cut short.
+pub fn wide(path: str) -> Option<Vec<u16>> {
+    if path.is_empty() || path.contains("\0") { .None } else { .Some(std.sys.to_win32_wide_path(path)) }
+}
+
+/// The same for the other systems.
+pub fn terminated(path: str) -> Option<Vec<u8>> {
+    if path.is_empty() || path.contains("\0") { .None } else { .Some(std.bytes.of_str("$path\0")) }
 }
 
 /// The physical spelling of an existing path, links resolved. Unlike `std.sys.Fs.resolve` it fails on a
 /// missing path and, on Windows, expands short names and on-disk case (`GIT~1` is `.git`).
 pub fn canonicalize(path: str) -> str needs { Native } fails { std.sys.IoError } {
-    let out: Vec<u8> = Vec.filled(4097u64, 0u8)
-    let n: i64 = Native.realpath(std.bytes.of_str(path), mut out)
-    // Most requests resolve several paths: only one too long for that (ERROR_INSUFFICIENT_BUFFER) pays for the longest.
-    if std.os.windows() && n == -122 {
-        out = Vec.filled(98304u64, 0u8)
-        n = Native.realpath(std.bytes.of_str(path), mut out)
+    if std.os.target() is .Windows {
+        let .Some(name) = wide(path) else { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+        // Every sharing, OPEN_EXISTING, a folder too.
+        let file = Native.open(name, 0, 7, .None, 3, 0x0200_0000, 0)
+        if file == std.u64.MAX { fail std.sys.win_error_to_io(Native.last_error(), path) }
+        defer { let _ = Native.close(file) }
+        for units in [1024u32, 32_768] {
+            let out = Vec.filled<u16>(units.to_u64(), 0)
+            let n = Native.final_path(file, mut out, units, 0)
+            if n == 0 { fail std.sys.win_error_to_io(Native.last_error(), path) }
+            if n < units {
+                return simplify(try { std.sys.utf16_slice_to_utf8(out[0..n.to_u64()])? } catch { _ => fail std.sys.io(std.sys.IoKind.Invalid, path) })
+            }
+        }
+        fail std.sys.io(std.sys.IoKind.Invalid, path)
     }
-    if n < 0 { fail io_of(0 - n, path) }
-    out.truncate(n.to_u64())
-    let real: str = std.text.from_utf8(out) ?? ""
-    if real.is_empty() { fail std.sys.io(std.sys.IoKind.Invalid, path) }
-    simplify(real)
+    let .Some(name) = terminated(path) else { fail std.sys.io_of(std.os.ENOENT, path) }
+    // PATH_MAX is 4096 at most.
+    let out = Vec.filled<u8>(4097, 0)
+    if Native.realpath(name, mut out) is .None {
+        // `realpath` tells no reason through Blood; the path itself has one.
+        try { let _ = Native.access(name, 0)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, path) }
+        fail std.sys.io(std.sys.IoKind.Invalid, path)
+    }
+    simplify(try { std.text.from_utf8_slice(out[0..std.bytes.find_byte(out, 0, out.len(), 0)])? } catch { _ => fail std.sys.io(std.sys.IoKind.Invalid, path) })
 }
 
 /// Whether the entry at `path`, not what it leads to, is a directory (a Windows directory link).
-pub fn is_directory_entry(path: str) -> bool needs { Native } { Native.directory_entry(std.bytes.of_str(path)) != 0i32 }
+/// A POSIX link never carries a kind of its own.
+pub fn is_directory_entry(path: str) -> bool needs { Native } {
+    if !(std.os.target() is .Windows) { return false }
+    let found = Native.attributes(wide(path) ?? return false)
+    found != std.u32.MAX && found & 16 != 0
+}
+
+/// Gives the folder `path` to its owner alone, and to SYSTEM on Windows, where its children inherit it. Refuses a link.
+pub fn make_private(path: str) needs { Native } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) {
+        let .Some(name) = terminated(path) else { fail std.sys.io_of(std.os.ENOENT, path) }
+        try { let _ = Native.change_mode(name, 0o700)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, path) }
+        return
+    }
+    let .Some(name) = wide(path) else { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+    let found = Native.attributes(name)
+    if found == std.u32.MAX { fail std.sys.win_error_to_io(Native.last_error(), path) }
+    // ERROR_REPARSE_POINT_ENCOUNTERED.
+    if found & 1024 != 0 { fail std.sys.win_error_to_io(4395, path) }
+    let list: u64 = 0
+    if Native.descriptor(std.sys.utf8_to_utf16_nul("D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)"), 1, mut list, 0) == 0 { fail std.sys.win_error_to_io(Native.last_error(), path) }
+    defer { let _ = Native.local_free(list) }
+    // DACL_SECURITY_INFORMATION, protected.
+    if Native.secure(name, 0x8000_0004, list) == 0 { fail std.sys.win_error_to_io(Native.last_error(), path) }
+}
+
+/// The 64-bit file index of the entry itself, which on ReFS packs both halves of its 128-bit ID. 0 on failure.
+pub fn file_index(path: str) -> u64 needs { std.sys.Fs, Native } {
+    if !(std.os.target() is .Windows) { return try { std.sys.Fs.lstat(path)?.inode } catch { _ => 0 } }
+    // FILE_READ_ATTRIBUTES, every sharing, OPEN_EXISTING, a folder or a link itself.
+    let file = Native.open(wide(path) ?? return 0, 128, 7, .None, 3, 0x0220_0000, 0)
+    if file == std.u64.MAX { return 0 }
+    defer { let _ = Native.close(file) }
+    let found = FileInformation { words: [0u32; 13] }
+    if Native.information(file, mut found) == 0 { return 0 }
+    found.words[11].to_u64() << 32 | found.words[12].to_u64()
+}

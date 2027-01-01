@@ -25,9 +25,10 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "GetLastError",
+            "CloseHandle", "GetLastError",
             "FindFirstChangeNotificationW", "FindNextChangeNotification", "FindCloseChangeNotification", "WaitForMultipleObjects",
-            "cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_file_index",
+            "GetFileAttributesW", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "SetFileSecurityW", "CreateFileW", "GetFileInformationByHandle",
+            "GetFinalPathNameByHandleW", "LocalFree", "chmod", "realpath", "access",
             "cn_process_started", "cn_host_name",
             "cn_pid", "cn_pid_alive",
             "cn_set_env", "cn_saved_path", "cn_os_facts", "cn_avx2",
@@ -35,7 +36,7 @@ Package {
             "cn_dpapi", "cn_keychain",
         ]
         common: Link {
-            c_sources: ["fs_util/native/fs.c", "memory/native/memory.c", "remote_control/native/process.c", "host/native/start.c", "files/native/publish.c", "direct/native/vault.c"]
+            c_sources: ["memory/native/memory.c", "remote_control/native/process.c", "host/native/start.c", "files/native/publish.c", "direct/native/vault.c"]
         }
         windows: Link { libs: ["advapi32", "crypt32"] }
         macos: Link { frameworks: ["Security", "CoreFoundation"] }

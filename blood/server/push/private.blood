@@ -32,9 +32,5 @@ pub fn private_directory(path: str)
     fails { std.sys.IoError }
 {
     std.sys.Fs.make_dir_all(path)?
-    let code = cn.server.fs_util.Native.private_dir(std.bytes.of_str(path))
-    if code < 0 {
-        if std.os.windows() { fail std.sys.win_error_to_io((0 - code).to_u32(), path) }
-        fail std.sys.io_of(0 - code, path)
-    }
+    cn.server.fs_util.make_private(path)?
 }

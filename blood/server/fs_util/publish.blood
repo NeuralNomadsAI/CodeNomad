@@ -38,8 +38,7 @@ pub fn private_directory(path: str) needs { std.sys.Fs, Native } fails { std.sys
     // A private directory must be physical.
     if kind is .Some(found) && found != std.sys.FileKind.Dir { fail std.sys.io(std.sys.IoKind.NotDir, path) }
     std.sys.Fs.make_dir_all(path)?
-    let code = Native.private_dir(std.bytes.of_str(path))
-    if code < 0i32 { fail io_of((0i32 - code).to_i64(), path) }
+    make_private(path)?
 }
 
 fn temporary(path: str) -> str needs { std.sys.Process } {

@@ -8,6 +8,7 @@ test "publication replaces files and directory links, never a folder" {
         let private = join(dir, "private")
         private_directory(private)?
         private_directory(private)?
+        if !std.os.windows() { assert std.sys.Fs.lstat(private)?.mode & 0o777 == 0o700 }
         let file = join(private, "state.json")
         write_private(file, std.bytes.of_str("one").view_of())?
         write_private(file, std.bytes.of_str("two").view_of())?
@@ -20,6 +21,8 @@ test "publication replaces files and directory links, never a folder" {
         std.sys.write_text(join(target, "inside"), "untouched")?
         let link = join(dir, "name")
         std.test.make_dir_link(link, target)?
+        // Only Windows could take a link for the folder it leads to.
+        if std.os.windows() { assert (try make_private(link)).is_err() && is_directory_entry(link) }
         write_replacing(link, std.bytes.of_str("file now").view_of())?
         assert std.sys.Fs.read_text(link)? == "file now"
         assert std.sys.Fs.read_text(join(target, "inside"))? == "untouched"
