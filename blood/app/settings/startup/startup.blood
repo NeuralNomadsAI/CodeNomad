@@ -1,0 +1,220 @@
+/// Settings -> General: what the next launch restores, and which data profile it opens
+/// (Rust `settings/startup_state.rs`, `settings/data_profiles.rs`). Only this application's own
+/// folders are read or written (`CodeNomad-Blood`), never an installed CodeNomad's.
+namespace cn.app.settings.startup
+
+/// Names are profile keys.
+pub struct Profiles {
+    pub current: str
+    pub next: str
+    pub names: Vec<str>
+    /// The environment chose it: nothing can be chosen here.
+    pub pinned: bool
+}
+
+pub struct State {
+    pub restore: Option<bool> = .None
+    pub profiles: Option<Profiles> = .None
+    pub busy: bool = false
+    /// A message key, and whether it tells of a failure.
+    pub said: Option<(str, bool)> = .None
+    pub help: bool = false
+    pub open: bool = false
+    pub creating: bool = false
+    pub name: str = ""
+    pub invalid: bool = false
+}
+
+pub enum Msg {
+    Read { restore: Option<bool>, profiles: Option<Profiles> }
+    Toggle
+    Clear
+    Help
+    Disclose
+    New
+    Cancel
+    Name { text: str }
+    Create
+    Choose { name: str }
+    Done { said: Option<(str, bool)> }
+}
+
+pub enum Job {
+    Read { store: cn.app.platform.storage.Store }
+    Restore { store: cn.app.platform.storage.Store, on: bool }
+    Clear { store: cn.app.platform.storage.Store }
+    Choose { name: str }
+}
+
+priv fn read(cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if cx.store is .Some(store) { fx.run(.Read { store: store.clone() }) }
+}
+
+priv fn run(mut s: State, move job: Job, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.busy { return }
+    s.busy = true
+    s.said = .None
+    fx.run(move job)
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read { restore, profiles } => {
+            s.restore = restore
+            s.profiles = move profiles
+        }
+        .Help => s.help = !s.help
+        .Disclose => s.open = !s.open
+        .New => s.creating = true
+        .Cancel => {
+            s.creating = false
+            s.name = ""
+            s.invalid = false
+        }
+        .Name { text } => {
+            s.name = text
+            s.invalid = false
+        }
+        .Done { said } => {
+            s.busy = false
+            s.said = move said
+            read(cx, mut fx)
+        }
+        .Toggle => if cx.store is .Some(store) && s.restore is .Some(on) {
+            run(mut s, .Restore { store: store.clone(), on: !on }, mut fx)
+        }
+        .Clear => if cx.store is .Some(store) { run(mut s, .Clear { store: store.clone() }, mut fx) }
+        .Create => {
+            let parsed = try cn.webview.parse_profile_name(s.name)
+            let .Ok(name) = move parsed else {
+                s.invalid = true
+                return
+            }
+            s.creating = false
+            s.name = ""
+            run(mut s, .Choose { name }, mut fx)
+        }
+        .Choose { name } => run(mut s, .Choose { name }, mut fx)
+    }
+}
+
+pub fn event(mut _s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if e is .Online { read(cx, mut fx) }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+priv fn profile_label(t: cn.theme.Theme, name: str) -> str {
+    if name == cn.webview.DEFAULT_PROFILE_KEY { t.tr("settings.appearance.startup.profiles.default").to_owned() } else { name.clone() }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(restore) = s.restore else { return }
+    let title = t.tr("settings.appearance.startup.restore.title")
+    cn.app.settings.check(mut v, t, "restore", title, t.tr("settings.appearance.startup.restore.subtitle"), .Some(.Help), restore, !s.busy, .Toggle)
+    if s.help { cn.app.settings.note(mut v, t, "help", t.tr("settings.appearance.startup.restore.subtitle")) }
+    v.row("clear", ui.Box {}) { mut v =>
+        cn.app.settings.button(mut v, t, "button", t.tr("settings.appearance.startup.clear.action"), .Plain, !s.busy, .Clear)
+    }
+    if s.said is .Some(said) {
+        if said.1 { cn.app.settings.problem(mut v, t, "said", t.tr(said.0)) } else { cn.app.settings.note(mut v, t, "said", t.tr(said.0)) }
+    }
+    if s.profiles is .Some(p) { profiles(s, p, t, mut v) }
+}
+
+priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let summary = t.fill("settings.appearance.startup.profiles.summary", [("name", profile_label(t, p.current))])
+    cn.theme.disclosure(mut v, t, "profiles", summary, s.open, .Disclose) { mut _v => }
+    if !s.open { return }
+    v.col("list", ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.note(mut v, t, "next", t.tr("settings.appearance.startup.profiles.nextLaunch"))
+        for name in p.names {
+            let label = profile_label(t, name)
+            let mark = if name == p.current { " (${t.tr("settings.appearance.startup.profiles.open")})" } else { "" }
+            cn.theme.list_row(mut v, t, name, "$label$mark", cn.theme.RowLook { selected: name == p.next }, .Choose { name: name.clone() }) { mut v =>
+                cn.theme.row_text(mut v, t, "$label$mark", "")
+            }
+        }
+        if p.pinned {
+            cn.app.settings.note(mut v, t, "pinned", t.tr("settings.appearance.startup.profiles.pinned"))
+        } else if s.creating {
+            let hint = t.tr("settings.appearance.startup.profiles.newName")
+            cn.app.settings.field(mut v, t, "name", hint, s.name, !s.busy) { move text => .Name { text } }
+            if s.invalid { cn.app.settings.problem(mut v, t, "invalid", t.tr("settings.appearance.startup.profiles.invalidName")) }
+            v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                cn.app.settings.button(mut v, t, "create", t.tr("settings.appearance.startup.profiles.create"), .Primary, !s.busy, .Create)
+                cn.app.settings.button(mut v, t, "cancel", t.tr("settings.appearance.startup.profiles.cancel"), .Plain, true, .Cancel)
+            }
+        } else {
+            v.row("actions", ui.Box {}) { mut v =>
+                cn.app.settings.button(mut v, t, "new", t.tr("settings.appearance.startup.profiles.new"), .Plain, !s.busy, .New)
+            }
+        }
+    }
+}
+
+/// The profile folder of `name` under this configuration.
+priv fn folder_of(p: cn.app.platform.data_profiles.Profile, name: str) -> str {
+    let s = cn.webview.profile_scope(name, p.config_identity, p.default_identity)
+    if s.scoped { s.scope_name } else { "default" }
+}
+
+/// The profile this launch chose for its next one, and the folders this configuration has.
+priv fn read_profiles(store: cn.app.platform.storage.Store) -> Option<Profiles> needs { std.sys.Env, std.sys.Fs } {
+    let home = cn.app.platform.data_profiles.home_directory() ?? return .None
+    let launch = cn.app.platform.data_profiles.Launch.read(home, home)
+    let first = cn.app.platform.data_profiles.select(launch, "") catch { _ => return .None }
+    let choices = cn.app.platform.data_profiles.read_choices(first.choices_dir()) ?? ""
+    let next = cn.app.platform.data_profiles.select(launch, choices) catch { _ => return .None }
+    let names: Vec<str> = [cn.webview.DEFAULT_PROFILE_KEY.clone()]
+    let current: str = cn.webview.DEFAULT_PROFILE_KEY.clone()
+    let open = cn.app.link.tail(store.dir).to_owned()
+    let listed = try std.sys.Fs.list(next.data_dir)
+    if move listed is .Ok(entries) {
+        for e in entries {
+            if !(e.kind is .Dir) { continue }
+            let .Ok(dash) = try e.name.rfind("-") else { continue }
+            let name: str = e.name[..dash].clone()
+            // A folder of another configuration has another name for the same profile.
+            if folder_of(next, name) != e.name { continue }
+            if e.name == open { current = name.clone() }
+            if !names.contains(name) { names.push(move name) }
+        }
+    }
+    if !names.contains(next.key) { names.push(next.key.clone()) }
+    .Some(Profiles { current, next: next.key.clone(), names, pinned: next.pinned })
+}
+
+priv fn choose(name: str) -> Option<(str, bool)> needs { std.sys.Env, std.sys.Fs } {
+    let failed: Option<(str, bool)> = .Some(("settings.appearance.startup.profiles.chooseError.failed", true))
+    let .Some(home) = cn.app.platform.data_profiles.home_directory() else { return failed }
+    let launch = cn.app.platform.data_profiles.Launch.read(home, home)
+    let first = cn.app.platform.data_profiles.select(launch, "") catch { _ => return failed }
+    if cn.app.platform.data_profiles.write_choice(first.choices_dir(), cn.app.platform.data_profiles.choice_key(first.config_identity, first.os), name) { .None } else { failed }
+}
+
+pub fn work(move job: Job, _b: cn.client.Backend, tell: |move Msg| -> ()) needs { std.sys.Env, std.sys.Fs } {
+    match move job {
+        .Read { store } => {
+            let restore: Option<bool> = try { .Some(store.restore_enabled()?) } catch { _ => .None }
+            tell(.Read { restore, profiles: read_profiles(store) })
+        }
+        .Restore { store, on } => {
+            let done = try store.set_restore_enabled(on)
+            let said: Option<(str, bool)> = match done {
+                .Err(_) => .Some(("settings.appearance.startup.updateError", true))
+                .Ok(o) => if o.all_ok() { .None } else { .Some(("settings.appearance.startup.clearError", true)) }
+            }
+            tell(.Done { said })
+        }
+        .Clear { store } => {
+            let done = try store.clear()
+            let cleared = if done is .Ok(o) { o.all_ok() } else { false }
+            tell(.Done {
+                said: .Some(if cleared { ("settings.appearance.startup.clearSuccess", false) } else { ("settings.appearance.startup.clearError", true) })
+            })
+        }
+        .Choose { name } => tell(.Done { said: choose(name) })
+    }
+}
