@@ -236,7 +236,8 @@ If the excerpt is missing, follow these decisions:
    background reports, or the selected text run, capped at 4,096 UTF-16 units).
    Resident tool and subagent markers show a lightweight passive header (icon,
    title, detail or agent chip) above the bounded Markdown body. Otherwise it
-   uses `tools`/`text` from the cached excerpt.
+   uses `tools`/`text` from the cached excerpt, where only subagents keep a
+   header (icon and title).
 2. `candidates` gives the visible target priority, then works outward from
    the center of the visible rail. It skips reasoning markers, repeated
    message IDs, resident messages and fresh cache entries. In the fixture,
