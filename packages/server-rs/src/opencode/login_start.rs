@@ -628,6 +628,20 @@ pub(super) async fn set(
     .await
 }
 
+/// At desktop boot, before the event bridge acquires OpenCode: clears systemd's
+/// remembered failure for this server's unit (this process is the server, so the unit
+/// is not started; it starts on the next boot) and revives a surviving legacy OpenCode
+/// entry outright, whose daemon the bridge's discovery then finds. No-op on Windows
+/// and macOS and under test/bench isolation.
+pub(crate) async fn revive_login_entries(app: &Shared) {
+    let Some(spec) = folder::current(app) else { return };
+    let Some(server) = host_owner(spec) else { return };
+    let _ = server.reset_failed().await;
+    if let Some(legacy) = legacy_owner(spec) {
+        let _ = legacy.revive_failed().await;
+    }
+}
+
 pub(crate) fn refresh(app: &Shared) {
     if crate::config::desktop_daemon() {
         let Some(spec) = folder::current(app) else { return };

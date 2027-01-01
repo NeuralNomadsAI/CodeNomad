@@ -391,6 +391,11 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
     .layer(from_fn(panic_guard::catch))
     .with_state(state.clone());
     tokio::spawn(auth::Auth::sweep(state.clone(), shutdown.clone()));
+    if launch.desktop_daemon {
+        // Before the boot bridge below is spawned, so its first OpenCode acquisition
+        // happens after any failed login unit has been cleared or revived.
+        opencode::login_start::revive_login_entries(&state).await;
+    }
     tokio::spawn(events::bridge_with_boot(state.clone(), shutdown.clone(), launch.start_opencode_on_boot));
     tokio::spawn(meta::releases::run(state.clone(), shutdown.clone()));
     let local_url = format!("http://127.0.0.1:{port}");
