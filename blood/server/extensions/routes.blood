@@ -9,10 +9,15 @@ const CHANGE_LIMIT: u64 = 8192
 pub struct Jobs {
     pub slots: std.sync.Semaphore
     pub snapshots: std.sync.Mutex<PluginDataStore>
+    pub source: CatalogSource
 }
 
 pub fn Jobs.new() -> Jobs {
-    Jobs { slots: std.sync.Semaphore.new(2), snapshots: std.sync.Mutex.new(PluginDataStore.new()) }
+    Jobs {
+        slots: std.sync.Semaphore.new(2),
+        snapshots: std.sync.Mutex.new(PluginDataStore.new()),
+        source: CatalogSource { index: CATALOG, releases: RELEASES },
+    }
 }
 
 @derive(std.Json)
@@ -45,7 +50,7 @@ struct ChangeRequest {
 }
 
 pub fn Jobs.close(move jobs: Jobs) {
-    let Jobs { slots: _, snapshots } = move jobs
+    let Jobs { slots: _, snapshots, source: _ } = move jobs
     let _ = snapshots.into_inner()
 }
 
@@ -68,6 +73,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Value>
     needs { cn.server.Machine } fails { Refusal } {
     let data = app.launch.data.clone()
+    if catalog_route(app, mut ex, data)? is .Some(answer) { return .Some(answer) }
     if ex.on(.Get, "/api/panel-extensions") {
         no_query(ex)?
         let items: Vec<std.json.Value> = []
@@ -126,14 +132,7 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         let record = script_job(app, p.archive_base64)?
         if !ex.live() { fail Refusal.Disabled }
         if record.digest != p.digest { fail Refusal.Conflict }
-        // Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
-        for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
-        record.enabled = enable
-        if install_script(data, move record, .Some(p.installed.clone()))? { changed(app, "panelScripts", std.json.object().finish()) }
-        let out = std.json.object()
-        out.push("installed", std.json.Value.Bool(true))
-        out.push("activationHandled", std.json.Value.Bool(true))
-        return .Some(out.finish())
+        return .Some(install_reviewed(app, data, move record, enable, .Some(p.installed.clone()))?)
     }
     if ex.on(.Post, "/api/panel-scripts/inspect") {
         let p = std.json.decode_bytes<InspectRequest>(body(mut ex, REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
@@ -190,6 +189,19 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         return .Some(out.finish())
     }
     .None
+}
+
+/// Stores a reviewed package over what was installed at review (`seen`).
+priv fn install_reviewed(app: cn.server.App, data: str, move record: Script, enable: bool, seen: Option<Option<str>>) -> std.json.Value
+    needs { cn.server.Machine } fails { Refusal } {
+    // Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
+    for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
+    record.enabled = enable
+    if install_script(data, move record, seen)? { changed(app, "panelScripts", std.json.object().finish()) }
+    let out = std.json.object()
+    out.push("installed", std.json.Value.Bool(true))
+    out.push("activationHandled", std.json.Value.Bool(true))
+    out.finish()
 }
 
 /// Tells every open interface to read `owner` again.

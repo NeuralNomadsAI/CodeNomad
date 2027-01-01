@@ -1,0 +1,82 @@
+/// Catalogue downloads against a local stand-in for GitHub.
+namespace cn.server.extensions
+
+/// Answers one request per reply on `door`, in order; gives up on one after 5 seconds.
+priv fn github(door: std.os.Fd, replies: Vec<std.bytes.Bytes>) needs { std.sys.Net, std.sys.Clock } {
+    for reply in replies {
+        for _ in 0..500 {
+            let found = try std.sys.Net.accept_nonblocking(door)
+            match move found {
+                .Ok(fd) => {
+                    std.sys.Net.set_nonblocking(fd, false) ?? ()
+                    let got = std.bytes.Bytes.new()
+                    while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") {
+                        if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
+                    }
+                    std.sys.Net.send(fd, reply.view_of()) ?? ()
+                    std.sys.Net.close_quiet(move fd)
+                    break
+                },
+                .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+            }
+        }
+    }
+}
+
+priv fn http_reply(status: str, extra: str, body: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.from_vec(std.bytes.of_str("HTTP/1.1 $status\r\nconnection: close\r\ncontent-length: ${body.len()}\r\n$extra\r\n"))
+    out.push_bytes(body)
+    out
+}
+
+priv fn index_of(digest: str) -> std.bytes.Bytes {
+    let text = "{\"extensions\":[{\"manifest\":$SCRIPT_META,\"description\":\"Audit\",\"digest\":\"$digest\",\"release\":{\"tag\":\"v1\",\"asset\":\"audit.zip\"}}]}"
+    http_reply("200 OK", "", std.bytes.of_str(text).view_of())
+}
+
+test "a catalogue package is listed, downloaded, checked against its digest and installed" {
+    // The stand-in is plain HTTP on loopback, which the server's own client refuses.
+    let local = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        provide { http.ClientFetch(local) } {
+            let temp = std.r#test.TempDir.with_prefix("cn-catalogue")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let base = std.sys.Fs.resolve(temp.path())?
+            let door = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move door)
+            let root = "http://127.0.0.1:${std.sys.Net.local_port(door)?}"
+            let app = cn.server.App.new(.{ data: base.clone(), root: base })
+            defer app.close()
+            app.extensions.source = CatalogSource { index: "$root/catalog.json", releases: "$root/releases" }
+            let pack = zipped([("manifest.json", SCRIPT_META), ("init.js", "export default 1")])?
+            let other = zipped([("manifest.json", SCRIPT_META), ("init.js", "export default 2")])?
+            let digest = sha256_hex(pack.view_of())
+            let json = [("content-type", "application/json")]
+            let choice = "{\"id\":\"audit.script\",\"digest\":\"$digest\",\"manifest\":$SCRIPT_META,\"installed\":null,\"acknowledged\":true}"
+            let path = "/api/panel-scripts/catalog/install?enableByDefault=true"
+            scope {
+                let site = fork {
+                    github(door, [
+                        index_of(digest),
+                        // Other bytes than the listed ones.
+                        index_of(digest), http_reply("200 OK", "", other.view_of()),
+                        // Only github.com may redirect.
+                        index_of(digest), http_reply("302 Found", "location: https://github.com/x\r\n", std.bytes.of_str("").view_of()),
+                        index_of(digest), http_reply("200 OK", "", pack.view_of()),
+                    ])
+                }
+                let listed = cn.server.call(app, "GET", "/api/panel-scripts/catalog", [], "")
+                assert listed.status == 200 && listed.body.contains("\"description\":\"Audit\"") && listed.body.contains(digest)
+                assert cn.server.call(app, "POST", path, json, choice).status == 409
+                assert cn.server.call(app, "POST", path, json, choice).status == 503
+                std.test.assert_eq("install", cn.server.call(app, "POST", path, json, choice).body,
+                    "{\"installed\":true,\"activationHandled\":true}")
+                site.join_ok()
+            }
+            // Enabling needs the reviewed manifest and what was installed then.
+            let blind = "{\"id\":\"audit.script\",\"digest\":\"$digest\",\"acknowledged\":true}"
+            assert cn.server.call(app, "POST", path, json, blind).status == 400
+            assert cn.server.call(app, "GET", "/api/panel-scripts", [], "").body.contains("\"enabled\":true")
+        }
+    }
+}

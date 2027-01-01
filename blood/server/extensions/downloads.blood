@@ -1,0 +1,89 @@
+/// `/api/panel-scripts/catalog`: the published catalogue and its release archives, over HTTPS.
+namespace cn.server.extensions
+
+/// One download, its redirects included.
+const FETCH_MS: u64 = 15000
+const CHOICE_LIMIT: u64 = 8192
+
+pub struct CatalogSource { pub index: str, pub releases: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Chosen {
+    id: str
+    digest: str
+    /// The manifest the user reviewed. A client from before the review sends none.
+    manifest: Option<Manifest> = .None
+    /// The installed digest the review was opened over, `null` for a first install. A client from before the review
+    /// sends none, and nothing is compared.
+    installed: Option<str> = .None
+    acknowledged: bool
+}
+
+/// The body of `url`, at most `limit` bytes, following the redirects `may_redirect` allows.
+priv fn download(url: str, limit: u64) -> Vec<u8> needs { http.Client, std.sys.Clock } fails { Refusal } {
+    let started = std.sys.Clock.now()
+    let target = url.clone()
+    for hops in 1..5 {
+        let spent = (std.sys.Clock.now() - started) / 1_000_000
+        if spent >= FETCH_MS { break }
+        let left = FETCH_MS - spent
+        let request = http.ClientRequest.get(target)
+            .with_timeout(http.ClientTimeout { connect_ms: left, headers_ms: left, total_ms: left, idle_ms: left })
+            .with_max_response_bytes(limit)
+        let got = try { http.Client.execute(request)? } catch {
+            http.ClientError.Response { kind, .. } =>
+                fail (match kind { http.ResponseError.BodyTooLarge { .. } => Refusal.Limit, _ => Refusal.Unavailable }),
+            http.ClientError.Request { .. } => fail Refusal.Unavailable,
+        }
+        if got.status == 200 { return got.bytes().to_vec() }
+        if got.status != 301 && got.status != 302 && got.status != 303 && got.status != 307 && got.status != 308 { break }
+        let location = got.header("location") ?? break
+        let next = std.url.resolve(target, location) catch { _ => break }
+        target = next.href()
+        if !may_redirect(url, hops, target) { break }
+    }
+    fail Refusal.Unavailable
+}
+
+priv fn catalogue(app: cn.server.App) -> Vec<Entry> needs { http.Client, std.sys.Clock } fails { Refusal } {
+    listing(download(app.extensions.source.index, CATALOG_LIMIT)?.view_of())?
+}
+
+priv fn catalog_route(app: cn.server.App, mut ex: cn.server.Ex, data: str) -> Option<std.json.Value>
+    needs { cn.server.Machine } fails { Refusal } {
+    if ex.on(.Get, "/api/panel-scripts/catalog") {
+        let rows: Vec<std.json.Value> = []
+        for entry in catalogue(app)? {
+            let row = std.json.object()
+            row.push("manifest", std.json.Value.parse(std.json.encode(entry.manifest)) catch { _ => std.json.Value.Null })
+            row.push("description", std.json.Value.Str(entry.description.clone()))
+            row.push("digest", std.json.Value.Str(entry.digest.clone()))
+            rows.push(row.finish())
+        }
+        return .Some(.List { items: move rows.items })
+    }
+    if ex.on(.Post, "/api/panel-scripts/catalog/install") {
+        let enable = ex.query.split("&").any({ pair => pair == "enableByDefault=true" })
+        let bytes = body(mut ex, CHOICE_LIMIT)?
+        let p = std.json.decode_bytes<Chosen>(bytes.view_of()) catch { _ => fail Refusal.Invalid }
+        // Absent and `null` mean different things, which the decoded field cannot tell apart.
+        let sent = std.json.Value.parse_bytes(bytes.view_of()) catch { _ => fail Refusal.Invalid }
+        let compared = sent.get_view("installed") is .Some(_)
+        let installed_ok = match p.installed { .Some(d) => valid_digest(d), .None => true }
+        if !p.acknowledged || (enable && (p.manifest is .None || !compared)) || !valid_digest(p.digest) || !installed_ok {
+            fail Refusal.Invalid
+        }
+        let entry = chosen(catalogue(app)?, p.id, p.digest)?
+        let archive = download(entry.url(app.extensions.source.releases), ZIP_LIMIT)?
+        let record = {
+            if !app.extensions.slots.try_acquire_one() { fail Refusal.Unavailable }
+            defer app.extensions.slots.release(1)
+            verified_release(entry, archive.view_of(), p.manifest.clone())?
+        }
+        if !ex.live() { fail Refusal.Disabled }
+        let seen: Option<Option<str>> = if compared { .Some(p.installed.clone()) } else { .None }
+        return .Some(install_reviewed(app, data, move record, enable, seen)?)
+    }
+    .None
+}
