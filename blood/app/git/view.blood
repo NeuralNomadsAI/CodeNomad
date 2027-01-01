@@ -46,6 +46,12 @@ fn name_of(path: str) -> str {
     path[end + 1..].clone()
 }
 
+/// What tells two files of the same name apart: the folder of `path`, empty at the root.
+fn folder_of(path: str) -> str {
+    let end = path.rfind("/") ?? return ""
+    path[..end].clone()
+}
+
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let l = look(cx, mut v)
@@ -120,7 +126,7 @@ priv fn section(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, section: cn
             let label: str = if chosen.len() > 1 {
                 t.fill(if staged { "instanceShell.gitChanges.actions.unstageSelected" } else { "instanceShell.gitChanges.actions.stageSelected" }, [("count", "${chosen.len()}")])
             } else {
-                t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" }).to_owned()
+                "${t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" })} · ${name_of(c.rows[chosen[0]].path)}"
             }
             v.row("bulk", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 2.0) }) { mut v =>
                 button(cx, mut v, "act", label, false, s.can_change_index(p), .Stage { id })
@@ -159,11 +165,12 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, r: cn.app.git.R
         v.describe_click_label(r.path)
         let kind: view str = if r.kind == "untracked" { "U" } else if r.kind == "added" { "A" } else if r.kind == "deleted" { "D" } else if r.kind == "renamed" { "R" } else if r.kind == "copied" { "C" } else if r.kind == "unmerged" { "!" } else { "M" }
         v.text_box("kind", kind, .Fixed(10.0), .Hug, if r.kind == "deleted" || r.kind == "unmerged" { l.minus } else if r.kind == "added" || r.kind == "untracked" { l.plus } else { l.muted })
-        cn.theme.cut_label(mut v, "name", name_of(r.path), .Label, c.text_primary)
+        v.text_box("name", name_of(r.path), .Hug, .Fixed { pt: cn.theme.font(.Label).line_height }, l.text)
+        cn.theme.cut_label(mut v, "folder", folder_of(r.path), .Small, c.text_muted)
         if r.additions > 0 { v.text_box("plus", "+${r.additions}", .Hug, .Hug, l.plus) }
         if r.deletions > 0 { v.text_box("minus", "-${r.deletions}", .Hug, .Hug, l.minus) }
-        glyph(cx, mut v, "stage", if staged { .Minus } else { .Plus }, t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" }), s.can_change_index(p), .Stage { id: r.id.clone() })
-        glyph(cx, mut v, "discard", .Undo, t.tr("instanceShell.gitChanges.discard.title"), s.can_use_checked_index(p), .AskDiscard { id: r.id.clone() })
+        glyph(cx, mut v, "stage", if staged { .Minus } else { .Plus }, "${t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" })} · ${r.path}", s.can_change_index(p), .Stage { id: r.id.clone() })
+        glyph(cx, mut v, "discard", .Undo, "${t.tr("instanceShell.gitChanges.discard.title")} · ${r.path}", s.can_use_checked_index(p), .AskDiscard { id: r.id.clone() })
         let more = v.scope_id().child("more")
         glyph(cx, mut v, "more", .MoreHorizontal, t.tr("gitPanel.actions"), true, .Menu { id: r.id.clone(), at: more })
     }

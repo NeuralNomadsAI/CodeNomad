@@ -289,14 +289,15 @@ priv fn plain(text: str, path: str) -> cn.richtext.FileDiff {
     files.try_pop() ?? cn.richtext.FileDiff { path: path.clone(), old_path: path.clone() }
 }
 
-fn State.rebuild(mut s: State, f: cn.richtext.Fonts) needs { ui.WindowHost } {
+/// `more` stands for lines left out, `{}` being how many.
+fn State.rebuild(mut s: State, f: cn.richtext.Fonts, more: str) needs { ui.WindowHost } {
     s.reader.dirty = false
     s.reader.notice = ""
     let pages: Vec<cn.richtext.Page> = []
     if s.reader.target is .Some(target) && s.reader.content is .Some(content) && s.reader.pictures is .None {
         match content {
             .Text { before, after } => if fits(before) && fits(after) {
-                let built = diff_page(before, after, target.path, s.reader.split, s.reader.full, s.reader.unfolded, s.reader.wrap, "⋯ {}")
+                let built = diff_page(before, after, target.path, s.reader.split, s.reader.full, s.reader.unfolded, s.reader.wrap, more)
                 s.reader.notice = built.1.clone()
                 pages.push(built.0.clone())
             } else {
@@ -322,7 +323,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
     let fonts = s.reader.fonts.clone()
     if fonts is .Some(f) {
         if s.reader.dirty {
-            s.rebuild(f)
+            s.rebuild(f, "⋯ ${cx.theme.fill("instanceShell.gitChanges.hiddenRows.show", [("count", "{}")])}")
             changed = true
         }
         let _ = s.reader.doc.layout(f, room.w, room.h)
@@ -411,7 +412,10 @@ pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     }
                 }
             } else if s.reader.fonts is .Some(f) {
-                s.reader.doc.draw(mut v, "doc", f, cn.app.rich.inks(t, .Diff), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
+                // The lines left out open at a click: they look like a link.
+                let inks = cn.app.rich.inks(t, .Diff)
+                inks.diff.skip = c.accent
+                s.reader.doc.draw(mut v, "doc", f, inks, { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
             }
         }
         v.key(.Escape, ui.Mods {}, .Reader { msg: .Close })
