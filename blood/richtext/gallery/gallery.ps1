@@ -8,7 +8,7 @@ robocopy $PSScriptRoot "$src\gallery" *.blood /PURGE | Out-Null
 robocopy "$blood\tools" "$src\tools" bl.ps1 fork-env.ps1 quiet.ps1 trim.ps1 | Out-Null
 # The copy has no lock yet: lock it on the fork commit the application's pins.
 . "$blood\tools\fork-env.ps1"
-"Workspace {`n    toolchain: `"0.0.28`"`n    members: [`"*`"]`n}`n" | Set-Content "$src\workspace.blood"
+"Workspace {`n    toolchain: `"$bloodVersion`"`n    members: [`"*`"]`n}`n" | Set-Content "$src\workspace.blood"
 $bl = "$src\tools\bl.ps1"
 $entry, $kind = if ($Bench) { 'cn.richtext.gallery.bench.main', '--release' } else { 'cn.richtext.gallery.main', '--dev' }
 $exe = "$Out\$(if ($Bench) { 'bench' } else { 'gallery' }).exe"

@@ -1,6 +1,6 @@
 # CodeNomad in Blood
 
-A port of CodeNomad from Rust and Rune to [Blood](https://github.com/anomalyco/blood) 0.0.28 and its `ui` package. The Rust sources in this branch are the reference; they do not change here. What is left to do, in order, is in `.codenomad/BLOOD-TODO.md` of the main checkout, outside Git: the coordinator keeps it, and your report says which of its lines moved.
+A port of CodeNomad from Rust and Rune to [Blood](https://github.com/anomalyco/blood) and its `ui` package, at the release `workspace.blood` names. The Rust sources in this branch are the reference; they do not change here. What is left to do, in order, is in `.codenomad/BLOOD-TODO.md` of the main checkout, outside Git: the coordinator keeps it, and your report says which of its lines moved.
 
 ## Packages
 
@@ -32,11 +32,11 @@ One namespace per area, named after the Rust module: `packages/server-rs/src/git
 ## Linux
 
 apt: `clang-19 lld-19 libicu-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxcb-randr0-dev libvulkan-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev libgtk-3-dev libwebkit2gtk-4.1-dev`; build with `BLOOD_CC` set to clang-19.  
-Beside it: Blood 0.0.28 and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29.0.1.1, its headers in `/usr/local/include/webgpu` and its libraries in `/usr/local/lib`.
+Beside it: Blood in `/opt/blood-<version>` (`tools/upgrade.ps1` puts it in the WSL distro `blood-build`) and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29.0.1.1, its headers in `/usr/local/include/webgpu` and its libraries in `/usr/local/lib`.
 
 ## Rules
 
-- Learn the language first: `blood guide`, then `blood guide` with `language`, `ownership`, `effects`, `traps`, `testing`, `packages` and, for screens, `ui`. The skill is in `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`. A larger working example, with native code, a window and a worker, is `D:\diskitude-blood\src`.
+- Learn the language first: `blood guide`, then `blood guide` with `language`, `ownership`, `effects`, `traps`, `testing`, `packages` and, for screens, `ui`. The skill is in `%LOCALAPPDATA%\Programs\Blood-<version>\share\blood\skill`. A larger working example, with native code, a window and a worker, is `D:\diskitude-blood\src`.
 - Work in your own worktree: `pwsh -NoProfile -File D:\CodeNomad\.codenomad\worktrees\feat-blood\blood\tools\start.ps1 <task>`. Never edit `D:\CodeNomad` itself, another worktree, or a folder another task owns. Never use `git stash`: all worktrees share one list, which also holds Pascal's own work; commit instead.
 - Run `blood` only through `blood\tools\bl.ps1` (`check <package folder>`, `test <package folder>`, `test -k <name>`). It keeps memory free for the user. Do not `check .` yourself: landing does it once for everyone. Checks are the shared bottleneck: write a whole module, then check it, and do not start other agents. Never run `cargo`.
 - Build with `--dev` to try something: `blood build` alone makes the optimized version, 16 minutes against 4 from nothing, 32 s against 16 after a small change. Use `--release` only to measure speed or for the version given to the user. Rebase often and keep the same worktree: starting again from nothing is what costs.

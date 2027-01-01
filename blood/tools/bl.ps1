@@ -1,6 +1,6 @@
-# Runs blood with this machine's toolchain, leaving 16 GB of RAM to the user.
+# Runs the blood that workspace.blood names with this machine's toolchain, leaving 16 GB of RAM to the user.
 # Usage: pwsh -NoProfile -File blood\tools\bl.ps1 check .   (from any folder of the worktree)
-$env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;$env:LOCALAPPDATA\Programs\LLVM\bin;$env:PATH"
+$env:PATH = "$env:LOCALAPPDATA\Programs\LLVM\bin;$env:PATH"
 $env:BLOOD_CC = "$env:LOCALAPPDATA\Programs\LLVM\bin\clang.exe"
 $env:BLOOD_CPU = 'x86-64-v2'
 # Without a fixed date, Blood runs every test again above a C file that silences warnings, as QuickJS does.

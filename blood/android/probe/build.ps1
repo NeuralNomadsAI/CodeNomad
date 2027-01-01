@@ -10,7 +10,7 @@ Copy-Item "$ui\ui_host_abi.h", "$ui\ui_host_abi_gen.h", "$ui\ui_clips.h", "$ui\u
 Copy-Item "$ui\mac\ui_types.h" "$PSScriptRoot\mac\"
 Copy-Item "$PSScriptRoot\..\..\host\native\*.c", "$PSScriptRoot\..\..\host\native\*.h", "$PSScriptRoot\..\..\app\platform\desktop\hwnd_posix.c" "$PSScriptRoot\gen\" -ErrorAction SilentlyContinue
 while (Test-Path R:\cn-blood\quiet.txt) { Start-Sleep 5 }
-$env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;$env:PATH"
+. "$PSScriptRoot\..\..\tools\fork-env.ps1"
 Remove-Item Env:BLOOD_CC, Env:BLOOD_CPU -ErrorAction SilentlyContinue
 if (!$env:BLOOD_CACHE_DIR) { $env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\android' }
 (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
