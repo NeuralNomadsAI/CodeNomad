@@ -1,0 +1,237 @@
+/// The rows of a schedule, and the launch criteria they stand for.
+namespace cn.app.missions
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Daily, Hours, Minutes, Weekly, Monthly, Once, Cron,
+    Files, LocalBranch, RemoteBranch, Activity, PullRequest, Issue, Notification, Alert,
+}
+
+pub const KINDS: [Kind; 15] = [
+    .Daily, .Hours, .Minutes, .Weekly, .Monthly, .Once, .Cron,
+    .Files, .LocalBranch, .RemoteBranch, .Activity, .PullRequest, .Issue, .Notification, .Alert,
+]
+
+pub fn Kind.key(k: Kind) -> str {
+    match k {
+        .Daily => "missions.scheduling.shortcut.daily"
+        .Hours => "missions.scheduling.shortcut.hours"
+        .Minutes => "missions.scheduling.shortcut.minutes"
+        .Weekly => "missions.scheduling.shortcut.weekly"
+        .Monthly => "missions.scheduling.shortcut.monthly"
+        .Once => "missions.scheduling.frequency.at"
+        .Cron => "missions.scheduling.shortcut.cron"
+        .Files => "missions.scheduling.condition.files-changed"
+        .LocalBranch => "missions.scheduling.condition.branch-commits"
+        .RemoteBranch => "missions.scheduling.condition.remote-branch-commits"
+        .Activity => "missions.scheduling.condition.repository-activity"
+        .PullRequest => "missions.scheduling.condition.github-pull-request"
+        .Issue => "missions.scheduling.condition.github-issue"
+        .Notification => "missions.scheduling.condition.github-notification"
+        .Alert => "missions.scheduling.condition.github-security-alert"
+    }
+}
+
+/// A time rather than an event.
+pub fn Kind.timed(k: Kind) -> bool { k == .Daily || k == .Hours || k == .Minutes || k == .Weekly || k == .Monthly || k == .Once || k == .Cron }
+
+/// Monday first, with cron's number for each.
+pub const WEEKDAYS: [(u64, str); 7] = [
+    (1, "mon"), (2, "tue"), (3, "wed"), (4, "thu"), (5, "fri"), (6, "sat"), (0, "sun"),
+]
+
+pub const PROVIDERS: [cn.client.missions.RepositoryProvider; 3] = [.Github, .Gitlab, .Gitea]
+pub const EVENTS: [cn.client.missions.RepositoryEvent; 3] = [.PullRequestCreated, .PullRequestMerged, .IssueCreated]
+
+/// What one row holds; a kind reads only its own fields.
+pub struct Row {
+    pub kind: Kind
+    pub zone: str = "UTC"
+    /// `HH:MM`.
+    pub time: str = "09:00"
+    pub date: str = ""
+    /// Hours or minutes between launches.
+    pub every: str = "1"
+    /// Weekdays in `WEEKDAYS` order.
+    pub days: [bool; 7] = [true, true, true, true, true, false, false]
+    pub day: str = "1"
+    pub cron: str = ""
+    /// File paths, one a line.
+    pub paths: str = ""
+    /// The project's directory, for a local branch.
+    pub directory: str = ""
+    pub branch: str = ""
+    pub provider: cn.client.missions.RepositoryProvider = .Github
+    pub event: cn.client.missions.RepositoryEvent = .PullRequestCreated
+    pub host: str = "github.com"
+    pub repository: str = ""
+    pub author: str = ""
+}
+
+priv fn number(text: str, low: u64, high: u64) -> Option<u64> {
+    let t = text.trim()
+    if t.is_empty() || t.len() > 2 { return .None }
+    for i in 0..t.len() {
+        if t.byte(i) < '0' || t.byte(i) > '9' { return .None }
+    }
+    let n = t.parse_u64() catch { _ => return .None }
+    if n >= low && n <= high { .Some(n) } else { .None }
+}
+
+priv fn clock(time: str) -> Option<(u64, u64)> {
+    let parts = std.text.split_views(time.trim(), ":")
+    if parts.len() != 2 { return .None }
+    .Some((number(parts[0].to_owned(), 0, 23)?, number(parts[1].to_owned(), 0, 59)?))
+}
+
+priv fn optional(text: str) -> Option<str> {
+    let t = text.trim()
+    if t.is_empty() { .None } else { .Some(t.clone()) }
+}
+
+priv fn two_digits(n: u64) -> str { "${if n < 10 { "0" } else { "" }}$n" }
+
+/// The criterion of a row, or the catalogue key of what is wrong with it.
+pub fn Row.criterion(r: Row) -> (Option<cn.client.missions.LaunchCriterion>, str) {
+    let zone = r.zone.trim().clone()
+    let repository = r.repository.trim().clone()
+    let host = r.host.trim().clone()
+    let branch = r.branch.trim()
+    let git_ref = if branch.starts_with("refs/") { branch.clone() } else { "refs/heads/$branch" }
+    let made: cn.client.missions.LaunchCriterion = match r.kind {
+        .Daily | .Weekly | .Monthly => {
+            let .Some((hour, minute)) = clock(r.time) else { return (.None, "missions.scheduling.error.time") }
+            if r.kind == .Daily {
+                .Cron { expression: "$minute $hour * * *", zone }
+            } else if r.kind == .Monthly {
+                let .Some(day) = number(r.day, 1, 31) else { return (.None, "missions.scheduling.error.monthDay") }
+                .Cron { expression: "$minute $hour $day * *", zone }
+            } else {
+                let days: Vec<str> = []
+                for i in 0..7u64 { if r.days[i] { days.push("${WEEKDAYS[i].0}") } }
+                if days.is_empty() { return (.None, "missions.scheduling.error.days") }
+                .Cron { expression: "$minute $hour * * ${std.text.join(days, ",")}", zone }
+            }
+        }
+        .Hours => {
+            let .Some(n) = number(r.every, 1, 12) else { return (.None, "missions.scheduling.error.cron") }
+            .Cron { expression: if n == 1 { "0 * * * *" } else { "0 */$n * * *" }, zone }
+        }
+        .Minutes => {
+            let .Some(n) = number(r.every, 1, 59) else { return (.None, "missions.scheduling.error.cron") }
+            .Cron { expression: "*/$n * * * *", zone }
+        }
+        .Once => {
+            let .Some((hour, minute)) = clock(r.time) else { return (.None, "missions.scheduling.error.time") }
+            let at = "${r.date.trim()}T${two_digits(hour)}:${two_digits(minute)}"
+            if !cn.client.missions.local_date_time_valid(at) { return (.None, "missions.scheduling.error.date") }
+            .At { at, zone }
+        }
+        .Cron => .Cron { expression: r.cron.trim().clone(), zone }
+        .Files => {
+            let paths: Vec<str> = []
+            for line in std.text.split_views(r.paths, "\n") {
+                if !line.trim().is_empty() { paths.push(line.trim().clone()) }
+            }
+            .FilesChanged { paths }
+        }
+        .LocalBranch => .BranchCommits { directory: r.directory.clone(), git_ref }
+        .RemoteBranch => .RemoteBranchCommits { provider: r.provider, host, repository, git_ref }
+        .Activity => .RepositoryActivity { provider: r.provider, host, repository, event: r.event, author: optional(r.author) }
+        .PullRequest => .GithubPullRequest { repository, author: optional(r.author) }
+        .Issue => .GithubIssue { repository, author: optional(r.author) }
+        .Notification => .GithubNotification { repository: optional(r.repository) }
+        .Alert => .GithubSecurityAlert { repository }
+    }
+    if made.problem() is .Some(_) {
+        let key = match r.kind {
+            .Cron => "missions.scheduling.error.cron"
+            .Once => "missions.scheduling.error.zone"
+            .Files => "missions.scheduling.error.files"
+            _ => "missions.scheduling.error.source"
+        }
+        return (.None, key)
+    }
+    (.Some(made), "")
+}
+
+/// The policy the rows stand for, or the catalogue key of why no calendar can carry it.
+pub fn policy_of(rows: [Row]) -> (Option<cn.client.missions.LaunchPolicy>, str) {
+    if rows.is_empty() { return (.None, "missions.scheduling.error.empty") }
+    let when: Vec<cn.client.missions.LaunchCriterion> = []
+    for row in rows {
+        let (made, why) = row.criterion()
+        let .Some(criterion) = made else { return (.None, why) }
+        when.push(criterion.clone())
+    }
+    let policy = cn.client.missions.LaunchPolicy { when }
+    if policy.problem() is .Some(why) {
+        let key = if why.contains("duplicate") { "missions.scheduling.error.duplicate" } else { "missions.scheduling.error.count" }
+        return (.None, key)
+    }
+    if policy.unsupported_reason() is .Some(_) { return (.None, "missions.scheduling.error.unsupported") }
+    (.Some(policy), "")
+}
+
+/// Splits a cron expression into the shortcut that writes it back, else leaves it as written.
+priv fn cron_row(expression: str, zone: str) -> Row {
+    let custom = Row { kind: .Cron, cron: expression.clone(), zone: zone.clone() }
+    let f: Vec<str> = []
+    for word in std.text.split_views(expression, " ") { if !word.is_empty() { f.push(word.to_owned()) } }
+    if f.len() != 5 || f[3] != "*" { return custom }
+    let row = Row { kind: .Daily, zone: zone.clone() }
+    if f[0].starts_with("*/") && f[1] == "*" && f[2] == "*" && f[4] == "*" {
+        row.kind = .Minutes
+        row.every = f[0][2..f[0].len()].clone()
+    } else if f[0] == "0" && f[2] == "*" && f[4] == "*" && (f[1] == "*" || f[1].starts_with("*/")) {
+        row.kind = .Hours
+        row.every = if f[1] == "*" { "1" } else { f[1][2..f[1].len()].clone() }
+    } else {
+        let .Some(minute) = number(f[0], 0, 59) else { return custom }
+        let .Some(hour) = number(f[1], 0, 23) else { return custom }
+        row.time = "${two_digits(hour)}:${two_digits(minute)}"
+        if f[2] == "*" && f[4] != "*" {
+            row.kind = .Weekly
+            row.days = [false; 7]
+            for part in std.text.split_views(f[4], ",") {
+                let .Some(day) = number(part.to_owned(), 0, 6) else { return custom }
+                row.days[(day + 6) % 7] = true
+            }
+        } else if f[2] != "*" {
+            if f[4] != "*" { return custom }
+            row.kind = .Monthly
+            row.day = f[2].clone()
+        }
+    }
+    // Only a shortcut that writes the same expression back may replace it.
+    let (made, _) = row.criterion()
+    if made is .Some(.Cron { expression: again, .. }) && again == expression { row } else { custom }
+}
+
+priv fn branch(git_ref: str) -> str {
+    if git_ref.starts_with("refs/heads/") { git_ref[11..git_ref.len()].clone() } else { git_ref.clone() }
+}
+
+/// The row of a saved criterion; `.None` for one the form cannot show.
+pub fn row_of(c: cn.client.missions.LaunchCriterion) -> Option<Row> {
+    let row: Row = match c {
+        .Cron { expression, zone } => cron_row(expression, zone)
+        .At { at, zone } => {
+            if at.len() != 16 { return .None }
+            Row { kind: .Once, date: at[..10].clone(), time: at[11..16].clone(), zone: zone.clone() }
+        }
+        .FilesChanged(paths) => Row { kind: .Files, paths: std.text.join(paths, "\n") }
+        .BranchCommits { directory, git_ref } => Row { kind: .LocalBranch, directory: directory.clone(), branch: branch(git_ref) }
+        .RemoteBranchCommits { provider, host, repository, git_ref } =>
+            Row { kind: .RemoteBranch, provider, host: host.clone(), repository: repository.clone(), branch: branch(git_ref) }
+        .RepositoryActivity { provider, host, repository, event, author } =>
+            Row { kind: .Activity, provider, event, host: host.clone(), repository: repository.clone(), author: author.clone() ?? "" }
+        .GithubPullRequest { repository, author } =>
+            Row { kind: .PullRequest, repository: repository.clone(), author: author.clone() ?? "" }
+        .GithubIssue { repository, author } => Row { kind: .Issue, repository: repository.clone(), author: author.clone() ?? "" }
+        .GithubNotification(repository) => Row { kind: .Notification, repository: repository.clone() ?? "" }
+        .GithubSecurityAlert(repository) => Row { kind: .Alert, repository: repository.clone() }
+        _ => return .None
+    }
+    .Some(row)
+}

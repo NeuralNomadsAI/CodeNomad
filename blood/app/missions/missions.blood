@@ -193,9 +193,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.selected != .Some(d.header.root.id.clone()) { return }
             let f = Form.edit(d.header)
             let id = d.header.root.id.clone()
+            if calendar_of(s.calendars, id) is .Some(i) { f.schedule_from(s.calendars[i]) }
+            let texts = f.loading
             s.form = .Some(f)
             s.notice = .None
-            fx.run(.Form { job: .Texts { id } })
+            if texts { fx.run(.Form { job: .Texts { id } }) }
         }
         .Form { msg } => form_update(mut s, p, move msg, mut fx)
         .Read { msg } => {

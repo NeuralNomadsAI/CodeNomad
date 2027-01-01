@@ -124,3 +124,32 @@ test "a finished task is marked until looked at, and results from before are not
     seen.merge(cn.app.missions.Seen { through: .Some(99), marks: [cn.app.missions.mark_of("m", tasks[0])] })
     assert !seen.unseen("m", tasks[0]) && seen.through == .Some(10)
 }
+
+test "each schedule shortcut reads back as itself, and another expression is left as written" {
+    for expression in ["30 8 * * *", "0 * * * *", "0 */6 * * *", "*/15 * * * *", "0 9 * * 1,3,0", "5 23 31 * *", "0 9 1 1 *", "0 9 * * 1-5", "@daily"] {
+        let saved: cn.client.missions.LaunchCriterion = .Cron { expression: expression.clone(), zone: "UTC" }
+        let row = cn.app.missions.row_of(saved.clone()).get()?
+        let (again, _) = row.criterion()
+        assert again == .Some(saved.clone())
+    }
+}
+
+test "a changed schedule is saved, an untouched one is left alone" {
+    let f = cn.app.missions.Form.edit(map("")?.header)
+    let view = cn.client.missions.CalendarView {
+        id: "cal_1", title: "Nightly", paused: false, mission_id: .Some("m"), rules: [], last: .None
+        launch: .Some(.Criteria { policy: cn.client.missions.LaunchPolicy { when: [.Cron { expression: "0 9 * * *", zone: "UTC" }] } })
+        mission: cn.client.missions.CalendarMission { objective: .Some("Check"), notes: .Some("n") }
+    }
+    f.schedule_from(view)
+    let (same, _) = f.calendar_save("/d")
+    let same = same.get()?
+    assert same.configuration.launch is .None && same.configuration.notes is .None && same.paused is .None
+    if std.mem.replace(mut f.rows, .None) is .Some(rows) {
+        let next = rows
+        next[0].time = "10:30"
+        f.rows = .Some(next)
+    }
+    let (changed, _) = f.calendar_save("/d")
+    assert changed.get()?.configuration.launch is .Some(_)
+}
