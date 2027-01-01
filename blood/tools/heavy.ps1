@@ -7,7 +7,7 @@
 #   -Large     the main project has 19,197 sessions, 18,893 of them subagents, and 212 checkouts
 #   -Minutes   minutes of use replayed, one every four seconds or so, for the memory
 #   -Out       a folder for the results and the pictures of each step
-# Nothing else builds while it measures (quiet.ps1). Start two of these together: each fills its project, then they take turns.
+# Nothing else builds while it measures speed (quiet.ps1), the replay excepted. Start two of these together: each fills its project, then they take turns.
 param(
     [Parameter(Mandatory)] [string] $App, [Parameter(Mandatory)] [string] $Server, [switch] $Rust, [switch] $Large,
     [int] $Launches = 5, [int] $Minutes = 60, [string] $Out = 'R:\cn-tmp\heavy-out'
@@ -48,6 +48,8 @@ function Again {
 }
 
 Remove-Item "$Out\$name.txt" -ErrorAction SilentlyContinue
+# The first program of a hidden desktop hosts the language bar, which costs it memory and threads: not ours to count.
+$bar = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine "$env:WINDIR\System32\charmap.exe" -Desktop $desk; Start-Sleep 4
 $arguments = @('-NoProfile', '-File', "`"$PSScriptRoot\try.ps1`"", '-Keep', '-App', "`"$App`"", '-Server', "`"$Server`"", '-Root', $root, '-Fill', "`"$PSScriptRoot\heavy-fill.mjs`"", '-Desktop', $desk) + $($Rust ? '-Rust' : @())
 $job = Start-Process (Get-Process -Id $PID).Path -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$Out\$name-try.log" -RedirectStandardError "$Out\$name-try.err"
 try {
@@ -117,6 +119,8 @@ try {
     $places = 2..6 | ForEach-Object { Point "project-0$_" }; $home_ = Point 'trial-repository'; $heavy = Point 'Heavy conversation'; $top = [int](Point 'Second trial session').Split(',')[1]
     $step = [int](Point 'First trial session').Split(',')[1] - $top
     $step = [Math]::Abs($step); $track = @()
+    # Memory does not need the machine: others build from here.
+    Remove-Item $quiet
     if ($Minutes) { [Meter]::Ask() }
     for ($m = 0; $m -lt $Minutes; $m++) {
         $null = Click $places[$m % 5] 120
@@ -141,6 +145,7 @@ try {
     [Meter]::Send('close'); $null = $job.WaitForExit(20000)
 }
 finally {
+    Get-Process charmap -ErrorAction SilentlyContinue | Where-Object Id -eq $bar | Stop-Process
     if ((Quiet-Owner) -eq $PID) { Remove-Item $quiet }
     if ($from) { Note 'the machine was held, seconds' ([int]((Get-Date) - $from).TotalSeconds) }
     # The trial's second process holds every other one.

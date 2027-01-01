@@ -43,12 +43,15 @@ public static class Meter {
         t.SetApartmentState(ApartmentState.MTA); t.Start();
         On(() => { desktop = OpenDesktop(name, 0, false, 0x10000000u); if (desktop == IntPtr.Zero || !SetThreadDesktop(desktop)) throw new Exception("no desktop " + name); return 0; });
     }
-    /// Waits for the main window of a process; the milliseconds since the process started.
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+    // Windows calls a window visible that the application still hides until its first picture (cloaked).
+    static bool Seen(IntPtr h) { int cloaked; return IsWindowVisible(h) && (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || (cloaked & 1) == 0); }
+    /// Waits until the main window of a process can be seen; the milliseconds since the process started.
     public static double Attach(int process, int timeout) { return On(() => {
         pid = process; window = IntPtr.Zero; var limit = Stopwatch.StartNew(); var started = Process.GetProcessById(pid).StartTime;
         while (limit.ElapsedMilliseconds < timeout) {
             EnumDesktopWindows(desktop, (h, l) => { int p; RECT r; GetWindowThreadProcessId(h, out p); GetClientRect(h, out r);
-                if (p == pid && IsWindowVisible(h) && r.R > 600) { window = h; return false; } return true; }, IntPtr.Zero);
+                if (p == pid && Seen(h) && r.R > 600) { window = h; return false; } return true; }, IntPtr.Zero);
             if (window != IntPtr.Zero) {
                 var at = (DateTime.Now - started).TotalMilliseconds; dc = CreateCompatibleDC(IntPtr.Zero); Size(); return at;
             }
@@ -62,9 +65,12 @@ public static class Meter {
         SelectObject(dc, CreateDIBSection(dc, new[] { 40, width, -height, 1 | 32 << 16, 0, 0, 0, 0, 0, 0 }, 0, out bits, IntPtr.Zero, 0));
         now = new int[width * height]; before = new int[width * height];
     }
+    // A pixel changed when a colour moved by more than 8 levels of 255: `ui` draws its first pictures on the processor and the
+    // next ones on the card, whose edges of letters differ by less than the eye sees.
+    static bool Differs(int a, int b) { return a != b && (Math.Abs((a & 255) - (b & 255)) > 8 || Math.Abs((a >> 8 & 255) - (b >> 8 & 255)) > 8 || Math.Abs((a >> 16 & 255) - (b >> 16 & 255)) > 8); }
     static int Changed() {
         PrintWindow(window, dc, 3); var old = before; before = now; now = old; Marshal.Copy(bits, now, 0, now.Length);
-        int n = 0; for (int i = 0; i < now.Length; i++) if (now[i] != before[i]) n++; return n;
+        int n = 0; for (int i = 0; i < now.Length; i++) if (Differs(now[i], before[i])) n++; return n;
     }
     /// Runs the input, then watches the pixels until nothing but a caret moved for `quiet` milliseconds.
     /// Gives the milliseconds from the input to the first and to the last change, and since the process started.

@@ -67,8 +67,7 @@ fn Saved.talk(s: Saved) -> Talk {
 fn list_of(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
 
 fn encode_saved(all: Vec<Saved>) -> Vec<u8> {
-    let out: Vec<std.json.Value> = []
-    let bytes: u64 = 2
+    let out = "["
     for s in all {
         let rows: Vec<std.json.Value> = []
         for r in s.rows { rows.push(list_of([cn.client.value.string(r.id), cn.client.value.string(r.role), cn.client.value.string(r.body)])) }
@@ -79,14 +78,16 @@ fn encode_saved(all: Vec<Saved>) -> Vec<u8> {
         o.push("older", .Bool(s.older))
         o.push("rows", list_of(rows))
         if s.place is .Some(p) { o.push("place", list_of([cn.client.value.string(p.message), std.json.Value.from_f64(p.offset)])) }
-        let v = o.finish()
+        let line = o.finish().encode()
         // The last ones used come first.
-        bytes += v.encode().len() + 1
-        if bytes > SAVED_FILE { break }
-        out.push(v)
+        if out.len() + line.len() + 2 > SAVED_FILE { break }
+        if out.len() > 1 { out.push(",") }
+        out.push(line)
     }
-    std.bytes.of_str(list_of(out).encode())
+    out.push("]")
+    std.bytes.of_str(out)
 }
+
 /// What the file holds; an entry which isn't right is left out.
 fn decode_saved(bytes: [u8]) -> Vec<Saved> {
     let out: Vec<Saved> = []
