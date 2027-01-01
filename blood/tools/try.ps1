@@ -121,7 +121,7 @@ Wait-For 'the server' {
     try { Invoke-WebRequest "$url/api/meta" -SkipHttpErrorCheck -TimeoutSec 2 } catch {}
 } | Out-Null
 
-$command = "cmd.exe /s /c `"`"$App`" $url `"$Root\app.png`" > `"$Root\app.log`" 2>&1`""
+$command = "cmd.exe /s /c `"`"$App`" $url > `"$Root\app.log`" 2>&1`""
 $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop cn-try -Visible:$Visible
 @{ root = $Root; url = $url; password = $password; repository = $repo; desktop = $(if ($Visible) { '' } else { 'cn-try' }); pid = $appPid } |
     ConvertTo-Json | Set-Content "$Root\try.json"

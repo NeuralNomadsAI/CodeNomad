@@ -81,6 +81,7 @@ pub enum Msg {
     DragOn
     Latest
     Retry
+    Palette
     Turn { key: str }
     /// Shows more of a long text.
     More { key: str }
@@ -206,6 +207,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
         }
         .Retry => fx.act(cn.app.state.ask(.Retry))
+        .Palette => fx.act(.Palette)
         .Show { target } => {
             s.doc.follow = false
             s.to_end = false

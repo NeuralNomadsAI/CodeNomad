@@ -45,6 +45,28 @@ pub fn open(from: u64, to: u64) -> cn.app.testing.Rig needs { ui.WindowHost } {
     r
 }
 
+test "a window at rest draws nothing, and only a working session keeps it awake" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        r.list(r.tab().project.tab, [cn.app.state.Session { id: "ses_a", title: "First" }])
+        assert r.restless(10) == 0
+        wheel(mut r, -600.0)
+        assert r.restless(10) == 0
+        live(mut r, "session.step.started", "\"assistantMessageID\":\"msg_new\"")
+        assert r.restless(10) > 0
+        live(mut r, "session.execution.interrupted", "\"reason\":\"user\"")
+        put(mut r, read(0, 80))
+        assert r.restless(10) == 0
+    }
+}
+
+test "the empty conversation opens the palette" {
+    let r = cn.app.testing.Rig.new(1280.0, 800.0)
+    provide { ui.WindowHost } { go(mut r, "ses_new"); put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows: [] } }) }
+    r.click(cn.app.testing.at(.Chat).child("lane").child("empty").child("palette"))
+    assert r.app.wins[0].palette is .Some(_)
+}
+
 fn go(mut r: cn.app.testing.Rig, session: str) needs { ui.WindowHost } {
     r.send(.In { tab: r.tab().project.tab, msg: .Sidebar { msg: .Open { id: session.clone() } } })
     r.lay()

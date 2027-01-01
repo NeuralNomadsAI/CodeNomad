@@ -184,6 +184,8 @@ pub enum Act {
     Upload { win: u64, key: str, rgba: Vec<u8>, w: u64, h: u64 }
     /// Opens the Settings window, or closes it when it is open.
     TogglePreferences
+    /// Opens the command palette.
+    Palette
     ClosePreferences
     /// A merge patch of `ui.settings`: `Cx.prefs` shows it at once and it is saved on the server.
     PatchPrefs { patch: std.json.Value }

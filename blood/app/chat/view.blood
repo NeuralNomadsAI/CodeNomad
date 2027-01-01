@@ -40,8 +40,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                     .Unreadable { key } => v.text("failed", t.tr(key), muted)
                     .Loading | .Stale => v.text("loading", t.tr("history.navigation.loading"), muted)
                     _ => {
-                        nothing(t, p.session is .Some(_), mut v)
-
+                        nothing(cx, p.session is .Some(_), mut v)
                     }
                 }
             }
@@ -71,18 +70,28 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
 }
 
 /// What a conversation without a message says.
-priv fn nothing(t: cn.theme.Theme, session: bool, mut v: ui.View<Msg>) {
+priv fn nothing(cx: cn.app.Cx, session: bool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
     let c = t.c
     let brand = v.style(ui.Style { font: ui.Font { size_pt: 30.0, line_height: 36.0, ..cn.theme.font(.Heading) }, color: .Some(c.text_primary), pad: ui.Insets { bottom: 12.0 } })
     let body = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), text_align: .Some(.Center) })
     v.text_box("brand", t.tr("messageSection.empty.brandTitle"), .Hug, .Hug, brand)
     cn.theme.label(mut v, "title", t.tr("messageSection.empty.title"), .Heading, c.text_primary)
     v.col("about", ui.Box { w: .Hug, max_w: 384.0, pad: ui.Insets { top: 4.0, bottom: 8.0 } }) { mut v => v.text_box("text", t.tr(if session { "messageSection.empty.description" } else { "instanceShell.empty.description" }), .Hug, .Hug, body) }
-    v.text_box("palette", t.tr("messageSection.empty.tips.commandPalette"), .Hug, .Hug, body)
+    let key = v.style(ui.Style { font: cn.theme.font(.Mono), color: .Some(c.text_muted), bg: .Some(c.surface_code), pad: ui.Insets.xy(6.0, 2.0) })
+    let press = v.style(ui.Style { hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(8.0, 2.0) })
+    v.row("palette", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: press }) { mut v =>
+        v.on_click(.Palette)
+        v.describe_label(t.tr("messageSection.empty.tips.commandPalette"))
+        v.text_box("text", t.tr("messageSection.empty.tips.commandPalette"), .Hug, .Hug, body)
+        v.decorative()
+        let keys = cx.keys("open-command-palette")
+        if !keys.is_empty() { v.text_box("key", keys, .Hug, .Hug, key) }
+    }
     v.text_box("ask", t.tr("messageSection.empty.tips.askAboutCodebase"), .Hug, .Hug, body)
     v.row("attach", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
         v.text_box("text", t.tr("messageSection.empty.tips.attachFilesPrefix"), .Hug, .Hug, body)
-        v.text_box("key", "@", .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Mono), color: .Some(c.text_muted), bg: .Some(c.surface_code), pad: ui.Insets.xy(6.0, 2.0) }))
+        v.text_box("key", "@", .Hug, .Hug, key)
     }
 }
 

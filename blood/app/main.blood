@@ -1,5 +1,5 @@
-/// `cn.app [ADDRESS [PICTURE.png]]`: opens the window on the server at ADDRESS, else on this application's
-/// own. PICTURE shows the window as it is now, for a run on a hidden desktop.
+/// `cn.app [ADDRESS]`: opens the window on the server at ADDRESS, else on this application's
+/// own.
 namespace cn.app.main
 
 pub fn main() -> u8 {
@@ -145,7 +145,6 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
     let first = true
-    let late = false
     while r.next(
         mut a,
         { a, mut sh =>
@@ -209,12 +208,6 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                 if a.cx.images.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) { let _ = slot.sh.clipboard_write(text) }
                 if std.mem.replace(mut a.url, .None) is .Some(url) { browse(url) }
-                if std.sys.Env.arg(1) is .Some(picture) {
-                    // What this turn changed is drawn by the next one.
-                    late = !late
-                    if late { r.wake_now() }
-                    let _ = slot.sh.screenshot(picture)
-                }
                 if a.raise == .Some(slot.id) {
                     a.raise = .None
                     slot.sh.set_visible(true)

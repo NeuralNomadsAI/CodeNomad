@@ -10,6 +10,8 @@ pub struct Rig {
     /// A window outside `app.wins` to draw and act on instead, as Direct's.
     pub window: u64 = 0
     priv heard: u64 = 0
+    /// In tenths of a second.
+    priv clock: u64 = 0
 }
 
 priv fn Rig.shown(r: Rig) -> u64 {
@@ -58,6 +60,28 @@ pub fn Rig.arrange(mut r: Rig, host: u64) -> bool needs { ui.WindowHost } {
     let any = !again.is_empty()
     for m in move again { r.send(m) }
     any
+}
+
+/// Turns as the application's loop does, for `secs` seconds: how many of the last ones still wanted a picture,
+/// a turn or a timer. A window at rest wants none.
+pub fn Rig.restless(mut r: Rig, secs: u64) -> u64 needs { ui.WindowHost } {
+    let win = r.shown()
+    let busy: u64 = 0
+    for n in 1..secs * 10 + 1 {
+        r.clock += 1
+        r.scene.input_with(mut r.app, .Tick { now_ns: r.clock * 100_000_000 }, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
+            cn.app.update(mut a, move m, mut c)
+            c
+        }
+        let drawn = r.scene.wants_frame_now()
+        if drawn { let _ = r.scene.step_with(r.app, mut r.shell, ui.OutlineText {}) { a, mut v => cn.app.draw(win, a, mut v) } }
+        let moved = r.app.anchor(win, r.scene)
+        if moved { r.scene.invalidate() }
+        let again = r.arrange(0)
+        let timer = r.scene.next_deadline_ns() is .Some(_)
+        if (drawn || moved || again || timer) && n > secs * 5 { busy += 1 }
+    }
+    busy
 }
 
 /// Gives a tab these sessions, as if the server had listed them all.

@@ -75,7 +75,7 @@ A conversation that must check what it reads against the events keeps a listener
 
 - `cn.app.testing.Rig` is the whole application without a window or a server: `tell`, `click`, `key`, `input`, `shows`, and `r.app.work` for the jobs asked for. `testing.at(.Sidebar)` gives the id your nodes are under. Test `work` with the `http` stub, as `client/README.md` shows.
 - `pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT]` draws the sample application to a picture, without a window. Put your sample state in `sample` of `shot.blood`. Look at it before landing, and compare it with `docs/screenshots`.
-- `pwsh -NoProfile -File blood\tools\try.ps1` runs the real application on an invisible desktop, against a server and an OpenCode of its own. It saves the window to `app.png` in the folder it names. Never use the server the user works with.
+- `pwsh -NoProfile -File blood\tools\try.ps1` runs the real application on an invisible desktop, against a server and an OpenCode of its own. `tools\drive.ps1 cn-try shot:FILE.png` takes its picture. Never use the server the user works with.
 
 ## Sharing files
 
