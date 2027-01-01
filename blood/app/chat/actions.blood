@@ -63,6 +63,7 @@ pub fn actions(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, i: Item) -> Vec<Ac
         if !q.text.trim().is_empty() { out.push(Action { what: .Copy, icon: .Copy, name: "messageItem.actions.copy" }) }
         if q.delivery is .Queue { out.push(Action { what: .Steer, icon: .Play, name: "promptQueue.actions.steer", off: busy }) }
         else { out.push(Action { what: .Requeue, icon: .Undo, name: "promptQueue.actions.queue", off: busy }) }
+        if q.editable { out.push(Action { what: .Edit, icon: .Pencil, name: "promptQueue.actions.edit", off: busy }) }
         out.push(Action { what: .Remove, icon: .Trash, name: "promptQueue.actions.remove", off: busy, danger: true })
         return out
     }
@@ -95,7 +96,7 @@ pub fn act(mut s: State, t: cn.app.state.Talk, id: str, what: Do, mut fx: cn.app
     if t.queue.find_index({ q => q.id == id }) is .Some(q) {
         match what {
             .Copy => fx.act(.CopyText { text: t.queue[q].text.clone() })
-            .Steer | .Requeue | .Edit | .Remove => start(mut s, id, what, .Queued { session, id: id.clone(), what }, mut fx)
+            .Steer | .Requeue | .Edit | .Remove => start(mut s, id, what, .Queued { session, id: id.clone(), what, text: t.queue[q].text.clone() }, mut fx)
             _ => ()
         }
         return
@@ -134,6 +135,8 @@ priv fn failure(what: Do) -> str {
 }
 
 pub fn ended(mut s: State, cx: cn.app.Cx, p: cn.app.Project, session: str, id: str, what: Do, move end: End, mut fx: cn.app.Fx<Msg, Job>) {
+    // Withdrawn from the queue, this text is nowhere else.
+    if what == .Edit && end is .Text { text } { fx.act(.Tell { msg: .Composer { msg: .Restore { session: session.clone(), text: text.clone(), keep: true } } }) }
     // The reader went elsewhere: what was done shows when they come back.
     if session != p.data.talk.session { return }
     if s.busy.find_index({ b => b.0 == id && b.1 == what }) is .Some(i) { let _ = s.busy.swap_remove(i) catch { _ => ("", what) } }
@@ -150,9 +153,15 @@ pub fn ended(mut s: State, cx: cn.app.Cx, p: cn.app.Project, session: str, id: s
             s.plan_of = id.clone()
             fx.popup("clean", .Dialog)
         }
-        .Text { text } => if what == .Copy { fx.act(.CopyText { text }) } else { fx.act(cn.app.state.ask(.Retry)) }
+        .Text { text } => if what == .Copy { fx.act(.CopyText { text }) } else {
+            if what == .Undo { fx.act(.Tell { msg: .Composer { msg: .Restore { session: session.clone(), text, keep: false } } }) }
+            fx.act(cn.app.state.ask(.Retry))
+        }
         // The server's events say what changed; the read makes up for one that was missed.
-        .Done => fx.act(cn.app.state.ask(.Retry))
+        .Done => {
+            if what == .Redo { fx.act(.Tell { msg: .Composer { msg: .Redone { session: session.clone() } } }) }
+            fx.act(cn.app.state.ask(.Retry))
+        }
     }
 }
 /// Runs on a worker.
@@ -192,7 +201,7 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
             for one in list { cn.client.message_actions.prune_message(at, one) catch { _ => { end = .Failed; break } } }
             tell(.Ended { session, id, what: .Clean, end })
         }
-        .Queued { session, id, what } => {
+        .Queued { session, id, what, text } => {
             let at = b.in_session(session, b.directory)
             let ok = true
             match what {
@@ -200,7 +209,7 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
                 .Requeue => cn.client.inbox.set_delivery(at, id, .Queue) catch { _ => { ok = false } }
                 _ => cn.client.inbox.cancel(at, id) catch { _ => { ok = false } }
             }
-            tell(.Ended { session, id, what, end: if ok { .Done } else { .Failed } })
+            tell(.Ended { session, id, what, end: if !ok { .Failed } else if what == .Edit { .Text { text } } else { .Done } })
         }
         .Answers { session, message, next } => {
             let found: Option<cn.client.interruption_receipts.ReceiptPage> = try cn.client.interruption_receipts.permission_receipts(b.in_session(session, .None), .Some(message.clone()), next)

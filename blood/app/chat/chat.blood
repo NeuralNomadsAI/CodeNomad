@@ -108,7 +108,8 @@ pub enum Job {
     Redo { session: str }
     Plan { session: str, id: str }
     Clean { session: str, id: str, list: Vec<cn.client.message_actions.PrunePreview> }
-    Queued { session: str, id: str, what: Do }
+    /// `text` is the prompt's, which `.Edit` gives back.
+    Queued { session: str, id: str, what: Do, text: str }
     /// Lets the running command go on while the conversation continues.
     Background { session: str }
     Zones { days: Vec<u64> }

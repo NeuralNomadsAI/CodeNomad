@@ -20,7 +20,6 @@ pub struct Controls {
     directory: str = ""
     /// A choice is on its way: a prompt sent now could run with either.
     changing: bool = false
-    running: bool = false
 }
 
 @derive(Copy, Eq, Show)

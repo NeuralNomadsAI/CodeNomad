@@ -16,6 +16,8 @@ pub enum Job {
     Offers { session: str, directory: str }
     Files { session: str, read: u64, directory: str, words: str }
     Compact { session: str }
+    ReadPast { folder: str }
+    Remember { folder: str, texts: Vec<str> }
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
     Stop { session: str }
     Check { session: str, id: str }
@@ -103,6 +105,11 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Compact { session } => {
             let done = try cn.client.btw.compact(b.in_session(session, .None))
             tell(.Compacted { session, ok: done is .Ok(_) })
+        }
+        .ReadPast { folder } => if (try cn.client.prompt_history.read(b.in_session("", .Some(folder.clone())))) is .Ok(d) { tell(.PastRead { folder, entries: d.history().to_vec() }) }
+        .Remember { folder, texts } => {
+            let ok = remember(b.in_session("", .Some(folder.clone())), texts)
+            tell(.Wrote { folder, n: texts.len(), ok })
         }
         .Check { session, id } => {
             let found = check(b.in_session(session, .None), id)

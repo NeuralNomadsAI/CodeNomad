@@ -1,0 +1,133 @@
+/// The prompts sent from a folder, recalled with Up in an empty field. The server keeps them for every window.
+namespace cn.app.composer
+
+const MAX_LINES: u64 = 100
+/// The last ones come back with their files; a file can weigh 20 MiB.
+const WHOLE: u64 = 10
+
+/// One prompt, as it was sent.
+struct Line {
+    folder: str
+    text: str
+    session: str = ""
+    /// What its own conversation gets back: the parts too.
+    draft: Option<Draft> = .None
+    /// It was a message: a `/` in front runs nothing.
+    plain: bool = false
+}
+
+pub struct Past {
+    /// Newest first.
+    lines: Vec<Line> = []
+    /// The folders already read.
+    read: Vec<str> = []
+    /// The line the field shows, untouched.
+    at: Option<u64> = .None
+    /// Not on the server yet, oldest first: the folder and the text.
+    due: Vec<(str, str)> = []
+    writing: bool = false
+}
+
+pub fn Past.add(mut h: Past, folder: str, session: str, d: Draft) {
+    let text: str = if d.shell { d.command() ?? "" } else { d.resolved() ?? "" }
+    if text.trim().is_empty() && !d.attaches() { return }
+    h.at = .None
+    let line = Line { folder: folder.clone(), text, session: session.clone(), draft: .Some(d.clone()), plain: !d.shell && command_parts(d.text) is .None }
+    let _ = try h.lines.insert(0, line)
+    let (n, whole): (u64, u64) = (0, 0)
+    for l in mut h.lines {
+        if l.draft is .Some(_) { whole += 1; if whole > WHOLE { l.draft = .None } }
+        if l.folder == folder { n += 1 }
+    }
+    if n > MAX_LINES && h.last(folder) is .Some(i) { let _ = try h.lines.remove(i) }
+}
+
+priv fn Past.last(h: Past, folder: str) -> Option<u64> {
+    let i = h.lines.len()
+    while i > 0 {
+        i -= 1
+        if h.lines[i].folder == folder { return .Some(i) }
+    }
+    .None
+}
+
+/// What the server holds for `folder`, under what was sent since.
+pub fn Past.loaded(mut h: Past, folder: str, entries: [str]) {
+    if h.read.contains(folder) { return }
+    h.read.push(folder.clone())
+    let mine: Vec<str> = [l.text.clone() for l in h.lines if l.folder == folder]
+    for e in entries {
+        if mine.len() >= MAX_LINES { return }
+        // One sent here may be written already.
+        if h.lines.any({ l => l.folder == folder && l.draft is .Some(_) && l.text == e }) { continue }
+        mine.push(e.clone())
+        h.lines.push(Line { folder: folder.clone(), text: e.clone() })
+    }
+}
+
+/// The next line for `folder`, `.None` past either end.
+priv fn Past.next(h: Past, folder: str, older: bool) -> Option<u64> {
+    let i = h.at ?? 0
+    if older {
+        if h.at is .Some(_) { i += 1 }
+        while i < h.lines.len() {
+            if h.lines[i].folder == folder { return .Some(i) }
+            i += 1
+        }
+        return .None
+    }
+    while i > 0 {
+        i -= 1
+        if h.lines[i].folder == folder { return .Some(i) }
+    }
+    .None
+}
+
+/// Up or Down left the text by its edge: the draft that takes its place. Only an empty field, or a line
+/// nobody touched, gives its place.
+pub fn Past.step(mut h: Past, folder: str, session: str, now: Draft, older: bool) -> Option<Draft> {
+    if h.at is .None && (!older || !now.text.is_empty() || now.count() > 0) { return .None }
+    let .Some(i) = h.next(folder, older) else {
+        if older { return .None }
+        h.at = .None
+        return .Some(Draft { shell: now.shell })
+    }
+    h.at = .Some(i)
+    let l: view Line = h.lines[i]
+    if !now.shell && l.session == session && l.draft is .Some(d) { return .Some(d.clone()) }
+    let d = Draft { shell: now.shell }
+    if !now.shell && l.text.len() > 0 && (l.text.len() > MAX_INLINE || (l.plain && command_parts(l.text) is .Some(_))) && d.attach(.Pasted { id: 1, text: l.text.clone() }) {
+        d.text = "[pasted #1]"
+        return .Some(d)
+    }
+    // An `@name` in it mentions nobody any more.
+    d.text = l.text.clone()
+    d.literal = [Span { a: 0, z: l.text.len() }]
+    .Some(d)
+}
+
+/// The next ones to write: one folder at a time, one request at a time, so that no write undoes another.
+pub fn Past.take(mut h: Past) -> Option<(str, Vec<str>)> {
+    if h.writing || h.due.is_empty() { return .None }
+    h.writing = true
+    let folder = h.due[0].0.clone()
+    .Some((folder.clone(), [d.1.clone() for d in h.due if d.0 == folder]))
+}
+
+/// The answer to `take`. What failed waits for the next prompt.
+pub fn Past.wrote(mut h: Past, folder: str, n: u64, ok: bool) {
+    h.writing = false
+    if !ok { return }
+    let left = n
+    h.due.retain { d => if left > 0 && d.0 == folder { left -= 1; false } else { true } }
+}
+
+/// Adds `texts` to what the server holds now: another window may have written since.
+fn remember(b: cn.client.Backend, texts: [str]) -> bool needs { cn.client.Api } {
+    let done: Option<bool> = try {
+        let d = cn.client.prompt_history.read(b)?
+        for t in texts { let _ = d.prepend(t) }
+        cn.client.prompt_history.write(b, d)?
+    }
+    done is .Some(_)
+}

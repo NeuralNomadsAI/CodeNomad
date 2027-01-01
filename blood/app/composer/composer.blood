@@ -6,11 +6,9 @@ namespace cn.app.composer
 
 pub const READY: bool = true
 
-/// Between two reads of a conversation that works or whose last prompt has no proof yet.
-/// To be replaced by the server's events once areas receive them.
-const POLL_MS: i64 = 2000
-/// Reads after a prompt, for a conversation that takes a while to start.
-const WATCH: u64 = 5
+/// What the server holds of a conversation is asked again that often when it can't be read.
+const RETRY_MS: i64 = 2000
+const MAX_TRIES: u64 = 5
 const MIN_H: f32 = 104.0
 
 pub struct State {
@@ -30,7 +28,8 @@ pub struct State {
     agent: Option<str> = .None
     model: Option<std.json.Value> = .None
     read: u64 = 0
-    watch: u64 = 0
+    /// Reads that failed in a row.
+    tries: u64 = 0
     /// A row of the list to take, with Tab, as a path only.
     take: Option<(u64, bool, bool)> = .None
     pick: Pick = .Agent
@@ -44,6 +43,11 @@ pub struct State {
     compacting: bool = false
     /// Escape was pressed once on a running conversation, at this time.
     escape: u64 = 0
+    past: Past = Past {}
+    /// What `/undo` put in the field, and where: `/redo` takes it back while nobody touched it.
+    given: Option<(str, str)> = .None
+    /// From other areas, for the field.
+    inserts: Vec<str> = []
     /// What Keep as draft found, for an attempt.
     check: Option<(str, Check)> = .None
 }
@@ -65,7 +69,7 @@ pub enum Msg {
     KeepDraft
     // From `work`.
     Read { read: u64, snap: cn.client.agent_api.Snapshot, lists: Option<Lists>, seen: Vec<str> }
-    Poll { read: u64 }
+    Again { read: u64 }
     Offered { session: str, offers: Offers }
     Search { read: u64 }
     Found { session: str, read: u64, files: Option<Vec<cn.client.prompt_catalogue.ProjectMatch>> }
@@ -77,9 +81,26 @@ pub enum Msg {
     Chosen { session: str, snap: Option<cn.client.agent_api.Snapshot>, ok: bool }
     Stopped { session: str, ok: bool }
     Checked { session: str, id: str, found: Check }
+    PastRead { folder: str, entries: Vec<str> }
+    Wrote { folder: str, n: u64, ok: bool }
+    // From other areas.
+    /// A prompt that was taken back. In a field with something in it, `keep` puts it under that; without it,
+    /// Up still recalls it.
+    Restore { session: str, text: str, keep: bool }
+    /// A staged undo was cleared.
+    Redone { session: str }
+    /// Text at the caret.
+    Insert { text: str }
+    /// A file or folder of the project, by its path in it.
+    Mention { path: str, folder: bool }
 }
 
 priv fn here(p: cn.app.Project) -> str { if p.session is .Some(id) { id.clone() } else { "" } }
+
+/// The open conversation works.
+fn running(p: cn.app.Project) -> bool {
+    p.session is .Some(id) && (p.data.sessions.is_busy(id) || (p.data.talk.session == id && p.data.talk.running))
+}
 
 pub fn State.find(s: State, session: str) -> Option<u64> { s.slots.find_index { x => x.session == session } }
 
@@ -98,8 +119,10 @@ priv fn State.kind(s: State, d: Draft) -> Option<Kind> {
     .Some(.Prompt)
 }
 
-/// `/compact` alone is CodeNomad's own.
-priv fn compacts(d: Draft) -> bool { !d.shell && command_parts(d.text) is .Some(c) && c.0 == "compact" && c.1 >= d.text.len() }
+/// A command CodeNomad runs itself, alone in the field.
+priv fn own(d: Draft) -> Option<str> {
+    if !d.shell && command_parts(d.text) is .Some(c) && c.1 >= d.text.len() && (c.0 == "compact" || c.0 == "undo" || c.0 == "redo") { .Some(c.0.clone()) } else { .None }
+}
 
 pub fn State.can_send(s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
     let .Some(i) = s.find(here(p)) else { return false }
@@ -142,7 +165,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if session == here(p) { s.refresh(p, mut fx) }
         }
         .Refused { session, text } => if session == here(p) { s.why = text }
-        .Stop => if s.ctl.running && p.session is .Some(session) { fx.run(.Stop { session: session.clone() }) }
+        .Stop => if running(p) && p.session is .Some(session) { fx.run(.Stop { session: session.clone() }) }
         .Stopped { session, .. } => if session == here(p) { s.refresh(p, mut fx) }
         .Open { pick, at } => {
             s.pick = pick
@@ -169,13 +192,15 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Read { read, snap, lists, seen } => if read == s.read {
             let session = here(p)
+            let snap_known = snap.session_known || session.is_empty()
             if move lists is .Some(l) {
                 s.ctl.directory = l.directory.clone()
                 s.ctl.agents = l.agents.clone()
                 s.ctl.models = l.models.clone()
+                if !s.past.read.contains(l.directory) { fx.run(.ReadPast { folder: l.directory.clone() }) }
             }
-            if snap.session_known || session.is_empty() {
-                s.ctl.running = snap.running || (s.watch > 0 && s.ctl.running)
+            if snap_known {
+                s.tries = 0
                 s.ctl.snap = snap
             }
             if session.is_empty() {
@@ -184,11 +209,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             let i = s.slot(session)
             for id in seen { let _ = s.slots[i].seen(id) }
-            let more = s.ctl.running || s.watch > 0 || !s.slots[i].holds.is_empty()
-            s.watch = s.watch.saturating_sub(1)
-            if more { fx.after(POLL_MS, .Poll { read }) }
+            if !snap_known {
+                s.tries += 1
+                if s.tries <= MAX_TRIES { fx.after(RETRY_MS, .Again { read }) }
+            }
         }
-        .Poll { read } => if read == s.read { s.refresh(p, mut fx) }
+        .Again { read } => if read == s.read { s.refresh(p, mut fx) }
         .Created { n, session } => {
             let i = s.slot("")
             if s.slots[i].out is .Some(o) && o.n == n {
@@ -211,11 +237,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Done { session, n, outcome } => {
             let i = s.slot(session)
+            // A refused command was never one.
+            if outcome != .Rejected && s.slots[i].out is .Some(o) && o.n == n && o.kind != .Prompt && o.text_sent() is .Some(text) { s.past.due.push((s.folder(p), text)) }
+            s.write_past(mut fx)
             if s.slots[i].settle(n, outcome) && session == here(p) && !session.is_empty() {
-                if outcome == .Confirmed {
-                    s.ctl.running = true
-                    s.watch = WATCH
-                }
                 s.refresh(p, mut fx)
             }
         }
@@ -229,6 +254,45 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.check = if found == .Missing { .None } else { .Some((id.clone(), found)) }
             if found == .Missing { s.slots[i].release(id) }
             if found == .Found { let _ = s.slots[i].seen(id) }
+        }
+        .PastRead { folder, entries } => s.past.loaded(folder, entries)
+        .Wrote { folder, n, ok } => {
+            s.past.wrote(folder, n, ok)
+            if ok { s.write_past(mut fx) }
+        }
+        .Restore { session, text, keep } => {
+            let i = s.slot(session)
+            let free = s.slots[i].draft.is_empty() && !s.slots[i].draft.shell
+            if text.is_empty() || (!free && !keep) { return }
+            let d = if free { Draft {} } else { s.slots[i].draft.clone() }
+            if !free && !d.text.is_empty() { d.text.push("\n\n") }
+            let a = d.text.len()
+            d.text.push(text)
+            d.literal.push(Span { a, z: d.text.len() })
+            s.slots[i].draft = d
+            s.slots[i].touched()
+            s.slots[i].reset += 1
+            s.past.at = .None
+            if free && !keep { s.given = .Some((session.clone(), text)) }
+            if session == here(p) { fx.focus(field_id()) }
+        }
+        .Redone { session } => {
+            if s.given is .Some(g) && g.0 == session && s.find(session) is .Some(i) && s.slots[i].draft.text == g.1 && s.slots[i].draft.parts.is_empty() {
+                s.slots[i].draft = Draft {}
+                s.slots[i].touched()
+                s.slots[i].reset += 1
+            }
+            s.given = .None
+        }
+        .Insert { text } => {
+            s.inserts.push(text)
+            fx.focus(field_id())
+        }
+        .Mention { path, folder } => if project_part(s.folder(p), path, folder) is .Some(x) {
+            let i = s.slot(here(p))
+            // The same file twice is one part.
+            if s.slots[i].draft.attach(x.1.clone()) || s.slots[i].draft.count() < MAX_PARTS { s.inserts.push(x.0.clone()) }
+            fx.focus(field_id())
         }
     }
     // The field shows this conversation, even before anything is typed.
@@ -244,11 +308,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
         .Session => {
             // The lists stay: most conversations of a project share its folder.
             s.ctl = Controls { session: here(p), agents: s.ctl.agents.clone(), models: s.ctl.models.clone(), directory: s.ctl.directory.clone() }
-            s.watch = 0
-            if s.find(here(p)) is .Some(i) && s.slots[i].out is .Some(_) {
-                s.ctl.running = true
-                s.watch = WATCH
-            }
+            s.tries = 0
+            s.past.at = .None
             s.check = .None
             s.why = ""
             s.compacting = false
@@ -257,10 +318,27 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.slots.retain { x => !x.draft.is_empty() || x.out is .Some(_) || !x.holds.is_empty() }
             s.refresh(p, mut fx)
         }
+        .Server { data, .. } => {
+            s.prove(p)
+            // Another window chose.
+            let kind = cn.client.str_at(data, "event.type") ?? ""
+            if (kind == "session.agent.selected" || kind == "session.model.selected") && !s.ctl.changing && cn.client.str_at(data, "event.data.sessionID") is .Some(id) && id == here(p) { s.refresh(p, mut fx) }
+        }
         _ => ()
     }
     // The field shows this conversation, even before anything is typed.
     let _ = s.slot(here(p))
+}
+
+/// The conversation or its queue, as the events keep them, shows an attempt.
+priv fn State.prove(mut s: State, p: cn.app.Project) {
+    let .Some(i) = s.find(here(p)) else { return }
+    if p.data.talk.session != s.slots[i].session { return }
+    let ids: Vec<str> = [h.id.clone() for h in s.slots[i].holds]
+    if s.slots[i].out is .Some(o) && !o.seen && !o.id.is_empty() { ids.push(o.id.clone()) }
+    for id in ids {
+        if p.data.talk.queue.any({ q => q.id == id }) || p.data.talk.rows.any({ m => m.id == id && m.role != "assistant" }) { let _ = s.slots[i].seen(id) }
+    }
 }
 
 priv fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
@@ -274,22 +352,38 @@ priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, 
     let session = here(p)
     let i = s.slot(session)
     s.why = ""
-    if compacts(s.slots[i].draft) && !session.is_empty() {
-        s.compacting = true
+    if own(s.slots[i].draft) is .Some(name) && !session.is_empty() {
+        let t: view cn.app.state.Talk = p.data.talk
+        let last: Option<str> = .None
+        for k in 0..t.shown() { if t.rows[k].role == "user" { last = .Some(t.rows[k].id.clone()) } }
+        // These change the history: it has to be there, and still.
+        let ready = !running(p) && t.session == session && (name == "compact" || (t.phase == .Ready && t.newer is .None))
+        let act: Option<cn.app.chat.Msg> = if name == "undo" && last is .Some(id) { .Some(.Do { id: id.clone(), what: .Undo }) } else if name == "redo" && t.undo is .Some(_) { .Some(.Do { id: "", what: .Redo }) } else { .None }
+        if !ready || (name != "compact" && act is .None) {
+            s.why = if name == "compact" { cx.theme.fill("commands.compactSession.alert.message", [("message", cx.theme.tr("commands.compactSession.errorFallback").to_owned())]) } else if name == "undo" { cx.theme.tr("commands.undoLastMessage.failed.message").to_owned() } else { cx.theme.tr("commands.redoLastMessage.failed.message").to_owned() }
+            return
+        }
         s.slots[i].draft.text = ""
         s.slots[i].reset += 1
-        fx.run(.Compact { session })
+        if move act is .Some(msg) { fx.act(.Tell { msg: .Chat { msg } }) } else {
+            s.compacting = true
+            fx.run(.Compact { session })
+        }
         return
     }
     let .Some(kind) = s.kind(s.slots[i].draft) else { return }
     s.n += 1
     let draft = s.slots[i].draft.clone()
+    let folder = s.folder(p)
+    s.past.add(folder, session, draft)
+    if kind == .Prompt && draft.resolved() is .Some(text) && !text.trim().is_empty() { s.past.due.push((folder, text)) }
+    s.given = .None
     s.slots[i].begin(s.n, kind.clone())
     // What only a prompt carries waits for the next one.
     if kind != .Prompt { for x in draft.parts { if !(x is .Pasted { .. }) { s.slots[i].draft.parts.push(x.clone()) } } }
     s.menu.close()
     let queues = cn.client.is_at(cx.prefs, "followUpBehavior", "queue")
-    let delivery: cn.client.prompt.Delivery = if s.ctl.running && queues != other { .Queue } else { .Steer }
+    let delivery: cn.client.prompt.Delivery = if running(p) && queues != other { .Queue } else { .Steer }
     let fresh: Option<Fresh> = if session.is_empty() { .Some(Fresh { directory: p.path.clone(), agent: s.agent.clone(), model: s.model.clone() }) } else { .None }
     fx.run(.Send { session, n: s.n, last: s.last, draft, kind, delivery, fresh })
 }
@@ -297,7 +391,12 @@ priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, 
 /// The first Escape on a running conversation asks for a second one within a second.
 priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.slot(here(p))
-    if s.menu.open() { s.menu.close() } else if s.slots[i].draft.shell { s.slots[i].draft.shell = false } else if s.ctl.running {
+    if s.menu.open() { s.menu.close() } else if s.past.at is .Some(_) {
+        s.past.at = .None
+        s.slots[i].draft = Draft { shell: s.slots[i].draft.shell }
+        s.slots[i].touched()
+        s.slots[i].reset += 1
+    } else if s.slots[i].draft.shell { s.slots[i].draft.shell = false } else if running(p) {
         if s.escape != 0 && cx.now - std.num.min(cx.now, s.escape) <= 1000 {
             s.escape = 0
             if p.session is .Some(session) { fx.run(.Stop { session: session.clone() }) }
@@ -308,6 +407,10 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
 /// The folder whose files a mention means.
 priv fn State.folder(s: State, p: cn.app.Project) -> str { if s.ctl.directory.is_empty() { p.path.clone() } else { s.ctl.directory.clone() } }
 pub fn State.rows(s: State, cx: cn.app.Cx) -> Vec<Choice> { s.ctl.choices(s.pick, s.query, cx.theme.tr("thinkingSelector.variant.default")) }
+
+priv fn State.write_past(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.past.take() is .Some(x) { fx.run(.Remember { folder: x.0.clone(), texts: x.1.clone() }) }
+}
 
 priv fn State.choose(mut s: State, p: cn.app.Project, key: str, mut fx: cn.app.Fx<Msg, Job>) {
     if s.ctl.changing { return }
@@ -354,6 +457,12 @@ priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.Inpu
     }
     let caret = s.field.sel
     match s.field.input(f, ev) {
+        .Edge { down } => if s.past.step(s.folder(p), here(p), s.slots[i].draft, !down) is .Some(next) {
+            s.slots[i].draft = next.clone()
+            s.slots[i].touched()
+            s.slots[i].reset += 1
+            s.menu.close()
+        }
         .Changed => s.edited(i, cx, p, mut fx)
         .Copy { text, cut } => {
             fx.act(.CopyText { text })
@@ -395,6 +504,7 @@ priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.Inpu
 priv fn State.edited(mut s: State, i: u64, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.slots[i].draft.edit(s.field.text())
     s.slots[i].touched()
+    s.past.at = .None
     s.why = ""
     s.follow(i, cx, mut fx)
     let folder = s.folder(p)
@@ -441,6 +551,20 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.F
         stale = true
     }
     s.field.grab = s.menu.open() && !s.menu.rows.is_empty()
+    if !s.inserts.is_empty() && s.fonts is .Some(f) {
+        // The field first shows this conversation: what is inserted goes into its text.
+        if !(s.shown is .Some(x) && x.0 == s.slots[i].session && x.1 == s.slots[i].reset) { s.field.set(s.slots[i].draft.text) }
+        s.shown = .Some((here(p), s.slots[i].reset))
+        for text in std.mem.replace(mut s.inserts, []) {
+            let at = s.field.sel.start()
+            let before = s.field.text()
+            let gap = if at > 0 && !blank(std.text.scalar_at(before, std.text.floor_char_boundary(before, at - 1))) { " " } else { "" }
+            s.field.insert(f, "$gap$text")
+        }
+        s.edited(i, cx, p, mut fx)
+        s.menu.close()
+        stale = true
+    }
     let reset = s.slots[i].reset
     if !(s.shown is .Some(x) && x.0 == s.slots[i].session && x.1 == reset) {
         s.shown = .Some((here(p), reset))

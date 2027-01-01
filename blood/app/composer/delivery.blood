@@ -29,6 +29,9 @@ pub struct Out {
     seen: bool = false
 }
 
+/// What the history of prompts keeps of it.
+pub fn Out.text_sent(o: Out) -> Option<str> { if o.draft.shell { o.draft.command() } else { o.draft.resolved() } }
+
 /// An attempt which may have arrived.
 pub struct Hold {
     id: str

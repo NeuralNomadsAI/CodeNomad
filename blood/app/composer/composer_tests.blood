@@ -18,8 +18,18 @@ priv fn snap(running: bool) -> cn.client.agent_api.Snapshot {
     cn.client.agent_api.Snapshot { session_known: true, running, agent: .Some("build"), current: .Some(json("{\"providerID\":\"anthropic\",\"id\":\"opus\"}")), directory: .Some("/repo/demo") }
 }
 
-/// Answers the last read.
+/// An event of a conversation.
+priv fn live(mut r: cn.app.testing.Rig, native: str, data: str, session: str = "ses_a") needs { ui.WindowHost } {
+    let v = json("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"created\":1,\"data\":{\"sessionID\":\"$session\"$data}}}")
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    cn.app.tell(mut r.app, .Server { topic: "", workspace: "ws1", data: v }, mut cmds)
+    r.draw()
+    r.lay()
+}
+
+/// Answers the last read; a turn starts or ends.
 priv fn answer(mut r: cn.app.testing.Rig, running: bool, seen: [str]) needs { ui.WindowHost } {
+    if running { live(mut r, "session.execution.started", "") }
     say(mut r, .Read { read: r.tab().composer.read, snap: snap(running), lists: .Some(lists()), seen: seen.to_vec() })
 }
 
@@ -161,7 +171,7 @@ test "Stop works while the conversation runs" {
         assert r.app.work.is_empty()
         answer(mut r, true, [])
         r.click(button("stop"))
-        assert r.app.work.len() == 1 && r.app.work[0].job is .Composer { job: .Stop { session: "ses_a" } }
+        assert r.app.work.count({ w => w.job is .Composer { job: .Stop { session: "ses_a" } } }) == 1
     }
 }
 
@@ -299,7 +309,7 @@ test "a command picked from the list runs with its arguments, once" {
     provide { ui.WindowHost } {
         let r = offered()
         write(mut r, "/rev")
-        assert names(r) == ["review"]
+        assert names(r)[0] == "review"
         // The first Enter picks, the second sends.
         press(mut r, .Enter)
         assert shown(r) == "/review " && r.app.work.is_empty()
@@ -404,5 +414,151 @@ test "Escape stops only when pressed twice within a second" {
         r.app.cx.now = 12_900
         say(mut r, .Escape)
         assert r.app.work.count({ w => w.job is .Composer { job: .Stop { .. } } }) == 1
+    }
+}
+
+// ---------------------------------------------------------------- history, and what other areas give
+
+priv fn remembered(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work { if w.job is .Composer { job: .Remember { folder: "/repo/demo", texts } } { for t in texts { out.push(t.clone()) } } }
+    out
+}
+
+test "Up in an empty field walks the prompts of the folder, and a changed one is kept" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        say(mut r, .PastRead { folder: "/repo/demo", entries: ["see @scout", "older"] })
+        write(mut r, "mine")
+        press(mut r, .Enter)
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Confirmed })
+        for want in ["mine", "see @scout", "older", "older"] {
+            press(mut r, .Up)
+            assert shown(r) == want
+        }
+        press(mut r, .Down)
+        assert shown(r) == "see @scout"
+        // Its `@scout` mentions nobody.
+        assert r.tab().composer.slots[0].draft.parts.is_empty() && r.tab().composer.slots[0].draft.literal.len() == 1
+        press(mut r, .Down)
+        press(mut r, .Down)
+        assert shown(r).is_empty()
+        press(mut r, .Up)
+        press(mut r, .Escape)
+        assert shown(r).is_empty()
+        // Touched, it is a draft like any other: the arrows no longer replace it.
+        press(mut r, .Up)
+        write(mut r, "!")
+        press(mut r, .Up)
+        press(mut r, .Up)
+        assert shown(r) == "mine!"
+    }
+}
+
+test "prompts are written one request at a time, and what failed goes with the next one" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "one")
+        press(mut r, .Enter)
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Rejected })
+        // Even refused, it can be recalled.
+        assert remembered(r) == ["one"]
+        r.app.work.clear()
+        press(mut r, .Enter)
+        say(mut r, .Done { session: "ses_a", n: 2, outcome: .Confirmed })
+        assert remembered(r).is_empty()
+        say(mut r, .Wrote { folder: "/repo/demo", n: 1, ok: false })
+        assert remembered(r).is_empty()
+        write(mut r, "two")
+        press(mut r, .Enter)
+        say(mut r, .Done { session: "ses_a", n: 3, outcome: .Confirmed })
+        assert remembered(r) == ["one", "one", "two"]
+        r.app.work.clear()
+        say(mut r, .Wrote { folder: "/repo/demo", n: 3, ok: true })
+        assert remembered(r).is_empty() && r.tab().composer.past.due.is_empty()
+    }
+}
+
+test "a prompt written by another window stays in the history" {
+    let at = "/api/storage/instances/%2Frepo"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact(at.clone()), 200, "{\"messageHistory\":[\"other\"],\"agentModelSelections\":{}}"))
+        .with_route(http.StubRoute.text(.Put, .Exact(at), 204, ""))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let ok = false
+        cn.app.composer.work(.Remember { folder: "/repo", texts: ["one", "two"] }, backend()?) { move m => if m is .Wrote { n: 2, ok: done, .. } { ok = done } }
+        let all = http.ClientStubCtrl.requests()
+        assert ok && all.len() == 2
+        assert all[1].body is .Json(text) && text.contains("[\"two\",\"one\",\"other\"]")
+    }
+}
+
+test "the event of an uncertain prompt settles it, while the answer streams or from the queue" {
+    provide { ui.WindowHost } {
+        for queued in [false, true] {
+            let r = open("ses_a")
+            write(mut r, "one")
+            press(mut r, .Enter)
+            say(mut r, .Named { session: "ses_a", n: 1, id: "msg_1", last: 7 })
+            say(mut r, .Done { session: "ses_a", n: 1, outcome: .Unconfirmed })
+            live(mut r, "session.step.started", ",\"assistantMessageID\":\"msg_0\"")
+            assert r.shows(node("held"))
+            if queued { live(mut r, "session.inbox.enqueued", ",\"inboxID\":\"msg_1\",\"item\":{\"id\":\"msg_1\",\"type\":\"user\",\"delivery\":\"queue\",\"payload\":{\"text\":\"one\"}}") }
+            else {
+                live(mut r, "session.inbox.enqueued", ",\"inboxID\":\"msg_1\",\"item\":{\"id\":\"msg_1\",\"type\":\"user\",\"delivery\":\"steer\",\"payload\":{\"text\":\"one\"}}")
+                live(mut r, "session.inbox.delivered", ",\"inboxID\":\"msg_1\"")
+            }
+            assert !r.shows(node("held")) && shown(r).is_empty()
+        }
+    }
+}
+
+test "a prompt taken back never replaces a draft" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        // Undone, into an empty field; Redo takes it away again.
+        say(mut r, .Restore { session: "ses_a", text: "undone @x", keep: false })
+        assert shown(r) == "undone @x"
+        say(mut r, .Redone { session: "ses_a" })
+        assert shown(r).is_empty()
+        say(mut r, .Restore { session: "ses_a", text: "undone", keep: false })
+        write(mut r, "!")
+        say(mut r, .Redone { session: "ses_a" })
+        assert shown(r) == "undone!"
+        // Undone over a draft: the draft stays. Withdrawn from the queue: both stay.
+        say(mut r, .Restore { session: "ses_a", text: "other", keep: false })
+        assert shown(r) == "undone!"
+        say(mut r, .Restore { session: "ses_a", text: "queued", keep: true })
+        assert shown(r) == "undone!\n\nqueued"
+        // For a conversation the reader left, it waits there.
+        say(mut r, .Restore { session: "ses_b", text: "elsewhere", keep: true })
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
+        r.lay()
+        assert shown(r) == "elsewhere"
+    }
+}
+
+test "/undo and /redo ask the conversation, and say why they can't" {
+    provide { ui.WindowHost } {
+        let r = offered()
+        for name in ["undo", "redo"] {
+            write(mut r, "/$name ")
+            press(mut r, .Enter)
+            press(mut r, .Enter)
+            assert r.shows(node("why")) && shown(r) == "/$name " && sent(r).is_empty()
+            for _ in 0..6 { press(mut r, .Backspace) }
+            assert !r.shows(node("why"))
+        }
+    }
+}
+
+test "other areas put text and files at the caret" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "see")
+        say(mut r, .Mention { path: "src/main.rs", folder: false })
+        say(mut r, .Insert { text: "now" })
+        assert shown(r) == "see @./src/main.rs now"
+        assert r.tab().composer.slots[0].draft.parts == [cn.app.composer.Part.Project { name: "main.rs", path: "./src/main.rs", uri: "file:///repo/demo/src/main.rs", directory: false }]
     }
 }

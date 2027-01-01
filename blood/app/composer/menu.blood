@@ -138,6 +138,8 @@ priv fn Menu.fill(mut m: Menu, t: cn.theme.Theme) {
         let all: Vec<Item> = []
         for c in m.offers.commands { if !is_own(c.name) { all.push(.Command { name: c.name.clone(), detail: c.description.clone(), own: false }) } }
         all.push(.Command { name: "compact", detail: t.tr("commands.compactSession.description").to_owned(), own: true })
+        all.push(.Command { name: "undo", detail: t.tr("commands.undoLastMessage.description").to_owned(), own: true })
+        all.push(.Command { name: "redo", detail: t.tr("commands.redoLastMessage.description").to_owned(), own: true })
         // Names that start with the words, then names that hold them, then descriptions.
         let q: str = m.text.trim().lower()
         for rank in 0u64..3 {
@@ -221,11 +223,8 @@ pub fn Menu.choose(m: Menu, text: str, i: u64, tab: bool, path: bool) -> Option<
             if tab { return .Some(Chosen { at, text: "@$short$end", stay: true }) }
             let whole = if short == "." { "./" } else { "./$short" }
             let part: Part = if path { .Path { path: whole } } else {
-                let dir = m.offers.directory.clone()
-                while dir.ends_with("/") || (!dir.starts_with("/") && dir.ends_with("\\")) { dir = dir[..dir.len() - 1].clone() }
-                let .Ok(uri) = try cn.client.server_path.file_uri("$dir/${if short == "." { "" } else { short }}") else { return .None }
-                let label = cn.client.server_path.basename(short)
-                .Project { name: "$label$end", path: whole, uri, directory: folder }
+                let .Some(x) = project_part(m.offers.directory, short, folder) else { return .None }
+                x.1.clone()
             }
             .Some(Chosen { at, text: if short == "." { "@./ " } else if folder { "@$short/ " } else { "@./$short " }, part: .Some(part) })
         }
@@ -237,6 +236,20 @@ pub fn Menu.choose(m: Menu, text: str, i: u64, tab: bool, path: bool) -> Option<
         .Agent { name, .. } => .Some(Chosen { at, text: "@$name ", part: .Some(.Agent { name: name.clone() }) })
         .Skill { id, name, .. } => .Some(Chosen { at, text: "", part: .Some(.Skill { id: id.clone(), name: name.clone() }) })
     }
+}
+
+/// How the field names a file or folder of the project, and the part that goes along.
+pub fn project_part(root: str, path: str, folder: bool) -> Option<(str, Part)> {
+    let short = bare(path)
+    while short.ends_with("/") { short = short[..short.len() - 1].clone() }
+    if short.is_empty() { short = "." }
+    let dir = root.clone()
+    while dir.ends_with("/") || (!dir.starts_with("/") && dir.ends_with("\\")) { dir = dir[..dir.len() - 1].clone() }
+    let .Ok(uri) = try cn.client.server_path.file_uri("$dir/${if short == "." { "" } else { short }}") else { return .None }
+    let label = cn.client.server_path.basename(short)
+    let end = if folder { "/" } else { "" }
+    let whole = if short == "." { "./" } else { "./$short" }
+    .Some((if short == "." { "@./ " } else if folder { "@$short/ " } else { "@./$short " }, .Project { name: "$label$end", path: whole, uri, directory: folder }))
 }
 
 /// `/name args`: the name, and where the arguments start.

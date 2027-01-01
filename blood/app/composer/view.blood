@@ -148,7 +148,7 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             selector(s, t, "thinking", .Thinking, "thinkingSelector.label", "variant", or(level, t.tr("thinkingSelector.variant.default")), prefix, mut v)
         }
         upright(t, "before-stop", mut v)
-        square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !s.ctl.running, .Stop, mut v)
+        square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !running(p), .Stop, mut v)
         upright(t, "before-send", mut v)
         square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !s.can_send(cx, p), .Send { other: false }, mut v)
     }
