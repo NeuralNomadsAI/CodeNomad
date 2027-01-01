@@ -1,7 +1,7 @@
 /// Settings › General: language and appearance.
 namespace cn.app.settings.appearance
 
-pub struct State {}
+pub struct State { pub colors: Editor = Editor {} }
 
 pub enum Msg {
     Languages { at: ui.Id }
@@ -10,6 +10,8 @@ pub enum Msg {
     Mode { mode: str }
     Contrast { value: str }
     Palette { id: str, dark: bool }
+    Preset { id: str, dark: bool }
+    Colors { msg: Edit }
 }
 
 pub enum Job { Nothing }
@@ -40,7 +42,7 @@ pub fn palette_patch(id: str, dark: bool) -> std.json.Value {
     one(key, slot.finish())
 }
 
-pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Languages { at } => fx.popup("languages", .At { id: at })
         .Palettes { at } => fx.popup("palettes", .At { id: at })
@@ -52,8 +54,15 @@ pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Ms
         .Contrast { value } => fx.act(.PatchPrefs { patch: one("highContrast", text(value)) })
         .Palette { id, dark } => {
             fx.act(.ClosePopup)
-            fx.act(.PatchAppearance { patch: palette_patch(id, dark) })
+            fx.act(.PatchState { patch: select_patch(cx.ui_state, dark, id, []) })
         }
+        .Preset { id, dark } => {
+            fx.act(.ClosePopup)
+            for p in presets(cx.ui_state, dark) {
+                if p.id == id { fx.act(.PatchState { patch: slot_patch(dark, "custom", p.inputs.to_json(), .Some(id.clone()), []) }) }
+            }
+        }
+        .Colors { msg } => edit(mut s.colors, cx, move msg, mut fx)
     }
 }
 
@@ -70,7 +79,7 @@ priv fn names(t: cn.theme.Theme, keys: [str]) -> Vec<str> {
     out
 }
 
-pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     cn.app.settings.card(mut v, t, "language", "") { mut v =>
         let title = t.tr("folderSelection.language.ariaLabel")
@@ -94,12 +103,14 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         let title = t.tr("settings.appearance.colorScheme.title")
         cn.app.settings.setting(mut v, t, "palette", title) { mut v =>
             let is_dark = dark(cx.appearance, cx.look)
-            let id = palette(cx.appearance, is_dark)
-            let name = label_of(id, is_dark)
+            let now = selection(cx.appearance, is_dark)
+            let name: str = t.tr(if now.id == "custom" { "settings.appearance.colorScheme.option.custom" } else { label_of(now.id, is_dark) }).to_owned()
+            if now.preset is .Some(id) { for p in presets(cx.ui_state, is_dark) { if p.id == id { name = p.name.clone() } } }
             let at = v.scope_id().child("trigger")
-            cn.app.settings.picker(mut v, t, "trigger", title, t.tr(name), .Palettes { at })
+            cn.app.settings.picker(mut v, t, "trigger", title, name, .Palettes { at })
         }
     }
+    cn.app.settings.card(mut v, t, "colors", "") { mut v => editor(s.colors, cx, mut v) }
 }
 
 priv fn label_of(id: str, dark: bool) -> str {
@@ -120,10 +131,15 @@ pub fn popup(_s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     if name == "palettes" {
         cn.app.settings.options(mut v, "palettes") { mut v =>
             let is_dark = dark(cx.appearance, cx.look)
-            let current = palette(cx.appearance, is_dark)
+            let now = selection(cx.appearance, is_dark)
             for p in cn.theme.PALETTES {
                 if p.dark != is_dark { continue }
-                cn.app.settings.option(mut v, t, p.id, t.tr(p.label), p.id == current, .Palette { id: p.id.clone(), dark: is_dark })
+                cn.app.settings.option(mut v, t, p.id, t.tr(p.label), now.preset is .None && p.id == now.id, .Palette { id: p.id.clone(), dark: is_dark })
+            }
+            let own = now.preset is .None && now.id == "custom"
+            cn.app.settings.option(mut v, t, "custom", t.tr("settings.appearance.colorScheme.option.custom"), own, .Palette { id: "custom", dark: is_dark })
+            for p in presets(cx.ui_state, is_dark) {
+                cn.app.settings.option(mut v, t, p.id, p.name, now.preset == .Some(p.id.clone()), .Preset { id: p.id.clone(), dark: is_dark })
             }
         }
     }

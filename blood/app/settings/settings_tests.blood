@@ -105,3 +105,31 @@ test "the header's filters apply a preset and an eye at once, and that eye makes
     assert cn.app.settings.transcript.selected(r.app.cx.prefs) == "custom"
     assert cn.app.settings.transcript.mode(.Tool { id: "bash" }, r.app.cx.prefs) == "collapsed"
 }
+
+priv fn dark(r: cn.app.testing.Rig) -> bool { cn.app.settings.appearance.dark(r.app.cx.appearance, r.app.cx.look) }
+
+priv fn surface(r: cn.app.testing.Rig) -> u32 { cn.app.settings.appearance.inputs(r.app.cx.appearance, r.app.cx.ui_state, dark(r)).get(.SurfaceBase) }
+
+priv fn type_in(mut r: cn.app.testing.Rig, move msg: cn.app.settings.appearance.Edit) {
+    r.tell(0, .Settings { msg: .Page { msg: .Appearance { msg: .Colors { msg } } } })
+}
+
+test "typed colours override a built-in palette until reset, and make a palette of the user's own" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.settings(.General)
+    let actions = cn.app.testing.page(.General, "appearance").child("colors").child("actions")
+    let before = surface(r)
+    type_in(mut r, .Hex { i: 0, text: "#101010" })
+    r.click(actions.child("save"))
+    assert surface(r) == 0x101010
+    r.click(actions.child("reset"))
+    assert surface(r) == before
+    r.click(actions.child("new"))
+    type_in(mut r, .Name { text: "Mine" })
+    type_in(mut r, .Hex { i: 0, text: "202020" })
+    r.click(actions.child("save"))
+    assert surface(r) == 0x202020 && cn.app.settings.appearance.presets(r.app.cx.ui_state, dark(r)).len() == 1
+    r.click(actions.child("delete"))
+    r.click(actions.child("confirm"))
+    assert surface(r) == before && cn.app.settings.appearance.presets(r.app.cx.ui_state, dark(r)).is_empty()
+}
