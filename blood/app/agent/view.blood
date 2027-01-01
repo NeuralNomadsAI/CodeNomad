@@ -172,11 +172,9 @@ priv fn head(s: State, cx: cn.app.Cx, p: cn.app.Project, look: Looks, keys: Vec<
     let t: view cn.theme.Theme = cx.theme
     let at = keys.index_of(s.selected.clone()) ?? 0
     let serial = s.serial
-    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        let kind = if s.permission_at().is_some() { "interruption.permission" } else { "interruption.question" }
-        let name = if s.is_external(s.selected) { "${t.tr(kind)} · ${origin(s, cx, p)}" } else { t.tr(kind).to_owned() }
-        control(s, cx, mut v, "toggle", name, look.button, .Some(.Toggle { serial }))
-        v.spacer("gap", .Fill, .Fixed(1.0))
+    let kind = if s.permission_at().is_some() { "interruption.permission" } else { "interruption.question" }
+    let name = if s.is_external(s.selected) { "${t.tr(kind)} · ${origin(s, cx, p)}" } else { t.tr(kind).to_owned() }
+    cn.theme.disclosure(mut v, t, "head", name, !s.collapsed, .Toggle { serial }) { mut v =>
         if keys.len() > 1 {
             let side = cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON) }
             cn.theme.icon_button(mut v, t, "prev", t.tr("interruption.previous"), if t.rtl() { .ArrowRight } else { .ArrowLeft }, cn.theme.IconButtonLook { disabled: at == 0, ..side }, .Step { serial, forward: false })
