@@ -1,7 +1,8 @@
 # Files panel gaps
 
-- Editor with conditional save: not ported. `cn.richtext.Input` needs `Fonts`, which no area can reach; the app loop has to lay it out.
-- Markdown, syntax colours, image and video preview: plain text only. Same need, plus image decoding.
+- Editor with conditional save: not ported. Next step: `cn.richtext.Input`, laid out from `arrange`.
+- Markdown and syntax colours: plain text only. Next step: the `cn.richtext` pages, laid out from `arrange`.
+- Image and video preview: needs image and video decoding.
 - File search by name and case-sensitive content search: only case-insensitive content search.
 - Attach to the prompt: needs a composer message.
 - Open in the editor, terminal or file manager, detached reader: need host integrations.
