@@ -1,0 +1,443 @@
+/// Settings > Missions: what new Missions start with, the project's subagent depth, and the saved
+/// configurations.
+///
+/// Every preference write carries what it was read over: the server refuses it if that changed.
+namespace cn.app.settings.missions
+
+pub const READY: bool = true
+
+const DEFAULTS: str = "missionProfileDefaults"
+const MODELS: str = "missionModels"
+const DELETE: str = "missionDeleteSessions"
+
+@derive(Copy, Eq, Show)
+pub enum Field { Agent, Model, Thinking }
+
+@derive(Copy, Eq, Show)
+pub enum Problem { Unsupported, Failed, Uncertain }
+
+/// A change that waits for a yes, with what it was asked over.
+pub struct Confirm {
+    pub what: What
+    expected: cn.client.settings.missions.Expectation
+}
+
+@derive(Eq, Show)
+pub enum What {
+    ResetProfiles
+    Repair
+    RemoveModel { id: str, name: str }
+    ResetModels
+}
+
+pub struct State {
+    workspace: str = ""
+    session: Option<str> = .None
+    seq: u64 = 0
+    /// The UI config document, as last read or written.
+    pub config: Option<std.json.Value> = .None
+    pub unread: bool = false
+    pub catalog: Option<cn.client.settings.missions.Catalog> = .None
+    pub catalog_failed: bool = false
+    pub depth: Option<cn.client.settings.missions.DepthSnapshot> = .None
+    pub depth_problem: Option<Problem> = .None
+    pub depth_saved: bool = false
+    pub depth_writing: bool = false
+    /// `.None` is the default of every playbook.
+    pub scope: Option<cn.client.missions.Template> = .None
+    pub writing: bool = false
+    pub refused: bool = false
+    pub confirm: Option<Confirm> = .None
+    /// The saved configuration shown.
+    pub selected: str = ""
+    /// The list that is open.
+    pub picking: Option<(str, Field)> = .None
+    pub search: str = ""
+}
+
+pub enum Msg {
+    Config { seq: u64, config: Option<std.json.Value> }
+    Catalog { seq: u64, catalog: Option<cn.client.settings.missions.Catalog> }
+    Depth { seq: u64, snapshot: Option<cn.client.settings.missions.DepthSnapshot>, problem: Option<Problem> }
+    Scopes { at: ui.Id }
+    Scope { index: u64 }
+    Pick { role: str, field: Field, at: ui.Id }
+    Search { text: str }
+    /// A row of the open list.
+    Choose { index: u64 }
+    Revert { role: str }
+    DeleteSessions
+    Ask { what: What }
+    Confirm
+    Cancel
+    Written { saved: Option<std.json.Value> }
+    Depths { at: ui.Id }
+    SetDepth { depth: Option<u64> }
+    DepthWritten { problem: Option<Problem> }
+    Library { at: ui.Id }
+    Select { id: str }
+    Reload
+}
+
+pub enum Job {
+    Config { seq: u64 }
+    Catalog { seq: u64, workspace: str, session: Option<str> }
+    Depth { seq: u64, workspace: str, session: Option<str> }
+    Patch { patch: std.json.Value, expected: cn.client.settings.missions.Expectation }
+    WriteDepth { workspace: str, directory: str, depth: Option<u64>, expectation: str }
+}
+
+pub fn State.project(s: State) -> bool { !s.workspace.is_empty() }
+
+priv fn setting(config: Option<std.json.Value>, key: str) -> Option<std.json.Value> {
+    if config is .Some(doc) && doc.get_view("settings") is .Some(all) && all.get_view(key) is .Some(found) && !found.is_null() {
+        return .Some(found.to_owned())
+    }
+    .None
+}
+
+pub fn State.valid(s: State) -> bool { cn.client.settings.missions.valid_mission_defaults(setting(s.config, DEFAULTS)) }
+
+pub fn State.defaults(s: State) -> Vec<cn.client.settings.missions.ProfileDefault> {
+    cn.client.settings.missions.normalize_mission_defaults(setting(s.config, DEFAULTS))
+}
+
+/// What this playbook itself chooses.
+pub fn State.own(s: State) -> cn.client.settings.missions.ProfileChoices {
+    for d in s.defaults() {
+        if d.scope == s.scope { return d.profiles.clone() }
+    }
+    cn.client.settings.missions.ProfileChoices {}
+}
+
+pub fn State.deletes_sessions(s: State) -> bool {
+    if setting(s.config, DELETE) is .Some(v) { v.as_bool() == .Some(true) } else { false }
+}
+
+pub fn State.models(s: State) -> Vec<cn.client.settings.missions.UserModel> {
+    cn.client.settings.missions.normalize_mission_models(setting(s.config, MODELS))
+}
+
+pub fn State.models_valid(s: State) -> bool { cn.client.settings.missions.valid_mission_models(setting(s.config, MODELS)) }
+
+pub fn State.can_write(s: State, connected: bool) -> bool { connected && s.config is .Some(_) && !s.writing }
+
+/// The rows of an agent, model or thinking list: what each one chooses, and its name.
+pub struct Row {
+    pub choice: cn.client.settings.missions.ExecutionChoice
+    pub name: str
+    pub chosen: bool
+}
+
+/// The model a role runs with, its own or inherited.
+priv fn State.model_of(s: State, role: str) -> Option<cn.client.missions.Model> {
+    let template: cn.client.missions.Template = s.scope ?? .Custom
+    let found = cn.client.settings.missions.mission_defaults_for(s.defaults().view_of(), template, s.scope is .Some(_)) ?? return .None
+    let role_profile = found.role(role) ?? return .None
+    role_profile.model.clone()
+}
+
+pub fn State.rows(s: State, t: cn.theme.Theme, role: str, field: Field) -> Vec<Row> {
+    let own = s.own().role_or_default(role)
+    let out: Vec<Row> = []
+    let scenario = s.scope is .Some(_)
+    match field {
+        .Agent => {
+            if scenario {
+                out.push(Row { choice: with_agent(own, .Inherit), name: t.tr("missions.depth.inherit").to_owned(), chosen: own.agent is .Inherit })
+            }
+            out.push(Row { choice: with_agent(own, .Default), name: t.tr("agentSelector.none").to_owned(), chosen: own.agent is .Default || (!scenario && own.agent is .Inherit) })
+            if s.catalog is .Some(c) {
+                for a in cn.client.settings.missions.legal_profile_agents(c.agents.view_of(), role == "coordinator", .Native) {
+                    out.push(Row { choice: with_agent(own, .Value(a.id.clone())), name: a.name.clone(), chosen: own.agent == .Value(a.id.clone()) })
+                }
+            }
+        }
+        .Model => {
+            if scenario {
+                out.push(Row { choice: with_model(own, .Inherit), name: t.tr("missions.depth.inherit").to_owned(), chosen: own.model is .Inherit })
+            }
+            out.push(Row { choice: with_model(own, .Default), name: t.tr("modelSelector.none").to_owned(), chosen: own.model is .Default || (!scenario && own.model is .Inherit) })
+            if s.catalog is .Some(c) {
+                for m in c.models {
+                    let id = cn.client.settings.missions.ModelId { provider_id: m.provider_id.clone(), id: m.id.clone() }
+                    let chosen = own.model == .Value(id.clone())
+                    out.push(Row { choice: with_model(own, .Value(id)), name: "${m.provider_name} · ${m.name}", chosen })
+                }
+            }
+        }
+        .Thinking => {
+            if scenario {
+                out.push(Row { choice: with_variant(own, .Inherit), name: t.tr("missions.depth.inherit").to_owned(), chosen: own.variant is .Inherit })
+            }
+            out.push(Row { choice: with_variant(own, .Default), name: t.tr("thinkingSelector.variant.default").to_owned(), chosen: own.variant is .Default || (!scenario && own.variant is .Inherit) })
+            if s.model_of(role) is .Some(model) && s.catalog is .Some(c) {
+                for m in c.models {
+                    if m.provider_id != model.provider || m.id != model.id { continue }
+                    for v in m.variants {
+                        out.push(Row { choice: with_variant(own, .Value(v.clone())), name: v.clone(), chosen: own.variant == .Value(v.clone()) })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn with_agent(c: cn.client.settings.missions.ExecutionChoice, v: cn.client.settings.missions.Choice<str>) -> cn.client.settings.missions.ExecutionChoice {
+    cn.client.settings.missions.ExecutionChoice { agent: v.clone(), model: c.model.clone(), variant: c.variant.clone() }
+}
+
+/// A thinking level belongs to its model.
+priv fn with_model(c: cn.client.settings.missions.ExecutionChoice, v: cn.client.settings.missions.Choice<cn.client.settings.missions.ModelId>) -> cn.client.settings.missions.ExecutionChoice {
+    let variant: cn.client.settings.missions.Choice<str> = if c.model == v { c.variant.clone() } else { .Inherit }
+    cn.client.settings.missions.ExecutionChoice { agent: c.agent.clone(), model: v.clone(), variant }
+}
+
+priv fn with_variant(c: cn.client.settings.missions.ExecutionChoice, v: cn.client.settings.missions.Choice<str>) -> cn.client.settings.missions.ExecutionChoice {
+    cn.client.settings.missions.ExecutionChoice { agent: c.agent.clone(), model: c.model.clone(), variant: v.clone() }
+}
+
+/// The saved defaults with this playbook's profiles replaced.
+priv fn State.encoded(s: State, profiles: Option<cn.client.settings.missions.ProfileChoices>) -> std.json.Value {
+    let next: Vec<cn.client.settings.missions.ProfileDefault> = []
+    let task_mode: Option<cn.client.missions.TaskMode> = .None
+    for d in s.defaults() {
+        if d.scope == s.scope { task_mode = d.task_mode } else { next.push(d.clone()) }
+    }
+    if profiles is .Some(_) || task_mode is .Some(_) {
+        let own: cn.client.settings.missions.ProfileChoices = profiles ?? cn.client.settings.missions.ProfileChoices {}
+        next.push(cn.client.settings.missions.ProfileDefault { scope: s.scope, profiles: own.clone(), task_mode })
+    }
+    cn.client.settings.missions.encode_mission_defaults(next.view_of())
+}
+
+priv fn write(mut s: State, key: str, value: std.json.Value, move expected: cn.client.settings.missions.Expectation, mut fx: cn.app.Fx<Msg, Job>) {
+    let patch = std.json.object()
+    patch.push(key, value)
+    s.writing = true
+    s.refused = false
+    fx.run(.Patch { patch: patch.finish(), expected: move expected })
+}
+
+priv fn expected(s: State, key: str) -> cn.client.settings.missions.Expectation {
+    cn.client.settings.missions.expectation_from_ui_config(s.config, key)
+}
+
+priv fn change_role(mut s: State, role: str, choice: cn.client.settings.missions.ExecutionChoice, mut fx: cn.app.Fx<Msg, Job>) {
+    let choice = if s.scope is .Some(_) { choice.clone() } else { choice.normalize_global() }
+    let profiles = cn.client.settings.missions.set_profile_choice_role(.Some(s.own()), role, choice)
+    let next = s.encoded(profiles)
+    let over = expected(s, DEFAULTS)
+    write(mut s, DEFAULTS, next, move over, mut fx)
+}
+
+priv fn read(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if cx.link != .Online { return }
+    s.seq += 1
+    let seq = s.seq
+    fx.run(.Config { seq })
+    if s.workspace.is_empty() { return }
+    fx.run(.Catalog { seq, workspace: s.workspace.clone(), session: s.session.clone() })
+    fx.run(.Depth { seq, workspace: s.workspace.clone(), session: s.session.clone() })
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let connected = cx.link == .Online
+    match move msg {
+        .Config { seq, config } => if seq == s.seq {
+            s.unread = config is .None
+            if move config is .Some(found) { s.config = .Some(found) }
+        }
+        .Catalog { seq, catalog } => if seq == s.seq {
+            s.catalog_failed = catalog is .None
+            if move catalog is .Some(found) { s.catalog = .Some(found) }
+        }
+        .Depth { seq, snapshot, problem } => if seq == s.seq && !s.depth_writing {
+            s.depth_problem = problem
+            if problem is .None { s.depth = snapshot }
+        }
+        .Scopes { at } => fx.popup("scopes", .At { id: at })
+        .Scope { index } => {
+            fx.act(.ClosePopup)
+            s.scope = if index == 0 { .None } else { .Some(cn.client.settings.missions.TEMPLATES[std.num.min<u64>(index - 1, cn.client.settings.missions.TEMPLATES.len() - 1)]) }
+            s.refused = false
+        }
+        .Pick { role, field, at } => {
+            s.picking = .Some((role.clone(), field))
+            s.search = ""
+            fx.popup("pick", .At { id: at })
+        }
+        .Search { text } => s.search = text
+        .Choose { index } => {
+            fx.act(.ClosePopup)
+            let .Some(picking) = std.mem.replace(mut s.picking, .None) else { return }
+            if !s.can_write(connected) || !s.valid() { return }
+            let rows = s.rows(cx.theme, picking.0, picking.1)
+            if index < rows.len() && !rows[index].chosen { change_role(mut s, picking.0, rows[index].choice.clone(), mut fx) }
+        }
+        .Revert { role } => if s.can_write(connected) && s.valid() { change_role(mut s, role, cn.client.settings.missions.ExecutionChoice {}, mut fx) }
+        .DeleteSessions => if s.can_write(connected) {
+            let next = !s.deletes_sessions()
+            let over = expected(s, DELETE)
+            write(mut s, DELETE, .Bool { value: next }, move over, mut fx)
+        }
+        .Ask { what } => if s.can_write(connected) {
+            let key = match what { .ResetProfiles | .Repair => DEFAULTS, _ => MODELS }
+            let over = expected(s, key)
+            s.confirm = .Some(Confirm { what, expected: over })
+            fx.popup("confirm", .Dialog)
+        }
+        .Cancel => {
+            s.confirm = .None
+            fx.act(.ClosePopup)
+        }
+        .Confirm => {
+            let .Some(asked) = std.mem.replace(mut s.confirm, .None) else { return }
+            fx.act(.ClosePopup)
+            if !s.can_write(connected) { return }
+            let Confirm { what, expected: over } = move asked
+            match what {
+                .ResetProfiles => {
+                    let next = s.encoded(.None)
+                    write(mut s, DEFAULTS, next, move over, mut fx)
+                }
+                .Repair => write(mut s, DEFAULTS, .List { items: std.buf.new<std.json.Value>() }, move over, mut fx)
+                .RemoveModel { id, .. } => {
+                    let next = cn.client.settings.missions.remove_mission_model_value(s.models().view_of(), id)
+                    s.selected = ""
+                    write(mut s, MODELS, next, move over, mut fx)
+                }
+                .ResetModels => write(mut s, MODELS, .List { items: std.buf.new<std.json.Value>() }, move over, mut fx)
+            }
+        }
+        .Written { saved } => {
+            s.writing = false
+            s.refused = saved is .None
+            if move saved is .Some(found) { s.config = .Some(found) } else { read(mut s, cx, mut fx) }
+        }
+        .Depths { at } => fx.popup("depths", .At { id: at })
+        .SetDepth { depth } => {
+            fx.act(.ClosePopup)
+            if !connected || s.depth_writing || s.depth_problem is .Some(_) { return }
+            let .Some(snapshot) = s.depth else { return }
+            let .Some(project) = snapshot.project else { return }
+            if project.depth == depth { return }
+            s.depth_writing = true
+            s.depth_saved = false
+            fx.run(.WriteDepth { workspace: s.workspace.clone(), directory: snapshot.directory.clone(), depth, expectation: project.expectation.clone() })
+        }
+        .DepthWritten { problem } => {
+            s.depth_writing = false
+            s.depth_problem = problem
+            s.depth_saved = problem is .None
+            // What is shown is kept until it is read again.
+            if problem is .None { read(mut s, cx, mut fx) }
+        }
+        .Library { at } => fx.popup("library", .At { id: at })
+        .Select { id } => {
+            fx.act(.ClosePopup)
+            s.selected = id
+        }
+        .Reload => {
+            s.refused = false
+            s.depth_problem = .None
+            s.depth_saved = false
+            read(mut s, cx, mut fx)
+        }
+    }
+}
+
+priv fn front(cx: cn.app.Cx) -> (str, Option<str>) {
+    if cx.front is .Some(f) { (f.workspace.clone(), f.session.clone()) } else { ("", .None) }
+}
+
+priv fn enter(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let (workspace, session) = front(cx)
+    if workspace != s.workspace || session != s.session {
+        s.catalog = .None
+        s.depth = .None
+        s.workspace = workspace
+        s.session = session
+    }
+    s.depth_problem = .None
+    s.depth_saved = false
+    s.refused = false
+    read(mut s, cx, mut fx)
+}
+
+/// The page left the screen: nothing keeps waiting for a yes.
+pub fn leave(mut s: State) {
+    s.confirm = .None
+    s.picking = .None
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            // No answer comes for a write the old connection carried.
+            s.writing = false
+            s.depth_writing = false
+            enter(mut s, cx, mut fx)
+        }
+        .Session => {
+            let (workspace, session) = front(cx)
+            if workspace != s.workspace || session != s.session { enter(mut s, cx, mut fx) }
+        }
+        .Offline => leave(mut s)
+        .Server { topic, .. } => if topic == "storage.configChanged" && !s.writing {
+            s.seq += 1
+            fx.run(.Config { seq: s.seq })
+            if !s.workspace.is_empty() {
+                fx.run(.Catalog { seq: s.seq, workspace: s.workspace.clone(), session: s.session.clone() })
+                fx.run(.Depth { seq: s.seq, workspace: s.workspace.clone(), session: s.session.clone() })
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn depth_problem(e: cn.client.settings.missions.DepthError) -> Problem {
+    match e {
+        .Unsupported => .Unsupported
+        .Conflict => .Failed
+        .Failed => .Uncertain
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Config { seq } => {
+            let config: Option<std.json.Value> = try cn.client.settings.Owner.Config.read(b)
+            tell(.Config { seq, config })
+        }
+        .Catalog { seq, workspace, session } => {
+            let catalog: Option<cn.client.settings.missions.Catalog> = try cn.client.settings.missions.read_mission_catalog(b, workspace, session, .None)
+            tell(.Catalog { seq, catalog })
+        }
+        .Depth { seq, workspace, session } => {
+            let reply: Msg = try {
+                let directory = cn.client.settings.missions.resolve_workspace_directory(b, workspace, session)?
+                Msg.Depth { seq, snapshot: .Some(cn.client.settings.missions.read_subagent_depth(b, workspace, directory)?), problem: .None }
+            } catch {
+                cn.client.settings.missions.DepthError.Unsupported => Msg.Depth { seq, snapshot: .None, problem: .Some(.Unsupported) },
+                _ => Msg.Depth { seq, snapshot: .None, problem: .Some(.Failed) }
+            }
+            tell(move reply)
+        }
+        .Patch { patch, expected } => {
+            let saved: Option<std.json.Value> = match move cn.client.settings.missions.patch_mission_preferences(b, patch, [expected]) {
+                .Applied(doc) => .Some(doc)
+                _ => .None
+            }
+            tell(.Written { saved })
+        }
+        .WriteDepth { workspace, directory, depth, expectation } => {
+            let problem: Option<Problem> = try {
+                cn.client.settings.missions.set_subagent_depth(b, workspace, directory, depth, expectation)?
+                .None
+            } catch { e => .Some(depth_problem(e)) }
+            tell(.DepthWritten { problem })
+        }
+    }
+}

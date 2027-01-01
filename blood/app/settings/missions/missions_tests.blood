@@ -1,0 +1,61 @@
+namespace cn.app.settings.missions
+
+priv fn cx() -> cn.app.Cx {
+    let front = cn.app.Front { workspace: "ws1", session: .Some("ses_1") }
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online, front: .Some(front) }
+}
+
+priv struct Page {
+    s: State = State {}
+    jobs: Vec<Job> = []
+}
+
+priv fn Page.send(mut p: Page, move msg: Msg) {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut p.s, cx(), move msg, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn config(text: str) -> std.json.Value {
+    if (try std.json.Value.parse(text)) is .Ok(v) { v } else { .Null }
+}
+
+/// The page once its config document was read.
+priv fn opened(document: str) -> Page {
+    let p = Page {}
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut p.s, cx(), .Online, mut fx)
+    p.send(.Config { seq: p.s.seq, config: .Some(config(document)) })
+    p
+}
+
+test "a removal waits for a yes and carries what it was asked over" {
+    let p = opened(r#"{"settings":{"missionDeleteSessions":true}}"#)
+    p.send(.Ask { what: .ResetModels })
+    assert p.jobs.is_empty() && p.s.confirm is .Some(_)
+    p.send(.Config { seq: p.s.seq, config: .Some(config(r#"{"settings":{"missionModels":[]}}"#)) })
+    p.send(.Confirm)
+    assert p.jobs.len() == 1
+    let carried = if p.jobs[0] is .Patch { expected, .. } { expected.key == "missionModels" && !expected.present } else { false }
+    assert carried
+}
+
+test "saved defaults that cannot be read are only repaired, never written over" {
+    let p = opened(r#"{"settings":{"missionProfileDefaults":"broken"}}"#)
+    assert !p.s.valid()
+    p.send(.Revert { role: "coordinator" })
+    assert p.jobs.is_empty()
+    p.send(.Ask { what: .Repair })
+    p.send(.Confirm)
+    assert p.jobs.len() == 1 && p.jobs[0] is .Patch { .. }
+}
+
+test "one preference write at a time, and a refused one reads again" {
+    let p = opened(r#"{"settings":{}}"#)
+    p.send(.DeleteSessions)
+    assert p.jobs.len() == 1 && p.s.writing
+    p.send(.DeleteSessions)
+    assert p.jobs.is_empty()
+    p.send(.Written { saved: .None })
+    assert p.s.refused && !p.s.writing && p.jobs.len() == 3
+}

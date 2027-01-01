@@ -2,7 +2,7 @@
 
 ## Pages not drawn yet
 
-- Missions: not ported.
+- Missions: the saved configurations are read and removed here; their roles are not listed.
 - Integrations: the documents to attach are listed in the card, and are not read again before attaching (the
   server answers "gone").
 - Stats: dates are numeric and counts use a comma in every language; the section shows even on a server without

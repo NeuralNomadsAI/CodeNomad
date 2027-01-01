@@ -35,6 +35,7 @@ pub fn main() -> u8 {
                 }
                 if s == .ConfigFiles { config_files(mut r) }
                 if s == .Stats { stats(mut r) }
+                if s == .Missions { mission_settings(mut r) }
                 if s == .Remote { remote(mut r) }
                 if s == .Servers { servers(mut r) }
                 if s == .SideCars { sidecars(mut r) }
@@ -149,6 +150,26 @@ priv fn integrations(mut r: cn.app.testing.Rig) {
     let .Ok(value) = data else { return }
     let found: Option<cn.client.settings.integrations.Snapshot> = try cn.client.settings.integrations.parse_snapshot(value, "/repo")
     r.tell(0, .Settings { msg: .Page { msg: .Integrations { msg: .Read { seq: 1, directory: "/repo", snapshot: move found, problem: .None } } } })
+}
+priv fn mission_settings(mut r: cn.app.testing.Rig) {
+    let seq = r.app.own.settings.pages.missions.seq
+    let parsed = try std.json.Value.parse(r#"{"settings":{"missionProfileDefaults":[{"template":"all","profiles":{"coordinator":{"agent":"build","model":{"providerID":"anthropic","id":"claude-sonnet"},"variant":"high"}}}],"missionModels":[]}}"#)
+    let .Ok(config) = parsed else { return }
+    r.tell(0, .Settings { msg: .Page { msg: .Missions { msg: .Config { seq, config: .Some(config) } } } })
+    let catalog = cn.client.settings.missions.Catalog {
+        directory: "/repo",
+        agents: [cn.client.settings.missions.ProfileAgent { id: "build", name: "Build", description: "", mode: "primary", hidden: false }],
+        models: [cn.client.settings.missions.ProfileModel { provider_id: "anthropic", provider_name: "Anthropic", id: "claude-sonnet", name: "Claude Sonnet", variants: ["high"] }],
+        all_model_names: Map.new<(str, str), str>(),
+    }
+    r.tell(0, .Settings { msg: .Page { msg: .Missions { msg: .Catalog { seq, catalog: .Some(catalog) } } } })
+    let snapshot = cn.client.settings.missions.DepthSnapshot {
+        directory: "/repo",
+        capability: .Some(cn.client.settings.missions.DepthCapability { minimum: 0, maximum: .None, fallback: .Some(1) }),
+        effective_depth: .Some(1), nesting: .None, origin: .None,
+        project: .Some(cn.client.settings.missions.DepthProject { path: "/repo/.opencode/opencode.json", depth: .None, expectation: "x", nesting_skipped: false, empty_experimental: false }),
+    }
+    r.tell(0, .Settings { msg: .Page { msg: .Missions { msg: .Depth { seq, snapshot: .Some(snapshot), problem: .None } } } })
 }
 /// What the picture shows. An area that lands adds its own sample state here.
 priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {

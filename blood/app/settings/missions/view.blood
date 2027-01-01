@@ -1,0 +1,255 @@
+/// Three cards: the defaults of new Missions, the project's subagent depth, the saved configurations.
+namespace cn.app.settings.missions
+
+priv fn scope_name(t: cn.theme.Theme, scope: Option<cn.client.missions.Template>) -> str {
+    t.tr(cn.client.settings.missions.scope_label_key(scope)).to_owned()
+}
+
+priv fn role_name(t: cn.theme.Theme, role: str) -> str { t.tr("missions.control.profiles.role.$role").to_owned() }
+
+/// The name of what a field chooses, as its trigger shows it.
+priv fn current(s: State, t: cn.theme.Theme, role: str, field: Field) -> str {
+    for r in s.rows(t, role, field) {
+        if r.chosen { return r.name.clone() }
+    }
+    let own = s.own().role_or_default(role)
+    let value: Option<str> = match field {
+        .Agent => own.agent.value()
+        .Model => if own.model is .Value(m) { .Some("${m.provider_id}/${m.id}") } else { .None }
+        .Thinking => own.variant.value()
+    }
+    value ?? t.tr("missions.depth.inherit").to_owned()
+}
+
+priv fn field_name(t: cn.theme.Theme, field: Field) -> str {
+    t.tr(match field {
+        .Agent => "missions.control.execution.agent"
+        .Model => "missions.control.execution.model"
+        .Thinking => "missions.control.execution.variant"
+    }).to_owned()
+}
+
+priv fn defaults(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: bool) {
+    cn.app.settings.card(mut v, t, "defaults", t.tr("missions.defaults.title")) { mut v =>
+        cn.app.settings.note(mut v, t, "hint", t.tr("missions.defaults.hint"))
+        if s.config is .None {
+            if s.unread {
+                cn.app.settings.problem(mut v, t, "unread", t.tr("missions.defaults.unavailable"))
+                cn.app.settings.button(mut v, t, "reload", t.tr("missions.preferences.reload"), .Plain, connected, .Reload)
+            } else {
+                cn.theme.loading(mut v, t, "loading", t.tr("missions.defaults.loading"))
+            }
+            return
+        }
+        let can = s.can_write(connected)
+        if !s.valid() {
+            cn.app.settings.problem(mut v, t, "invalid", t.tr("missions.defaults.invalid"))
+            v.row("repair", ui.Box { gap: 8.0 }) { mut v =>
+                cn.app.settings.button(mut v, t, "reset", t.tr("missions.defaults.reset"), .Danger, can, .Ask { what: .Repair })
+                cn.app.settings.button(mut v, t, "reload", t.tr("missions.preferences.reload"), .Plain, connected, .Reload)
+            }
+        } else {
+            let at = v.scope_id().child("scope")
+            cn.app.settings.picker(mut v, t, "scope", t.tr("missions.defaults.scope"), scope_name(t, s.scope), .Scopes { at })
+            if s.catalog is .None {
+                if s.catalog_failed {
+                    cn.app.settings.problem(mut v, t, "catalog", t.tr("missions.control.profiles.error"))
+                    cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, connected, .Reload)
+                } else if s.project() {
+                    cn.theme.loading(mut v, t, "catalog", t.tr("rune.loading"))
+                } else {
+                    cn.app.settings.note(mut v, t, "catalog", t.tr("settings.providers.empty.noInstance"))
+                }
+            }
+            let own = s.own()
+            let roles: Vec<str> = ["coordinator"]
+            for r in cn.client.settings.missions.scope_roles(s.scope) { roles.push(r.clone()) }
+            let any = false
+            for i in 0..roles.len() {
+                let role: str = roles[i].clone()
+                let custom = !own.role_or_default(role).is_empty()
+                any = any || custom
+                v.col_at("role", i, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        cn.app.settings.line(mut v, t, "name", role_name(t, role))
+                        if s.scope is .Some(_) {
+                            if custom {
+                                cn.app.settings.button(mut v, t, "revert", t.tr("missions.preferences.reset"), .Plain, can, .Revert { role: role.clone() })
+                            } else {
+                                cn.app.settings.note(mut v, t, "from", if role == "comparator" { role_name(t, "coordinator") } else { t.tr("missions.defaults.fromGlobal").to_owned() })
+                            }
+                        }
+                    }
+                    for field in [Field.Agent, .Model, .Thinking] {
+                        let key = match field { .Agent => "agent", .Model => "model", .Thinking => "thinking" }
+                        let at = v.scope_id().child(key)
+                        cn.app.settings.picker(mut v, t, key, field_name(t, field), "${field_name(t, field)}: ${current(s, t, role, field)}", .Pick { role: role.clone(), field, at })
+                    }
+                }
+            }
+            if any { cn.app.settings.button(mut v, t, "reset", t.tr("missions.defaults.resetProfiles"), .Plain, can, .Ask { what: .ResetProfiles }) }
+        }
+        if s.refused { cn.app.settings.problem(mut v, t, "refused", t.tr("missions.defaults.error")) }
+        cn.app.settings.switch(mut v, t, "sessions", t.tr("missions.preferences.deleteSessions"), s.deletes_sessions(), can, .DeleteSessions)
+    }
+}
+
+priv fn depth_label(t: cn.theme.Theme, snapshot: cn.client.settings.missions.DepthSnapshot) -> str {
+    let .Some(project) = snapshot.project else { return t.tr("missions.depth.inherit").to_owned() }
+    if project.depth is .Some(n) { return "$n" }
+    if snapshot.effective_depth is .Some(n) { t.tr("missions.depth.inheritValue").to_owned().replace("{depth}", "$n") } else { t.tr("missions.depth.inherit").to_owned() }
+}
+
+/// The depths on offer.
+pub fn depths(snapshot: cn.client.settings.missions.DepthSnapshot) -> Vec<u64> {
+    let (min, max): (u64, u64) = if snapshot.capability is .Some(c) { (std.num.max(c.minimum, 1), std.num.min(c.maximum ?? 10, 10)) } else { (1, 0) }
+    let out: Vec<u64> = []
+    for n in min..max + 1 { out.push(n) }
+    if snapshot.project is .Some(p) && p.depth is .Some(saved) && !out.view_of().any({ n => n == saved }) { out.push(saved) }
+    out
+}
+
+priv fn depth(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: bool) {
+    if !s.project() { return }
+    cn.app.settings.card(mut v, t, "depth", t.tr("missions.depth.label")) { mut v =>
+        cn.app.settings.note(mut v, t, "hint", t.tr("missions.depth.hint"))
+        if s.depth is .Some(snapshot) {
+            let writable = connected && !s.depth_writing && s.depth_problem is .None && snapshot.project is .Some(_) && snapshot.capability is .Some(_)
+            if writable {
+                let at = v.scope_id().child("value")
+                cn.app.settings.picker(mut v, t, "value", t.tr("missions.depth.label"), depth_label(t, snapshot), .Depths { at })
+            } else {
+                cn.app.settings.line(mut v, t, "shown", depth_label(t, snapshot))
+            }
+            if snapshot.effective_depth is .Some(n) {
+                cn.app.settings.note(mut v, t, "effective", t.tr("missions.depth.effective").to_owned().replace("{depth}", "$n"))
+            } else {
+                cn.app.settings.note(mut v, t, "effective", t.tr("missions.depth.unknown"))
+            }
+            if snapshot.nesting is .Some(nesting) && snapshot.effective_depth is .Some(n) {
+                let key = if n < 2 { "missions.depth.nesting.limited" } else if nesting.hidden { "missions.depth.nesting.blocked" }
+                    else if nesting.effect == "allow" { "missions.depth.nesting.allowed" } else if nesting.effect == "ask" { "missions.depth.nesting.ask" }
+                    else { "missions.depth.nesting.generalDenied" }
+                cn.app.settings.note(mut v, t, "nesting", t.tr(key))
+            }
+            cn.app.settings.note(mut v, t, "rule", t.tr("missions.depth.nesting.rule"))
+            if snapshot.project is .Some(project) {
+                cn.app.settings.note(mut v, t, "target", "${t.tr("missions.settings.projectTarget")}: ${project.path}")
+                if project.depth is .Some(_) && project.nesting_skipped { cn.app.settings.problem(mut v, t, "skipped", t.tr("missions.depth.nesting.skipped")) }
+            }
+            cn.app.settings.note(mut v, t, "origin", "${t.tr("missions.settings.effectiveOrigin")} ${snapshot.origin ?? t.tr("missions.settings.noOrigin").to_owned()}")
+            if snapshot.capability is .None { cn.app.settings.note(mut v, t, "unsupported", t.tr("missions.depth.unsupported")) }
+        } else if s.depth_problem is .None {
+            cn.theme.loading(mut v, t, "loading", t.tr("rune.loading"))
+        }
+        if s.depth_writing { cn.app.settings.note(mut v, t, "saving", t.tr("missions.depth.saving")) }
+        if s.depth_saved { cn.app.settings.note(mut v, t, "saved", t.tr("missions.depth.saved")) }
+        if s.depth_problem is .Some(problem) {
+            match problem {
+                .Unsupported => cn.app.settings.note(mut v, t, "problem", t.tr("missions.depth.unsupported"))
+                .Failed => cn.app.settings.problem(mut v, t, "problem", t.tr("missions.depth.error"))
+                .Uncertain => cn.app.settings.problem(mut v, t, "problem", t.tr("missions.depth.uncertain"))
+            }
+            if problem != .Unsupported { cn.app.settings.button(mut v, t, "refresh", t.tr("missions.depth.refresh"), .Plain, connected, .Reload) }
+        }
+    }
+}
+
+priv fn library(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: bool) {
+    if s.config is .None { return }
+    let can = s.can_write(connected)
+    cn.app.settings.card(mut v, t, "library", t.tr("missions.models.title")) { mut v =>
+        if !s.models_valid() {
+            cn.app.settings.problem(mut v, t, "invalid", t.tr("missions.models.invalid"))
+            cn.app.settings.button(mut v, t, "reset", t.tr("missions.models.reset"), .Danger, can, .Ask { what: .ResetModels })
+            return
+        }
+        let models = s.models()
+        let at = v.scope_id().child("select")
+        let shown: Option<u64> = .None
+        for i in 0..models.len() {
+            if models[i].id == s.selected { shown = .Some(i) }
+        }
+        let name: str = if shown is .Some(i) { models[i].name.clone() } else { t.tr("missions.models.none").to_owned() }
+        cn.app.settings.picker(mut v, t, "select", t.tr("missions.models.select"), name, .Library { at })
+        if shown is .Some(i) {
+            let m: view cn.client.settings.missions.UserModel = models[i]
+            cn.app.settings.line(mut v, t, "playbook", t.tr(m.brief.template.label_key()))
+            cn.app.settings.note(mut v, t, "objective", m.brief.objective)
+            if !m.brief.notes.is_empty() { cn.app.settings.note(mut v, t, "notes", m.brief.notes) }
+            cn.app.settings.button(mut v, t, "remove", t.tr("missions.models.remove"), .Danger, can,
+                .Ask { what: .RemoveModel { id: m.id.clone(), name: m.name.clone() } })
+        }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let connected = cx.link == .Online
+    defaults(mut v, t, s, connected)
+    depth(mut v, t, s, connected)
+    library(mut v, t, s, connected)
+}
+
+priv fn list(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll("list", ui.Box { w: .Fixed(std.num.min(v.width() - 32.0, 360.0)), h: .Fixed(320.0), pad: ui.Insets.all(4.0) }) { mut v => body(mut v) }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    match name {
+        "scopes" => cn.app.settings.options(mut v, "list") { mut v =>
+            cn.app.settings.option(mut v, t, "all", scope_name(t, .None), s.scope is .None, .Scope { index: 0 })
+            for i in 0..cn.client.settings.missions.TEMPLATES.len() {
+                let template = cn.client.settings.missions.TEMPLATES[i]
+                v.col_at("row", i, ui.Box {}) { mut v =>
+                    cn.app.settings.option(mut v, t, "option", scope_name(t, .Some(template)), s.scope == .Some(template), .Scope { index: i + 1 })
+                }
+            }
+        }
+        "pick" => {
+            let .Some(picking) = s.picking else { return }
+            let rows = s.rows(t, picking.0, picking.1)
+            let wanted = std.text.lower(s.search)
+            list(mut v) { mut v =>
+                if picking.1 == .Model { cn.app.settings.field(mut v, t, "search", t.tr("modelSelector.search.placeholder"), s.search, true, { move text => .Search { text } }) }
+                for i in 0..rows.len() {
+                    if !wanted.is_empty() && !std.text.lower(rows[i].name).contains(wanted) { continue }
+                    v.col_at("row", i, ui.Box {}) { mut v => cn.app.settings.option(mut v, t, "option", rows[i].name, rows[i].chosen, .Choose { index: i }) }
+                }
+            }
+        }
+        "depths" => {
+            let .Some(snapshot) = s.depth else { return }
+            let chosen: Option<u64> = if snapshot.project is .Some(p) { p.depth } else { .None }
+            cn.app.settings.options(mut v, "list") { mut v =>
+                cn.app.settings.option(mut v, t, "inherit", t.tr("missions.depth.inherit"), chosen is .None, .SetDepth { depth: .None })
+                for n in depths(snapshot) {
+                    v.col_at("row", n, ui.Box {}) { mut v => cn.app.settings.option(mut v, t, "option", "$n", chosen == .Some(n), .SetDepth { depth: .Some(n) }) }
+                }
+            }
+        }
+        "library" => {
+            let models = s.models()
+            list(mut v) { mut v =>
+                if models.is_empty() { cn.app.settings.note(mut v, t, "none", t.tr("missions.models.none")) }
+                for i in 0..models.len() {
+                    v.col_at("row", i, ui.Box {}) { mut v =>
+                        cn.app.settings.option(mut v, t, "option", models[i].name, models[i].id == s.selected, .Select { id: models[i].id.clone() })
+                    }
+                }
+            }
+        }
+        "confirm" => {
+            let .Some(asked) = s.confirm else { return }
+            let (message, action): (str, str) = match asked.what {
+                .ResetProfiles => (t.tr("missions.defaults.resetProfilesConfirm").to_owned().replace("{scope}", scope_name(t, s.scope)), t.tr("missions.preferences.reset").to_owned())
+                .Repair => (t.tr("missions.defaults.repairConfirm").to_owned(), t.tr("missions.defaults.reset").to_owned())
+                .RemoveModel { name: model, .. } => (t.tr("missions.models.removeConfirm").to_owned().replace("{name}", model), t.tr("missions.models.remove").to_owned())
+                .ResetModels => (t.tr("missions.models.resetConfirm").to_owned(), t.tr("missions.models.reset").to_owned())
+            }
+            cn.theme.confirm(mut v, t, "confirm", action.clone(), message, action, true, .Cancel, .Confirm)
+        }
+        _ => ()
+    }
+}
