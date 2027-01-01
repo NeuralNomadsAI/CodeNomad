@@ -120,7 +120,7 @@ try {
     $step = [int](Point 'First trial session').Split(',')[1] - $top
     $step = [Math]::Abs($step); $track = @()
     # Memory does not need the machine: others build from here.
-    Remove-Item $quiet
+    if ((Quiet-Owner) -eq $PID) { Remove-Item $quiet }
     if ($Minutes) { [Meter]::Ask() }
     for ($m = 0; $m -lt $Minutes; $m++) {
         $null = Click $places[$m % 5] 120
