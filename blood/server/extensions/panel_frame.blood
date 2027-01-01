@@ -1,0 +1,80 @@
+/// `POST /api/panel-scripts/{id}/viewport-frame`: the frame itself, from the integration's answer or, on this computer,
+/// raw from its loopback endpoint. `viewport` holds the checks of both.
+namespace cn.server.extensions
+
+const FRAME_FETCH_MS: u64 = 5000
+
+pub struct Frame {
+    pub bytes: Vec<u8>
+    pub mime: str
+    /// `rgba8` or `encoded`.
+    pub format: str
+    pub size: FrameSize
+}
+
+/// The status, `x-width`, `x-height`, `x-frame-seq` and body of a raw frame; no redirect is followed.
+priv fn raw_frame(local: LocalFrame) -> Option<(u64, Option<str>, Option<str>, Option<str>, Vec<u8>)>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let request = http.ClientRequest.new(.Get, local.url)
+    request.headers.set(FRAME_TOKEN_HEADER, local.token) ?? return .None
+    request.timeout = http.ClientTimeout {
+        connect_ms: FRAME_FETCH_MS, headers_ms: FRAME_FETCH_MS, total_ms: FRAME_FETCH_MS, idle_ms: FRAME_FETCH_MS,
+    }
+    let loopback = http.StreamConfig { allow_http: true, allow_private_ips: true }
+    provide { http.TlsNone, http.LiteralLookup } {
+        let opened = try http.HttpStream.open(request, loopback)
+        let .Ok(stream) = move opened else { return .None }
+        defer stream.close()
+        let out: Vec<u8> = []
+        loop {
+            let next = try stream.next_chunk()
+            let .Ok(chunk) = move next else { return .None }
+            let .Some(bytes) = chunk else { break }
+            if out.len() + bytes.len() > RGBA_LIMIT { return .None }
+            out.push_bytes(bytes)
+        }
+        .Some((stream.status().to_u64(), stream.header("x-width"), stream.header("x-height"), stream.header("x-frame-seq"), out))
+    }
+}
+
+/// `.None` without a frame. `remote`: the request came over HTTPS, which never reads the loopback endpoint.
+pub fn viewport_frame(app: cn.server.App, data: str, id: str, request: FrameRequest, remote: bool) -> Option<Frame>
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let record = granted(data, id, request.digest)?
+    if !record.manifest.holds("integration.viewport") { fail Refusal.Disabled }
+    let .Some(session) = request.session_id else { return .None }
+    let named: str = match request.input.get_view("integration") { .Some(v) => v.as_str() ?? "", .None => "" }
+    if !valid_integration_id(named) { fail Refusal.Invalid }
+    let raw = request.prefer_rgba && !remote
+    let payload = std.json.object()
+    let formatted = false
+    if request.input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "format" { formatted = true }
+            if keys[i] != "sessionID" { payload.push(keys[i].clone(), values[i].clone()) }
+        }
+    }
+    payload.push("sessionID", std.json.Value.Str(session.clone()))
+    if raw && !formatted { payload.push("format", std.json.Value.Str("rgba_local")) }
+    let body = std.json.object()
+    body.push("input", payload.finish())
+    let directory = session_folder_of(app, here(app, request.instance_id)?, session)?
+    let _ = granted(data, id, request.digest)?
+    let .Some((status, bytes)) = Panel.rpc("neuralnomads.$named/viewportFrame", directory, body.finish().encode(), VIEWPORT_BYTES) else {
+        fail Refusal.Unavailable
+    }
+    if status < 200 || status >= 300 { return .None }
+    let parsed = std.json.Value.parse_bytes(bytes.view_of()) catch { _ => fail Refusal.Unavailable }
+    let .Some((output, size)) = frame_output(parsed) else { return .None }
+    let local: Option<LocalFrame> = if raw { local_frame(output) } else { .None }
+    if local is .Some(endpoint) {
+        let .Some((code, width, height, seq, pixels)) = raw_frame(endpoint) else { fail Refusal.Unavailable }
+        if code >= 200 && code < 300 && rgba_frame(pixels.len(), width, height, seq, size) is .Some(found) {
+            let _ = granted(data, id, request.digest)?
+            return .Some(Frame { bytes: pixels.clone(), mime: "application/octet-stream", format: "rgba8", size: found.clone() })
+        }
+    }
+    let .Some(encoded) = encoded_frame(output)? else { return .None }
+    let _ = granted(data, id, request.digest)?
+    .Some(Frame { bytes: encoded.bytes.clone(), mime: encoded.mime.clone(), format: "encoded", size: size.clone() })
+}

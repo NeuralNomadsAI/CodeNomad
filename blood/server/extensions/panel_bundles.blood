@@ -1,0 +1,57 @@
+/// `/api/panel-scripts/integrations`: the panels the active OpenCode integrations ship, listed for review and installed
+/// only with consent. `bundle` holds the checks.
+namespace cn.server.extensions
+
+/// One slow plugin never holds the request for longer.
+const PROBE_NS: u64 = 4_000_000_000
+
+/// The plugins OpenCode runs in `directory`, from `GET /api/plugin`.
+priv fn running_plugins(answer: [u8]) -> Vec<RuntimePlugin> {
+    let out: Vec<RuntimePlugin> = []
+    let parsed = std.json.Value.parse_bytes(answer) catch { _ => return out }
+    let .Some(data) = parsed.get_view("data") else { return out }
+    let rows = data.to_owned()
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let row = row.to_owned()
+        let id: str = match row.get_view("id") { .Some(v) => v.as_str() ?? "", .None => "" }
+        if id.is_empty() { continue }
+        let active = match row.get_view("state") {
+            .Some(state) => match state.get_view("status") { .Some(v) => v.as_str() == .Some("active"), .None => false },
+            .None => false,
+        }
+        let rpc = match row.get_view("features") {
+            .Some(features) => match features.get_view("rpc") { .Some(v) => v.as_bool() == .Some(true), .None => false },
+            .None => false,
+        }
+        out.push(RuntimePlugin { id: move id, active, rpc })
+    }
+    out
+}
+
+/// What `rpc_id` answers to `panelBundle` within `ns`.
+priv fn bundle_answer(rpc_id: str, directory: str, ns: u64) -> Vec<u8> needs { Panel } fails { Refusal } {
+    let .Some((status, bytes)) = Panel.bundle(rpc_id.clone(), directory.clone(), ns) else {
+        fail Refusal.Unavailable
+    }
+    if status < 200 || status >= 300 { fail Refusal.Unavailable }
+    bytes.clone()
+}
+
+/// `GET /api/panel-scripts/integrations`: nothing is installed or run from here.
+pub fn integration_panels(plugins: [u8], directory: str) -> std.json.Value needs { Panel } {
+    let rows: Vec<std.json.Value> = []
+    // One plugin at a time: they answer over loopback.
+    for rpc_id in bundle_targets(running_plugins(plugins).view_of(), .None) {
+        let found = try { plugin_bundle(rpc_id, bundle_answer(rpc_id, directory, PROBE_NS)?.view_of())? }
+        if found is .Ok(bundle) { rows.push(bundle_entry(rpc_id, bundle)) }
+    }
+    std.json.Value.List { items: move rows.items }
+}
+
+/// The reviewed package of `POST /api/panel-scripts/integrations/install`, as the plugin serves it now.
+pub fn integration_package(p: BundleInstall, directory: str, enable: bool) -> Script needs { Panel } fails { Refusal } {
+    let rpc_id = bundle_plugin(p.integration_id, p.id)?
+    let bundle = plugin_bundle(rpc_id, bundle_answer(rpc_id, directory, PANEL_NS)?.view_of())?
+    reviewed_bundle(p, move bundle, enable)?
+}

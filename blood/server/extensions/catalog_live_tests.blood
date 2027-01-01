@@ -1,0 +1,33 @@
+/// A manual run against the published catalogue, off by default: set `CN_BLOOD_REAL_CATALOGUE=1`. It downloads real
+/// release archives into a temporary data folder and installs them.
+namespace cn.server.extensions
+
+test "the published Notes and Design packages install" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        if std.sys.Env.var("CN_BLOOD_REAL_CATALOGUE") != .Some("1") { return () }
+        let temp = std.r#test.TempDir.with_prefix("cn-real-catalogue")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base })
+        defer app.close()
+        let listed = cn.server.call(app, "GET", "/api/panel-scripts/catalog", [], "")
+        assert listed.status == 200
+        let rows = std.json.Value.parse(listed.body)?
+        let installed: u64 = 0
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { continue }
+            let row = row.to_owned()
+            let .Some(manifest) = row.get_view("manifest") else { continue }
+            let manifest = manifest.to_owned()
+            let id: str = match manifest.get_view("id") { .Some(v) => (v.as_str() ?? "").clone(), .None => "" }
+            if id != "neuralnomads.notes" && id != "neuralnomads.design" { continue }
+            let digest: str = match row.get_view("digest") { .Some(v) => (v.as_str() ?? "").clone(), .None => "" }
+            let choice = "{\"id\":\"$id\",\"digest\":\"$digest\",\"manifest\":${manifest.encode()},\"installed\":null,\"acknowledged\":true}"
+            let answer = cn.server.call(app, "POST", "/api/panel-scripts/catalog/install?enableByDefault=true",
+                [("content-type", "application/json")], choice)
+            std.test.assert_eq_str(id, answer.body, "{\"installed\":true,\"activationHandled\":true}")
+            installed += 1
+        }
+        assert installed == 2
+    }
+}

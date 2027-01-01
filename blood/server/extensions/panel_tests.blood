@@ -13,6 +13,8 @@ priv layer Fixed(folder: str, outside: str): Panel {
     fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)> {
         .Some((200u64, std.bytes.of_str("{\"output\":{\"route\":\"$route\",\"direct_stream\":1,\"local_rgba\":2}}")))
     }
+    fn bundle(plugin: str, directory: str, ns: u64) -> Option<(u64, Vec<u8>)> { .None }
+    fn plugins(directory: str) -> Option<Vec<u8>> { .None }
     fn current() -> bool { true }
 }
 
@@ -56,7 +58,7 @@ test "notes belong to the displayed conversation's project and never to one outs
         defer app.close()
         open_workspace(app, work)
         let digest = installed(app)?
-        provide { cn.server.worktrees.NoNative, Fixed(work, base) } {
+        provide { cn.server.worktrees.Attached(.None), Fixed(work, base) } {
             let saved = ask_panel(app, digest, "notes.set", "ses_1", "{\"text\":\"to do\",\"revision\":0}", false)
             assert saved.starts_with("{\"status\":\"saved\"")
             assert ask_panel(app, digest, "notes.get", "ses_1", "null", false).contains("\"text\":\"to do\"")
@@ -81,7 +83,7 @@ test "the viewport answer keeps its loopback descriptors on this computer only" 
         defer app.close()
         open_workspace(app, base)
         let digest = installed(app)?
-        provide { cn.server.worktrees.NoNative, Fixed(base, base) } {
+        provide { cn.server.worktrees.Attached(.None), Fixed(base, base) } {
             let local = ask_panel(app, digest, "viewport.state", "ses_1", "{\"integration\":\"usd\"}", false)
             assert local.contains("neuralnomads.usd/viewportState") && local.contains("local_rgba")
             let remote = ask_panel(app, digest, "viewport.state", "ses_1", "{\"integration\":\"usd\"}", true)
@@ -107,7 +109,7 @@ test "a work item is confirmed only as it was announced" {
         let digest = installed(app)?
         let here_text = cn.server.worktrees.here_json(main, main, main)
         let rows_text = cn.server.worktrees.rows_json([main.clone()])
-        provide { Registered(here_text, rows_text), cn.server.worktrees.NoFamily, Fixed(main, base) } {
+        provide { Registered(here_text, rows_text), cn.server.worktrees.AttachedFamily(.None), Fixed(main, base) } {
             let target = "{\"kind\":\"issue\",\"number\":7,\"repository\":\"github.com/team/project\"}"
             let opened = ask_panel(app, digest, "workItems.open", "ses_1", target, false)
             std.test.assert_eq("open", opened, "{\"status\":\"ok\",\"url\":\"https://github.com/team/project/issues/7\"}")
@@ -139,4 +141,45 @@ priv layer Registered(here: str, rows: str): cn.server.worktrees.Native {
     }
     fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> { .None }
     fn delete(project: str, directory: str, force: bool) -> cn.server.worktrees.Deletion { .Refused }
+}
+
+test "a viewport frame is decoded from the integration's answer, and read from its loopback endpoint on this computer only" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-panel-frame")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base.clone() })
+        defer app.close()
+        open_workspace(app, base)
+        let digest = installed(app)?
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let request = std.json.decode<FrameRequest>(
+            "{\"instanceId\":\"ws1\",\"digest\":\"$digest\",\"sessionID\":\"ses_1\",\"preferRgba\":true,\"input\":{\"integration\":\"usd\"}}")?
+        let answer = "{\"output\":{\"width\":1,\"height\":1,\"frame_seq\":3,\"mime\":\"image/png\",\"data_base64\":\"aGk=\",\"local_rgba\":{\"port\":$port,\"path\":\"/api/frame\",\"token\":\"t\"}}}"
+        provide { cn.server.worktrees.Attached(.None), Framed(base, answer) } {
+            let encoded = viewport_frame(app, app.launch.data, "audit.panel", request.clone(), true)?
+            let .Some(frame) = encoded else { assert false; return () }
+            assert frame.format == "encoded" && frame.mime == "image/png" && frame.bytes.len() == 2 && frame.size.seq == 3
+            scope {
+                let site = fork { github(door, [http_reply("200 OK", "x-frame-seq: 9\r\n", std.bytes.of_str("rgba").view_of())]) }
+                let raw = try viewport_frame(app, app.launch.data, "audit.panel", request.clone(), false)
+                site.join_ok()
+                let .Ok(.Some(found)) = move raw else { assert false; return () }
+                assert found.format == "rgba8" && found.bytes.len() == 4 && found.size.seq == 9
+            }
+        }
+    }
+}
+
+/// An integration that answers `answer` to every RPC.
+priv layer Framed(folder: str, answer: str): Panel {
+    fn record(session: str) -> Result<str, bool> {
+        .Ok("{\"id\":\"$session\",\"location\":{\"directory\":${std.json.Value.Str(folder.clone()).encode()}}}")
+    }
+    fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)> { .Some((200u64, std.bytes.of_str(answer))) }
+    fn bundle(plugin: str, directory: str, ns: u64) -> Option<(u64, Vec<u8>)> { .None }
+    fn plugins(directory: str) -> Option<Vec<u8>> { .None }
+    fn current() -> bool { true }
 }

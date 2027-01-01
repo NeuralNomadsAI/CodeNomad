@@ -12,6 +12,10 @@ pub service Panel {
     fn record(session: str) -> Result<str, bool>;
     /// `POST /api/rpc/{route}` in `directory`: status and body, `.None` without an answer.
     fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)>;
+    /// `plugin`'s `panelBundle` RPC in `directory`, within `ns`.
+    fn bundle(plugin: str, directory: str, ns: u64) -> Option<(u64, Vec<u8>)>;
+    /// `GET /api/plugin` of `directory`: the body of a successful answer.
+    fn plugins(directory: str) -> Option<Vec<u8>>;
     /// Still the connection in use.
     fn current() -> bool;
 }
@@ -26,17 +30,35 @@ pub layer Connected(app: cn.server.App, link: cn.server.opencode.Link, deadline:
         }
     }
     fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)> {
-        let now = std.sys.Clock.now()
-        if now >= deadline { return .None }
-        let path = "/api/rpc/$route?location%5Bdirectory%5D="
-        std.enc.push_percent(mut path, directory, .Component)
-        let call = cn.server.opencode_wire.json_call(.Post, path, body)
-        match try link.e.fetch((move call).within((deadline - now) / 1_000_000 + 1), max) {
-            .Ok(reply) => .Some((reply.status.to_u64(), reply.body.clone())),
-            .Err(x) => { app.opencode.failed(link, x.why); .None }
-        }
+        asked_panel(app, link, cn.server.opencode_wire.json_call(.Post, located("/api/rpc/$route", directory), body), deadline, max)
+    }
+    fn bundle(plugin: str, directory: str, ns: u64) -> Option<(u64, Vec<u8>)> {
+        let call = cn.server.opencode_wire.json_call(.Post, located("/api/rpc/$plugin/panelBundle", directory), "{\"input\":{}}")
+        asked_panel(app, link, move call, std.num.min(deadline, std.sys.Clock.now() + ns), BUNDLE_LIMIT + 1)
+    }
+    fn plugins(directory: str) -> Option<Vec<u8>> {
+        let call = cn.server.opencode_wire.call(located("/api/plugin", directory))
+        let .Some((status, body)) = asked_panel(app, link, move call, deadline, BUNDLE_LIMIT) else { return .None }
+        if status >= 200 && status < 300 { .Some(body.clone()) } else { .None }
     }
     fn current() -> bool { app.opencode.is_current(link.id) }
+}
+
+priv fn located(path: str, directory: str) -> str {
+    let out = "$path?location%5Bdirectory%5D="
+    std.enc.push_percent(mut out, directory, .Component)
+    out
+}
+
+/// The status and body of one request, given up at `until`.
+priv fn asked_panel(app: cn.server.App, link: cn.server.opencode.Link, move call: cn.server.opencode_wire.Call, until: u64, max: u64)
+    -> Option<(u64, Vec<u8>)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= until { return .None }
+    match try link.e.fetch((move call).within((until - now) / 1_000_000 + 1), max) {
+        .Ok(reply) => .Some((reply.status.to_u64(), reply.body.clone())),
+        .Err(x) => { app.opencode.failed(link, x.why); .None }
+    }
 }
 
 /// The workspace a call speaks for, as it was when the call arrived.

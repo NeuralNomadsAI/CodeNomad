@@ -1,0 +1,36 @@
+/// Panels bundled by integrations, from a stand-in for OpenCode's plugin list and RPCs.
+namespace cn.server.extensions
+
+const PLUGINS: str = "{\"data\":[{\"id\":\"neuralnomads.usd\",\"state\":{\"status\":\"active\"}},{\"id\":\"acme.tool\",\"state\":{\"status\":\"active\"},\"features\":{\"rpc\":true}},{\"id\":\"acme.silent\",\"state\":{\"status\":\"active\"}},{\"id\":\"neuralnomads.off\",\"state\":{\"status\":\"failed\"}}]}"
+
+priv fn bundle_of(id: str) -> str {
+    "{\"output\":{\"manifest\":{\"id\":\"$id\",\"name\":\"Panel\",\"version\":\"1.0.0\",\"author\":\"Example\",\"license\":\"MIT\",\"repository\":\"https://github.com/NeuralNomadsAI/CodeNomad\",\"apiVersion\":1,\"permissions\":[\"session.context\"]},\"files\":{\"init.js\":\"export default 1\"}}}"
+}
+
+/// Every plugin asked ships a panel under a reserved `neuralnomads.*` id.
+priv layer Shipped: Panel {
+    fn record(session: str) -> Result<str, bool> { .Err(true) }
+    fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)> { .None }
+    fn bundle(plugin: str, directory: str, ns: u64) -> Option<(u64, Vec<u8>)> {
+        .Some((200u64, std.bytes.of_str(bundle_of("neuralnomads.panel"))))
+    }
+    fn plugins(directory: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(PLUGINS)) }
+    fn current() -> bool { true }
+}
+
+test "only active integrations are asked, and no other plugin may claim a reserved panel" {
+    provide { Shipped } {
+        let listed = integration_panels(std.bytes.of_str(PLUGINS).view_of(), "/work").encode()
+        assert listed.contains("\"integrationId\":\"neuralnomads.usd\"") && !listed.contains("acme.tool")
+        let reviewed = plugin_bundle("neuralnomads.usd", std.bytes.of_str(bundle_of("neuralnomads.panel")).view_of())?
+        let choice = BundleInstall {
+            instance_id: "ws1", integration_id: "neuralnomads.usd", id: "neuralnomads.panel",
+            digest: reviewed.record.digest.clone(), manifest: reviewed.record.manifest.clone(), acknowledged: true,
+        }
+        let record = integration_package(choice.clone(), "/work", true)?
+        assert record.enabled && record.plugin_id == .Some("neuralnomads.usd")
+        // The plugin serves something else than what was reviewed.
+        choice.digest = sha256_hex(std.bytes.of_str("other"))
+        assert (try integration_package(choice, "/work", true)) is .Err(.Conflict)
+    }
+}

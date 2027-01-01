@@ -67,6 +67,10 @@ pub fn Jobs.close(move jobs: Jobs) {
 }
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    if ex.on(.Post, "/api/panel-scripts/:id/viewport-frame") {
+        frame_route(app, mut ex)
+        return true
+    }
     let answered = try { dispatch(app, mut ex)? }
     match answered {
         .Ok(.None) => return false,
@@ -146,6 +150,33 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         if record.digest != p.digest { fail Refusal.Conflict }
         return .Some(install_reviewed(app, data, move record, enable, .Some(p.installed.clone()))?)
     }
+    if ex.on(.Get, "/api/panel-scripts/integrations") {
+        let instance = ex.field("instanceId") ?? fail Refusal.Invalid
+        if ex.query.contains("&") { fail Refusal.Invalid }
+        let folder = here(app, instance)?.opened.path.clone()
+        let deadline = std.sys.Clock.now() + PANEL_NS
+        let found = try app.opencode.acquire(deadline)
+        let none: Vec<std.json.Value> = []
+        let .Ok(link) = move found else { return .Some(.List { items: move none.items }) }
+        return provide { Connected(app, link, deadline) } {
+            let listed = match Panel.plugins(folder.clone()) {
+                .Some(plugins) => integration_panels(plugins.view_of(), folder),
+                .None => std.json.Value.Null,
+            }
+            .Some(listed)
+        }
+    }
+    if ex.on(.Post, "/api/panel-scripts/integrations/install") {
+        let enable = ex.query.split("&").any({ pair => pair == "enableByDefault=true" })
+        let p = std.json.decode_bytes<BundleInstall>(body(mut ex, CONFIRM_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        check_bundle_install(p)?
+        let folder = here(app, p.instance_id)?.opened.path.clone()
+        let deadline = std.sys.Clock.now() + PANEL_NS
+        let link = app.opencode.acquire(deadline) catch { _ => fail Refusal.Unavailable }
+        let record = provide { Connected(app, link, deadline) } { integration_package(p, folder, enable)? }
+        if !ex.live() { fail Refusal.Disabled }
+        return .Some(install_reviewed(app, data, move record, enable, .Some(p.installed.clone()))?)
+    }
     if ex.on(.Post, "/api/panel-scripts/inspect") {
         let p = std.json.decode_bytes<InspectRequest>(body(mut ex, REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
         let record = script_job(app, p.archive_base64)?
@@ -197,8 +228,8 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         let confirmed = std.json.decode_bytes<Confirmed>(body(mut ex, CONFIRM_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
         let deadline = std.sys.Clock.now() + PANEL_NS
         let link = app.opencode.acquire(deadline) catch { _ => fail Refusal.Unavailable }
-        // No live session moves yet: the worktrees area has not published its `Family`.
-        provide { cn.server.worktrees.NoNative, cn.server.worktrees.NoFamily, Connected(app, link, deadline) } {
+        let e: Option<cn.server.opencode_wire.Endpoint> = .Some(link.e.clone())
+        provide { cn.server.worktrees.Attached(e.clone()), cn.server.worktrees.AttachedFamily(e.clone()), Connected(app, link, deadline) } {
             return .Some(confirm_worktree(app, data, id, confirmed, { => ex.live() })?)
         }
     }
@@ -232,6 +263,40 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         return .Some(out.finish())
     }
     .None
+}
+
+/// Answers with the frame itself, or 204 without one.
+priv fn frame_route(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    let answered = try { frame_of(app, mut ex)? }
+    ex.set("cache-control", "no-store")
+    match answered {
+        .Ok(.Some(frame)) => {
+            ex.set("x-frame-format", frame.format)
+            ex.set("x-frame-width", "${frame.size.width}")
+            ex.set("x-frame-height", "${frame.size.height}")
+            ex.set("x-frame-seq", "${frame.size.seq}")
+            ex.send(200, frame.mime, frame.bytes)
+        }
+        .Ok(.None) => ex.send(204, "application/octet-stream", []),
+        .Err(e) => ex.json(e.status().to_u16(), "{\"error\":\"${e.code()}\"}"),
+    }
+}
+
+priv fn frame_of(app: cn.server.App, mut ex: cn.server.Ex) -> Option<Frame> needs { cn.server.Machine } fails { Refusal } {
+    let id = ex.params[0].clone()
+    let request = std.json.decode_bytes<FrameRequest>(body(mut ex, CONFIRM_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+    let data = app.launch.data.clone()
+    if !granted(data, id, request.digest)?.manifest.holds("integration.viewport") { fail Refusal.Disabled }
+    if request.session_id is .None { return .None }
+    let deadline = std.sys.Clock.now() + PANEL_NS
+    let link = app.opencode.acquire(deadline) catch { _ => fail Refusal.Unavailable }
+    let e: Option<cn.server.opencode_wire.Endpoint> = .Some(link.e.clone())
+    let remote = ex.channel is .Some(_)
+    let frame = provide { cn.server.worktrees.Attached(e), Connected(app, link, deadline) } {
+        viewport_frame(app, data, id, request, remote)?
+    }
+    if !ex.live() { fail Refusal.Disabled }
+    frame
 }
 
 /// Stores a reviewed package over what was installed at review (`seen`).
@@ -326,5 +391,6 @@ priv fn call_answer(app: cn.server.App, data: str, id: str, bytes: std.bytes.Byt
     }
     let deadline = std.sys.Clock.now() + PANEL_NS
     let link = app.opencode.acquire(deadline) catch { _ => fail Refusal.Unavailable }
-    provide { cn.server.worktrees.NoNative, Connected(app, link, deadline) } { panel_call(app, data, id, record, call, remote)? }
+    let e: Option<cn.server.opencode_wire.Endpoint> = .Some(link.e.clone())
+    provide { cn.server.worktrees.Attached(e), Connected(app, link, deadline) } { panel_call(app, data, id, record, call, remote)? }
 }
