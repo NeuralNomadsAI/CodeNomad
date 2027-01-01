@@ -148,7 +148,8 @@ pub fn Ex.wait(mut ex: Ex, ns: Option<u64>) -> cn.ws.Wake needs { cn.ws.Io } {
 fn Ex.pull(mut ex: Ex, until: Option<u64>) -> cn.ws.Wake needs { cn.ws.Io } {
     if !ex.live() { return .Closed }
     let woke = if ex.line.wire.unread().len < AHEAD { ex.line.wire.wait(until) } else { ex.line.wire.pause(until) }
-    if woke == .Closed { ex.closed = true }
+    // Without a network nobody hangs up.
+    if woke == .Closed && !ex.offline { ex.closed = true }
     woke
 }
 
