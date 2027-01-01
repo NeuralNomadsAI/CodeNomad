@@ -315,6 +315,16 @@ trait LoginOwner {
     }
     async fn install_launch(&self, launch: &Launch) -> Result<(), Failure>;
     async fn remove_owned(&self) -> Result<(), Failure>;
+    /// Clears a failure the scheduler remembers for this entry (Linux systemd start-limit
+    /// lock-out). Never starts a process.
+    async fn reset_failed(&self) -> Result<(), Failure> {
+        Ok(())
+    }
+
+    /// `reset_failed` plus starting the entry again; `Ok(true)` only when this call started it.
+    async fn revive_failed(&self) -> Result<bool, Failure> {
+        Ok(false)
+    }
 }
 
 fn normalized_exe_path(path: &std::path::Path) -> std::path::PathBuf {

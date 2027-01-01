@@ -106,6 +106,8 @@ impl Owner {
             if !self.linked() {
                 return Err(Failure::Failed);
             }
+            // Clear a remembered failure so the unit can start again; installing never starts it.
+            let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
         }
         Ok(())
     }
@@ -123,8 +125,46 @@ impl Owner {
         std::fs::remove_file(&self.file).map_err(|_| Failure::Failed)?;
         if self.wanted.is_some() {
             let _ = systemctl(&["daemon-reload"]).await;
+            let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
         }
         Ok(())
+    }
+
+    /// systemd's `ActiveState` for this unit; `None` when it cannot be observed.
+    async fn active_state(&self) -> Option<String> {
+        systemctl(&["show", self.spec.systemd_unit, "-p", "ActiveState", "--value"]).await.ok()
+    }
+
+    /// `true` when a unit we own and link sits in systemd's `failed` state.
+    async fn owned_and_failed(&self) -> Result<bool, Failure> {
+        Ok(self.wanted.is_some()
+            && matches!(self.entry().await?, InstalledEntry::Owned { .. })
+            && self.active_state().await.as_deref() == Some("failed"))
+    }
+
+    /// Best-effort `reset-failed` for an owned, linked unit in systemd's `failed` state
+    /// (a start-limit lock-out). Never starts a process; install and start stay distinct.
+    pub async fn reset_failed(&self) -> Result<(), Failure> {
+        if self.owned_and_failed().await? {
+            let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
+        }
+        Ok(())
+    }
+
+    /// `reset-failed` plus `start`: `Ok(true)` only when this call started the unit.
+    /// Best-effort; every failure is logged and swallowed.
+    pub async fn revive_failed(&self) -> Result<bool, Failure> {
+        if !self.owned_and_failed().await? {
+            return Ok(false);
+        }
+        let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
+        match systemctl(&["start", self.spec.systemd_unit]).await {
+            Ok(_) => Ok(true),
+            Err(err) => {
+                eprintln!("[login-start] could not revive {}: {err:?}", self.spec.systemd_unit);
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -139,6 +179,14 @@ impl super::LoginOwner for Owner {
 
     async fn remove_owned(&self) -> Result<(), Failure> {
         self.remove().await
+    }
+
+    async fn reset_failed(&self) -> Result<(), Failure> {
+        self.reset_failed().await
+    }
+
+    async fn revive_failed(&self) -> Result<bool, Failure> {
+        self.revive_failed().await
     }
 }
 
@@ -419,6 +467,40 @@ async fn launch_agent_entry_reads_target_with_spaces_accents_and_handles_unreada
     )
     .unwrap();
     assert_eq!(owner.entry().await.unwrap(), InstalledEntry::Owned { target: None });
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone() {
+    let root = crate::shared::test_dir("login-unit-revive");
+    let unit_file = root.join("codenomad-server-login.service");
+    let wants = root.join("default.target.wants").join("codenomad-server-login.service");
+    let owner = Owner { spec: super::SERVER_SPEC, file: unit_file.clone(), wanted: Some(wants) };
+    let launch = super::server_launch_for("/fixture/codenomad-rs");
+
+    // Absent entry: nothing to reset or revive.
+    assert_eq!(owner.revive_failed().await, Ok(false));
+    assert_eq!(owner.reset_failed().await, Ok(()));
+
+    // Foreign unit file: never queried, never started.
+    std::fs::create_dir_all(root.join("default.target.wants")).unwrap();
+    std::fs::write(&unit_file, "[Unit]\nDescription=User custom service\n\n[Service]\nExecStart=/opt/custom\n")
+        .unwrap();
+    assert_eq!(owner.revive_failed().await, Ok(false));
+    assert_eq!(owner.reset_failed().await, Ok(()));
+    std::fs::remove_file(&unit_file).unwrap();
+
+    // Owned unit file without the wants link: entry() reports Absent, systemd is never queried.
+    owner.write_artifact(&launch).unwrap();
+    assert_eq!(owner.revive_failed().await, Ok(false));
+    assert_eq!(owner.reset_failed().await, Ok(()));
+
+    // A macOS plist owner (no systemd) is never revived.
+    let plist = Owner { spec: super::SERVER_SPEC, file: root.join("server.plist"), wanted: None };
+    plist.install(&launch).await.unwrap();
+    assert_eq!(plist.revive_failed().await, Ok(false));
+    assert_eq!(plist.reset_failed().await, Ok(()));
 
     let _ = std::fs::remove_dir_all(&root);
 }
