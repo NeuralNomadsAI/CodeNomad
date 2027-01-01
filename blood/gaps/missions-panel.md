@@ -5,3 +5,4 @@
 - The reader shows no report artifact and no comparison table.
 - A remote server with no saved configurations does not offer the host's.
 - Unread marks show on the steps of the open Mission only (not on node view cards), and Rune's earlier marks are not imported.
+- `tools/drive.ps1` has no scroll command, so a trial cannot reach the end of the form without a copy that adds one.
