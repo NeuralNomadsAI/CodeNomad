@@ -160,6 +160,14 @@ fn legacy_owner(spec: Spec) -> Option<platform::Owner> {
     spec.is_default_folder().then(|| host_owner(OPENCODE_SPEC)).flatten()
 }
 
+/// Revives the OpenCode login entry when systemd left it `failed` (for example a
+/// start-limit lock-out): `true` when this call started the unit. No-op on Windows
+/// and macOS and under test/bench isolation, where `host_owner` is `None`.
+pub(crate) async fn revive_opencode_login() -> bool {
+    let Some(owner) = host_owner(OPENCODE_SPEC) else { return false };
+    owner.revive_failed().await.unwrap_or(false)
+}
+
 /// Removes the login entry of a configuration folder that was deleted.
 pub(crate) async fn remove_folder_entry(deleted: &std::path::Path) -> bool {
     let spec = folder::for_folder(SERVER_SPEC, deleted, &crate::settings::document::Location::resolve("").base);

@@ -504,3 +504,8 @@ async fn startup_refresh_only_rewrites_own_entry_or_a_broken_target() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn acquire_revival_never_touches_the_host_login_unit_in_tests() {
+    assert!(!revive_opencode_login().await);
+}
