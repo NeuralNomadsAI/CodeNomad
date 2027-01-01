@@ -318,7 +318,14 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
                 for id in s.open.clone() { if id != "goal" { shown(mut s, cx, id, mut fx) } }
             }
         }
-        .Server { topic, data, .. } => native(mut s, cx, p, topic, data, mut fx)
+        .Server { topic, data, .. } => {
+            // OpenCode is followed again, as after a server restart: what it said meanwhile is lost.
+            if cn.client.stream.change_of(data) is .Status { connected, .. } && connected {
+                event(mut s, cx, p, .Gap, mut fx)
+            } else {
+                native(mut s, cx, p, topic, data, mut fx)
+            }
+        }
         .Offline | .Prefs | .Shown { .. } | .Prefill { .. } => ()
     }
 }
