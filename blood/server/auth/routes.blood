@@ -149,6 +149,7 @@ fn set_password(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Mach
         conflict(mut ex, text)
         return
     }
+    cn.server.push.revoke_local(app)
     give(app, mut ex, "", "; Max-Age=0")
     let w = std.json.Writer.new()
     w.object { mut w =>

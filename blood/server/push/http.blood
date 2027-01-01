@@ -17,6 +17,11 @@ pub layer Registry(app: cn.server.App): PairedDevices needs { std.sys.Clock } {
     fn server_device(device_id: str) -> bool { cn.server.devices.of_server(app, device_id) }
 }
 
+/// Ends this computer's alerts, after the server password changes.
+pub fn revoke_local(app: cn.server.App) needs { cn.server.Machine } {
+    provide { AwsLc } { app.push.state.with({ mut state => state.revoke(.Local) }) }
+}
+
 /// Ends the alerts of a device that signed out or lost its access.
 pub fn revoke_device(app: cn.server.App, id: str) needs { cn.server.Machine } {
     provide { AwsLc } { app.push.state.with({ mut state => state.revoke(.Device { id: id.clone() }) }) }

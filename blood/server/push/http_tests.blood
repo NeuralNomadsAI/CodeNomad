@@ -51,3 +51,17 @@ test "a revoked device's subscription is forgotten" {
         assert !std.sys.Fs.read_text(saved)?.contains("fcm.googleapis.com")
     }
 }
+
+test "a new password forgets this computer's subscriptions" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let app = cn.server.App.new(.{ data: root.clone(), port: 9, auth: .{ file: std.path.join(root, "auth.json"), username: "me" } })
+        defer app.close()
+        let own = [("origin", "http://127.0.0.1:9"), ("content-type", "application/json")]
+        assert cn.server.call(app, "PUT", "/api/push/subscription", own, subscription()).status == 200
+        assert cn.server.call(app, "POST", "/api/auth/password", own, "{\"password\":\"long enough\"}").status == 200
+        assert !std.sys.Fs.read_text(std.path.join(root, "web-push.json"))?.contains("fcm.googleapis.com")
+    }
+}
