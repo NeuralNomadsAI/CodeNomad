@@ -3,6 +3,8 @@ namespace cn.app.missions
 
 pub const READY: bool = true
 priv const FIRST_READ_MS: i64 = 300
+/// The server opens a held record by itself and nothing says when it has.
+priv const HELD_RETRY_MS: i64 = 5000
 
 pub struct State {
     pub rows: Vec<cn.client.missions.Summary> = []
@@ -118,6 +120,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Unreadable { read, why } => if read == s.read {
             s.loading = false
+            if why is .Held { .. } { fx.after(HELD_RETRY_MS, .Refresh) }
             s.error = .Some(why)
         }
         .Filter { text } => s.filter = text

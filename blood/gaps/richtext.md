@@ -21,3 +21,8 @@ Not ported:
 - A wide formula on its own line does not scroll sideways.
 
 Run on Windows only.
+
+Seen in the application (`tools/journey.ps1`, picture `answered`):
+
+- A fenced code block's first line is hidden under its language header: a four-line ```rust``` block shows three, with
+  `fn main() {` behind the header, and the panel is one line short.

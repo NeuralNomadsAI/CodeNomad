@@ -1,5 +1,5 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
-# commands: list | tree | shot:<png> | click:<x>,<y> (client pixels) | type:<text> | key:<vk> | wait:<ms> | close
+# commands: window:<title> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | type:<text> | key:<vk> | wait:<ms> | close
 param([string] $Desktop, [Parameter(ValueFromRemainingArguments)] [string[]] $Commands)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing.Common, System.Drawing, UIAutomationClient, UIAutomationTypes
@@ -28,21 +28,29 @@ public static class Drive {
         if (failure != null) log.AppendLine("ERROR " + failure.ToString());
         return log.ToString();
     }
+    static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
+    static List<IntPtr> Windows(IntPtr d) {
+        var windows = new List<IntPtr>();
+        EnumDesktopWindows(d, (h, l) => {
+            if (IsWindowVisible(h) && (Title(h).Contains("CodeNomad") || Title(h).Contains("Settings"))) windows.Add(h);
+            return true; }, IntPtr.Zero);
+        return windows;
+    }
     static void Do(string desktop, string[] commands, StringBuilder log) {
         var d = OpenDesktop(desktop, 0, false, 0x10000000u);
         if (d == IntPtr.Zero) throw new Exception("no desktop " + desktop);
         if (!SetThreadDesktop(d)) throw new Exception("SetThreadDesktop");
-        var windows = new List<IntPtr>();
-        EnumDesktopWindows(d, (h, l) => {
-            var c = new StringBuilder(200); GetClassName(h, c, 200);
-            var s = new StringBuilder(200); GetWindowText(h, s, 200);
-            if (IsWindowVisible(h) && (s.ToString().Contains("CodeNomad") || s.ToString().Contains("Settings"))) windows.Add(h);
-            return true; }, IntPtr.Zero);
+        var windows = Windows(d);
         if (windows.Count == 0) throw new Exception("no window");
         var w = windows[0]; RECT r; GetClientRect(w, out r);
         foreach (var command in commands) {
             var at = command.IndexOf(':'); var verb = at < 0 ? command : command.Substring(0, at); var arg = at < 0 ? "" : command.Substring(at + 1);
-            if (verb == "list") foreach (var h in windows) { var s = new StringBuilder(200); GetWindowText(h, s, 200); RECT q; GetClientRect(h, out q); log.AppendLine(h + " " + s + " " + q.R + "x" + q.B); }
+            if (verb == "list") foreach (var h in Windows(d)) { RECT q; GetClientRect(h, out q); log.AppendLine(h + " " + Title(h) + " " + q.R + "x" + q.B); }
+            else if (verb == "window") {
+                var named = Windows(d).Find(h => Title(h) == arg);
+                if (named == IntPtr.Zero) { log.AppendLine("NOT FOUND window " + arg); return; }
+                w = named;
+            }
             else if (verb == "shot") {
                 GetClientRect(w, out r);
                 using (var b = new Bitmap(r.R, r.B, PixelFormat.Format32bppArgb)) {

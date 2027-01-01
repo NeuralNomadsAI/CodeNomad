@@ -222,7 +222,7 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.col("output", ui.Box { w: .Fixed(w), h: .Fixed(std.num.min<f32>(480.0, v.height() - 96.0)), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.text_box("command", cn.app.status.one_line(o.command, 120), .Fill, .Hug, head)
-            cn.app.status.button(cx, mut v, "copy", cx.theme.tr("markdown.codeblock.copy.label"), !o.text.is_empty(), .Copy)
+            cn.app.status.button(cx, mut v, "copy", cx.theme.tr("markdown.codeBlock.copy.label"), !o.text.is_empty(), .Copy)
             if !o.gone {
                 cn.app.status.button(cx, mut v, "stop", cx.theme.tr("instanceShell.backgroundProcesses.actions.stopRemove"), !s.stopping.contains(o.id), .Stop { id: o.id.clone() })
             }

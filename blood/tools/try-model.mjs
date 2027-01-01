@@ -1,5 +1,5 @@
 // The model of try.ps1: an OpenAI-compatible server on this machine that streams a fixed answer. Nothing leaves the PC.
-// "tool" in a prompt makes it call the shell first; "long" makes the answer about 400 lines; "slow" streams it slowly.
+// "tool" in a prompt makes it call the shell first, then answer in a line; "long" makes the answer about 400 lines; "slow" streams it slowly.
 import http from "node:http"
 import fs from "node:fs"
 
@@ -37,7 +37,7 @@ const server = http.createServer(async (req, res) => {
   const users = (ask.messages ?? []).filter((m) => m.role === "user").map((m) => JSON.stringify(m.content))
   const prompt = users.at(-1) ?? ""
   const shell = (ask.tools ?? []).map((t) => t.function).find((f) => /^(shell|bash)$/.test(f?.name))
-  const text = !ask.tools?.length ? "Trial conversation" : /\blong\b/.test(prompt) ? answer.repeat(16) : answer
+  const text = !ask.tools?.length ? "Trial conversation" : last?.role === "tool" ? "The history has one commit." : /\blong\b/.test(prompt) ? answer.repeat(16) : answer
   const chunk = (delta, finish_reason = null) => ({ id: "trial", object: "chat.completion.chunk", model: "trial",
     choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })
   if (!ask.stream) {

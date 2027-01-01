@@ -11,6 +11,7 @@ param(
     [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
     [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
     [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
+    [string] $Desktop = 'cn-try',
     [string] $Root, [switch] $Inner
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +24,7 @@ if (!$Inner) {
     }
     if (!$Root) { $Root = Join-Path ((Test-Path R:\cn-tmp) ? 'R:\cn-tmp' : [IO.Path]::GetTempPath()) ('cn-try-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)) }
     New-Item -ItemType Directory $Root -Force | Out-Null
-    $pass = @('-NoProfile', '-File', $PSCommandPath, '-Inner', '-Root', $Root, '-App', $App, '-Server', $Server, '-OpenCode', $OpenCode)
+    $pass = @('-NoProfile', '-File', $PSCommandPath, '-Inner', '-Root', $Root, '-App', $App, '-Server', $Server, '-OpenCode', $OpenCode, '-Desktop', $Desktop)
     if ($Visible) { $pass += '-Visible' }
     try { & (Get-Process -Id $PID).Path @pass; $code = $LASTEXITCODE }
     finally {
@@ -91,6 +92,8 @@ $model = Start-Quiet $node "`"$PSScriptRoot\try-model.mjs`"", "`"$Root\model.por
 $modelPort = Wait-For 'the trial model' { if ($model.HasExited) { throw (Get-Content "$Root\model.err" -Raw) }; Get-Content "$Root\model.port" -Raw -ErrorAction SilentlyContinue }
 $env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{}}}}}'
 $env:CODENOMAD_REMOTE_CONTROL = 'disabled'
+# A debug build of the server runs Missions only when asked; everything it writes for them stays in this profile.
+$env:CODENOMAD_MISSIONS_ENGINE = 'server'
 
 $repo = "$Root\trial-repository"
 New-Item -ItemType Directory $repo | Out-Null
@@ -121,13 +124,17 @@ Wait-For 'the server' {
     try { Invoke-WebRequest "$url/api/meta" -SkipHttpErrorCheck -TimeoutSec 2 } catch {}
 } | Out-Null
 
-$command = "cmd.exe /s /c `"`"$App`" $url > `"$Root\app.log`" 2>&1`""
-$appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop cn-try -Visible:$Visible
-@{ root = $Root; url = $url; password = $password; repository = $repo; desktop = $(if ($Visible) { '' } else { 'cn-try' }); pid = $appPid } |
-    ConvertTo-Json | Set-Content "$Root\try.json"
+$command = "cmd.exe /s /c `"`"$App`" $url >> `"$Root\app.log`" 2>&1`""
 "Server     $url"
 "Password   $password"
 "Repository $repo"
 "Close the application window to stop everything."
-Wait-Process -Id $appPid -ErrorAction SilentlyContinue
-"The application closed."
+# Creating $Root\again before closing the window opens it once more on the same server and profile.
+do {
+    Remove-Item "$Root\again" -ErrorAction SilentlyContinue
+    $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
+    @{ root = $Root; url = $url; password = $password; repository = $repo; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid } |
+        ConvertTo-Json | Set-Content "$Root\try.json"
+    Wait-Process -Id $appPid -ErrorAction SilentlyContinue
+    "The application closed."
+} while (Test-Path "$Root\again")

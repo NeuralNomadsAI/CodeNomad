@@ -134,7 +134,7 @@ pub fn code_head<Msg>(mut v: ui.View<Msg>, t: cn.theme.Theme, lang: str, move co
     let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
     v.row("head", ui.Box { h: .Fixed(CODE_HEAD), align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, right: 4.0 }, style: bar }) { mut v =>
         v.text_box("lang", std.text.upper(lang), .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(t.c.text_primary) }))
-        cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeblock.copy.label"), .Copy, cn.theme.IconButtonLook { side: 24.0 }, move copy)
+        cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeBlock.copy.label"), .Copy, cn.theme.IconButtonLook { side: 24.0 }, move copy)
     }
 }
 
