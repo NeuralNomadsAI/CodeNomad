@@ -234,7 +234,7 @@ priv fn authenticated(repo: Repository, route: str, env: [(str, str)]) -> Option
         return .Some(ForgeReply { status, headers, body: ran.out.clone(), access: "cli" })
     }
     let program = if repo.provider == .GitHub { "gh" } else { "glab" }
-    let .Some(ran) = forge_run(program, ["api", "--hostname", repo.host, "-i", route], env) else { return .None }
+    let .Some(ran) = forge_run(program, ["api", "--hostname", repo.host.clone(), "-i", route.clone()], env) else { return .None }
     let .Some((status, headers, start)) = included(ran.out.view_of()) else { return .None }
     .Some(ForgeReply { status, headers, body: ran.out[start..ran.out.len()].to_vec(), access: "cli" })
 }
@@ -246,14 +246,14 @@ pub fn forge_read(repo: Repository, route: str, env: [(str, str)]) -> Result<For
         let refused = (reply.status == 401 || reply.status == 403) && reply.header("x-ratelimit-remaining") != .Some("0")
         if !repo.public() || !refused { return .Ok(move reply) }
     }
-    let base = match repo.host.as_str() {
+    let base = match repo.host {
         "github.com" => "https://api.github.com/",
         "gitlab.com" => "https://gitlab.com/api/v4/",
         "codeberg.org" => "https://codeberg.org/api/v1/",
         "gitea.com" => "https://gitea.com/api/v1/",
         _ => return .Err("sign_in"),
     }
-    let sent = try {
+    let sent: Option<http.ClientResponse> = try {
         let request = http.ClientRequest.get("$base$route")
             .with_header("accept", "application/json")?
             .with_header("user-agent", "CodeNomad")?
@@ -261,7 +261,7 @@ pub fn forge_read(repo: Repository, route: str, env: [(str, str)]) -> Result<For
             .with_max_response_bytes(FORGE_BODY)
         http.Client.execute(request)?
     }
-    let .Ok(got) = move sent else { return .Err("unavailable") }
+    let .Some(got) = move sent else { return .Err("unavailable") }
     let headers: Map<str, str> = Map.new()
     for name in ["x-ratelimit-remaining", "x-total", "x-total-count", "x-next-page", "link"] {
         if got.header(name) is .Some(value) { headers.insert(name.clone(), value.clone()) }
