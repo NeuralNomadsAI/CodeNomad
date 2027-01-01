@@ -55,7 +55,7 @@ fn start(asked: host.Asked, hostname: str, origins: str, releases: Launch, begun
 fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases: Launch, begun: host.Start) -> u8 needs { Machine, std.sys.Signals } fails { host.Usage } {
     let aliases = host.allowed_origins(origins)?
     fs_util.private_directory(asked.data) catch { e => fail host.usage("$e") }
-    let lock: Option<std.sys.Fs.Lock> = if asked.desktop_daemon { .Some(host.lock_profile(asked.data)?) } else { .None }
+    let lock: Option<cn.server.fs_util.FileLock> = if asked.desktop_daemon { .Some(host.lock_profile(asked.data)?) } else { .None }
     defer if move lock is .Some(l) { l.release() }
     let config = settings.Settings.open(settings.Location.resolve(asked.config, "", "")) catch { _ => fail host.usage("The settings could not be opened") }
     let saved = asked.saved_listener(config)
@@ -114,7 +114,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
     say("Remote Connection URL : ${if app.launch.remote.port == 0 { "http://localhost:$port" } else { app.launch.remote.url.clone() }}")
     // Kept until the end: other servers sharing this configuration leave the direct links to this one.
     let opened = try pair.open_direct(app)
-    let direct: Option<std.sys.Fs.Lock> = match move opened {
+    let direct: Option<cn.server.fs_util.FileLock> = match move opened {
         .Ok(got) => got,
         .Err(e) => { std.sys.Stdio.eprintln("Local pair command unavailable: $e"); .None },
     }

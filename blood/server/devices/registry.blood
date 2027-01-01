@@ -250,10 +250,10 @@ fn read(file: str, known: str) -> Disk needs { std.sys.Fs } fails { Broken } {
     .Read { doc, digest }
 }
 
-fn lock_file(file: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { Broken } {
+fn lock_file(file: str) -> cn.server.fs_util.FileLock needs { std.sys.Fs } fails { Broken } {
     if file.is_empty() { fail Broken { text: "No data folder" } }
     std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), file) ?? ".") catch { e => fail Broken { text: "$e" } }
-    std.sys.Fs.lock_path("$file.lock") catch { e => fail Broken { text: "$e" } }
+    cn.server.fs_util.lock_file("$file.lock") catch { e => fail Broken { text: "$e" } }
 }
 
 fn write(file: str, doc: Document) needs { std.sys.Fs, std.sys.Process } fails { Broken } {
@@ -301,7 +301,7 @@ pub fn Devices.wake(d: Devices) { d.bell.release(1) }
 // ---- Changes
 
 /// The registry open for one change: alone in this process, and among those that share the folder.
-linear struct Turn { lock: std.sys.Fs.Lock, doc: Document, revoking: Vec<str>, vanished: bool, reopened: bool }
+linear struct Turn { lock: cn.server.fs_util.FileLock, doc: Document, revoking: Vec<str>, vanished: bool, reopened: bool }
 
 fn begin(app: cn.server.App, needs_file: bool) -> Turn needs { cn.server.Machine } fails { Broken } {
     app.devices.turn.acquire(1)

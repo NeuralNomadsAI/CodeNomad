@@ -7,13 +7,13 @@ const RUNTIME_FILE: str = "runtime.json"
 const STOP_FILE: str = "stop-request"
 
 /// Holds `server.lock` for as long as this server runs; the system releases it if the process dies.
-pub fn lock_profile(data: str) -> std.sys.Fs.Lock needs { cn.server.Machine } fails { Usage } {
+pub fn lock_profile(data: str) -> cn.server.fs_util.FileLock needs { cn.server.Machine } fails { Usage } {
     cn.server.fs_util.private_directory(data) catch { e => fail usage("$e") }
     let file = std.path.join(data, LOCK_FILE)
     if is_link(file) { fail usage("Private server file must be a physical regular file") }
     // A window probing whether a server runs holds the lock for an instant.
     for _ in 0..8 {
-        let got = std.sys.Fs.try_lock_path(file) ?? Option.None
+        let got = cn.server.fs_util.try_lock_file(file) ?? Option.None
         if move got is .Some(lock) { return lock }
         std.sys.Clock.sleep(std.time.millis(25))
     }

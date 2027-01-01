@@ -62,11 +62,12 @@ test "switching feeds drops the other feed's offer and keeps the support release
 test "the saved feed wins over the installed label" {
     provide { std.sys.Host } {
         let data = std.r#test.TempDir.new()?.keep()
-        assert saved_feed(data, "1.0.0-dev.2") == "preview"
-        std.sys.write_text(std.path.join(data, "config.yaml"), "server:\n  updateFeed: alpha\n")?
-        assert saved_feed(data, "1.0.0") == "alpha"
-        std.sys.write_text(std.path.join(data, "config.yaml"), "server:\n  updateFeed: nightly\n")?
-        assert saved_feed(data, "1.0.0") == "stable"
+        let file = std.path.join(data, "settings.yaml")
+        assert saved_feed(file, "1.0.0-dev.2") == "preview"
+        std.sys.write_text(file, "server:\n  updateFeed: alpha\n")?
+        assert saved_feed(file, "1.0.0") == "alpha"
+        std.sys.write_text(file, "server:\n  updateFeed: nightly\n")?
+        assert saved_feed(file, "1.0.0") == "stable"
         std.sys.Fs.remove_tree(data)?
     }
 }

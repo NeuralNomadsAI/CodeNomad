@@ -19,7 +19,7 @@ fn document(app: cn.server.App, ex: cn.server.Ex) -> str needs { std.sys.Fs } {
     if (local || ex.caller is .Device { .. }) && cn.server.devices.approves(app, ex.channel) { can.push("device-approval") }
     let at = app.launch
     let far = at.remote
-    let offers = app.releases.current(saved_feed(at.data, cn.server.VERSION))
+    let offers = app.releases.current(saved_feed(app.settings.location.config, cn.server.VERSION))
     let w = std.json.Writer.new()
     w.object { mut w =>
         w.field_u64("apiContract", API_CONTRACT)

@@ -179,7 +179,7 @@ priv fn write_document(path: str, value: std.json.Value) needs { std.sys.Fs } fa
     let text = cn.server.settings.emit_yaml(value, std.json.object().finish())
     try {
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
-        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
     } catch { std.sys.IoError { .. } => fail StoreFailed {} }
 }
 

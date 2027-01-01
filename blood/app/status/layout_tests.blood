@@ -1,0 +1,9 @@
+namespace cn.app.status
+
+test "moving a section keeps those only the other application knows" {
+    let l = Layout { order: ["tokens", "later-section", "goal"] }
+    let order = l.moved("goal", false)?
+    assert order[0] == "goal" && order[1] == "tokens" && order.contains("later-section")
+    assert l.moved("goal", true)?.contains("later-section")
+    assert l.moved("tokens", false) is .None
+}

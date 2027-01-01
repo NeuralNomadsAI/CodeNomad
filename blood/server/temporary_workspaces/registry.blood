@@ -154,7 +154,7 @@ priv fn quoted(text: str) -> str {
 }
 
 priv fn write(path: str, body: str) needs { std.sys.Fs } fails { Failed } {
-    std.sys.Fs.write_atomic(path, std.bytes.of_str(body)) catch {
+    std.sys.Fs.write(path, std.bytes.of_str(body)) catch {
         std.sys.IoError { .. } => fail failed("Failed to persist temporary registry", path),
     }
 }

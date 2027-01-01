@@ -1,0 +1,22 @@
+namespace cn.server.fs_util
+
+test "a lock is the file's own, as the Rust server takes it" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = std.path.join_in(std.path.host_flavor(), dir.path(), "server.lock")
+        // What another program does: open the file and lock it.
+        let other = std.sys.Fs.open(path, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move other)
+        std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
+        if try_lock_file(path)? is .Some(lock) { lock.release(); assert false }
+        std.sys.Fs.lock(other, .Unlock)?
+
+        let held = lock_file(path)?
+        let refused = (try std.sys.Fs.lock(other, .ExclusiveNonBlocking)).is_err()
+        held.release()
+        assert refused
+        std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}

@@ -1,0 +1,44 @@
+/// The lock of a file itself, which the Rust server takes too. `std.sys.Fs.lock_path(p)` locks `.<name>.lock` beside it:
+/// neither version would see the other's.
+namespace cn.server.fs_util
+
+pub linear struct FileLock { priv fd: std.os.Fd }
+
+/// Waits for `path`, made when it is missing.
+pub fn lock_file(path: str) -> FileLock needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreate, 0o600)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    FileLock { fd }
+}
+
+/// `.None` while another holds `path`. The Rust server opens `server.lock` without sharing, which Windows reports as a
+/// refused open.
+pub fn try_lock_file(path: str) -> Option<FileLock> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreate, 0o600)
+    let fd = match move opened {
+        .Ok(fd) => fd,
+        .Err(e) => if held_elsewhere(e.kind) { return .None } else { fail e },
+    }
+    match try std.sys.Fs.lock(fd, .ExclusiveNonBlocking) {
+        .Ok(_) => .Some(FileLock { fd }),
+        .Err(e) => {
+            std.sys.Fs.close_quiet(move fd)
+            if held_elsewhere(e.kind) { .None } else { fail e }
+        }
+    }
+}
+
+fn held_elsewhere(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .WouldBlock => true,
+        .Denied => std.os.windows(),
+        .Other { code } => code == 32 || code == 33,
+        _ => false,
+    }
+}
+
+pub fn FileLock.release(move l: FileLock) needs { std.sys.Fs } {
+    let FileLock { fd } = move l
+    std.sys.Fs.close_quiet(move fd)
+}

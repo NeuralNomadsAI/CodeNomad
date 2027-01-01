@@ -15,7 +15,7 @@ priv fn read_bounded(path: str, max: u64) -> Option<str> needs { std.sys.Fs } fa
 }
 
 priv fn write_store(path: str, text: str) needs { std.sys.Fs } fails { Refusal } {
-    std.sys.Fs.write_atomic(path, text) catch { _ => fail Refusal.Unavailable }
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => fail Refusal.Unavailable }
 }
 
 /// The lock of `path`, held until the file is closed; `Busy` when another writer has it.

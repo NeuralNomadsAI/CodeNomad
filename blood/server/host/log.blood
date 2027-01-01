@@ -63,7 +63,7 @@ fn append(to: LogTo, line: str, most: u64) needs { std.sys.Fs, cn.server.fs_util
         for path in [to.file.clone(), lock_file.clone()] { if is_link(path) { fail std.sys.io(std.sys.IoKind.Invalid, path) } }
     }
     // Several servers share a folder: the size, the change of file and the line go together.
-    let lock = std.sys.Fs.lock_path(lock_file)?
+    let lock = cn.server.fs_util.lock_file(lock_file)?
     defer lock.release()
     let size = match try std.sys.Fs.stat(to.file) { .Ok(s) => s.len, .Err(_) => 0u64 }
     // When another program holds the file, the current one goes on.

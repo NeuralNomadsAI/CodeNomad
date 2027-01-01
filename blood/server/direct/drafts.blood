@@ -53,6 +53,6 @@ pub fn Drafts.set(mut d: Drafts, chat: str, form: FormCard, move draft: Draft, p
     d.rows = kept
     try {
         std.sys.Fs.make_dir_all(std.path.parent(d.file) ?? ".")?
-        std.sys.Fs.write_atomic(d.file, std.bytes.of_str(std.json.encode(d.rows)))?
+        std.sys.Fs.write(d.file, std.bytes.of_str(std.json.encode(d.rows)))?
     } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("direct question draft not saved: $kind") }
 }

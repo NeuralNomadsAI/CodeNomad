@@ -61,9 +61,9 @@ pub fn close_tunnel(app: cn.server.App) needs { cn.server.Machine } {
 
 /// Links on the direct HTTPS addresses. The first server sharing a configuration answers for its whole life: the lock says
 /// which. `.None` without such an address, or while another server does.
-pub fn open_direct(app: cn.server.App) -> Option<std.sys.Fs.Lock> needs { cn.server.Machine } fails { std.sys.IoError } {
+pub fn open_direct(app: cn.server.App) -> Option<cn.server.fs_util.FileLock> needs { cn.server.Machine } fails { std.sys.IoError } {
     if app.devices.direct_origins().is_empty() { return .None }
-    let got = std.sys.Fs.try_lock_path(std.path.join(app.launch.data, DIRECT_LOCK))?
+    let got = cn.server.fs_util.try_lock_file(std.path.join(app.launch.data, DIRECT_LOCK))?
     if move got is .Some(lock) {
         errdefer lock.release()
         let r = publish(app, DIRECT_FILE)?
@@ -73,7 +73,7 @@ pub fn open_direct(app: cn.server.App) -> Option<std.sys.Fs.Lock> needs { cn.ser
     .None
 }
 
-pub fn close_direct(app: cn.server.App, move lock: std.sys.Fs.Lock) needs { cn.server.Machine } {
+pub fn close_direct(app: cn.server.App, move lock: cn.server.fs_util.FileLock) needs { cn.server.Machine } {
     app.pair.direct.with({ mut held => held = .None })
     // Removed while the lock still says this server owns it.
     retire(app, DIRECT_FILE)

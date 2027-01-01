@@ -113,7 +113,7 @@ struct Change {
 }
 
 priv fn save_ledger(file: str, ledger: Ledger) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.write_atomic(file, std.json.encode(ledger))?
+    std.sys.Fs.write(file, std.bytes.of_str(std.json.encode(ledger)))?
 }
 
 /// Changes decided and recorded in the ledger, not yet made.
@@ -227,7 +227,7 @@ priv fn apply_files(config: str, data: str, move pending: Pending) -> Vec<str>
         match change.content {
             .Some(content) => {
                 std.sys.Fs.make_dir_all(folder)?
-                std.sys.Fs.write_atomic(target, content)?
+                std.sys.Fs.write(target, std.bytes.of_str(content))?
                 ledger.written.insert(change.path.clone(), [sha256_hex(std.bytes.of_str(content))])
             }
             .None => {

@@ -39,6 +39,13 @@ test "one server per data folder, found through its record until it stops" {
         match move second { .Ok(other) => { other.release(); assert false }, .Err(e) => { assert e.text.contains("already running") } }
         lock.release()
         lock_profile(data)?.release()
+        // The Rust server locks the file itself.
+        let rust = std.sys.Fs.open(std.path.join(data, LOCK_FILE), .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move rust)
+        std.sys.Fs.lock(rust, .ExclusiveNonBlocking)?
+        let third = try lock_profile(data)
+        match move third { .Ok(other) => { other.release(); assert false }, .Err(e) => { assert e.text.contains("already running") } }
+        std.sys.Fs.lock(rust, .Unlock)?
 
         let app = cn.server.App.new(.{ port: 9899, data: data.clone(), start_id: "start-1", auth: .{ password: "local-secret" } })
         defer app.close()

@@ -133,12 +133,3 @@ the user to any application connected to it.
 Everything goes through the routes a Rust window uses. Preferences are merge patches: a key Blood does not know is never
 sent, so it stays. Recent folders and saved servers are lists sent whole: Blood keeps their unknown fields, and the server
 refuses the save when another window changed the list meanwhile.
-
-## Faults known today
-
-- `server.lock`, `remote-control-devices.json.lock`, `remote-control-direct.lock`, `server.log.lock`, `v2+owners.lock`:
-  the Blood server locks a file beside them (`.<name>.lock`) instead of them, so neither version sees the other's lock.
-- Direct threads and drafts, temporary workspaces, extension stores and the voice choices are replaced whole but not
-  flushed to the disk first: a power cut just after a write can lose them. On macOS and Linux they are also readable by
-  other accounts.
-- With a settings file not named `config.yaml`, SideCars and the update check read the wrong file.

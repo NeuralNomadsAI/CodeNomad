@@ -111,7 +111,7 @@ priv fn persist_text(s: Store, text: str) needs { std.sys.Fs, std.sys.Stdio } fa
     if text.len() > s.max_bytes { fail broken("direct threads store exceeds size bound") }
     try {
         std.sys.Fs.make_dir_all(std.path.parent(s.file) ?? ".")?
-        std.sys.Fs.write_atomic(s.file, std.bytes.of_str(text))?
+        std.sys.Fs.write(s.file, std.bytes.of_str(text))?
     } catch { std.sys.IoError { kind, .. } => fail broken("$kind") }
 }
 

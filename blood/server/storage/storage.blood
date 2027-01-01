@@ -156,7 +156,7 @@ fn legacy_history(app: cn.server.App, key: str) -> Option<std.json.Value> needs 
     let meta = std.sys.Fs.lstat(legacy) catch { e => if e.kind is .NotFound { return .None } else { fail failed() } }
     if meta.kind != std.sys.FileKind.File { fail failed() }
     // One reader at a time decides: a name that becomes ambiguous stays so.
-    let lock = std.sys.Fs.lock_path(std.path.join(folder, "v2+owners.lock")) catch { _ => fail failed() }
+    let lock = cn.server.fs_util.lock_file(std.path.join(folder, "v2+owners.lock")) catch { _ => fail failed() }
     let got = try claim(app, key, name, folder, meta.modified.ns / 1_000_000)
     lock.release()
     match got { .Ok(true) => read(legacy, MAX)?, .Ok(false) => .None, .Err(e) => fail e.clone() }
@@ -192,7 +192,7 @@ pub fn remember_legacy_owners(app: cn.server.App) needs { cn.server.Machine } fa
     let folder = app.settings.location.instances.clone()
     let file = std.path.join(folder, "v2+owners")
     if !(std.sys.Fs.exists(folder) ?? false) || (std.sys.Fs.exists(file) ?? true) { return }
-    let lock = std.sys.Fs.lock_path(std.path.join(folder, "v2+owners.lock")) catch { _ => fail failed() }
+    let lock = cn.server.fs_util.lock_file(std.path.join(folder, "v2+owners.lock")) catch { _ => fail failed() }
     defer lock.release()
     if std.sys.Fs.exists(file) ?? true { return }
     let all = visits(app)?

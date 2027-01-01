@@ -245,5 +245,5 @@ pub fn answer_2_0_7_health(data: str) needs { std.sys.Fs } fails { std.sys.IoErr
         .None => std.json.Value.Null,
     }
     status.push("discovery", discovery)
-    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(status.finish())))?
+    std.sys.Fs.write(path, std.bytes.of_str(std.json.encode(status.finish())))?
 }

@@ -70,6 +70,20 @@ fn Layout.ordered(l: Layout) -> Vec<str> {
     out
 }
 
+/// The order once `id` changed places with its neighbour. Sections this version does not know keep their names in the
+/// shared file.
+fn Layout.moved(l: Layout, id: str, down: bool) -> Option<Vec<str>> {
+    let order = l.ordered()
+    let i = order.find_index({ x => x == id })?
+    if (down && i + 1 >= order.len()) || (!down && i == 0) { return .None }
+    let j = if down { i + 1 } else { i - 1 }
+    let other = order[j].clone()
+    order[j] = id.clone()
+    order[i] = other
+    for id in l.order { if !order.contains(id) { order.push(id.clone()) } }
+    .Some(order)
+}
+
 fn Layout.shows(l: Layout, id: str) -> bool { !l.hidden.contains(id) }
 
 fn layout_update(mut l: Layout, move msg: LayoutMsg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -93,13 +107,7 @@ fn layout_update(mut l: Layout, move msg: LayoutMsg, mut fx: cn.app.Fx<Msg, Job>
             if l.hidden.contains(id) { l.hidden.retain { x => x != id } } else { l.hidden.push(id) }
         }
         .Move { id, down } => {
-            let order = l.ordered()
-            let .Some(i) = order.find_index({ x => x == id }) else { return }
-            if (down && i + 1 >= order.len()) || (!down && i == 0) { return }
-            let j = if down { i + 1 } else { i - 1 }
-            let other = order[j].clone()
-            order[j] = id
-            order[i] = other
+            let order = l.moved(id, down) ?? return
             l.order = order
         }
         .Reset => {
