@@ -1,5 +1,5 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
-# commands: window:<title> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | type:<text> | key:<vk> | wait:<ms> | close
+# commands: window:<title> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | type:<text> | key:<vk>[+shift][+ctrl] | wait:<ms> | close
 param([string] $Desktop, [Parameter(ValueFromRemainingArguments)] [string[]] $Commands)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing.Common, System.Drawing, UIAutomationClient, UIAutomationTypes
@@ -20,6 +20,11 @@ public static class Drive {
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref RECT r);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
     static IntPtr Point(int x, int y) { return (IntPtr)((y << 16) | (x & 0xffff)); }
     public static string Run(string desktop, string[] commands) {
         var log = new StringBuilder(); Exception failure = null;
@@ -68,7 +73,16 @@ public static class Drive {
                 PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(600);
             }
             else if (verb == "type") { foreach (var ch in arg) { PostMessage(w, 0x102, (IntPtr)ch, (IntPtr)1); Thread.Sleep(15); } Thread.Sleep(300); }
-            else if (verb == "key") { var vk = int.Parse(arg); PostMessage(w, 0x100, (IntPtr)vk, (IntPtr)1); PostMessage(w, 0x101, (IntPtr)vk, unchecked((IntPtr)(int)0xC0000001)); Thread.Sleep(400); }
+            else if (verb == "key") {
+                var parts = arg.Split('+'); var vk = int.Parse(parts[0]);
+                // A held modifier is read from the keyboard state, which the window's thread shares while attached.
+                var me = GetCurrentThreadId(); var them = GetWindowThreadProcessId(w, IntPtr.Zero); var keys = new byte[256];
+                var held = parts.Length > 1;
+                if (held) { AttachThreadInput(me, them, true); GetKeyboardState(keys); var down = (byte[])keys.Clone();
+                    for (var i = 1; i < parts.Length; i++) down[parts[i] == "shift" ? 0x10 : 0x11] = 0x80; SetKeyboardState(down); }
+                PostMessage(w, 0x100, (IntPtr)vk, (IntPtr)1); PostMessage(w, 0x101, (IntPtr)vk, unchecked((IntPtr)(int)0xC0000001)); Thread.Sleep(400);
+                if (held) { SetKeyboardState(keys); AttachThreadInput(me, them, false); }
+            }
             else if (verb == "wait") Thread.Sleep(int.Parse(arg));
             else if (verb == "close") PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero);
             else if (verb == "tree") Walk(AutomationElement.FromHandle(w), 0, log);
