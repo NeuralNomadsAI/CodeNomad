@@ -46,6 +46,8 @@ pub struct App {
     /// Notifications the loop hands to the system, and a window it brings forward.
     pub toasts: Vec<SystemToast> = []
     pub raise: Option<u64> = .None
+    /// An update to run once the windows are closed.
+    pub install: Option<cn.updater.Prepared> = .None
 }
 
 pub struct SystemToast { pub id: u64, pub title: str, pub body: str }
@@ -584,6 +586,11 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             let body = std.json.object()
             body.push("appearancePreferences", patch)
             cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .State, patch: body.finish() } } } })
+        }
+        .SetRelease { release } => a.cx.release = move release
+        .Restart { prepared } => {
+            a.install = .Some(move prepared)
+            cmds.quit()
         }
         .SetPrefs { prefs } => {
             a.cx.prefs = prefs

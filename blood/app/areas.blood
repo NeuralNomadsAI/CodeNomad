@@ -8,6 +8,7 @@ pub struct Own {
     pub settings: cn.app.settings.State = cn.app.settings.State {}
     pub notifications: cn.app.notifications.State = cn.app.notifications.State {}
     pub direct: cn.app.direct.State = cn.app.direct.State {}
+    pub updates: cn.app.updates.State = cn.app.updates.State {}
 }
 
 /// The areas of a project tab.
@@ -44,6 +45,7 @@ pub enum AreaMsg {
     Panels { msg: cn.app.panels.Msg }
     Agent { msg: cn.app.agent.Msg }
     Direct { msg: cn.app.direct.Msg }
+    Updates { msg: cn.app.updates.Msg }
 }
 
 pub enum AreaJob {
@@ -64,6 +66,7 @@ pub enum AreaJob {
     Panels { job: cn.app.panels.Job }
     Agent { job: cn.app.agent.Job }
     Direct { job: cn.app.direct.Job }
+    Updates { job: cn.app.updates.Job }
 }
 
 /// Writes to the profile's folder: the last one asked for must be the last one done, whatever happens.
@@ -94,6 +97,7 @@ pub fn AreaMsg.area(m: AreaMsg) -> Area {
         .Panels { .. } => .Panels
         .Agent { .. } => .Agent
         .Direct { .. } => .Direct
+        .Updates { .. } => .Updates
     }
 }
 
@@ -116,6 +120,7 @@ pub fn AreaJob.area(j: AreaJob) -> Area {
         .Direct { .. } => .Direct
         .State { .. } => .State
         .Panels { .. } => .Panels
+        .Updates { .. } => .Updates
     }
 }
 
@@ -138,6 +143,7 @@ pub fn Area.ready(a: Area) -> bool {
         .Panels => cn.app.panels.READY
         .Agent => cn.app.agent.READY
         .Direct => cn.app.direct.READY
+        .Updates => cn.app.updates.READY
     }
 }
 
@@ -157,6 +163,7 @@ pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>)
         .Settings { msg } => { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.update(mut o.settings, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
         .Notifications { msg } => { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.update(mut o.notifications, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
         .Direct { msg } => { let f = Fx.new<cn.app.direct.Msg, cn.app.direct.Job>(); cn.app.direct.update(mut o.direct, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Direct { msg: m } }, { move j => .Direct { job: j } }) }
+        .Updates { msg } => { let f = Fx.new<cn.app.updates.Msg, cn.app.updates.Job>(); cn.app.updates.update(mut o.updates, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Updates { msg: m } }, { move j => .Updates { job: j } }) }
         _ => ()
     }
 }
@@ -186,6 +193,7 @@ pub fn tell_own(mut o: Own, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.event(mut o.settings, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
     { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.event(mut o.notifications, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
     { let f = Fx.new<cn.app.direct.Msg, cn.app.direct.Job>(); cn.app.direct.event(mut o.direct, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Direct { msg: m } }, { move j => .Direct { job: j } }) }
+    { let f = Fx.new<cn.app.updates.Msg, cn.app.updates.Job>(); cn.app.updates.event(mut o.updates, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Updates { msg: m } }, { move j => .Updates { job: j } }) }
 }
 
 pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
@@ -257,6 +265,7 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.draw(a.own.settings, cx, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.draw(a.own.notifications, cx, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.draw(a.own.direct, cx, mut v) }
+        .Updates => v.scope("updates", { (move m: cn.app.updates.Msg) -> Msg => .In { tab: 0, msg: .Updates { msg: m } } }) { mut v => cn.app.updates.draw(a.own.updates, cx, mut v) }
         .Shell | .State => ()
         _ => {
             let .Some(i) = a.tab_at(tab) else { return }
@@ -288,6 +297,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.popup(a.own.settings, cx, p.name, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.popup(a.own.notifications, cx, p.name, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.popup(a.own.direct, cx, p.name, mut v) }
+        .Updates => v.scope("updates", { (move m: cn.app.updates.Msg) -> Msg => .In { tab: 0, msg: .Updates { msg: m } } }) { mut v => cn.app.updates.popup(a.own.updates, cx, p.name, mut v) }
         .Shell | .State => ()
         _ => {
             let .Some(i) = a.tab_at(tab) else { return }
@@ -311,7 +321,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
 }
 
 /// Runs on another thread. An area whose `work` listens to the server's events itself takes `live` here.
-pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.tls.Native, cn.client.Pins, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let Work { tab, job, backend, .. } = move w
     let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
     match move job {
@@ -331,6 +341,7 @@ pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) ne
         .Preview { job } => cn.app.preview.work(move job, b, { move m => tell(.In { tab, msg: .Preview { msg: m } }) })
         .Panels { job } => cn.app.panels.work(move job, b, { move m => tell(.In { tab, msg: .Panels { msg: m } }) })
         .Direct { job } => cn.app.direct.work(move job, b, { move m => tell(.In { tab, msg: .Direct { msg: m } }) })
+        .Updates { job } => cn.app.updates.work(move job, b, { move m => tell(.In { tab, msg: .Updates { msg: m } }) })
         .Agent { job } => cn.app.agent.work(move job, b, { move m => tell(.In { tab, msg: .Agent { msg: m } }) })
     }
 }

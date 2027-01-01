@@ -38,17 +38,16 @@ test "a clone is only opened where the server's route normalizes the request to"
 }
 
 test "only this application's releases are offered" {
+    let page = "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/blood-v2"
     for (meta, want) in [
-        (r#"{"runeUpdate":{"version":"2","url":"u"}}"#, "2")
-        (r#"{"update":{"version":"3","url":"u","rune":true}}"#, "3")
-        (r#"{"update":{"version":"3","url":"u","tag":"rune-v3"}}"#, "3")
-        (r#"{"update":{"version":"3","url":"u","tag":"v3"}}"#, "")
+        ("{\"bloodUpdate\":{\"version\":\"2\",\"url\":\"$page\"}}", "2")
+        ("{\"bloodUpdate\":{\"version\":\"2\",\"url\":\"https://evil.example/releases/tag/v2\"}}", "")
+        ("{\"update\":{\"version\":\"3\",\"url\":\"$page\",\"rune\":true},\"runeUpdate\":{\"version\":\"3\",\"url\":\"$page\"}}", "")
     ] {
         let offer = cn.app.launcher.meta_of(row(meta)).update
         assert (if offer is .Some(o) { o.version.clone() } else { "" }) == want
     }
 }
-
 priv fn made() -> str { r#"{"id":"ws9","requestId":"c-1","location":{"directory":"/repo/new"}}"# }
 
 priv fn posts() -> Vec<str> needs { http.ClientStubCtrl } { [r.url.clone() for r in http.ClientStubCtrl.requests()] }

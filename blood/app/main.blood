@@ -124,7 +124,7 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.panels.QuickJs } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.panels.QuickJs } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let profile = profile()
@@ -236,6 +236,14 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     desktop.close()
     views.close()
     scripts.close()
+    if std.mem.replace(mut a.install, .None) is .Some(prepared) {
+        try { cn.updater.execute(move prepared)? } catch {
+            _ => {
+                std.sys.Stdio.eprintln("The update could not be started")
+                return 1
+            }
+        }
+    }
     0
 }
 

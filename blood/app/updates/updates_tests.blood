@@ -1,0 +1,15 @@
+namespace cn.app.updates
+
+test "only this computer's own server, asked directly, may lead to an install" {
+    assert install_source_allowed("http://127.0.0.1:9898/", Option.Some(true))
+    assert install_source_allowed("http://localhost:9898/", .None)
+    for (base, local) in [
+        ("http://127.0.0.1:9898/", Option.Some(false))
+        ("http://127.0.0.1:9898/api/backends/a1/", Option.Some(true))
+        ("https://127.0.0.1:9898/", Option.Some(true))
+        ("http://0.0.0.0:9898/", Option.Some(true))
+        ("http://192.168.1.4:9898/", Option.Some(true))
+    ] {
+        assert !install_source_allowed(base, local)
+    }
+}

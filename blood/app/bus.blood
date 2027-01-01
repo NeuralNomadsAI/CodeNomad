@@ -67,16 +67,16 @@ pub fn Bus.say(b: Bus, move m: Msg) needs { Bell } {
 pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
-pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, cn.tls.Native, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.jobs) }
 }
 
 /// The one that writes to the profile's folder.
-pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, cn.tls.Native, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
 }
 
-priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, cn.tls.Native, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     while true {
         let w = from.recv() catch { std.sync.ChannelClosed {} => return }
         run(move w, b.live) { move m => b.say(move m) }
@@ -84,11 +84,11 @@ priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.setti
 }
 
 /// Gives each job that lasts a task of its own.
-pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, cn.tls.Native, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_longs() }
 }
 
-priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, cn.tls.Native, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     scope {
         let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
@@ -102,7 +102,7 @@ priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.spee
     }
 }
 
-priv fn Bus.last(b: Bus, id: u64) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.last(b: Bus, id: u64) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, cn.tls.Native, cn.client.Pins, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let found: Option<(Work, std.tasks.CancelSource)> = b.longs.with { mut all =>
         for l in all { if l.id == id { return .Some((l.work.clone(), l.stop.share())) } }
         .None

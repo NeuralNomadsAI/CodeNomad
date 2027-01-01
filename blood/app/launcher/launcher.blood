@@ -54,7 +54,6 @@ pub enum Msg {
     Name { text: str }
     SaveName
     Remove
-    ViewRelease
     /// A page of the project.
     Visit { url: str }
     /// Opens a local server's checkout: the project's own when `directory` is empty, else that worktree.
@@ -63,6 +62,8 @@ pub enum Msg {
     CheckoutFailed { why: str }
     Stopped { tab: u64, folder: str }
     CloseStopped
+    OpenRelease { url: str }
+    InstallRelease
     Address { text: str }
     Password { text: str }
     Connect
@@ -194,7 +195,6 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             fx.run(.Change { edit: .Remove { path: s.chosen.clone() } })
         }
-        .ViewRelease => if s.meta.update is .Some(o) { fx.act(.OpenUrl { url: o.url.clone() }) }
         .Visit { url } => fx.act(.OpenUrl { url })
         // Only a server on this computer has its folders here.
         .OpenCheckout { workspace, directory, target } => if cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) {
@@ -212,6 +212,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.CloseTab { tab })
         }
         .CheckoutFailed { why } => fx.act(.Notify { text: "${cx.theme.tr("commands.openWorkspace.failed.title")}: ${cx.theme.tr(why)}" })
+        .OpenRelease { url } => fx.act(.OpenUrl { url: url.clone() })
+        .InstallRelease => fx.act(.Tell { msg: .Updates { msg: .Install } })
         .Address { text } => s.address = text
         .Password { text } => s.password = text
         .Connect => {

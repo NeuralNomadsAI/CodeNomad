@@ -3,7 +3,7 @@ namespace cn.app
 
 /// The areas of the application. Each has its own folder and namespace, `cn.app.chat` for `.Chat`.
 @derive(Copy, Eq, Show)
-pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct, Panels }
+pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct, Panels, Updates }
 
 @derive(Eq, Show)
 pub enum Link { Offline, Connecting, Online, Failed { why: str } }
@@ -32,6 +32,8 @@ pub struct Cx {
     pub utc_offset: i64 = 0
     /// This computer's time zone, which a new schedule starts in.
     pub zone: str = "UTC"
+    /// This application's own update, as the `updates` area last found it.
+    pub release: cn.app.updates.Release = cn.app.updates.Release {}
     /// Where this profile keeps its state between launches; none in a test.
     pub store: Option<cn.app.platform.storage.Store> = .None
     /// The writes `store` accepts, until it is cleared: `Act.Admit` gives the next ones.
@@ -219,6 +221,10 @@ pub enum Act {
     Trim
     /// Tells every area.
     Announce { event: Event }
+    /// From the `updates` area only.
+    SetRelease { release: cn.app.updates.Release }
+    /// Closes the application and hands over to the prepared update.
+    Restart { prepared: cn.updater.Prepared }
 }
 
 /// What an update leaves behind: commands to the window, work for another thread, requests to the application.

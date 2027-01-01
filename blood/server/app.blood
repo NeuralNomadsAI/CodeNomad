@@ -9,7 +9,7 @@ pub layer Machine = {
     cn.host.desktop.DesktopSys, std.os.Libc
 }
 
-pub const VERSION: str = "0.0.0-blood"
+pub const VERSION: str = cn.updater.VERSION
 
 /// What `main` learned before the first request.
 pub struct Launch {

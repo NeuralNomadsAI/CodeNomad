@@ -1,0 +1,4 @@
+namespace cn.updater
+
+/// The version of this Blood build, application and server alike.
+pub const VERSION: str = "0.0.0-blood"

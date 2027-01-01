@@ -11,7 +11,6 @@ pub struct Meta {
 
 pub struct Offer { pub version: str, pub url: str }
 
-/// Only this application's own releases are offered: `runeUpdate`, else an `update` marked as one.
 pub fn meta_of(v: std.json.Value) -> Meta {
     let caps: Vec<str> = []
     for i in 0..cn.client.len_at(v, "capabilities") {
@@ -23,18 +22,9 @@ pub fn meta_of(v: std.json.Value) -> Meta {
         ui: (cn.client.str_at(v, "ui.version") ?? "").to_owned()
         ui_source: (cn.client.str_at(v, "ui.source") ?? "").to_owned()
         capabilities: caps
-        update: if offer_of(v, "runeUpdate", false) is .Some(o) { .Some(o) } else { offer_of(v, "update", true) }
+        update: if cn.app.updates.offered(v) is .Some((version, url)) { .Some(Offer { version: version.clone(), url: url.clone() }) } else { .None }
     }
 }
-
-priv fn offer_of(v: std.json.Value, key: str, marked: bool) -> Option<Offer> {
-    let .Some(o) = v.get_view(key) else { return .None }
-    let .Some(version) = cn.client.str_at(o, "version") else { return .None }
-    let .Some(url) = cn.client.str_at(o, "url") else { return .None }
-    if marked && !(cn.client.bool_at(o, "rune") ?? false) && !(cn.client.str_at(o, "tag") is .Some(tag) && tag.starts_with("rune-")) { return .None }
-    .Some(Offer { version: version.to_owned(), url: url.to_owned() })
-}
-
 pub fn Meta.has(m: Meta, capability: str) -> bool { m.capabilities.any { c => c == capability } }
 
 /// `App <v> · UI <v> (<source>)`.

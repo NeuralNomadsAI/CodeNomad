@@ -35,6 +35,7 @@ pub enum Msg {
     Refresh
     Copy
     Download
+    InstallRelease
     Report
     Support
     Feeds { at: ui.Id }
@@ -75,18 +76,10 @@ pub fn update_target(meta: std.json.Value) -> Option<cn.client.settings.server_a
     if cn.client.bool_at(meta, "serverSelfUpdate.supported") == .Some(true) { .Some(.Server) } else { .None }
 }
 
-/// The release the metadata offers this application, and its page. Offers for other applications are left out.
-pub fn release_offer(meta: std.json.Value) -> (Option<str>, Option<str>) {
-    if !known_feed(value(meta, "updateFeed") ?? "") { return (.None, .None) }
-    let offer = if cn.client.bool_at(meta, "update.rune") == .Some(true) || value(meta, "update.channel") == .Some("alpha") {
-        "update"
-    } else if cn.client.bool_at(meta, "runeUpdate.rune") == .Some(true) {
-        "runeUpdate"
-    } else {
-        return (.None, .None)
-    }
-    let url: Option<str> = if value(meta, "$offer.url") is .Some(u) { cn.client.settings.info.release_link(u) } else { .None }
-    (value(meta, "$offer.version"), url)
+/// The release the metadata offers this application, for a feed this build knows.
+pub fn release_offer(meta: std.json.Value) -> Option<(str, str)> {
+    if !known_feed(value(meta, "updateFeed") ?? "") { return .None }
+    cn.app.updates.offered(meta)
 }
 
 priv fn known_feed(feed: str) -> bool { feed == "stable" || feed == "preview" || feed == "alpha" }
@@ -118,13 +111,20 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
             s.opencode = opencode
         }
-        .Refresh => read(mut s, mut fx)
+        .Refresh => {
+            read(mut s, mut fx)
+            fx.act(.Tell { msg: .Updates { msg: .Check } })
+        }
         .Copy => if s.meta is .Some(meta) {
             fx.act(.CopyText { text: report(cx.theme, meta, s.opencode, this_client(), today(cx.now)) })
             fx.act(.Notify { text: cx.theme.tr("settings.info.diagnostics.copied").to_owned() })
         }
-        // Links are copied: nothing can open them yet.
-        .Download => if s.meta is .Some(meta) && release_offer(meta).1 is .Some(url) { fx.act(.CopyText { text: url.clone() }) }
+        .Download => if s.meta is .Some(meta) {
+            let page = if cn.app.updates.shown(cx.release, release_offer(meta)) is .Some((_, url)) { url.clone() } else { "https://github.com/${cn.updater.REPOSITORY}/releases" }
+            fx.act(.OpenUrl { url: page })
+        }
+        .InstallRelease => fx.act(.Tell { msg: .Updates { msg: .Install } })
+        // Links are copied.
         .Report => if s.meta is .Some(meta) {
             fx.act(.CopyText { text: bug_link(meta, s.opencode, .None, this_client()) })
         }
@@ -142,6 +142,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.busy = false
             s.feed_failed = !saved
             read(mut s, mut fx)
+            fx.act(.Tell { msg: .Updates { msg: .Check } })
         }
         .Check => if !s.busy && s.meta is .Some(meta) && update_target(meta) is .Some(target) {
             s.busy = true
@@ -276,15 +277,34 @@ priv fn about(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: ui.View<
     }
 }
 
-priv fn updates(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: ui.View<Msg>) {
+priv fn updates(s: State, cx: cn.app.Cx, meta: std.json.Value, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let own: view cn.app.updates.Release = cx.release
     cn.app.settings.card(mut v, t, "updates", t.tr("settings.info.updates.title")) { mut v =>
-        let (latest, url) = release_offer(meta)
+        let offer = cn.app.updates.shown(own, release_offer(meta))
+        let latest: Option<str> = if offer is .Some((version, _)) {
+            .Some(version.clone())
+        } else if own.current {
+            .Some(t.tr("releases.desktop.current").to_owned())
+        } else {
+            .None
+        }
         row(mut v, t, "settings.info.updates.latest", latest)
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-            if url is .Some(_) {
+            let idle = !s.busy && !s.failed && (own.step == .Idle || own.step == .Failed)
+            if own.installable {
+                cn.app.settings.button(mut v, t, "install", t.tr("releases.desktop.install"), .Primary, idle, .InstallRelease)
+            } else if offer is .Some(_) || own.step == .Failed {
                 cn.app.settings.button(mut v, t, "download", t.tr("settings.info.updates.download"), .Plain, !s.busy && !s.failed, .Download)
             }
             cn.app.settings.button(mut v, t, "refresh", t.tr("settings.info.updates.refresh"), .Plain, !s.loading && !s.busy, .Refresh)
+        }
+        match own.step {
+            .Idle => ()
+            .Checking => cn.app.settings.note(mut v, t, "status", t.tr("releases.desktop.checking"))
+            .Downloading => cn.app.settings.note(mut v, t, "status", t.tr("releases.desktop.downloading"))
+            .Restarting => cn.app.settings.note(mut v, t, "status", t.tr("releases.desktop.restarting"))
+            .Failed => cn.app.settings.problem(mut v, t, "status", t.tr("releases.desktop.failed"))
         }
         if value(meta, "updateFeed") is .Some(feed) && known_feed(feed) {
             cn.app.settings.setting(mut v, t, "feed", t.tr("settings.info.updates.feed")) { mut v =>
@@ -393,7 +413,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         return
     }
     about(s, t, meta, mut v)
-    updates(s, t, meta, mut v)
+    updates(s, cx, meta, mut v)
     cn.app.settings.card(mut v, t, "support", t.tr("settings.info.support.title")) { mut v =>
         cn.app.settings.button(mut v, t, "open", t.tr("settings.info.support.open"), .Plain, true, .Support)
     }

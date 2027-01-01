@@ -1,0 +1,231 @@
+/// This application's own updates: what Settings > Info and the start screen offer, and the install.
+namespace cn.app.updates
+
+pub const READY: bool = true
+const RECHECK_MS: i64 = 900_000
+/// Written beside the programs by `tools/build-windows.ps1`: this folder is a portable install.
+pub const MARKER: str = "codenomad-blood.version"
+
+@derive(Copy, Eq, Show)
+pub enum Step { Idle, Checking, Downloading, Restarting, Failed }
+
+/// What the areas that show updates read, as `Cx.release`.
+pub struct Release {
+    /// The release this build found itself, empty when it found none.
+    pub version: str = ""
+    pub url: str = ""
+    /// It found nothing newer.
+    pub current: bool = false
+    /// It can be installed from here: signed, from a local server, into a replaceable folder.
+    pub installable: bool = false
+    pub step: Step = .Idle
+}
+
+fn Release.duplicate(r: Release) -> Release {
+    Release { version: r.version.clone(), url: r.url.clone(), current: r.current, installable: r.installable, step: r.step }
+}
+
+/// The release to show: the one this build found, else the server's unless the check found none newer.
+pub fn shown(r: Release, meta_offer: Option<(str, str)>) -> Option<(str, str)> {
+    if !r.version.is_empty() { return .Some((r.version.clone(), r.url.clone())) }
+    if r.current { .None } else { meta_offer }
+}
+
+/// The server's `bloodUpdate`, as version and release page. Its other offers are the Rust
+/// application's and are never shown here.
+pub fn offered(meta: std.json.Value) -> Option<(str, str)> {
+    let .Some(offer) = meta.get_view("bloodUpdate") else { return .None }
+    let .Some(version) = cn.client.str_at(offer, "version") else { return .None }
+    let .Some(url) = cn.client.str_at(offer, "url") else { return .None }
+    let .Some(page) = cn.client.settings.info.release_link(url.to_owned()) else { return .None }
+    .Some((version.to_owned(), page))
+}
+
+/// An update is installed only when this computer's own server is asked directly.
+pub fn install_source_allowed(base: str, local_request: Option<bool>) -> bool {
+    !base.contains("/api/backends/") && local_request != .Some(false) &&
+        base.starts_with("http://") && cn.client.loopback_origin(base) is .Some(_)
+}
+
+pub struct State {
+    release: Release = Release {}
+    busy: bool = false
+    /// Asked for while busy.
+    again: bool = false
+    timed: bool = false
+}
+
+pub enum Msg {
+    Check
+    Checked { release: Release }
+    Tick
+    Install
+    /// The install stopped before the restart.
+    Stopped { step: Step }
+    Ready { prepared: cn.updater.Prepared }
+}
+
+pub enum Job { Check, Install { version: str } }
+
+priv fn publish(s: State, mut fx: cn.app.Fx<Msg, Job>) { fx.act(.SetRelease { release: s.release.duplicate() }) }
+
+priv fn check(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if PUBLIC_KEY.is_empty() || cx.backend is .None { return }
+    if s.busy {
+        s.again = true
+        return
+    }
+    s.busy = true
+    s.release.step = .Checking
+    publish(s, mut fx)
+    fx.run(.Check)
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Check => check(mut s, cx, mut fx)
+        .Checked { release } => {
+            s.busy = false
+            s.release = move release
+            publish(s, mut fx)
+            if s.again {
+                s.again = false
+                check(mut s, cx, mut fx)
+            }
+        }
+        .Tick => {
+            check(mut s, cx, mut fx)
+            fx.after(RECHECK_MS, .Tick)
+        }
+        .Install => if !s.busy && s.release.installable {
+            s.busy = true
+            s.release.step = .Downloading
+            publish(s, mut fx)
+            fx.run(.Install { version: s.release.version.clone() })
+        }
+        .Stopped { step } => {
+            s.busy = false
+            s.release.step = step
+            publish(s, mut fx)
+        }
+        .Ready { prepared } => {
+            s.release.step = .Restarting
+            publish(s, mut fx)
+            fx.act(.Restart { prepared })
+        }
+    }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if e is .Online {
+        check(mut s, cx, mut fx)
+        if !s.timed && !PUBLIC_KEY.is_empty() {
+            s.timed = true
+            fx.after(RECHECK_MS, .Tick)
+        }
+    }
+}
+
+pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+priv fn portable_root(version: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if !(std.os.target() is .Windows) { return .None }
+    try {
+        let folder = std.path.parent(std.sys.Process.self_path()?)?.clone()
+        let marker = std.sys.Fs.read_text(std.path.join(folder, MARKER))?
+        if marker.trim() == version { .Some(folder) } else { .None }
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.NotFound {} => .None,
+    }
+}
+
+pub layer Portable: cn.updater.Installation needs { std.sys.Fs, std.sys.Process } {
+    fn installed_root(version: str) -> Option<str> { portable_root(version) }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    provide { cn.updater.Http.Curl(cn.updater.curl_program(), cn.updater.temp_root()), Portable } {
+        match move job {
+            .Check => {
+                cn.updater.cleanup_stale_stages(cn.updater.temp_root(), std.sys.Clock.wall().ns)
+                let release = try { find(b)? } catch { _ => Release { step: .Failed } }
+                tell(.Checked { release })
+            }
+            .Install { version } => try {
+                match find_info(b)? {
+                    .Some((config, info)) if info.version == version => tell(.Ready { prepared: stage(config, move info)? }),
+                    // The offer changed under the user: show the new one.
+                    _ => {
+                        tell(.Stopped { step: .Idle })
+                        tell(.Check)
+                    }
+                }
+            } catch {
+                _ => tell(.Stopped { step: .Failed })
+            }
+        }
+    }
+}
+
+/// The release the saved feed offers this build, when this folder can be replaced from here.
+priv struct Offer { found: cn.updater.Found, allowed: bool }
+
+priv fn offer(b: cn.client.Backend) -> Option<Offer> needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
+    let meta = cn.client.settings.metadata_of(b)?
+    let allowed = install_source_allowed(b.base, cn.client.bool_at(meta, "localRequest")) &&
+        cn.updater.in_place_supported(cn.updater.VERSION)
+    let saved: Option<cn.updater.Feed> = if cn.client.str_at(meta, "updateFeed") is .Some(name) { cn.updater.Feed.parse(name.to_owned()) } else { .None }
+    let source = cn.updater.Source {
+        current_version: cn.updater.VERSION.clone()
+        feed: cn.updater.Feed.resolve(saved, cn.updater.VERSION)
+        repository: std.sys.Env.var("CODENOMAD_GITHUB_REPO") ?? cn.updater.REPOSITORY.clone()
+    }
+    let .Some(found) = cn.updater.discover(source)? else { return .None }
+    .Some(Offer { found, allowed })
+}
+
+priv fn config_for(found: cn.updater.Found) -> Option<cn.updater.Config> {
+    let .Some(target) = cn.updater.current_target() else { return .None }
+    let config = cn.updater.Config {
+        current_version: cn.updater.VERSION.clone()
+        manifest_url: found.manifest_url.clone()
+        public_key: PUBLIC_KEY.clone()
+        target: target.clone()
+    }
+    config.pin(found.candidate)
+    .Some(config)
+}
+
+priv fn find(b: cn.client.Backend) -> Release needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
+    let .Some(o) = offer(b)? else { return Release { current: true } }
+    let release = Release { version: o.found.candidate.version.clone(), url: o.found.release_url.clone() }
+    if config_for(o.found) is .Some(config) {
+        match cn.updater.check(config)? {
+            .UpToDate => return Release { current: true },
+            .Available(_) => release.installable = o.allowed,
+        }
+    }
+    release
+}
+
+/// The verified manifest entry to install, when installing is allowed.
+priv fn find_info(b: cn.client.Backend) -> Option<(cn.updater.Config, cn.updater.Info)> needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
+    let .Some(o) = offer(b)? else { return .None }
+    if !o.allowed { return .None }
+    let .Some(config) = config_for(o.found) else { return .None }
+    match cn.updater.check(config)? {
+        .UpToDate => .None,
+        .Available(info) => .Some((config, info)),
+    }
+}
+
+/// Downloads, verifies and prepares; a failure leaves nothing behind.
+priv fn stage(config: cn.updater.Config, move info: cn.updater.Info) -> cn.updater.Prepared needs { cn.updater.Http, cn.updater.Installation, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.updater.Error, std.sys.IoError } {
+    let staged = cn.updater.download(config, move info, cn.updater.temp_root()) { _ => true }?
+    let folder = staged.directory.clone()
+    errdefer std.sys.Fs.remove_tree(folder) catch { std.sys.IoError { .. } => {} }
+    cn.updater.prepare(staged, cn.updater.LaunchOptions { current_version: cn.updater.VERSION.clone() })?
+}

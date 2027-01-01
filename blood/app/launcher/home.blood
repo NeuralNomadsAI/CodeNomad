@@ -59,10 +59,16 @@ priv fn footer(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         quiet(mut v, t, "discord", "Discord", t.tr("folderSelection.links.discord"), .Visit { url: "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945" })
     }
     if !line.is_empty() { v.text("version", line, muted) }
-    if s.meta.update is .Some(o) {
+    let served: Option<(str, str)> = if s.meta.update is .Some(o) { .Some((o.version.clone(), o.url.clone())) } else { .None }
+    if cn.app.updates.shown(cx.release, served) is .Some((version, url)) {
         v.row("release", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            v.text("offer", t.fill("releases.devUpdateAvailable.message", [("version", o.version.clone())]), muted)
-            quiet(mut v, t, "view", t.tr("releases.devUpdateAvailable.action"), t.tr("releases.devUpdateAvailable.action"), .ViewRelease)
+            let message = t.fill("releases.devUpdateAvailable.message", [("version", version.clone())])
+            v.text("offer", message, muted)
+            if cx.release.installable {
+                quiet(mut v, t, "install", t.tr("releases.desktop.install"), message, .InstallRelease)
+            } else {
+                quiet(mut v, t, "open", t.tr("releases.devUpdateAvailable.action"), message, .OpenRelease { url: url.clone() })
+            }
         }
     }
 }

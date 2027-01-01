@@ -1,0 +1,5 @@
+namespace cn.app.updates
+
+/// The minisign public key releases are signed with, pinned by the build
+/// (`tools/build-windows.ps1`, from `CODENOMAD_UPDATER_PUBKEY`). Empty: nothing is installed.
+pub const PUBLIC_KEY: str = ""

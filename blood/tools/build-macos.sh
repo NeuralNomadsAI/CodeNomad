@@ -16,7 +16,7 @@ for target in cn.app.main.main:codenomad cn.server.main:codenomad-rs; do
   codesign --force --sign - "$exe"
 done
 cp ../images/CodeNomad-Icon.icns "$app/Contents/Resources/AppIcon.icns"
-version=$(sed -n 's/^pub const VERSION: str = "\([0-9.]*\).*/\1/p' server/app.blood)
+version=$(sed -n 's/^pub const VERSION: str = "\([0-9.]*\).*/\1/p' updater/version.blood)
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
