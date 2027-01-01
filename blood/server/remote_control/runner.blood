@@ -123,10 +123,11 @@ priv fn carry_tunnel(app: cn.server.App, storage: Storage, ready: Prepared, list
                 connected = state == .Connected
                 cn.server.devices.set_tunnel(app, .Some(ready.origin.clone()), connected)
                 let at = std.time.format_rfc3339(std.sys.Clock.wall())
-                opened = app.remote_control.manager.with({ mut m => m.opened(generation, ready.identity.hostname, ready.origin, at) })
-                if opened && lease(app).is_owner() {
+                // The local pair record is there before a start can answer; `drop_tunnel` removes it.
+                if lease(app).is_owner() && app.remote_control.manager.with({ mut m => m.wants(generation) }) {
                     cn.server.pair.open_tunnel(app) catch { e => std.sys.Stdio.eprintln("Local pair command unavailable: $e") }
                 }
+                opened = app.remote_control.manager.with({ mut m => m.opened(generation, ready.identity.hostname, ready.origin, at) })
             } else if opened && connected != (state == .Connected) && app.remote_control.manager.with({ mut m => m.wants(generation) }) {
                 connected = state == .Connected
                 cn.server.devices.set_tunnel(app, .Some(ready.origin.clone()), connected)
