@@ -29,7 +29,7 @@ One namespace per area, named after the Rust module: `packages/server-rs/src/git
 ## Rules
 
 - Learn the language first: `blood guide`, then `blood guide` with `language`, `ownership`, `effects`, `traps`, `testing`, `packages` and, for screens, `ui`. The skill is in `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`. A larger working example, with native code, a window and a worker, is `D:\diskitude-blood\src`.
-- Work in your own worktree: `pwsh -NoProfile -File D:\CodeNomad\.codenomad\worktrees\feat-blood\blood\tools\start.ps1 <task>`. Never edit `D:\CodeNomad` itself, another worktree, or a folder another task owns.
+- Work in your own worktree: `pwsh -NoProfile -File D:\CodeNomad\.codenomad\worktrees\feat-blood\blood\tools\start.ps1 <task>`. Never edit `D:\CodeNomad` itself, another worktree, or a folder another task owns. Never use `git stash`: all worktrees share one list, which also holds Pascal's own work; commit instead.
 - Run `blood` only through `blood\tools\bl.ps1` (`check <package folder>`, `test <package folder>`, `test -k <name>`). It keeps memory free for the user. Do not `check .` yourself: landing does it once for everyone. Checks are the shared bottleneck: write a whole module, then check it, and do not start other agents. Never run `cargo`.
 - Land often, at least after each module that checks and passes its tests: commit, then `pwsh -NoProfile -File blood\tools\land.ps1 <your own folder>`, such as `app\files`. The whole test suite takes minutes and runs apart; if it finds yours broken, you are told. The run can be cut at any time; what has not landed is lost.
 - Needing something from another area: use what has landed. Otherwise declare the smallest interface you need in your own area and say so in your report.
