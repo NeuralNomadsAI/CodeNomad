@@ -51,7 +51,7 @@ capture for “Script ran”.
 ## A native job stops during restoration
 
 Check the [headless job](../.github/workflows/rune-native.yml) annotation
-and step times. Its two-hour limit covers setup, native and WebAssembly
+and step times. Its 150-minute limit covers setup, native and WebAssembly
 builds, tests and restoration together. If the job reaches that limit,
 compare the time left when restoration started with a completed run on
 the same OS. Use the last fixture result to identify the first unchecked
