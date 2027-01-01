@@ -82,7 +82,7 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         let panel = html_job(app, p.archive_base64)?
         if !ex.live() { fail Refusal.Disabled }
         if panel.digest != p.digest { fail Refusal.Conflict }
-        let _ = install_html(data, move panel, p.previous_digest.clone())?
+        if install_html(data, move panel, p.previous_digest.clone())? { changed(app, "panelExtensions", std.json.object().finish()) }
         return done("installed")
     }
     if ex.on(.Post, "/api/panel-extensions/inspect") {
@@ -99,6 +99,7 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         if patching != (p.enabled is .Some(_)) { fail Refusal.Invalid }
         if !ex.live() { fail Refusal.Disabled }
         change_html(data, id, p.digest, p.enabled)?
+        changed(app, "panelExtensions", std.json.object().finish())
         return done(if patching { "updated" } else { "removed" })
     }
     if ex.on(.Get, "/api/panel-extensions/:id/panel") {
@@ -128,7 +129,7 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         // Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
         for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
         record.enabled = enable
-        let _ = install_script(data, move record, .Some(p.installed.clone()))?
+        if install_script(data, move record, .Some(p.installed.clone()))? { changed(app, "panelScripts", std.json.object().finish()) }
         let out = std.json.object()
         out.push("installed", std.json.Value.Bool(true))
         out.push("activationHandled", std.json.Value.Bool(true))
@@ -146,9 +147,11 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         if !ex.live() { fail Refusal.Disabled }
         if patching != (p.enabled is .Some(_)) { fail Refusal.Invalid }
         if change_script(data, id, p.digest, p.enabled)? is .Some(removed) {
-            // Its notes go with it, best effort once the store no longer lists it.
+            // Its notes and its plugin's snapshots go with it, best effort once the store no longer lists it.
             try { std.sys.Fs.remove_tree(notes_folder(data, removed.id))? } catch { std.sys.IoError { .. } => {} }
+            if removed.orphan_plugin is .Some(plugin) { app.extensions.snapshots.with({ mut store => store.clear(plugin) }) }
         }
+        changed(app, "panelScripts", std.json.object().finish())
         return done("changed")
     }
     if ex.on(.Post, "/api/panel-scripts/:id/call") {
@@ -163,7 +166,13 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         let pushed = body(mut ex, SNAPSHOT_BYTES + 4096)?
         if !ex.live() { fail Refusal.Disabled }
         let now = now_ms()
-        let (answer, _, _) = app.extensions.snapshots.with({ mut store => push_data(data, mut store, id, pushed.view_of(), now)? })
+        let (answer, plugin, scope) = app.extensions.snapshots.with({ mut store => push_data(data, mut store, id, pushed.view_of(), now)? })
+        // No session id: an invalidation reaches every workspace.
+        let value = std.json.object()
+        value.push("id", std.json.Value.Str(move id))
+        value.push("pluginId", std.json.Value.Str(move plugin))
+        value.push("scope", std.json.Value.Str(scope.label()))
+        changed(app, "panelPluginData", value.finish())
         return .Some(answer)
     }
     if ex.on(.Get, "/api/panel-scripts/:id/sources") {
@@ -181,6 +190,11 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         return .Some(out.finish())
     }
     .None
+}
+
+/// Tells every open interface to read `owner` again.
+priv fn changed(app: cn.server.App, owner: str, value: std.json.Value) needs { cn.server.Machine } {
+    cn.server.publish(app, cn.server.settings.change_event(cn.server.settings.Kind.State, owner, value).encode())
 }
 
 priv fn done(key: str) -> Option<std.json.Value> {
