@@ -1,11 +1,14 @@
 // Fills the isolated trial of try.ps1 with heavy use: a conversation of 2,000 messages with long code and
 // 300 tool calls, 500 conversations in the list, ten projects. The same numbers give the same content.
+// With HEAVY_LARGE set, the main project is one of a year of use: 19,197 sessions, 18,893 of them subagents, in 212 checkouts.
 // try.ps1 runs it twice: once OpenCode answers, then once the server does, to open the projects.
 import fs from "node:fs"
 import path from "node:path"
+import { execFileSync } from "node:child_process"
 
 const { TRY_ROOT: root, TRY_REPO: main, TRY_OPENCODE: opencode, TRY_AUTH: authorization, TRY_SERVER: server, TRY_PASSWORD: password } = process.env
-const MESSAGES = 2000, TOOLS = 300, SESSIONS = 500, TABS = 10, OTHERS = 20
+const large = !!process.env.HEAVY_LARGE
+const MESSAGES = 2000, TOOLS = 300, SESSIONS = large ? 302 : 500, TABS = 10, OTHERS = 20, SUBAGENTS = large ? 18893 : 0, CHECKOUTS = large ? 212 : 1
 const folders = [main, ...Array.from({ length: TABS - 1 }, (_, i) => path.join(root, `project-${String(i + 2).padStart(2, "0")}`))]
 
 async function call(base, headers, method, route, body) {
@@ -81,18 +84,47 @@ async function keep(directory, title, messages, updated) {
   await daemon("POST", "/api/experimental/session/import", { info, messages, location: { directory } })
 }
 
+// Straight into the database: the import takes one session at a time. Each is a copy of a conversation of two messages,
+// under a conversation or, one in ten, under another subagent, in the same checkout.
+async function subagents() {
+  const { DatabaseSync } = await import("node:sqlite")
+  const db = new DatabaseSync(path.join(root, "opencode.db"), { timeout: 30_000 })
+  const all = db.prepare("select s.* from session_v2 s join project p on p.id = s.project_id where p.worktree = ? order by s.id").all(main.replaceAll("\\", "/"))
+  const model = all.find((s) => s.title.endsWith(" 50"))
+  const messages = db.prepare("select * from session_message where session_id = ? order by seq").all(model.id)
+  const insert = (table, row) => db.prepare(`insert into ${table} (${Object.keys(row)}) values (${Object.keys(row).map(() => "?")})`).run(...Object.values(row))
+  db.exec("begin immediate")
+  for (let i = 0; i < SUBAGENTS; i++) {
+    const parent = all[random(i % 10 ? SESSIONS : all.length)], at = now - random(90 * 86400) * 1000
+    const row = { ...model, id: id("ses"), slug: `${model.slug}-${i}`, parent_id: parent.id, directory: parent.directory, path: parent.path, agent: "general",
+      title: `${sentence(5).slice(0, -1)} ${i} (@general subagent)`, time_created: at - 60_000, time_updated: at, time_idle: at }
+    insert("session_v2", row)
+    insert("event_sequence", { aggregate_id: row.id, seq: 20, owner_id: null })
+    for (const m of messages) insert("session_message", { ...m, id: id("msg"), session_id: row.id, time_created: at, time_updated: at })
+    all.push(row)
+  }
+  db.exec("commit")
+  db.close()
+}
+
 for (const folder of folders.slice(1)) {
   fs.mkdirSync(folder)
   fs.writeFileSync(path.join(folder, "README.md"), `# ${path.basename(folder)}\n`)
+}
+const checkouts = [main]
+for (let i = 1; i < CHECKOUTS; i++) {
+  checkouts.push(path.join(main, ".codenomad", "worktrees", `feature-${i}`))
+  execFileSync("git", ["-C", main, "worktree", "add", "-q", "-b", `feature-${i}`, checkouts[i]], { windowsHide: true })
 }
 const { data: first } = await daemon("POST", "/api/session", { title: "template", location: { directory: main } })
 const { data: template } = await daemon("GET", `/api/experimental/session/${first.id}/export`)
 await daemon("DELETE", `/api/session/${first.id}`)
 const heavy = conversation(MESSAGES, TOOLS, now - 60_000)
 const work = []
-for (let i = 1; i < SESSIONS; i++) work.push([main, `${sentence(4).slice(0, -1)} ${i}`, conversation(i < 40 ? 20 : 2, i < 40 ? 4 : 0, now - i * 3600_000), now - i * 3600_000])
+for (let i = 1; i < SESSIONS; i++) work.push([i < 40 ? main : checkouts[i % CHECKOUTS], `${sentence(4).slice(0, -1)} ${i}`, conversation(i < 40 ? 20 : 2, i < 40 ? 4 : 0, now - i * 3600_000), now - i * 3600_000])
 for (const folder of folders.slice(1)) for (let i = 1; i <= OTHERS; i++) work.push([folder, `${path.basename(folder)} ${i}`, conversation(20, 4, now - i * 7200_000), now - i * 7200_000])
 await Promise.all(Array.from({ length: 8 }, async () => { for (let w; (w = work.shift()); ) await keep(...w) }))
 // Last, so the list shows it first.
 await keep(main, "Heavy conversation", heavy, now)
-console.log(`${heavy.length} messages, ${heavy.reduce((n, m) => n + (m.content ?? []).filter((c) => c.type === "tool").length, 0)} tool calls, ${Math.round(JSON.stringify(heavy).length / 1024)} KB; ${SESSIONS} conversations; ${folders.length} projects`)
+if (SUBAGENTS) await subagents()
+console.log(`${heavy.length} messages, ${heavy.reduce((n, m) => n + (m.content ?? []).filter((c) => c.type === "tool").length, 0)} tool calls, ${Math.round(JSON.stringify(heavy).length / 1024)} KB; ${SESSIONS} conversations; ${folders.length} projects; ${SUBAGENTS} subagents; ${CHECKOUTS} checkouts`)

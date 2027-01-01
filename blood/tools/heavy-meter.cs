@@ -18,6 +18,7 @@ public static class Meter {
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int b, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, int[] info, uint usage, out IntPtr bits, IntPtr section, uint offset);
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
@@ -204,6 +205,24 @@ public static class Meter {
         var waits = new List<double>(); foreach (var s in sent) { var f = shown.FindIndex(x => x > s); if (f >= 0) waits.Add(Ms(shown[f] - s)); }
         return (shown.Count * 1000 / spent).ToString("0") + " frames/s; gap " + Spread(gaps) + " ms; input to frame " + Spread(waits) + " ms; " + (used / Math.Max(1, shown.Count)).ToString("0.0") + " ms CPU/frame; " + (used / spent * 100).ToString("0.0") + " % of a core"
             + (traceFailure == null ? "" : " [" + traceFailure + "]");
+    }
+    static volatile bool asking; static Thread asker; static readonly List<double> answers = new List<double>();
+    /// Asks the window every 20 ms whether it still answers, until Answers().
+    public static void Ask() {
+        answers.Clear(); asking = true;
+        asker = new Thread(() => { SetThreadDesktop(desktop); IntPtr r;
+            while (asking) { var t = Stopwatch.StartNew(); SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 0, 60000, out r); answers.Add(t.Elapsed.TotalMilliseconds); Thread.Sleep(20); } }); asker.Start();
+    }
+    /// The longest time without an answer, and the sum of those over 100 ms.
+    public static double[] Answers() { asking = false; asker.Join(); return new[] { Math.Round(answers.Max()), Math.Round(answers.Where(a => a > 100).Sum()) }; }
+    /// The milliseconds until the process rests: under 5 % of a core for two seconds.
+    public static double Rest(int timeout) {
+        var p = Process.GetProcessById(pid); var clock = Stopwatch.StartNew(); double busy = 0;
+        while (clock.ElapsedMilliseconds < timeout && clock.Elapsed.TotalMilliseconds - busy < 2000) {
+            var a = p.TotalProcessorTime; var t = clock.Elapsed.TotalMilliseconds; Thread.Sleep(250); p.Refresh();
+            if ((p.TotalProcessorTime - a).TotalMilliseconds > 0.05 * (clock.Elapsed.TotalMilliseconds - t)) busy = clock.Elapsed.TotalMilliseconds;
+        }
+        return Math.Round(busy);
     }
     public static double Cpu(int length) { var p = Process.GetProcessById(pid); var a = p.TotalProcessorTime; var t = Stopwatch.StartNew(); Thread.Sleep(length); p.Refresh(); return Math.Round((p.TotalProcessorTime - a).TotalMilliseconds / t.Elapsed.TotalMilliseconds * 100, 2); }
 }

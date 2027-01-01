@@ -1,16 +1,18 @@
 # Measures an application under heavy use, from outside and on a hidden desktop: a conversation of 2,000 messages with
 # long code and 300 tool calls, 500 conversations in the list, ten tabs (heavy-fill.mjs writes them in the isolated
 # profile of try.ps1). The same steps and the same meter (heavy-meter.cs) serve the Blood and the Rust application.
-# Usage: pwsh -NoProfile -File blood\tools\heavy.ps1 -App EXE -Server EXE [-Rust] [-Launches 5] [-Minutes 60] [-Out FILE]
+# Usage: pwsh -NoProfile -File blood\tools\heavy.ps1 -App EXE -Server EXE [-Rust] [-Large] [-Launches 5] [-Minutes 60] [-Out FILE]
 #   -Server    the codenomad-rs.exe both applications talk to: a release build, the same for both
 #   -Rust      -App is the Rust application
+#   -Large     the main project has 19,197 sessions, 18,893 of them subagents, and 212 checkouts
 #   -Minutes   minutes of use replayed, one every four seconds or so, for the memory
 #   -Out       a folder for the results and the pictures of each step
 param(
-    [Parameter(Mandatory)] [string] $App, [Parameter(Mandatory)] [string] $Server, [switch] $Rust,
+    [Parameter(Mandatory)] [string] $App, [Parameter(Mandatory)] [string] $Server, [switch] $Rust, [switch] $Large,
     [int] $Launches = 5, [int] $Minutes = 60, [string] $Out = 'R:\cn-tmp\heavy-out'
 )
 $ErrorActionPreference = 'Stop'
+$env:HEAVY_LARGE = $Large ? '1' : ''
 $name = $Rust ? 'rust' : 'blood'
 $root = "R:\cn-tmp\heavy-$name"; $desk = "cn-heavy-$name"
 New-Item -ItemType Directory $Out -Force | Out-Null
@@ -52,7 +54,8 @@ try {
     Note 'content' ((Get-Content "$Out\$name-try.log" | Select-String 'tool calls').Line)
     [Meter]::Open($desk); $null = [Meter]::Attach((Mine).Id, 20000); [Meter]::Resize(1400, 900); $null = [Meter]::Settle('', 1500, 15000)
     Note 'memory on the sign-in screen' (Memory)
-    $null = Sign-In
+    [Meter]::Ask(); $null = Sign-In; $rest = [Meter]::Rest(120000)
+    Note 'first sign-in: until the application rests, ms' $rest; Note 'first sign-in: longest without an answer, then in total, ms' ([Meter]::Answers() -join ' / ')
     if ($Rust) {
         # Blood opens what the server has open; here each project comes from the start screen.
         for ($i = 0; $i -lt 10; $i++) {
@@ -66,20 +69,23 @@ try {
     Note 'memory, ten tabs' (Memory)
     [Meter]::Shot("$Out\$name-tabs.png")
 
-    $window = @(); $sign = @(); $tabs = @(); $openFirst = @(); $openLast = @()
+    $window = @(); $sign = @(); $tabs = @(); $openFirst = @(); $openLast = @(); $rests = @(); $longest = @(); $openHeld = @()
     for ($n = 0; $n -lt $Launches; $n++) {
         # Another conversation is left on screen: the heavy one is then opened cold.
         $null = Click (Point 'Second trial session') 800
         $id = Again; $window += [Meter]::Attach($id, 20000); $s = [Meter]::Settle('', 1000, 15000); $sign += [Math]::Max($s[2], $window[-1])
         [Meter]::Resize(1400, 900); $null = [Meter]::Settle('', 500, 5000)
-        $tabs += (Sign-In)[1]; [Meter]::Shot("$Out\$name-connected.png")
+        [Meter]::Ask(); $s = Sign-In; $tabs += $s[1]; $rests += [Meter]::Rest(120000); $longest += [Meter]::Answers()[0]; [Meter]::Shot("$Out\$name-connected.png")
         if (![Meter]::Find('Heavy conversation', 0)) { 1..4 | ForEach-Object { [Meter]::Send($strip); Start-Sleep -Milliseconds 120 }; $null = Click (Point 'trial-repository') 1500 }
-        $s = Click (Point 'Heavy conversation') 2000; $openFirst += $s[0]; $openLast += $s[1]
+        $at = Point 'Heavy conversation'; [Meter]::Ask(); $s = Click $at 2000; $openHeld += [Meter]::Answers()[0]; $openFirst += $s[0]; $openLast += $s[1]
     }
     [Meter]::Shot("$Out\$name-heavy.png")
     Note 'start: process to window, ms' "$(Median $window) (each: $(($window | ForEach-Object { [int]$_ }) -join ', '))"
     Note 'start: process to a complete sign-in screen, ms' "$(Median $sign) (each: $(($sign | ForEach-Object { [int]$_ }) -join ', '))"
     Note 'start: password accepted to complete screen with tabs, ms' "$(Median $tabs) (each: $(($tabs | ForEach-Object { [int]$_ }) -join ', '))"
+    Note 'start: then until the application rests, ms' "$(Median $rests) (each: $($rests -join ', '))"
+    Note 'start: longest without an answer, ms' "$(Median $longest) (each: $($longest -join ', '))"
+    Note 'open the heavy conversation: longest without an answer, ms' "$(Median $openHeld) (each: $($openHeld -join ', '))"
     Note 'open the heavy conversation: first change, ms' "$(Median $openFirst) (each: $(($openFirst | ForEach-Object { [int]$_ }) -join ', '))"
     Note 'open the heavy conversation: complete, ms' "$(Median $openLast) (each: $(($openLast | ForEach-Object { [int]$_ }) -join ', '))"
     Note 'memory, heavy conversation open' (Memory)
@@ -102,6 +108,7 @@ try {
     $places = 2..8 | ForEach-Object { Point "project-0$_" }; $home_ = Point 'trial-repository'; $heavy = Point 'Heavy conversation'; $top = [int](Point 'Second trial session').Split(',')[1]
     $step = [int](Point 'First trial session').Split(',')[1] - $top
     $step = [Math]::Abs($step); $track = @()
+    if ($Minutes) { [Meter]::Ask() }
     for ($m = 0; $m -lt $Minutes; $m++) {
         $null = Click $places[$m % 7] 120
         foreach ($row in ($m % 18), (($m + 7) % 18)) {
@@ -114,6 +121,8 @@ try {
         if (($m + 1) % 15 -eq 0) { $track += Memory }
     }
     if ($Minutes) {
+        $held = [Meter]::Answers()
+        Note 'longest without an answer while replaying, then in total, ms' ($held -join ' / ')
         [Meter]::Shot("$Out\$name-after.png")
         Note "memory after each quarter of $Minutes minutes replayed" ($track -join ' | ')
         Start-Sleep 20
