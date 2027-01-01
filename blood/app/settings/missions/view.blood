@@ -212,7 +212,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             let rows = s.rows(t, picking.0, picking.1)
             let wanted = std.text.lower(s.search)
             list(mut v) { mut v =>
-                if picking.1 == .Model { cn.app.settings.field(mut v, t, "search", t.tr("modelSelector.search.placeholder"), s.search, true, { move text => .Search { text } }) }
+                if picking.1 == .Model { cn.app.settings.field(mut v, t, "search", t.tr("modelSelector.placeholder.search"), s.search, true, { move text => .Search { text } }) }
                 for i in 0..rows.len() {
                     if !wanted.is_empty() && !std.text.lower(rows[i].name).contains(wanted) { continue }
                     v.col_at("row", i, ui.Box {}) { mut v => cn.app.settings.option(mut v, t, "option", rows[i].name, rows[i].chosen, .Choose { index: i }) }

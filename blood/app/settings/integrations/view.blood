@@ -234,7 +234,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let connected = cx.link == .Online
     let can = s.can_act(connected)
-    cn.app.settings.card(mut v, t, "status", "") { mut v =>
+    cn.app.settings.card(mut v, t, "status", t.tr("settings.nav.integrations")) { mut v =>
         v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             cn.app.settings.button(mut v, t, "refresh", t.tr("integrations.refresh"), .Plain, connected && s.project() && !s.reading && !s.busy, .Refresh)
         }
@@ -246,13 +246,10 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.app.settings.problem(mut v, t, "failed", t.tr(if s.snapshot is .Some(_) { "integrations.error.retry" } else { "integrations.catalogUnavailable" }))
         } else if s.reading || s.stale {
             cn.app.settings.note(mut v, t, "loading", t.tr("rune.loading"))
-        } else if s.snapshot is .Some(x) && x.catalog_state != .Fresh {
-            if x.catalog_state == .Stale && x.fetched_at is .Some(at) {
-                let day: str = at.split("T")[0].clone()
-                cn.app.settings.note(mut v, t, "stale", t.fill("integrations.catalogStale", [("date", day)]))
-            } else {
-                cn.app.settings.problem(mut v, t, "stale", t.tr("integrations.catalogUnavailable"))
-            }
+        } else if s.snapshot is .Some(x) && x.catalog_state == .Stale && x.fetched_at is .Some(at) {
+            // An unavailable catalogue says so in its own card.
+            let day: str = at.split("T")[0].clone()
+            cn.app.settings.note(mut v, t, "stale", t.fill("integrations.catalogStale", [("date", day)]))
         }
         if s.notice is .Some(said) {
             if said.1 { cn.app.settings.problem(mut v, t, "notice", t.tr(said.0)) } else { cn.app.settings.note(mut v, t, "notice", t.tr(said.0)) }

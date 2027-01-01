@@ -32,7 +32,7 @@ pub fn catch_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost
     }
     let now = s.editor.text()
     if changed { amend(mut s, { mut draft => draft.text = now.clone() }) }
-    if (moved || !typed.is_empty()) && s.editor.width > 0.0 { s.editor.layout(f, s.editor.width) }
+    if (moved || !typed.is_empty()) && s.editor.width > 0.0 { cn.app.settings.lay_editor(mut s.editor, f, s.editor.width, TEXT_H - 2.0) }
 }
 
 /// Lays the text field out for its slot. Says whether to draw again.
@@ -48,7 +48,7 @@ pub fn arrange(mut s: State, host: u64, width: f32) -> bool needs { ui.WindowHos
     let f = s.fonts ?? return false
     s.editor.max_h = 320.0
     s.editor.set(d.text)
-    s.editor.layout(f, width - 2.0)
+    cn.app.settings.lay_editor(mut s.editor, f, width - 2.0, TEXT_H - 2.0)
     true
 }
 
@@ -134,7 +134,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             v.col("entry-$i", ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
                 v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     cn.app.settings.line(mut v, t, "title", e.title.clone())
-                    cn.app.settings.button(mut v, t, "edit", t.tr("settings.providers.accounts.edit"), .Plain, true, .Edit { id: e.id.clone() })
+                    cn.app.settings.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, true, .Edit { id: e.id.clone() })
                     cn.app.settings.button(mut v, t, "forget", t.tr("settings.memory.forget"), .Plain, connected, .Forget { id: e.id.clone() })
                 }
                 cn.app.settings.note(mut v, t, "kind", t.tr(kind_key(e.kind)))

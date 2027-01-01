@@ -387,7 +387,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             let shown: str = if s.level.is_empty() { "-" } else { t.tr(level_key(s.level)).to_owned() }
             cn.app.settings.picker(mut v, t, "choice", t.tr("settings.opencode.logLevel.title"), shown, .Levels { at })
         }
-        if s.log_level_failed { cn.app.settings.problem(mut v, t, "level-failed", t.tr("settings.startup.saveError")) }
+        if s.log_level_failed { cn.app.settings.problem(mut v, t, "level-failed", t.tr("settings.preferenceSaveFailed")) }
         cn.app.settings.button(mut v, t, "logs", t.tr("settings.opencode.logs.open"), .Plain, true, .Logs)
     }
     if s.login is .Some(state) {
