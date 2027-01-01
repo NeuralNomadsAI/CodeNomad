@@ -34,10 +34,10 @@ try {
     foreach ($act in @(
         @('open a conversation', 'on:First trial session'), @('open another', 'on:Second trial session'),
         @('Git and its checkouts', 'on:Git'), @('Files', 'on:Files'), @('Missions', 'on:Missions'), @('Status', 'on:Status'),
-        @('the filters', 'on:Search sessions'), @('a search', 'type:queries'), @('the palette', 'key:80+ctrl+shift'), @('a name in it', 'type:review 42')
+        @('the filters', 'on:Search sessions'), @('a search', 'type:queries'), @('the palette', 'key:80+ctrl+shift'), @('a name in it', @('r', 'e', 'v', 'i', 'e', 'w', ' ', '4', '2' | ForEach-Object { "type:$_" }))
     )) {
         Step $act[0] {
-            $said = (Drive 'window:CodeNomad', 'watch', $act[1], 'wait:3000', 'watched').Trim()
+            $said = (Drive (@('window:CodeNomad', 'watch') + $act[1] + @('wait:3000', 'watched'))).Trim()
             Shot ($act[0] -replace '\W+', '-')
             Answers $said $Most
         }

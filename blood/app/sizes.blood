@@ -58,6 +58,26 @@ pub fn main() -> u8 {
         cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
         send(mut r, .Missions { msg: .Read { msg: .Close } })
 
+        // A schedule's conversation is picked among 320.
+        let tab = r.tab().project.tab
+        let mains: Vec<cn.app.state.Session> = []
+        for i in 0..320 { mains.push(cn.app.state.Session { id: "ses_$i", title: "Session $i", updated: 1000 - i }) }
+        r.list(tab, mains)
+        r.tell(tab, .Missions { msg: .Create })
+        r.tell(tab, .Missions { msg: .Form { msg: .Scheduled { on: true } } })
+        r.tell(tab, .Missions { msg: .Form { msg: .Coordinator { existing: true } } })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "320 conversations for a schedule", { mut r => r.tell(tab, .Missions { msg: .Form { msg: .PickSession { anchor: cn.app.testing.at(.Missions) } } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
+        cn.app.update(mut r.app, .ClosePopup { win }, mut ui.Cmds.new<cn.app.Msg>())
+
+        // 300 notices, then their history.
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "300 notices", { mut r => for i in 0..300 { cn.app.update(mut r.app, .In { tab: 0, msg: .Notifications { msg: .Notice { text: "Notice number $i" } } }, mut ui.Cmds.new<cn.app.Msg>()) } })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "their history", { mut r => r.tell(0, .Notifications { msg: .Open }) })
+        cn.app.update(mut r.app, .ClosePopup { win }, mut ui.Cmds.new<cn.app.Msg>())
+
+        // 300 conversations with a text not sent.
+        for i in 0..300 { r.app.tabs[0].composer.slots.push(cn.app.composer.Slot { session: "ses_$i", draft: cn.app.composer.Draft { text: "Not sent yet, $i" } }) }
+        said(mut r, mut sh, host, "a word elsewhere, 300 drafts", "session.text.delta", "ses_9", ",\"assistantMessageID\":\"msg_9\",\"ordinal\":0,\"delta\":\"word \"")
         let recents: Vec<cn.app.launcher.Recent> = []
         for i in 0..200 { recents.push(cn.app.launcher.Recent { path: "/repo/demo/.codenomad/worktrees/feature-$i", at: 1 }) }
         cn.app.sidebar.timing.one(mut r, mut sh, host, "a new tab", { mut r => cn.app.update(mut r.app, .Run { win, id: "new-instance" }, mut ui.Cmds.new<cn.app.Msg>()) })
