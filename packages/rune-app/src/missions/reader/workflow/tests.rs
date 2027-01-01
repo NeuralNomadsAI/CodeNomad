@@ -53,6 +53,7 @@ fn summary(id: &str, parent_id: Option<&str>, title: &str) -> Summary {
         revision: 3,
         finish_sequence: None,
         task_count: Some(1),
+        waiting_input: false,
     }
 }
 

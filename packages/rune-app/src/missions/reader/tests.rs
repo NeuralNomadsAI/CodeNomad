@@ -68,6 +68,7 @@ pub(super) fn header_with_reports(
             "excerpt": "Fixture excerpt",
             "template": "custom",
             "status": "active",
+            "openPass": true,
             "coordinatorSessionId": "ses_fixture",
             "revision": revision,
             "bodies": bodies,

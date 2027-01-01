@@ -5,6 +5,7 @@ mod profiles;
 mod reattach;
 mod stuck_jobs;
 mod takeover;
+mod unattended;
 mod workflow;
 
 use crate::*;
@@ -972,6 +973,8 @@ fn run(stalled: i64) -> Running {
         failures: 0,
         waits: false,
         own: true,
+        unattended: false,
+        blocked_only: false,
     }
 }
 

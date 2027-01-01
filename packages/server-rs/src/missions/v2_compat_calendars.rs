@@ -25,8 +25,7 @@ pub(super) struct AutomationLive {
 }
 
 fn calendar_id_valid(value: &str) -> bool {
-    (3..=100).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    (3..=100).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 pub(super) fn calendar_view_id(doc: &Value) -> Option<&str> {
@@ -236,10 +235,7 @@ fn canonical_schedule_key(sched: &Value, default_directory: Option<&str>, includ
     let mut out = BTreeMap::new();
     for (k, v) in obj {
         if v.is_null()
-            || matches!(
-                k.as_str(),
-                "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome"
-            )
+            || matches!(k.as_str(), "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome")
             || (!include_identity && matches!(k.as_str(), "id" | "name"))
         {
             continue;
@@ -251,10 +247,8 @@ fn canonical_schedule_key(sched: &Value, default_directory: Option<&str>, includ
             "conditions" => {
                 let arr = v.as_array()?;
                 if !arr.is_empty() {
-                    let mut conds: Vec<String> = arr
-                        .iter()
-                        .map(|c| canonical_condition(c, default_directory))
-                        .collect::<Option<Vec<_>>>()?;
+                    let mut conds: Vec<String> =
+                        arr.iter().map(|c| canonical_condition(c, default_directory)).collect::<Option<Vec<_>>>()?;
                     conds.sort_unstable();
                     out.insert("conditions".into(), json!(conds));
                 }
@@ -280,17 +274,13 @@ pub(super) fn schedules_equal(
     if stored.len() != rebuilt.len() || stored.is_empty() {
         return false;
     }
-    let Some(mut stored_keys) = stored
-        .iter()
-        .map(|s| canonical_schedule_key(s, default_directory, true))
-        .collect::<Option<Vec<_>>>()
+    let Some(mut stored_keys) =
+        stored.iter().map(|s| canonical_schedule_key(s, default_directory, true)).collect::<Option<Vec<_>>>()
     else {
         return false;
     };
-    let Some(mut rebuilt_keys) = rebuilt
-        .iter()
-        .map(|s| canonical_schedule_key(s, default_directory, true))
-        .collect::<Option<Vec<_>>>()
+    let Some(mut rebuilt_keys) =
+        rebuilt.iter().map(|s| canonical_schedule_key(s, default_directory, true)).collect::<Option<Vec<_>>>()
     else {
         return false;
     };
@@ -391,24 +381,14 @@ fn clean_failure_text(raw: &str) -> Option<String> {
     }
     let mut chars = normalized.chars();
     let bounded: String = chars.by_ref().take(CALENDAR_HISTORY_DETAIL_MAX_CHARS).collect();
-    if chars.next().is_some() {
-        Some(format!("{bounded}…"))
-    } else {
-        Some(bounded)
-    }
+    if chars.next().is_some() { Some(format!("{bounded}…")) } else { Some(bounded) }
 }
 
 fn run_failure_detail(outcome: &str, run: &Value) -> Option<String> {
-    if !matches!(
-        outcome,
-        "failed" | "interrupted" | "ended-without-report" | "not-started"
-    ) {
+    if !matches!(outcome, "failed" | "interrupted" | "ended-without-report" | "not-started") {
         return None;
     }
-    run["summary"]
-        .as_str()
-        .and_then(clean_failure_text)
-        .or_else(|| run["error"].as_str().and_then(clean_failure_text))
+    run["summary"].as_str().and_then(clean_failure_text).or_else(|| run["error"].as_str().and_then(clean_failure_text))
 }
 
 fn project_last_state(
@@ -572,6 +552,9 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     }
     if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
         mission["parentID"] = json!(parent_id);
+    }
+    if doc["unattended"] == true {
+        mission["unattended"] = json!(true);
     }
     let mut view = json!({
         "id": view_id,

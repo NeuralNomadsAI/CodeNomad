@@ -39,6 +39,12 @@ fn header(mission: &Mission, passes: &[Pass], canonical: &str) -> Value {
     if let Some(session) = coordinator.or_else(|| open.map(|pass| session_id(&pass.id))) {
         header["sessionID"] = json!(session);
     }
+    if mission.unattended {
+        header["unattended"] = json!(true);
+    }
+    if open.is_some_and(|pass| pass.paused == Some(PauseReason::WaitingInput)) {
+        header["waitingInput"] = json!(true);
+    }
     header
 }
 
@@ -152,6 +158,7 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
                 Some(PauseReason::Interrupted) => "interrupted",
                 Some(PauseReason::Stalled) => "stalled",
                 Some(PauseReason::Failed) => "error",
+                Some(PauseReason::WaitingInput) => "waiting_input",
             },
             "turns": store.sent_turns(&pass.id)?,
         });

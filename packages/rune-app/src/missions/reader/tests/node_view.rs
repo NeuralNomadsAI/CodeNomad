@@ -407,6 +407,7 @@ fn sub_mission_expands_inline_and_navigates_with_breadcrumbs() {
                 revision: 5,
                 finish_sequence: None,
                 task_count: Some(1),
+                waiting_input: false,
             },
             Summary {
                 id: "msn_child".into(),
@@ -420,6 +421,7 @@ fn sub_mission_expands_inline_and_navigates_with_breadcrumbs() {
                 revision: 3,
                 finish_sequence: None,
                 task_count: Some(1),
+                waiting_input: false,
             },
         ];
         panel.detail.observe("msn_1", 5);

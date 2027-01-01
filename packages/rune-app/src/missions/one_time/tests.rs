@@ -37,6 +37,7 @@ fn summary(id: &str, title: &str, revision: u64) -> Summary {
         revision,
         finish_sequence: None,
         task_count: Some(1),
+        waiting_input: false,
     }
 }
 
@@ -121,4 +122,41 @@ fn edit_panel(http: &Http) -> Panel {
         false,
     );
     panel
+}
+
+#[test]
+fn unattended_create_and_edit_drafts_only_send_changes() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.one_time.open_create();
+        let crate::missions::one_time::Mode::Create(draft) = panel.one_time.mode.as_mut().unwrap()
+        else {
+            panic!("expected create mode");
+        };
+        draft.objective = rune::edit::TextEdit::new("Run nightly audit");
+        assert!(!draft.unattended);
+        let first = draft.build_request().unwrap();
+        assert_eq!(first.unattended, None);
+        draft.unattended = true;
+        let second = draft.build_request().unwrap();
+        assert_eq!(second.unattended, Some(true));
+        assert_ne!(first.request_id, second.request_id);
+
+        let mut edit_p = edit_panel(&http);
+        let snap = detail_snapshot("msn_1", "project", "Alpha", 4, None);
+        let crate::missions::one_time::Mode::Edit(edit) = edit_p.one_time.mode.as_mut().unwrap()
+        else {
+            panic!("expected edit mode");
+        };
+        edit.populate(&snap.header.root, &edit_p.one_time.prefs);
+        edit.form.objective = rune::edit::TextEdit::new("Ship parity");
+        edit.bodies_ready = true;
+        edit.loading_bodies = false;
+        assert!(!edit.initial_unattended);
+        assert_eq!(edit.build_request().unwrap().unattended, None);
+        edit.form.unattended = true;
+        assert_eq!(edit.build_request().unwrap().unattended, Some(true));
+    });
 }

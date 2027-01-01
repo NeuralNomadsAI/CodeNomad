@@ -13,6 +13,7 @@ mod playbooks;
 mod recovery;
 mod step_edit;
 mod summaries;
+mod workflow_control;
 pub use activity::{ActorState, MissionQuestion, RequestIdentity};
 pub use calendars::{
     CalendarAction, CalendarConfiguration, CalendarLast, CalendarLastOutcome, CalendarLaunch,
@@ -54,3 +55,7 @@ pub use playbooks::{
 };
 pub use recovery::RecoveryOutcome;
 pub use step_edit::{UpdateStepOutcome, UpdateStepRequest};
+pub use workflow_control::{
+    MAX_WORKFLOW_CONTROL_MESSAGE_UTF16, WorkflowControlAction, WorkflowControlOutcome,
+    WorkflowControlRequest,
+};

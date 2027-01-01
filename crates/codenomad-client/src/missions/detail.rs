@@ -63,6 +63,12 @@ pub struct Header {
     coordinator_sync_pending: bool,
     #[serde(default)]
     has_recorded_session: bool,
+    #[serde(default)]
+    unattended: bool,
+    #[serde(default)]
+    waiting_input: bool,
+    #[serde(default)]
+    open_pass: bool,
     autonomy: Option<Autonomy>,
     edit: Option<EditConfiguration>,
     #[serde(default)]
@@ -117,6 +123,8 @@ pub struct EditConfiguration {
     pub in_progress: bool,
     #[serde(default)]
     pub has_enabled_rule: bool,
+    #[serde(default)]
+    pub unattended: bool,
     pub launch: Option<CalendarLaunch>,
 }
 
@@ -172,6 +180,18 @@ impl Header {
 
     pub fn has_recorded_session(&self) -> bool {
         self.has_recorded_session
+    }
+
+    pub fn unattended(&self) -> bool {
+        self.unattended
+    }
+
+    pub fn waiting_input(&self) -> bool {
+        self.waiting_input
+    }
+
+    pub fn has_open_pass(&self) -> bool {
+        self.open_pass
     }
 
     pub fn project_canonical(&self) -> &str {

@@ -1,7 +1,7 @@
 //! Interactive `NodeGraph` view of a Mission with loop grouping, sub-Missions, camera bar, and
 //! responsive `SplitPane` inspector drawer.
 use super::{
-    super::{detail::Snapshot, directory::Panel, task_rows::OpenTask},
+    super::{detail::Snapshot, directory::Panel, questions::OpenQuestion, task_rows::OpenTask},
     ReaderTarget,
     view::Scoped,
     workflow::{
@@ -88,6 +88,7 @@ pub(super) fn graph_body<S: 'static>(
     graph_lens: impl for<'a> Fn(&'a mut S, &Rc<()>) -> &'a mut WorkflowGraphState + 'static,
     viewport: [f32; 2],
     open_conversation: Option<OpenTask<S>>,
+    open_question: Option<OpenQuestion<S>>,
     scoped: &Scoped<S>,
 ) -> El {
     if snapshot.tasks.shown().is_empty() && panel.detail.failed && !panel.detail.busy() {
@@ -240,6 +241,7 @@ pub(super) fn graph_body<S: 'static>(
         snapshot,
         mission_id,
         open_conversation.as_ref(),
+        open_question.as_ref(),
         scoped,
     );
     let canvas_viewport = WORKFLOW_METRICS.canvas_viewport(

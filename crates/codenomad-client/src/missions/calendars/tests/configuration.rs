@@ -122,6 +122,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
             coordinator_session_id: None,
             parent_id: None,
             launch: None,
+            unattended: None,
         },
         directory: None,
         paused: None,

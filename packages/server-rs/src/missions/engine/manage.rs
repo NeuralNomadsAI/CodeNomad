@@ -96,7 +96,8 @@ fn translate(input: &Value, session: &str) -> Result<Value, String> {
                 }
                 continue;
             }
-            "action" | "graceful" | "title" | "objective" | "notes" | "profiles" | "start" | "offset" => name,
+            "action" | "graceful" | "message" | "title" | "objective" | "notes" | "profiles" | "start" | "offset"
+            | "unattended" => name,
             _ => return Err(format!("Unknown field {name}")),
         };
         if value.is_null() {
@@ -123,6 +124,7 @@ fn summary(mission: &Value) -> Value {
         ("summary", "summary"),
         ("taskCount", "taskCount"),
         ("schedules", "calendar"),
+        ("unattended", "unattended"),
         ("updatedAt", "updatedAt"),
     ];
     let fields = kept.iter().filter(|(field, _)| !mission[*field].is_null());
@@ -171,7 +173,8 @@ pub(super) fn all_tools() -> Value {
                 "calendar": calendar,
                 "parent": text("Parent Mission ID (empty = none)"),
                 "start": { "type": "boolean", "description": "Start now" },
-                "here": { "type": "boolean", "description": "Coordinate in this chat" }
+                "here": { "type": "boolean", "description": "Coordinate in this chat" },
+                "unattended": { "type": "boolean", "description": "Pause as waiting for user input instead of stalling when unattended" }
             } }
         }),
         json!({
@@ -187,7 +190,8 @@ pub(super) fn all_tools() -> Value {
                 "profiles": { "type": "object", "description": "Same shape as create.profiles" },
                 "calendar": { "type": "array", "items": { "type": "object" }, "description": "Replaces whole schedule (same rule shape as create.calendar)" },
                 "parent": text("Parent Mission ID (empty clears)"),
-                "calendar_enabled": { "type": "boolean", "description": "Pause/resume calendar" }
+                "calendar_enabled": { "type": "boolean", "description": "Pause/resume calendar" },
+                "unattended": { "type": "boolean", "description": "Pause as waiting for user input instead of stalling when unattended" }
             } }
         }),
         json!({
@@ -197,7 +201,8 @@ pub(super) fn all_tools() -> Value {
                 "mission": text("Mission ID"),
                 "action": { "type": "string", "enum": ["start", "pause", "resume", "stop", "delete"] },
                 "conversations": { "type": "boolean", "description": "delete: also delete spawned chats (except caller)" },
-                "graceful": { "type": "boolean", "description": "pause: wait for running work" }
+                "graceful": { "type": "boolean", "description": "pause: wait for running work" },
+                "message": text("start/resume: answer or rerun instruction (max 8000 UTF-16 units)")
             } }
         }),
     ];

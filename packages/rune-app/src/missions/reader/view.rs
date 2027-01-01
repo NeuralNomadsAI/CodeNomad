@@ -76,6 +76,7 @@ pub(crate) fn view<S: 'static>(
         move |s: &mut S, _| owner(s).0.expect("test panel").reader.workflow_graph_mut(),
         [900.0, 600.0],
         None,
+        None,
         on_close,
     )
 }
@@ -91,6 +92,7 @@ pub(crate) fn view_with_open<S: 'static>(
     + 'static,
     viewport: [f32; 2],
     open_conversation: Option<OpenTask<S>>,
+    open_question: Option<crate::missions::questions::OpenQuestion<S>>,
     on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
     let Some(target) = panel.reader.target() else {
@@ -181,6 +183,7 @@ pub(crate) fn view_with_open<S: 'static>(
             graph_lens,
             viewport,
             open_conversation,
+            open_question,
             &scoped,
         ));
     }

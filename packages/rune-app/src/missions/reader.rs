@@ -102,7 +102,7 @@ impl Reader {
 
     pub(super) fn poll_workflow_actions(
         &mut self,
-    ) -> (bool, workflow::step_edit::StepEditEffect, bool) {
+    ) -> (bool, workflow::step_edit::StepEditEffect, Option<String>) {
         self.workflow.poll_actions()
     }
 

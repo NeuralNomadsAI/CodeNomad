@@ -50,6 +50,7 @@ fn summary(id: &str, status: Status, run_state: Option<RunState>) -> Summary {
         revision: 1,
         finish_sequence: None,
         task_count: Some(0),
+        waiting_input: false,
     }
 }
 
@@ -924,4 +925,31 @@ fn new_calendar_build_request_preserves_parent_id_and_uses_native_task_mode() {
     let wire = serde_json::to_value(&req).unwrap();
     assert_eq!(wire["configuration"]["parentID"], "msn_parent_42");
     assert_eq!(wire["configuration"]["taskMode"], "native");
+    assert!(wire["configuration"].get("unattended").is_none());
+
+    draft.unattended = true;
+    let enabled = draft
+        .calendar
+        .as_ref()
+        .expect("new calendar")
+        .build_request(draft)
+        .expect("valid calendar save request");
+    assert_eq!(enabled.configuration.unattended, Some(true));
+
+    let mut value = calendar_json(
+        "cal_unattended",
+        json!({ "version": 2, "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }] }),
+        false,
+        None,
+        vec![],
+    );
+    value["mission"]["unattended"] = json!(true);
+    let view = decode_calendar(value);
+    let mut ed = CalendarEditor::from_view(&view);
+    assert!(ed.unattended);
+    let unchanged = ed.build_request().unwrap();
+    assert_eq!(unchanged.configuration.unattended, None);
+    ed.unattended = false;
+    let toggled = ed.build_request().unwrap();
+    assert_eq!(toggled.configuration.unattended, Some(false));
 }

@@ -25,7 +25,7 @@ Si CodeNomad no puede confirmar una creación, elige **Comprobar estado** antes 
 La lista muestra primero las Misiones más recientes; usa **Filtrar misiones** para encontrar una. Haz clic en una Misión para ver sus tareas. Con ella seleccionada:
 
 - **Resumen** muestra lo conseguido, los obstáculos y el informe final del coordinador.
-- **Vista de nodos**, arriba del resumen, muestra la Misión, las tareas, los bucles y las submisiones en un grafo desplazable y ampliable (arrastrar, **Zoom por área** con Mayús+arrastrar, **Ajustar grafo**). La barra superior incluye **Copiar Mermaid** y **Exportar SVG**. Los bucles de varias rondas alternan entre **Plegada** y **Desplegada**; las submisiones se expanden en el mismo grafo o se abren con ruta de navegación. Haz clic en un nodo para ver estado, veredicto, perfil e instrucción exacta en el panel lateral o inferior, editar los próximos pasos (título, instrucción y rol) o enviar una instrucción breve al coordinador; Enter o doble clic abre la página completa de la tarea.
+- **Vista de nodos**, arriba del resumen, muestra la Misión, las tareas, los bucles y las submisiones en un grafo desplazable y ampliable (arrastrar, **Zoom por área** con Mayús+arrastrar, **Ajustar grafo**). La barra superior incluye **Copiar Mermaid** y **Exportar SVG**. Los bucles de varias rondas alternan entre **Plegada** y **Desplegada**; las submisiones se expanden en el mismo grafo o se abren con ruta de navegación. Haz clic en un nodo para ver estado, veredicto, perfil e instrucción exacta en el panel lateral o inferior, editar los próximos pasos (título, instrucción y rol), responder solicitudes pendientes (**Responder**), desbloquear y reanudar con un mensaje, volver a ejecutar pasos completados o fallidos, o enviar una instrucción breve al coordinador; Enter o doble clic abre la página completa de la tarea.
 - **Abrir conversación** muestra el coordinador. Ahí puedes escribirle.
 - En una tarea, elige **Abrir la conversación de la tarea**.
 
@@ -38,6 +38,8 @@ Si la lista no carga, elige **Reintentar**.
 Una Misión no te hace preguntas sobre la marcha, salvo que su **Objetivo** o sus **Notas** lo pidan. El coordinador decide y al final te cuenta las decisiones importantes.
 
 Sus agentes pueden necesitar aun así un [permiso](permissions.md). Selecciona la Misión o la tarea que espera para abrir la solicitud y respóndela.
+
+Con el **Modo desatendido** activado (en el editor de Misión o programación), un permiso o formulario abierto pausa la Misión a la espera de respuesta sin interrumpir a sus agentes y la reanuda automáticamente al responder (salvo pausa manual). Si solo queda trabajo bloqueado, espera tu decisión en el panel con **Desbloquear y reanudar**.
 
 Una tarea de decisión indica si decidiste tú o el coordinador. Selecciónala para leer el resultado y las pruebas.
 

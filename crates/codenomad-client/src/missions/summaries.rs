@@ -40,6 +40,8 @@ struct Row {
     session_id: Option<String>,
     revision: u64,
     updated_at: f64,
+    #[serde(default)]
+    waiting_input: bool,
 }
 
 impl Backend {
@@ -138,6 +140,7 @@ fn summary(row: Row) -> Summary {
         revision: row.revision.min(JS_MAX),
         finish_sequence: (status == Status::Completed && passes > 0).then_some(passes),
         task_count: Some(row.steps),
+        waiting_input: row.waiting_input,
         id: row.id,
     }
 }

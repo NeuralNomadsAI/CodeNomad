@@ -351,6 +351,7 @@ impl Panel {
                 revision: 0,
                 finish_sequence: None,
                 task_count: None,
+                waiting_input: false,
             });
         }
     }

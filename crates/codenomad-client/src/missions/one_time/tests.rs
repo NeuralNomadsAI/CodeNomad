@@ -28,6 +28,7 @@ fn create_request_validates_fields_and_compare_distinct_models() {
         task_mode: Some(TaskMode::Native),
         directory: None,
         parent_id: None,
+        unattended: None,
     };
     req.validate().unwrap();
     let raw_root = serde_json::to_value(&req).unwrap();

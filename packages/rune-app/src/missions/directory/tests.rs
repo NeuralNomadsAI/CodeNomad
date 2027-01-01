@@ -69,6 +69,7 @@ pub(super) fn summary(id: &str, title: &str) -> Summary {
         revision: 0,
         finish_sequence: None,
         task_count: None,
+        waiting_input: false,
     }
 }
 

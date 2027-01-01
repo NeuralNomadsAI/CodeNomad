@@ -1,10 +1,9 @@
 //! Answers the application for the Missions of this server: the methods and shapes behind every route and view.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, StepEdit, Store, Trigger,
-    check, check_execution, choices_from_partial_json, continue_text, document, known_playbook, listed,
-    merge_partial_coordinator, merge_partial_profiles, partial_touches_roles, resolve_profiles, session_id,
-    validate_choices,
+    Edit, Execution, Mission, NewMission, PauseReason, ProfileChoices, Profiles, Rule, StepEdit, Store, Trigger, check,
+    check_execution, choices_from_partial_json, document, known_playbook, listed, merge_partial_coordinator,
+    merge_partial_profiles, partial_touches_roles, resolve_profiles, session_id, validate_choices,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,8 +11,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::{
-    Record, changes, guide, now, observe,
+    Record, changes, guide, now,
     project_scope::{ProjectScope, filter_owned_missions, owns_mission},
+    rpc_control,
     stop::{interrupt, send},
     sync_profile, with,
 };
@@ -44,6 +44,8 @@ struct Create {
     start: Option<bool>,
     #[serde(default)]
     schedules: Vec<Rule>,
+    #[serde(default)]
+    unattended: bool,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +65,7 @@ struct Update {
     preserve_unchanged_profiles: bool,
     schedules: Option<Vec<Rule>>,
     schedule_enabled: Option<bool>,
+    unattended: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -143,13 +146,17 @@ impl Request<'_> {
                         self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true)
                             .await
                     }
-                    "control" => match input["action"].as_str() {
-                        Some("start") => self.start(id).await,
-                        Some("pause") => self.pause(mission, input["graceful"] == true).await,
-                        Some("resume") => self.resume(mission).await,
-                        Some("stop") => self.stop(mission).await,
-                        _ => Err(error(Status::BAD_REQUEST, "Invalid Mission control action")),
-                    },
+                    "control" => {
+                        let action = input["action"].as_str().unwrap_or_default();
+                        let message = rpc_control::parse_control_message(&input, action)?;
+                        match action {
+                            "start" => self.start(id, message).await,
+                            "pause" => self.pause(mission, input["graceful"] == true).await,
+                            "resume" => self.resume(mission, message).await,
+                            "stop" => self.stop(mission).await,
+                            _ => Err(error(Status::BAD_REQUEST, "Invalid Mission control action")),
+                        }
+                    }
                     _ => Err(error(Status::NOT_FOUND, "Unknown Mission operation")),
                 }
             }
@@ -341,6 +348,7 @@ impl Request<'_> {
             directory: self.opened.dir.clone(),
             session: input.session,
             calendar: input.schedules,
+            unattended: input.unattended,
         };
         let scheduled = new.calendar.iter().any(|rule| rule.enabled);
         let start = input.start.unwrap_or(!scheduled);
@@ -502,6 +510,7 @@ impl Request<'_> {
                 calendar: input.schedules,
                 suspended: input.schedule_enabled.map(|enabled| !enabled),
                 parent,
+                unattended: input.unattended,
             };
             store.edit(&changed, seen, &edit, now())
         })
@@ -531,11 +540,11 @@ impl Request<'_> {
         Ok(json!({ "affectedIDs": [id.clone()], "mission": self.read(id).await? }))
     }
 
-    async fn start(&self, id: String) -> Reply {
+    async fn start(&self, id: String, message: Option<String>) -> Reply {
         let (seen, started) = (self.seen, id.clone());
         self.with(move |store| {
             store.at_revision(&started, seen)?;
-            store.open_pass(&started, &manual(), now())
+            store.open_pass_with_note(&started, &manual(), message, now())
         })
         .await?;
         self.affected(id).await
@@ -552,8 +561,8 @@ impl Request<'_> {
                     return Ok(None);
                 };
                 let current = store.mission(&id)?;
-                let active =
-                    current.status == codenomad_missions::Status::Running || pass.paused == Some(PauseReason::Graceful);
+                let active = current.status == codenomad_missions::Status::Running
+                    || matches!(pass.paused, Some(PauseReason::Graceful | PauseReason::WaitingInput));
                 if !active {
                     store.pause_and_halt(&pass.id, reason, false, now())?;
                     return Ok(None);
@@ -574,52 +583,10 @@ impl Request<'_> {
     }
 
     /// Resumes a Mission, and the sub-Missions paused with it.
-    async fn resume(&self, mission: Mission) -> Reply {
-        let (seen, id, session) = (self.seen, mission.id.clone(), mission.session);
-        let known = id.clone();
-        let mut passes = self
-            .with(move |store| match store.current_pass(&known)? {
-                Some(pass) => Ok([store.held(&pass.id)?, vec![(pass.id, session)]].concat()),
-                None => Ok(vec![]),
-            })
-            .await?;
-        // The stop that follows the pause would pause each of them again: the turn owed for it is saved with the resume.
-        let mut stops = Vec::new();
-        for (pass, session) in passes.drain(..) {
-            let stop = match &session {
-                Some(session) => {
-                    let cancel = tokio_util::sync::CancellationToken::new();
-                    match observe::latest_stop(self.app, &self.opened.endpoint, &cancel, session).await {
-                        Ok(stop) => stop,
-                        // The engine then closes the pass and says so.
-                        Err(observe::Unread::Gone) => None,
-                        Err(_) => return Err(error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable")),
-                    }
-                }
-                None => None,
-            };
-            stops.push((pass, session, stop));
-        }
-        self.with(move |store| {
-            store.at_revision(&id, seen)?;
-            let Some(open) = store.current_pass(&id)? else {
-                return store.suspend(&id, false, now());
-            };
-            // The Mission comes last: after a crash it is still paused, and resuming it again finishes the job.
-            let held = store.held(&open.id)?;
-            for (pass, session, stop) in &stops {
-                if *pass != open.id && !held.iter().any(|(held, _)| held == pass) {
-                    continue;
-                }
-                let owed = stop.as_ref().zip(session.as_ref());
-                let owed =
-                    owed.map(|(stop, session)| Owed { session, stop: &stop.id, text: continue_text(0), failures: 0 });
-                store.resume(pass, owed.as_ref(), now())?;
-            }
-            Ok(())
-        })
-        .await?;
-        self.affected(mission.id).await
+    async fn resume(&self, mission: Mission, message: Option<String>) -> Reply {
+        let id = mission.id.clone();
+        rpc_control::resume(self.app, &self.opened.endpoint, self.record, self.seen, mission, message).await?;
+        self.affected(id).await
     }
 
     async fn stop(&self, mission: Mission) -> Reply {
@@ -713,7 +680,7 @@ fn check_conditions(rules: &[Rule]) -> Result<(), Error> {
     conditions.try_for_each(|condition| signals::check(condition).map_err(|why| error(Status::BAD_REQUEST, &why)))
 }
 
-fn refused(err: codenomad_missions::Error) -> Error {
+pub(super) fn refused(err: codenomad_missions::Error) -> Error {
     use codenomad_missions::Error as E;
     let message = err.to_string();
     let coded = |status, code: &str| (status, axum::Json(json!({ "error": message, "code": code })));

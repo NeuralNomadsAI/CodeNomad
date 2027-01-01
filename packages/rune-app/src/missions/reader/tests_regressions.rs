@@ -165,6 +165,7 @@ fn summary_row(id: &str, title: &str) -> Summary {
         revision: 1,
         finish_sequence: None,
         task_count: None,
+        waiting_input: false,
     }
 }
 

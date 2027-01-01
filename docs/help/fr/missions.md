@@ -25,7 +25,7 @@ Si CodeNomad ne peut pas confirmer une création, choisissez **Vérifier l’ét
 La liste montre les Missions les plus récentes d’abord ; utilisez **Filtrer les missions** pour en trouver une. Cliquez sur une Mission pour voir ses tâches. Une fois sélectionnée :
 
 - **Résumé** montre ce qui a été accompli, les obstacles et le rapport final du coordinateur.
-- **Vue nodale**, en haut du résumé, affiche la Mission, les tâches, les boucles et les sous-Missions dans un graphe zoomable et déplaçable (glisser, **Zoom par zone** avec Maj+glisser, **Recadrer**). L’en-tête permet de **Copier Mermaid** ou d’**Exporter SVG**. Les boucles à plusieurs tours passent de **Repliée** à **Dépliée** ; les sous-Missions se déplient sur place ou s’ouvrent avec fil d’Ariane. Cliquez sur un nœud pour lire état, verdict, profil et message d’assignation exact dans le tiroir latéral ou inférieur, modifier une étape à venir (titre, consigne et rôle) ou envoyer une consigne au coordinateur ; Entrée ou double-clic ouvre la page complète de la tâche.
+- **Vue nodale**, en haut du résumé, affiche la Mission, les tâches, les boucles et les sous-Missions dans un graphe zoomable et déplaçable (glisser, **Zoom par zone** avec Maj+glisser, **Recadrer**). L’en-tête permet de **Copier Mermaid** ou d’**Exporter SVG**. Les boucles à plusieurs tours passent de **Repliée** à **Dépliée** ; les sous-Missions se déplient sur place ou s’ouvrent avec fil d’Ariane. Cliquez sur un nœud pour lire état, verdict, profil et message d’assignation exact dans le tiroir latéral ou inférieur, modifier une étape à venir (titre, consigne et rôle), répondre aux demandes en attente (**Répondre**), débloquer et reprendre avec un message, relancer une étape terminée ou en échec, ou envoyer une consigne au coordinateur ; Entrée ou double-clic ouvre la page complète de la tâche.
 - **Ouvrir la conversation** montre le coordinateur. Vous pouvez lui écrire à cet endroit.
 - Pour une tâche, choisissez **Ouvrir la conversation de la tâche**.
 
@@ -38,6 +38,8 @@ Si la liste ne se charge pas, choisissez **Réessayer**.
 Une Mission ne vous pose pas de questions en cours de route, sauf si son **Objectif** ou ses **Notes** le demandent. Le coordinateur décide, puis vous signale les choix importants à la fin.
 
 Ses agents peuvent quand même avoir besoin d’une [permission](permissions.md). Sélectionnez la Mission ou la tâche qui attend pour ouvrir la demande, puis répondez-y.
+
+Avec le **Mode sans surveillance** (dans l’éditeur de Mission ou de programmation), une permission ou un formulaire en cours met la Mission en attente de réponse sans interrompre ses agents et la reprend dès que vous répondez (sauf pause manuelle). Quand il ne reste que des tâches bloquées, elle attend votre décision dans le tiroir via **Débloquer et reprendre**.
 
 Une tâche de décision indique si c’est vous ou le coordinateur qui avez décidé. Sélectionnez-la pour lire le résultat et les éléments à l’appui.
 

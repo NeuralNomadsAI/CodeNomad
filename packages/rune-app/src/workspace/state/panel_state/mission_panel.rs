@@ -108,6 +108,7 @@ pub(crate) fn mission_reader(s: &State, viewport: [f32; 2]) -> El {
         mission_workflow_graph,
         viewport,
         Some(std::rc::Rc::new(open_mission_conversation)),
+        Some(std::rc::Rc::new(open_mission_question)),
         |s: &mut State, tx| {
             let back = close_mission_reader(s);
             if s.screen.is_launcher() {

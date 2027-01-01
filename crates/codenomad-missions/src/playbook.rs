@@ -85,6 +85,7 @@ pub fn playbooks() -> Value {
             directory: String::new(),
             session: None,
             status: Status::Running,
+            unattended: false,
             plan: 0,
             revision: 0,
             created: 0,
@@ -161,10 +162,13 @@ pub fn opening(mission: &Mission, pass: &Pass) -> String {
                 .as_ref()
                 .map(|note| format!("Its calendar launched it: {note}")),
         );
-    } else if let Some(note) = &pass.note {
-        lines.push(note.clone());
-    } else if pass.number > 1 {
-        lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
+    } else {
+        if pass.number > 1 {
+            lines.push("It ran before, and its plan keeps the earlier results: check what still holds, then add steps for what remains or must be done again.".into());
+        }
+        if let Some(note) = &pass.note {
+            lines.push(note.clone());
+        }
     }
     lines.join("\n")
 }
@@ -203,6 +207,9 @@ pub fn instructions(mission: &Mission) -> String {
     }
     lines.push("How to work:".into());
     lines.extend(TOOLS.iter().map(|rule| format!("- {rule}")));
+    if mission.unattended {
+        lines.push("- Unattended mode: no human is watching. Do not wait on interactive questions; finish all safe independent work, report steps that require missing human approval, decisions, or credentials with state \"failed\" and verdict \"blocked\" naming what is needed, and stop once nothing else can proceed.".into());
+    }
     lines.join("\n")
 }
 
@@ -235,6 +242,9 @@ pub fn assignment(mission: &Mission, step: &Step) -> Option<String> {
     );
     lines.extend(SOURCE.shared.worker.iter().cloned());
     lines.extend(safety());
+    if mission.unattended {
+        lines.push("Unattended mode: no human is present. Do not wait on interactive questions; if missing approval, credentials, or a human decision prevents completion, stop and report clearly what is needed.".into());
+    }
     lines.push(LAST_LINES.into());
     Some(lines.join("\n"))
 }

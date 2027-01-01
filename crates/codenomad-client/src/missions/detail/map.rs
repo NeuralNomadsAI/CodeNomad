@@ -58,6 +58,10 @@ struct Mission {
     autonomy: Option<Value>,
     #[serde(default)]
     stop_pending: bool,
+    #[serde(default)]
+    unattended: bool,
+    #[serde(default)]
+    waiting_input: bool,
     graceful_pause: Option<bool>,
     project_canonical: Option<String>,
     #[serde(default)]
@@ -225,6 +229,7 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
         status: mission.status.clone(),
         in_progress: mission.open,
         has_enabled_rule: mission.schedules.iter().any(|rule| rule["enabled"] == true),
+        unattended: mission.unattended,
         launch: mission.launch,
     });
     let autonomy = mission
@@ -260,6 +265,9 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
         coordinator_dedicated: mission.coordinator_dedicated,
         coordinator_sync_pending: mission.coordinator_sync_pending,
         has_recorded_session,
+        unattended: mission.unattended,
+        waiting_input: mission.waiting_input,
+        open_pass: mission.open,
         autonomy,
         edit,
         plan_note: parse_plan_note(mission.plan_note),

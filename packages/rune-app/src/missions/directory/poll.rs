@@ -133,7 +133,7 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
-        let (actions_changed, step_effect, ask_sent) = self.reader.poll_workflow_actions();
+        let (actions_changed, step_effect, ask_refresh) = self.reader.poll_workflow_actions();
         changed |= actions_changed;
         match step_effect {
             crate::missions::reader::workflow::step_edit::StepEditEffect::None => {}
@@ -154,7 +154,8 @@ impl Panel {
                 changed = true;
             }
         }
-        if ask_sent {
+        if let Some(mission_id) = ask_refresh {
+            self.reader.workflow.invalidate_sub_mission(&mission_id);
             self.detail.refresh();
             self.refresh();
             changed = true;

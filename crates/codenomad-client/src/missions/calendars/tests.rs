@@ -39,6 +39,7 @@ fn sample_summary(id: &str, status: Status, run_state: Option<RunState>) -> Summ
         revision: 1,
         finish_sequence: None,
         task_count: Some(0),
+        waiting_input: false,
     }
 }
 
@@ -54,6 +55,7 @@ fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
         coordinator_session_id: None,
         parent_id: None,
         launch: Some(LaunchPolicy { when }),
+        unattended: None,
     }
 }
 

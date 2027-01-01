@@ -421,3 +421,17 @@ fn literal_field<S: 'static>(
     )
     .key(key)
 }
+
+pub(super) fn unattended_row<S: 'static>(checked: bool, busy: bool, owner: Scoped<S>) -> El {
+    Checkbox::setting_row(t("missions.scheduling.unattended"), checked)
+        .disabled(busy)
+        .on_toggle(move |state: &mut S| {
+            if let Some(panel) = owner.get(state).0
+                && let Some(ed) = panel.calendars.editor.as_mut()
+            {
+                ed.unattended = !ed.unattended;
+            }
+        })
+        .build()
+        .key("mission-calendar-edit-unattended")
+}

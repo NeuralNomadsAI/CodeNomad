@@ -295,6 +295,22 @@ fn form_view<S: 'static>(
     .build()
     .key("mission-one-time-start");
 
+    let unattended_owner = owner.clone();
+    let unattended_checkbox = rune_theme_codenomad::selection_controls::Checkbox::setting_row(
+        t("missions.scheduling.unattended"),
+        draft.unattended,
+    )
+    .disabled(locked)
+    .on_toggle(move |state: &mut S| {
+        if let Some(panel) = unattended_owner.get(state).0
+            && let Some(d) = panel.one_time.form_mut()
+        {
+            d.unattended = !d.unattended;
+        }
+    })
+    .build()
+    .key("mission-one-time-unattended");
+
     let mut body = mtheme::editor_body().child(briefs_view::choose_button(
         brief.clone(),
         locked,
@@ -350,7 +366,7 @@ fn form_view<S: 'static>(
         ));
     }
 
-    body = body.child(start_checkbox);
+    body = body.child(start_checkbox).child(unattended_checkbox);
     if let Some(calendar) = programmed {
         let unschedule_owner = owner.clone();
         body = body

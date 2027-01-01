@@ -24,11 +24,13 @@ pub(crate) struct CalendarEditor {
     pub(crate) notes: TextEdit,
     pub(crate) template: Template,
     pub(crate) profiles: Option<Profiles>,
+    pub(crate) unattended: bool,
     initial_title: String,
     initial_objective: String,
     initial_notes: String,
     initial_template: Template,
     initial_profiles: Option<Profiles>,
+    initial_unattended: bool,
     pub(crate) schedule: ScheduleDraft,
     pub(crate) validation_error: Option<&'static str>,
 }
@@ -117,6 +119,7 @@ impl NewCalendar {
                 task_mode: Some(TaskMode::Native),
                 coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
                 parent_id: draft.parent_id.clone(),
+                unattended: draft.unattended.then_some(true),
                 launch: Some(self.schedule.build_policy()?),
             },
             Some(!draft.start_on_creation),
@@ -129,6 +132,7 @@ impl CalendarEditor {
         let schedule = ScheduleDraft::from_view(view);
         let template = view.mission.template.unwrap_or(Template::Custom);
         let profiles = view.mission.profiles.clone();
+        let unattended = view.mission.unattended.unwrap_or(false);
         let raw_title = view.mission.title.as_deref().unwrap_or(&view.title);
         let raw_objective = view.mission.objective.as_deref().unwrap_or("");
         let raw_notes = view.mission.notes.as_deref().unwrap_or("");
@@ -140,11 +144,13 @@ impl CalendarEditor {
             notes: TextEdit::new(raw_notes),
             template,
             profiles: profiles.clone(),
+            unattended,
             initial_title: raw_title.trim().to_owned(),
             initial_objective: raw_objective.trim().to_owned(),
             initial_notes: raw_notes.trim().to_owned(),
             initial_template: template,
             initial_profiles: profiles,
+            initial_unattended: unattended,
             schedule,
             validation_error: None,
         }
@@ -193,6 +199,7 @@ impl CalendarEditor {
                 task_mode: None,
                 coordinator_session_id: None,
                 parent_id: None,
+                unattended: (self.unattended != self.initial_unattended).then_some(self.unattended),
                 launch,
             },
             None,

@@ -160,6 +160,8 @@ pub struct CalendarMission {
     pub parent_id: Option<String>,
     #[serde(default)]
     pub when: Option<Vec<LaunchCriterion>>,
+    #[serde(default)]
+    pub unattended: Option<bool>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -382,6 +384,8 @@ pub struct CalendarConfiguration {
     pub parent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<LaunchPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<bool>,
 }
 
 impl CalendarConfiguration {
@@ -393,6 +397,7 @@ impl CalendarConfiguration {
             && self.profiles.is_none()
             && self.profile_choices.is_none()
             && self.launch.is_none()
+            && self.unattended.is_none()
     }
 
     /// Client-side validation mirroring `missionConfigurationSchema` in `launch-policy.ts`.

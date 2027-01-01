@@ -102,6 +102,8 @@ pub fn next_move(turn: Option<&Turn>, run: &Running, seen: &Observed) -> Move {
         }
     } else if run.waits {
         Move::Wait
+    } else if run.unattended && run.blocked_only {
+        Move::Pause(PauseReason::WaitingInput)
     } else if run.stalled >= STALLED {
         Move::Pause(PauseReason::Stalled)
     } else {
@@ -135,6 +137,14 @@ pub fn stuck_jobs_text(stalled: i64, jobs: &str) -> String {
 /// Derived from the observed stop: whoever sees the same stop, before or after a crash, sends the same message.
 pub(crate) fn message_id(pass: &str, stop: &str) -> String {
     format!("msg_{}", digest(&format!("{pass}:{stop}")))
+}
+
+/// Deterministic OpenCode message ID for a user-supplied resume prompt fallback.
+pub fn resume_message_id(pass: &str, stop: Option<&str>, text: &str) -> String {
+    format!(
+        "msg_{}",
+        digest(&format!("resume:{pass}:{}:{text}", stop.unwrap_or("")))
+    )
 }
 
 /// The conversation created for a pass. OpenCode returns the existing one when asked for the same ID again.
