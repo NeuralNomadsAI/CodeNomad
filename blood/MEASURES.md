@@ -94,7 +94,7 @@ Blood's threads with ten tabs, 90 seconds after they opened:
 | 3 | The link and the preferences to change, and a request in progress |
 | 2 | Nothing: kept by the pool |
 
-Fewer would gain little: joining the four that wait for rare things into others saves about 9 MB out of 280. `BLOOD_THREADS=4` saves nothing: 279 MB and 40 threads at rest, with it or without. The gain is in `std`.
+Fewer would gain little: joining the four that wait for rare things into others saves about 9 MB out of 280. `BLOOD_THREADS=4` saves 1 MB: 278 MB and 39 threads at rest, against 279 and 40. The gain is in `std`.
 
 ## Method
 
