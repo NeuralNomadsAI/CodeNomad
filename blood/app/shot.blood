@@ -1,5 +1,5 @@
 /// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN [LOOK]]]`: draws a sample of the application, of a Settings section, of Direct or a
-/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `file`, `markdown`, `missions`, or those of `app/panels/sample.blood`) or of a conversation (`chat`, `empty`), to a picture, without a window.
+/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `file`, `markdown`, `picture`, `find`, `missions`, or those of `app/panels/sample.blood`) or of a conversation (`chat`, `empty`), to a picture, without a window.
 /// `shot_looks.blood` lists the looks and more screens.
 namespace cn.app.shot
 
@@ -42,8 +42,10 @@ pub fn main() -> u8 {
         if section == "git" || section == "diff" || section == "history" { git_sample(mut r) }
         if section == "diff" { diff_sample(mut r) }
         if section == "history" { history_sample(mut r) }
-        if section == "files" || section == "file" || section == "markdown" { files_sample(mut r) }
+        if section == "files" || section == "file" || section == "markdown" || section == "picture" || section == "find" { files_sample(mut r) }
         if section == "file" || section == "markdown" { reader_sample(mut r, section) }
+        if section == "picture" { picture_sample(mut r) }
+        if section == "find" { find_sample(mut r) }
         if section == "chat" || section == "empty" { cn.app.chat.sample.scene(mut r, section) }
         if section.starts_with("missions") { cn.app.missions.sample(mut r, section) }
         if section == "btw" { cn.app.composer.sample.btw(mut r) }
@@ -65,6 +67,7 @@ pub fn main() -> u8 {
             let _ = sh.present_offscreen(mut r.scene, kind, false)
             let _ = r.app.anchor(win, r.scene)
             let _ = r.arrange(sh.host_text().handle)
+            let _ = r.app.cx.images.upload(win, mut sh)
             if panels { cn.app.panels.turns(mut r, mut scripts, section) }
         }
         scripts.close()
@@ -290,6 +293,29 @@ priv fn reader_sample(mut r: cn.app.testing.Rig, section: str) {
     let text = if section == "file" { "/// The application's state.\nnamespace cn.app\n\npub const TITLE: str = \"CodeNomad\"\n\npub fn update(mut a: App, move msg: Msg) {\n    // One message at a time.\n    a.seq += 1\n}\n" } else { "# CodeNomad\n\nA desktop application for **OpenCode**, see [the guide](docs/help/git.md).\n\n- Sessions\n- Files and Git\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n```mermaid\nflowchart LR\n  Agent --> Diff --> Commit\n```\n" }
     r.tell(tab, .Files { msg: .Open { path: path.clone() } })
     r.tell(tab, .Files { msg: .Read { read: r.tab().files.reader.read, text: text.clone() } })
+}
+
+priv fn picture_sample(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    let rgba: Vec<u8> = []
+    for y in 0..200u64 {
+        for x in 0..320u64 {
+            rgba.push((x * 255 / 320).to_u8())
+            rgba.push((y * 255 / 200).to_u8())
+            rgba.push(160u8)
+            rgba.push(255u8)
+        }
+    }
+    r.tell(tab, .Files { msg: .Open { path: "docs/screenshots/newSession.png" } })
+    r.tell(tab, .Files { msg: .Picture { read: r.tab().files.reader.read, key: "file:sample", rgba, w: 320, h: 200 } })
+}
+
+priv fn find_sample(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.send(.Palette { win })
+    r.send(.PaletteQuery { win, text: "blood" })
+    r.tell(tab, .Files { msg: .Names { msg: .Found { read: r.tab().files.named.read, paths: ["blood/app/app.blood", "blood/app/frame.blood", "blood/PORTING.md"] } } })
 }
 
 priv fn diff_sample(mut r: cn.app.testing.Rig) {

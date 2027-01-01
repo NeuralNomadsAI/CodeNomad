@@ -1,0 +1,70 @@
+/// Files of the checkout found by name, for the command palette.
+namespace cn.app.files
+
+priv const WAIT_MS: i64 = 150
+
+/// What the palette typed, as the server's search takes it; `.None` for what would list a folder instead.
+pub fn name_query(raw: str) -> Option<str> {
+    if raw.len() > 4096 || raw.contains("\n") || raw.contains("\r") || raw.contains("\0") { return .None }
+    let query: str = raw.trim().clone()
+    while query.starts_with("./") { query = query[2..].trim().clone() }
+    if query.is_empty() || query == "." || query.ends_with("/") { .None } else { .Some(query) }
+}
+
+/// Whether a found path can be opened: inside the checkout and outside Git's own folder.
+pub fn openable(path: str, directory: str) -> bool {
+    if path.is_empty() || directory.starts_with("/") && path.contains("\\") { return false }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." || std.text.ascii_lower_str(part.clone()) == ".git" { return false }
+    }
+    true
+}
+
+pub struct Names {
+    /// What was typed when `paths` was asked for.
+    pub typed: str = ""
+    pub paths: Vec<str> = []
+    query: str = ""
+    read: u64 = 0
+}
+
+pub enum NamesMsg {
+    Find { typed: str }
+    Due { read: u64 }
+    Found { read: u64, paths: Vec<str> }
+}
+
+pub struct NamesJob { directory: str, query: str, read: u64 }
+
+/// The paths of the checkout that match what is typed right now.
+pub fn State.names(s: State, typed: str) -> Vec<str> {
+    if s.named.typed == typed { s.named.paths.clone() } else { [] }
+}
+
+pub fn names_update(mut s: State, move msg: NamesMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Find { typed } => {
+            let read = s.named.read + 1
+            let query = name_query(typed)
+            s.named = Names { typed: typed.clone(), query: query.clone() ?? "", read }
+            if query is .Some(_) { fx.after(WAIT_MS, .Names { msg: .Due { read } }) }
+        }
+        .Due { read } => {
+            if read != s.named.read || !s.online || s.directory.is_empty() { return }
+            fx.run(.Names { job: NamesJob { directory: s.directory.clone(), query: s.named.query.clone(), read } })
+        }
+        .Found { read, paths } => if read == s.named.read { s.named.paths = move paths }
+    }
+}
+
+/// A failed search leaves the palette without files.
+pub fn names_work(move job: NamesJob, b: cn.client.Backend, tell: |move NamesMsg| -> ()) needs { cn.client.Api } {
+    let NamesJob { directory, query, read } = move job
+    let paths: Vec<str> = []
+    try {
+        for m in cn.client.prompt_catalogue.files(b, directory, query)? {
+            if m.kind == .File && openable(m.path, directory) { paths.push(m.path.clone()) }
+        }
+    } catch { _ => () }
+    tell(.Found { read, paths })
+}

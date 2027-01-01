@@ -160,6 +160,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .PaletteQuery { win, text } => if a.win_at(win) is .Some(w) {
+            let tab = a.wins[w].tab
+            if tab != 0 { cmds.send(.In { tab, msg: .Files { msg: .Names { msg: .Find { typed: text.clone() } } } }) }
             a.wins[w].palette = .Some(Palette { query: text })
             cmds.animate(palette_id().child("lines"), .Scroll, 0.0, motion.SETTLE)
         }
@@ -174,6 +176,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if at >= list.len() || list[at].off { return }
             match list[at].go {
                 .Command { id } => a.run(win, id, mut cmds)
+                .File { tab, path } => cmds.send(.In { tab, msg: .Files { msg: .Open { path: path.clone() } } })
                 .Session { tab, id } => {
                     a.wins[w].tab = tab
                     perform(mut a, tab, .Shell, .OpenSession { tab, session: .Some(id.clone()) }, mut cmds)

@@ -11,7 +11,7 @@ const MAX_SESSIONS: u64 = 100
 /// `at` is the chosen line, the first usable one when nothing was chosen.
 pub struct Palette { query: str = "", at: Option<u64> = .None }
 
-pub enum Go { Command { id: str }, Session { tab: u64, id: str } }
+pub enum Go { Command { id: str }, Session { tab: u64, id: str }, File { tab: u64, path: str } }
 
 /// A line of the palette.
 pub struct Entry {
@@ -47,8 +47,21 @@ priv fn beside(t: cn.theme.Theme, base: str, part: str) -> str {
     if !base.is_empty() && t.catalogue.has(key) { t.tr(key).to_owned() } else { "" }
 }
 
-/// What the palette shows for `query`. Lines of the same heading follow each other.
+/// What the palette shows for `query`. Lines of the same heading follow each other; files come last.
 pub fn entries(a: App, w: Win, query: str) -> Vec<Entry> {
+    let out = known(a, w, query)
+    if a.tab_at(w.tab) is .Some(i) {
+        for path in a.tabs[i].files.names(query) {
+            let at = path.split("/")
+            let folder: str = if at.len() > 1 { path[0..path.len() - at[at.len() - 1].len() - 1].clone() } else { "" }
+            out.push(Entry { heading: "commandPalette.category.files", name: at[at.len() - 1].clone(), detail: folder, go: .File { tab: w.tab, path: path.clone() } })
+        }
+    }
+    out
+}
+
+/// The commands and sessions found for `query`.
+priv fn known(a: App, w: Win, query: str) -> Vec<Entry> {
     let t: view cn.theme.Theme = a.cx.theme
     let q: Option<cn.app.search.Query> = match cn.app.search.Query.read(query) {
         .Nothing => return []

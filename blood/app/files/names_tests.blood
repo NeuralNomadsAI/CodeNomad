@@ -1,0 +1,44 @@
+namespace cn.app.files.tests
+
+test "a typed path searches files only when it can't list a folder" {
+    for row in [
+        ("  sstrf  ", "sstrf"), ("./src/ui.rs", "src/ui.rs"), (".gitignore", ".gitignore")
+        ("", ""), ("  ", ""), (".", ""), ("./ ", ""), ("././", ""), ("/", ""), ("src/", ""), ("src/ ", ""), ("a\nb", "")
+    ] {
+        assert (cn.app.files.name_query(row.0) ?? "") == row.1
+    }
+    assert cn.app.files.name_query("a".repeat(4097)) is .None
+    for row in [("src/a.rs", true), (".gitignore", true), (".git/config", false), ("a/.GIT/x", false), ("a/../b", false), ("a\\b", false)] {
+        assert cn.app.files.openable(row.0, "/repo") == row.1
+    }
+}
+
+test "the palette lists the files of the typed name and opens one, and an older answer is dropped" {
+    let r = opened()
+    let win = r.app.wins[0].id
+    r.send(.Palette { win })
+    r.send(.PaletteQuery { win, text: "mai" })
+    r.send(.PaletteQuery { win, text: "main" })
+    let read = r.tab().files.named.read
+    files(mut r, .Names { msg: .Due { read: read - 1 } })
+    files(mut r, .Names { msg: .Due { read } })
+    assert r.app.work.len() == 1
+    files(mut r, .Names { msg: .Found { read: read - 1, paths: ["old.rs"] } })
+    files(mut r, .Names { msg: .Found { read, paths: ["src/main.rs"] } })
+    let list = cn.app.entries(r.app, r.app.wins[0], "main")
+    let last = list.len() - 1
+    assert list[last].name == "main.rs" && list[last].detail == "src"
+    r.send(.PaletteRun { win, at: last })
+    assert r.tab().files.reader.path == "src/main.rs" && r.app.wins[0].palette is .None
+}
+
+test "a picture is shown instead of text and uploaded once per version" {
+    let r = opened()
+    r.click(row("a.md"))
+    for _ in 0..2 {
+        files(mut r, .Refresh)
+        files(mut r, .Open { path: "a.md" })
+        files(mut r, .Picture { read: r.tab().files.reader.read, key: "file:a.md:v1", rgba: [0u8, 0u8, 0u8, 255u8], w: 1, h: 1 })
+    }
+    assert r.tab().files.reader.picture == .Some("file:a.md:v1") && r.app.cx.images.queue.len() == 1
+}

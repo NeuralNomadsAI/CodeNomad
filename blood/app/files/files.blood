@@ -31,6 +31,7 @@ pub struct State {
     pub search_failed: Option<str> = .None
     /// The row whose menu is open.
     pub menu: str = ""
+    pub named: cn.app.files.Names = cn.app.files.Names {}
 }
 
 pub enum Msg {
@@ -43,7 +44,9 @@ pub enum Msg {
     Open { path: str }
     CloseFile
     Read { read: u64, text: str }
+    Picture { read: u64, key: str, rgba: Vec<u8>, w: u64, h: u64 }
     Reader { msg: ReaderMsg }
+    Names { msg: NamesMsg }
     ReadFailed { read: u64, why: str }
     Query { text: str }
     Search
@@ -59,6 +62,7 @@ pub enum Job {
     List { directory: str, path: str, read: u64 }
     Read { directory: str, path: str, read: u64 }
     Search { directory: str, query: str, read: u64 }
+    Names { job: NamesJob }
 }
 
 fn State.list(mut s: State, path: str, mut fx: cn.app.Fx<Msg, Job>) {
@@ -101,6 +105,7 @@ fn State.open(mut s: State, path: str, mut fx: cn.app.Fx<Msg, Job>) {
 fn State.rebase(mut s: State, directory: str, mut fx: cn.app.Fx<Msg, Job>) {
     if directory == s.directory { return }
     s.directory = directory.clone()
+    s.named = Names { read: s.named.read + 1 }
     s.tree = cn.app.files.Tree {}
     s.close_file()
     s.selected = ""
@@ -152,17 +157,30 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             // An unchanged file keeps its page, its place and the selection.
             if s.reader.failed is .Some(_) || s.reader.doc.pages.is_empty() || text != s.reader.text {
                 s.reader.text = text
+                s.reader.picture = .None
                 s.reader.failed = .None
                 s.reader.dirty = true
             }
         }
+        .Picture { read, key, rgba, w, h } => if read == s.reader.read {
+            s.reader.loading = false
+            if s.reader.picture != .Some(key.clone()) {
+                s.reader.picture = .Some(key.clone())
+                s.reader.text = ""
+                s.reader.failed = .None
+                s.reader.dirty = true
+                fx.act(.Upload { win: p.win, key, rgba, w, h })
+            }
+        }
         .ReadFailed { read, why } => if read == s.reader.read {
             s.reader.text = ""
+            s.reader.picture = .None
             s.reader.loading = false
             s.reader.failed = .Some(why)
             s.reader.dirty = true
         }
         .Reader { msg } => reader_update(mut s, move msg, mut fx)
+        .Names { msg } => names_update(mut s, move msg, mut fx)
         .Query { text } => {
             s.query = text
             // The answer to an earlier query is no longer wanted.
@@ -289,12 +307,19 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         } catch { e => .ListFailed { path: path.clone(), read, why: words(e) } })
         .Read { directory, path, read } => tell(try {
             let file = cn.client.files.preview_path(b, directory, path)?
-            if text_of(file.bytes.view_of()) is .Some(text) {
+            let text = text_of(file.bytes.view_of())
+            let pictured: Option<(Vec<u8>, u64, u64)> = if text is .None || is_picture(path) { cn.app.chat.media.decode(file.bytes.view_of()) } else { .None }
+            if pictured is .Some(picture) {
+                // The version names the picture: an unchanged file isn't uploaded again.
+                let version = file.version.clone() ?? "$read"
+                .Picture { read, key: "file:$path:$version", rgba: picture.0, w: picture.1, h: picture.2 }
+            } else if text is .Some(text) {
                 .Read { read, text }
             } else {
                 .ReadFailed { read, why: "filesPanel.binary" }
             }
         } catch { e => .ReadFailed { read, why: words(e) } })
+        .Names { job } => names_work(move job, b, { move m => tell(.Names { msg: m }) })
         .Search { directory, query, read } => tell(try {
             let found = cn.client.files.search_contents(b, directory, query, false, HITS)?
             .Found { read, hits: found.items.clone(), truncated: found.truncated }
