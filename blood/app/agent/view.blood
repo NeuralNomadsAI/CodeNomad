@@ -182,7 +182,11 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
         .None => ()
         .Some(.Source { text, path }) => {
             let name = if path is .Some(x) { t.fill("toolCall.permission.requestedDiff.withPath", [("path", x.label.clone())]) } else { t.tr("toolCall.permission.requestedDiff.label").to_owned() }
-            v.text("diff-title", name, look.muted)
+            v.row("diff-head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("diff-title", name, look.muted)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                control(s, cx, mut v, "copy", t.tr(if s.copied { "markdown.codeBlock.copy.copied" } else { "toolCall.diff.copyPatch" }), look.button, .Some(.CopyPatch { serial: s.serial }))
+            }
             let count = pages(p.diff.clone())
             code(mut v, look, "diff", page_of(text, s.page))
             if count > 1 {

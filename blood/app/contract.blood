@@ -182,6 +182,8 @@ pub enum Act {
     Tell { msg: AreaMsg }
     Notify { text: str }
     CopyText { text: str }
+    /// As `CopyText`, and `done` comes back to the area's tab once the clipboard holds the text.
+    CopyThen { text: str, done: AreaMsg }
     /// Straight RGBA for `Cx.images`, uploaded by the loop; empty pixels record that `key` can't be shown.
     Upload { win: u64, key: str, rgba: Vec<u8>, w: u64, h: u64 }
     /// Opens the Settings window, or closes it when it is open.

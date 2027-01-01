@@ -37,6 +37,8 @@ pub struct App {
     pub left: Vec<Left> = []
     /// Text the loop puts on the clipboard.
     pub clip: Option<str> = .None
+    /// Sent once `clip` is on the clipboard.
+    pub copied: Option<Msg> = .None
     /// A page the loop opens in the system browser.
     pub url: Option<str> = .None
     /// The tab Settings was last opened from, which `Cx.front` is about.
@@ -518,7 +520,14 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .Tell { msg } => cmds.send(.In { tab, msg })
         .Notify { text } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text } } })
         .Leave { key } => a.left.push(Left { tab, area, key })
-        .CopyText { text } => a.clip = .Some(text)
+        .CopyText { text } => {
+            a.clip = .Some(text)
+            a.copied = .None
+        }
+        .CopyThen { text, done } => {
+            a.clip = .Some(text)
+            a.copied = .Some(.In { tab, msg: done })
+        }
         .Upload { win, key, rgba, w: width, h } => a.cx.images.push(win, key, move rgba, width, h)
         .TogglePreferences => {
             let win = a.wins[w].id

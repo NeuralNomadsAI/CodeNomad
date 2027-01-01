@@ -41,6 +41,8 @@ pub struct State {
     /// `p:<id>` or `f:<id>`; empty when nothing is pending.
     selected: str = ""
     explicit: bool = false
+    /// A request asked for by name, shown as soon as it is listed.
+    wanted: str = ""
     collapsed: bool = false
     /// The open conversation, empty when none.
     session: str = ""
@@ -80,6 +82,7 @@ pub struct State {
     /// The page of the patch on screen, and whether its last page has been shown.
     page: u64 = 0
     reviewed: bool = false
+    copied: bool = false
     detail_asked: u64 = 0
 }
 
@@ -92,6 +95,8 @@ struct Unjudged {
 
 pub enum Msg {
     Refresh
+    /// Shows this request, `permission_key` or `form_key`, unfolded: now, or once it is listed.
+    Reveal { key: str }
     Loaded { read: u64, loaded: Loaded }
     Replied { key: str, outcome: Outcome }
     Detail { key: str, permission: Option<cn.client.agent_api.Permission> }
@@ -102,6 +107,9 @@ pub enum Msg {
     Page { serial: u64, page: u64 }
     Reason { id: str, text: str }
     LoadDetail { serial: u64 }
+    CopyPatch { serial: u64 }
+    /// The clipboard holds the whole patch.
+    Copied { serial: u64 }
     Choose { serial: u64, field: str, value: str }
     /// A window shortcut that answers.
     Pressed { serial: u64, key: str, act: Act }
@@ -146,6 +154,10 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
     s.follow(p)
     match move msg {
         .Refresh => s.refresh(p, mut fx)
+        .Reveal { key } => {
+            s.wanted = key
+            s.refresh(p, mut fx)
+        }
         .Loaded { read, loaded } => if read == s.read {
             s.reading = false
             s.apply(read, move loaded)
@@ -160,6 +172,11 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Page { serial, page } => if serial == s.serial { s.turn(page) }
         .Reason { id, text } => s.reasons.insert(id, text)
         .LoadDetail { serial } => if serial == s.serial { s.load_detail(mut fx) }
+        .CopyPatch { serial } => if serial == s.serial { s.copy_patch(mut fx) }
+        .Copied { serial } => if serial == s.serial {
+            s.copied = true
+            s.reviewed = true
+        }
         .Choose { serial, field, value } => if serial == s.serial { s.choose(field, value) }
         .Pressed { serial, key, act } => if s.fresh_key(key, mut fx) && serial == s.serial {
             match act {
@@ -192,7 +209,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.perm_known = false
             s.form_known = false
         }
-        .Session => s.refresh(p, mut fx)
+        .Session | .Gap => s.refresh(p, mut fx)
         .Server { topic, data, .. } => {
             // OpenCode's own events arrive wrapped.
             let name: str = if topic == "instance.event" { (cn.client.str_at(data, "event.type") ?? "").to_owned() } else { topic.clone() }
@@ -334,6 +351,12 @@ fn State.forget_stale(mut s: State, read: u64) {
 /// Keeps the selection on something pending, preferring the session's own requests.
 fn State.reselect(mut s: State) {
     let keys = s.keys()
+    if !s.wanted.is_empty() && keys.contains(s.wanted.clone()) {
+        s.selected = std.mem.take(mut s.wanted)
+        s.explicit = true
+        s.collapsed = false
+        return
+    }
     if keys.is_empty() {
         s.selected = ""
         s.explicit = false
@@ -356,6 +379,7 @@ fn State.present(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     s.serial += 1
     s.armed = false
     s.page = 0
+    s.copied = false
     s.reviewed = if s.permission_at() is .Some(i) { pages(s.permissions[i].diff) <= 1 } else { false }
     if s.selected.is_empty() { return }
     if s.form_at().is_some() { fx.after(ARRIVAL_MS, .Armed { serial: s.serial }) }
@@ -390,6 +414,7 @@ fn State.step(mut s: State, forward: bool) {
     let at = keys.index_of(s.selected.clone()) ?? 0
     let next = if forward { if at + 1 < keys.len() { at + 1 } else { at } } else if at > 0 { at - 1 } else { 0 }
     if next == at { return }
+    s.wanted = ""
     s.selected = keys[next].clone()
     s.explicit = true
     s.collapsed = s.is_external(s.selected)
@@ -474,6 +499,14 @@ fn State.turn(mut s: State, page: u64) {
     if page >= count { return }
     s.page = page
     if page + 1 == count { s.reviewed = true }
+}
+
+/// The whole patch, for the user to read elsewhere: once it is there, it counts as shown.
+fn State.copy_patch(s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.permission_at() else { return }
+    let .Some(.Source { text, .. }) = s.permissions[i].diff else { return }
+    // A clipboard may end the text at the first NUL.
+    if !text.contains("\0") { fx.act(.CopyThen { text: text.clone(), done: .Agent { msg: .Copied { serial: s.serial } } }) }
 }
 
 /// Reads the whole request when the list only summarised it.

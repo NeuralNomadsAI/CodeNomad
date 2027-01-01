@@ -48,24 +48,35 @@ priv fn listed(call: str, row: str) -> cn.client.scripted.Step { cn.client.scrip
 
 priv fn detail(row: str) -> cn.client.scripted.Step { cn.client.scripted.step("GET $BASE/permission/per_1", 200, "{\"data\":$row}") }
 
-test "an approval reads the request again and leaves once, or not at all if it changed" {
-    let reply = "POST $BASE/permission/per_1/reply"
-    let cases: [(str, u16, str, u64); 3] = [
-        (ASK, 200, "done", 3)
-        (ASK, 502, "failed", 3)
-        (CHANGED, 200, "failed", 2)
-    ]
-    for (now, status, wanted, made) in cases {
-        let r = asking(ASK, "")
-        press_button(mut r, "decisions", "once")
-        let posted = cn.client.scripted.Step { call: reply.clone(), body: r#"{"decision":"once","message":""}"#, status }
-        let (ended, calls) = served(mut r, [listed("permission", now), detail(now), posted])
-        let said = if ended.len() == 1 && ended[0] == .Done { "done" } else if ended.len() == 1 && ended[0] == .Failed { "failed" } else { "?" }
-        assert said == wanted
-        assert calls.len() == made
+/// Allows `ASK` while the server shows `now` and ends the post with `status`.
+priv fn allowed(now: str, status: u16) -> (str, u64) {
+    let r = asking(ASK, "")
+    press_button(mut r, "decisions", "once")
+    let posted = cn.client.scripted.Step { call: "POST $BASE/permission/per_1/reply", body: r#"{"decision":"once","message":""}"#, status }
+    let (ended, calls) = served(mut r, [listed("permission", now), detail(now), posted])
+    (said(ended), calls.len())
+}
+
+priv fn said(ended: Vec<cn.app.agent.Outcome>) -> str {
+    if ended.len() != 1 { return "?" }
+    match ended[0] {
+        .Done => "done"
+        .Failed => "failed"
+        .Rejected { why } => "refused: $why"
     }
 }
 
+test "an approval reads the request again and leaves once" {
+    assert allowed(ASK, 200) == ("done", 3)
+}
+
+test "an approval the server does not confirm is not posted again" {
+    assert allowed(ASK, 502) == ("failed", 3)
+}
+
+test "an approval of a request which changed is not posted" {
+    assert allowed(CHANGED, 200) == ("failed", 2)
+}
 test "a denial is posted without reading anything first" {
     let r = asking(ASK, "")
     press_button(mut r, "decisions", "reject")
@@ -83,14 +94,7 @@ priv fn answered(shown: str, now: str, status: u16) -> (str, u64) {
     press_button(mut r, "answers", "submit")
     let posted = cn.client.scripted.Step { call: "POST $BASE/form/frm_1/reply", body: r#"{"answer":{"name":"Ada"}}"#, status, reply: "nope: name" }
     let (ended, calls) = served(mut r, [listed("form", now), posted])
-    let said = if ended.len() != 1 { "?" } else {
-        match ended[0] {
-            .Done => "done"
-            .Failed => "failed"
-            .Rejected { why } => "refused: $why"
-        }
-    }
-    (said, calls.len())
+    (said(ended), calls.len())
 }
 
 priv fn name_field() -> str { form_of(r#"{"key":"name","type":"string"}"#) }

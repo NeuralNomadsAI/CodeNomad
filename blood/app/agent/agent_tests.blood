@@ -211,6 +211,18 @@ test "nothing is approved offline, unsaveable, or before the patch was read to i
     assert sent(r) == ["once per_1 ses_a"]
 }
 
+test "a copied patch counts as read, once the clipboard has it" {
+    let long = "x".repeat(15000)
+    let r = open("{\"id\":\"per_1\",\"sessionID\":\"ses_a\",\"action\":\"edit\",\"resources\":[\"a\"],\"metadata\":{\"diff\":\"$long\"}}", "")
+    r.click(request(r).child("body").child("content").child("diff-head").child("copy"))
+    assert r.app.clip == .Some(long)
+    assert !r.tab().agent.can_decide(.Once)
+    let .Some(done) = std.mem.replace(mut r.app.copied, .None) else { return }
+    r.send(move done)
+    r.click(decision(r, "once"))
+    assert sent(r) == ["once per_1 ses_a"]
+}
+
 test "a patch that was only summarised is read, and blocks approval until then but not denial" {
     let r = cn.app.testing.Rig.new(1200.0, 900.0)
     r.tell(tab(r), .Sidebar { msg: .Open { id: "ses_a" } })
@@ -249,6 +261,27 @@ test "a key never sends a Question left blank; the button does" {
     r.click(request(r).child("answers").child("submit"))
     assert sent(r) == ["answer {}"]
 }
+test "lost events and a new connection read again, and what was typed stays" {
+    let r = open("", TWO_QUESTIONS)
+    r.input(.Focus { id: card(r, 0, 0) })
+    press(mut r, '2')
+    r.app.work.clear()
+    r.send(.Event { event: .Gap })
+    assert r.tab().agent.reading
+    r.send(.Event { event: .Offline })
+    r.send(.Event { event: .Online })
+    loaded(mut r, "", TWO_QUESTIONS)
+    assert r.tab().agent.drafts.get_view("frm_2\nq0") is .Some(d) && d.choice == .Some("b")
+}
+
+test "a request asked for by name is shown once it is listed" {
+    let r = open(REQUEST, "")
+    tell(mut r, .Reveal { key: "f:frm_1" })
+    assert r.tab().agent.selected == "p:per_1"
+    loaded(mut r, REQUEST, QUESTION)
+    assert r.tab().agent.selected == "f:frm_1" && !r.tab().agent.collapsed
+}
+
 test "permission and form events read the queues again, one read at a time" {
     let r = open("", "")
     for (kind, reads) in [("session.idle", 0u64), ("permission.asked", 1), ("form.created", 1)] {
