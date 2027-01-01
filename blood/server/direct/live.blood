@@ -149,8 +149,12 @@ pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     fn await_tools(directory: str) {}
     fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) { cn.server.session_instructions.before_turn(app, endpoint, session_id, memory_enabled) }
     fn permissions_stale(record: std.json.Value) -> bool { supervised(json_at(record, "permissions")) }
-    // Fails closed until the permission refresh is ported: gaps/direct.md.
-    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "failed to refresh session permissions" }
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str {
+        let failed = "failed to refresh session permissions"
+        let .Some(link) = app.opencode.link() else { return failed }
+        if link.id != endpoint { return failed }
+        match try cn.server.sessions.refresh_before_send(app, link, record) { .Ok(_) => "", .Err(_) => failed }
+    }
     fn push(thread_id: str, session_id: str, message_id: str) { cn.server.push.direct_message(app, thread_id, session_id, message_id) }
     fn mirror(thread_id: str, message_id: str) { app.bridges.mirror(thread_id, message_id) }
     fn text(key: str) -> str { translated(json_text(ui_settings(app), "locale"), key) }

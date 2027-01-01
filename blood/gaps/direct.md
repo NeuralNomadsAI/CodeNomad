@@ -1,4 +1,3 @@
-- A Supervised session refuses Direct delivery: the pre-send permission refresh (`sessions/permission_mode`) is not ported, so `Host.refresh_permissions` fails closed.
 - No wait for the tool link before a turn (`Host.await_tools`).
 - The blank-session cleanup guard is not taken (session cleanup is not ported).
 - The agent tools (`direct-publish`, `direct-read`, `call_tool`) are not wired to the tool dispatch.

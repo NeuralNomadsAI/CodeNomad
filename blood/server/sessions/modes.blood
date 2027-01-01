@@ -29,7 +29,8 @@ priv fn no_family() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409
 priv fn not_here() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, "Conversation does not belong to workspace") }
 
 /// A conversation from itself to the one whose rules decide, and the folders that must stay what they were proven to be.
-struct Lineage { place: Place, link: cn.server.opencode.Link, deadline: u64, chain: Vec<std.json.Value>, folders: Vec<(str, str)> }
+/// No place for a closed project.
+struct Lineage { place: Option<Place>, link: cn.server.opencode.Link, deadline: u64, chain: Vec<std.json.Value>, folders: Vec<(str, str)> }
 
 priv fn is_ordinary(id: str) -> bool {
     id.starts_with("ses") && id.len() > 3 && cn.server.opencode_wire.valid_id(id) && !id.starts_with("ses_cn_schedule_")
@@ -46,7 +47,7 @@ priv fn known_record(link: cn.server.opencode.Link, id: str, deadline: u64) -> s
 
 fn lineage(app: cn.server.App, tab: str, session: str) -> Lineage needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let here = place(app, tab)?
-    let l = Lineage { place: here, link: app.opencode.link() ?? fail modes_unavailable(), deadline: std.sys.Clock.now() + 20_000_000_000, chain: [], folders: [] }
+    let l = Lineage { place: .Some(here.clone()), link: app.opencode.link() ?? fail modes_unavailable(), deadline: std.sys.Clock.now() + 20_000_000_000, chain: [], folders: [] }
     let id = session.clone()
     let project = ""
     loop {
@@ -61,7 +62,7 @@ fn lineage(app: cn.server.App, tab: str, session: str) -> Lineage needs { cn.ser
         let owner = at(s, "projectID").as_str() ?? ""
         if owner.is_empty() || (!project.is_empty() && owner != project) || !at(at(s, "metadata"), "codenomad.schedule-carrier").is_null() { fail not_here() }
         project = owner
-        let owned = l.place.owner(app, l.link, directory, l.deadline) ?? fail not_here()
+        let owned = here.owner(app, l.link, directory, l.deadline) ?? fail not_here()
         let found = owned ?? fail not_here()
         for path in [found.directory.clone(), found.checkout.clone()] { l.folders.push((path.clone(), cn.server.fs_util.host_identity(path) ?? fail not_here())) }
         let is_root = at(s, "parentID").is_null() || !at(s, "fork").is_null()
@@ -76,7 +77,8 @@ priv fn at(v: std.json.Value, key: str) -> std.json.Value { cn.server.settings.a
 
 /// Still the same OpenCode, tab and folders.
 fn Lineage.stands(l: Lineage, app: cn.server.App) -> bool needs { cn.server.Machine } {
-    app.opencode.is_current(l.link.id) && l.place.is_open(app)
+    let open = match l.place { .Some(here) => here.is_open(app), .None => true }
+    open && app.opencode.is_current(l.link.id)
         && l.folders.all({ f => (cn.server.fs_util.host_identity(f.0) ?? "") == f.1 })
 }
 

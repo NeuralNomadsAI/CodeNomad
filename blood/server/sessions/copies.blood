@@ -70,7 +70,7 @@ fn are_same(folders: Vec<(str, str)>) -> bool needs { cn.server.Machine } { fold
 
 /// The folder `directory` and its checkout, without a tab: under the folder this server may serve.
 priv fn standalone(app: cn.server.App, directory: str) -> Option<cn.server.worktrees.Owned> needs { cn.server.Machine } {
-    let scope_of_server = app.launch.root
+    let scope_of_server = app.launch.scope()
     if !cn.server.fs_util.admits_scoped_for(scope_of_server, directory, directory) { return .None }
     let real = cn.server.fs_util.canonicalize(directory) ?? return .None
     if !cn.server.fs_util.admits_canonical(scope_of_server, real, real) { return .None }
@@ -161,11 +161,21 @@ priv fn leave_checkouts(app: cn.server.App, move held: cn.server.worktrees.Enter
 /// Brings the rules of `row`, a conversation of an open project, up to OpenCode's configuration.
 priv fn refresh_row(app: cn.server.App, link: cn.server.opencode.Link, row: std.json.Value) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let deadline = std.sys.Clock.now() + ECHO_NS
-    let found = settle_open(app, link, row, deadline) ?? return
-    let id = at(row, "id").as_str() ?? return
+    refresh_settled(app, link, row, settle_open(app, link, row, deadline) ?? return, deadline)?
+}
+
+/// Before a message is sent: the conversation may be one of a closed project, and fails when its folder is not proven.
+pub fn refresh_before_send(app: cn.server.App, link: cn.server.opencode.Link, row: std.json.Value) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + ECHO_NS
+    let found = settle_open(app, link, row, deadline) ?? settle(app, link, .None, row, deadline) ?? fail modes_unavailable()
+    refresh_settled(app, link, row, found, deadline)?
+}
+
+priv fn refresh_settled(app: cn.server.App, link: cn.server.opencode.Link, row: std.json.Value, found: Settled, deadline: u64) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let id = at(row, "id").as_str() ?? fail modes_unavailable()
     if !app.sessions.turns.take(id, deadline) { fail modes_unavailable() }
     defer app.sessions.turns.give(id)
-    let l = Lineage { place: found.tab ?? return, link: link.clone(), deadline, chain: [row.clone()], folders: found.folders.clone() }
+    let l = Lineage { place: found.tab.clone(), link: link.clone(), deadline, chain: [row.clone()], folders: found.folders.clone() }
     let held = enter_checkouts(app, [found.checkout.clone()])?
     let done = provide { Deciding(app, l) } { try permissions.refresh(app.settings, row) }
     leave_checkouts(app, move held)

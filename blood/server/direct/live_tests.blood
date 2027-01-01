@@ -14,6 +14,8 @@ test "OpenCode's events reach Direct and the voice watcher, and a reply reaches 
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.write(cn.server.settings.host_join(dir, "config.yaml"), std.bytes.of_str("server:\n  memoryEnabled: true\n  environmentVariables:\n    CN_DIRECT_PROBE: 'yes'\n    OPENCODE_DB: secret\n"))?
         let quoted = cn.server.opencode_wire.json.quoted(folder)
+        // Supervised by hand: its rules are checked before the reply, and left as they are.
+        let asks = "{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"ask\"},{\"action\":\"shell\",\"resource\":\"*\",\"effect\":\"ask\"}"
         let form = "{\"id\":\"frm_1\",\"sessionID\":\"ses_direct\",\"title\":\"Which port?\",\"fields\":[{\"key\":\"port\",\"type\":\"integer\"}],\"metadata\":{\"kind\":\"question\"},\"state\":{\"status\":\"pending\"}}"
         let stream = direct_event("server.connected", "{}")
         stream.push(direct_event("session.execution.started", "{\"sessionID\":\"ses_busy\"}"))
@@ -22,7 +24,8 @@ test "OpenCode's events reach Direct and the voice watcher, and a reply reaches 
             ("/api/info", direct_answers("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}"))
             ("/openapi.json", direct_answers(declared("", "")))
             ("/api/event", cn.server.opencode_wire.Told { kind: "text/event-stream", body: stream, hold_ms: 30_000 })
-            ("/api/session/ses_direct", direct_answers("{\"data\":{\"id\":\"ses_direct\",\"location\":{\"directory\":$quoted}}}"))
+            ("/api/session/ses_direct", direct_answers("{\"data\":{\"id\":\"ses_direct\",\"projectID\":\"global\",\"time\":{\"created\":1},\"permissions\":[$asks],\"location\":{\"directory\":$quoted}}}"))
+            ("/api/location", direct_answers("{\"directory\":$quoted,\"project\":{\"id\":\"global\"}}"))
             ("/api/session/ses_direct/form/frm_1", direct_answers("{\"data\":$form}"))
             ("/api/session/ses_direct/environment", cn.server.opencode_wire.Told { status: 204 })
             ("/api/session/ses_direct/prompt", direct_answers("{}"))
