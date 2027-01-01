@@ -115,7 +115,11 @@ fn remote(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Ma
         strip(mut ex, proof_route)
         ex.headers.retain({ h => !h.0.starts_with("x-forwarded-") })
     }
-    if path.starts_with("/previews/") { return remote_preview(app, mut ex)? }
+    // A preview's content opens with its token alone.
+    if path.starts_with("/previews/") {
+        cn.server.previews.remote_content(app, mut ex)?
+        return false
+    }
 
     // The live voice upgrade, directly or for a saved server's session through this host's relay.
     let live = "api/speech/conversation/live"
@@ -249,5 +253,3 @@ fn paired_rules(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel,
     true
 }
 
-/// A preview opened from a paired device. Refused until the previews area takes remote requests.
-fn remote_preview(_app: cn.server.App, mut ex: cn.server.Ex) -> bool fails { cn.server.fs_util.Refusal } { fail deny(mut ex, 404, "Not found") }

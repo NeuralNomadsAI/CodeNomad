@@ -199,6 +199,8 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if events.route(app, mut ex)? { return true }
     if opencode.route(app, mut ex)? { return true }
     if sessions.route(app, mut ex)? { return true }
+    // Last: a path no area took may be a preview's asset, named by its `Referer`.
+    if cn.server.previews.fallback(app, mut ex)? { return true }
     false
 }
 
@@ -223,6 +225,7 @@ pub fn capabilities() -> Vec<str> {
 /// previews, alerts. The device's own requests and streams are already cut.
 fn revoked(app: App, id: str) needs { Machine } {
     // A closing tunnel cuts its devices without unpairing them: they keep their alerts.
+    cn.server.previews.revoked(app, id)
     if !id.is_empty() && !cn.server.remote_control.closing(app) { cn.server.push.revoke_device(app, id) }
 }
 

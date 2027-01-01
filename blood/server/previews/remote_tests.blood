@@ -1,0 +1,110 @@
+/// Previews opened and viewed over HTTPS, and the `Referer` fallback.
+namespace cn.server.previews
+
+const ONE: str = "https://one.example"
+const HERE: str = "127.0.0.1:9899"
+
+/// `METHOD path` through the HTTPS listener, `cookie` empty for a visitor who has none.
+priv fn away(app: cn.server.App, method: str, path: str, cookie: str, body: str) -> cn.server.Answer needs { cn.server.Machine } {
+    let headers: Vec<(str, str)> = [("host", "one.example"), ("content-type", "application/json")]
+    if method != "GET" { headers.push(("origin", ONE)) }
+    if !cookie.is_empty() { headers.push(("cookie", cookie.clone())) }
+    let channel = cn.server.Channel { origin: ONE, origins: [ONE], ingress: false, proxied: [] }
+    cn.server.reach(app, .Some(channel), method, path, headers, body)
+}
+
+priv fn member(body: str, key: str) -> str { cn.server.settings.text_of(cn.server.settings.json(body), key) ?? "" }
+
+priv fn switched(app: cn.server.App, on: bool) -> u16 needs { cn.server.Machine } {
+    cn.server.call(app, "PUT", "/api/remote-control/previews", [("content-type", "application/json")], "{\"enabled\":$on}").status
+}
+
+/// A newly paired device's cookie.
+priv fn device(app: cn.server.App) -> str needs { cn.server.Machine } {
+    let link = cn.server.call(app, "POST", "/api/remote-control/pairings", [("content-type", "application/json")], "{\"origin\":\"$ONE\"}")
+    let url = member(link.body, "url")
+    let code = url[(url.find("#") ?? 0) + 1..url.len()].clone()
+    let line = away(app, "POST", "/api/remote-control/pair", "", "{\"code\":\"$code\"}").header("set-cookie")
+    line[0..line.find(";") ?? 0].clone()
+}
+
+/// Answers `visits` requests with `hello` and returns their heads.
+priv fn hello(door: std.os.Fd, visits: u64) -> Vec<str> needs { std.sys.Net, std.sys.Clock } {
+    let seen: Vec<str> = []
+    for _ in 0..1000 {
+        if seen.len() == visits { break }
+        let found = try std.sys.Net.accept_nonblocking(door)
+        match move found {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, false) ?? ()
+                let head = std.bytes.Bytes.new()
+                while !std.text.from_utf8_lossy(head.view_of()).contains("\r\n\r\n") {
+                    if (std.sys.Net.recv(fd, mut head) ?? 0u64) == 0 { break }
+                }
+                std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello") ?? ()
+                std.sys.Net.close_quiet(move fd)
+                seen.push(head.into_str_lossy())
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+        }
+    }
+    seen
+}
+
+test "devices open previews under their switch, and lose them when they sign out or it goes off" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { cn.server.Machine } {
+            let dir = std.r#test.TempDir.with_prefix("cn-preview-remote")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let upstream = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move upstream)
+            let url = "{\"sessionId\":\"s\",\"url\":\"http://127.0.0.1:${std.sys.Net.local_port(upstream)?}/\"}"
+            let app = cn.server.App.new(.{ port: 9899, server_id: "me", data: dir.path().clone(), auth: .{ skip: true }, devices: .{ origins: [ONE] } })
+            defer app.close()
+            let json = ("content-type", "application/json")
+            scope {
+                let site = fork { hello(upstream, 3) }
+                let phone = device(app)
+                let mine = away(app, "POST", "/api/previews", phone, url)
+                assert mine.status == 200
+                let theirs = member(mine.body, "token")
+                let local = member(cn.server.call(app, "POST", "/api/previews", [json.clone()], url).body, "token")
+                // The token alone opens the content.
+                let seen = away(app, "GET", "/previews/$theirs/", "", "")
+                assert seen.status == 200 && seen.body.ends_with("hello")
+                assert switched(app, false) == 200
+                assert away(app, "GET", "/previews/$local/", "", "").status == 404
+                assert away(app, "POST", "/api/previews", phone, url).status == 404
+                assert switched(app, true) == 200
+                // The device's preview went with the switch; this computer's own did not.
+                assert away(app, "GET", "/previews/$theirs/", "", "").status == 404
+                assert away(app, "GET", "/previews/$local/", "", "").status == 200
+                let again = member(away(app, "POST", "/api/previews", phone, url).body, "token")
+                assert away(app, "GET", "/previews/$again/", "", "").status == 200
+                assert away(app, "POST", "/api/auth/logout", phone, "").status == 200
+                assert away(app, "GET", "/previews/$again/", "", "").status == 404
+                let heads = site.join_ok()
+                assert heads.len() == 3
+            }
+        }
+    }
+}
+
+test "an absolute path asked by a preview's page is its preview's, for a signed-in caller only" {
+    provide { cn.server.Machine } {
+        let upstream = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move upstream)
+        let url = "{\"sessionId\":\"s\",\"url\":\"http://127.0.0.1:${std.sys.Net.local_port(upstream)?}/\"}"
+        let app = cn.server.App.new(.{ port: 9899 })
+        defer app.close()
+        scope {
+            let site = fork { hello(upstream, 1) }
+            let token = member(cn.server.call(app, "POST", "/api/previews", [("content-type", "application/json")], url).body, "token")
+            let from = [("host", HERE), ("referer", "http://$HERE/previews/$token/")]
+            assert !cn.server.ask(app, "GET", "/assets/app.js", from, "").body.ends_with("hello")
+            let asset = cn.server.call(app, "GET", "/assets/app.js", from, "")
+            assert asset.status == 200 && asset.body.ends_with("hello")
+            assert site.join_ok()[0].starts_with("GET /assets/app.js HTTP/1.1\r\n")
+        }
+    }
+}

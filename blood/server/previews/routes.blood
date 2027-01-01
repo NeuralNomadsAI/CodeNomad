@@ -7,12 +7,15 @@ const REWRITE_WAIT_NS: u64 = 15_000_000_000
 priv struct Live {
     token: str
     target: str
+    /// Set for a preview opened over HTTPS: the paired device that opened it, empty when none did.
+    device: Option<str>
 }
 
 /// A relay in progress, to end it with its preview.
 priv linear struct Open {
     ticket: u64
     token: str
+    remote: bool
     handle: cn.ws.Handle
 }
 
@@ -55,9 +58,9 @@ priv fn Previews.lookup(p: Previews, token: str) -> Option<str> {
     })
 }
 
-priv fn Previews.enter(p: Previews, token: str, move handle: cn.ws.Handle) -> u64 {
+priv fn Previews.enter(p: Previews, token: str, remote: bool, move handle: cn.ws.Handle) -> u64 {
     let ticket = std.sync.next_unique_id()
-    let entry = Open { ticket, token: token.clone(), handle }
+    let entry = Open { ticket, token: token.clone(), remote, handle }
     p.open.with({ mut open => open.push_linear(move entry) })
     ticket
 }
@@ -82,6 +85,46 @@ priv fn Previews.remove(p: Previews, token: str) -> bool {
         for i in 0..open.len_linear() { if open.view_linear()[i].token == token { open.view_linear()[i].handle.cut() } }
     })
     removed
+}
+
+/// A device lost its rights, or every device with an empty `id`: the previews it opened end, and with all
+/// of them what is being relayed over HTTPS.
+pub fn revoked(app: cn.server.App, id: str) {
+    let tokens = app.previews.live.with({ mut live =>
+        let found: Vec<str> = []
+        for entry in live {
+            if entry.device is .Some(d) && (id.is_empty() || d == id) { found.push(entry.token.clone()) }
+        }
+        found
+    })
+    for token in tokens { let _ = app.previews.remove(token) }
+    if !id.is_empty() { return }
+    app.previews.open.with({ mut open =>
+        for i in 0..open.len_linear() { if open.view_linear()[i].remote { open.view_linear()[i].handle.cut() } }
+    })
+}
+
+/// `/previews/<token>` over HTTPS: the token alone opens it while paired devices may open previews.
+pub fn remote_content(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let origin: Option<str> = match ex.channel { .Some(ch) => .Some(ch.origin.clone()), .None => .None }
+    let headers = cn.server.sidecars.client_headers(ex)
+    let token = path_token(ex.path) ?? ""
+    if !cn.server.devices.previews_allowed(app) || !safe_request(ex.path, headers, origin) {
+        fail cn.server.fs_util.refusal(404, "Preview not found")
+    }
+    let path = content_path(ex.path)
+    relay(app, mut ex, headers, token, path, base(token))?
+}
+
+/// The signed-in interface's fallback: an absolute path asked by a preview's page, named by its `Referer`.
+pub fn fallback(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.channel.is_some() || ex.caller is .Nobody { return false }
+    let headers = cn.server.sidecars.client_headers(ex)
+    let .Some(token) = referred(ex.path, headers) else { return false }
+    if app.previews.lookup(token).is_none() { return false }
+    let path = ex.path.clone()
+    relay(app, mut ex, headers, token, path, base(token))?
+    true
 }
 
 /// A preview's content, which its token alone opens: answered before the gate, on its own origin or under `/previews`.
@@ -155,8 +198,9 @@ priv fn create_body(mut ex: cn.server.Ex) -> std.json.Value needs { cn.ws.Io } f
 }
 
 priv fn create(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    // Remote devices may open previews only under their switch, which the devices area holds.
-    if ex.channel.is_some() { fail cn.server.fs_util.refusal(404, "Not found") }
+    let remote = ex.channel.is_some()
+    let (device, epoch) = match ex.caller { .Device { id, epoch } => (id.clone(), epoch), _ => ("", 0u64) }
+    if remote && !cn.server.devices.previews_allowed(app) { fail cn.server.fs_util.refusal(404, "Not found") }
     let request = parse_create(create_body(mut ex)?)?
     let url = target(request.url)?
     if request.open_page {
@@ -174,8 +218,14 @@ priv fn create(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machi
     o.push("proxyUrl", std.json.Value.Str { value: "${base(token)}${url.path}$query$fragment" })
     o.push("createdAt", std.json.Value.Str { value: cn.server.workspaces.iso_millis(std.sys.Clock.wall()) })
     let answer = cn.server.sidecars.stringify(o.finish())
-    let entry = Live { token, target: url.href() }
+    let owner: Option<str> = if remote { .Some(device.clone()) } else { .None }
+    let entry = Live { token: token.clone(), target: url.href(), device: owner }
     app.previews.live.with({ mut live => live.push(entry.clone()) })
+    // Checked once published: a sign-out or the switch after this check removes the preview itself.
+    if remote && (!cn.server.devices.previews_allowed(app) || !device.is_empty() && !cn.server.devices.current(app, device, epoch)) {
+        let _ = app.previews.remove(token)
+        fail cn.server.fs_util.refusal(401, "Unauthorized")
+    }
     ex.json(200, answer)
 }
 
@@ -229,9 +279,11 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex, headers: http.ClientHead
         return
     }
     if !upgrade && cn.server.sidecars.decode_component(path).is_none() { fail cn.server.fs_util.refusal(400, "Invalid request") }
-    let ticket = app.previews.enter(token, ex.handle())
+    let remote = ex.channel.is_some()
+    let ticket = app.previews.enter(token, remote, ex.handle())
     defer app.previews.leave(ticket)
-    // Looked up after entering, so that a removal in between still ends this relay.
+    // Looked up after entering, so that a removal or the switch in between still ends this relay.
+    if remote && !cn.server.devices.previews_allowed(app) { fail cn.server.fs_util.refusal(404, "Preview not found") }
     let .Some(preview) = app.previews.lookup(token) else { fail cn.server.fs_util.refusal(404, "Preview not found") }
     let site = try { std.url.parse(preview)? } catch { std.Malformed { .. } => fail cn.server.fs_util.refusal(502, "Preview proxy failed") }
     let query: Option<str> = if ex.query.is_empty() { .None } else { .Some(ex.query.clone()) }
