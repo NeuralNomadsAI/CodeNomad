@@ -82,14 +82,26 @@ priv fn computer(cx: cn.app.Cx) -> str {
 priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let count = t.count("newTab.items", 1 + s.servers.len() + s.devices.len())
+    let mine = s.at is .None && paired(cx)
+    let count = t.count("newTab.items", 1 + s.servers.len() + s.devices.len() + if mine { 1u64 } else { 0 })
     card(mut v, t, "browse", t.tr("folderSelection.browseMenu.title"), count, box) { mut v =>
-        let here = s.at is .None && s.device.is_empty()
+        // A paired device shows its own history first; the computer's is the next row.
+        let here = s.at is .None && s.device == (if mine { "computer" } else { "" })
         let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if here { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
         v.row("computer", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
-            v.on_click(if here { Msg.Browse } else { Msg.Computer { id: "" } })
+            v.on_click(if here { Msg.Browse } else if mine { Msg.Device { id: "computer" } } else { Msg.Computer { id: "" } })
             v.describe_click_label(computer(cx))
             words(mut v, "name", t, computer(cx), .Label, c.text_primary)
+        }
+        if mine {
+            let on = s.device.is_empty()
+            let name: str = if !s.own_name.is_empty() { s.own_name.clone() } else { match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => "Linux" } }
+            let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
+            v.row("own", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
+                v.on_click(if on { Msg.Browse } else { Msg.Device { id: "" } })
+                v.describe_click_label(name)
+                words(mut v, "name", t, name, .Label, c.text_primary)
+            }
         }
         computers(s, cx, mut v)
         device_rows(s, cx, mut v)
@@ -116,9 +128,10 @@ priv fn tabs_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
 priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let shown = s.recents.filter { r => matches(r, s.query) }
+    let all = s.listed(cx)
+    let shown = all.filter { r => matches(r, s.query) }
     card(mut v, t, "recent", t.tr("newInstanceLauncher.recentTitle"), t.count("newTab.items", shown.len()), box) { mut v =>
-        if !s.recents.is_empty() {
+        if !all.is_empty() {
             v.col("search", ui.Box { pad: ui.Insets.xy(12.0, 6.0), gap: 2.0 }) { mut v =>
                 input(mut v, t, "field", "", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, false, .OpenFirst) { move text => .Query { text } }
                 v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
@@ -130,7 +143,7 @@ priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
             if s.failed {
                 v.text("failed", t.tr("integrations.line.failed"), note)
                 v.row("act", ui.Box { pad: inset }) { mut v => quiet(mut v, t, "retry", t.tr("sessionList.loadError.retry"), t.tr("sessionList.loadError.retry"), .Refresh) }
-            } else if s.recents.is_empty() {
+            } else if all.is_empty() {
                 v.text("empty", t.tr(if s.loading { "rune.loading" } else { "newInstanceLauncher.empty" }), note)
                 if !s.loading { v.row("act", ui.Box { pad: inset }) { mut v => button(mut v, t, "browse", t.tr("hotkeys.action.browse-folder"), false, true, .Browse) } }
             } else if shown.is_empty() {
@@ -147,11 +160,12 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
     let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0), hover_bg: .Some(c.surface_hover) })
     let name = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
-    let sub = display_path(r.path)
+    let stopped = r.sidecar && s.running(r.path) is .None
+    let sub: str = if !r.sidecar { display_path(r.path) } else if !stopped { t.tr("folderSelection.recent.sidecar").to_owned() } else { "${t.tr("folderSelection.recent.sidecar")} · ${t.tr("sidecars.status.stopped")}" }
     let when = if r.at == 0 { "" } else { ago(t, r.at, s.now) }
     v.col(r.path, ui.Box {}) { mut v =>
         v.row("line", ui.Box { align: .Center, gap: 8.0, style: row }) { mut v =>
-            v.on_click(.Open { path: r.path.clone(), name: r.name.clone() })
+            if !stopped { v.on_click(if r.sidecar { Msg.OpenSideCar { id: r.path.clone() } } else { Msg.Open { path: r.path.clone(), name: r.name.clone() } }) }
             v.describe_click_label("${r.title()} · $sub")
             v.col("details", ui.Box { gap: 2.0 }) { mut v =>
                 v.text_box("name", r.title(), .Fill, .Hug, name)
@@ -161,7 +175,7 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
                 }
             }
             let more = v.scope_id().child("more")
-            cn.theme.icon_button(mut v, t, "more", t.tr("folderSelection.recent.actions"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_SMALL_H) }, .Menu { path: r.path.clone(), at: more })
+            cn.theme.icon_button(mut v, t, "more", t.tr("folderSelection.recent.actions"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_SMALL_H) }, .Menu { path: r.path.clone(), at: more, sidecar: r.sidecar })
         }
         divider(mut v, t, "under")
     }
@@ -170,7 +184,7 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
 pub fn menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.col("menu", ui.Box { w: .Fixed(180.0) }) { mut v =>
-        cn.theme.menu_item(mut v, t, "rename", cn.theme.MenuItem { label: t.tr("folderSelection.recent.rename").to_owned(), icon: .Some(.Pencil) }, false, .Rename)
+        if !s.chosen_sidecar { cn.theme.menu_item(mut v, t, "rename", cn.theme.MenuItem { label: t.tr("folderSelection.recent.rename").to_owned(), icon: .Some(.Pencil) }, false, .Rename) }
         cn.theme.menu_item(mut v, t, "remove", cn.theme.MenuItem { label: t.tr("folderSelection.recent.remove").to_owned(), icon: .Some(.Trash), kind: .Danger }, false, .Remove)
     }
 }

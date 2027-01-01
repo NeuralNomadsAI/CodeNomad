@@ -25,10 +25,12 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     for i in 0..std.num.min(n, 9) {
         out.push(Command { id: "app-tab-${i + 1}", group: .Instance, label: "hotkeys.action.app-tab", quiet: true, msg: nth(w, tabs, i) })
     }
-    if at is .Some(_) { out.push(Command { id: "session-preview", group: .Session, label: "sessionPreview.open.button", quiet: true, msg: .In { tab: w.tab, msg: .Preview { msg: .Toggle } } }) }
+    // A SideCar's tab has no conversation and no panel.
+    let project = at is .Some(_) && !(a.tab_at(w.tab) is .Some(i) && !a.tabs[i].project.sidecar.is_empty())
+    if project { out.push(Command { id: "session-preview", group: .Session, label: "sessionPreview.open.button", quiet: true, msg: .In { tab: w.tab, msg: .Preview { msg: .Toggle } } }) }
     out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow })
     out.push(settings)
-    if at is .Some(_) {
+    if project {
         out.push(Command { id: "toggle-left-panel", group: .System, label: "window.menu.leftPanel", msg: .TogglePanel { win, side: .Left } })
         out.push(Command { id: "toggle-right-panel", group: .System, label: "window.menu.rightPanel", msg: .TogglePanel { win, side: .Right } })
     }

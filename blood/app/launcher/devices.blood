@@ -11,11 +11,13 @@ pub struct DeviceTab {
     pub path: str
     pub name: str = ""
     pub at: u64 = 0
+    /// `path` is the id of a SideCar.
+    pub sidecar: bool = false
     /// The device has it open now.
     pub open: bool = false
 }
 
-// ponytail: the devices of the window's server only; those of a saved server, and SideCar tabs, are not listed.
+// ponytail: the devices of the window's server only; those of a saved server are not listed.
 pub fn devices_of(state: std.json.Value) -> Vec<Device> {
     let out: Vec<Device> = []
     let .Some(all) = state.get_view("deviceTabs") else { return out }
@@ -58,17 +60,17 @@ pub fn devices_of(state: std.json.Value) -> Vec<Device> {
 priv fn tab_of(row: std.json.Value) -> Option<DeviceTab> {
     let path = cn.client.str_at(row, "path") ?? ""
     let server = cn.client.str_at(row, "server") ?? ""
-    if path.is_empty() || server.is_empty() || (cn.client.bool_at(row, "sidecar") ?? false) { return .None }
+    if path.is_empty() || server.is_empty() { return .None }
     .Some(DeviceTab {
         profile: (cn.client.str_at(row, "profile") ?? "").to_owned(), server: server.to_owned(), path: path.to_owned()
-        name: (cn.client.str_at(row, "name") ?? "").trim().clone(), at: cn.client.u64_at(row, "time") ?? 0
+        name: (cn.client.str_at(row, "name") ?? "").trim().clone(), at: cn.client.u64_at(row, "time") ?? 0, sidecar: cn.client.bool_at(row, "sidecar") ?? false
     })
 }
 
 /// What can be opened from here: a folder of this server, or of a server saved here too.
 fn State.device_tabs(s: State, cx: cn.app.Cx, d: Device) -> Vec<DeviceTab> {
     let here: str = if cx.backend is .Some(b) { b.server.clone() } else { "" }
-    d.tabs.filter { t => if t.profile.is_empty() { t.server == here } else { s.servers.any { p => p.id == t.profile } } }
+    d.tabs.filter { t => if t.sidecar { t.profile.is_empty() && t.server == here && s.sidecar(t.path) is .Some(_) } else if t.profile.is_empty() { t.server == here } else { s.servers.any { p => p.id == t.profile } } }
 }
 
 fn device_rows(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -96,7 +98,7 @@ fn device_card(s: State, cx: cn.app.Cx, d: Device, mut v: ui.View<Msg>, box: ui.
             for i in 0..tabs.len() {
                 let tab: view DeviceTab = tabs[i]
                 let title: str = if tab.name.is_empty() { cn.app.link.tail(tab.path).to_owned() } else { tab.name.clone() }
-                let sub = display_path(tab.path)
+                let sub: str = if tab.sidecar { t.tr("folderSelection.recent.sidecar").to_owned() } else { display_path(tab.path) }
                 let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0), hover_bg: .Some(c.surface_hover) })
                 v.col("tab-$i", ui.Box { gap: 2.0, style: row }) { mut v =>
                     v.on_click(.OpenDeviceTab { tab: tab.to_owned() })

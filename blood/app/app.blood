@@ -369,7 +369,7 @@ priv fn follow_front(mut a: App, mut cmds: ui.Cmds<Msg>) {
     let .Some(f) = a.cx.front else { return }
     let open = a.tab_at(a.opener)
     if open is .Some(i) && a.tabs[i].project.workspace == f.workspace { return }
-    a.cx.front = if open is .Some(i) {
+    a.cx.front = if open is .Some(i) && a.tabs[i].project.sidecar.is_empty() {
         .Some(Front { workspace: a.tabs[i].project.workspace.clone(), session: a.tabs[i].project.session.clone() })
     } else {
         .None
@@ -392,7 +392,7 @@ priv fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
     // Settings is about the project of the tab it is opened from.
     a.opener = if a.win_at(win) is .Some(w) { a.wins[w].tab } else { 0 }
     // A saved server's project means nothing to the window's server, whose settings these are.
-    a.cx.front = if a.tab_at(a.opener) is .Some(i) && a.tabs[i].project.server.is_empty() {
+    a.cx.front = if a.tab_at(a.opener) is .Some(i) && a.tabs[i].project.server.is_empty() && a.tabs[i].project.sidecar.is_empty() {
         .Some(Front { workspace: a.tabs[i].project.workspace.clone(), session: a.tabs[i].project.session.clone() })
     } else {
         .None
@@ -580,9 +580,10 @@ pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } 
     for i in 0..a.tabs.len() {
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab
-        let own = a.aim(i)
         let shown = a.wins.any { w => w.tab == tab }
         a.tabs[i].project.shown = shown
+        if !a.tabs[i].project.sidecar.is_empty() { continue }
+        let own = a.aim(i)
         catch_up_tab(mut a.tabs[i], a.cx, mut out)
         a.cx.link = own
         a.tabs[i].project.unsent = a.tabs[i].composer.unsent()
@@ -643,6 +644,11 @@ priv fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds
             break
         }
     }
+    // A deleted SideCar takes its tabs with it.
+    if event is .Server { topic, data, .. } && topic == "sidecar.removed" && (server is .None || server is .Some(s) && s.is_empty()) {
+        let gone = cn.client.str_at(data, "sidecarId") ?? ""
+        for t in a.tabs { if !gone.is_empty() && t.project.sidecar == gone { cmds.send(.CloseTab { tab: t.project.tab }) } }
+    }
     for i in 0..a.tabs.len() {
         // It hears of it once it has a workspace.
         if event is .Online && a.tabs[i].project.away { continue }
@@ -656,6 +662,8 @@ priv fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds
 priv fn mark_rail(mut t: Tab, cx: Cx) { cn.app.timeline.sync(mut t.timeline, cx, t.project, t.chat) }
 
 fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
+    // A SideCar has no folder to read.
+    if !a.tabs[i].project.sidecar.is_empty() { return }
     let out = Fx.new<Msg, Work>()
     let tab = a.tabs[i].project.tab
     let own = a.aim(i)
@@ -749,15 +757,20 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             if online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
         }
         .NameProject { path, name, server } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path && a.tabs[i].project.server == server { a.tabs[i].project.name = name.clone() } }
+        // A tab of its own, or the one the window already has. Settings asks for the window it was opened from.
         .OpenSideCar { car } => {
-            let i = a.tab_at(a.opener) ?? return
-            // The SideCar is of the window's server: a saved server's tab can't show it.
-            if !a.tabs[i].project.server.is_empty() { return }
-            let target = a.tabs[i].project.tab
-            let k = a.win_of(target)
-            a.wins[k].tab = target
-            a.raise = .Some(a.wins[k].id)
-            cmds.send(.In { tab: target, msg: .Preview { msg: .ShowSideCar { car } } })
+            let k = a.win_of(if area == .Settings { a.opener } else { tab })
+            let win = a.wins[k].id
+            let id = if a.tabs.find_index({ t => t.project.sidecar == car.id && t.project.win == win }) is .Some(i) { a.tabs[i].project.tab } else {
+                let id = a.fresh()
+                // `fetch_away` shows the page.
+                a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace: "", name: car.name.clone(), path: "", sidecar: car.id.clone(), away: true } })
+                a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
+                id
+            }
+            a.wins[k].tab = id
+            a.raise = .Some(win)
+            cmds.send(.In { tab: win, msg: .Launcher { msg: .SideCarOpened { car } } })
         }
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }

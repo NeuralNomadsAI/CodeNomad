@@ -109,7 +109,14 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
         menu_bar(a, w, wide, mut v)
         if wide < NARROW_W || (t.touch && vp.h > vp.w && wide <= UPRIGHT_W) {
             if a.tabs.any({ tab => tab.project.win == win }) { picker(a, w, mut v) }
-            cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
+            let at = v.scope_id().child("add")
+            v.col("add", ui.Box { w: .Hug, h: .Fill, justify: .Center }) { mut v =>
+                // As on the strip: the recent tabs.
+                let recent = Msg.In { tab: win, msg: .Launcher { msg: .Recent { at } } }
+                v.on_right_click(recent.clone())
+                v.on_key(.Down, ui.Mods { opt: true }, recent)
+                cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
+            }
             v.spacer("gap", .Fill, .Fixed(1.0))
         } else {
             let tabs: Vec<cn.theme.Tab> = []
@@ -119,7 +126,7 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
                 let on = tab.project.tab == w.tab
                 if on { chosen = .Some(tabs.len()) }
                 tabs.push(cn.theme.Tab {
-                    title: tab.project.name.clone(), detail: tab.project.path.clone(), icon: .Some(.FolderOpen), activity: activity(tab)
+                    title: tab.project.name.clone(), detail: if tab.project.sidecar.is_empty() { tab.project.path.clone() } else { tab.project.sidecar.clone() }, icon: .Some(glyph(tab.project)), activity: activity(tab)
                     close: if on { a.cx.with_keys(t.tr("instanceTab.actions.close.ariaLabel").to_owned(), "close-instance") } else { "" }
                 })
             }
@@ -183,6 +190,8 @@ priv fn actions(a: App, win: u64, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn glyph(p: Project) -> cn.theme.Icon { if p.sidecar.is_empty() { .FolderOpen } else { .AppWindow } }
+
 /// What a tab says about its sessions.
 priv fn activity(tab: Tab) -> cn.theme.Activity {
     match cn.app.sidebar.overall(tab.sidebar) {
@@ -205,7 +214,7 @@ priv fn picker(a: App, w: Win, mut v: ui.View<Msg>) {
         v.row("picker", ui.Box { h: .Fixed(t.target(cn.theme.TOUCH_COMPACT)), align: .Center, gap: 8.0, style: st }) { mut v =>
             v.on_click(.ShellPopup { win: w.id, name: "tabs", at: id })
             v.describe_label(name)
-            cn.theme.icon(mut v, "icon", .FolderOpen, 16.0, c.text_primary)
+            cn.theme.icon(mut v, "icon", if on is .Some(i) { glyph(a.tabs[i].project) } else { .FolderOpen }, 16.0, c.text_primary)
             v.col("name", ui.Box {}) { mut v =>
                 v.decorative()
                 cn.theme.cut_label(mut v, "text", name, .Label, c.text_primary)
@@ -238,7 +247,7 @@ fn shell_popup(a: App, w: Win, name: str, tab: u64, mut v: ui.View<Msg>) {
             let id = tab.project.tab
             v.col_at("tab", id, ui.Box {}) { mut v =>
                 cn.theme.list_row(mut v, t, "row", tab.project.name, cn.theme.RowLook { selected: id == w.tab }, .SelectTab { win: w.id, tab: id }) { mut v =>
-                    cn.theme.icon(mut v, "icon", .FolderOpen, 16.0, t.c.text_secondary)
+                    cn.theme.icon(mut v, "icon", glyph(tab.project), 16.0, t.c.text_secondary)
                     cn.theme.row_text(mut v, t, tab.project.name, "")
                     cn.theme.activity_mark(mut v, t, "light", activity(tab))
                     cn.theme.icon_button(mut v, t, "close", t.tr("instanceTab.actions.close.ariaLabel"), .XMark,

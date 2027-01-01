@@ -64,7 +64,7 @@ pub enum Msg {
     Edit { id: str }
     CancelEdit
     Delete { id: str }
-    /// Shows it in the preview of the project in front.
+    /// Gives it a tab.
     Open { id: str }
     Written { outcome: Outcome }
     Direct { on: Option<bool> }
@@ -350,7 +350,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     cn.app.settings.note(mut v, t, "status", t.tr(if x.running { "sidecars.status.running" } else { "sidecars.status.stopped" }))
                 }
                 let mine = if s.writing is .Some((.Delete { id }, _)) { id == x.id } else { false }
-                if x.running && cx.front is .Some(_) {
+                if x.running {
                     cn.app.settings.button(mut v, t, "open", t.tr("sessionPreview.open.confirm"), .Plain, true, .Open { id: x.id.clone() })
                 }
                 cn.app.settings.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, free && !mine, .Edit { id: x.id.clone() })

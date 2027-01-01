@@ -244,3 +244,34 @@ test "a saved server's tab that comes back is not opened on another server at it
         assert p.opening != refused && p.why.is_empty() != refused
     }
 }
+
+test "a paired device writes its own history as Rust names its rows, and only the changed row" {
+    let key = cn.app.launcher.row_key("srv", "C:\\Work\\app", false)
+    assert key == "d0e78f99f1749fbdac276c50ef06352cb0633d510bd43cf4c8d5b10ecea1e7b4"
+    let state = row(r#"{"sidecarRecents":{"docs":5}}"#)
+    let gone = cn.app.launcher.tab_patch(state, "srv", .Remove { path: "C:\\Work\\app" }, false, true, 9).encode()
+    assert gone.ends_with("\"rows\":{\"$key\":null}}}}")
+    // Without a name, the row keeps the one it has.
+    let opened = cn.app.launcher.tab_patch(state, "srv", .Open { path: "C:\\Work\\app", name: "" }, false, true, 9).encode()
+    assert opened.contains("\"time\":9") && !opened.contains("\"name\"")
+    assert cn.app.launcher.tab_patch(state, "srv", .Open { path: "docs", name: "Docs" }, true, false, 9).encode() == r#"{"sidecarRecents":{"docs":9}}"#
+    let read = cn.app.launcher.history_of(row(r#"{"deviceTabs":{"mobile":{"rows":{"a":{"path":"/repo","server":"srv","time":1},"b":{"path":"docs","server":"srv","sidecar":true,"time":2},"c":{"path":"/else","server":"other","time":3}}}}}"#), "srv")
+    assert [r.path.clone() for r in read] == ["docs", "/repo"] && read[0].sidecar
+}
+
+test "a SideCar gets a tab of its own, which comes back and goes when the SideCar is removed" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let win = r.app.wins[0].id
+    let car = row(r#"{"sidecar":{"id":"docs","name":"Docs","port":3000,"insecure":true,"prefixMode":"strip","status":"running"}}"#)
+    r.send(.Event { event: .Server { topic: "sidecar.updated", workspace: "", data: car } })
+    let before = r.app.tabs.len()
+    r.tell(win, .Launcher { msg: .OpenSideCar { id: "docs" } })
+    r.tell(win, .Launcher { msg: .OpenSideCar { id: "docs" } })
+    assert r.app.tabs.len() == before + 1
+    let tab: view cn.app.Tab = r.app.tabs[before]
+    assert tab.project.sidecar == "docs" && !tab.project.away && tab.preview.sidecar is .Some(_)
+    let kept = cn.app.decode_layouts(cn.app.encode_layouts([r.app.layout()]))[0].wins[0].tabs.clone()
+    assert kept[before].sidecar == "docs"
+    r.send(.Event { event: .Server { topic: "sidecar.removed", workspace: "", data: row(r#"{"sidecarId":"docs"}"#) } })
+    assert r.app.tabs.len() == before
+}

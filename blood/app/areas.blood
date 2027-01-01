@@ -268,7 +268,7 @@ pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.Windo
 /// What the user can ask of a window: the shell's commands, then those of the areas that have some.
 pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
     let out = shell_commands(a, w)
-    if a.tab_at(w.tab) is .Some(i) {
+    if a.tab_at(w.tab) is .Some(i) && a.tabs[i].project.sidecar.is_empty() {
         let t: view Tab = a.tabs[i]
         let tab = t.project.tab
         take_commands(mut out, cn.app.sidebar.commands(t.sidebar, a.cx, t.project), tab, { move m => .Sidebar { msg: m } })

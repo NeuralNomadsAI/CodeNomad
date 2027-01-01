@@ -4,11 +4,12 @@
   that signs this window out stays offline until it is picked again. Only a plain HTTP one has been tried (no
   pinned TLS, SSH or paired profile). Its sign-in form has no pairing link, approval request or "forget".
 - A QR code is scanned on Android and iOS only, as in Rust; those hosts do not have it.
-- SideCars have no tab of their own and no recent entry: the start screen's row opens their settings.
+- On a server paired by certificate pin, a SideCar's page shows the web view's certificate warning: its
+  content has no pinned relay (`client-bridges.md`). Saved servers' SideCars are not listed.
 - The `+` popover (right click or Alt+Down) lists the recent folders and the temporary button only: no open
   projects, "Open" badges, device history or SideCars, no long press, and the narrow title bar has none.
-- Recent tabs of other devices: those of the window's server only, without SideCar rows. This computer's own
-  `deviceTabs` history is neither written nor listed.
+- Recent tabs of other devices: those of the window's server only. A paired device's own history does not
+  record folders opened on a saved server.
 - The Rust application's own files (`windows-v1.json`, `state.json`, `paired-device.json`) are not imported:
   its open tabs and its pairing are not found here. Recent folders and saved servers come from the server.
 - Closing a tab does not release its workspace record (the frame's `CloseTab`).

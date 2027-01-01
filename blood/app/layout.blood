@@ -16,7 +16,7 @@ const REOPEN_MS: i64 = 5000
 
 @derive(Eq)
 /// `server` is the saved server the tab is on, empty for the window's own; `identity`, what that one calls itself.
-pub struct SavedTab { pub key: str, pub path: str, pub name: str, pub session: str = "", pub server: str = "", pub identity: str = "" }
+pub struct SavedTab { pub key: str, pub path: str, pub name: str, pub session: str = "", pub server: str = "", pub identity: str = "", pub sidecar: str = "" }
 
 @derive(Eq)
 pub struct SavedWin {
@@ -42,7 +42,7 @@ pub fn App.layout(a: App) -> Layout {
             let p: view Project = t.project
             if p.win != w.id { continue }
             if p.tab == w.tab { s.at = s.tabs.len() }
-            s.tabs.push(SavedTab { key: p.key.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone() ?? p.data.wanted.clone() ?? "", server: p.server.clone(), identity: p.identity.clone() })
+            s.tabs.push(SavedTab { key: p.key.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone() ?? p.data.wanted.clone() ?? "", server: p.server.clone(), identity: p.identity.clone(), sidecar: p.sidecar.clone() })
         }
         s.at = std.num.min<u64>(s.at, s.tabs.len())
         out.wins.push(s)
@@ -81,7 +81,7 @@ priv fn App.show(mut a: App, move l: Layout, place: bool) {
             let t: view SavedTab = s.tabs[k]
             if a.tabs.any({ x => x.project.key == t.key }) { continue }
             let id = a.fresh()
-            let project = Project { tab: id, key: t.key.clone(), win, workspace: "", name: t.name.clone(), path: t.path.clone(), away: true, server: t.server.clone(), identity: t.identity.clone() }
+            let project = Project { tab: id, key: t.key.clone(), win, workspace: "", name: t.name.clone(), path: t.path.clone(), away: true, server: t.server.clone(), identity: t.identity.clone(), sidecar: t.sidecar.clone() }
             project.data.wanted = .Some(t.session.clone())
             a.tabs.push(Tab { project })
             a.cx.keys.push(t.key.clone())
@@ -116,6 +116,11 @@ fn App.meet(mut a: App, who: Option<str>, projects: Vec<cn.app.link.Found>, mut 
         return
     }
     for i in 0..a.tabs.len() {
+        // A SideCar's page is loaded again on a new connection, not when events merely resume.
+        if !a.tabs[i].project.sidecar.is_empty() {
+            if who.is_some() || projects.is_empty() { a.tabs[i].project.away = true }
+            continue
+        }
         // A saved server's folder is none of this server's.
         if !a.tabs[i].project.server.is_empty() { continue }
         let (workspace, path) = (a.tabs[i].project.workspace.clone(), a.tabs[i].project.path.clone())
@@ -156,6 +161,16 @@ fn App.fetch_away(mut a: App, mut cmds: ui.Cmds<Msg>) {
         let p: view Project = a.tabs[i].project
         if !p.away || p.opening || !p.why.is_empty() || a.is_hidden(i) { continue }
         let (tab, path, name, server) = (p.tab, p.path.clone(), p.name.clone(), p.server.clone())
+        // Once the server says it runs; `draw_away` says why not.
+        if !p.sidecar.is_empty() {
+            if a.own.launcher.running(p.sidecar) is .Some(car) {
+                a.tabs[i].project.away = false
+                a.tabs[i].project.name = car.name.clone()
+                a.tabs[i].project.backend = a.cx.backend.clone()
+                cmds.send(.In { tab, msg: .Preview { msg: .ShowSideCar { car } } })
+            }
+            continue
+        }
         let on: Option<cn.client.Backend> = .None
         if !server.is_empty() {
             let .Some(k) = a.away.find_index({ s => s.server == server }) else {
@@ -206,6 +221,13 @@ fn draw_away(a: App, i: u64, mut v: ui.View<Msg>) {
     v.col("away", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
         v.text_box("name", p.name, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
         v.text_box("path", p.path, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) }))
+        if !p.sidecar.is_empty() {
+            if a.own.launcher.unavailable(p.sidecar) is .Some(key) {
+                v.text_box("why", t.tr(key), .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.error) }))
+                cn.app.launcher.button(mut v, t, "close", t.tr("instanceDisconnected.actions.closeInstance"), false, true, .CloseTab { tab })
+            } else { cn.theme.spinner(mut v, "busy", 16.0, t.c.text_muted) }
+            return
+        }
         if p.why.is_empty() {
             if !p.server.is_empty() && a.own.launcher.asking(p.server) {
                 v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: p.win, msg: .Launcher { msg: m } } }) { mut v =>
@@ -267,6 +289,7 @@ pub fn encode_layouts(all: Vec<Layout>) -> Vec<u8> {
                     x.push("server", cn.client.value.string(t.server))
                     x.push("identity", cn.client.value.string(t.identity))
                 }
+                if !t.sidecar.is_empty() { x.push("sidecar", cn.client.value.string(t.sidecar)) }
                 tabs.push(x.finish())
             }
             o.push("tabs", cn.app.state.list_of(tabs))
@@ -320,8 +343,8 @@ priv fn decode_win(v: std.json.Value) -> SavedWin {
     w.at = MAX_TABS
     if v.get_view("tabs") is .Some(.List { items }) {
         for i in 0..items.len() {
-            let t = SavedTab { key: cn.client.value.text(items[i], "key"), path: cn.client.value.text(items[i], "path"), name: cn.client.value.text(items[i], "name"), session: cn.client.value.text(items[i], "session"), server: cn.client.value.text(items[i], "server"), identity: cn.client.value.text(items[i], "identity") }
-            if t.key.is_empty() || !cn.client.apis.absolute(t.path) || w.tabs.len() >= MAX_TABS { continue }
+            let t = SavedTab { key: cn.client.value.text(items[i], "key"), path: cn.client.value.text(items[i], "path"), name: cn.client.value.text(items[i], "name"), session: cn.client.value.text(items[i], "session"), server: cn.client.value.text(items[i], "server"), identity: cn.client.value.text(items[i], "identity"), sidecar: cn.client.value.text(items[i], "sidecar") }
+            if t.key.is_empty() || t.sidecar.is_empty() && !cn.client.apis.absolute(t.path) || w.tabs.len() >= MAX_TABS { continue }
             if !cn.client.history.valid_id(t.session) { t.session = "" }
             if i == at { w.at = w.tabs.len() }
             w.tabs.push(t)

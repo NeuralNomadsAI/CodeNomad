@@ -19,6 +19,15 @@ pub struct State {
     /// The folder to open once the picked saved server lets this window in.
     then: Option<DeviceTab> = .None
     recents: Vec<Recent> = []
+    /// This device's own recent tabs when it is paired, the computer's SideCar times, and its name.
+    history: Vec<Recent> = []
+    times: Vec<Recent> = []
+    own_name: str = ""
+    /// The server's SideCars.
+    sidecars: Vec<cn.client.sidecars.SideCar> = []
+    sidecars_read: bool = false
+    /// The open menu is a SideCar's.
+    chosen_sidecar: bool = false
     loading: bool = false
     failed: bool = false
     /// Tells the answer to the last load from an older one.
@@ -53,9 +62,14 @@ pub struct State {
 
 pub enum Msg {
     Refresh
-    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64, servers: Vec<cn.client.settings.servers.RemoteServerProfile> = [], devices: Vec<Device> = [] }
+    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64, servers: Vec<cn.client.settings.servers.RemoteServerProfile> = [], devices: Vec<Device> = [], sidecars: Option<Vec<cn.client.sidecars.SideCar>> = .None, history: Vec<Recent> = [], times: Vec<Recent> = [], own_name: str = "" }
     LoadFailed { read: u64 }
     Recents { recents: Vec<Recent>, now: u64, on: str = "" }
+    /// This device's history and the computer's SideCar times, as just written.
+    Tabs { history: Vec<Recent>, times: Vec<Recent>, now: u64 }
+    OpenSideCar { id: str }
+    /// A SideCar got its tab: it is a recent one.
+    SideCarOpened { car: cn.client.sidecars.SideCar }
     /// Picks the computer the screen is about; empty for the window's server.
     Computer { id: str }
     Username { text: str }
@@ -86,7 +100,7 @@ pub enum Msg {
     CloneOpen
     Clone { msg: CloneMsg, on: str = "" }
     CloseDialog
-    Menu { path: str, at: ui.Id }
+    Menu { path: str, at: ui.Id, sidecar: bool = false }
     Rename
     /// From the tab of an open project.
     RenameProject { path: str, name: str, server: str = "" }
@@ -119,7 +133,9 @@ pub enum Job {
     // `on` is the saved server it was started on, whatever the screen is about when it answers.
     Open { path: str, name: str, claim: str, on: str = "" }
     Temporary { name: str, claim: str, on: str = "" }
-    Change { edit: Edit, on: str = "" }
+    /// `own`: this device's history is on screen. `sidecar`: the row is a SideCar's.
+    Change { edit: Edit, on: str = "", own: bool = false, sidecar: bool = false }
+    Visited { car: cn.client.sidecars.SideCar }
     List { read: u64, path: Option<str> }
     MakeFolder { read: u64, parent: str, name: str }
     CloneRepository { url: str, destination: str, cleanup: bool, claim: str, open_error: str, fallback: str, on: str = "" }
@@ -162,9 +178,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if s.stars == 0 { fx.run(.Stars) }
         }
         .Stars { count } => s.stars = count
-        .Loaded { read, recents, meta, last_clone_parent, now, servers, devices } => if read == s.read {
+        .Loaded { read, recents, meta, last_clone_parent, now, servers, devices, sidecars, history, times, own_name } => if read == s.read {
             s.recents = recents
-            if s.at is .None { s.devices = devices }
+            if s.at is .None {
+                s.devices = devices
+                s.history = history
+                s.times = times
+                s.own_name = own_name
+                if sidecars is .Some(all) {
+                    s.sidecars = all
+                    s.sidecars_read = true
+                }
+            }
             s.meta = meta
             s.clone.last_parent = last_clone_parent
             s.now = now
@@ -183,7 +208,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if s.at is .Some(_) { pick(mut s, cx, "", mut fx) }
             s.device = id
         }
-        .OpenDeviceTab { tab } => if tab.profile.is_empty() {
+        .OpenDeviceTab { tab } => if tab.sidecar {
+            fx.send(.OpenSideCar { id: tab.path.clone() })
+        } else if tab.profile.is_empty() {
             fx.send(.Open { path: tab.path.clone(), name: tab.name.clone() })
         } else {
             pick(mut s, cx, tab.profile, mut fx)
@@ -209,11 +236,25 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Query { text } => s.query = text
         .Open { path, name } => open(mut s, cx, path, name, mut fx)
         .OpenFirst => {
-            let found = s.recents.find_index { r => matches(r, s.query) }
+            let shown = s.listed(cx)
+            let found = shown.find_index { r => matches(r, s.query) }
             if found is .Some(i) && !s.query.trim().is_empty() {
-                let (path, name) = (s.recents[i].path.clone(), s.recents[i].name.clone())
-                open(mut s, cx, path, name, mut fx)
+                let (path, name) = (shown[i].path.clone(), shown[i].name.clone())
+                if shown[i].sidecar { fx.send(.OpenSideCar { id: path }) } else { open(mut s, cx, path, name, mut fx) }
             }
+        }
+        .Tabs { history, times, now } => {
+            s.history = history
+            s.times = times
+            s.now = now
+        }
+        .OpenSideCar { id } => if s.running(id) is .Some(car) {
+            fx.act(.Dismiss { name: "recent-tabs" })
+            fx.act(.OpenSideCar { car: car.clone() })
+        }
+        .SideCarOpened { car } => {
+            s.keep_sidecar(car)
+            fx.run(.Visited { car: car.clone() })
         }
         .Temporary => {
             if !s.opening.is_empty() || s.waiting() || cx.link != .Online { return }
@@ -257,14 +298,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Clone { msg, on } => clone_update(mut s, cx, msg, on, mut fx)
         .CloseDialog => fx.act(.ClosePopup)
-        .Menu { path, at } => {
+        .Menu { path, at, sidecar } => {
             s.chosen = path
+            s.chosen_sidecar = sidecar
             fx.popup("menu", .At { id: at })
         }
         .Rename => {
-            let found = s.recents.find_index { r => r.path == s.chosen }
+            let shown = s.listed(cx)
+            let found = shown.find_index { r => r.path == s.chosen }
             let .Some(i) = found else { return }
-            s.renaming = s.recents[i].title().to_owned()
+            s.renaming = shown[i].title().to_owned()
             s.renaming_on = s.server()
             fx.act(.ClosePopup)
             fx.popup("rename", .Dialog)
@@ -280,12 +323,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             let name = s.renaming.trim().clone()
             fx.act(.NameProject { path: s.chosen.clone(), name: if name.is_empty() { cn.client.server_path.basename(s.chosen) } else { name.clone() }, server: s.renaming_on.clone() })
-            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name }, on: s.renaming_on.clone() })
+            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name }, on: s.renaming_on.clone(), own: s.own_history(cx) })
         }
         .Remove => {
             fx.act(.ClosePopup)
             let on = s.server()
-            fx.run(.Change { edit: .Remove { path: s.chosen.clone() }, on })
+            fx.run(.Change { edit: .Remove { path: s.chosen.clone() }, on, own: s.own_history(cx), sidecar: s.chosen_sidecar })
         }
         .Visit { url } => fx.act(.OpenUrl { url })
         // Only a server on this computer has its folders here.
@@ -421,6 +464,14 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
             s.sign_in_error = ""
             fx.send(.Refresh)
         }
+        .Server { topic, data, .. } => {
+            if topic == "sidecar.updated" && data.get_view("sidecar") is .Some(v) && cn.client.sidecars.parse(v.to_owned()) is .Some(car) {
+                s.keep_sidecar(car.clone())
+            } else if topic == "sidecar.removed" && cn.client.str_at(data, "sidecarId") is .Some(id) {
+                let gone = id.to_owned()
+                s.sidecars.retain { c => c.id != gone }
+            }
+        }
         // A claim lives on the connection that made it: what was on its way is over.
         .Offline => {
             s.opening = ""
@@ -445,16 +496,24 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
 
 priv fn load(b: cn.client.Backend, read: u64) -> Msg needs { cn.client.Api, std.sys.Clock } {
     let recents = try read_recents(b)
     let .Ok(recents) = move recents else { return .LoadFailed { read } }
     let meta = try cn.client.ask_json(b, cn.client.get("api/meta"))
     let state = try cn.client.ask_json(b, cn.client.get(cn.client.settings.Owner.State.read_url(b.base)))
+    let read_meta: Meta = if meta is .Ok(m) { meta_of(m) } else { Meta {} }
+    let sidecars: Option<Vec<cn.client.sidecars.SideCar>> = if !read_meta.has("sidecars") { .Some([]) } else {
+        let found = try cn.client.sidecars.catalog(b)
+        if move found is .Ok(c) { .Some(c.items) } else { .None }
+    }
     .Loaded {
-        read, recents, now: now_ms()
-        meta: if meta is .Ok(m) { meta_of(m) } else { Meta {} }
+        read, recents, now: now_ms(), sidecars
+        history: if state is .Ok(d) { history_of(d, b.server) } else { [] }
+        times: if state is .Ok(d) { sidecar_times(d) } else { [] }
+        own_name: if state is .Ok(d) { (cn.client.str_at(d, "deviceTabs.mobile.deviceName") ?? "").trim().clone() } else { "" }
+        meta: read_meta
         last_clone_parent: if state is .Ok(d) { (cn.client.str_at(d, "lastCloneParent") ?? "").to_owned() } else { "" }
         servers: if state is .Ok(d) { cn.client.settings.servers.parse_profiles(d) } else { [] }
         devices: if state is .Ok(d) { devices_of(d) } else { [] }
@@ -472,7 +531,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 .Ok(o) => {
                     let saved = o.path.clone()
                     tell(.Opened { opened: o, on: on.clone() })
-                    remember(b, .Open { path: saved, name }, on, tell)
+                    remember(b, .Open { path: saved, name }, on, far(b), false, tell)
                 }
             }
         }
@@ -489,14 +548,15 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 .Err(error) => tell(.OpenFailed { error })
             }
         }
-        .Change { edit, on } => remember(b, edit, on, tell)
+        .Change { edit, on, own, sidecar } => remember(b, edit, on, own, sidecar, tell)
+        .Visited { car } => remember(b, .Open { path: car.id.clone(), name: car.name.clone() }, "", far(b), true, tell)
         .List { read, path } => tell(.Browser { msg: list_folders(b, read, path) })
         .MakeFolder { read, parent, name } => tell(.Browser { msg: make_folder(b, read, parent, name) })
         .CloneRepository { url, destination, cleanup, claim, open_error, fallback, on } => {
             let done = clone_and_open(b, url, destination, cleanup, claim, open_error, fallback)
             let saved = if done is .Cloned { opened, .. } { opened.path.clone() } else { "" }
             tell(.Clone { msg: done, on: on.clone() })
-            if !saved.is_empty() { remember(b, .Open { path: saved, name: "" }, on, tell) }
+            if !saved.is_empty() { remember(b, .Open { path: saved, name: "" }, on, far(b), false, tell) }
         }
         .SaveCloneParent { parent } => {
             let body = std.json.object()
@@ -510,8 +570,16 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
     }
 }
 
+/// Whether this window is a paired device's, which keeps what it opens to itself.
+priv fn far(b: cn.client.Backend) -> bool { cn.client.loopback_origin(b.base) is .None }
+
 /// History is a convenience: a list that could not be saved says nothing and stays as it was.
-priv fn remember(b: cn.client.Backend, edit: Edit, on: str, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+priv fn remember(b: cn.client.Backend, edit: Edit, on: str, own: bool, sidecar: bool, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    if on.is_empty() && (own || sidecar) {
+        let done = try change_tabs(b, edit, sidecar, own)
+        if move done is .Ok(msg) { tell(msg) }
+        return
+    }
     let saved = try change_recents(b, edit)
     if saved is .Ok(recents) { tell(.Recents { recents: recents.clone(), now: now_ms(), on: on.clone() }) }
 }

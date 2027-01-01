@@ -363,7 +363,8 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Open { url } => if p.session is .Some(session) { s.open(p, session, .Some(url.clone()), false, mut fx) }
         .Close => {
             s.quiet()
-            if s.sidecar is .Some(_) { s.sidecar = .None }
+            if !p.sidecar.is_empty() { fx.act(.CloseTab { tab: p.tab }) }
+            else if s.sidecar is .Some(_) { s.sidecar = .None }
             else if s.current(p) is .Some(i) { s.close(i, mut fx) }
         }
         .Edit { text } => {

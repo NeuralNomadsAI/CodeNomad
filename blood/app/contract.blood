@@ -104,6 +104,8 @@ pub struct Project {
     pub server: str = ""
     /// What that server calls itself: a tab that comes back is not opened on another one at its address.
     pub identity: str = ""
+    /// The id of the SideCar the tab shows instead of a project: no folder, no workspace, no area but the preview.
+    pub sidecar: str = ""
     /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
     pub data: cn.app.state.Data = cn.app.state.Data {}
 }

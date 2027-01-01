@@ -1,0 +1,150 @@
+/// Recent tabs besides `recentFolders` (Rust `device_tabs` and `sidecar_recents`): a paired device keeps
+/// its own history in `deviceTabs`, and the SideCars opened on the computer itself go in `sidecarRecents`.
+namespace cn.app.launcher
+
+/// A device paired with the server, not the computer it runs on: its history is its own.
+pub fn paired(cx: cn.app.Cx) -> bool { cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .None }
+
+fn newest_first(mut rows: Vec<Recent>) { rows.sort_by { (a: Recent, b: Recent) -> Ordering => b.at.cmp(a.at) } }
+
+/// This device's folders and SideCars on the server `server`; the server calls its own slot `mobile`.
+pub fn history_of(state: std.json.Value, server: str) -> Vec<Recent> {
+    let out: Vec<Recent> = []
+    let .Some(rows) = cn.client.at(state, "deviceTabs.mobile.rows") else { return out }
+    let .Object { values, .. } = rows.to_owned() else { return out }
+    for i in 0..values.len() {
+        let row: view std.json.Value = values[i]
+        let path = cn.client.str_at(row, "path") ?? ""
+        if path.is_empty() || (cn.client.str_at(row, "server") ?? "") != server || !(cn.client.str_at(row, "profile") ?? "").is_empty() { continue }
+        out.push(Recent {
+            path: path.to_owned(), name: (cn.client.str_at(row, "name") ?? "").trim().clone()
+            at: cn.client.u64_at(row, "time") ?? 0, sidecar: cn.client.bool_at(row, "sidecar") ?? false
+        })
+    }
+    newest_first(mut out)
+    out
+}
+
+/// The SideCars opened on the computer, newest first.
+pub fn sidecar_times(state: std.json.Value) -> Vec<Recent> {
+    let out: Vec<Recent> = []
+    let .Some(map) = state.get_view("sidecarRecents") else { return out }
+    let .Object { keys, values } = map.to_owned() else { return out }
+    for i in 0..keys.len() {
+        if values[i].as_i64() is .Some(at) { out.push(Recent { path: keys[i].clone(), at: at.to_u64(), sidecar: true }) }
+    }
+    newest_first(mut out)
+    out
+}
+
+/// The row of a folder or a SideCar, named as Rust names it so that both write the same one.
+pub fn row_key(server: str, path: str, sidecar: bool) -> str {
+    let path: str = if sidecar { path.clone() } else { cn.client.server_path.key(path) ?? path.clone() }
+    let parts = cn.app.state.list_of([cn.client.value.string(""), cn.client.value.string(server), cn.client.value.string(path), .Bool { value: sidecar }])
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(parts.encode()).view_of()))
+}
+
+/// The merge patch of `ui` state for one change: to this device's history when `own`, else to `sidecarRecents`.
+pub fn tab_patch(state: std.json.Value, server: str, edit: Edit, sidecar: bool, own: bool, now: u64) -> std.json.Value {
+    let (path, name, gone): (str, str, bool) = match edit {
+        .Open { path, name } => (path.clone(), name.clone(), false)
+        .Rename { path, name } => return history_patch(server, path, .Some(name.clone()), sidecar, 0)
+        .Remove { path } => (path.clone(), "", true)
+    }
+    if own {
+        if !gone { return history_patch(server, path, if name.is_empty() { .None } else { .Some(name) }, sidecar, now) }
+        let rows = std.json.object()
+        rows.push(row_key(server, path, sidecar), .Null)
+        return rows_patch(rows.finish())
+    }
+    let times = std.json.object()
+    // The list keeps as many as the folders' does.
+    if !gone {
+        let others = [r.clone() for r in sidecar_times(state) if r.path != path]
+        for i in MAX_RECENTS - 1..std.num.max(others.len(), MAX_RECENTS - 1) { times.push(others[i].path, .Null) }
+    }
+    times.push(path, if gone { .Null } else { cn.client.value.number(now) })
+    let patch = std.json.object()
+    patch.push("sidecarRecents", times.finish())
+    patch.finish()
+}
+
+/// A row as it is now; what it leaves out stays, an empty name goes. A `time` of 0 is left as it was.
+priv fn history_patch(server: str, path: str, name: Option<str>, sidecar: bool, time: u64) -> std.json.Value {
+    let key = row_key(server, path, sidecar)
+    let row = std.json.object()
+    row.push("key", cn.client.value.string(key))
+    row.push("profile", cn.client.value.string(""))
+    row.push("server", cn.client.value.string(server))
+    row.push("path", cn.client.value.string(path))
+    row.push("sidecar", .Bool { value: sidecar })
+    if name is .Some(n) { row.push("name", if n.is_empty() { .Null } else { cn.client.value.string(n) }) }
+    if time != 0 { row.push("time", cn.client.value.number(time)) }
+    let rows = std.json.object()
+    rows.push(key, row.finish())
+    rows_patch(rows.finish())
+}
+
+priv fn rows_patch(move rows: std.json.Value) -> std.json.Value {
+    let own = std.json.object()
+    own.push("os", cn.client.value.string(match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" }))
+    own.push("rows", rows)
+    let tabs = std.json.object()
+    tabs.push("mobile", own.finish())
+    let patch = std.json.object()
+    patch.push("deviceTabs", tabs.finish())
+    patch.finish()
+}
+
+/// Writes a change of the recent tabs and reads them back.
+fn change_tabs(b: cn.client.Backend, edit: Edit, sidecar: bool, own: bool) -> Msg needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let state = cn.client.ask_json(b, state_read(b))?
+    let patch = tab_patch(state, b.server, edit, sidecar, own, now_ms())
+    let url = cn.client.settings.Owner.State.patch_url(b.base, false)
+    let _ = cn.client.ask(b, cn.client.patch(url).json(patch.encode()).max(cn.client.settings.Owner.State.document_limit()))?
+    let state = cn.client.ask_json(b, state_read(b))?
+    .Tabs { history: history_of(state, b.server), times: sidecar_times(state), now: now_ms() }
+}
+
+/// The recent tabs on screen: this device's own when paired, else the computer's.
+pub fn State.listed(s: State, cx: cn.app.Cx) -> Vec<Recent> {
+    let rows = if s.own_history(cx) { s.history.clone() } else { s.recents.clone() }
+    if s.at is .Some(_) { return rows }
+    if !s.own_history(cx) {
+        for r in s.times { rows.push(r.clone()) }
+        newest_first(mut rows)
+    }
+    let out: Vec<Recent> = []
+    for r in move rows {
+        if !r.sidecar { out.push(move r); continue }
+        // A SideCar which is gone is not offered.
+        if s.sidecar(r.path) is .Some(car) { out.push(Recent { name: car.name.clone(), ..r }) }
+    }
+    out
+}
+
+pub fn State.own_history(s: State, cx: cn.app.Cx) -> bool { s.at is .None && s.device != "computer" && paired(cx) }
+
+pub fn State.sidecar(s: State, id: str) -> Option<cn.client.sidecars.SideCar> {
+    let i = s.sidecars.find_index({ c => c.id == id }) ?? return .None
+    .Some(s.sidecars[i].clone())
+}
+
+pub fn State.running(s: State, id: str) -> Option<cn.client.sidecars.SideCar> {
+    if s.sidecar(id) is .Some(car) && car.running { .Some(car.clone()) } else { .None }
+}
+
+/// Why the tab of a SideCar shows nothing; `.None` while the list is on its way.
+pub fn State.unavailable(s: State, id: str) -> Option<str> {
+    if !s.sidecars_read { return .None }
+    match s.sidecar(id) {
+        .None => .Some("sidecars.open.notFound")
+        .Some(car) => if car.running { .None } else { .Some("sidecars.status.stopped") }
+    }
+}
+
+fn State.keep_sidecar(mut s: State, car: cn.client.sidecars.SideCar) {
+    s.sidecars.retain { c => c.id != car.id }
+    s.sidecars.push(car.clone())
+    s.sidecars.sort_by { (a: cn.client.sidecars.SideCar, b: cn.client.sidecars.SideCar) -> Ordering => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+}

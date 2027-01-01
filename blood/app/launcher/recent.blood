@@ -4,7 +4,8 @@ namespace cn.app.launcher
 /// The list the server keeps; the search field finds older ones.
 pub const MAX_RECENTS: u64 = 200
 
-pub struct Recent { pub path: str, pub name: str = "", pub at: u64 = 0 }
+/// A folder, or a SideCar whose id is `path`.
+pub struct Recent { pub path: str, pub name: str = "", pub at: u64 = 0, pub sidecar: bool = false }
 
 pub fn Recent.title(r: Recent) -> view str { if r.name.is_empty() { cn.app.link.tail(r.path) } else { r.name[..] } }
 
@@ -92,7 +93,7 @@ pub fn read_recents(b: cn.client.Backend) -> Vec<Recent> needs { cn.client.Api }
     recents_of(rows)
 }
 
-priv fn state_read(b: cn.client.Backend) -> cn.client.Request {
+fn state_read(b: cn.client.Backend) -> cn.client.Request {
     cn.client.get(cn.client.settings.Owner.State.read_url(b.base)).max(cn.client.settings.Owner.State.document_limit())
 }
 

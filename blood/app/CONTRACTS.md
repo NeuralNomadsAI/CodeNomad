@@ -40,6 +40,7 @@ A conversation that must check what it reads against the events keeps a listener
 - `Cx`: `theme` (colours, sizes, fonts, `tr` for messages, right-to-left), `link`, `prefs` with `pref_bool`.
 - `Project`: tab, window, workspace, path, open `session`, `backend` for its requests, `server`.
 - A tab belongs to one server (`Project.server`, empty for the window's own; a saved one is reached through it). Its areas get that server's `backend`, `cx.link` and events. The areas of the shell hear, and list in `cx.open`, the window's server alone.
+- A SideCar's tab (`Project.sidecar`) has no folder or workspace: the window draws the preview area alone, and no area hears events or catches up for it.
 - What two areas both show belongs in `Project` or `Cx`, not in one area's state. Add the field there.
 
 ## Sessions, messages, activity, requests: `p.data`
