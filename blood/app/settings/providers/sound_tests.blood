@@ -1,0 +1,31 @@
+namespace cn.app.settings.providers
+
+priv fn snd_send(mut s: State, move msg: SndMsg) -> Vec<str> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online }, .Snd { msg }, mut fx)
+    let sent: Vec<str> = []
+    for job in fx.jobs {
+        if job is .Snd { job: inner } && inner is .Save { patch, .. } { sent.push(patch.encode()) }
+    }
+    sent
+}
+
+test "saving a voice provider keeps its key unless one is typed, and removing a known one removes only the key" {
+    let listed = try std.json.Value.parse(r#"{"available":true,"configured":true,"soundProviders":[
+        {"id":"openai","name":"OpenAI","key":"saved","sttModel":"gpt-transcribe"},
+        {"id":"local","name":"Local","key":"saved","baseUrl":"http://127.0.0.1:8/v1","sttModel":"w"}]}"#)
+    let s = State {}
+    s.snd.caps = cn.client.settings.speech.capabilities_of(listed.ok() ?? .Null)
+    let _ = snd_send(mut s, .Edit { id: "local" })
+    // Nothing changed: nothing to send.
+    assert snd_send(mut s, .Submit).is_empty()
+    let _ = snd_send(mut s, .Field { field: SND_NAME, value: "Mine" })
+    assert snd_send(mut s, .Submit)[0] == r#"{"soundProviders":{"local":{"name":"Mine"}}}"#
+
+    s.snd.writing = .None
+    let _ = snd_send(mut s, .Ask { id: "openai" })
+    assert snd_send(mut s, .Remove)[0] == r#"{"soundProviders":{"openai":{"apiKey":null}}}"#
+    s.snd.writing = .None
+    let _ = snd_send(mut s, .Ask { id: "local" })
+    assert snd_send(mut s, .Remove)[0] == r#"{"soundProviders":{"local":null}}"#
+}

@@ -1,0 +1,215 @@
+/// Settings > Providers > Images: which model generates images and how they are stored.
+namespace cn.app.settings.providers
+
+pub struct Img {
+    pub open: bool = false
+    pub snapshot: Option<cn.client.settings.images.Snapshot> = .None
+    seq: u64 = 0
+    pub loading: bool = false
+    /// The server has no image settings.
+    pub unsupported: bool = false
+    /// The last read or write failed.
+    pub failed: bool = false
+    pub writing: Option<u64> = .None
+}
+
+pub enum ImgRead { Found(cn.client.settings.images.Snapshot), Unsupported, Failed }
+
+pub enum ImgMsg {
+    Toggle
+    Refresh
+    Loaded { seq: u64, read: ImgRead }
+    List { at: ui.Id }
+    Choose { choice: cn.client.settings.images.Selection }
+    Storage { on: bool }
+    Wrote { seq: u64, ok: bool }
+}
+
+pub enum ImgJob {
+    Load { seq: u64, workspace: str, directory: str }
+    Save { seq: u64, workspace: str, directory: str, change: cn.client.settings.images.Mutation }
+}
+
+/// The catalogue names the directory: nothing is read before it has.
+priv fn img_load(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.img.open { return }
+    let .Some(front) = s.front else { return }
+    let .Some(catalogue) = s.snapshot else { return }
+    let directory = catalogue.directory.clone()
+    s.img.seq += 1
+    s.img.loading = true
+    s.img.failed = false
+    fx.run(.Img { job: .Load { seq: s.img.seq, workspace: front.workspace.clone(), directory } })
+}
+
+priv fn img_reset(mut s: State) {
+    let seq = s.img.seq + 1
+    let open = s.img.open
+    s.img = Img { open, seq }
+}
+
+/// Whether the settings shown can be changed.
+pub fn Img.writable(i: Img) -> bool {
+    !i.loading && i.writing is .None && i.snapshot is .Some(s) && s.blocked_by is .None
+}
+
+priv fn img_write(mut s: State, move change: cn.client.settings.images.Mutation, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.img.writable() { return }
+    let .Some(front) = s.front else { return }
+    let .Some(snapshot) = s.img.snapshot else { return }
+    let directory = snapshot.directory.clone()
+    s.ops += 1
+    s.img.writing = .Some(s.ops)
+    fx.run(.Img { job: .Save { seq: s.ops, workspace: front.workspace.clone(), directory, change } })
+}
+
+priv fn img_update(mut s: State, move msg: ImgMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => {
+            s.img.open = !s.img.open
+            if s.img.open { img_load(mut s, mut fx) } else { img_reset(mut s) }
+        }
+        .Refresh => img_load(mut s, mut fx)
+        .Loaded { seq, read } => {
+            if seq != s.img.seq { return }
+            s.img.loading = false
+            match move read {
+                .Found(found) => s.img.snapshot = .Some(found)
+                .Unsupported => {
+                    s.img.snapshot = .None
+                    s.img.unsupported = true
+                }
+                .Failed => s.img.failed = true
+            }
+        }
+        .List { at } => fx.popup("img-model", .At { id: at })
+        .Choose { choice } => {
+            fx.act(.ClosePopup)
+            let same = s.img.snapshot is .Some(snapshot) && snapshot.generation is .Some(g) && g.global == choice
+            if !same { img_write(mut s, .SetGeneration(choice), mut fx) }
+        }
+        .Storage { on } => img_write(mut s, .SetMediaStorage(on), mut fx)
+        .Wrote { seq, ok } => {
+            if s.img.writing != .Some(seq) { return }
+            s.img.writing = .None
+            img_load(mut s, mut fx)
+            if !ok { s.img.failed = true }
+        }
+    }
+}
+
+priv fn img_work(move job: ImgJob, b: cn.client.Backend, tell: |move ImgMsg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Load { seq, workspace, directory } => {
+            let read: ImgRead = try {
+                match cn.client.settings.images.load(b.in_workspace(workspace), directory)? {
+                    .Some(found) => ImgRead.Found(found)
+                    .None => .Unsupported
+                }
+            } catch { _ => .Failed }
+            tell(.Loaded { seq, read })
+        }
+        .Save { seq, workspace, directory, change } => {
+            let ok = try {
+                cn.client.settings.images.save(b.in_workspace(workspace), directory, change)?
+                true
+            } catch { _ => false }
+            tell(.Wrote { seq, ok })
+        }
+    }
+}
+
+priv fn img_label(t: cn.theme.Theme, g: cn.client.settings.images.Generation, choice: cn.client.settings.images.Selection) -> str {
+    match choice {
+        .Off => t.tr("settings.images.generation.off").to_owned()
+        .Auto => t.tr("settings.images.generation.auto").to_owned()
+        .Model(saved) => {
+            let .Some(list) = g.models else { return saved.clone() }
+            for m in list {
+                if m.model_ref != saved { continue }
+                // Two providers may offer a model of one name.
+                let twice = list.any({ other => other.name == m.name && other.model_ref != saved })
+                return if twice { "${m.name} (${m.model_ref})" } else { m.name.clone() }
+            }
+            saved.clone()
+        }
+    }
+}
+
+priv fn img_view(i: Img, placed: bool, t: cn.theme.Theme, mut v: ui.View<ImgMsg>) {
+    cn.app.settings.card(mut v, t, "images", "") { mut v =>
+        cn.theme.disclosure(mut v, t, "head", t.tr("settings.images.title"), i.open, .Toggle) { mut _v => () }
+        if !i.open { return }
+        if !placed {
+            cn.app.settings.note(mut v, t, "none", t.tr("settings.providers.empty.noInstance"))
+            return
+        }
+        if i.failed {
+            cn.app.settings.problem(mut v, t, "failed", t.tr("settings.images.error"))
+            cn.app.settings.button(mut v, t, "refresh", t.tr("settings.providers.refresh"), .Plain, !i.loading, .Refresh)
+        }
+        let nothing = i.snapshot is .Some(s) && s.generation is .None && s.media_storage is .None
+        if i.unsupported || nothing { cn.app.settings.note(mut v, t, "unsupported", t.tr("settings.images.unsupported")) }
+        let .Some(snapshot) = i.snapshot else {
+            if !i.unsupported && !i.failed { cn.theme.loading(mut v, t, "loading", t.tr("settings.providers.loading")) }
+            return
+        }
+        let enabled = i.writable()
+        if snapshot.blocked_by is .Some(o) {
+            cn.app.settings.note(mut v, t, "blocked", t.tr("settings.images.blocked"))
+            if o.path is .Some(path) { cn.app.settings.note(mut v, t, "blocked-path", path.clone()) }
+        }
+        if snapshot.generation is .Some(g) {
+            cn.app.settings.setting(mut v, t, "generation", t.tr("settings.images.generation.title")) { mut v =>
+                let at = v.scope_id().child("choice")
+                cn.app.settings.picker(mut v, t, "choice", t.tr("settings.images.generation.title"), img_label(t, g, g.global), .List { at })
+            }
+            cn.app.settings.note(mut v, t, "generation-info", t.tr("settings.images.generation.info"))
+            if g.overridden is .Some(o) {
+                let line: str = t.tr("settings.images.generation.override").to_owned().replace("{value}", img_label(t, g, g.effective))
+                cn.app.settings.note(mut v, t, "override", line)
+                if o.path is .Some(path) { cn.app.settings.note(mut v, t, "override-path", path.clone()) }
+            }
+            if g.models is .Some(list) {
+                if list.is_empty() && g.effective != .Off { cn.app.settings.note(mut v, t, "no-models", t.tr("settings.images.generation.noModels")) }
+            } else {
+                cn.app.settings.note(mut v, t, "no-models", t.tr("settings.images.generation.modelsUnavailable"))
+            }
+        }
+        if snapshot.media_storage is .Some(m) {
+            let on = if m.project_path is .Some(_) { m.effective } else { m.global }
+            cn.app.settings.switch(mut v, t, "storage", t.tr("settings.images.storage.title"), on, enabled, .Storage { on: !on })
+            cn.app.settings.note(mut v, t, "storage-info", t.tr("settings.images.storage.info"))
+            if m.overridden is .Some(o) {
+                let key = if m.effective { "settings.images.storage.override.on" } else { "settings.images.storage.override.off" }
+                cn.app.settings.note(mut v, t, "storage-override", t.tr(key))
+                if o.path is .Some(path) { cn.app.settings.note(mut v, t, "storage-path", path.clone()) }
+            }
+        }
+    }
+}
+
+priv fn img_popup(i: Img, t: cn.theme.Theme, mut v: ui.View<ImgMsg>) {
+    let .Some(snapshot) = i.snapshot else { return }
+    let .Some(g) = snapshot.generation else { return }
+    let choices: Vec<cn.client.settings.images.Selection> = [.Off, .Auto]
+    if g.models is .Some(list) {
+        for m in list { choices.push(.Model(m.model_ref.clone())) }
+    }
+    // A saved model the catalogue no longer lists stays selectable.
+    if g.global is .Model(saved) && !(g.models is .Some(list) && list.any({ m => m.model_ref == saved })) {
+        choices.push(.Model(saved.clone()))
+    }
+    cn.app.settings.options(mut v, "models") { mut v =>
+        for at in 0..choices.len() {
+            v.col_at("row", at, ui.Box {}) { mut v =>
+                let choice: cn.client.settings.images.Selection = match choices[at] {
+                    .Off => .Off
+                    .Auto => .Auto
+                    .Model(name) => .Model(name.clone())
+                }
+                cn.app.settings.option(mut v, t, "option", img_label(t, g, choices[at]), choices[at] == g.global, .Choose { choice })
+            }
+        }
+    }
+}

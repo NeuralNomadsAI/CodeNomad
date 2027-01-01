@@ -168,11 +168,28 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         models(s, t, snapshot.providers[p], mut v)
     } else {
         catalogue(s, t, mut v)
+        let placed = s.front is .Some(_)
+        v.scope("web", { (move m: WebMsg) -> Msg => .Web { msg: m } }) { mut v => web_view(s.web, placed, t, mut v) }
+        v.scope("img", { (move m: ImgMsg) -> Msg => .Img { msg: m } }) { mut v => img_view(s.img, placed, t, mut v) }
+        v.scope("snd", { (move m: SndMsg) -> Msg => .Snd { msg: m } }) { mut v => snd_view(s.snd, t, mut v) }
     }
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
+    if name.starts_with("web-") {
+        let own = name[4..name.len()].clone()
+        v.scope("web", { (move m: WebMsg) -> Msg => .Web { msg: m } }) { mut v => web_popup(s.web, t, own, mut v) }
+        return
+    }
+    if name == "img-model" {
+        v.scope("img", { (move m: ImgMsg) -> Msg => .Img { msg: m } }) { mut v => img_popup(s.img, t, mut v) }
+        return
+    }
+    if name == "snd-offered" {
+        v.scope("snd", { (move m: SndMsg) -> Msg => .Snd { msg: m } }) { mut v => snd_popup(s.snd, t, mut v) }
+        return
+    }
     let .Some(snapshot) = s.snapshot else { return }
     if name == "connectable" {
         let chosen = s.connectable() ?? ""

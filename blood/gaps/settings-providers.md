@@ -7,13 +7,13 @@
   server answers "gone").
 - Stats: dates are numeric and counts use a comma in every language; the section shows even on a server without
   statistics, which then says so.
-- Providers has sign-in, accounts and model visibility; not its web search, images or voice cards. The sign-in
-  takes the list's place instead of opening a dialog, and the provider picker has no search.
-- Memory has no tidying (the cleanup session) and no New / Modified marks. Its editor takes the list's place; a
-  draft stays while the application runs, and quitting drops it without asking.
-- OpenCode has no executable path picker, environment variables or saved-server picker.
+- Providers: the sign-in and the voice provider form take the list's place instead of opening a dialog, the
+  pickers have no search, and explanations the Rust cards put behind an info button are written out.
+- Memory has no tidying (the cleanup session) and no New / Modified marks. Its editor takes the list's place.
+- A Memory or Config Files draft is written as the application quits and comes back at the next start; a process
+  that is killed loses it.
+- OpenCode has no saved-server picker. Its environment variables belong to Advanced (`settings.md`).
 - Config Files: the discard question and the refusal to close over a draft are shown in the page, not in a dialog.
-  Quitting by closing the last project window drops a draft without asking.
 
 ## Info
 

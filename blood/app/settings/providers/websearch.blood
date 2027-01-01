@@ -1,0 +1,310 @@
+/// Settings > Providers > Web search: the services that answer searches, their keys, and the default per level.
+namespace cn.app.settings.providers
+
+const SEARCH_KEY_BYTES: u64 = 16_384
+
+pub struct Web {
+    pub open: bool = false
+    pub snapshot: Option<cn.client.settings.websearch.Snapshot> = .None
+    seq: u64 = 0
+    pub loading: bool = false
+    /// The last read failed.
+    pub failed: bool = false
+    /// The last write failed.
+    pub rejected: bool = false
+    pub chosen: str = ""
+    /// The service whose key is being typed.
+    pub connecting: str = ""
+    pub key: str = ""
+    pub writing: Option<u64> = .None
+}
+
+pub enum WebMsg {
+    Toggle
+    Refresh
+    Loaded { seq: u64, snapshot: Option<cn.client.settings.websearch.Snapshot> }
+    List { name: str, at: ui.Id }
+    Pick { id: str }
+    Connect
+    Key { value: str }
+    Submit
+    CloseKey
+    Remove { credential: str }
+    Default { level: cn.client.settings.websearch.Level, choice: cn.client.settings.websearch.Selection }
+    Wrote { seq: u64, keyed: bool, ok: bool }
+}
+
+pub enum WebWrite {
+    Key { integration: str, key: str }
+    Remove { credential: str }
+    Default { level: cn.client.settings.websearch.Level, choice: cn.client.settings.websearch.Selection }
+}
+
+pub enum WebJob {
+    Load { seq: u64, workspace: str, session: Option<str> }
+    Write { seq: u64, workspace: str, directory: str, write: WebWrite }
+}
+
+/// The service Connect offers: the chosen one, else the first.
+priv fn web_selected(w: Web) -> Option<u64> {
+    let .Some(s) = w.snapshot else { return .None }
+    if s.integrations.find_index({ i => i.id == w.chosen }) is .Some(at) { return .Some(at) }
+    if s.integrations.is_empty() { .None } else { .Some(0) }
+}
+
+/// A key is typed only for a service that takes one, on a server that keeps defaults.
+pub fn Web.can_connect(w: Web) -> bool {
+    if w.loading || w.writing is .Some(_) { return false }
+    let .Some(at) = web_selected(w) else { return false }
+    let .Some(s) = w.snapshot else { return false }
+    s.defaults is .Some(_) && s.integrations[at].supports_key
+}
+
+priv fn web_load(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.web.open { return }
+    let .Some(front) = s.front else { return }
+    s.web.seq += 1
+    s.web.loading = true
+    s.web.failed = false
+    fx.run(.Web { job: .Load { seq: s.web.seq, workspace: front.workspace.clone(), session: front.session.clone() } })
+}
+
+/// Forgets what was read and typed.
+priv fn web_reset(mut s: State) {
+    let seq = s.web.seq + 1
+    let open = s.web.open
+    s.web = Web { open, seq }
+}
+
+priv fn web_write(mut s: State, move change: WebWrite, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.web.loading || s.web.writing is .Some(_) { return }
+    let .Some(front) = s.front else { return }
+    let .Some(snapshot) = s.web.snapshot else { return }
+    let directory = snapshot.directory.clone()
+    s.ops += 1
+    s.web.writing = .Some(s.ops)
+    s.web.rejected = false
+    fx.run(.Web { job: .Write { seq: s.ops, workspace: front.workspace.clone(), directory, write: change } })
+}
+
+priv fn web_update(mut s: State, move msg: WebMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => {
+            s.web.open = !s.web.open
+            if s.web.open { web_load(mut s, mut fx) } else { web_reset(mut s) }
+        }
+        .Refresh => web_load(mut s, mut fx)
+        .Loaded { seq, snapshot } => {
+            if seq != s.web.seq { return }
+            s.web.loading = false
+            if move snapshot is .Some(found) {
+                if !found.integrations.any({ i => i.id == s.web.connecting }) {
+                    s.web.connecting = ""
+                    s.web.key = ""
+                }
+                s.web.snapshot = .Some(found)
+            } else {
+                s.web.failed = true
+            }
+        }
+        .List { name, at } => fx.popup("web-$name", .At { id: at })
+        .Pick { id } => {
+            fx.act(.ClosePopup)
+            s.web.chosen = id
+        }
+        .Connect => {
+            if !s.web.can_connect() { return }
+            let .Some(at) = web_selected(s.web) else { return }
+            let .Some(snapshot) = s.web.snapshot else { return }
+            let id = snapshot.integrations[at].id.clone()
+            s.web.connecting = id
+            s.web.key = ""
+        }
+        .Key { value } => if value.len() <= SEARCH_KEY_BYTES { s.web.key = value }
+        .Submit => {
+            if s.web.connecting.is_empty() || s.web.key.trim().is_empty() || s.web.writing is .Some(_) || s.web.loading { return }
+            let key = std.mem.take(mut s.web.key)
+            let integration = s.web.connecting.clone()
+            web_write(mut s, .Key { integration, key }, mut fx)
+        }
+        .CloseKey => {
+            s.web.connecting = ""
+            s.web.key = ""
+        }
+        .Remove { credential } => web_write(mut s, .Remove { credential }, mut fx)
+        .Default { level, choice } => {
+            fx.act(.ClosePopup)
+            let same = s.web.snapshot is .Some(snapshot) && snapshot.defaults is .Some(d)
+                && d.levels.any({ e => e.level == level && e.selection == choice })
+            if !same { web_write(mut s, .Default { level, choice }, mut fx) }
+        }
+        .Wrote { seq, keyed, ok } => {
+            if s.web.writing != .Some(seq) { return }
+            s.web.writing = .None
+            s.web.rejected = !ok
+            if ok && keyed { s.web.connecting = "" }
+            web_load(mut s, mut fx)
+        }
+    }
+}
+
+priv fn web_work(move job: WebJob, b: cn.client.Backend, tell: |move WebMsg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Load { seq, workspace, session } => {
+            let snapshot: Option<cn.client.settings.websearch.Snapshot> =
+                try { .Some(cn.client.settings.websearch.load(b.in_workspace(workspace), session)?) } catch { _ => .None }
+            tell(.Loaded { seq, snapshot })
+        }
+        .Write { seq, workspace, directory, write } => {
+            let at = b.in_workspace(workspace)
+            let keyed = write is .Key { .. }
+            let ok = try {
+                match move write {
+                    .Key { integration, key } => cn.client.settings.websearch.connect_key(at, directory, integration, key)?
+                    .Remove { credential } => cn.client.settings.websearch.remove_credential(at, directory, credential)?
+                    .Default { level, choice } => cn.client.settings.websearch.save_default(at, directory, level, choice)?
+                }
+                true
+            } catch { _ => false }
+            tell(.Wrote { seq, keyed, ok })
+        }
+    }
+}
+
+priv fn selection_label(t: cn.theme.Theme, s: cn.client.settings.websearch.Snapshot, choice: cn.client.settings.websearch.Selection) -> str {
+    match choice {
+        .Default => t.tr("settings.websearch.default").to_owned()
+        .Off => t.tr("settings.websearch.off").to_owned()
+        .Provider(id) => {
+            if id == "random" { return t.tr("settings.websearch.random").to_owned() }
+            for p in s.providers {
+                if p.id == id { return p.name.clone() }
+            }
+            id.clone()
+        }
+    }
+}
+
+priv fn web_view(w: Web, placed: bool, t: cn.theme.Theme, mut v: ui.View<WebMsg>) {
+    cn.app.settings.card(mut v, t, "websearch", "") { mut v =>
+        cn.theme.disclosure(mut v, t, "head", t.tr("settings.websearch.title"), w.open, .Toggle) { mut _v => () }
+        if !w.open { return }
+        if !placed {
+            cn.app.settings.note(mut v, t, "none", t.tr("settings.providers.empty.noInstance"))
+            return
+        }
+        if w.failed || w.rejected { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.websearch.error")) }
+        cn.app.settings.button(mut v, t, "refresh", t.tr("settings.providers.refresh"), .Plain, !w.loading, .Refresh)
+        let .Some(snapshot) = w.snapshot else {
+            if w.loading { cn.theme.loading(mut v, t, "loading", t.tr("settings.providers.loading")) }
+            return
+        }
+        let free = !w.loading && w.writing is .None
+        v.row("connect", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let shown: str = ""
+            if web_selected(w) is .Some(i) { shown = "${snapshot.integrations[i].name} (${snapshot.integrations[i].id})" }
+            let at = v.scope_id().child("service")
+            cn.app.settings.picker(mut v, t, "service", t.tr("toolCall.websearch.provider"), shown, .List { name: "service", at })
+            cn.app.settings.button(mut v, t, "button", t.tr("settings.providers.actions.connect"), .Primary, w.can_connect(), .Connect)
+        }
+        if snapshot.integrations.find_index({ i => i.id == w.connecting }) is .Some(i) {
+            let title: str = t.tr("settings.providers.auth.title").to_owned().replace("{provider}", snapshot.integrations[i].name)
+            v.row("key-head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                cn.app.settings.heading(mut v, t, "title", title)
+                cn.app.settings.button(mut v, t, "close", t.tr("settings.providers.actions.close"), .Plain, free, .CloseKey)
+            }
+            let submit: Option<WebMsg> = .Some(.Submit)
+            cn.theme.password_field(mut v, t, "key", t.tr("settings.providers.apiKey.label"), t.tr("settings.providers.apiKey.placeholder"),
+                w.key, cn.theme.FieldLook { disabled: !free }, move submit, { move value => .Key { value } })
+            cn.app.settings.button(mut v, t, "submit", t.tr("settings.providers.actions.connect"), .Primary,
+                free && !w.key.trim().is_empty(), .Submit)
+        }
+        let listed = 0u64
+        for item in snapshot.integrations {
+            if item.connections.is_empty() { continue }
+            listed += 1
+            v.col_at("service", listed, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                cn.app.settings.heading(mut v, t, "name", item.name.clone())
+                let sources: str = item.id.clone()
+                for c in item.connections {
+                    match c {
+                        .Env(name) => {
+                            let line: str = t.tr("settings.websearch.environment").to_owned().replace("{name}", name)
+                            sources = "$sources · $line"
+                        }
+                        .Credential(_, label) => sources = "$sources · $label"
+                    }
+                }
+                cn.app.settings.note(mut v, t, "sources", sources)
+                for j in 0..item.connections.len() {
+                    if item.connections[j] is .Credential(id, _) {
+                        v.col_at("credential", j, ui.Box {}) { mut v =>
+                            cn.app.settings.button(mut v, t, "disconnect", t.tr("settings.providers.actions.disconnect"), .Plain,
+                                free && snapshot.defaults is .Some(_), .Remove { credential: id.clone() })
+                        }
+                    }
+                }
+            }
+        }
+        if listed == 0 && snapshot.catalog_available {
+            cn.app.settings.note(mut v, t, "empty", t.tr("settings.providers.empty.noConfiguredProviders"))
+        }
+        let .Some(defaults) = snapshot.defaults else { return }
+        for i in 0..defaults.levels.len() {
+            let level = defaults.levels[i].level
+            v.col_at("level", i, ui.Box { gap: 2.0 }) { mut v =>
+                cn.app.settings.setting(mut v, t, "row", t.tr(level.message())) { mut v =>
+                    let at = v.scope_id().child("choice")
+                    let shown = selection_label(t, snapshot, defaults.levels[i].selection)
+                    cn.app.settings.picker(mut v, t, "choice", t.tr(level.message()), shown, .List { name: level.key(), at })
+                }
+                if level == .Global { cn.app.settings.note(mut v, t, "hint", t.tr("settings.websearch.defaultHint")) }
+                if !defaults.levels[i].path.is_empty() { cn.app.settings.note(mut v, t, "path", defaults.levels[i].path.clone()) }
+                if level == .Project {
+                    let effective = selection_label(t, snapshot, defaults.effective)
+                    let line: str = t.tr("settings.websearch.effective").to_owned().replace("{provider}", effective)
+                    cn.app.settings.note(mut v, t, "effective", line)
+                }
+            }
+        }
+    }
+}
+
+priv fn web_popup(w: Web, t: cn.theme.Theme, name: str, mut v: ui.View<WebMsg>) {
+    let .Some(snapshot) = w.snapshot else { return }
+    if name == "service" {
+        let chosen = web_selected(w) ?? 0
+        cn.app.settings.options(mut v, "services") { mut v =>
+            for i in 0..snapshot.integrations.len() {
+                v.col_at("row", i, ui.Box {}) { mut v =>
+                    let label = "${snapshot.integrations[i].name} · ${snapshot.integrations[i].id}"
+                    cn.app.settings.option(mut v, t, "option", label, i == chosen, .Pick { id: snapshot.integrations[i].id.clone() })
+                }
+            }
+        }
+        return
+    }
+    let .Some(defaults) = snapshot.defaults else { return }
+    let .Some(at) = defaults.levels.find_index({ e => e.level.key() == name }) else { return }
+    let level = defaults.levels[at].level
+    let choices: Vec<cn.client.settings.websearch.Selection> = [.Default, .Off, .Provider("random")]
+    for p in snapshot.providers { choices.push(.Provider(p.id.clone())) }
+    // A saved service the server no longer lists stays selectable.
+    if defaults.levels[at].selection is .Provider(saved) && saved != "random" && !snapshot.providers.any({ p => p.id == saved }) {
+        choices.push(.Provider(saved.clone()))
+    }
+    cn.app.settings.options(mut v, "levels") { mut v =>
+        for i in 0..choices.len() {
+            v.col_at("row", i, ui.Box {}) { mut v =>
+                let label = selection_label(t, snapshot, choices[i])
+                let chosen = choices[i] == defaults.levels[at].selection
+                let choice: cn.client.settings.websearch.Selection = match choices[i] {
+                    .Default => .Default
+                    .Off => .Off
+                    .Provider(id) => .Provider(id.clone())
+                }
+                cn.app.settings.option(mut v, t, "option", label, chosen, .Default { level, choice })
+            }
+        }
+    }
+}

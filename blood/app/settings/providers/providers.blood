@@ -24,6 +24,9 @@ pub struct State {
     pub managing: Option<str> = .None
     pub search: str = ""
     pub visibility: Visibility = Visibility {}
+    pub web: Web = Web {}
+    pub img: Img = Img {}
+    pub snd: Snd = Snd {}
 }
 
 pub struct Rename { pub provider: str, pub credential: str, pub text: str }
@@ -58,6 +61,9 @@ pub enum Msg {
     ShowAll { visible: bool }
     ConfigRead { id: u64, document: Option<std.json.Value> }
     ConfigSaved { id: u64, outcome: cn.client.settings.PatchOutcome }
+    Web { msg: WebMsg }
+    Img { msg: ImgMsg }
+    Snd { msg: SndMsg }
     /// The page goes off screen.
     Leave
 }
@@ -71,6 +77,9 @@ pub enum Job {
     Write { seq: u64, site: Site, write: Write }
     ReadConfig { id: u64 }
     SaveConfig { id: u64, patch: std.json.Value }
+    Web { job: WebJob }
+    Img { job: ImgJob }
+    Snd { job: SndJob }
 }
 
 pub fn State.provider_index(s: State, id: str) -> Option<u64> {
@@ -112,6 +121,8 @@ priv fn reset(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     s.rename = .None
     s.managing = .None
     s.search = ""
+    web_reset(mut s)
+    img_reset(mut s)
 }
 
 priv fn pump(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
@@ -155,6 +166,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.loading = false
             s.failed = problem
             if snapshot is .Some(found) { adopt(mut s, move found, mut fx) }
+            if s.img.snapshot is .None && !s.img.loading && !s.img.unsupported { img_load(mut s, mut fx) }
         }
         .Refresh => s.load(mut fx)
         .Providers { at } => fx.popup("connectable", .At { id: at })
@@ -241,10 +253,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.visibility.save_done(id, outcome)
             pump(mut s, mut fx)
         }
+        .Web { msg } => web_update(mut s, move msg, mut fx)
+        .Img { msg } => img_update(mut s, move msg, mut fx)
+        .Snd { msg } => snd_update(mut s, cx, move msg, mut fx)
         .Leave => {
             close(mut s, mut fx)
             s.rename = .None
             s.managing = .None
+            s.web.connecting = ""
+            s.web.key = ""
+            snd_leave(mut s)
         }
     }
 }
@@ -260,12 +278,18 @@ priv fn follow(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
         }
     }
     s.load(mut fx)
+    web_load(mut s, mut fx)
+    img_load(mut s, mut fx)
+    snd_load(mut s, mut fx)
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Online => {
             s.writing = .None
+            s.web.writing = .None
+            s.img.writing = .None
+            s.snd.writing = .None
             s.visibility.invalidate()
             follow(mut s, cx, mut fx)
             pump(mut s, mut fx)
@@ -275,6 +299,9 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             close(mut s, mut fx)
             s.seq += 1
             s.loading = false
+            web_reset(mut s)
+            img_reset(mut s)
+            snd_leave(mut s)
         }
         .Server { topic, workspace, data } => {
             if topic == "storage.configChanged" {
@@ -283,6 +310,8 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             } else if s.front is .Some(front) && front.workspace == workspace
                 && cn.client.settings.providers.provider_change(data.clone()) is .Some(_) {
                 s.load(mut fx)
+                web_load(mut s, mut fx)
+                img_load(mut s, mut fx)
             }
         }
         _ => ()
@@ -334,6 +363,9 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         } catch {
             e => tell(.Wrote { seq, id: site.integration.clone(), selection: .None, problem: .Some(problem_of(e, "settings.accounts.error")) })
         }
+        .Web { job } => web_work(move job, b, { move msg => tell(.Web { msg }) })
+        .Img { job } => img_work(move job, b, { move msg => tell(.Img { msg }) })
+        .Snd { job } => snd_work(move job, b, { move msg => tell(.Snd { msg }) })
         .ReadConfig { id } => {
             let document: Option<std.json.Value> = try cn.client.settings.Owner.Config.read(b)
             tell(.ConfigRead { id, document })
