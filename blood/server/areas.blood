@@ -176,6 +176,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if temporary_workspaces.route(app, mut ex)? { return true }
     if cn.server.workspace_clone.route(app, mut ex)? { return true }
     if workspaces.route(app, mut ex)? { return true }
+    if files.browse_route(app, mut ex)? { return true }
     if worktrees.route(app, mut ex)? { return true }
     if settings.route(app, mut ex)? { return true }
     if cn.server.settings.config_route(app, mut ex)? { return true }

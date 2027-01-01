@@ -1,0 +1,242 @@
+/// `/api/filesystem`: the folder browser, under the server root or, with `--unrestricted-root`, over local
+/// drives from the home folder; folder creation.
+namespace cn.server.files
+
+const DRIVES: str = "__drives__"
+const OUTSIDE: str = "Path is outside the authorized filesystem root"
+
+pub fn browse_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/filesystem") {
+        // Only an empty value asks for folders alone.
+        let files = ex.field("includeFiles") != .Some("")
+        ex.json(200, if app.launch.unrestricted { anywhere(app, ex.field("path"), files)? } else { inside(app, ex.field("path"), files)? })
+        return true
+    }
+    if ex.on(.Post, "/api/filesystem/folders") {
+        make_folder(app, mut ex)?
+        return true
+    }
+    false
+}
+
+struct Found { name: str, path: str, absolute: str, directory: bool, modified: str, identity: str, size: u64 }
+
+struct Place { current: str, root: str, home: str, shown: str, kind: str, scope: str, parent: Option<str> }
+
+fn listing(move rows: Vec<Found>, place: Place) -> str {
+    let found = rows
+    found.sort_by_key({ f => std.text.lower(f.name) })
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.key("entries")
+        w.array { mut w =>
+                for f in found {
+                    w.object { mut w =>
+                        w.field_str("name", f.name)
+                        w.field_str("path", f.path)
+                        w.field_str("absolutePath", f.absolute)
+                        w.field_str("type", if f.directory { "directory" } else { "file" })
+                        if !f.modified.is_empty() { w.field_str("modifiedAt", f.modified) }
+                        if !f.identity.is_empty() { w.field_str("directoryIdentity", f.identity) }
+                        if !f.directory { w.field_u64("size", f.size) }
+                    }
+                }
+            }
+        w.key("metadata")
+        w.object { mut w =>
+                w.field_str("scope", place.scope)
+                w.field_str("currentPath", place.current)
+                w.field_str("rootPath", place.root)
+                w.field_str("homePath", place.home)
+                w.field_str("displayPath", place.shown)
+                w.field_str("pathKind", place.kind)
+                if place.parent is .Some(parent) { w.field_str("parentPath", parent) }
+        }
+    }
+    w.finish()
+}
+
+/// The folder's entries, links followed and unreadable ones skipped; `path` and `identity` are the caller's.
+fn found_in(directory: str, files: bool) -> Vec<Found> needs { cn.server.Machine } fails { std.sys.IoError } {
+    let out: Vec<Found> = []
+    for entry in std.sys.Fs.list(directory)? {
+        let at = cn.server.fs_util.join(directory, entry.name)
+        let stat: Option<std.sys.Stat> = try { .Some(cn.server.fs_util.follow(at)?) } catch { std.sys.IoError { .. } => .None }
+        let .Some(stat) = stat else { continue }
+        let folder = stat.kind == std.sys.FileKind.Dir
+        if !folder && (stat.kind != std.sys.FileKind.File || !files) { continue }
+        out.push(Found {
+            name: entry.name.clone(), path: at.clone(), absolute: at.clone(), directory: folder,
+            modified: cn.server.workspaces.iso_millis(std.time.Timestamp { ns: stat.modified.ns }), identity: "", size: stat.len,
+        })
+    }
+    out
+}
+
+fn outside() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, OUTSIDE) }
+
+fn climbs(path: str) -> bool { std.text.split(cn.server.fs_util.slash_path(path), "/").any({ part => part == ".." }) }
+
+/// `name` below the restricted root, as the page writes it.
+fn relative_to(root: str, path: str) -> str fails { cn.server.fs_util.Refusal } {
+    if !cn.server.fs_util.under(root, path) { fail outside() }
+    if cn.server.fs_util.under(path, root) { return "." }
+    let skip = if root.ends_with("/") || root.ends_with("\\") { root.len() } else { root.len() + 1 }
+    cn.server.fs_util.slash_path(path[skip..path.len()].clone())
+}
+
+fn inside(app: cn.server.App, asked: Option<str>, files: bool) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let path = asked ?? "."
+    if climbs(path) { fail outside() }
+    let root = try { cn.server.fs_util.canonicalize(app.launch.root)? } catch { std.sys.IoError { .. } => fail outside() }
+    let .Some(directory) = cn.server.fs_util.canonical(root, std.path.join_in(flavor(), root, path)) else { fail outside() }
+    let current = relative_to(root, directory)?
+    let listed: Result<Vec<Found>, std.sys.IoError> = try found_in(directory, files)
+    let .Ok(listed) = move listed else { fail outside() }
+    let found: Vec<Found> = []
+    for f in move listed {
+        // A link can name an unauthorized root: neither it nor its stats are published.
+        let .Some(real) = cn.server.fs_util.canonical(root, f.absolute) else { continue }
+        if !cn.server.fs_util.under(root, real) { continue }
+        let path = relative_to(root, f.absolute)?
+        found.push(Found { name: f.name.clone(), path, absolute: f.absolute.clone(), directory: f.directory, modified: f.modified.clone(), identity: "", size: f.size })
+    }
+    let parent: Option<str> = if current == "." { .None } else {
+        let .Some(leaf) = cn.server.fs_util.split_leaf(directory) else { fail outside() }
+        .Some(relative_to(root, leaf.0)?)
+    }
+    listing(move found, Place { current, root: root.clone(), home: root.clone(), shown: directory.clone(), kind: "relative", scope: "restricted", parent })
+}
+
+fn flavor() -> std.path.PathFlavor { if std.os.windows() { .Windows } else { .Posix } }
+
+/// The server root by default, else an absolute path or one relative to the home folder.
+fn resolved(app: cn.server.App, asked: Option<str>) -> str {
+    let text = asked ?? ""
+    if text == "" || text == "." || text == "./" { return app.launch.root.clone() }
+    if std.os.windows() && text == DRIVES { return DRIVES }
+    let tidy = std.path.normalize_in(flavor(), text)
+    if cn.server.fs_util.workspace_absolute(tidy) { return tidy }
+    // A rooted Windows path takes the home folder's drive.
+    let below: str = if std.os.windows() && tidy.starts_with("\\") {
+        "${app.launch.home[0..std.num.min<u64>(2, app.launch.home.len())]}$tidy"
+    } else {
+        std.path.join_in(flavor(), app.launch.home, tidy)
+    }
+    std.path.normalize_in(flavor(), below)
+}
+
+/// A Windows drive or share root goes up to the drive list.
+fn above(current: str) -> Option<str> {
+    let up: Result<str, std.NotFound> = try std.path.parent_in(flavor(), current)
+    if up is .Ok(parent) { if !parent.is_empty() && parent != current { return .Some(parent.clone()) } }
+    if std.os.windows() { .Some(DRIVES) } else { .None }
+}
+
+/// What Node says of a failed `fs` call.
+fn node_error(kind: std.sys.IoKind, call: str, path: str) -> str {
+    match kind {
+        .NotFound => "ENOENT: no such file or directory, $call '$path'",
+        .Denied => "EPERM: operation not permitted, $call '$path'",
+        .Exists => "EEXIST: file already exists, $call '$path'",
+        _ => "$kind, $call '$path'",
+    }
+}
+
+fn drives(app: cn.server.App) -> str needs { cn.server.Machine } {
+    let found: Vec<Found> = []
+    for letter in std.text.split("A B C D E F G H I J K L M N O P Q R S T U V W X Y Z", " ") {
+        let drive: str = "$letter:\\"
+        if cn.server.fs_util.is_dir(drive) {
+            found.push(Found { name: "$letter:", path: drive.clone(), absolute: drive.clone(), directory: true, modified: "", identity: "", size: 0 })
+        }
+    }
+    // After the letters: `listing` sorts by name and `UNC` would fall among them.
+    found.push(Found { name: "\u{10FFFF}", path: "\\\\", absolute: "\\\\", directory: true, modified: "", identity: "", size: 0 })
+    listing(move found, Place { current: DRIVES, root: app.launch.root.clone(), home: app.launch.home.clone(), shown: "Drives", kind: "drives", scope: "unrestricted", parent: .None })
+        .replace("\u{10FFFF}", "UNC Network")
+}
+
+fn anywhere(app: cn.server.App, asked: Option<str>, files: bool) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let current = resolved(app, asked)
+    if current == DRIVES { return drives(app) }
+    if !cn.server.fs_util.workspace_absolute(current) { fail cn.server.fs_util.refusal(400u16, "Path is not a local folder") }
+    let listed: Result<Vec<Found>, std.sys.IoError> = try found_in(current, files)
+    let found = match move listed {
+        .Ok(found) => found,
+        .Err(e) => fail cn.server.fs_util.refusal(400u16, node_error(e.kind, "scandir", current)),
+    }
+    let named: Vec<Found> = []
+    for f in move found {
+        let identity: str = if !f.directory { "" } else {
+            try { cn.server.fs_util.host_identity(f.absolute)? } catch { std.sys.IoError { .. } => "" }
+        }
+        named.push(Found { name: f.name.clone(), path: f.path.clone(), absolute: f.absolute.clone(), directory: f.directory, modified: f.modified.clone(), identity, size: f.size })
+    }
+    listing(move named, Place { current: current.clone(), root: app.launch.root.clone(), home: app.launch.home.clone(), shown: current.clone(), kind: "absolute", scope: "unrestricted", parent: above(current) })
+}
+
+fn folder_name(raw: str) -> Result<str, str> {
+    let name = raw.trim().clone()
+    if name.is_empty() { return .Err("Folder name is required") }
+    if name == "." || name == ".." || name.starts_with("~") || name.contains("\0") { return .Err("Invalid folder name") }
+    if name.contains("/") || name.contains("\\") { return .Err("Folder name must not include path separators") }
+    .Ok(name)
+}
+
+/// `POST /api/filesystem/folders` `{ parentPath?, name }`: 201 with the new folder's path.
+fn make_folder(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let body = ex.json_body(cn.server.BODY)?
+    let name: Option<str> = match try body.get("name") { .Ok(.Str { value }) => .Some(value.clone()), _ => .None }
+    let parent: Option<Option<str>> = match try body.get("parentPath") {
+        .Err(_) => .Some(.None),
+        .Ok(.Str { value }) => .Some(.Some(value.clone())),
+        _ => .None,
+    }
+    let .Some(name) = name else { fail cn.server.fs_util.refusal(500u16, "Invalid folder creation request") }
+    let .Some(parent) = parent else { fail cn.server.fs_util.refusal(500u16, "Invalid folder creation request") }
+    let name = match folder_name(name) {
+        .Ok(name) => name.clone(),
+        .Err(why) => { ex.send(400, "text/plain; charset=utf-8", why); return },
+    }
+    // `folder` is where to create, `path` what the page is told.
+    let (folder, path) = if app.launch.unrestricted {
+        let folder = resolved(app, parent)
+        if folder == DRIVES { ex.send(400, "text/plain; charset=utf-8", "Cannot create folders at drive root"); return }
+        (folder.clone(), std.path.join_in(flavor(), folder, name))
+    } else {
+        let below = cn.server.fs_util.slash_path(parent ?? ".")
+        let relative: str = std.text.join(std.text.split(below, "/").filter({ part => part != "" && part != "." }), "/")
+        if climbs(relative) { ex.send(400, "text/plain; charset=utf-8", "Access outside of root is not allowed"); return }
+        let path: str = if relative.is_empty() { name.clone() } else { "$relative/$name" }
+        (if relative.is_empty() { app.launch.root.clone() } else { std.path.join_in(flavor(), app.launch.root, relative) }, path)
+    }
+    let real: Result<str, std.sys.IoError> = try cn.server.fs_util.canonicalize(folder)
+    let real = match move real {
+        .Ok(real) if app.launch.unrestricted && cn.server.fs_util.workspace_absolute(real)
+            || !app.launch.unrestricted && cn.server.fs_util.under(app.launch.root, real) => real.clone(),
+        .Err(e) if app.launch.unrestricted => { ex.send(400, "text/plain; charset=utf-8", node_error(e.kind, "stat", folder)); return },
+        _ => { ex.send(400, "text/plain; charset=utf-8", "Access outside of root is not allowed"); return },
+    }
+    if !cn.server.fs_util.is_dir(real) { ex.send(400, "text/plain; charset=utf-8", "Path is not a directory: $folder"); return }
+    let target = cn.server.fs_util.join(real, name)
+    let paths: Vec<str> = [cn.server.worktrees.worktree_identity(std.path.join_in(flavor(), folder, name)), cn.server.worktrees.worktree_identity(target)]
+    let admitted = app.open.state.with({ mut tabs => tabs.fence.enter(paths.clone()) })
+    let .Ok(admitted) = admitted else { fail cn.server.fs_util.refusal(409u16, "A worktree is being removed") }
+    let made: Result<(), std.sys.IoError> = try std.sys.Fs.create_dir(target)
+    app.open.state.with({ mut tabs => tabs.fence.leave(move admitted) })
+    if made is .Err(e) {
+        match e.kind {
+            .Exists => ex.send(409, "text/plain; charset=utf-8", "Folder already exists"),
+            .Denied => ex.send(403, "text/plain; charset=utf-8", "Permission denied"),
+            _ => ex.send(400, "text/plain; charset=utf-8", node_error(e.kind, "mkdir", target)),
+        }
+        return
+    }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("path", path)
+        w.field_str("absolutePath", if app.launch.unrestricted { path.clone() } else { target.clone() })
+    }
+    ex.json(201, w.finish())
+}

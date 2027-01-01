@@ -1,0 +1,6 @@
+namespace cn.server.files
+
+test "a new folder's name holds no path" {
+    assert folder_name("  new  ") == Result<str, str>.Ok("new")
+    for bad in ["", " ", ".", "..", "~x", "a/b", "a\\b", "a\0"] { assert folder_name(bad).is_err() }
+}
