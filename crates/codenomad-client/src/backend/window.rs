@@ -486,7 +486,7 @@ fn trim_restored_prefix(page: &mut Page, first: &str, min_rows: usize) -> bool {
         return false;
     };
     let keep_from = if page.newer.is_none() && page.rows.len() - index < min_rows {
-        page.rows.len().saturating_sub(min_rows).min(index)
+        page.rows.len().saturating_sub(min_rows)
     } else {
         index
     };
@@ -562,5 +562,34 @@ mod tests {
         assert!(trim_restored_prefix(&mut p4, "m4", 4));
         assert_eq!(ids(&p4), ["m2", "m3", "m4", "m5"]);
         assert_eq!(p4.older, Some(json!({"kind":"before","messageID":"m2"})));
+
+        // 5. first missing returns false and leaves the page untouched.
+        let mut p5 = page(&["m0", "m1"], server_older.clone(), None);
+        assert!(!trim_restored_prefix(&mut p5, "missing", 2));
+        assert_eq!(ids(&p5), ["m0", "m1"]);
+        assert_eq!(p5.older, server_older);
+
+        // 6. min_rows == 0 matches public restore() and always drains ..index.
+        let mut p6 = page(&["m0", "m1", "m2"], server_older.clone(), None);
+        assert!(trim_restored_prefix(&mut p6, "m2", 0));
+        assert_eq!(ids(&p6), ["m2"]);
+        assert_eq!(p6.older, Some(json!({"kind":"before","messageID":"m2"})));
+
+        // 7. keep_from == 0 with index > 0 and older == None keeps older == None.
+        let mut p7 = page(&["m0", "m1", "m2"], None, None);
+        assert!(trim_restored_prefix(&mut p7, "m2", 3));
+        assert_eq!(ids(&p7), ["m0", "m1", "m2"]);
+        assert_eq!(p7.older, None);
+
+        // 8. index == 0 preserves older verbatim for both None and Some.
+        let mut p8_none = page(&["m0", "m1"], None, None);
+        assert!(trim_restored_prefix(&mut p8_none, "m0", 5));
+        assert_eq!(ids(&p8_none), ["m0", "m1"]);
+        assert_eq!(p8_none.older, None);
+
+        let mut p8_some = page(&["m0", "m1"], server_older.clone(), None);
+        assert!(trim_restored_prefix(&mut p8_some, "m0", 5));
+        assert_eq!(ids(&p8_some), ["m0", "m1"]);
+        assert_eq!(p8_some.older, server_older);
     }
 }

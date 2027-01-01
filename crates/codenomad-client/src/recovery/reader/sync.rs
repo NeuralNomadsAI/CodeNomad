@@ -70,7 +70,6 @@ impl Reader {
         let was_streaming_reconcile = std::mem::take(&mut self.streaming_reconcile);
         self.dirty = false;
         let first = self.first.clone();
-        let min_rows = self.resident.len();
         let live_open_assistants: HashSet<String> = self
             .resident
             .iter()
@@ -98,7 +97,10 @@ impl Reader {
             } else {
                 let read = async {
                     let page = async {
-                        let mut page = backend.restore_floor(first.as_deref(), min_rows).await?;
+                        let (first_id, min_rows) = first
+                            .as_ref()
+                            .map_or((None, 0), |(id, count)| (Some(id.as_str()), *count));
+                        let mut page = backend.restore_floor(first_id, min_rows).await?;
                         if !page.rows.iter().any(|row| {
                             row.role == "assistant"
                                 && !row.completed
@@ -272,8 +274,9 @@ impl Reader {
             } else if self.initial && backend.fresh_mode {
                 backend.empty().await.map(|page| (page, Default::default()))
             } else {
+                let (first_id, min_rows) = self.restore_anchor();
                 backend
-                    .restore_floor(self.first.as_deref(), self.resident.len())
+                    .restore_floor(first_id, min_rows)
                     .await
                     .map(|page| (page, Default::default()))
             }
@@ -557,7 +560,7 @@ impl Reader {
                 &mut self.frozen_tools,
             );
         }
-        let server_first = page.rows.first().map(|r| r.id.clone());
+        let server_first = page.rows.first().map(|r| (r.id.clone(), page.rows.len()));
         content::merge_page_if_needed(&self.resident, &mut page.rows);
         dedup::preserve_live_appended_rows(&self.resident, &mut page, &appended_rows);
         dedup::reconcile_owed_synthetics(&self.resident, &mut page, &mut self.owed_synthetics);
