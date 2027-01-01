@@ -3,6 +3,7 @@ namespace cn.server.extensions
 
 const REQUEST_LIMIT: u64 = (ZIP_LIMIT + 2) / 3 * 4 + 4096
 const CHANGE_LIMIT: u64 = 8192
+const DEV_REQUEST_LIMIT: u64 = 4096
 
 /// What the area holds: archives are decompressed two at a time (a further one is answered as unavailable), and the
 /// plugins' latest snapshots stay in memory.
@@ -40,6 +41,13 @@ struct ScriptInstall {
     digest: str
     installed: Option<str> = .None
     acknowledged: bool
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct DevRequest {
+    path: str
+    enabled: Option<bool> = .None
 }
 
 @derive(std.Json)
@@ -139,6 +147,27 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         let record = script_job(app, p.archive_base64)?
         return .Some(summary(record.manifest, record.digest, .None))
     }
+    if ex.on(.Post, "/api/panel-scripts/dev-folder") {
+        let p = std.json.decode_bytes<DevRequest>(body(mut ex, DEV_REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        let path = trim_text(p.path)
+        if path.is_empty() { fail Refusal.Invalid }
+        let record = {
+            if !app.extensions.slots.try_acquire_one() { fail Refusal.Unavailable }
+            defer app.extensions.slots.release(1)
+            read_dev_folder(app.launch.root, path)?
+        }
+        if !ex.live() { fail Refusal.Disabled }
+        refuse_opencode_files(record)?
+        let done = install_dev(data, move record, p.enabled)?
+        if done.changed { changed(app, "panelScripts", std.json.object().finish()) }
+        let out = std.json.object()
+        out.push("installed", std.json.Value.Bool(true))
+        out.push("id", std.json.Value.Str(done.id.clone()))
+        out.push("digest", std.json.Value.Str(done.digest.clone()))
+        out.push("enabled", std.json.Value.Bool(done.enabled))
+        out.push("changed", std.json.Value.Bool(done.changed))
+        return .Some(out.finish())
+    }
     let patching = ex.on(.Patch, "/api/panel-scripts/:id")
     if patching || ex.on(.Delete, "/api/panel-scripts/:id") {
         let id = ex.params[0].clone()
@@ -194,14 +223,18 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
 /// Stores a reviewed package over what was installed at review (`seen`).
 priv fn install_reviewed(app: cn.server.App, data: str, move record: Script, enable: bool, seen: Option<Option<str>>) -> std.json.Value
     needs { cn.server.Machine } fails { Refusal } {
-    // Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
-    for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
+    refuse_opencode_files(record)?
     record.enabled = enable
     if install_script(data, move record, seen)? { changed(app, "panelScripts", std.json.object().finish()) }
     let out = std.json.object()
     out.push("installed", std.json.Value.Bool(true))
     out.push("activationHandled", std.json.Value.Bool(true))
     out.finish()
+}
+
+/// Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
+priv fn refuse_opencode_files(record: Script) fails { Refusal } {
+    for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
 }
 
 /// Tells every open interface to read `owner` again.

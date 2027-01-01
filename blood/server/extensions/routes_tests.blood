@@ -91,3 +91,25 @@ test "a running panel script keeps preferences and reads the data pushed for its
         assert ask(app, digest, "plugin.getData", ",\"sessionID\":\"ses_1\"").status == 503
     }
 }
+
+test "a developer folder inside the server's root is installed and reloaded, one outside refused" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-dev-routes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: "$base/work" })
+        defer app.close()
+        let json = [("content-type", "application/json")]
+        std.sys.Fs.make_dir_all("$base/work/panel")?
+        std.sys.write_text("$base/work/panel/manifest.json", SCRIPT_META)?
+        std.sys.write_text("$base/work/panel/init.js", "export default 1")?
+        let path = "/api/panel-scripts/dev-folder"
+        // Windows separators must be escaped in JSON.
+        let ask = "{\"path\":${std.json.Value.Str("$base/work/panel").encode()},\"enabled\":true}"
+        let first = cn.server.call(app, "POST", path, json, ask)
+        assert first.status == 200 && first.body.contains("\"enabled\":true,\"changed\":true")
+        assert cn.server.call(app, "POST", path, json, ask).body.contains("\"changed\":false")
+        assert cn.server.call(app, "POST", path, json, "{\"path\":${std.json.Value.Str(base.clone()).encode()}}").status == 400
+        assert cn.server.call(app, "POST", path, json, "{\"path\":\" \"}").status == 400
+    }
+}
