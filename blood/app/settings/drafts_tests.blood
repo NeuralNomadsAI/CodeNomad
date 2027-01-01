@@ -1,0 +1,52 @@
+namespace cn.app.settings.drafts_tests
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online } }
+
+priv fn send(mut s: cn.app.settings.State, move msg: cn.app.settings.config_files.Msg) {
+    let fx = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
+    cn.app.settings.config_files.update(mut s.pages.config_files, cx(), move msg, mut fx)
+}
+
+/// Lists one file and reads it as the disk holds it.
+priv fn open(mut s: cn.app.settings.State, disk: str) {
+    let fx = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
+    cn.app.settings.config_files.event(mut s.pages.config_files, cx(), .Online, mut fx)
+    let file = cn.client.settings.config_files.File { id: "a", label: "a", path: "/c/a", language: "json", exists: .Some(true) }
+    let id: u64 = match fx.jobs[0] { .List { id } => id, _ => 0 }
+    let more = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
+    cn.app.settings.config_files.update(
+        mut s.pages.config_files, cx(), .Listed { id, files: .Some([file]), remembered: .None }, mut more,
+    )
+    let content = cn.client.settings.config_files.Content {
+        id: "a", contents: disk.clone(), exists: true, version: .Some("v1"), path: .Some("/c/a"),
+        content_hash: .Some(std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(disk)))),
+    }
+    // A restored draft is compared with the disk, not loaded over.
+    match more.jobs[0] {
+        .Load { id, .. } => send(mut s, .Loaded { id, index: 0, content: .Some(content) }),
+        .Verify { id, .. } => send(mut s, .Verified { id, index: 0, content: .Some(content) }),
+        _ => (),
+    }
+}
+
+test "a config draft survives a quit, and a clean page leaves nothing behind" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-drafts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = cn.app.platform.storage.Store.open("${dir.path()}/profile")?
+
+        let s = cn.app.settings.State {}
+        open(mut s, "{}\n")
+        send(mut s, .Edit { text: "{\"kept\":true}\n" })
+        cn.app.settings.keep_drafts(s, store)
+
+        let next = cn.app.settings.State {}
+        cn.app.settings.restore_drafts(mut next, store)
+        open(mut next, "{}\n")
+        assert next.pages.config_files.draft == "{\"kept\":true}\n"
+        assert next.pages.config_files.dirty()
+
+        cn.app.settings.keep_drafts(cn.app.settings.State {}, store)
+        assert store.load(cn.app.platform.storage.SETTINGS_DRAFTS_FILE, 1024)? is .None
+    }
+}

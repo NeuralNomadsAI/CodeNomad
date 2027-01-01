@@ -46,7 +46,12 @@ pub struct State {
     closing: bool = false
     /// It was: the window closes now.
     pub close: bool = false
+    /// A draft of an earlier launch, waiting for its file to be listed.
+    restored: Option<Kept> = .None
 }
+
+/// A draft and the file it was typed over.
+struct Kept { file: str, draft: str, original: str, path: Option<str>, version: Option<str>, exists: bool, crlf: bool }
 
 pub enum Saved {
     Done { version: Option<str> }
@@ -175,6 +180,70 @@ priv fn file_id(s: State, index: u64) -> Option<str> {
     if index >= files.len() { .None } else { .Some(files[index].id.clone()) }
 }
 
+priv fn encode(k: Kept) -> std.json.Value {
+    let out = std.json.object()
+    out.push("file", .Str { value: k.file.clone() })
+    out.push("draft", .Str { value: k.draft.clone() })
+    out.push("original", .Str { value: k.original.clone() })
+    if k.path is .Some(p) { out.push("path", .Str { value: p.clone() }) }
+    if k.version is .Some(v) { out.push("version", .Str { value: v.clone() }) }
+    out.push("exists", .Bool { value: k.exists })
+    out.push("crlf", .Bool { value: k.crlf })
+    out.finish()
+}
+
+/// The unsaved draft, to keep over a quit.
+pub fn State.kept(s: State) -> Option<std.json.Value> {
+    if s.restored is .Some(k) { return .Some(encode(k)) }
+    if !s.dirty() { return .None }
+    let index = s.active ?? return .None
+    let .Some(file) = file_id(s, index) else { return .None }
+    let .Some(original) = s.original else { return .None }
+    .Some(encode(Kept {
+        file, draft: s.draft.clone(), original: original.clone(), path: s.path.clone(), version: s.version.clone(),
+        exists: s.exists, crlf: s.crlf,
+    }))
+}
+
+/// Puts back a draft `kept` made, once its file is listed.
+pub fn restore(mut s: State, v: std.json.Value) {
+    let file = cn.client.value.text(v, "file")
+    if file.is_empty() { return }
+    s.restored = .Some(Kept {
+        file,
+        draft: cn.client.value.text(v, "draft"),
+        original: cn.client.value.text(v, "original"),
+        path: cn.client.apis.text_of(v, "path"),
+        version: cn.client.apis.text_of(v, "version"),
+        exists: cn.client.apis.flag_of(v, "exists") ?? false,
+        crlf: cn.client.apis.flag_of(v, "crlf") ?? false,
+    })
+}
+
+/// Reopens the restored draft over its base; the disk is then compared with it before anything is written.
+priv fn reopen(mut s: State) {
+    let .Some(k) = s.restored else { return }
+    let .Some(files) = s.files else { return }
+    let at: Option<u64> = .None
+    for i in 0..files.len() {
+        if files[i].id == k.file { at = .Some(i) }
+    }
+    let .Some(index) = at else { return }
+    let .Some(kept) = std.mem.replace(mut s.restored, .None) else { return }
+    let Kept { draft, original, path, version, exists, crlf, .. } = move kept
+    s.active = .Some(index)
+    s.draft = draft
+    s.original = .Some(original)
+    s.path = path
+    s.version = version
+    s.exists = exists
+    s.crlf = crlf
+    s.goal = .None
+    s.verified = false
+    s.reverify = true
+    s.diagnose()
+}
+
 /// Asks for the next read, one at a time.
 priv fn drive(mut s: State, connected: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if !connected || s.reading is .Some(_) || s.busy() || s.notice is .Some(_) { return }
@@ -242,12 +311,14 @@ priv fn verify(mut s: State, index: u64, content: cn.client.settings.config_file
     let unchanged = s.version == content.version && s.path == content.path && content.exists == s.exists
         && s.original == .Some(disk.clone())
     let recovered = confirmed && s.unconfirmed_baseline
-    if !recovered && !unchanged {
+    // Nothing is left to save when the file already holds the draft: a save that ended as the application did.
+    let written = content.exists && disk == s.draft
+    if !recovered && !unchanged && !written {
         s.verified = false
         s.show_conflict()
         return
     }
-    if recovered {
+    if recovered || written {
         s.original = .Some(disk)
         s.version = content.version.clone()
         s.exists = true
@@ -306,6 +377,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.remembered = remembered
             if files is .None { s.notice = .Some("settings.configFiles.errors.loadList") }
             s.files = files
+            reopen(mut s)
         }
         .Loaded { id, index, content } => if s.reading == .Some(id) {
             s.reading = .None

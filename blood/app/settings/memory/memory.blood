@@ -122,6 +122,60 @@ pub fn State.can_save(s: State, connected: bool) -> bool {
     connected && !d.busy && d.dirty() && cn.client.settings.memory.valid_title(d.title) && letters(d.text) <= TEXT_LIMIT && s.current()
 }
 
+/// The unsaved draft, to keep over a quit.
+pub fn State.kept(s: State) -> Option<std.json.Value> {
+    let .Some(d) = s.draft else { return .None }
+    if !d.dirty() { return .None }
+    let out = std.json.object()
+    let fields: [(str, str); 11] = [
+        ("scope", d.at.scope.key()), ("workspace", d.at.workspace.clone()), ("directory", d.at.directory.clone() ?? ""),
+        ("id", d.id.clone()), ("revision", d.revision.clone()), ("title", d.title.clone()), ("kind", d.kind.key()),
+        ("text", d.text.clone()), ("wasTitle", d.original.0.clone()), ("wasKind", d.original.1.key()), ("wasText", d.original.2.clone()),
+    ]
+    for (key, value) in fields { out.push(key, .Str { value: value.clone() }) }
+    .Some(out.finish())
+}
+
+priv fn kind_of(key: str) -> cn.client.settings.memory.Kind {
+    for k in KINDS {
+        if k.key() == key { return k }
+    }
+    .Fact
+}
+
+/// Puts back a draft `kept` made.
+pub fn restore(mut s: State, v: std.json.Value) {
+    let id = cn.client.value.text(v, "id")
+    let revision = cn.client.value.text(v, "revision")
+    if id.is_empty() || revision.is_empty() { return }
+    let directory = cn.client.value.text(v, "directory")
+    s.scope = if cn.client.value.text(v, "scope") == "project" { .Project } else { .Global }
+    let at = At {
+        scope: s.scope
+        workspace: cn.client.value.text(v, "workspace")
+        directory: if directory.is_empty() { .None } else { .Some(directory.clone()) }
+    }
+    let text = cn.client.value.text(v, "text")
+    s.editor.set(text)
+    s.draft = .Some(Draft {
+        at, id, revision,
+        title: cn.client.value.text(v, "title"),
+        kind: kind_of(cn.client.value.text(v, "kind")),
+        text,
+        original: (cn.client.value.text(v, "wasTitle"), kind_of(cn.client.value.text(v, "wasKind")), cn.client.value.text(v, "wasText")),
+    })
+}
+
+/// A server started again names its workspaces anew: the draft follows its folder.
+priv fn follow(mut s: State) {
+    let .Some(draft) = std.mem.replace(mut s.draft, .None) else { return }
+    let next = draft
+    if next.at.scope == .Project && s.at.scope == .Project && next.at.directory is .Some(_) && next.at.directory == s.at.directory {
+        next.at.workspace = s.at.workspace.clone()
+    }
+    s.draft = .Some(next)
+}
+
 priv fn read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     s.seq += 1
     s.loading = true
@@ -179,7 +233,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.enabled = enabled
             s.at = at
             s.entries = entries
-            if error is .Some(_) { s.error = error } else { reconcile(mut s) }
+            if error is .Some(_) {
+                s.error = error
+            } else {
+                follow(mut s)
+                reconcile(mut s)
+            }
         }
         .Toggle => if !s.saving && s.enabled is .Some(on) {
             s.saving = true

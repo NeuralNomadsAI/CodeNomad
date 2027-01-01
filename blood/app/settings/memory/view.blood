@@ -80,7 +80,7 @@ priv fn editor(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, d: Draft, conne
     }
     cn.app.settings.note(mut v, t, "length", count(t, letters(d.text), TEXT_LIMIT))
     if letters(d.text) > TEXT_LIMIT { cn.app.settings.problem(mut v, t, "textInvalid", t.tr("settings.memory.textInvalid")) }
-    let stale = !d.busy && !s.current()
+    let stale = !d.busy && !s.loading && !s.current()
     if d.error is .Some(key) {
         cn.app.settings.problem(mut v, t, "failed", t.tr(key))
     } else if stale {

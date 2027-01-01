@@ -1,0 +1,38 @@
+/// What Settings holds unsaved, kept over a quit: written as the application ends, read as it starts.
+/// `Store.update` writes it whatever the restore preference, which is about what to reopen, not about
+/// dropping what was typed.
+namespace cn.app.settings
+
+const DRAFTS_BYTES: u64 = 16_777_216
+
+/// ponytail: written at the end of the application's loop only, so a killed process loses the draft.
+/// Save as it is typed, as the composer does, if that shows.
+pub fn keep_drafts(s: State, store: cn.app.platform.storage.Store) needs { std.sys.Fs } {
+    let all = std.json.object()
+    let any = false
+    if s.pages.memory.kept() is .Some(v) {
+        all.push("memory", v.clone())
+        any = true
+    }
+    if s.pages.config_files.kept() is .Some(v) {
+        all.push("config", v.clone())
+        any = true
+    }
+    let name = cn.app.platform.storage.SETTINGS_DRAFTS_FILE
+    let _ = try {
+        if any {
+            let text = all.finish().encode()
+            store.update(name, DRAFTS_BYTES, { _ => std.bytes.of_str(text) })?
+        } else {
+            cn.app.platform.storage.remove_file(store.dir, name)?
+        }
+    }
+}
+
+pub fn restore_drafts(mut s: State, store: cn.app.platform.storage.Store) needs { std.sys.Fs } {
+    let found: Option<Vec<u8>> = try { store.load(cn.app.platform.storage.SETTINGS_DRAFTS_FILE, DRAFTS_BYTES)? } catch { _ => .None }
+    let .Some(bytes) = found else { return }
+    let .Ok(all) = try std.json.Value.parse_bytes(bytes) else { return }
+    if all.get_view("memory") is .Some(v) { cn.app.settings.memory.restore(mut s.pages.memory, v) }
+    if all.get_view("config") is .Some(v) { cn.app.settings.config_files.restore(mut s.pages.config_files, v) }
+}

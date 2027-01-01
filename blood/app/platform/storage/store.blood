@@ -13,6 +13,8 @@ pub const FILE_DRAFTS_LIMIT: u64 = 262_144
 pub const PREVIEW_HISTORY_FILE: str = "preview-history.json"
 pub const PREVIEW_HISTORY_LIMIT: u64 = 262_144
 pub const TRANSCRIPTS_FILE: str = "recent-transcripts-v1.json"
+/// What Settings held unsaved when the application quit. Kept whatever the restore preference; a clear removes it.
+pub const SETTINGS_DRAFTS_FILE: str = "settings-drafts.json"
 const RESTORE_FILE: str = "restore-enabled.json"
 const GENERATION_FILE: str = "generation"
 
@@ -124,7 +126,7 @@ fn purge(dir: str) -> ClearOutcome needs { std.sys.Fs } {
     ClearOutcome {
         state_ok: done(dir, STATE_FILE) && done(dir, cn.app.LAYOUT_FILE) && blobs
         outlines_ok: done(dir, OUTLINES_FILE)
-        drafts_ok: done(dir, FILE_DRAFTS_FILE)
+        drafts_ok: done(dir, FILE_DRAFTS_FILE) && done(dir, SETTINGS_DRAFTS_FILE)
         preview_history_ok: done(dir, PREVIEW_HISTORY_FILE)
         transcripts_ok: done(dir, TRANSCRIPTS_FILE)
     }
