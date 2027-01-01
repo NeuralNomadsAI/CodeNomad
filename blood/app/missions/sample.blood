@@ -1,4 +1,4 @@
-/// What `cn.app.shot OUT.png W H missions[-form|-agents|-models]` shows.
+/// What `cn.app.shot OUT.png W H missions[-form|-agents|-models|-nodes|-step]` shows.
 namespace cn.app.missions
 
 priv fn sample_row(id: str, parent: Option<str>, title: str, run: cn.client.missions.RunState) -> cn.client.missions.Summary {
@@ -24,6 +24,10 @@ pub fn sample(mut r: cn.app.testing.Rig, screen: str) {
         ]
     } })
     if screen == "missions" { return }
+    if screen == "missions-nodes" || screen == "missions-step" {
+        sample_reader(mut r, screen)
+        return
+    }
     r.tell(tab, .Missions { msg: .Create })
     r.tell(tab, .Missions { msg: .Form { msg: .Objective { text: "Find which of the two models reviews a pull request better.\n\nGive each the same diff and compare what they miss." } } })
     if screen == "missions-form" {
@@ -43,4 +47,28 @@ pub fn sample(mut r: cn.app.testing.Rig, screen: str) {
     if screen == "missions-models" {
         r.tell(tab, .Missions { msg: .Form { msg: .Agents { msg: .Pick { role: "model-a", pick: .Model, at: cn.app.testing.at(.Missions).child("bar") } } } })
     }
+}
+
+priv fn sample_map(id: str, plan: str) -> Option<cn.client.missions.MissionMap> {
+    let text = "{\"projectID\":\"p\",\"directory\":\"/repo/demo\",\"mission\":{\"id\":\"$id\",\"title\":\"Port the Missions panel\",\"excerpt\":\"\",\"status\":\"running\",\"scheduled\":false,\"open\":true,\"sessionID\":\"ses_$id\",\"revision\":3,\"updatedAt\":1,\"template\":\"debug\",\"plan\":[$plan]}}"
+    cn.client.missions.decode_map(text, "p", id)
+}
+
+priv fn sample_reader(mut r: cn.app.testing.Rig, screen: str) {
+    let tab = r.tab().project.tab
+    let map = sample_map("m", "{\"id\":\"a\",\"key\":\"reproduce\",\"title\":\"Reproduce the fault\",\"role\":\"diagnostician\",\"status\":\"completed\",\"attemptNumber\":2,\"attemptState\":\"succeeded\",\"results\":[{\"id\":\"r0\",\"outcome\":\"failed\",\"late\":true,\"createdAt\":1,\"excerpt\":\"The build was not ready\"},{\"id\":\"r1\",\"outcome\":\"completed\",\"createdAt\":2,\"excerpt\":\"Fails on the second send, every time.\"}]},{\"id\":\"b\",\"key\":\"fix\",\"title\":\"Fix the reconnection\",\"role\":\"implementer\",\"status\":\"running\",\"blockedBy\":[\"reproduce\"]},{\"id\":\"c\",\"key\":\"child\",\"title\":\"Compare the pictures\",\"kind\":\"mission\",\"childMissionID\":\"s\",\"blockedBy\":[\"reproduce\"]},{\"id\":\"d\",\"key\":\"check\",\"title\":\"Validate the fix\",\"role\":\"validator\",\"blockedBy\":[\"fix\",\"child\"]}")
+    let held = sample_map("s", "{\"id\":\"x\",\"key\":\"shoot\",\"title\":\"Take the pictures\",\"role\":\"implementer\",\"status\":\"completed\"},{\"id\":\"y\",\"key\":\"look\",\"title\":\"Look at them\",\"role\":\"validator\",\"blockedBy\":[\"shoot\"]}")
+    let .Some(map) = map else { return }
+    let .Some(held) = held else { return }
+    // A second run on the same rig would fold it again.
+    if r.tab().missions.selected is .None { r.tell(tab, .Missions { msg: .Select { id: "m" } }) }
+    r.tell(tab, .Missions { msg: .Loaded { read: r.tab().missions.detail_read, map } })
+    r.tell(tab, .Missions { msg: .Read { msg: .Open } })
+    if screen == "missions-step" {
+        r.tell(tab, .Missions { msg: .Read { msg: .Step { id: "a" } } })
+        r.tell(tab, .Missions { msg: .Read { msg: .Text { key: "m/a/brief", text: "Find the shortest way to make the second send fail, and say what differs from the first." } } })
+        return
+    }
+    r.tell(tab, .Missions { msg: .Read { msg: .Expand { id: "s" } } })
+    r.tell(tab, .Missions { msg: .Read { msg: .Loaded { map: held } } })
 }

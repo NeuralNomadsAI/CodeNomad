@@ -1,0 +1,121 @@
+/// The reader as drawn: its head and the Mission's texts.
+namespace cn.app.missions
+
+const PAD: f32 = 16.0
+
+fn reader_draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let .Some(r) = s.reader else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let vp = v.vp()
+    let w = std.num.max(std.num.min(vp.w - 48.0, 1040.0), 280.0)
+    let h = std.num.max(vp.h - 96.0, 240.0)
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.all(PAD) })
+    v.col("reader", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let shown = if s.detail is .Some(d) { d.header.root.id == r.id } else { false }
+        v.row("head", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(PAD, 8.0) }) { mut v =>
+            for depth in 0..r.trail.len() {
+                let id: view str = r.trail[depth]
+                let said = if s.rows.find_index({ x => x.id == id }) is .Some(i) { name(s.rows[i].title.clone(), s.rows[i].objective) } else { id.to_owned() }
+                let look = cn.theme.ButtonLook { size: .Small, kind: .Ghost, muted: true, trailing: .Some(.ChevronRight) }
+                cn.theme.button(mut v, t, "back$depth", said, look, .Read { msg: .Back { depth } })
+            }
+            let said = if s.detail is .Some(d) && shown {
+                let root: view cn.client.missions.Header = d.header.root
+                "${name(root.title.clone(), root.excerpt)} · ${t.tr(stand(root.status, .Some(root.run_state), false).key())}"
+            } else {
+                ""
+            }
+            v.text("name", said, head)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            tab(mut v, t, r, .Summary, "missionsPanel.overview")
+            tab(mut v, t, r, .Nodes, "missionsPanel.nodeView")
+            cn.theme.close_button(mut v, t, "close", t.tr("missions.control.reader.close"), .Read { msg: .Close })
+        }
+        if s.detail is .Some(d) && shown {
+            if r.step is .Some(_) {
+                if target(r, s.detail) is .Some(map) && step_of(map, r.step) is .Some(i) {
+                    step_page(r, s, t, p.data.sessions, map, i, mut v)
+                } else {
+                    v.text("loading", t.tr("missions.control.loading"), muted)
+                }
+            } else if r.tab == .Summary {
+                summary(r, s.fields, t, d, mut v)
+            } else {
+                nodes(r, t, d.tasks, w, std.num.max(h - 88.0, 120.0), mut v)
+            }
+        } else if s.detail_failed {
+            v.text("failed", t.tr("missionsPanel.pages.failed"), muted)
+            button(mut v, t, "retry", t.tr("missionsPanel.reader.retry"), .Reload)
+        } else {
+            v.text("loading", t.tr("missions.control.loading"), muted)
+        }
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, t: cn.theme.Theme, r: Reader, which: Tab, key: str) {
+    let on = r.tab == which && r.step is .None
+    let fill: Option<ui.Color> = if on { .Some(t.c.surface_control) } else { .None }
+    let look = cn.theme.ButtonLook { size: .Small, kind: .Ghost, on: .Some(on), fill }
+    cn.theme.button(mut v, t, key, t.tr(key), look, .Read { msg: .Show { tab: which } })
+}
+
+fn section(t: cn.theme.Theme, key: str, label: str, body: str, mut v: ui.View<Msg>) {
+    if body.is_empty() { return }
+    let c = t.c
+    let head = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        if !label.is_empty() { v.text("head", label, head) }
+        v.text("body", body, text)
+    }
+}
+
+fn full(r: Reader, key: str, short: str) -> str {
+    if r.texts.lookup(key) is .Some(text) { text.clone() } else { short.clone() }
+}
+
+/// The steps with a current result, the completed ones apart from the others.
+pub fn progress(tasks: [cn.client.missions.Task]) -> (Vec<u64>, Vec<u64>) {
+    let done: Vec<u64> = []
+    let blocked: Vec<u64> = []
+    for i in 0..tasks.len() {
+        if tasks[i].retired || !current_report(tasks[i]) { continue }
+        let .Some(report) = tasks[i].report else { continue }
+        if report.outcome == .Completed { done.push(i) } else { blocked.push(i) }
+    }
+    (done, blocked)
+}
+
+priv fn summary(r: Reader, fields: Fields, t: cn.theme.Theme, d: cn.client.missions.MissionMap, mut v: ui.View<Msg>) {
+    v.scroll("summary", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(PAD) }) { mut v =>
+        section(t, "result", t.tr("missions.control.summary"), full(r, "${r.id}/summary", ""), mut v)
+        let (done, blocked) = progress(d.tasks)
+        reports(t, "recorded", "missions.tracking.recorded", d.tasks, done, mut v)
+        reports(t, "obstacles", "missions.tracking.obstacles", d.tasks, blocked, mut v)
+        section(t, "objective", t.tr("missions.control.objective"), full(r, "${r.id}/objective", d.header.root.excerpt), mut v)
+        section(t, "notes", t.tr("missions.control.notes"), full(r, "${r.id}/notes", ""), mut v)
+        if coordinated(d.header.root.coordinator_session_id) { ask_box(r.ask, fields, t, mut v) }
+    }
+}
+
+priv fn reports(t: cn.theme.Theme, key: str, label: str, tasks: [cn.client.missions.Task], which: Vec<u64>, mut v: ui.View<Msg>) {
+    if which.is_empty() { return }
+    let c = t.c
+    let head = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), hover_color: .Some(c.accent) })
+    let text = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_secondary) })
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        v.text("head", t.tr(label), head)
+        for i in which {
+            let task: view cn.client.missions.Task = tasks[i]
+            v.col(task.id, ui.Box { gap: 2.0 }) { mut v =>
+                v.on_click(.Read { msg: .Focus { sub: .None, id: task.id.clone() } })
+                v.describe_click_label(task.title)
+                v.text("title", task.title, title)
+                if task.report is .Some(report) && !report.excerpt.is_empty() { v.text("excerpt", report.excerpt, text) }
+            }
+        }
+    }
+}

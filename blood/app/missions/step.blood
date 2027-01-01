@@ -1,0 +1,273 @@
+/// One step's page: its result, what came before, what it was asked, and what can be done about it.
+namespace cn.app.missions
+
+priv fn line(t: cn.theme.Theme, key: str, said: str, ink: ui.Color, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(ink) })
+    v.text(key, said, st)
+}
+
+fn step_page(r: Reader, s: State, t: cn.theme.Theme, sessions: cn.app.state.Sessions, map: cn.client.missions.MissionMap, i: u64, mut v: ui.View<Msg>) {
+    let task: view cn.client.missions.Task = map.tasks[i]
+    let c = t.c
+    let state = step_state(task)
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
+    let m: str = map.header.root.id.clone()
+    let editing = if r.edit is .Some(e) { e.step == task.id } else { false }
+    v.scroll("step", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(PAD) }) { mut v =>
+        v.row("bar", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            if task.actor_session_id is .Some(id) {
+                button(mut v, t, "open", t.tr("missionsPanel.action.openConversation"), .OpenSession { id: id.clone() })
+            }
+            if task.child_mission_id is .Some(id) {
+                let key = if r.expanded.contains(id) { "missions.workflow.subMission.collapse" } else { "missions.workflow.subMission.expand" }
+                button(mut v, t, "expand", t.tr(key), .Read { msg: .Expand { id: id.clone() } })
+                button(mut v, t, "child", t.tr("missions.workflow.subMission.open"), .Read { msg: .Mission { id: id.clone() } })
+            }
+            if upcoming(task) && !editing {
+                button(mut v, t, "edit", t.tr("missions.workflow.editStep.action"), .Read { msg: .Edit })
+            }
+        }
+        v.text("title", task.title, head)
+        line(t, "meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", state_ink(c, state), mut v)
+        if task.child_mission_id is .Some(id) && s.rows.find_index({ x => x.id == id }) is .Some(k) {
+            let row: view cn.client.missions.Summary = s.rows[k]
+            line(t, "childState", t.tr(stand(row.status, row.run_state, false).key()), c.text_secondary, mut v)
+            section(t, "childObjective", "", row.objective, mut v)
+        }
+        if r.edit is .Some(e) && editing {
+            editor(r, e, s.fields, t, map.header.root.template, mut v)
+        } else {
+            outcome(r, t, m, task, mut v)
+            facts(t, task, mut v)
+            links(r, t, map.tasks, i, mut v)
+            history(r, t, m, map.reports, task, mut v)
+            assignment(r, t, m, task, mut v)
+            section(t, "brief", t.tr("missions.control.brief"), full(r, "$m/${task.id}/brief", ""), mut v)
+            technical(r, t, sessions, task, mut v)
+        }
+        if coordinated(map.header.root.coordinator_session_id) { ask_box(r.ask, s.fields, t, mut v) }
+    }
+}
+
+priv fn outcome_key(outcome: cn.client.missions.ReportOutcome) -> str {
+    match outcome {
+        .Progress => "missionsPanel.state.inProgress"
+        .Completed => "missions.control.report.outcome.completed"
+        .Blocked => "missions.control.report.outcome.blocked"
+        .Failed => "missions.control.report.outcome.failed"
+    }
+}
+
+/// A text read on demand: its section, or how its reading stands.
+priv fn remote(r: Reader, t: cn.theme.Theme, key: str, label: str, body: str, mut v: ui.View<Msg>) {
+    if r.failed.contains_str(body) {
+        button(mut v, t, key, t.tr("missionsPanel.reader.retry"), .Read { msg: .Retry { key: body.clone() } })
+    } else if r.texts.lookup(body) is .Some(text) {
+        section(t, key, label, text, mut v)
+    } else {
+        line(t, key, t.tr("missions.control.loading").to_owned(), t.c.text_muted, mut v)
+    }
+}
+
+/// Evidence and next steps come as the server's JSON array.
+pub fn listed(text: str) -> str {
+    if (try std.json.decode<Vec<str>>(text.clone())) is .Ok(rows) { std.text.join(rows, "\n\n") } else { text.clone() }
+}
+
+/// A report's texts, its excerpt standing for the summary until that is read.
+priv fn report(r: Reader, t: cn.theme.Theme, m: str, x: cn.client.missions.Report, mut v: ui.View<Msg>) {
+    let c = t.c
+    v.col("report/${x.id}", ui.Box { gap: 8.0 }) { mut v =>
+        line(t, "outcome", t.tr(outcome_key(x.outcome)).to_owned(), c.text_secondary, mut v)
+        if x.late { line(t, "late", t.tr("missions.control.report.late").to_owned(), c.warning, mut v) }
+        section(t, "summary", t.tr("missions.control.summary"), full(r, "$m/${x.id}/summary", x.excerpt), mut v)
+        for (field, label) in [("next", "missions.control.report.next"), ("evidence", "missions.control.report.evidence")] {
+            if r.texts.lookup("$m/${x.id}/$field") is .Some(text) { section(t, field, t.tr(label), listed(text), mut v) }
+        }
+    }
+}
+
+priv fn outcome(r: Reader, t: cn.theme.Theme, m: str, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+    if current_report(task) && task.report is .Some(x) {
+        report(r, t, m, x, mut v)
+        return
+    }
+    if task.status == .Completed {
+        line(t, "done", t.tr("missionsPanel.task.done").to_owned(), t.c.text_secondary, mut v)
+        return
+    }
+    line(t, "none", t.tr("missions.progress.noTaskResult").to_owned(), t.c.text_muted, mut v)
+}
+
+priv fn attempt_key(state: cn.client.missions.AttemptState) -> str {
+    match state {
+        .Running => "missions.workflow.attemptState.running"
+        .Unconfirmed => "missions.workflow.attemptState.unconfirmed"
+        .Succeeded => "missions.workflow.attemptState.succeeded"
+        .Failed => "missions.workflow.attemptState.failed"
+        .Cancelled => "missions.workflow.attemptState.cancelled"
+    }
+}
+
+/// The agent and model a step ran with, or will.
+pub fn profile_name(p: cn.client.missions.Execution) -> str {
+    let parts: Vec<str> = []
+    if p.agent is .Some(agent) && !agent.is_empty() { parts.push(agent.clone()) }
+    if p.model is .Some(model) {
+        let variant = if model.variant is .Some(x) && !x.is_empty() { "#$x" } else { "" }
+        parts.push("${model.provider}/${model.id}$variant")
+    }
+    std.text.join(parts, " · ")
+}
+
+priv fn facts(t: cn.theme.Theme, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+    let rows: Vec<(str, str)> = []
+    let number: str = if task.attempt_number is .Some(n) { "#$n" } else { "" }
+    let state: str = if task.attempt_state is .Some(x) { t.tr(attempt_key(x)).to_owned() } else { "" }
+    let joint = if number.is_empty() || state.is_empty() { "" } else { " · " }
+    if !(number.is_empty() && state.is_empty()) { rows.push(("missions.workflow.attempt", "$number$joint$state")) }
+    if task.verdict is .Some(x) && !x.is_empty() { rows.push(("missions.compare.verdict", x.clone())) }
+    if task.effect is .Some(x) && !x.is_empty() { rows.push(("missions.workflow.effect", x.clone())) }
+    if task.profile is .Some(p) {
+        let said = profile_name(p)
+        let kind = t.tr(if task.profile_frozen { "missions.workflow.profile.frozen" } else { "missions.workflow.profile.live" })
+        if !said.is_empty() { rows.push(("missions.workflow.profile", "$said ($kind)")) }
+    }
+    if rows.is_empty() { return }
+    v.col("facts", ui.Box { gap: 2.0 }) { mut v =>
+        for (label, said) in rows { line(t, label, "${t.tr(label)}: $said", t.c.text_secondary, mut v) }
+    }
+}
+
+/// What a step waits for, and what waits for it.
+priv fn links(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], i: u64, mut v: ui.View<Msg>) {
+    let task: view cn.client.missions.Task = tasks[i]
+    let c = t.c
+    let over = task.retired || task.status == .Completed || task.status == .Withdrawn
+    let next: Vec<u64> = [k for k in 0..tasks.len() if !over && !tasks[k].retired && tasks[k].status != .Withdrawn && tasks[k].blocked_by.contains(task.key)]
+    if task.blocked_by.is_empty() && next.is_empty() { return }
+    let link = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_secondary), hover_color: .Some(c.accent) })
+    v.col("links", ui.Box { gap: 2.0 }) { mut v =>
+        for key in task.blocked_by {
+            let found = tasks.find_index({ x => x.key == key })
+            let said = t.fill("missions.control.task.blockedBy", [("tasks", if found is .Some(k) { tasks[k].title.clone() } else { key.clone() })])
+            v.row("on/$key", ui.Box {}) { mut v =>
+                if found is .Some(k) {
+                    v.on_click(.Read { msg: .Focus { sub: r.sub.clone(), id: tasks[k].id.clone() } })
+                    v.describe_click_label(said)
+                }
+                v.text("said", said, link)
+            }
+        }
+        for k in next {
+            let said = t.fill("missionsPanel.task.unblocks", [("tasks", tasks[k].title.clone()), ("task", tasks[k].title.clone())])
+            v.row("for/${tasks[k].key}", ui.Box {}) { mut v =>
+                v.on_click(.Read { msg: .Focus { sub: r.sub.clone(), id: tasks[k].id.clone() } })
+                v.describe_click_label(said)
+                v.text("said", said, link)
+            }
+        }
+    }
+}
+
+/// A heading that folds what follows it, drawn by the caller while open.
+priv fn fold(r: Reader, t: cn.theme.Theme, part: str, title: str, mut v: ui.View<Msg>) -> bool {
+    let open = r.open.contains_str(part)
+    cn.theme.disclosure(mut v, t, part, title, open, .Read { msg: .Unfold { part: part.clone() } }, { mut _v => () })
+    open
+}
+
+/// The results of earlier attempts and those that came too late, newest first.
+priv fn history(r: Reader, t: cn.theme.Theme, m: str, reports: [cn.client.missions.Report], task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+    let current: str = if current_report(task) && task.report is .Some(x) { x.id.clone() } else { "" }
+    let old: Vec<u64> = [k for k in 0..reports.len() if reports[k].task_key == task.key && reports[k].id != current]
+    let loaded = old.len() + (if current.is_empty() { 0u64 } else { 1 })
+    let omitted = task.report_count > loaded
+    if old.is_empty() && !omitted { return }
+    let c = t.c
+    v.col("history", ui.Box { gap: 6.0 }) { mut v =>
+        line(t, "head", t.tr("missions.progress.previousResults").to_owned(), c.text_muted, mut v)
+        let all = r.open.contains_str("history")
+        if omitted && !all {
+            button(mut v, t, "all", t.tr("missionsPanel.task.showAllHistory"), .Read { msg: .Unfold { part: "history" } })
+        }
+        let key = "$m/${task.id}/reports"
+        if all && r.texts.lookup(key) is .Some(text) {
+            if (try std.json.decode<Vec<cn.client.missions.FullTaskReport>>(text.clone())) is .Ok(every) {
+                let order: Vec<u64> = []
+                for k in 0..every.len() {
+                    if every[k].id == current { continue }
+                    let at = order.len()
+                    while at > 0 && every[order[at - 1]].created_at < every[k].created_at { at -= 1 }
+                    let _ = try order.insert(at, k)
+                }
+                for k in order { kept(r, t, every[k], mut v) }
+                return
+            }
+            line(t, "unreadable", t.tr("missionsPanel.pages.failed").to_owned(), c.error, mut v)
+        } else if all {
+            remote(r, t, "reading", "", key, mut v)
+        }
+        for back in 0..old.len() {
+            let x: view cn.client.missions.Report = reports[old[old.len() - 1 - back]]
+            if fold(r, t, x.id, earlier(t, x.late, x.excerpt), mut v) { report(r, t, m, x, mut v) }
+        }
+    }
+}
+
+priv fn earlier(t: cn.theme.Theme, late: bool, summary: str) -> str {
+    let kind = t.tr(if late { "missions.control.report.late" } else { "missions.progress.previousAttempt" })
+    let first: str = if std.text.split_views(summary, "\n").len() > 0 { std.text.split_views(summary, "\n")[0].trim().clone() } else { "" }
+    if first.is_empty() { kind.to_owned() } else { "$kind · $first" }
+}
+
+/// One result of the whole history, which holds its texts.
+priv fn kept(r: Reader, t: cn.theme.Theme, x: cn.client.missions.FullTaskReport, mut v: ui.View<Msg>) {
+    if !fold(r, t, x.id, earlier(t, x.late, x.summary), mut v) { return }
+    v.col("kept/${x.id}", ui.Box { gap: 8.0 }) { mut v =>
+        line(t, "outcome", t.tr(outcome_key(x.outcome)).to_owned(), t.c.text_secondary, mut v)
+        section(t, "summary", t.tr("missions.control.summary"), x.summary, mut v)
+        section(t, "next", t.tr("missions.control.report.next"), std.text.join(x.next, "\n\n"), mut v)
+        section(t, "evidence", t.tr("missions.control.report.evidence"), std.text.join(x.evidence, "\n\n"), mut v)
+    }
+}
+
+priv fn assignment_key(state: cn.client.missions.AssignmentState) -> str {
+    match state {
+        .Upcoming => "missions.workflow.assignment.upcoming"
+        .Prepared => "missions.workflow.assignment.prepared"
+        .Delivered => "missions.workflow.assignment.delivered"
+        .Unrecorded => "missions.workflow.assignment.unrecorded"
+    }
+}
+
+/// The exact message the step's worker was, or will be, given.
+priv fn assignment(r: Reader, t: cn.theme.Theme, m: str, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+    let written = (task.bodies.lookup("assignment") ?? 0) > 0
+    if task.is_sub_mission() || (task.assignment_state is .None && !written) { return }
+    let label: str = t.tr("missions.playbook.assignment").to_owned()
+    let title: str = if task.assignment_state is .Some(x) { "$label · ${t.tr(assignment_key(x))}" } else { label }
+    if !fold(r, t, "assignment", title, mut v) { return }
+    if task.assignment_state == .Some(.Unrecorded) || !written {
+        line(t, "unrecorded", t.tr("missions.workflow.assignment.unrecorded").to_owned(), t.c.text_muted, mut v)
+    } else {
+        remote(r, t, "message", "", "$m/${task.id}/assignment", mut v)
+    }
+}
+
+priv fn technical(r: Reader, t: cn.theme.Theme, sessions: cn.app.state.Sessions, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+    if !fold(r, t, "technical", t.tr("missions.control.task.details").to_owned(), mut v) { return }
+    let c = t.c
+    let busy = if task.actor_session_id is .Some(id) { sessions.is_busy(id) } else { false }
+    v.col("details", ui.Box { gap: 2.0 }) { mut v =>
+        line(t, "key", "${task.key} · ${role_name(t, task.role)} · ${t.tr(step_state(task).key())}", c.text_secondary, mut v)
+        if (task.retired || task.status == .Withdrawn) && task.outstanding_execution {
+            line(t, "retired", t.tr("missions.control.task.retiredRunning").to_owned(), c.warning, mut v)
+        }
+        let activity = t.tr(if busy { "missions.workflow.attemptState.running" } else { "missions.control.activity.state.unknown" })
+        line(t, "activity", "${t.tr("missions.control.activity.title")}: $activity", c.text_secondary, mut v)
+        if current_report(task) && task.report is .Some(x) {
+            line(t, "business", "${t.tr("missions.control.native.business")}: ${t.tr(outcome_key(x.outcome))}", c.text_secondary, mut v)
+        }
+    }
+}

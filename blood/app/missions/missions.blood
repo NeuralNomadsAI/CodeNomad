@@ -139,7 +139,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Expand { id } => if !s.expanded.remove(id) { let _ = s.expanded.insert(id) }
         .Loaded { read, map } => if read == s.detail_read && s.selected == .Some(map.header.root.id.clone()) {
             s.detail_failed = false
-            if s.reader is .Some(_) { reader_loaded(mut s.reader, map, mut fx) }
+            if s.reader is .Some(_) { reader_loaded(mut s.reader, map, s.project, mut fx) }
             s.detail = .Some(map)
         }
         .Missed { read } => if read == s.detail_read { s.detail_failed = true }
@@ -215,7 +215,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Nothing => ()
         .Read { msg } => {
             if msg is .Step { id } { acknowledge(mut s, cx, id, mut fx) }
-            if msg is .Focus { id } { acknowledge(mut s, cx, id, mut fx) }
+            if msg is .Focus { sub: .None, id } { acknowledge(mut s, cx, id, mut fx) }
             reader_update(mut s, p, move msg, mut fx)
         }
         .Acknowledge { id } => acknowledge(mut s, cx, id, mut fx)

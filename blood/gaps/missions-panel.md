@@ -1,6 +1,7 @@
 - A schedule takes no conversation-message event: calendars refuse it (`LaunchPolicy.unsupported_reason`), as the Rust editor does not offer it.
 - Saving an edit does not read the coordinator conversation's live model first (`expectedCoordinator`), nor say that a shared coordinator keeps its own.
 - No workspace choice: the Rust form has none.
-- The reader shows no activity, earlier or late results, sub-Mission groups, camera (zoom, pan) or "ask the coordinator".
+- The node view does not group a loop's rounds (Collapsed/Expanded), and has no "Zoom to area".
+- The reader shows no report artifact and no comparison table.
 - A remote server with no saved configurations does not offer the host's.
 - Unread marks show on the steps of the open Mission only (not on node view cards), and Rune's earlier marks are not imported.

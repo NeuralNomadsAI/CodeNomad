@@ -1,7 +1,5 @@
-/// One Mission in full, over the window: its texts, its node view and one step.
+/// One Mission in full, over the window: what is read for it and what can be done there.
 namespace cn.app.missions
-
-priv const PAD: f32 = 16.0
 
 @derive(Copy, Eq, Show)
 pub enum Tab { Summary, Nodes }
@@ -9,84 +7,182 @@ pub enum Tab { Summary, Nodes }
 pub struct Reader {
     pub id: str
     pub tab: Tab = .Summary
+    /// The step open, by its id.
     pub step: Option<str> = .None
-    /// Whole texts by `objective`, `notes`, `summary`, `step:{id}` or `result:{id}`.
+    /// The sub-Mission shown in place which the open step belongs to.
+    pub sub: Option<str> = .None
+    /// The Missions opened on the way to this one.
+    pub trail: Vec<str> = []
+    pub camera: Camera = Camera {}
+    /// The sub-Missions shown in place, and their maps.
+    pub expanded: Vec<str> = []
+    pub maps: Map<str, cn.client.missions.MissionMap> = Map.new()
+    /// Whole texts, by `{mission}/{field}` or `{mission}/{step or result}/{field}`.
     pub texts: Map<str, str> = Map.new()
     pub asked: Set<str> = Set.new()
+    pub failed: Set<str> = Set.new()
+    /// The folded parts of a step's page that are open.
+    pub open: Set<str> = Set.new()
     pub edit: Option<Edited> = .None
+    pub ask: Ask = Ask {}
 }
 
 /// The step being edited.
 pub struct Edited {
     pub step: str
     pub title: str
-    pub brief: str
+    pub brief: str = ""
     pub role: str
+    pub was_title: str
+    pub was_brief: str = ""
+    pub was_role: str
+    /// The brief is read: saving before would erase it.
+    pub loaded: bool = false
     pub revision: u64
     pub busy: bool = false
+    /// A catalogue key, or what the server said.
     pub error: Option<str> = .None
 }
+
+pub fn Edited.changed(e: Edited) -> bool {
+    e.title.trim() != e.was_title.trim() || e.brief != e.was_brief || e.role != e.was_role
+}
+
+/// A short instruction being written for the coordinator.
+pub struct Ask {
+    pub text: str = ""
+    pub busy: bool = false
+    pub said: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum AskOutcome { Sent, Uncertain, Failed }
 
 pub enum ReaderMsg {
     /// The selected Mission, from its row.
     Open
     /// The selected Mission at one step, from the list.
     Step { id: str }
-    Focus { id: str }
-    /// A sub-Mission, read in place.
+    Focus { sub: Option<str>, id: str }
+    /// A sub-Mission, read in place of this one.
     Mission { id: str }
+    /// One of the Missions on the way here.
+    Back { depth: u64 }
+    /// Shows a sub-Mission inside its step, or folds it.
+    Expand { id: str }
+    Loaded { map: cn.client.missions.MissionMap }
+    Camera { camera: Camera }
+    Unfold { part: str }
     Show { tab: Tab }
     Close
     Text { key: str, text: str }
     Unread { key: str }
+    Retry { key: str }
     Edit
     Title { text: str }
-    Brief { text: str }
     Role { role: str }
     Save
     Cancel
     Saved { outcome: cn.client.missions.StepOutcome }
+    Send
+    Asked { id: str, sent: str, outcome: AskOutcome }
 }
 
 pub enum ReaderJob {
-    Text { id: str, key: str }
+    Text { id: str, key: str, selector: cn.client.missions.Selector }
     Save { id: str, step: str, edit: cn.client.missions.StepEdit }
+    Sub { project: str, id: str }
+    Ask { id: str, session: str, text: str, sent: str }
 }
 
-priv fn ask(mut r: Reader, key: str, mut fx: cn.app.Fx<Msg, Job>) {
-    if !r.asked.insert(key.clone()) { return }
-    fx.run(.Reader { job: .Text { id: r.id.clone(), key: key.clone() } })
+/// The Mission the open step belongs to.
+pub fn Reader.map_id(r: Reader) -> str { if r.sub is .Some(sub) { sub.clone() } else { r.id.clone() } }
+
+priv fn target(r: Reader, detail: Option<cn.client.missions.MissionMap>) -> Option<view cn.client.missions.MissionMap> {
+    if r.sub is .Some(sub) { return r.maps.get_view(sub) }
+    let .Some(d) = detail else { return .None }
+    if d.header.root.id != r.id { return .None }
+    .Some(d)
 }
 
-/// The texts the open view still misses.
-priv fn want(mut r: Reader, d: cn.client.missions.MissionMap, mut fx: cn.app.Fx<Msg, Job>) {
-    if r.id != d.header.root.id { return }
-    for field in ["objective", "notes", "summary"] {
-        if (d.header.root.bodies.lookup(field) ?? 0) > 0 { ask(mut r, field, mut fx) }
+priv fn step_of(map: cn.client.missions.MissionMap, step: Option<str>) -> Option<u64> {
+    let .Some(id) = step else { return .None }
+    map.tasks.find_index({ x => x.id == id })
+}
+
+/// A text to read: its key, the Mission it is in and what to ask for.
+struct Wanted { key: str, mission: str, selector: cn.client.missions.Selector }
+
+priv fn want_report(mission: str, id: str, bodies: Map<str, u64>, mut out: Vec<Wanted>) {
+    for field in ["summary", "next", "evidence"] {
+        if (bodies.lookup(field) ?? 0) == 0 { continue }
+        out.push(Wanted { key: "$mission/$id/$field", mission: mission.clone(), selector: .Report { report: id.clone(), field: field.clone() } })
     }
-    let .Some(id) = r.step.clone() else { return }
-    let .Some(i) = d.tasks.find_index({ x => x.id == id }) else { return }
-    ask(mut r, "step:$id", mut fx)
-    if d.tasks[i].report is .Some(report) { ask(mut r, "result:${report.id}", mut fx) }
+}
+
+priv fn want_step(open: Set<str>, map: cn.client.missions.MissionMap, i: u64, mut out: Vec<Wanted>) {
+    let task: view cn.client.missions.Task = map.tasks[i]
+    let m: str = map.header.root.id.clone()
+    let fields: Vec<str> = ["brief"]
+    if open.contains("assignment") && (task.bodies.lookup("assignment") ?? 0) > 0 { fields.push("assignment") }
+    if open.contains("history") { fields.push("reports") }
+    for field in fields {
+        out.push(Wanted { key: "$m/${task.id}/$field", mission: m.clone(), selector: .Task { step: task.key.clone(), field: field.clone() } })
+    }
+    if current_report(task) && task.report is .Some(report) { want_report(m, report.id, report.bodies, mut out) }
+    for report in map.reports {
+        if report.task_key == task.key && open.contains(report.id) { want_report(m, report.id, report.bodies, mut out) }
+    }
+}
+
+/// Reads the texts the open view still misses.
+priv fn want(mut r: Reader, detail: Option<cn.client.missions.MissionMap>, mut fx: cn.app.Fx<Msg, Job>) {
+    let out: Vec<Wanted> = []
+    if detail is .Some(d) && d.header.root.id == r.id {
+        for field in ["objective", "notes", "summary"] {
+            if (d.header.root.bodies.lookup(field) ?? 0) == 0 { continue }
+            out.push(Wanted { key: "${r.id}/$field", mission: r.id.clone(), selector: .Mission { field: field.clone() } })
+        }
+    }
+    if target(r, detail) is .Some(map) && step_of(map, r.step) is .Some(i) { want_step(r.open, map, i, mut out) }
+    for w in move out {
+        if !r.asked.insert(w.key.clone()) { continue }
+        fx.run(.Reader { job: .Text { id: w.mission.clone(), key: w.key.clone(), selector: w.selector.clone() } })
+    }
 }
 
 /// A newer revision may have changed any text.
-fn reader_loaded(mut held: Option<Reader>, d: cn.client.missions.MissionMap, mut fx: cn.app.Fx<Msg, Job>) {
+fn reader_loaded(mut held: Option<Reader>, d: cn.client.missions.MissionMap, project: str, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(r) = std.mem.replace(mut held, .None) else { return }
     r.asked = Set.new()
-    want(mut r, d, mut fx)
+    r.failed = Set.new()
+    for id in r.expanded { fx.run(.Reader { job: .Sub { project: project.clone(), id: id.clone() } }) }
+    want(mut r, .Some(d.clone()), mut fx)
     held = .Some(r)
+}
+
+/// Reads another Mission in the reader, keeping the way back.
+priv fn travel(mut s: State, id: str, move trail: Vec<str>, mut fx: cn.app.Fx<Msg, Job>) {
+    s.selected = .Some(id.clone())
+    for up in ancestors(s.rows, id) { let _ = s.expanded.insert(up.clone()) }
+    s.detail = .None
+    s.reader = .Some(Reader { id: id.clone(), tab: .Nodes, trail })
+    load(mut s, id, mut fx)
 }
 
 fn reader_update(mut s: State, p: cn.app.Project, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Open => open(mut s, .None, mut fx)
         .Step { id } => open(mut s, .Some(id), mut fx)
-        .Mission { id } => {
-            s.selected = .Some(id.clone())
-            s.detail = .None
-            s.reader = .Some(Reader { id: id.clone() })
-            load(mut s, id, mut fx)
+        .Mission { id } => if s.reader is .Some(r) {
+            let trail = r.trail.clone()
+            trail.push(r.id.clone())
+            travel(mut s, id, move trail, mut fx)
+        }
+        .Back { depth } => if s.reader is .Some(r) && depth < r.trail.len() {
+            let id = r.trail[depth].clone()
+            let trail: Vec<str> = [r.trail[i].clone() for i in 0..depth]
+            travel(mut s, id, move trail, mut fx)
         }
         .Close => {
             s.reader = .None
@@ -95,44 +191,86 @@ fn reader_update(mut s: State, p: cn.app.Project, move msg: ReaderMsg, mut fx: c
         msg => {
             let .Some(r) = std.mem.replace(mut s.reader, .None) else { return }
             match move msg {
-                .Focus { id } => {
+                .Focus { sub, id } => {
+                    r.sub = sub
                     r.step = .Some(id)
                     r.edit = .None
+                    r.open = Set.new()
+                    r.ask.said = .None
                 }
                 .Show { tab } => {
                     r.tab = tab
                     r.step = .None
+                    r.sub = .None
                     r.edit = .None
                 }
-                .Text { key, text } => r.texts.insert(key, text)
-                .Unread { key } => { let _ = r.asked.remove(key) }
-                .Edit => r.edit = edit_of(r, s)
+                .Expand { id } => {
+                    // Back to the graph, where it shows.
+                    r.step = .None
+                    r.sub = .None
+                    r.tab = .Nodes
+                    if r.expanded.contains(id) {
+                        r.expanded.retain { x => x != id }
+                    } else {
+                        r.expanded.push(id.clone())
+                        fx.run(.Reader { job: .Sub { project: s.project.clone(), id } })
+                    }
+                }
+                .Loaded { map } => {
+                    let id = map.header.root.id.clone()
+                    r.maps.insert(id, map)
+                }
+                .Camera { camera } => r.camera = camera
+                .Unfold { part } => if !r.open.remove(part) { let _ = r.open.insert(part) }
+                .Text { key, text } => {
+                    if r.step is .Some(step) && key == "${r.map_id()}/$step/brief" {
+                        if std.mem.replace(mut r.edit, .None) is .Some(e) {
+                            let next = e
+                            if !next.loaded {
+                                next.brief = text.clone()
+                                next.was_brief = text.clone()
+                                next.loaded = true
+                            }
+                            r.edit = .Some(next)
+                        }
+                    }
+                    r.texts.insert(key, text)
+                }
+                .Unread { key } => { let _ = r.failed.insert(key) }
+                .Retry { key } => {
+                    let _ = r.failed.remove(key)
+                    let _ = r.asked.remove(key)
+                }
+                .Edit => r.edit = edit_of(r, s.detail)
                 .Cancel => r.edit = .None
+                .Send => instruct(mut r, p, s.detail, mut fx)
+                .Asked { id, sent, outcome } => if id == r.id {
+                    r.ask.busy = false
+                    r.ask.said = .Some(match outcome {
+                        .Sent => "missions.workflow.ask.sent"
+                        .Uncertain => "missions.workflow.ask.uncertain"
+                        .Failed => "missions.workflow.ask.failed"
+                    })
+                    if outcome == .Sent && r.ask.text.trim() == sent { r.ask.text = "" }
+                }
                 msg => if std.mem.replace(mut r.edit, .None) is .Some(e) {
                     let next = e
                     let closed = false
                     match move msg {
                         .Title { text } => next.title = text
-                        .Brief { text } => next.brief = text
                         .Role { role } => next.role = role
-                        .Save => if !next.busy && p.backend is .Some(_) && !next.title.trim().is_empty() && !next.brief.trim().is_empty() {
-                            next.busy = true
-                            next.error = .None
-                            let edit = cn.client.missions.StepEdit {
-                                expected_revision: .Some(next.revision)
-                                title: .Some(next.title.trim().clone())
-                                brief: .Some(next.brief.clone())
-                                role: .Some(next.role.clone())
-                            }
-                            fx.run(.Reader { job: .Save { id: r.id.clone(), step: next.step.clone(), edit } })
-                        }
+                        .Save => save(r, p, s.detail, mut next, mut fx)
                         .Saved { outcome } => {
                             next.busy = false
                             next.error = step_problem(outcome)
-                            // The step is read again.
-                            if next.error is .None {
-                                closed = true
-                                load(mut s, r.id.clone(), mut fx)
+                            closed = next.error is .None
+                            // The Mission moved on: it is read again.
+                            if outcome is .Saved { .. } | .RevisionConflict | .NotEditable { .. } | .StepNotFound | .MissionNotFound {
+                                if r.sub is .Some(sub) {
+                                    fx.run(.Reader { job: .Sub { project: s.project.clone(), id: sub.clone() } })
+                                } else {
+                                    load(mut s, r.id.clone(), mut fx)
+                                }
                             }
                         }
                         _ => ()
@@ -140,281 +278,127 @@ fn reader_update(mut s: State, p: cn.app.Project, move msg: ReaderMsg, mut fx: c
                     if !closed { r.edit = .Some(next) }
                 }
             }
-            if s.detail is .Some(d) { want(mut r, d, mut fx) }
+            want(mut r, s.detail, mut fx)
             s.reader = .Some(r)
         }
     }
 }
 
-/// The catalogue key of why a step edit was not saved.
+priv fn save(r: Reader, p: cn.app.Project, detail: Option<cn.client.missions.MissionMap>, mut e: Edited, mut fx: cn.app.Fx<Msg, Job>) {
+    if e.busy || !e.loaded || !e.changed() || p.backend is .None { return }
+    if e.title.trim().is_empty() {
+        e.error = .Some("missions.workflow.editStep.emptyTitle")
+        return
+    }
+    let open: Option<str> = if target(r, detail) is .Some(map) && step_of(map, .Some(e.step.clone())) is .Some(i) && upcoming(map.tasks[i]) {
+        .Some(map.tasks[i].key.clone())
+    } else {
+        .None
+    }
+    let .Some(key) = open else {
+        e.error = .Some("missions.workflow.editStep.locked")
+        return
+    }
+    e.busy = true
+    e.error = .None
+    let edit = cn.client.missions.StepEdit {
+        expected_revision: .Some(e.revision)
+        title: if e.title.trim() == e.was_title.trim() { .None } else { .Some(e.title.trim().clone()) }
+        brief: if e.brief == e.was_brief { .None } else { .Some(e.brief.clone()) }
+        role: if e.role == e.was_role { .None } else { .Some(e.role.clone()) }
+    }
+    fx.run(.Reader { job: .Save { id: r.map_id(), step: key, edit } })
+}
+
+/// Queues what was written for the coordinator, naming the step it is about.
+priv fn instruct(mut r: Reader, p: cn.app.Project, detail: Option<cn.client.missions.MissionMap>, mut fx: cn.app.Fx<Msg, Job>) {
+    let sent = r.ask.text.trim().clone()
+    if r.ask.busy || sent.is_empty() || p.backend is .None { return }
+    let .Some(map) = target(r, detail) else { return }
+    let session: str = map.header.root.coordinator_session_id.clone()
+    if !coordinated(session) { return }
+    // The Mission itself needs no naming.
+    let text: str = if step_of(map, r.step) is .Some(i) {
+        let task: view cn.client.missions.Task = map.tasks[i]
+        let kind = if task.is_sub_mission() { "Sub-mission" } else { "Task" }
+        "[$kind ${task.title} (${task.key})]\n\n$sent"
+    } else {
+        sent.clone()
+    }
+    r.ask.busy = true
+    r.ask.said = .None
+    fx.run(.Reader { job: .Ask { id: r.id.clone(), session, text, sent } })
+}
+
+/// Whether a coordinator's conversation can be written to.
+pub fn coordinated(session: str) -> bool { cn.client.history.valid_id(session) && session != "global" }
+
+/// The catalogue key, or the server's own words, of why a step edit was not saved.
 pub fn step_problem(outcome: cn.client.missions.StepOutcome) -> Option<str> {
     match outcome {
         .Saved { .. } => .None
         .RevisionConflict => .Some("missions.workflow.editStep.conflict")
-        .NotEditable { .. } => .Some("missions.workflow.editStep.locked")
+        .NotEditable { message } => .Some((message ?? "missions.workflow.editStep.locked").clone())
         .StepNotFound | .MissionNotFound => .Some("missions.workflow.editStep.notFound")
         .Forbidden => .Some("missions.workflow.editStep.forbidden")
-        .Invalid { .. } | .AuthExpired => .Some("missions.workflow.editStep.failed")
+        .Invalid { message } => .Some((message ?? "missions.workflow.editStep.failed").clone())
+        .AuthExpired => .Some("missions.workflow.editStep.failed")
         .Uncertain => .Some("missions.workflow.editStep.uncertain")
     }
 }
 
-priv fn edit_of(r: Reader, s: State) -> Option<Edited> {
-    let .Some(d) = s.detail else { return .None }
-    let .Some(id) = r.step.clone() else { return .None }
-    let .Some(i) = d.tasks.find_index({ x => x.id == id }) else { return .None }
-    // Saving before the brief is read would erase it.
-    let .Some(brief) = r.texts.lookup("step:$id") else { return .None }
+priv fn edit_of(r: Reader, detail: Option<cn.client.missions.MissionMap>) -> Option<Edited> {
+    let .Some(map) = target(r, detail) else { return .None }
+    let .Some(i) = step_of(map, r.step) else { return .None }
+    let task: view cn.client.missions.Task = map.tasks[i]
+    if !upcoming(task) { return .None }
+    let brief = r.texts.lookup("${r.map_id()}/${task.id}/brief")
+    let loaded = brief.is_some()
+    let text = if brief is .Some(b) { b.clone() } else { "" }
     .Some(Edited {
-        step: id
-        title: d.tasks[i].title.clone()
-        brief: brief.clone()
-        role: d.tasks[i].role.clone()
-        revision: d.header.root.revision
+        step: task.id.clone()
+        title: task.title.clone()
+        brief: text.clone()
+        role: task.role.clone()
+        was_title: task.title.clone()
+        was_brief: text
+        was_role: task.role.clone()
+        loaded
+        revision: map.header.root.revision
     })
 }
 
 priv fn open(mut s: State, move step: Option<str>, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(id) = s.selected.clone() else { return }
     let r = Reader { id, step }
-    if s.detail is .Some(d) { want(mut r, d, mut fx) }
+    want(mut r, s.detail, mut fx)
     s.reader = .Some(r)
     fx.popup("reader", .Dialog)
 }
 
-fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move ReaderMsg| -> ()) needs { cn.client.Api } {
+priv fn send_instruction(b: cn.client.Backend, session: str, text: str) -> AskOutcome needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    let ids = cn.client.prompt.Ids {}
+    let .Ok(id) = try ids.next() else { return .Failed }
+    let prompt = cn.client.prompt.Prompt { id: .Some(id), text: text.clone(), delivery: .Some(.Queue) }
+    match try cn.client.prompt.send(b.in_session(session, .None), prompt) {
+        .Ok(_) => .Sent
+        .Err(.Unconfirmed) => .Uncertain
+        .Err(_) => .Failed
+    }
+}
+
+fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move ReaderMsg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
     match move job {
-        .Text { id, key } => {
-            let selector: cn.client.missions.Selector = if key.starts_with("step:") {
-                .Task { step: key[5..key.len()].clone(), field: "brief" }
-            } else if key.starts_with("result:") {
-                .Report { report: key[7..key.len()].clone(), field: "summary" }
-            } else {
-                .Mission { field: key.clone() }
-            }
-            match read_text(b, id, move selector) {
-                .Some(text) => tell(.Text { key, text })
-                .None => tell(.Unread { key })
-            }
+        .Text { id, key, selector } => match read_text(b, id, move selector) {
+            .Some(text) => tell(.Text { key, text })
+            .None => tell(.Unread { key })
         }
         .Save { id, step, edit } => {
             let outcome: cn.client.missions.StepOutcome =
                 if (try cn.client.missions.update_step(b, id, step, edit)) is .Ok(done) { done.clone() } else { .Uncertain }
             tell(.Saved { outcome })
         }
-    }
-}
-
-fn reader_draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    let .Some(r) = s.reader else { return }
-    let t: view cn.theme.Theme = cx.theme
-    let c = t.c
-    let vp = v.vp()
-    let w = std.num.max(std.num.min(vp.w - 48.0, 1040.0), 280.0)
-    let h = std.num.max(vp.h - 96.0, 240.0)
-    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
-    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.all(PAD) })
-    v.col("reader", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        let shown = if s.detail is .Some(d) { d.header.root.id == r.id } else { false }
-        v.row("head", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(PAD, 8.0) }) { mut v =>
-            let said = if s.detail is .Some(d) && shown {
-                let root: view cn.client.missions.Header = d.header.root
-                "${name(root.title.clone(), root.excerpt)} · ${t.tr(stand(root.status, .Some(root.run_state), false).key())}"
-            } else {
-                ""
-            }
-            v.text("name", said, head)
-            v.spacer("gap", .Fill, .Fixed(1.0))
-            tab(mut v, t, r, .Summary, "missionsPanel.overview")
-            tab(mut v, t, r, .Nodes, "missionsPanel.nodeView")
-            cn.theme.close_button(mut v, t, "close", t.tr("missions.control.reader.close"), .Read { msg: .Close })
-        }
-        if s.detail is .Some(d) && shown {
-            let step: Option<u64> = if r.step is .Some(id) { d.tasks.find_index({ x => x.id == id }) } else { .None }
-            if step is .Some(i) {
-                step_view(r, s.fields, t, d.tasks, i, mut v)
-            } else if r.tab == .Summary {
-                summary(r, t, d, mut v)
-            } else {
-                nodes(t, d.tasks, w, mut v)
-            }
-        } else if s.detail_failed {
-            v.text("failed", t.tr("missionsPanel.pages.failed"), muted)
-            button(mut v, t, "retry", t.tr("missionsPanel.reader.retry"), .Reload)
-        } else {
-            v.text("loading", t.tr("missions.control.loading"), muted)
-        }
-    }
-}
-
-priv fn tab(mut v: ui.View<Msg>, t: cn.theme.Theme, r: Reader, which: Tab, key: str) {
-    let on = r.tab == which && r.step is .None
-    let fill: Option<ui.Color> = if on { .Some(t.c.surface_control) } else { .None }
-    let look = cn.theme.ButtonLook { size: .Small, kind: .Ghost, on: .Some(on), fill }
-    cn.theme.button(mut v, t, key, t.tr(key), look, .Read { msg: .Show { tab: which } })
-}
-
-priv fn section(t: cn.theme.Theme, key: str, label: str, body: str, mut v: ui.View<Msg>) {
-    if body.is_empty() { return }
-    let c = t.c
-    let head = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
-    let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })
-    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
-        v.text("head", label, head)
-        v.text("body", body, text)
-    }
-}
-
-priv fn full(r: Reader, key: str, short: str) -> str {
-    if r.texts.lookup(key) is .Some(text) { text.clone() } else { short.clone() }
-}
-
-/// The steps with a current result, the completed ones apart from the others.
-pub fn progress(tasks: [cn.client.missions.Task]) -> (Vec<u64>, Vec<u64>) {
-    let done: Vec<u64> = []
-    let blocked: Vec<u64> = []
-    for i in 0..tasks.len() {
-        if tasks[i].retired { continue }
-        let .Some(report) = tasks[i].report else { continue }
-        if report.outcome == .Completed { done.push(i) } else { blocked.push(i) }
-    }
-    (done, blocked)
-}
-
-priv fn summary(r: Reader, t: cn.theme.Theme, d: cn.client.missions.MissionMap, mut v: ui.View<Msg>) {
-    v.scroll("summary", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(PAD) }) { mut v =>
-        section(t, "result", t.tr("missions.control.summary"), full(r, "summary", ""), mut v)
-        let (done, blocked) = progress(d.tasks)
-        reports(t, "recorded", "missions.tracking.recorded", d.tasks, done, mut v)
-        reports(t, "obstacles", "missions.tracking.obstacles", d.tasks, blocked, mut v)
-        section(t, "objective", t.tr("missions.control.objective"), full(r, "objective", d.header.root.excerpt), mut v)
-        section(t, "notes", t.tr("missions.control.notes"), full(r, "notes", ""), mut v)
-    }
-}
-
-priv fn reports(t: cn.theme.Theme, key: str, label: str, tasks: [cn.client.missions.Task], which: Vec<u64>, mut v: ui.View<Msg>) {
-    if which.is_empty() { return }
-    let c = t.c
-    let head = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
-    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), hover_color: .Some(c.accent) })
-    let text = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_secondary) })
-    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
-        v.text("head", t.tr(label), head)
-        for i in which {
-            let task: view cn.client.missions.Task = tasks[i]
-            v.col(task.id, ui.Box { gap: 2.0 }) { mut v =>
-                v.on_click(.Read { msg: .Focus { id: task.id.clone() } })
-                v.describe_click_label(task.title)
-                v.text("title", task.title, title)
-                if task.report is .Some(report) && !report.excerpt.is_empty() { v.text("excerpt", report.excerpt, text) }
-            }
-        }
-    }
-}
-
-priv fn step_view(r: Reader, fields: Fields, t: cn.theme.Theme, tasks: [cn.client.missions.Task], i: u64, mut v: ui.View<Msg>) {
-    let task: view cn.client.missions.Task = tasks[i]
-    let c = t.c
-    let state = step_state(task)
-    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
-    let meta = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(state_ink(c, state)) })
-    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
-    let bad = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) })
-    v.scroll("step", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(PAD) }) { mut v =>
-        v.row("bar", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            if task.actor_session_id is .Some(id) {
-                button(mut v, t, "open", t.tr("missionsPanel.action.openConversation"), .OpenSession { id: id.clone() })
-            }
-            if task.child_mission_id is .Some(id) {
-                button(mut v, t, "child", t.tr("missions.node.subMission"), .Read { msg: .Mission { id: id.clone() } })
-            }
-            if upcoming(task) && r.edit is .None && r.texts.contains_str("step:${task.id}") {
-                button(mut v, t, "edit", t.tr("missions.workflow.editStep.action"), .Read { msg: .Edit })
-            }
-        }
-        v.text("title", task.title, head)
-        v.text("meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", meta)
-        if !task.blocked_by.is_empty() {
-            let waits = [if tasks.find_index({ x => x.key == k }) is .Some(j) { tasks[j].title.clone() } else { k.clone() } for k in task.blocked_by]
-            v.text("waits", "← ${std.text.join(waits, ", ")}", muted)
-        }
-        if r.edit is .Some(e) && e.step == task.id {
-            cn.theme.text_field(mut v, t, "editTitle", t.tr("missions.create.title"), "", e.title, cn.theme.FieldLook {}, { move text => .Read { msg: .Title { text } } })
-            long_field(fields.brief, .Brief, "editBrief", t.tr("missions.control.brief"), fields.fonts, t, mut v)
-            v.col("roles", ui.Box { gap: 2.0 }) { mut v =>
-                for role in roles(tasks) {
-                    cn.theme.radio(mut v, t, role, role_name(t, role), e.role == role, cn.theme.ChoiceLook {}, .Read { msg: .Role { role: role.clone() } })
-                }
-            }
-            if e.error is .Some(key) { v.text("error", t.tr(key), bad) }
-            v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
-                button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Read { msg: .Cancel })
-                if e.busy {
-                    v.text("busy", t.tr("missions.control.mutation.pending"), muted)
-                } else {
-                    button(mut v, t, "save", t.tr("missions.control.save"), .Read { msg: .Save })
-                }
-            }
-        } else {
-            section(t, "brief", t.tr("missions.control.brief"), full(r, "step:${task.id}", ""), mut v)
-        }
-        if task.report is .Some(report) {
-            section(t, "result", t.tr("missions.control.summary"), full(r, "result:${report.id}", report.excerpt), mut v)
-        }
-    }
-}
-
-/// The plan's own roles, which its playbook allows.
-priv fn roles(tasks: [cn.client.missions.Task]) -> Vec<str> {
-    let out: Vec<str> = []
-    for task in tasks { if !out.contains(task.role) { out.push(task.role.clone()) } }
-    out
-}
-
-priv fn nodes(t: cn.theme.Theme, tasks: [cn.client.missions.Task], width: f32, mut v: ui.View<Msg>) {
-    let c = t.c
-    let g = arrange(tasks, per_row(width - 2.0 * PAD))
-    let left = std.num.max((width - g.w) / 2.0, 0.0)
-    v.scroll("nodes", ui.Box { h: .Fill }) { mut v =>
-        v.stack("graph", ui.Box { h: .Fixed(g.h + 2.0 * PAD) }) { mut v =>
-            v.canvas("edges", ui.Size { w: width, h: g.h + 2.0 * PAD }, { mut ctx, _time =>
-                let st = ui.canvas.StrokeStyle { width: 1.5, ink: c.text_muted }
-                for (from, to) in g.edges {
-                    let a = ui.canvas.Pt.new(left + g.x[from] + CARD_W / 2.0, PAD + g.y[from] + CARD_H)
-                    let b = ui.canvas.Pt.new(left + g.x[to] + CARD_W / 2.0, PAD + g.y[to])
-                    let bend = std.num.min((b.y - a.y) / 2.0, ROW_GAP / 2.0)
-                    ctx.cubic_bezier(a, ui.canvas.Pt.new(a.x, a.y + bend), ui.canvas.Pt.new(b.x, b.y - bend), b, st)
-                    ctx.tri_solid(b, ui.canvas.Pt.new(b.x - 4.0, b.y - 7.0), ui.canvas.Pt.new(b.x + 4.0, b.y - 7.0), c.text_muted, 0u32)
-                }
-            })
-            v.col("cards", ui.Box { gap: ROW_GAP, pad: ui.Insets { left: 0.0, top: PAD, right: 0.0, bottom: PAD } }) { mut v =>
-                for i in 0..g.rows.len() {
-                    let lead = left + (g.w - row_width(g.rows[i].len())) / 2.0
-                    v.row("row$i", ui.Box { h: .Fixed(CARD_H), gap: COL_GAP, pad: ui.Insets { left: lead, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                        for k in g.rows[i] { card(t, tasks[k], mut v) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-priv fn card(t: cn.theme.Theme, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
-    let c = t.c
-    let state = step_state(task)
-    let back = v.style(ui.Style {
-        bg: .Some(c.surface_control), hover_bg: .Some(c.surface_hover), border_w: 1.0, border: .Some(c.border_base)
-        clip_children: true, pad: ui.Insets.xy(10.0, 0.0)
-    })
-    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
-    let meta = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
-    v.row(task.id, ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), gap: 8.0, align: .Center, style: back }) { mut v =>
-        v.on_click(.Read { msg: .Focus { id: task.id.clone() } })
-        v.describe_click_label(task.title)
-        cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON, state_ink(c, state))
-        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
-            v.text("title", task.title, title)
-            v.text("meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", meta)
-        }
+        .Sub { project, id } => if (try cn.client.missions.map(b, project, id)) is .Ok(map) { tell(.Loaded { map: map.clone() }) }
+        .Ask { id, session, text, sent } => tell(.Asked { id, sent, outcome: send_instruction(b, session, text) })
     }
 }

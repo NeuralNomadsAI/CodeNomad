@@ -1,0 +1,50 @@
+/// What is written on a step's page: the edit of an upcoming step and the word to the coordinator.
+namespace cn.app.missions
+
+priv fn editor(r: Reader, e: Edited, fields: Fields, t: cn.theme.Theme, template: cn.client.missions.Template, mut v: ui.View<Msg>) {
+    let c = t.c
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let bad = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) })
+    cn.theme.text_field(mut v, t, "editTitle", t.tr("missions.create.title"), "", e.title, cn.theme.FieldLook { disabled: e.busy }, { move text => .Read { msg: .Title { text } } })
+    let brief = "${r.map_id()}/${e.step}/brief"
+    if e.loaded {
+        long_field(fields.brief, .Brief, "editBrief", t.tr("missions.control.brief"), "", fields.fonts, t, mut v)
+    } else if r.failed.contains_str(brief) {
+        v.text("briefFailed", t.tr("missions.workflow.editStep.briefFailed"), bad)
+        button(mut v, t, "briefRetry", t.tr("missionsPanel.reader.retry"), .Read { msg: .Retry { key: brief.clone() } })
+    } else {
+        v.text("briefLoading", t.tr("missions.control.loading"), muted)
+    }
+    let roles = template.roles()
+    if roles.len() > 1 && roles.contains(e.role) {
+        v.col("roles", ui.Box { gap: 2.0 }) { mut v =>
+            for role in roles {
+                cn.theme.radio(mut v, t, role, role_name(t, role), e.role == role, cn.theme.ChoiceLook {}, .Read { msg: .Role { role: role.clone() } })
+            }
+        }
+    }
+    if e.error is .Some(said) { v.text("error", t.tr(said), bad) }
+    v.row("buttons", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Read { msg: .Cancel })
+        let off = !e.loaded || e.busy || !e.changed() || e.title.trim().is_empty()
+        let look = cn.theme.ButtonLook { size: .Small, kind: .Primary, disabled: off }
+        let label = t.tr(if e.busy { "missions.control.mutation.pending" } else { "missions.control.save" })
+        cn.theme.button(mut v, t, "save", label, look, .Read { msg: .Save })
+    }
+}
+
+priv fn ask_box(ask: Ask, fields: Fields, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let c = t.c
+    let ink = if ask.said == .Some("missions.workflow.ask.sent") { c.text_muted } else { c.error }
+    let head = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let said = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(ink) })
+    v.col("ask", ui.Box { gap: 6.0 }) { mut v =>
+        v.text("head", t.tr("missions.workflow.ask.title"), head)
+        long_field(fields.ask, .Ask, "word", t.tr("missions.workflow.ask.title"), t.tr("missions.workflow.ask.placeholder"), fields.fonts, t, mut v)
+        if ask.said is .Some(key) { v.text("said", t.tr(key), said) }
+        let off = ask.busy || ask.text.trim().is_empty()
+        let look = cn.theme.ButtonLook { size: .Small, disabled: off }
+        let label = t.tr(if ask.busy { "missions.workflow.ask.sending" } else { "direct.reply.send" })
+        cn.theme.button(mut v, t, "send", label, look, .Read { msg: .Send })
+    }
+}

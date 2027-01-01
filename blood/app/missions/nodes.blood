@@ -1,0 +1,160 @@
+/// The node view as drawn: drag to pan, turn the wheel to zoom, and fit the whole graph.
+namespace cn.app.missions
+
+priv const MIN_ZOOM: f32 = 0.2
+priv const MAX_ZOOM: f32 = 2.5
+priv const ZOOM_STEP: f32 = 1.2
+/// How much of the graph stays in view, however far it is dragged.
+priv const HELD: f32 = 60.0
+
+/// `x` and `y` move the graph from its place at the top, centred. A zoom of 0 fits it whole.
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub zoom: f32 = 1.0
+}
+
+/// The room of the view and the size of the graph.
+@derive(Copy, Eq, Show)
+pub struct Frame {
+    pub view_w: f32
+    pub view_h: f32
+    pub w: f32
+    pub h: f32
+}
+
+priv fn within(x: f32, low: f32, high: f32) -> f32 { std.num.max(low, std.num.min(x, high)) }
+
+/// Where the graph's top left corner is drawn, and at what size.
+pub fn Camera.placed(c: Camera, f: Frame) -> (f32, f32, f32) {
+    let z = if c.zoom > 0.0 {
+        c.zoom
+    } else {
+        let wide = (f.view_w - 2.0 * PAD) / std.num.max(f.w, 1.0)
+        let tall = (f.view_h - 2.0 * PAD) / std.num.max(f.h, 1.0)
+        within(std.num.min(1.0f32, std.num.min(wide, tall)), MIN_ZOOM, MAX_ZOOM)
+    }
+    ((f.view_w - f.w * z) / 2.0 + c.x, PAD + c.y, z)
+}
+
+/// The camera that draws the graph's corner at `(left, top)` at size `z`, some of it still in view.
+priv fn at_corner(f: Frame, left: f32, top: f32, z: f32) -> Camera {
+    let left = within(left, HELD - f.w * z, f.view_w - HELD)
+    let top = within(top, HELD - f.h * z, f.view_h - HELD)
+    Camera { x: left - (f.view_w - f.w * z) / 2.0, y: top - PAD, zoom: z }
+}
+
+pub fn Camera.panned(c: Camera, f: Frame, dx: f32, dy: f32) -> Camera {
+    let (left, top, z) = c.placed(f)
+    at_corner(f, left + dx, top + dy, z)
+}
+
+/// Zooms keeping what is under `(px, py)` there.
+pub fn Camera.zoomed(c: Camera, f: Frame, factor: f32, px: f32, py: f32) -> Camera {
+    let (left, top, z) = c.placed(f)
+    let next = within(z * factor, MIN_ZOOM, MAX_ZOOM)
+    at_corner(f, px - (px - left) / z * next, py - (py - top) / z * next, next)
+}
+
+priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], view_w: f32, view_h: f32, mut v: ui.View<Msg>) {
+    let c = t.c
+    let g = spread(tasks, per_row(view_w - 2.0 * PAD), r.maps, r.expanded)
+    let frame = Frame { view_w, view_h, w: g.w, h: g.h }
+    let camera = r.camera
+    let (left, top, z) = camera.placed(frame)
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    v.row("camera", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(PAD, 2.0) }) { mut v =>
+        let (px, py) = (view_w / 2.0, view_h / 2.0)
+        button(mut v, t, "out", t.tr("missions.workflow.camera.zoomOut"), .Read { msg: .Camera { camera: camera.zoomed(frame, 1.0 / ZOOM_STEP, px, py) } })
+        v.text("zoom", "${(z * 100.0 + 0.5).to_u64()}%", muted)
+        button(mut v, t, "in", t.tr("missions.workflow.camera.zoomIn"), .Read { msg: .Camera { camera: camera.zoomed(frame, ZOOM_STEP, px, py) } })
+        button(mut v, t, "fit", t.tr("missions.workflow.camera.fit"), .Read { msg: .Camera { camera: Camera { zoom: 0.0 } } })
+    }
+    let clip = v.style(ui.Style { clip_children: true })
+    // Laid out at the zoomed size rather than scaled, so that the text stays sharp.
+    let (room_w, room_h) = (g.w * z, g.h * z)
+    v.stack("nodes", ui.Box { h: .Fixed(view_h), style: clip }) { mut v =>
+        v.on_drag { e =>
+            if e.kind == .Move { .Some(.Read { msg: .Camera { camera: camera.panned(frame, e.dx, e.dy) } }) } else { .None }
+        }
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+            if e.kind is .Wheel { dy, .. } {
+                let factor = within(std.f64.exp(-dy.to_f64() * 0.0025).to_f32(), 0.5, 2.0)
+                .Send(.Read { msg: .Camera { camera: camera.zoomed(frame, factor, e.x - e.rect.x, e.y - e.rect.y) } })
+            } else {
+                .Pass
+            }
+        }
+        // A box aligned to its end lets what it holds start left of it, or above.
+        v.row("left", ui.Box { w: .Fixed(std.num.max(left + room_w, 0.0f32)), justify: .End }) { mut v =>
+            v.col("top", ui.Box { w: .Fixed(room_w), h: .Fixed(std.num.max(top + room_h, 0.0f32)), justify: .End }) { mut v =>
+                v.stack("graph", ui.Box.fixed(room_w, room_h)) { mut v => drawing(r, t, tasks, g, z, mut v) }
+            }
+        }
+    }
+}
+
+priv fn put(key: str, x: f32, y: f32, w: f32, h: f32, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(x + w), h: .Fixed(y + h), pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v => body(mut v) }
+}
+
+/// Frames of the expanded sub-Missions, then the lines, then the cards, all `z` times their size.
+priv fn drawing(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], g: Layout, z: f32, mut v: ui.View<Msg>) {
+    let c = t.c
+    let group = v.style(ui.Style { bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base) })
+    for n in 0..g.spots.len() {
+        let spot: view Spot = g.spots[n]
+        if !spot.open { continue }
+        let (w, h) = (spot.w * z, spot.h * z)
+        put("group$n", spot.x * z, spot.y * z, w, h, mut v) { mut v => v.col("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: group }) { mut _v => () } }
+    }
+    v.canvas("edges", ui.Size { w: g.w * z, h: g.h * z }, { mut ctx, _time =>
+        let st = ui.canvas.StrokeStyle { width: std.num.max(1.5 * z, 1.0f32), ink: c.text_muted }
+        for (x0, y0, x1, y1) in g.edges {
+            let a = ui.canvas.Pt.new(x0 * z, y0 * z)
+            let b = ui.canvas.Pt.new(x1 * z, y1 * z)
+            let bend = std.num.min((b.y - a.y) / 2.0, ROW_GAP * z / 2.0)
+            ctx.cubic_bezier(a, ui.canvas.Pt.new(a.x, a.y + bend), ui.canvas.Pt.new(b.x, b.y - bend), b, st)
+            ctx.tri_solid(b, ui.canvas.Pt.new(b.x - 4.0 * z, b.y - 7.0 * z), ui.canvas.Pt.new(b.x + 4.0 * z, b.y - 7.0 * z), c.text_muted, 0u32)
+        }
+    })
+    for n in 0..g.spots.len() {
+        let spot: view Spot = g.spots[n]
+        let x = spot.x + (spot.w - CARD_W) / 2.0
+        let y = spot.y + (if spot.open { GROUP_PAD / 2.0 } else { 0.0 })
+        put("at$n", x * z, y * z, CARD_W * z, CARD_H * z, mut v) { mut v =>
+            if spot.sub is .Some(sub) {
+                if r.maps.get_view(sub) is .Some(map) { card(t, spot.sub.clone(), map.tasks[spot.step], z, mut v) }
+            } else {
+                card(t, .None, tasks[spot.step], z, mut v)
+            }
+        }
+    }
+}
+
+priv fn zoomed_font(role: cn.theme.Role, z: f32) -> ui.Font {
+    let f = cn.theme.font(role)
+    ui.Font { size_pt: f.size_pt * z, line_height: f.line_height * z, ..f }
+}
+
+priv fn card(t: cn.theme.Theme, sub: Option<str>, task: cn.client.missions.Task, z: f32, mut v: ui.View<Msg>) {
+    let c = t.c
+    let state = step_state(task)
+    let back = v.style(ui.Style {
+        bg: .Some(c.surface_control), hover_bg: .Some(c.surface_hover), border_w: 1.0, border: .Some(c.border_base)
+        clip_children: true, pad: ui.Insets.xy(10.0 * z, 0.0)
+    })
+    let title = v.style(ui.Style { font: zoomed_font(.Label, z), color: .Some(c.text_primary) })
+    let meta = v.style(ui.Style { font: zoomed_font(.Small, z), color: .Some(c.text_muted) })
+    v.row(task.id, ui.Box { w: .Fixed(CARD_W * z), h: .Fixed(CARD_H * z), gap: 8.0 * z, align: .Center, style: back }) { mut v =>
+        v.on_click(.Read { msg: .Focus { sub: sub.clone(), id: task.id.clone() } })
+        v.describe_click_label(task.title)
+        cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON * z, state_ink(c, state))
+        v.col("text", ui.Box { gap: 2.0 * z }) { mut v =>
+            v.text("title", task.title, title)
+            let role = if task.is_sub_mission() { t.tr("missions.node.subMission").to_owned() } else { role_name(t, task.role) }
+            v.text("meta", "${t.tr(state.key())} · $role", meta)
+        }
+    }
+}

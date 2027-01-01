@@ -97,7 +97,19 @@ pub fn step_state(task: cn.client.missions.Task) -> StepState { StepState.of(tas
 /// Whether an edit of the brief, title or role is still possible.
 pub fn upcoming(task: cn.client.missions.Task) -> bool {
     let state = step_state(task)
-    task.child_mission_id.is_none() && (state == .Ready || state == .Waiting)
+    !task.is_sub_mission() && task.attempt_id.is_none() && (state == .Ready || state == .Waiting)
+}
+
+/// Whether the step's current result is the one of its state, not one it left behind.
+pub fn current_report(task: cn.client.missions.Task) -> bool {
+    let .Some(report) = task.report else { return false }
+    let expected: cn.client.missions.TaskStatus = match report.outcome {
+        .Progress => .Dispatching
+        .Completed => .Completed
+        .Blocked => .NeedsInput
+        .Failed => .Failed
+    }
+    task.status == expected
 }
 
 /// An explicit title, or the first line or sentence of the objective.

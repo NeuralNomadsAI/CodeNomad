@@ -30,7 +30,15 @@ pub fn per_row(width: f32) -> u64 {
     n
 }
 
-pub fn arrange(steps: [cn.client.missions.Task], per_row: u64) -> Graph {
+/// The width of a row's cards, each as wide as `sizes` says.
+priv fn span(row: [u64], sizes: [(f32, f32)]) -> f32 {
+    let w: f32 = 0.0
+    for i in row { w += sizes[i].0 + COL_GAP }
+    std.num.max(w - COL_GAP, 0.0f32)
+}
+
+/// `sizes` is each step's card, by step index.
+pub fn arrange(steps: [cn.client.missions.Task], per_row: u64, sizes: [(f32, f32)]) -> Graph {
     let n = steps.len()
     let g = Graph {}
     if n == 0 { return g }
@@ -91,29 +99,98 @@ pub fn arrange(steps: [cn.client.missions.Task], per_row: u64) -> Graph {
         while from < ids.len() {
             let to = std.num.min(from + wrap, ids.len())
             let row: Vec<u64> = [ids[k] for k in from..to]
-            let x = -row_width(row.len()) / 2.0
+            let x = -span(row, sizes) / 2.0
             for i in row {
-                centre[i] = x + CARD_W / 2.0
-                x += CARD_W + COL_GAP
+                centre[i] = x + sizes[i].0 / 2.0
+                x += sizes[i].0 + COL_GAP
             }
             g.rows.push(row)
             from = to
         }
     }
 
-    for row in g.rows { g.w = std.num.max(g.w, row_width(row.len())) }
+    for row in g.rows { g.w = std.num.max(g.w, span(row, sizes)) }
     g.x = Vec.filled(n, 0.0f32)
     g.y = Vec.filled(n, 0.0f32)
     let y: f32 = 0.0
     for r in 0..g.rows.len() {
-        let x = (g.w - row_width(g.rows[r].len())) / 2.0
+        let x = (g.w - span(g.rows[r], sizes)) / 2.0
+        let tall: f32 = 0.0
         for i in g.rows[r] {
             g.x[i] = x
             g.y[i] = y
-            x += CARD_W + COL_GAP
+            x += sizes[i].0 + COL_GAP
+            tall = std.num.max(tall, sizes[i].1)
         }
-        y += CARD_H + ROW_GAP
+        y += tall + ROW_GAP
     }
     g.h = y - ROW_GAP
     g
+}
+
+/// The room around the steps of a sub-Mission shown in place.
+pub const GROUP_PAD: f32 = 14.0
+
+/// A step's card, or the frame of an expanded sub-Mission with its card on top.
+pub struct Spot {
+    /// The sub-Mission the step belongs to, `.None` for the Mission read.
+    pub sub: Option<str>
+    pub step: u64
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub open: bool
+}
+
+pub struct Layout {
+    /// A group before what it holds.
+    pub spots: Vec<Spot> = []
+    /// From the bottom of one card to the top of the next: `(x, y, x, y)`.
+    pub edges: Vec<(f32, f32, f32, f32)> = []
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// The node view, each expanded sub-Mission whose map is read shown inside its step.
+pub fn spread(tasks: [cn.client.missions.Task], per_row: u64, maps: Map<str, cn.client.missions.MissionMap>, expanded: [str]) -> Layout {
+    let above: Set<str> = Set.new()
+    spread_in(tasks, .None, per_row, maps, expanded, mut above)
+}
+
+priv fn spread_in(tasks: [cn.client.missions.Task], sub: Option<str>, per_row: u64, maps: Map<str, cn.client.missions.MissionMap>, expanded: [str], mut above: Set<str>) -> Layout {
+    let inner: Vec<(u64, Layout)> = []
+    let sizes: Vec<(f32, f32)> = Vec.filled(tasks.len(), (CARD_W, CARD_H))
+    for i in 0..tasks.len() {
+        let .Some(child) = tasks[i].child_mission_id.clone() else { continue }
+        if !expanded.any({ x => x == child }) { continue }
+        let .Some(map) = maps.get_view(child) else { continue }
+        // A Mission that holds one of its parents is not shown inside itself.
+        if !above.insert(child.clone()) { continue }
+        let held = spread_in(map.tasks, .Some(child.clone()), per_row, maps, expanded, mut above)
+        let _ = above.remove(child)
+        sizes[i] = (std.num.max(CARD_W, held.w) + 2.0 * GROUP_PAD, CARD_H + held.h + 2.0 * GROUP_PAD)
+        inner.push((i, held))
+    }
+    let g = arrange(tasks, per_row, sizes)
+    let out = Layout { w: g.w, h: g.h }
+    for i in 0..tasks.len() {
+        let open = inner.any({ x => x.0 == i })
+        out.spots.push(Spot { sub: sub.clone(), step: i, x: g.x[i], y: g.y[i], w: sizes[i].0, h: sizes[i].1, open })
+    }
+    for (from, to) in g.edges {
+        out.edges.push((g.x[from] + sizes[from].0 / 2.0, g.y[from] + sizes[from].1, g.x[to] + sizes[to].0 / 2.0, g.y[to]))
+    }
+    for (i, held) in move inner {
+        let dx = g.x[i] + (sizes[i].0 - held.w) / 2.0
+        let dy = g.y[i] + CARD_H + GROUP_PAD
+        for (a, b, c, d) in held.edges { out.edges.push((a + dx, b + dy, c + dx, d + dy)) }
+        for spot in move held.spots {
+            let moved = spot
+            moved.x += dx
+            moved.y += dy
+            out.spots.push(moved)
+        }
+    }
+    out
 }

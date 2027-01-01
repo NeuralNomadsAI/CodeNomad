@@ -100,9 +100,9 @@ test "an edit sends what changed, and detaching says so" {
 
 test "the node view puts each step under what it waits for, and unlinked ones last" {
     let tasks = map("{\"key\":\"b\",\"blockedBy\":[\"a\"]},{\"key\":\"a\"},{\"key\":\"alone\"},{\"key\":\"c\",\"blockedBy\":[\"a\",\"b\"]}")?.tasks
-    let g = cn.app.missions.arrange(tasks, 4)
+    let g = cn.app.missions.arrange(tasks, 4, Vec.filled(tasks.len(), (cn.app.missions.CARD_W, cn.app.missions.CARD_H)))
     assert g.y[1] < g.y[0] && g.y[0] < g.y[3] && g.y[3] < g.y[2]
-    let narrow = cn.app.missions.arrange(map("{\"key\":\"a\"},{\"key\":\"b\"}")?.tasks, 1)
+    let narrow = cn.app.missions.arrange(map("{\"key\":\"a\"},{\"key\":\"b\"}")?.tasks, 1, [(200.0f32, 56.0f32), (200.0, 56.0)])
     assert narrow.y[0] < narrow.y[1]
 }
 
@@ -226,4 +226,117 @@ test "a long text takes several lines, and closing the form keeps it" {
 
 priv fn written(r: cn.app.testing.Rig) -> str {
     if r.tab().missions.form is .Some(f) { f.objective.clone() } else { "" }
+}
+/// The reader of Mission `m` at its first step, its brief read.
+priv fn reading(plan: str) -> cn.app.testing.Rig fails { std.NotFound } {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.send(.Panel { win, area: .Missions })
+    r.tell(tab, .Missions { msg: .Refresh })
+    r.tell(tab, .Missions { msg: .Listed { read: r.tab().missions.read, rows: [row("m", .None)], project: "p", calendars: [], now: 1 } })
+    r.tell(tab, .Missions { msg: .Select { id: "m" } })
+    r.tell(tab, .Missions { msg: .Loaded { read: r.tab().missions.detail_read, map: map(plan)? } })
+    r
+}
+
+priv fn read(mut r: cn.app.testing.Rig, move msg: cn.app.missions.ReaderMsg) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Missions { msg: .Read { msg } })
+}
+
+priv fn edited(r: cn.app.testing.Rig) -> Option<str> {
+    let .Some(reader) = r.tab().missions.reader else { return .None }
+    let .Some(e) = reader.edit else { return .None }
+    .Some("${e.brief}|${e.error ?? "" }")
+}
+
+test "an upcoming step is edited by its key, sends only what changed, and a refusal keeps the edit" {
+    let r = reading("{\"id\":\"s1\",\"key\":\"ready\",\"title\":\"Find it\",\"role\":\"validator\"}")?
+    read(mut r, .Step { id: "s1" })
+    read(mut r, .Edit)
+    // Saving before the brief is read would erase it.
+    let before = r.app.work.len()
+    read(mut r, .Title { text: "Diagnose it" })
+    read(mut r, .Save)
+    assert r.app.work.len() == before
+    read(mut r, .Text { key: "m/s1/brief", text: "Why" })
+    read(mut r, .Save)
+    let sent = r.app.work[r.app.work.len() - 1].job
+    assert sent is .Missions { job: .Reader { job: .Save { id, step, edit } } } && id == "m" && step == "ready"
+        && edit.title == .Some("Diagnose it") && edit.brief is .None && edit.role is .None && edit.expected_revision == .Some(7u64)
+    read(mut r, .Saved { outcome: .NotEditable { message: .Some("Step already started") } })
+    assert edited(r) == .Some("Why|Step already started")
+}
+
+test "a step under way or done offers no edit" {
+    let tasks = map("{\"key\":\"a\",\"status\":\"completed\"},{\"key\":\"b\",\"status\":\"running\"},{\"key\":\"c\",\"kind\":\"mission\"},{\"key\":\"d\",\"attemptID\":\"att_1\"},{\"key\":\"e\"}")?.tasks
+    assert [i for i in 0..tasks.len() if cn.app.missions.upcoming(tasks[i])] == [4u64]
+}
+
+priv fn asked_text(r: cn.app.testing.Rig) -> Option<(str, str)> {
+    let job = r.app.work[r.app.work.len() - 1].job
+    if job is .Missions { job: .Reader { job: .Ask { session, text, .. } } } { .Some((session.clone(), text.clone())) } else { .None }
+}
+
+test "an instruction goes to the coordinator, names its step, and stays written when it fails" {
+    provide { ui.WindowHost } {
+        let r = reading("{\"id\":\"s1\",\"key\":\"ready\",\"title\":\"Find it\"}")?
+        read(mut r, .Open)
+        r.lay()
+        let field = cn.app.testing.popup(0, "missions").child("reader").child("summary").child("ask").child("wordSlot").child("word")
+        r.input(.Focus { id: field })
+        r.input(.Commit { text: "Add a smoke check" })
+        r.lay()
+        read(mut r, .Send)
+        assert asked_text(r) == .Some(("ses", "Add a smoke check"))
+        read(mut r, .Asked { id: "m", sent: "Add a smoke check", outcome: .Failed })
+        read(mut r, .Focus { sub: .None, id: "s1" })
+        r.lay()
+        read(mut r, .Send)
+        assert asked_text(r) == .Some(("ses", "[Task Find it (ready)]\n\nAdd a smoke check"))
+    }
+}
+
+test "a result the step moved past is not its current one" {
+    let tasks = map("{\"key\":\"a\",\"status\":\"ready\",\"results\":[{\"id\":\"r1\",\"outcome\":\"failed\",\"createdAt\":1,\"excerpt\":\"\"}]},{\"key\":\"b\",\"status\":\"completed\",\"results\":[{\"id\":\"r2\",\"outcome\":\"completed\",\"createdAt\":1,\"excerpt\":\"\"}]}")?.tasks
+    assert !cn.app.missions.current_report(tasks[0]) && cn.app.missions.current_report(tasks[1])
+}
+
+test "an expanded sub-Mission is shown inside its step" {
+    let tasks = map("{\"key\":\"a\"},{\"key\":\"child\",\"kind\":\"mission\",\"childMissionID\":\"m\",\"blockedBy\":[\"a\"]}")?.tasks
+    let maps: Map<str, cn.client.missions.MissionMap> = Map.new()
+    maps.insert("m", map("{\"key\":\"x\"},{\"key\":\"y\",\"blockedBy\":[\"x\"]}")?)
+    let folded = cn.app.missions.spread(tasks, 4, maps, [])
+    assert folded.spots.len() == 2
+    let open = cn.app.missions.spread(tasks, 4, maps, ["m"])
+    assert open.spots.len() == 4 && open.spots[1].open && open.edges.len() == 2 && open.h > folded.h
+    let group = open.spots[1].x
+    assert open.spots[2].x >= group && open.spots[2].sub == .Some("m")
+}
+
+test "zooming keeps what is under the pointer, and dragging keeps some of the graph in view" {
+    let f = cn.app.missions.Frame { view_w: 800.0, view_h: 600.0, w: 400.0, h: 300.0 }
+    let c = cn.app.missions.Camera {}
+    let (left, top, _) = c.placed(f)
+    let (l2, t2, z2) = c.zoomed(f, 2.0, 300.0, 100.0).placed(f)
+    assert z2 == 2.0 && l2 + (300.0 - left) * 2.0 == 300.0 && t2 + (100.0 - top) * 2.0 == 100.0
+    let (far, _, _) = c.panned(f, -5000.0, 0.0).placed(f)
+    assert far + 400.0 == 60.0
+    let (_, _, fit) = cn.app.missions.Camera { zoom: 0.0 }.placed(cn.app.missions.Frame { view_w: 800.0, view_h: 600.0, w: 1600.0, h: 300.0 })
+    assert fit < 0.5
+}
+
+test "a card is found by the pointer once the graph is zoomed and moved" {
+    let r = reading("{\"id\":\"s1\",\"key\":\"ready\",\"title\":\"Find it\"}")?
+    read(mut r, .Open)
+    read(mut r, .Show { tab: .Nodes })
+    read(mut r, .Camera { camera: cn.app.missions.Camera { x: -300.0, y: 40.0, zoom: 1.5 } })
+    let card = cn.app.testing.popup(0, "missions").child("reader").child("nodes").child("left").child("top").child("graph").child("at0").child("s1")
+    let at = r.scene.rect_of(card).get()?
+    assert at.w == 300.0
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+    assert r.tab().missions.reader is .Some(reader) && reader.step == .Some("s1")
 }

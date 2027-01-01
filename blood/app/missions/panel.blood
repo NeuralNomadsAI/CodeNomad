@@ -257,7 +257,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     if which == "kind" { kind_popup(s, t, mut v) }
     if which == "pick" && s.form is .Some(f) { agents_popup(f, cx, _p, mut v) }
     if which == "session" { session_popup(s, _p.data.sessions, t, mut v) }
-    if which == "reader" { reader_draw(s, cx, mut v) }
+    if which == "reader" { reader_draw(s, cx, _p, mut v) }
     if which == "briefs" { briefs_popup(s, t, mut v) }
     if which != "delete" { return }
     let c = t.c
