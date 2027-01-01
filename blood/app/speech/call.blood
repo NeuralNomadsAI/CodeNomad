@@ -87,6 +87,21 @@ pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
     defer drop_switch(move switch)
 
     fn run(id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> ()) -> cn.client.live_voice.CloseReason {
+        let deaf = std.sync.Atomic.new<u64>(0)
+        let reason = converse(switch, id, b, engine, tell, deaf)
+        if deaf.load(.Acquire) == 1 { tell(.Deaf) }
+        reason
+    }
+
+    fn mute(id: u64, on: bool) { switch.with { s => s.muted.store(if on { id } else { 0 }, .Release) } }
+    fn interrupt(id: u64) { let _ = switch.with { s => s.interrupts.fetch_add(1, .AcqRel) } }
+}
+
+/// The call itself. It is apart because the session's closure would otherwise take the `tell` that `run` still needs.
+priv fn converse(
+    switch: std.sync.Shared<Switch>, id: u64, b: cn.client.Backend, engine: cn.client.live_voice.Engine, tell: |move CallEvent| -> (), deaf: std.sync.Atomic<u64>,
+) -> cn.client.live_voice.CloseReason
+    needs { cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
         let commands = std.sync.Channel.new<cn.client.live_voice.Command>(cn.client.live_voice.COMMAND_QUEUE)
         let audio = std.sync.Channel.unbounded<Vec<u8>>()
         let timer = std.time.Timer.start()
@@ -95,7 +110,6 @@ pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
         let ready = std.sync.Atomic.new<u64>(0)
         let over = std.sync.Atomic.new<u64>(0)
         let flushes = std.sync.Atomic.new<u64>(0)
-        let deaf = std.sync.Atomic.new<u64>(0)
         let reason = scope {
             let mic = fork {
                 let heard = try {
@@ -152,12 +166,7 @@ pub layer Calls.Host(move switch: std.sync.Shared<Switch>): Calls
         }
         std.sync.Channel.release(move commands)
         std.sync.Channel.release(move audio)
-        if deaf.load(.Acquire) == 1 { tell(.Deaf) }
         reason
-    }
-
-    fn mute(id: u64, on: bool) { switch.with { s => s.muted.store(if on { id } else { 0 }, .Release) } }
-    fn interrupt(id: u64) { let _ = switch.with { s => s.interrupts.fetch_add(1, .AcqRel) } }
 }
 
 /// Plays what the socket queues until the call is over, dropping it all when told to.
