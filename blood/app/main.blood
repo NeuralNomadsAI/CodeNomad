@@ -30,7 +30,8 @@ pub fn main() -> u8 {
                 workers.push_linear(fork { toast_clicks(bus) })
                 workers.push_linear(fork { follow_look(bus) })
                 let launches = fork { answer_launches(owner) }
-                let server = fork { if address is .None { keep_server(bus) } }
+                // Installed without a server of its own and not paired, it waits for a link or an address.
+                let server = fork { if address is .None && cn.app.platform.boot.own_server() is .Some(_) { keep_server(bus) } }
                 let writer = fork { bus.serve_ordered() }
                 let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
                 let code = window(bus, owner, address, mut a)

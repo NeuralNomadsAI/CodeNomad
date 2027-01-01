@@ -5,7 +5,7 @@ namespace cn.app.launcher
 pub const READY: bool = true
 
 pub struct State {
-    address: str = "http://127.0.0.1:9799"
+    address: str = ""
     password: str = ""
     signing: bool = false
     sign_in_error: str = ""
