@@ -205,6 +205,12 @@ pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.event(mut t.status, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
 }
 
+pub fn catch_up_own(mut o: Own, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.WindowHost } {
+    let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>()
+    cn.app.settings.catch_up(mut o.settings, cx, mut f)
+    out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } })
+}
+
 pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.WindowHost } {
     let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>()
     cn.app.composer.catch_up(mut t.composer, cx, t.project, mut f)

@@ -7,8 +7,8 @@
   takes the list's place instead of opening a dialog, and the provider picker has no search.
 - Memory shows the global entries only, with Forget: no project scope, editing or tidying.
 - OpenCode has no executable path picker, environment variables or saved-server picker.
-- Config Files: state and calls are ported, nothing draws them. An area needs a multi-line input it can own:
-  `ui`'s editor wants a document mounted in a window, `cn.richtext.Input` wants fonts and `ui.WindowHost` in `update`.
+- Config Files: the discard question and the refusal to close over a draft are shown in the page, not in a dialog.
+  Quitting by closing the last project window drops a draft without asking.
 
 ## Info
 

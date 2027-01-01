@@ -286,6 +286,10 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
 pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
     let out: Vec<Msg> = []
     let .Some(w) = a.win_at(win) else { return out }
+    if a.wins[w].settings {
+        if cn.app.settings.arrange(mut a.own.settings, host, { id => scene.rect_of(id) }) { out.push(.In { tab: 0, msg: .Settings { msg: .Arranged } }) }
+        return out
+    }
     if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
@@ -338,6 +342,9 @@ priv fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.ta
 
 /// Applies what was typed, which takes the window's text measures. Follows every `update`, before the picture.
 pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let own = Fx.new<Msg, Work>()
+    catch_up_own(mut a.own, a.cx, mut own)
+    settle(mut a, 0, .Settings, move own, mut cmds)
     for i in 0..a.tabs.len() {
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab

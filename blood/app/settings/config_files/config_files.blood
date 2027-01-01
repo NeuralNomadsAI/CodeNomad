@@ -1,4 +1,4 @@
-/// Settings > Config Files: the host's configuration files, one draft at a time.
+/// Settings > Config Files: the host's configuration files, one draft at a time. A save carries the version that was read, so a file changed meanwhile is never overwritten.
 namespace cn.app.settings.config_files
 
 pub const READY: bool = true
@@ -37,6 +37,15 @@ pub struct State {
     verified: bool = false
     remembered: Option<str> = .None
     seq: u64 = 0
+    editor: cn.richtext.Input = cn.richtext.Input {}
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    /// Typed and not applied yet.
+    typed: Vec<ui.InputEvent> = []
+    /// The window waits to close until the draft is given up.
+    closing: bool = false
+    /// It was: the window closes now.
+    pub close: bool = false
 }
 
 pub enum Saved {
@@ -61,6 +70,10 @@ pub enum Msg {
     Save
     Discard { accept: bool }
     Retry
+    Files { at: ui.Id }
+    Typing { ev: ui.InputEvent }
+    /// The window is closing over a draft.
+    AskClose
 }
 
 pub enum Job {
@@ -309,6 +322,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Written { id, outcome } => if s.writing is .Some(w) && w.0 == id { written(mut s, move outcome) }
         .Choose { index } => if !s.busy() && s.reading is .None {
+            fx.act(.ClosePopup)
+            s.closing = false
             if s.dirty() {
                 s.confirm = .Some(index)
             } else {
@@ -334,10 +349,19 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Discard { accept } => if s.confirm is .Some(index) {
             s.confirm = .None
-            if accept {
+            if s.closing {
+                s.closing = false
+                s.close = accept
+            } else if accept {
                 remember(mut s, index, mut fx)
                 s.reload(index)
             }
+        }
+        .Files { at } => fx.popup("files", .At { id: at })
+        .Typing { ev } => s.typed.push(ev)
+        .AskClose => {
+            s.closing = true
+            s.confirm = .Some(s.active ?? 0)
         }
         .Retry => {
             s.notice = .None
@@ -378,8 +402,6 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
         _ => ()
     }
 }
-
-pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
 /// A failed save says what happened; without an answer, the file itself is read back.
 priv fn write_outcome(b: cn.client.Backend, file: str, path: Option<str>, contents: str, version: Option<str>) -> Saved

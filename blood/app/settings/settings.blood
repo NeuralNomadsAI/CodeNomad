@@ -91,6 +91,8 @@ pub enum Msg {
     Sections { at: ui.Id }
     Page { msg: PageMsg }
     Store { msg: cn.app.settings.preferences.Msg }
+    /// An editor was laid out: draw again.
+    Arranged
 }
 
 pub enum Job {
@@ -104,10 +106,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.shown = true
             appear(mut s, cx, mut fx)
         }
-        .Close => {
-            leave(mut s, cx, mut fx)
-            s.shown = false
-            fx.act(.ClosePreferences)
+        .Close => if s.pages.config_files.dirty() || s.pages.config_files.has_unconfirmed_write() {
+            // The draft needs its owner's word first.
+            update(mut s, cx, .Select { section: .ConfigFiles }, mut fx)
+            update_page(mut s, cx, .ConfigFiles { msg: .AskClose }, mut fx)
+        } else {
+            close(mut s, cx, mut fx)
         }
         .Front => if s.shown {
             for page in s.section.pages() { event_page(mut s, cx, page, .Session, mut fx) }
@@ -121,9 +125,38 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
         }
         .Sections { at } => fx.popup("sections", .At { id: at })
-        .Page { msg } => update_page(mut s, cx, move msg, mut fx)
+        .Page { msg } => {
+            update_page(mut s, cx, move msg, mut fx)
+            if s.pages.config_files.close {
+                s.pages.config_files = cn.app.settings.config_files.State {}
+                close(mut s, cx, mut fx)
+            }
+        }
         .Store { msg } => store(mut s, cx, move msg, mut fx)
+        .Arranged => ()
     }
+}
+
+priv fn close(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    leave(mut s, cx, mut fx)
+    s.shown = false
+    fx.act(.ClosePreferences)
+}
+
+/// Applies what was typed in a page's editor, which takes the window's text measures.
+pub fn catch_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    if !s.shown || s.section != .ConfigFiles { return }
+    let f = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
+    cn.app.settings.config_files.catch_up(mut s.pages.config_files, cx, mut f)
+    take(mut fx, move f, .ConfigFiles, { move m => .ConfigFiles { msg: m } }, { move j => .ConfigFiles { job: j } })
+}
+
+/// Lays a page's editor out. Says whether to draw again.
+pub fn arrange(mut s: State, host: u64, rect: |ui.Id| -> Option<ui.Rect>) -> bool needs { ui.WindowHost } {
+    if s.section != .ConfigFiles { return false }
+    let room = rect(cn.app.settings.config_files.slot_id()) ?? return false
+    let window = rect(ui.key("window")) ?? return false
+    cn.app.settings.config_files.arrange(mut s.pages.config_files, host, room.w, window.h)
 }
 
 priv fn leave(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {

@@ -30,6 +30,7 @@ pub fn main() -> u8 {
                     }], error: .None } } } })
                 }
                 if s == .Providers { providers(mut r) }
+                if s == .ConfigFiles { config_files(mut r) }
                 if s == .Remote { remote(mut r) }
                 if s == .Servers { servers(mut r) }
                 if s == .SideCars { sidecars(mut r) }
@@ -92,6 +93,18 @@ priv fn providers(mut r: cn.app.testing.Rig) {
             r.tell(0, .Settings { msg: .Page { msg: .Providers { msg: .Loaded { seq: r.app.own.settings.pages.providers.seq, snapshot: .Some(snapshot), problem: .None } } } })
         }
     }
+}
+
+priv fn config_files(mut r: cn.app.testing.Rig) {
+    let id = r.app.own.settings.pages.config_files.seq
+    r.tell(0, .Settings { msg: .Page { msg: .ConfigFiles { msg: .Listed { id, remembered: .None, files: .Some([
+        cn.client.settings.config_files.File { id: "opencode.jsonc", label: "opencode.jsonc", path: "/home/demo/.config/opencode/opencode.jsonc", language: "jsonc", exists: .Some(true) }
+    ]) } } } })
+    let read = r.app.own.settings.pages.config_files.seq
+    r.tell(0, .Settings { msg: .Page { msg: .ConfigFiles { msg: .Loaded { id: read, index: 0, content: .Some(cn.client.settings.config_files.Content {
+        id: "opencode.jsonc", exists: true, version: .Some("v1"), path: .Some("/home/demo/.config/opencode/opencode.jsonc"), content_hash: .None,
+        contents: "{\n  // The model new sessions start with.\n  \"model\": \"anthropic/claude-sonnet\",\n  \"autoupdate\": false\n}\n",
+    }) } } } })
 }
 
 /// What the picture shows. An area that lands adds its own sample state here.

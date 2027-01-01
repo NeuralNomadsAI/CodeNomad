@@ -1,0 +1,42 @@
+/// The editor inside the Settings window.
+namespace cn.app.settings.config_files
+
+priv fn page_send(mut r: cn.app.testing.Rig, move msg: Msg) needs { ui.WindowHost } {
+    r.tell(0, .Settings { msg: .Page { msg: .ConfigFiles { msg } } })
+    r.lay()
+}
+
+test "typing makes a draft, a file changed meanwhile keeps it, and closing asks before dropping it" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1000.0, 800.0)
+        r.settings(.ConfigFiles)
+        let id = r.app.own.settings.pages.config_files.seq
+        page_send(mut r, .Listed {
+            id, remembered: .None,
+            files: .Some([cn.client.settings.config_files.File { id: "a", label: "a", path: "/c/a", language: "json", exists: .Some(true) }]),
+        })
+        let read = r.app.own.settings.pages.config_files.seq
+        page_send(mut r, .Loaded {
+            id: read, index: 0,
+            content: .Some(cn.client.settings.config_files.Content { id: "a", contents: "", exists: true, version: .Some("v1"), path: .Some("/c/a"), content_hash: .None }),
+        })
+        r.input(.Focus { id: slot_id().child("editor") })
+        r.lay()
+        r.input(.Commit { text: "{" })
+        r.lay()
+        r.key(.Enter, ui.Mods {})
+        r.lay()
+        r.input(.Commit { text: "}" })
+        r.lay()
+        assert r.app.own.settings.pages.config_files.draft == "{\n}"
+        page_send(mut r, .Save)
+        let write = r.app.own.settings.pages.config_files.seq
+        page_send(mut r, .Written { id: write, outcome: .Conflict })
+        assert r.app.own.settings.pages.config_files.draft == "{\n}" && !r.app.own.settings.pages.config_files.can_save(true)
+
+        r.tell(0, .Settings { msg: .Close })
+        assert r.app.own.settings.shown && r.app.own.settings.pages.config_files.confirm is .Some(_)
+        page_send(mut r, .Discard { accept: true })
+        assert !r.app.own.settings.shown && r.app.own.settings.pages.config_files.draft.is_empty()
+    }
+}
