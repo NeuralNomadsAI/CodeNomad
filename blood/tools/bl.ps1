@@ -5,6 +5,7 @@ $env:BLOOD_CC = "$env:LOCALAPPDATA\Programs\LLVM\bin\clang.exe"
 $env:BLOOD_CPU = 'x86-64-v2'
 # Without a fixed date, Blood runs every test again above a C file that silences warnings, as QuickJS does.
 $env:SOURCE_DATE_EPOCH = '1767225600'
+. "$PSScriptRoot\fork-env.ps1"
 $root = Split-Path $PSScriptRoot
 $env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\' + (Split-Path (Split-Path $root) -Leaf)
 Set-Location $root

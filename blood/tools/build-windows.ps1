@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 # Blood targets AVX2 machines by default.
 if (!$env:BLOOD_CPU) { $env:BLOOD_CPU = 'x86-64-v2' }
+. "$PSScriptRoot\fork-env.ps1"
 $version = [regex]::Match((Get-Content updater\version.blood -Raw), 'VERSION: str = "([^"]+)"').Groups[1].Value
 if (!$version) { throw 'No version in updater\version.blood' }
 $out = 'out\windows'

@@ -8,6 +8,7 @@ if ($Build -or -not (Test-Path $exe)) {
     $env:BLOOD_CC = "$env:LOCALAPPDATA\Programs\LLVM\bin\clang.exe"
     $env:BLOOD_CPU = 'x86-64-v2'
     $env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\theme-gallery'
+    . "$PSScriptRoot\..\..\tools\fork-env.ps1"
     robocopy "$PSScriptRoot\.." "$root\src\theme" *.blood /S /PURGE /XD gallery /XF *_tests.blood | Out-Null
     robocopy $PSScriptRoot "$root\src\gallery" *.blood | Out-Null
     "Workspace {`n    toolchain: `"0.0.28`"`n    members: [`"*`"]`n}`n" | Set-Content "$root\src\workspace.blood"
