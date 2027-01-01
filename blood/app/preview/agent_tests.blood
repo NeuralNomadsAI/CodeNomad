@@ -27,6 +27,18 @@ priv fn step(mut r: cn.app.testing.Rig) -> u64 {
     ticket
 }
 
+/// A reply as the view hands it back: Windows speaks CDP, WebKit wraps each one with its document.
+priv fn from_view(value: str) -> str { if std.os.target() is .Windows { value } else { "{\"document\":\"d\",\"result\":$value}" } }
+
+/// A page with one button, as each engine describes it.
+priv fn go_tree() -> str {
+    from_view(if std.os.target() is .Windows {
+        "{\"nodes\":[{\"nodeId\":\"1\",\"backendDOMNodeId\":4,\"role\":{\"value\":\"button\"},\"name\":{\"value\":\"Go\"}}]}"
+    } else {
+        "{\"nodes\":[{\"id\":\"1\",\"node\":4,\"role\":\"button\",\"name\":\"Go\"}]}"
+    })
+}
+
 test "an agent opens a page, is told when it loaded, reads it and is refused what moved" {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     r.app.tabs[0].project.backend = .Some(cn.client.Backend { conn: 2, base: "http://127.0.0.1:9898/", client_id: "test" })
@@ -56,8 +68,8 @@ test "an agent opens a page, is told when it loaded, reads it and is refused wha
 
     // An action runs step by step through the view, then cleans up.
     say(mut r, "6", "browser.execute", "{\"action\":\"snapshot\"}", "\"reg:1\"")
-    send(mut r, .Stepped { ticket: step(mut r), result: .Ok("{\"nodes\":[{\"nodeId\":\"1\",\"backendDOMNodeId\":4,\"role\":{\"value\":\"button\"},\"name\":{\"value\":\"Go\"}}]}") })
-    send(mut r, .Stepped { ticket: step(mut r), result: .Ok("{}") })
+    send(mut r, .Stepped { ticket: step(mut r), result: .Ok(go_tree()) })
+    send(mut r, .Stepped { ticket: step(mut r), result: .Ok(from_view("{}")) })
     let a = answers(mut r)
     assert a.len() == 1 && a[0].0 == "6" && a[0].1 && a[0].2.contains("button \\\"Go\\\"")
 
@@ -99,7 +111,7 @@ test "an agent opens a page, is told when it loaded, reads it and is refused wha
         for (_, c) in std.mem.replace(mut r.app.tabs[0].preview.commands, []) { if c is .Page { ticket, op, .. } { asked = .Some((ticket, op.clone())) } }
         let .Some((ticket, op)) = asked else { break }
         if op is .Keyboard { event } && event.kind == "keyUp" { pressed = true; break }
-        let result: Result<str, str> = match page(.Op { op: op.clone() }, 10) { .Ok(v) => .Ok(v.encode()), .Err(why) => .Err(why.clone()) }
+        let result: Result<str, str> = match page(.Op { op: op.clone() }, 10) { .Ok(v) => .Ok(from_view(v.encode())), .Err(why) => .Err(why.clone()) }
         send(mut r, .Stepped { ticket, result })
     }
     send(mut r, .Detached { key: key.clone() })
