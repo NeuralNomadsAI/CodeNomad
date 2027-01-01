@@ -1,0 +1,270 @@
+/// The checkout's forge repository (GitHub, GitLab, Gitea) and one read of its API, through the user's `gh`, `glab` or
+/// `tea` sign-in, else anonymously on the public hosts. No credential or repository content is kept.
+namespace cn.server.extensions
+
+const FORGE_BODY: u64 = 4 * 1024 * 1024
+const CLI_MS: u64 = 8000
+
+@derive(Copy, Eq, Show)
+pub enum Provider { GitHub, GitLab, Gitea }
+
+pub fn Provider.label(p: Provider) -> str { match p { .GitHub => "github", .GitLab => "gitlab", .Gitea => "gitea" } }
+
+pub struct Repository {
+    pub provider: Provider
+    pub host: str
+    pub path: str
+    pub remote: str = ""
+    pub tea_login: Option<str> = .None
+}
+
+/// `host/path`, which binds a work item and its branch to this repository.
+pub fn Repository.identity(r: Repository) -> str { "${r.host}/${r.path}" }
+
+pub fn Repository.public(r: Repository) -> bool {
+    r.host == "github.com" || r.host == "gitlab.com" || r.host == "codeberg.org" || r.host == "gitea.com"
+}
+
+priv fn forge_host(host: str) -> bool {
+    if host.is_empty() { return false }
+    for label in host.split(".") {
+        if label.is_empty() { return false }
+        for i in 0..label.len() {
+            let b = label.byte(i)
+            let plain = std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b)
+            if !plain && (b != '-' || i == 0 || i + 1 == label.len()) { return false }
+        }
+    }
+    true
+}
+
+priv fn repository_segment(s: str) -> bool {
+    let dots = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '-') { return false }
+        dots = dots && b == '.'
+    }
+    !dots
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    !s.is_empty()
+}
+
+/// `host[:port]` and `owner/name` of a remote address, without any transport credential.
+pub fn parse_remote(raw: str) -> Option<(str, str)> {
+    let text = js_trim(raw)
+    let host = ""
+    let path = ""
+    let scheme: str = if cut_at(text, "://") is .Some((head, _)) { std.text.ascii_lower_str(head) } else { "" }
+    if scheme == "http" || scheme == "https" || scheme == "ssh" || scheme == "git" {
+        let parsed = try { std.url.parse(text)? } catch { _ => return .None }
+        host = std.text.ascii_lower_str(parsed.host)
+        if parsed.port is .Some(port) && (scheme == "http" && port != 80 || scheme == "https" && port != 443) {
+            host = "$host:$port"
+        }
+        let decoded = ""
+        try { std.enc.push_percent_decode(mut decoded, parsed.path)? } catch { _ => return .None }
+        path = move decoded
+    } else {
+        let .Some((found, rest)) = cn.server.memory.parse_scp(text) else { return .None }
+        if found.len() == 1 && std.text.is_ascii_alpha(found.byte(0)) || rest.starts_with("/") { return .None }
+        host = std.text.ascii_lower_str(found)
+        path = rest
+    }
+    // A name and an optional port, nothing else that an address could hold.
+    let (name, port): (str, str) = cut_at(host, ":") ?? (host.clone(), "1")
+    if !forge_host(name) || !all_digits(port) || port.len() > 5 { return .None }
+    let start: u64 = 0
+    let end = path.len()
+    while start < end && path.byte(start) == '/' { start += 1 }
+    while end > start && path.byte(end - 1) == '/' { end -= 1 }
+    let inner: str = path[start..end].clone()
+    let parts = inner.split("/")
+    if parts.len() < 2 { return .None }
+    let last: str = parts[parts.len() - 1].clone()
+    if last.len() >= 4 && std.text.ascii_lower_str(last).ends_with(".git") { inner = inner[0..inner.len() - 4].clone() }
+    for part in inner.split("/") { if part.is_empty() || !repository_segment(part) { return .None } }
+    .Some((host, inner))
+}
+
+priv fn git_text(git: cn.server.git_exec.Git, dir: str, args: [str]) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let found = try cn.server.git_exec.run(git, dir, args, 131_072)
+    match move found { .Ok(out) => if out.code == 0 { .Some(out.text()) } else { .None }, .Err(_) => .None }
+}
+
+/// `env` is the server's environment; empty keeps the process's own.
+priv fn forge_command(program: str, args: [str], env: [(str, str)], ms: u64) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let quiet = [
+        ("GH_PROMPT_DISABLED", "1"), ("GH_NO_UPDATE_NOTIFIER", "1"), ("GH_TELEMETRY", "0"), ("GH_PAGER", ""),
+        ("GLAB_NO_PROMPT", "1"), ("GLAB_CHECK_UPDATE", "false"), ("GLAB_SEND_TELEMETRY", "0"),
+        ("GLAB_NOTIFY_SKILL_UPDATES", "false"), ("GLAB_PAGER", ""), ("NO_COLOR", "1"),
+    ]
+    if !env.is_empty() {
+        let pairs: Vec<str> = []
+        for (name, value) in env {
+            if !quiet.any({ q => q.0 == name }) { pairs.push("$name=$value") }
+        }
+        for (name, value) in quiet { pairs.push("$name=$value") }
+        cmd.env = .Some(pairs)
+    }
+    std.sys.timeout(mut cmd, ms * 1_000_000)
+    cmd
+}
+
+/// Both streams of a finished program, and whether it succeeded.
+priv struct Ran { out: Vec<u8>, err: Vec<u8>, success: bool }
+
+priv fn forge_run(program: str, args: [str], env: [(str, str)]) -> Option<Ran> needs { std.sys.Process } {
+    let found = try std.sys.run_bytes(forge_command(program, args, env, CLI_MS), FORGE_BODY)
+    match move found {
+        .Ok(out) => {
+            if out.truncated || out.timed_out { return .None }
+            let success = match out.status { .Code { code } => code == 0, _ => false }
+            .Some(Ran { out: out.stdout.clone(), err: out.stderr.clone(), success })
+        }
+        .Err(_) => .None,
+    }
+}
+
+priv fn tea_login(host: str, env: [(str, str)]) -> Option<str> needs { std.sys.Process } {
+    let .Some(ran) = forge_run("tea", ["logins", "list", "-o", "json"], env) else { return .None }
+    if !ran.success { return .None }
+    let rows = std.json.Value.parse_bytes(ran.out.view_of()) catch { _ => return .None }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let url = row.get_view("url") ?? continue
+        let text = url.as_str() ?? continue
+        let parsed = try { std.url.parse(text)? } catch { _ => continue }
+        let name: str = match parsed.port { .Some(port) => "${parsed.host}:$port", .None => parsed.host.clone() }
+        if !name.eq_ignore_ascii_case(host) { continue }
+        let login = row.get_view("name") ?? return .None
+        let found = login.as_str() ?? return .None
+        return if found.is_empty() { .None } else { .Some(found.clone()) }
+    }
+    .None
+}
+
+priv fn provider_of(host: str, env: [(str, str)]) -> Option<(Provider, Option<str>)> needs { std.sys.Process } {
+    if host == "github.com" { return .Some((.GitHub, .None)) }
+    if host == "gitlab.com" { return .Some((.GitLab, .None)) }
+    if host == "codeberg.org" || host == "gitea.com" { return .Some((.Gitea, .None)) }
+    for (cli, provider) in [("gh", Provider.GitHub), ("glab", Provider.GitLab)] {
+        if forge_run(cli, ["auth", "status", "--hostname", host.clone()], env) is .Some(ran) && ran.success {
+            return .Some((provider, .None))
+        }
+    }
+    let .Some(login) = tea_login(host, env) else { return .None }
+    .Some((.Gitea, .Some(move login)))
+}
+
+/// The forge of `dir`'s `upstream` remote, else `origin`, else another; `.Err` names why there is none.
+pub fn forge_repository(git: cn.server.git_exec.Git, dir: str, env: [(str, str)]) -> Result<Repository, str>
+    needs { cn.server.git_exec.Machine } {
+    let .Some(listed) = git_text(git, dir, ["remote"]) else { return .Err("no_remote") }
+    let names: Vec<str> = []
+    for first in ["upstream", "origin", ""] {
+        for line in listed.split("\n") {
+            let name = line.trim()
+            if !name.is_empty() && (name == first || first.is_empty() && name != "upstream" && name != "origin") {
+                names.push(name.clone())
+            }
+        }
+    }
+    for name in names {
+        let .Some(url) = git_text(git, dir, ["remote", "get-url", "--", name.clone()]) else { continue }
+        let .Some((host, path)) = parse_remote(url) else { continue }
+        let .Some((provider, tea_login)) = provider_of(host, env) else { return .Err("unsupported_host") }
+        return .Ok(Repository { provider, host, path, remote: name.clone(), tea_login })
+    }
+    .Err("no_remote")
+}
+
+/// One API answer. Header names are lowercase.
+pub struct ForgeReply {
+    pub status: u64
+    pub headers: Map<str, str>
+    pub body: Vec<u8>
+    /// `cli` or `anonymous`.
+    pub access: str
+}
+
+pub fn ForgeReply.header(r: ForgeReply, name: str) -> Option<str> {
+    match r.headers.get_view(name) { .Some(v) => .Some(v.to_owned()), .None => .None }
+}
+
+/// The status line, headers and body of `gh api -i` output.
+pub fn included(output: [u8]) -> Option<(u64, Map<str, str>, u64)> {
+    let status: u64 = 0
+    let headers: Map<str, str> = Map.new()
+    let at: u64 = 0
+    let first = true
+    while at < output.len() {
+        let end = at
+        while end < output.len() && output[end] != '\n' { end += 1 }
+        let next = if end < output.len() { end + 1 } else { end }
+        let stop = if end > at && output[end - 1] == '\r' { end - 1 } else { end }
+        let line = std.text.from_utf8_lossy(output[at..stop].to_vec())
+        at = next
+        if first {
+            if !line.starts_with("HTTP/") { return .None }
+            let words = line.split(" ")
+            if words.len() < 2 { return .None }
+            status = std.num.parse_u64(words[1]) ?? return .None
+            first = false
+            continue
+        }
+        if line.is_empty() { break }
+        if cut_at(line, ":") is .Some((name, value)) { headers.insert(std.text.ascii_lower_str(name), js_trim(value)) }
+    }
+    if first { return .None }
+    .Some((status, headers, at))
+}
+
+priv fn authenticated(repo: Repository, route: str, env: [(str, str)]) -> Option<ForgeReply> needs { std.sys.Process } {
+    if repo.provider == .Gitea {
+        let login: str = match repo.tea_login { .Some(l) => l.clone(), .None => tea_login(repo.host, env) ?? return .None }
+        let .Some(ran) = forge_run("tea", ["api", "--login=$login", "-i", "/$route"], env) else { return .None }
+        // `tea` writes the headers to its error stream and the body to its output.
+        let .Some((status, headers, _)) = included(ran.err.view_of()) else { return .None }
+        return .Some(ForgeReply { status, headers, body: ran.out.clone(), access: "cli" })
+    }
+    let program = if repo.provider == .GitHub { "gh" } else { "glab" }
+    let .Some(ran) = forge_run(program, ["api", "--hostname", repo.host, "-i", route], env) else { return .None }
+    let .Some((status, headers, start)) = included(ran.out.view_of()) else { return .None }
+    .Some(ForgeReply { status, headers, body: ran.out[start..ran.out.len()].to_vec(), access: "cli" })
+}
+
+/// Reads `route` of the forge's API; `.Err` names why it cannot.
+pub fn forge_read(repo: Repository, route: str, env: [(str, str)]) -> Result<ForgeReply, str>
+    needs { std.sys.Process, http.Client } {
+    if authenticated(repo, route, env) is .Some(reply) {
+        let refused = (reply.status == 401 || reply.status == 403) && reply.header("x-ratelimit-remaining") != .Some("0")
+        if !repo.public() || !refused { return .Ok(move reply) }
+    }
+    let base = match repo.host.as_str() {
+        "github.com" => "https://api.github.com/",
+        "gitlab.com" => "https://gitlab.com/api/v4/",
+        "codeberg.org" => "https://codeberg.org/api/v1/",
+        "gitea.com" => "https://gitea.com/api/v1/",
+        _ => return .Err("sign_in"),
+    }
+    let sent = try {
+        let request = http.ClientRequest.get("$base$route")
+            .with_header("accept", "application/json")?
+            .with_header("user-agent", "CodeNomad")?
+            .with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 10000, total_ms: 10000, idle_ms: 10000 })
+            .with_max_response_bytes(FORGE_BODY)
+        http.Client.execute(request)?
+    }
+    let .Ok(got) = move sent else { return .Err("unavailable") }
+    let headers: Map<str, str> = Map.new()
+    for name in ["x-ratelimit-remaining", "x-total", "x-total-count", "x-next-page", "link"] {
+        if got.header(name) is .Some(value) { headers.insert(name.clone(), value.clone()) }
+    }
+    .Ok(ForgeReply { status: got.status.to_u64(), headers, body: got.bytes().to_vec(), access: "anonymous" })
+}

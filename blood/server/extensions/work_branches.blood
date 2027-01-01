@@ -1,0 +1,279 @@
+/// The branch of a work item (`issue-<n>`, `pr-<n>`): recorded in the repository's own configuration, and trusted only
+/// while its reflog shows that it was never copied, renamed or recreated.
+namespace cn.server.extensions
+
+const LINK_KEY: str = "codenomad-work-item"
+const LINKS_LIMIT: u64 = 200
+const REFS_BYTES: u64 = 4 * 1024 * 1024
+const CONFLICTING_BRANCH: str = "Another branch already holds the work item branch name"
+
+pub fn branch_of(kind: ItemKind, number: u64) -> str {
+    let prefix = if kind == .Issue { "issue" } else { "pr" }
+    "$prefix-$number"
+}
+
+priv fn kind_key(kind: ItemKind) -> str { if kind == .Issue { "issue" } else { "pullrequest" } }
+
+/// The reflog message of a branch made here.
+priv fn branch_marker(kind: ItemKind, number: u64) -> str { "codenomad: work item ${kind_key(kind)}/$number" }
+
+pub struct BranchLink { pub kind: ItemKind, pub number: u64, pub start: str, pub reference: str }
+
+priv fn cut_at(text: str, mark: str) -> Option<(str, str)> {
+    let found = try text.find(mark)
+    let .Ok(at) = found else { return .None }
+    .Some((text[0..at].clone(), text[at + mark.len()..text.len()].clone()))
+}
+
+/// `{repository}#{kind}/{number}@{start}/{name}`, bound to that repository, item and branch name.
+pub fn parse_link(repository: str, name: str, value: str) -> Option<BranchLink> {
+    let (source, rest) = cut_at(value, "#") ?? return .None
+    let (item, point) = cut_at(rest, "@") ?? return .None
+    let (kind_name, digits) = cut_at(item, "/") ?? return .None
+    let (start, claimed) = cut_at(point, "/") ?? return .None
+    let kind: ItemKind = if kind_name == "issue" { .Issue } else if kind_name == "pullrequest" { .PullRequest } else { return .None }
+    if !all_digits(digits) { return .None }
+    let number = std.num.parse_u64(digits) ?? return .None
+    if number < 1 || number > MAX_NUMBER { return .None }
+    if source != repository || claimed != name || name != branch_of(kind, number) || !cn.server.git_exec.sha(start) { return .None }
+    .Some(BranchLink { kind, number, start, reference: "refs/heads/$name" })
+}
+
+priv fn branch_conflict() -> cn.server.fs_util.Refusal { cn.server.git_exec.conflict(CONFLICTING_BRANCH) }
+
+priv fn work_git(git: cn.server.git_exec.Git, dir: str, args: [str], max: u64) -> cn.server.git_exec.Output
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    cn.server.git_exec.run(git, dir, args, max)?.ok()?
+}
+
+priv fn commit_of(git: cn.server.git_exec.Git, dir: str, reference: str) -> str
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let revision = work_git(git, dir, ["rev-parse", "--verify", "$reference^{commit}"], 1024)?.text().trim().clone()
+    if !cn.server.git_exec.sha(revision) { fail cn.server.git_exec.conflict("The starting commit is unavailable") }
+    revision
+}
+
+/// The repository's shared Git folder, physical and local.
+priv fn common_folder(git: cn.server.git_exec.Git, dir: str) -> str
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let found = work_git(git, dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024)?.text()
+    let normalized = cn.server.fs_util.normalize_git_output(found.trim())
+    if !cn.server.fs_util.admits_for("", dir, normalized) { fail branch_conflict() }
+    let real = cn.server.fs_util.canonicalize(normalized) catch { _ => fail branch_conflict() }
+    if !cn.server.fs_util.admits_canonical("", dir, real) { fail branch_conflict() }
+    real
+}
+
+/// Git keeps the previous object id in the files backend's reflog, which `reflog show` omits.
+priv fn starts_at_creation(common: str, reference: str) -> bool
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let file = cn.server.fs_util.join(common, "logs/$reference")
+    let physical = try cn.server.fs_util.canonicalize(file)
+    match physical {
+        .Ok(real) => if real != cn.server.fs_util.normalize_git_output(file) { fail branch_conflict() },
+        .Err(e) => { if e.kind is .NotFound { return false }; fail branch_conflict() }
+    }
+    let fd: std.os.Fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow) catch { _ => fail branch_conflict() }
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 65, mut head) catch { _ => fail branch_conflict() }
+    let bytes = head.view_of()
+    let at: u64 = 0
+    while at < bytes.len() && bytes[at] != ' ' { at += 1 }
+    if at == bytes.len() || at != 40 && at != 64 { return false }
+    for i in 0..at { if bytes[i] != '0' { return false } }
+    true
+}
+
+priv struct Reflog { oldest: str, moved: bool }
+
+/// The candidates whose branch still is the one that was made, 200 at most.
+priv fn verified_links(git: cn.server.git_exec.Git, dir: str, candidates: [BranchLink]) -> Vec<BranchLink>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let verified: Vec<BranchLink> = []
+    let common = ""
+    let remaining = REFS_BYTES
+    let from: u64 = 0
+    // Bounds both the command line and the total reflog output.
+    while from < candidates.len() {
+        let to = std.num.min(candidates.len(), from + 64)
+        let args: Vec<str> = ["reflog", "show", "--format=%gD%x00%gs"]
+        for i in from..to { args.push(candidates[i].reference.clone()) }
+        args.push("--")
+        let output = work_git(git, dir, args.view_of(), remaining)?
+        remaining -= std.num.min(remaining, output.bytes.len())
+        let history = std.text.ascii_lower_str(output.text())
+        let logs: Map<str, Reflog> = Map.new()
+        for line in history.split("\n") {
+            if line.is_empty() { continue }
+            let .Some((selector, message)) = cut_at(line, "\0") else { fail branch_conflict() }
+            let .Some((reference, _)) = cut_at(selector, "@{") else { fail branch_conflict() }
+            let moved = message.starts_with("branch: copied ") || message.starts_with("branch: renamed ")
+            if logs.remove(reference) is .Some(earlier) { moved = moved || earlier.moved }
+            logs.insert(reference, Reflog { oldest: message, moved })
+        }
+        for i in from..to {
+            let reference = candidates[i].reference.clone()
+            let (oldest, moved): (str, bool) = match logs.get_view(reference) {
+                .Some(log) => (log.oldest.clone(), log.moved),
+                .None => ("", false),
+            }
+            if moved || oldest.starts_with("branch: created ") { continue }
+            if oldest != branch_marker(candidates[i].kind, candidates[i].number) {
+                if common.is_empty() { common = common_folder(git, dir)? }
+                let created = try starts_at_creation(common, reference)
+                match created {
+                    .Ok(true) => continue,
+                    .Ok(false) => {}
+                    .Err(e) => { if e.status == 409 { continue }; fail e.clone() }
+                }
+                let ancestry = cn.server.git_exec.run(git, dir,
+                    ["merge-base", "--is-ancestor", candidates[i].start.clone(), reference.clone()], 1024)?
+                if ancestry.code != 0 { continue }
+            }
+            verified.push(BranchLink {
+                kind: candidates[i].kind, number: candidates[i].number, start: candidates[i].start.clone(), reference,
+            })
+            if verified.len() == LINKS_LIMIT { return verified }
+        }
+        from = to
+    }
+    verified
+}
+
+/// `dir`'s forge repository, still the one the target names.
+priv fn target_repository(git: cn.server.git_exec.Git, dir: str, target: Target, env: [(str, str)]) -> Repository
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let repo = match forge_repository(git, dir, env) {
+        .Ok(repo) => move repo,
+        .Err(reason) => fail cn.server.git_exec.bad(reason),
+    }
+    if target.repository != repo.identity() { fail cn.server.git_exec.conflict("The selected repository changed") }
+    repo
+}
+
+priv fn branch_names(git: cn.server.git_exec.Git, dir: str) -> Vec<str>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let refs = work_git(git, dir, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"], REFS_BYTES)?.text()
+    [line.clone() for line in refs.split("\n") if !line.is_empty()]
+}
+
+/// The tip of the target's branch, `.None` when there is none yet. A branch of that name made any other way refuses.
+pub fn branch_revision(git: cn.server.git_exec.Git, dir: str, target: Target, env: [(str, str)]) -> Option<str>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let _ = target_repository(git, dir, target, env)?
+    let name = branch_of(target.kind, target.number)
+    let names = branch_names(git, dir)?
+    for other in names { if other != name && other.eq_ignore_ascii_case(name) { fail branch_conflict() } }
+    if !names.contains(name) { return .None }
+    let stored = cn.server.git_exec.run(git, dir,
+        ["config", "--local", "--null", "--get-all", "branch.$name.$LINK_KEY"], 4096)?.text()
+    if !stored.ends_with("\0") { fail branch_conflict() }
+    let value: str = stored[0..stored.len() - 1].clone()
+    if value.contains("\0") { fail branch_conflict() }
+    let .Some(link) = parse_link(target.repository, name, value) else { fail branch_conflict() }
+    if verified_links(git, dir, [move link])?.is_empty() { fail branch_conflict() }
+    .Some(commit_of(git, dir, "refs/heads/$name")?)
+}
+
+priv fn fetch_pull_head(git: cn.server.git_exec.Git, dir: str, repo: Repository, number: u64) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Random } fails { cn.server.fs_util.Refusal } {
+    let source = if repo.provider == .GitLab { "refs/merge-requests/$number/head" } else { "refs/pull/$number/head" }
+    let random = std.sys.Random.bytes(16) catch { _ => fail cn.server.git_exec.conflict("Unable to fetch the pull request head") }
+    let name = ""
+    for byte in random { name = "$name${"0123456789abcdef"[(byte >> 4).to_u64()..(byte >> 4).to_u64() + 1]}${"0123456789abcdef"[(byte & 15).to_u64()..(byte & 15).to_u64() + 1]}" }
+    let scratch = "refs/codenomad/fetch/$name"
+    let command = cn.server.git_exec.command(git, dir, [
+        "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "--",
+        repo.remote.clone(), "$source:$scratch",
+    ])
+    let env: Vec<str> = command.env.clone() ?? []
+    env.push("GCM_INTERACTIVE=never")
+    for key in ["GIT_SSH", "GIT_SSH_COMMAND"] { if git.var(key) is .Some(value) { env.push("$key=$value") } }
+    command.env = .Some(move env)
+    command.timeout_ns = 30_000_000_000
+    let fetched = try cn.server.git_exec.execute(git, command, .None)
+    let result: Option<str> = match move fetched {
+        .Ok(reply) => if reply.code == 0 {
+            match move (try commit_of(git, dir, scratch)) { .Ok(found) => .Some(found), .Err(_) => .None }
+        } else { .None },
+        .Err(_) => .None,
+    }
+    let _ = work_git(git, dir, ["update-ref", "-d", scratch], 1024)?
+    result ?? fail cn.server.git_exec.conflict("Unable to fetch the pull request head")
+}
+
+/// The target's branch, made from `HEAD` (an issue) or from the fetched head (a pull request) when missing. `admit` is
+/// asked again before each change; the caller holds the repository's work-item lock.
+pub fn ensure_branch(git: cn.server.git_exec.Git, dir: str, target: Target, env: [(str, str)],
+    admit: () -> Result<(), cn.server.fs_util.Refusal>) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Random } fails { cn.server.fs_util.Refusal } {
+    admit()?
+    if branch_revision(git, dir, target, env)? is .Some(revision) { return revision }
+    let repo = target_repository(git, dir, target, env)?
+    let start = match target.kind {
+        .Issue => commit_of(git, dir, "HEAD")?,
+        .PullRequest => fetch_pull_head(git, dir, repo, target.number)?,
+    }
+    let again = target_repository(git, dir, target, env)?
+    if again.remote != repo.remote || branch_revision(git, dir, target, env)? is .Some(_) {
+        fail cn.server.git_exec.conflict("The selected repository or branch changed")
+    }
+    admit()?
+    let name = branch_of(target.kind, target.number)
+    let reference = "refs/heads/$name"
+    let made = cn.server.git_exec.run(git, dir,
+        ["update-ref", "--create-reflog", "-m", branch_marker(target.kind, target.number), reference.clone(), start.clone(), ""], 1024)?
+    if made.code != 0 { fail branch_conflict() }
+    let value = "${target.repository}#${kind_key(target.kind)}/${target.number}@$start/$name"
+    let written = try cn.server.git_exec.run(git, dir,
+        ["config", "--local", "--replace-all", "branch.$name.$LINK_KEY", value], 1024)
+    let recorded: bool = match move written { .Ok(reply) => reply.code == 0, .Err(_) => false }
+    if !recorded {
+        // A checkout or branch settings may already have adopted the new ref.
+        let held = cn.server.git_exec.run(git, dir, ["for-each-ref", "--format=%(worktreepath)", reference.clone()], 16 * 1024)?
+        let settings = cn.server.git_exec.run(git, dir, ["config", "--local", "--get-regexp", "^branch\\.$name\\."], 16 * 1024)?
+        if held.code == 0 && held.text().trim().is_empty() && settings.code == 1 {
+            let _ = cn.server.git_exec.run(git, dir, ["update-ref", "-d", reference.clone(), start.clone()], 1024)?
+        }
+        fail cn.server.git_exec.conflict("Unable to record the work item branch")
+    }
+    start
+}
+
+/// The repository's identity and its linked branches.
+pub fn linked_branches(git: cn.server.git_exec.Git, dir: str, env: [(str, str)]) -> (str, Vec<BranchLink>)
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let repo = match forge_repository(git, dir, env) {
+        .Ok(repo) => move repo,
+        .Err(reason) => fail cn.server.git_exec.bad(reason),
+    }
+    let identity = repo.identity()
+    let config = cn.server.git_exec.run(git, dir,
+        ["config", "--local", "--null", "--get-regexp", "^branch\\..*\\.codenomad-work-item$"], REFS_BYTES)?
+    if config.code == 1 { return (identity, []) }
+    if config.code != 0 { fail cn.server.git_exec.bad("Git read failed") }
+    let names = branch_names(git, dir)?
+    // A branch recorded twice, or shadowed by another spelling, is linked to nothing.
+    let stored: Map<str, str> = Map.new()
+    let dropped: Set<str> = Set.new()
+    for line in config.text().split("\0") {
+        if line.is_empty() { continue }
+        let (key, value): (str, str) = cut_at(line, "\n") ?? (line.clone(), "")
+        if !key.starts_with("branch.") || !key.ends_with(".$LINK_KEY") || key.len() < 8 + LINK_KEY.len() { continue }
+        let name: str = key[7..key.len() - LINK_KEY.len() - 1].clone()
+        if stored.contains(name) { dropped.insert(name.clone()) }
+        stored.insert(name, value)
+    }
+    for other in names {
+        let lower = std.text.ascii_lower_str(other)
+        if lower != other { dropped.insert(lower) }
+    }
+    let candidates: Vec<BranchLink> = []
+    for name in names {
+        if dropped.contains(name) { continue }
+        let value = match stored.get_view(name) { .Some(v) => v.to_owned(), .None => continue }
+        if parse_link(identity, name, value) is .Some(link) { candidates.push(link) }
+    }
+    (identity, verified_links(git, dir, candidates.view_of())?)
+}

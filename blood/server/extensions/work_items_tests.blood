@@ -1,0 +1,92 @@
+/// The forge identity, its answers and the work item branches, against real repositories and no network.
+namespace cn.server.extensions
+
+priv fn forge(provider: Provider, host: str) -> Repository { Repository { provider, host: host.clone(), path: "team/project" } }
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) catch { _ => std.json.Value.Null } }
+
+test "a remote gives the forge identity without transport credentials" {
+    for (input, host, path) in [
+        ("https://token:x@GitHub.COM:443/Org/Repo.git", "github.com", "Org/Repo"),
+        ("ssh://git@forge.example:2222/group/sub/Repo", "forge.example", "group/sub/Repo"),
+        ("http://forge.example:8080/team/Repo.GIT", "forge.example:8080", "team/Repo"),
+        ("git@gitlab.com:group/Repo", "gitlab.com", "group/Repo"),
+        ("git@a-b.example.com:org/repo", "a-b.example.com", "org/repo"),
+        ("host:a@forge.example:org/repo", "forge.example", "org/repo"),
+        ("git@host:org/repo\n", "host", "org/repo"),
+    ] {
+        std.test.assert_eq(input, parse_remote(input) ?? ("", ""), (host.clone(), path.clone()))
+    }
+    for invalid in [
+        "C:/team/repo", "file:///team/repo", "https://github.com/only", "https://github.com/a/%25",
+        "https://github.com/a/...", "git@-bad.example:org/repo", "git@bad-.example:org/repo",
+        "git@bad..example:org/repo", "host:a@b:org/repo", "git@host:org/re\npo",
+    ] {
+        std.test.assert_eq(invalid, parse_remote(invalid) ?? ("", ""), ("", ""))
+    }
+}
+
+priv fn reply(status: u64, body: str) -> ForgeReply {
+    ForgeReply { status, headers: Map.new(), body: std.bytes.of_str(body), access: "cli" }
+}
+
+test "queries stay in the current repository and answers only name its own items" {
+    let github = forge(.GitHub, "github.com")
+    std.test.assert_eq("search", api_path(github, .Issue, "repo:other/project OR words", 2, .None),
+        "search/issues?page=2&per_page=20&q=repo%3Ateam%2Fproject+is%3Aissue+is%3Aopen+%22repoother%2Fproject%22+%22words%22&sort=updated&order=desc")
+    assert exact_number("#005") == .Some(5) && exact_number("5a") == .None
+    assert api_path(forge(.GitLab, "gitlab.com"), .PullRequest, "", 1, .Some(5)) == "projects/team%2Fproject/merge_requests/5"
+    let gitea = api_path(forge(.Gitea, "codeberg.org"), .PullRequest, "a & b", 1, .None)
+    assert gitea.starts_with("repos/team/project/issues?") && gitea.contains("type=pulls") && gitea.contains("q=a+%26+b")
+
+    let raw = parsed("{\"number\":42,\"state\":\"closed\",\"title\":\"A change\",\"html_url\":\"https://github.com/team/project/pull/42\",\"pull_request\":{\"merged_at\":\"now\"},\"labels\":[\"help wanted\",{\"name\":\"docs\"}]}")
+    let found = item(github, raw, .PullRequest) ?? std.json.Value.Null
+    assert found.encode().contains("\"state\":\"merged\"") && found.encode().contains("\"labels\":[\"help wanted\",\"docs\"]")
+    assert item(github, raw, .Issue) is .None
+    assert item(forge(.GitHub, "github.example"), raw, .PullRequest) is .None
+
+    let asked = ItemQuery { kind: .Issue, query: "", page: 1 }
+    assert list_answer(github, asked, reply(403, "")).encode() == "{\"status\":\"unavailable\",\"reason\":\"sign_in\"}"
+    assert list_answer(github, asked, reply(429, "")).encode().contains("rate_limited")
+    assert list_answer(github, asked, reply(200, "{}")).encode().contains("\"reason\":\"unavailable\"")
+    let page = list_answer(github, asked, reply(200, "{\"total_count\":41,\"items\":[]}")).encode()
+    assert page.contains("\"total\":41") && page.contains("\"hasMore\":true") && page.contains("\"access\":\"cli\"")
+    let one = ItemQuery { kind: .Issue, query: "#7", page: 1 }
+    assert list_answer(github, one, reply(404, "")).encode().contains("\"items\":[]")
+
+    let (status, headers, start) = included(std.bytes.of_str("HTTP/2.0 200 OK\r\nX-Next-Page: 2\r\n\r\n[]").view_of()) ?? (0, Map.new(), 0)
+    assert status == 200 && start == 35 && (headers.get_view("x-next-page") ?? "") == "2"
+}
+
+test "a work item branch is made once, linked to its repository and refused when made otherwise" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-branches")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = cn.server.fs_util.canonicalize(temp.path())?
+        let _ = cn.server.git_exec.fixture_git(dir, ["init", "-q"])?
+        let _ = cn.server.git_exec.fixture_git(dir, ["commit", "-q", "--allow-empty", "-m", "one"])?
+        let _ = cn.server.git_exec.fixture_git(dir, ["remote", "add", "origin", "https://github.com/team/project.git"])?
+        let git = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer cn.server.git_exec.Git.close(move git)
+        let issue = Target { kind: .Issue, number: 7, repository: "github.com/team/project" }
+        let env: Vec<(str, str)> = []
+        assert branch_revision(git, dir, issue, env.view_of())? is .None
+        let start = ensure_branch(git, dir, issue, env.view_of(), { => .Ok(()) })?
+        assert start == cn.server.git_exec.fixture_git(dir, ["rev-parse", "HEAD"])?.trim()
+        assert ensure_branch(git, dir, issue, env.view_of(), { => .Ok(()) })? == start
+        let (identity, links) = linked_branches(git, dir, env.view_of())?
+        assert identity == "github.com/team/project" && links.len() == 1 && links[0].number == 7
+
+        // A branch of the same name that was not made here.
+        let other = Target { kind: .Issue, number: 8, repository: "github.com/team/project" }
+        let _ = cn.server.git_exec.fixture_git(dir, ["branch", "issue-8"])?
+        match try branch_revision(git, dir, other, env.view_of()) {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.status == 409,
+        }
+        // Copied over by hand: its record no longer vouches for it.
+        let _ = cn.server.git_exec.fixture_git(dir, ["branch", "-M", "issue-8", "issue-7"])?
+        let (_, after) = linked_branches(git, dir, env.view_of())?
+        assert after.is_empty()
+    }
+}

@@ -1,0 +1,278 @@
+/// `workItems.list` and `workItems.open`: read-only views of the issues and pull requests of the checkout's forge.
+namespace cn.server.extensions
+
+const ITEM_PAGE: u64 = 20
+const MAX_PAGE: u64 = 50
+const MAX_NUMBER: u64 = 999_999_999
+
+@derive(Copy, Eq, Show)
+pub enum ItemKind { Issue, PullRequest }
+
+/// As requests and answers spell it.
+pub fn ItemKind.wire(k: ItemKind) -> str { match k { .Issue => "issue", .PullRequest => "pullRequest" } }
+
+priv fn item_kind(name: str) -> Option<ItemKind> {
+    if name == "issue" { .Some(.Issue) } else if name == "pullRequest" { .Some(.PullRequest) } else { .None }
+}
+
+/// One issue or pull request of one repository.
+pub struct Target { pub kind: ItemKind, pub number: u64, pub repository: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TargetWire { kind: str, number: u64, repository: str }
+
+/// A target as a request spells it, within its bounds.
+pub fn Target.read(value: std.json.Value) -> Option<Target> {
+    let wire = std.json.decode<TargetWire>(value.encode()) catch { _ => return .None }
+    let .Some(kind) = item_kind(wire.kind) else { return .None }
+    if wire.number < 1 || wire.number > MAX_NUMBER || wire.repository.len() > 4096 { return .None }
+    .Some(Target { kind, number: wire.number, repository: wire.repository.clone() })
+}
+
+pub fn Target.value(t: Target) -> std.json.Value {
+    let out = std.json.object()
+    out.push("kind", std.json.Value.Str(t.kind.wire()))
+    out.push("number", std.json.Value.from_u64(t.number))
+    out.push("repository", std.json.Value.Str(t.repository.clone()))
+    out.finish()
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ListWire { kind: str, query: str = "", page: u64 }
+
+pub struct ItemQuery { pub kind: ItemKind, pub query: str, pub page: u64 }
+
+pub fn ItemQuery.read(value: std.json.Value) -> Option<ItemQuery> {
+    let wire = std.json.decode<ListWire>(value.encode()) catch { _ => return .None }
+    let .Some(kind) = item_kind(wire.kind) else { return .None }
+    if wire.page < 1 || wire.page > MAX_PAGE || wire.query.len() > 1024 { return .None }
+    .Some(ItemQuery { kind, query: trim_text(wire.query), page: wire.page })
+}
+
+pub fn unavailable_items(reason: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("status", std.json.Value.Str("unavailable"))
+    out.push("reason", std.json.Value.Str(reason.clone()))
+    out.finish()
+}
+
+/// The number a query names exactly, with or without `#`.
+pub fn exact_number(query: str) -> Option<u64> {
+    let number: str = if query.starts_with("#") { query[1..query.len()].clone() } else { query.clone() }
+    if number.len() > 9 || !all_digits(number) { return .None }
+    .Some(std.num.parse_u64(number) ?? return .None)
+}
+
+/// The words of a query as GitHub search terms that cannot widen the search.
+priv fn github_words(query: str) -> str {
+    let out = ""
+    let word = ""
+    for i in 0..query.len() + 1 {
+        let b: u8 = if i < query.len() { query.byte(i) } else { ' ' }
+        if b == ' ' || b >= '\t' && b <= '\r' {
+            if !word.is_empty() && word != "OR" && word != "AND" && word != "NOT" { out = "$out \"$word\"" }
+            word = ""
+        } else if !(b == '"' || b == '(' || b == ')' || b == ':' || b == '\\') {
+            let end = i + 1
+            while end < query.len() && !query.is_char_boundary(end) { end += 1 }
+            if query.is_char_boundary(i) { word = "$word${query[i..end]}" }
+        }
+    }
+    out
+}
+
+priv fn encoded(value: str) -> str {
+    let out = ""
+    std.url.encode_form(mut out, value)
+    out
+}
+
+/// The API path of a page of items, or of the one item `exact` names.
+pub fn api_path(repo: Repository, kind: ItemKind, query: str, page: u64, exact: Option<u64>) -> str {
+    let path = repo.path.clone()
+    let issue = kind == .Issue
+    let gitlab = if issue { "issues" } else { "merge_requests" }
+    let project = path.replace("/", "%2F")
+    if exact is .Some(number) {
+        return match repo.provider {
+            .GitLab => "projects/$project/$gitlab/$number",
+            _ => "repos/$path/issues/$number",
+        }
+    }
+    match repo.provider {
+        .GitHub => {
+            let only = if issue { "issue" } else { "pr" }
+            let search = encoded("repo:$path is:$only is:open${github_words(query)}")
+            "search/issues?page=$page&per_page=$ITEM_PAGE&q=$search&sort=updated&order=desc"
+        }
+        .GitLab => {
+            let out = "projects/$project/$gitlab?page=$page&per_page=$ITEM_PAGE&state=opened&order_by=updated_at&sort=desc"
+            if !query.is_empty() { out = "$out&search=${encoded(query)}&in=title%2Cdescription" }
+            out
+        }
+        .Gitea => {
+            let only = if issue { "issues" } else { "pulls" }
+            let out = "repos/$path/issues?page=$page&state=open&type=$only&limit=$ITEM_PAGE"
+            if !query.is_empty() { out = "$out&q=${encoded(query)}" }
+            out
+        }
+    }
+}
+
+pub fn web_url(repo: Repository, kind: ItemKind, number: u64) -> str {
+    let collection = match repo.provider {
+        .GitLab => if kind == .Issue { "-/issues" } else { "-/merge_requests" },
+        .GitHub => if kind == .Issue { "issues" } else { "pull" },
+        .Gitea => if kind == .Issue { "issues" } else { "pulls" },
+    }
+    "https://${repo.identity()}/$collection/$number"
+}
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value {
+    match v.get_view(key) { .Some(found) => found.to_owned(), .None => .Null }
+}
+
+priv fn cut(v: std.json.Value, max: u64) -> Option<str> {
+    let text = v.as_str() ?? return .None
+    .Some(first_chars(text, max))
+}
+
+priv fn optional_text(v: Option<str>) -> std.json.Value {
+    match v { .Some(text) => .Str(text.clone()), .None => .Null }
+}
+
+/// One row of the forge's answer, only when it is what it claims: an item of `kind` at its own address here.
+pub fn item(repo: Repository, raw: std.json.Value, kind: ItemKind) -> Option<std.json.Value> {
+    let gitlab = repo.provider == .GitLab
+    let pull = member(raw, "pull_request")
+    if !gitlab && (kind == .PullRequest) != pull.is_object() { return .None }
+    let number = member(raw, if gitlab { "iid" } else { "number" }).as_u64() ?? return .None
+    if number < 1 || number > MAX_NUMBER { return .None }
+    let url = web_url(repo, kind, number)
+    let address = member(raw, if gitlab { "web_url" } else { "html_url" })
+    let reported = address.as_str() ?? return .None
+    let work_item = gitlab && kind == .Issue
+        && reported.eq_ignore_ascii_case("https://${repo.identity()}/-/work_items/$number")
+    if !reported.eq_ignore_ascii_case(url) && !work_item { return .None }
+    let claimed = member(raw, "state")
+    let named = claimed.as_str() ?? return .None
+    let state = if named == "open" || named == "opened" {
+        "open"
+    } else if named == "merged" {
+        "merged"
+    } else if named == "closed" {
+        if !member(pull, "merged_at").is_null() || member(pull, "merged").as_bool() == .Some(true) { "merged" } else { "closed" }
+    } else {
+        return .None
+    }
+    let labels: Vec<std.json.Value> = []
+    let listed = member(raw, "labels")
+    for i in 0..listed.len() {
+        if !listed.is_array() || labels.len() == 32 { break }
+        let .Some(label) = listed.at_view(i) else { continue }
+        let name: std.json.Value = if label.is_object() { member(label.to_owned(), "name") } else { label.to_owned() }
+        if cut(name, 120) is .Some(text) { labels.push(.Str(text)) }
+    }
+    let title = cut(member(raw, "title"), 500) ?? return .None
+    let author = member(member(raw, if gitlab { "author" } else { "user" }), if gitlab { "username" } else { "login" })
+    let out = std.json.object()
+    out.push("kind", .Str(kind.wire()))
+    out.push("number", std.json.Value.from_u64(number))
+    out.push("title", .Str(title))
+    out.push("state", .Str(state.clone()))
+    out.push("draft", .Bool(member(raw, "draft").as_bool() == .Some(true) || member(pull, "draft").as_bool() == .Some(true)))
+    out.push("labels", .List { items: move labels.items })
+    out.push("author", optional_text(cut(author, 160)))
+    out.push("updatedAt", optional_text(cut(member(raw, "updated_at"), 64)))
+    .Some(out.finish())
+}
+
+priv fn listed_answer(repo: Repository, access: str, move items: Vec<std.json.Value>, total: Option<u64>, page: u64, more: bool, counted: bool) -> std.json.Value {
+    let repository = std.json.object()
+    repository.push("provider", .Str(repo.provider.label()))
+    repository.push("host", .Str(repo.host.clone()))
+    repository.push("path", .Str(repo.path.clone()))
+    repository.push("access", .Str(access.clone()))
+    let out = std.json.object()
+    out.push("status", .Str("ok"))
+    out.push("repository", repository.finish())
+    out.push("items", .List { items: move items.items })
+    if counted {
+        out.push("total", match total { .Some(n) => std.json.Value.from_u64(n), .None => .Null })
+    }
+    out.push("page", std.json.Value.from_u64(page))
+    out.push("hasMore", .Bool(more))
+    out.finish()
+}
+
+/// What `workItems.list` answers to the forge's `reply`.
+pub fn list_answer(repo: Repository, asked: ItemQuery, reply: ForgeReply) -> std.json.Value {
+    let exact = exact_number(asked.query)
+    if exact is .Some(_) && reply.status == 404 {
+        return listed_answer(repo, reply.access, [], .None, 1, false, false)
+    }
+    if reply.status == 429 || reply.status == 403 && reply.header("x-ratelimit-remaining") == .Some("0") {
+        return unavailable_items("rate_limited")
+    }
+    if reply.status == 401 || reply.status == 403 || reply.status == 404 || reply.status == 422 {
+        return unavailable_items("sign_in")
+    }
+    if reply.status < 200 || reply.status >= 300 { return unavailable_items("unavailable") }
+    let body = std.json.Value.parse_bytes(reply.body.view_of()) catch { _ => return unavailable_items("unavailable") }
+    let items: Vec<std.json.Value> = []
+    if exact is .Some(_) {
+        if item(repo, body, asked.kind) is .Some(found) { items.push(found) }
+        return listed_answer(repo, reply.access, move items, .None, 1, false, false)
+    }
+    let rows: std.json.Value = if repo.provider == .GitHub { member(body, "items") } else { body.clone() }
+    if !rows.is_array() { return unavailable_items("unavailable") }
+    for i in 0..std.num.min(rows.len(), ITEM_PAGE) {
+        if rows.at_view(i) is .Some(raw) && item(repo, raw.to_owned(), asked.kind) is .Some(found) { items.push(found) }
+    }
+    let total: Option<u64> = match repo.provider {
+        .GitHub => member(body, "total_count").as_u64(),
+        .GitLab => counted_header(reply, "x-total"),
+        .Gitea => counted_header(reply, "x-total-count"),
+    }
+    let next = reply.header("x-next-page")
+    let link = reply.header("link")
+    let more: bool = match total { .Some(n) => asked.page * ITEM_PAGE < n, .None => rows.len() == ITEM_PAGE }
+    if repo.provider == .GitLab && next is .Some(n) { more = !n.is_empty() }
+    if repo.provider == .Gitea && link is .Some(l) { more = l.contains("rel=\"next\"") }
+    listed_answer(repo, reply.access, move items, total, asked.page, more && asked.page < MAX_PAGE, true)
+}
+
+priv fn counted_header(reply: ForgeReply, name: str) -> Option<u64> {
+    let text = reply.header(name) ?? return .None
+    .Some(std.num.parse_u64(text) ?? return .None)
+}
+
+/// A page of the items of `dir`'s forge.
+pub fn list_items(git: cn.server.git_exec.Git, dir: str, asked: ItemQuery, env: [(str, str)]) -> std.json.Value
+    needs { cn.server.git_exec.Machine, http.Client } {
+    let repo = match forge_repository(git, dir, env) {
+        .Ok(repo) => move repo,
+        .Err(reason) => return unavailable_items(reason),
+    }
+    let route = api_path(repo, asked.kind, asked.query, asked.page, exact_number(asked.query))
+    match forge_read(repo, route, env) {
+        .Ok(reply) => list_answer(repo, asked, reply),
+        .Err(reason) => unavailable_items(reason),
+    }
+}
+
+/// The address of `target`, still in `dir`'s repository.
+pub fn open_item(git: cn.server.git_exec.Git, dir: str, target: Target, env: [(str, str)]) -> std.json.Value
+    needs { cn.server.git_exec.Machine } {
+    let repo = match forge_repository(git, dir, env) {
+        .Ok(repo) => move repo,
+        .Err(reason) => return unavailable_items(reason),
+    }
+    if target.repository != repo.identity() { return unavailable_items("repository_changed") }
+    let out = std.json.object()
+    out.push("status", .Str("ok"))
+    out.push("url", .Str(web_url(repo, target.kind, target.number)))
+    out.finish()
+}
