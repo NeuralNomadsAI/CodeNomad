@@ -1,0 +1,50 @@
+namespace cn.server.worktrees
+
+/// Every operation once. Apart from `recorded`: a task closure cannot provide layers.
+priv fn operations(e: cn.server.opencode_wire.Endpoint) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { Attached(.Some(e.clone())), AttachedFamily(.Some(e.clone())) } {
+        let _ = Native.location("/a b")
+        let _ = Native.refresh("prj_1")
+        let _ = Native.registered("prj_1")
+        let _ = Native.create("prj_1", "/from", "abc", "/parent", "name")
+        let removed: str = match Native.delete("prj_1", "/gone", true) { .Done => "done", .Refused => "refused", .Uncertain => "uncertain" }
+        let _ = Family.sessions("prj_1", .Some("ses_p"), .None)
+        let _ = Family.sessions("prj_1", .None, .Some("next"))
+        let moved = Family.move_session("ses_p", "/to")
+        let _ = Family.read("/api/shell", .Some("/a b"))
+        [removed, "$moved"]
+    }
+}
+
+/// What a recording OpenCode was asked, one line each, then the answers.
+priv fn recorded(f: cn.server.opencode_wire.Fake) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let answers = f.run({ e => operations(e) })
+    let lines: Vec<str> = []
+    for a in f.asked() { lines.push("${a.method} ${a.path} ${a.body}".trim().clone()) }
+    for a in answers { lines.push(a.clone()) }
+    lines
+}
+test "each worktree operation asks OpenCode in its own words, and a lost deletion is not a refused one" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/worktree".clone(), cn.server.opencode_wire.Told { body: "{}" }),
+            ("/api/worktree".clone(), cn.server.opencode_wire.Told { body: "{}" }),
+            // The deletion's connection drops.
+            ("/api/worktree".clone(), cn.server.opencode_wire.Told { status: 1 }),
+        ])
+        defer cn.server.opencode_wire.Fake.close(move fake)
+        std.test.assert_eq("requests", std.text.join(recorded(fake), "\n"), std.text.join([
+            "GET /api/location?location%5Bdirectory%5D=%2Fa%20b",
+            "POST /api/worktree/refresh {\"projectID\":\"prj_1\"}",
+            "GET /api/worktree?projectID=prj_1",
+            "POST /api/worktree {\"projectID\":\"prj_1\",\"from\":\"/from\",\"branch\":\"abc\",\"directory\":\"/parent\",\"name\":\"name\"}",
+            "DELETE /api/worktree {\"projectID\":\"prj_1\",\"directory\":\"/gone\",\"force\":true}",
+            "GET /api/session?project=prj_1&limit=100&order=asc&parentID=ses_p",
+            "GET /api/session?cursor=next",
+            "POST /api/session/ses_p/move {\"directory\":\"/to\"}",
+            "GET /api/shell?location%5Bdirectory%5D=%2Fa%20b",
+            "uncertain".clone(),
+            "false".clone(),
+        ], "\n"))
+    }
+}

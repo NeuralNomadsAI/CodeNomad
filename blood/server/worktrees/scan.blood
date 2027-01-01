@@ -29,15 +29,6 @@ pub enum Deletion {
     Uncertain
 }
 
-/// No OpenCode connection: a repository cannot be listed.
-pub layer NoNative: Native {
-    fn location(directory: str) -> Option<std.json.Value> { .None }
-    fn refresh(project: str) -> bool { false }
-    fn registered(project: str) -> Option<std.json.Value> { .None }
-    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> { .None }
-    fn delete(project: str, directory: str, force: bool) -> Deletion { .Refused }
-}
-
 pub struct Opened {
     /// The workspace folder, canonical.
     pub path: str

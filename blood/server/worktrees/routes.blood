@@ -87,7 +87,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     fails { cn.server.fs_util.Refusal } {
     if ex.on(.Post, "/api/workspaces/:id/sessions/:session/worktree") {
         let slug = move_body(mut ex)?
-        provide { NoNative, NoFamily } {
+        let e = daemon(app, workspace_folder(app, ex.params[0])?)
+        provide { Attached(e.clone()), AttachedFamily(e.clone()) } {
             let moved = place(app, ex.params[0], ex.params[1], slug, .None, { => ex.live() })?
             ex.json(200, moved)
         }
@@ -95,7 +96,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     }
     if ex.on(.Delete, "/api/workspaces/:id/worktrees/:slug") {
         let force = (ex.field("force") ?? "".clone()).lower() == "true"
-        provide { NoNative, NoFamily } {
+        let e = daemon(app, workspace_folder(app, ex.params[0])?)
+        provide { Attached(e.clone()), AttachedFamily(e.clone()) } {
             remove(app, ex.params[0], ex.params[1], force, { => ex.live() })?
             ex.send(204, "", "")
         }
@@ -103,7 +105,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     }
     if ex.on(.Post, "/api/workspaces/:id/worktrees") {
         let creation = creation_body(mut ex)?
-        provide { NoNative } {
+        let e = daemon(app, workspace_folder(app, ex.params[0])?)
+        provide { Attached(e.clone()) } {
             let made = create(app, ex.params[0], creation)?
             ex.json(201, made.json())
         }
@@ -116,8 +119,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     let known = app.worktrees.shown(id).filter({ _ => !fresh })
     let snapshot = match known {
         .Some(snapshot) => snapshot.clone(),
-        // No OpenCode connection in `App` yet: a repository answers 502.
-        .None => provide { NoNative } { app.worktrees.read(app.git, app.launch.root, id, folder)? },
+        .None => {
+            let e = daemon(app, folder)
+            provide { Attached(e.clone()) } { app.worktrees.read(app.git, app.launch.root, id, folder)? }
+        }
     }
     let _ = workspace_folder(app, id)?
     match snapshot {
@@ -135,7 +140,8 @@ pub fn refresh(app: cn.server.App) needs { cn.server.Machine } {
         if next is .Ok(id) {
             let folder = try workspace_folder(app, id)
             if folder is .Ok(folder) {
-                provide { NoNative } {
+                let e = daemon(app, folder)
+                provide { Attached(e.clone()) } {
                     let _ = try app.worktrees.read(app.git, app.launch.root, id.clone(), folder.clone())
                 }
             }

@@ -16,15 +16,6 @@ pub service Family {
     fn read(path: str, directory: Option<str>) -> Option<std.json.Value>;
 }
 
-/// Until the server keeps an OpenCode connection: no conversation can be read.
-pub layer NoFamily: Family {
-    fn sessions(project: str, parent: Option<str>, cursor: Option<str>) -> Option<std.json.Value> { .None }
-    fn session(id: str) -> Option<std.json.Value> { .None }
-    fn active() -> Option<std.json.Value> { .None }
-    fn move_session(id: str, directory: str) -> bool { false }
-    fn read(path: str, directory: Option<str>) -> Option<std.json.Value> { .None }
-}
-
 const SESSIONS: u64 = 1_000_000
 const DEPTH: u64 = 64
 
@@ -565,7 +556,7 @@ priv fn place_in_turn(app: cn.server.App, id: str, opened: Opened, session: str,
         let done = try move_members(app, work, members, live)
         app.open.state.with({ mut tabs => tabs.fence.leave(move admitted) })
         if done? {
-            app.worktrees.invalidate(true)
+            announce(app, id)
             let w = std.json.Writer.new()
             w.object { mut w =>
                 w.field_str("rootSessionId", members[0].id)

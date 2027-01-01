@@ -1,0 +1,126 @@
+// What worktrees ask of the OpenCode in use, over `cn.server.opencode`. One request talks to one
+// OpenCode: a restarted daemon has another address or password, so nothing reaches it.
+namespace cn.server.worktrees
+
+const NATIVE_MS: u64 = 60_000
+
+/// The OpenCode a request talks to: searched for only when the folder may be a repository.
+pub fn daemon(app: cn.server.App, opened: Opened) -> Option<cn.server.opencode_wire.Endpoint>
+    needs { cn.server.git_exec.Machine, std.sys.Clock } {
+    let found = try common_directory(app.git, opened.path)
+    if found is .Ok(common) && common.is_none() { return .None }
+    match try app.opencode.acquire(std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS) {
+        .Ok(link) => .Some(link.e.clone()),
+        .Err(_) => .None,
+    }
+}
+
+/// After a change of our own: catalogues are read again, and an open workspace's readers told.
+pub fn announce(app: cn.server.App, id: str) {
+    app.worktrees.invalidate(true)
+    if app.open.state.with({ mut tabs => tabs.store.index(id).is_some() }) {
+        app.feed.emit("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":${quote(id)}}")
+        app.feed.inventory_changed(.Some(id.clone()))
+    }
+}
+
+priv fn query(path: str, pairs: [(str, str)]) -> str {
+    let out = path.clone()
+    let mark = "?"
+    for (name, value) in pairs {
+        out.push(mark)
+        std.enc.push_percent(mut out, name, .Component)
+        out.push("=")
+        std.enc.push_percent(mut out, value, .Component)
+        mark = "&"
+    }
+    out
+}
+
+/// The JSON of a successful answer, `null` for 204.
+priv fn exchange(e: Option<cn.server.opencode_wire.Endpoint>, move call: cn.server.opencode_wire.Call, max: u64)
+    -> Option<std.json.Value> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Some(e) = e else { return .None }
+    let sent = try e.fetch(call.within(NATIVE_MS), max)
+    let .Ok(reply) = sent else { return .None }
+    if !reply.ok() { return .None }
+    if reply.status == 204 { return .Some(.Null) }
+    let value: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+    value
+}
+
+priv fn get(e: Option<cn.server.opencode_wire.Endpoint>, path: str, max: u64) -> Option<std.json.Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    exchange(e, cn.server.opencode_wire.call(path), max)
+}
+
+priv fn post(e: Option<cn.server.opencode_wire.Endpoint>, path: str, body: str, max: u64) -> Option<std.json.Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    exchange(e, cn.server.opencode_wire.json_call(.Post, path, body), max)
+}
+
+priv fn quote(s: str) -> str { cn.server.opencode_wire.json.quoted(s) }
+
+pub layer Attached(move e: Option<cn.server.opencode_wire.Endpoint>): Native needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn location(directory: str) -> Option<std.json.Value> {
+        get(e, query("/api/location", [("location[directory]".clone(), directory.clone())]), 131_072)
+    }
+    fn refresh(project: str) -> bool {
+        post(e, "/api/worktree/refresh", "{\"projectID\":${quote(project)}}", 16_384).is_some()
+    }
+    fn registered(project: str) -> Option<std.json.Value> {
+        get(e, query("/api/worktree", [("projectID".clone(), project.clone())]), 4_194_304)
+    }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> {
+        let body = "{\"projectID\":${quote(project)},\"from\":${quote(from)},\"branch\":${quote(revision)},\"directory\":${quote(parent)},\"name\":${quote(name)}}"
+        post(e, "/api/worktree", body, 65_536)
+    }
+    fn delete(project: str, directory: str, force: bool) -> Deletion {
+        let .Some(e) = e else { return .Refused }
+        let body = "{\"projectID\":${quote(project)},\"directory\":${quote(directory)},\"force\":$force}"
+        let call = cn.server.opencode_wire.json_call(.Delete, "/api/worktree", body).within(NATIVE_MS)
+        let sent = try e.fetch(call, 16_384)
+        // Without a clear answer the deletion may still be running.
+        let .Ok(reply) = sent else { return .Uncertain }
+        if reply.status >= 400 && reply.status < 500 { return .Refused }
+        if !reply.ok() { return .Uncertain }
+        if reply.status == 204 { return .Done }
+        let value: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+        if value.is_some() { .Done } else { .Uncertain }
+    }
+}
+
+pub layer AttachedFamily(move e: Option<cn.server.opencode_wire.Endpoint>): Family needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn sessions(project: str, parent: Option<str>, cursor: Option<str>) -> Option<std.json.Value> {
+        let pairs: Vec<(str, str)> = []
+        match cursor {
+            .Some(next) => pairs.push(("cursor".clone(), next.clone())),
+            .None => {
+                pairs.push(("project".clone(), project.clone()))
+                pairs.push(("limit".clone(), "100".clone()))
+                pairs.push(("order".clone(), "asc".clone()))
+                if parent is .Some(parent) { pairs.push(("parentID".clone(), parent.clone())) }
+            }
+        }
+        get(e, query("/api/session", pairs.view_of()), 2_097_152)
+    }
+    fn session(id: str) -> Option<std.json.Value> {
+        let .Some(e) = e else { return .None }
+        let read = try e.record(id, cn.server.opencode_wire.Budget.new())
+        let .Ok(record) = read else { return .None }
+        let value: Option<std.json.Value> = try std.json.Value.parse(record)
+        value
+    }
+    fn active() -> Option<std.json.Value> { get(e, "/api/session/active", 262_144) }
+    fn move_session(id: str, directory: str) -> bool {
+        post(e, "/api/session/$id/move", "{\"directory\":${quote(directory)}}", 16_384).is_some()
+    }
+    fn read(path: str, directory: Option<str>) -> Option<std.json.Value> {
+        let target = match directory {
+            .Some(folder) => query(path, [("location[directory]".clone(), folder.clone())]),
+            .None => path.clone(),
+        }
+        let max: u64 = if path == "/api/debug/location" || path == "/api/project" { 4_194_304 } else { 1_048_576 }
+        get(e, target, max)
+    }
+}

@@ -1,8 +1,6 @@
-- `GET` and `POST /api/workspaces/{id}/worktrees` answer 502 for a repository: `App` has no OpenCode client yet (`NoNative` in `worktrees/routes.blood`; needs `/api/location`, `POST /api/worktree/refresh`, `GET`, `POST` and `DELETE /api/worktree`).
-- Nothing calls `Inventory.invalidate` on OpenCode's project events yet, and `workspace.worktreesChanged` is not broadcast. An invalidation covers every project.
+- Nothing calls `Inventory.invalidate` on OpenCode's project events yet (`worktree.updated` in `events/`). An invalidation covers every project.
 - Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), event ownership, the filesystem-only read placement, the batch and exact-root proofs.
-- `POST /api/workspaces/{id}/sessions/{session}/worktree` answers 502 until `App` has the OpenCode client (`NoFamily`: `GET /api/session`, `/api/session/{id}`, `/api/session/active`, `POST /api/session/{id}/move`).
-- `DELETE /api/workspaces/{id}/worktrees/{slug}` uses the same client, plus `DELETE /api/worktree`, `/api/debug/location`, `/api/shell`, `/api/pty`, `/api/project` and `/api/experimental/session/{id}/terminal` (read one after the other, not in parallel).
+- A removal reads its blockers (terminals, sessions of every project) one after the other, not in parallel.
 - A removal does not drop the file watches under the checkout: the file area holds none here yet.
 - A family move does not mark `events.placement` (`begin_move`/`settle_move`): `App` holds no event router.
 - Missing: subfolder settling of request locations.

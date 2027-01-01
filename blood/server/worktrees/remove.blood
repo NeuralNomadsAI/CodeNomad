@@ -299,6 +299,7 @@ priv fn remove_fenced(app: cn.server.App, r: Removal, before: Catalogue, chosen:
     app.worktrees.invalidate(true)
     let after = repository(app, r.id, r.opened)?
     if !absent(target.layout.root) || after.index(r.slug).is_some() { fail native_error() }
+    announce(app, r.id)
 }
 
 /// Moves the families to the opened folder, checks the blockers again, then asks for the deletion.

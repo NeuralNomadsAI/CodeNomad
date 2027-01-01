@@ -115,7 +115,9 @@ pub fn create(app: cn.server.App, id: str, creation: Creation) -> Tree
     let .Ok(admitted) = admitted else { fail changed("A worktree is being removed") }
     let made = try create_admitted(app, id, opened, catalogue, from, creation)
     app.open.state.with({ mut tabs => tabs.fence.leave(move admitted) })
-    made?
+    let tree = made?
+    announce(app, id)
+    tree
 }
 
 priv fn create_admitted(app: cn.server.App, id: str, opened: Opened, catalogue: Catalogue, from: Tree, creation: Creation)
