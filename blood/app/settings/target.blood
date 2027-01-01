@@ -37,13 +37,18 @@ pub enum TargetJob {
 }
 
 /// The pages that can be about a saved server.
-priv fn aimable(p: Page) -> bool { p == .Remote || p == .Bridges || p == .SideCars }
+priv fn aimable(p: Page) -> bool { p == .Remote || p == .Bridges || p == .SideCars || split(p) }
+
+/// A page with choices of both: this computer's stay above the picker.
+priv fn split(p: Page) -> bool { p == .Behavior || p == .Advanced }
 
 priv fn page_of(m: PageMsg) -> Option<Page> {
     match m {
         .Remote { .. } => .Some(.Remote)
         .Bridges { .. } => .Some(.Bridges)
         .SideCars { .. } => .Some(.SideCars)
+        .Behavior { .. } => .Some(.Behavior)
+        .Advanced { .. } => .Some(.Advanced)
         _ => .None
     }
 }
@@ -53,6 +58,8 @@ priv fn job_page(j: PageJob) -> Option<Page> {
         .Remote { .. } => .Some(.Remote)
         .Bridges { .. } => .Some(.Bridges)
         .SideCars { .. } => .Some(.SideCars)
+        .Behavior { .. } => .Some(.Behavior)
+        .Advanced { .. } => .Some(.Advanced)
         _ => .None
     }
 }
@@ -119,6 +126,8 @@ priv fn aim(mut s: State, cx: cn.app.Cx, page: Page, move id: str, mut fx: cn.ap
         .Remote => s.pages.remote = cn.app.settings.remote.State {}
         .Bridges => s.pages.bridges = cn.app.settings.bridges.State {}
         .SideCars => s.pages.sidecars = cn.app.settings.sidecars.State {}
+        .Behavior => s.pages.behavior = cn.app.settings.behavior.State { served: Served { away: !id.is_empty() } }
+        .Advanced => s.pages.advanced = cn.app.settings.advanced.State { served: Served { away: !id.is_empty() } }
         _ => return
     }
     let local = id.is_empty()
@@ -231,24 +240,48 @@ priv fn server_name(s: State, cx: cn.app.Cx, id: str) -> str {
     cx.theme.tr("folderSelection.browseMenu.thisComputer").to_owned()
 }
 
+/// What a page shows under the picker.
+priv fn draw_served(s: State, cx: cn.app.Cx, page: Page, mut v: ui.View<Msg>) {
+    if page == .Behavior {
+        v.scope("behavior-server", { (move m: cn.app.settings.behavior.Msg) -> Msg => .Page { msg: .Behavior { msg: m } } }) { mut v => cn.app.settings.behavior.draw_server(s.pages.behavior, cx, mut v) }
+    } else if page == .Advanced {
+        v.scope("advanced-server", { (move m: cn.app.settings.advanced.Msg) -> Msg => .Page { msg: .Advanced { msg: m } } }) { mut v => cn.app.settings.advanced.draw_server(s.pages.advanced, cx, mut v) }
+    } else {
+        draw_section(s, cx, mut v)
+    }
+}
+
 /// The section's pages, under the server picker for those that have one.
 priv fn draw_aimed(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let pages = s.section.pages()
-    if pages.len() != 1 || !aimable(pages[0]) {
+    let found = pages.find_index { p => aimable(p) }
+    let page: Page = if found is .Some(i) && (split(pages[i]) && offered(s, cx) || pages.len() == 1 && !split(pages[i])) { pages[i] } else {
         draw_section(s, cx, mut v)
         return
     }
-    let page = pages[0]
+    // This computer's choices stay above the picker.
+    if split(page) {
+        for other in pages {
+            if other == .Behavior {
+                v.scope("behavior", { (move m: cn.app.settings.behavior.Msg) -> Msg => .Page { msg: .Behavior { msg: m } } }) { mut v => cn.app.settings.behavior.draw_local(cx, mut v) }
+            } else if other == .Advanced {
+                v.scope("advanced", { (move m: cn.app.settings.advanced.Msg) -> Msg => .Page { msg: .Advanced { msg: m } } }) { mut v => cn.app.settings.advanced.draw_local(cx, mut v) }
+            } else {
+                draw_page(s, cx, other, mut v)
+            }
+        }
+    }
     let id: str = if pick_at(s, page) is .Some(i) { s.targets.picks[i].id.clone() } else { "" }
     if offered(s, cx) {
         let at = v.scope_id().child("target")
         picker(mut v, t, "target", t.tr("settings.opencode.server.title"), server_name(s, cx, id), .Target { msg: .Menu { page, at } })
     }
+    let ready: Option<cn.app.Cx> = if id.is_empty() { .None } else { away_cx(s, cx, page) }
     if id.is_empty() {
-        draw_section(s, cx, mut v)
-    } else if away_cx(s, cx, page) is .Some(x) {
-        draw_section(s, x, mut v)
+        draw_served(s, cx, page, mut v)
+    } else if ready is .Some(x) {
+        draw_served(s, x, page, mut v)
     } else {
         // Never this computer's controls while the page is about another one.
         let i = pick_at(s, page) ?? return

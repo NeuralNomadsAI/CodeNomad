@@ -205,7 +205,10 @@ pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Ms
 }
 
 pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    for page in s.section.pages() {
+    for page in s.section.pages() { draw_page(s, cx, page, mut v) }
+}
+
+pub fn draw_page(s: State, cx: cn.app.Cx, page: Page, mut v: ui.View<Msg>) {
         match page {
             .Appearance => v.scope("appearance", { (move m: cn.app.settings.appearance.Msg) -> Msg => .Page { msg: .Appearance { msg: m } } }) { mut v => cn.app.settings.appearance.draw(s.pages.appearance, cx, mut v) }
             .Behavior => v.scope("behavior", { (move m: cn.app.settings.behavior.Msg) -> Msg => .Page { msg: .Behavior { msg: m } } }) { mut v => cn.app.settings.behavior.draw(s.pages.behavior, cx, mut v) }
@@ -227,7 +230,6 @@ pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             .Stats => v.scope("stats", { (move m: cn.app.settings.stats.Msg) -> Msg => .Page { msg: .Stats { msg: m } } }) { mut v => cn.app.settings.stats.draw(s.pages.stats, cx, mut v) }
             .Providers => v.scope("providers", { (move m: cn.app.settings.providers.Msg) -> Msg => .Page { msg: .Providers { msg: m } } }) { mut v => cn.app.settings.providers.draw(s.pages.providers, cx, mut v) }
         }
-    }
 }
 
 /// `name` is `<page>/<the page's name for it>`.

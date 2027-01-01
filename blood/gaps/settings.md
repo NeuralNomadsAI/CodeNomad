@@ -2,8 +2,7 @@
 - Notifications: choosing a system notification does not ask the OS for permission (needed on macOS), and a drag does not check several boxes at once. Needs the platform's notification service.
 - Appearance: palettes are edited as hex codes: no colour picker, no preview before Save, no question before dropping unsaved colours, and the 1.x theme selection is not migrated.
 - Appearance: interface fonts are not ported: `ui_text_register_face` refuses faces below `ui.FACE_USER`, so an app cannot replace the built-in families.
-- Advanced: the environment variables editor is not ported (the `server` document is not read here yet).
-- Behavior and Advanced always change this server's preferences: the server picker's split (permissions, keep awake, respect .gitignore on a remote) is not ported.
+- Advanced: the environment variables card has no help link.
 - Shortcuts: only what the application binds through `Cx.chords` can be edited; the composer, search, files and conversation keys are fixed in their areas and show as unavailable (`shortcuts/table.blood` `bound`).
 - Transcript: dragging across the popup's buttons to set several rows at once is not ported, nor is the `/thinking` search word of the palette.
 - Theme "system" and contrast "auto" follow Windows and macOS; on Linux they mean dark and normal contrast (needs the settings portal). The system language is not read.

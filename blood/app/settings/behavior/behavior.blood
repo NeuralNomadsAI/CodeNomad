@@ -1,14 +1,18 @@
-/// Settings › General: how conversations behave.
+/// Settings > General: how conversations behave.
 namespace cn.app.settings.behavior
 
-pub struct State {}
+pub struct State { pub served: cn.app.settings.Served = cn.app.settings.Served {} }
 
 pub enum Msg {
     Set { patch: std.json.Value }
     Help { url: str }
+    /// A choice the server applies, made while the page is about a saved one.
+    There { patch: std.json.Value }
+    Retry
+    Got { prefs: Option<std.json.Value> }
 }
 
-pub enum Job { Nothing }
+pub enum Job { Served { job: cn.app.settings.ServedJob } }
 
 pub const TOGGLES: [cn.app.settings.Toggle; 9] = [
     cn.app.settings.Toggle { key: "showMessageTimeline", title: "settings.behavior.messageTimeline.title", fallback: true }
@@ -22,21 +26,54 @@ pub const TOGGLES: [cn.app.settings.Toggle; 9] = [
     cn.app.settings.Toggle { key: "keepComputerAwake", title: "settings.behavior.keepComputerAwake.title", info: "settings.behavior.keepComputerAwake.info", help: "settings.html#keep-computer-awake" }
 ]
 
-pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+/// What the picked server applies: under the server picker when there is one.
+priv fn served(t: cn.app.settings.Toggle) -> bool { t.key == "newConversationPermissions" || t.key == "keepComputerAwake" }
+
+priv fn part(of_server: bool) -> Vec<cn.app.settings.Toggle> {
+    let out: Vec<cn.app.settings.Toggle> = []
+    for t in TOGGLES { if served(t) == of_server { out.push(t.clone()) } }
+    out
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Set { patch } => fx.act(.PatchPrefs { patch })
         .Help { url } => fx.act(.OpenUrl { url })
+        .There { patch } => if s.served.set(move patch) is .Some(job) { fx.run(.Served { job: job.clone() }) }
+        .Retry => fx.run(.Served { job: .Read })
+        .Got { prefs } => s.served.got(move prefs)
     }
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if e is .Online && s.served.away { fx.run(.Served { job: .Read }) }
+}
 
 pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     cn.app.settings.toggles(mut v, cx, "behavior", TOGGLES, { move patch => .Set { patch } }, { move url => .Help { url } })
 }
 
+pub fn draw_local(cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    cn.app.settings.toggles(mut v, cx, "behavior", part(false).view_of(), { move patch => .Set { patch } }, { move url => .Help { url } })
+}
+
+pub fn draw_server(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if s.served.failed {
+        cn.app.settings.problem(mut v, t, "failed", t.tr("settings.preferenceSaveFailed"))
+        cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Retry)
+    }
+    if s.served.away && s.served.prefs.is_null() {
+        if !s.served.failed { cn.app.settings.note(mut v, t, "loading", t.tr("rune.loading")) }
+        return
+    }
+    let away = s.served.away
+    let x = s.served.view(cx)
+    cn.app.settings.toggles(mut v, x, "server", part(true).view_of(), { move patch => if away { .There { patch } } else { .Set { patch } } }, { move url => .Help { url } })
+}
+
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job { .Served { job } => tell(.Got { prefs: cn.app.settings.served_work(move job, b) }) }
 }

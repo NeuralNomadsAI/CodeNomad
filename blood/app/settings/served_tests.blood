@@ -1,0 +1,49 @@
+/// What the picked server applies, and its environment variables.
+namespace cn.app.settings
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) catch { _ => .Null } }
+
+priv fn written(job: Option<cn.app.settings.advanced.Job>) -> std.json.Value {
+    if job is .Some(.WriteEnv { patch }) { patch.clone() } else { .Null }
+}
+
+test "a choice made about a saved server is written there, and leaves this computer's alone" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.app.cx.link = .Online
+    r.app.cx.backend = .Some(cn.client.Backend { conn: 1, base: "http://127.0.0.1:4000/", client_id: "test" })
+    r.settings(.General)
+    let server = cn.client.settings.servers.RemoteServerProfile { id: "s1", base_url: "https://example.test:9899" }
+    r.tell(0, .Settings { msg: .Target { msg: .Listed { servers: [server] } } })
+    r.tell(0, .Settings { msg: .Target { msg: .Aim { page: .Behavior, id: "s1" } } })
+    let base = "http://127.0.0.1:4000/api/backends/s1/"
+    let there = cn.client.Backend { conn: 1, base: base.clone(), client_id: "test", relay: .Some(cn.client.Relay { base: base.clone(), proof: "p" }) }
+    r.tell(0, .Settings { msg: .Target { msg: .Admitted { page: .Behavior, turn: 1, on: .Some(there.clone()), failed: .None } } })
+    r.tell(0, .Settings { msg: .Answer { page: .Behavior, turn: 1, msg: .Behavior { msg: .Got { prefs: .Some(json("{}")) } } } })
+    r.app.work.clear()
+    let mine = r.app.cx.prefs.clone()
+    r.tell(0, .Settings { msg: .Answer { page: .Behavior, turn: 1, msg: .Behavior { msg: .There { patch: json(r#"{"keepComputerAwake":true}"#) } } } })
+    assert r.app.work.len() == 1
+    assert r.app.work[0].job is .Settings { job: .Aimed { page: .Behavior, on: .Some(_), .. } }
+    assert r.app.cx.prefs == mine
+    assert r.app.own.settings.pages.behavior.served.prefs == json(r#"{"keepComputerAwake":true}"#)
+}
+
+test "a masked variable stays masked when saved, and only an unmasking or a removal lifts the mask" {
+    let e = cn.app.settings.advanced.Env {}
+    let doc = json(r#"{"environmentVariables":{"TOKEN":"old","LANG":"en"},"secureEnvVars":["token"]}"#)
+    let _ = cn.app.settings.advanced.edit_env(mut e, .Got { doc: .Some(doc), saved: false })
+    let _ = cn.app.settings.advanced.edit_env(mut e, .Select { name: "TOKEN" })
+    assert e.masked && !e.reveal
+    let _ = cn.app.settings.advanced.edit_env(mut e, .Value { text: "new" })
+    assert written(cn.app.settings.advanced.edit_env(mut e, .Save)) == json(r#"{"environmentVariables":{"TOKEN":"new"},"secureEnvVarsMask":{"TOKEN":true}}"#)
+    e.busy = false
+    let _ = cn.app.settings.advanced.edit_env(mut e, .Select { name: "LANG" })
+    assert !e.masked
+    assert written(cn.app.settings.advanced.edit_env(mut e, .Save)) == json(r#"{"environmentVariables":{"LANG":"en"}}"#)
+    e.busy = false
+    let _ = cn.app.settings.advanced.edit_env(mut e, .Select { name: "TOKEN" })
+    let _ = cn.app.settings.advanced.edit_env(mut e, .Mask)
+    assert written(cn.app.settings.advanced.edit_env(mut e, .Save)) == json(r#"{"environmentVariables":{"TOKEN":"old"},"secureEnvVarsMask":{"TOKEN":false}}"#)
+    e.busy = false
+    assert written(cn.app.settings.advanced.edit_env(mut e, .Remove)).encode() == r#"{"environmentVariables":{"TOKEN":null},"secureEnvVarsMask":{"TOKEN":false}}"#
+}

@@ -1,0 +1,57 @@
+/// The choices of a page that the picked server applies. This computer's are its preferences; a saved
+/// server's are read and written on that server.
+namespace cn.app.settings
+
+pub struct Served {
+    /// The page is about a saved server.
+    pub away: bool = false
+    /// That server's `ui.settings`; null until read.
+    pub prefs: std.json.Value = .Null
+    pub failed: bool = false
+}
+
+pub enum ServedJob {
+    Read
+    Write { patch: std.json.Value }
+}
+
+/// `cx` showing the picked server's choices.
+pub fn Served.view(s: Served, cx: cn.app.Cx) -> cn.app.Cx {
+    let prefs: std.json.Value = if s.away { s.prefs.clone() } else { cx.prefs.clone() }
+    cn.app.Cx { theme: cx.theme.clone(), backend: cx.backend.clone(), link: cx.link.clone(), prefs, now: cx.now, utc_offset: cx.utc_offset }
+}
+
+/// Makes a choice: shown at once, and saved where the page is.
+pub fn Served.set(mut s: Served, move patch: std.json.Value) -> Option<ServedJob> {
+    s.prefs = cn.app.settings.preferences.merge(s.prefs.clone(), patch.clone())
+    .Some(.Write { patch })
+}
+
+/// What a read or a write came back with.
+pub fn Served.got(mut s: Served, move prefs: Option<std.json.Value>) {
+    match move prefs {
+        .Some(found) => {
+            s.prefs = move found
+            s.failed = false
+        }
+        .None => s.failed = true
+    }
+}
+
+/// The server's `ui.settings` after the job; none when it failed.
+pub fn served_work(move job: ServedJob, b: cn.client.Backend) -> Option<std.json.Value> needs { cn.client.Api } {
+    let owner: cn.client.settings.Owner = .Config
+    let found: Option<std.json.Value> = match move job {
+        .Read => {
+            let read: Option<std.json.Value> = try owner.read(b)
+            read
+        }
+        .Write { patch } => {
+            let body = std.json.object()
+            body.push("settings", patch)
+            if owner.patch(b, body.finish(), false) is .Applied(doc) { .Some(doc.clone()) } else { .None }
+        }
+    }
+    let doc = found ?? return .None
+    if doc.get_view("settings") is .Some(v) { .Some(v.to_owned()) } else { .Some(std.json.object().finish()) }
+}
