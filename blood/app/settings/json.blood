@@ -1,0 +1,15 @@
+/// Small JSON values the pages build and read.
+namespace cn.app.settings
+
+/// An object with one member.
+pub fn one(key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push(key.clone(), value.clone())
+    out.finish()
+}
+
+/// `v[key]`, or null.
+pub fn member(v: std.json.Value, key: str) -> std.json.Value {
+    let .Some(m) = v.get_view(key) else { return .Null }
+    m.to_owned()
+}

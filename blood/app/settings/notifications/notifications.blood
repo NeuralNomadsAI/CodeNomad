@@ -49,11 +49,11 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
     cn.app.settings.card(mut v, t, "icon", t.tr("settings.notifications.icon.title")) { mut v =>
         let on = cx.pref_bool("iconShowsSessionStatus", false)
-        cn.app.settings.check(mut v, t, "status", t.tr("settings.notifications.icon.sessionStatus"), "", .None, on, known, .Set { patch: one("iconShowsSessionStatus", .Bool { value: !on }) })
+        cn.app.settings.check(mut v, t, "status", t.tr("settings.notifications.icon.sessionStatus"), "", .None, on, known, .Set { patch: cn.app.settings.one("iconShowsSessionStatus", .Bool { value: !on }) })
     }
     cn.app.settings.card(mut v, t, "system", t.tr("settings.notifications.system.title")) { mut v =>
         let on = cx.pref_bool("osNotificationsAllowWhenVisible", false)
-        cn.app.settings.check(mut v, t, "focused", t.tr("settings.notifications.allowVisible.title"), "", .None, on, known, .Set { patch: one("osNotificationsAllowWhenVisible", .Bool { value: !on }) })
+        cn.app.settings.check(mut v, t, "focused", t.tr("settings.notifications.allowVisible.title"), "", .None, on, known, .Set { patch: cn.app.settings.one("osNotificationsAllowWhenVisible", .Bool { value: !on }) })
     }
 }
 

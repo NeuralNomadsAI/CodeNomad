@@ -26,17 +26,11 @@ pub fn sends(settings: std.json.Value, category: cn.app.notifications.Category, 
     }
 }
 
-priv fn one(key: str, value: std.json.Value) -> std.json.Value {
-    let out = std.json.object()
-    out.push(key.clone(), value)
-    out.finish()
-}
-
 /// The patch that sends `category` to `to`, or stops it. Without a saved table the whole one is written, so the
 /// older flags it replaces keep applying to the other lines.
 pub fn route_patch(settings: std.json.Value, category: cn.app.notifications.Category, to: Destination, on: bool) -> std.json.Value {
     if settings.get_view("notificationRouting") is .Some(table) && table.is_object() {
-        return one("notificationRouting", one(category.key(), one(to.key(), .Bool { value: on })))
+        return cn.app.settings.one("notificationRouting", cn.app.settings.one(category.key(), cn.app.settings.one(to.key(), .Bool { value: on })))
     }
     let all = std.json.object()
     for c in CATEGORIES {
@@ -46,5 +40,5 @@ pub fn route_patch(settings: std.json.Value, category: cn.app.notifications.Cate
         }
         all.push(c.key().clone(), row.finish())
     }
-    one("notificationRouting", all.finish())
+    cn.app.settings.one("notificationRouting", all.finish())
 }

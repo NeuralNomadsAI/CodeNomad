@@ -7,20 +7,15 @@ pub struct Draft { pub of: str, pub hex: Vec<str> }
 /// A palette the user saved under a name.
 pub struct Preset { pub id: str, pub name: str, pub inputs: cn.theme.Inputs }
 
-priv fn member(v: std.json.Value, key: str) -> std.json.Value {
-    let .Some(m) = v.get_view(key) else { return .Null }
-    m.to_owned()
-}
-
 pub fn presets(state: std.json.Value, dark: bool) -> Vec<Preset> {
     let out: Vec<Preset> = []
-    let .Object { keys, values } = member(state, "colorSchemePresets") else { return out }
+    let .Object { keys, values } = cn.app.settings.member(state, "colorSchemePresets") else { return out }
     for i in 0..keys.len() {
         let v: view std.json.Value = values[i]
         if cn.client.str_at(v, "appearance") != .Some(mode_name(dark)) { continue }
         let name = (cn.client.str_at(v, "name") ?? "").trim()
         if name.is_empty() { continue }
-        if cn.theme.Inputs.from_json(member(v, "colors"), false) is .Some(inputs) { out.push(Preset { id: keys[i].clone(), name, inputs }) }
+        if cn.theme.Inputs.from_json(cn.app.settings.member(v, "colors"), false) is .Some(inputs) { out.push(Preset { id: keys[i].clone(), name, inputs }) }
     }
     out
 }
@@ -31,24 +26,24 @@ priv fn mode_name(dark: bool) -> str { if dark { "dark" } else { "light" } }
 pub struct Selection { pub id: str, pub preset: Option<str> }
 
 pub fn selection(appearance: std.json.Value, dark: bool) -> Selection {
-    let slot = member(appearance, mode_name(dark))
+    let slot = cn.app.settings.member(appearance, mode_name(dark))
     let preset: Option<str> = if cn.client.str_at(slot, "presetId") is .Some(p) { .Some(p.to_owned()) } else { .None }
-    let id = cn.client.str_at(member(slot, "scheme"), "id") ?? ""
+    let id = cn.client.str_at(cn.app.settings.member(slot, "scheme"), "id") ?? ""
     let id: str = if id == "custom" || cn.theme.built_in(id, dark) is .Some(_) { id.to_owned() } else { cn.theme.default_palette(dark) }
     Selection { id, preset }
 }
 
 priv fn override_of(state: std.json.Value, id: str) -> Option<cn.theme.Inputs> {
-    cn.theme.Inputs.from_json(member(member(state, "colorSchemeOverrides"), id), false)
+    cn.theme.Inputs.from_json(cn.app.settings.member(cn.app.settings.member(state, "colorSchemeOverrides"), id), false)
 }
 
 /// The colours in use for an appearance.
 pub fn inputs(appearance: std.json.Value, state: std.json.Value, dark: bool) -> cn.theme.Inputs {
-    let scheme = member(member(appearance, mode_name(dark)), "scheme")
-    if cn.theme.Inputs.from_json(member(scheme, "colors"), true) is .Some(saved) { return saved }
+    let scheme = cn.app.settings.member(cn.app.settings.member(appearance, mode_name(dark)), "scheme")
+    if cn.theme.Inputs.from_json(cn.app.settings.member(scheme, "colors"), true) is .Some(saved) { return saved }
     let id = selection(appearance, dark).id
     if override_of(state, id) is .Some(own) { return own }
-    if id == "custom" { return cn.theme.Inputs.from_json(member(member(state, "customColorScheme"), "colors"), true) ?? cn.theme.CUSTOM_INPUTS }
+    if id == "custom" { return cn.theme.Inputs.from_json(cn.app.settings.member(cn.app.settings.member(state, "customColorScheme"), "colors"), true) ?? cn.theme.CUSTOM_INPUTS }
     cn.theme.built_in(id, dark) ?? cn.theme.CUSTOM_INPUTS
 }
 
@@ -108,7 +103,7 @@ pub fn delete_patch(state: std.json.Value, dark: bool, id: str) -> std.json.Valu
 /// Selects a built-in palette, with the user's override of it, or their own custom colours.
 pub fn select_patch(state: std.json.Value, dark: bool, id: str, more: [(str, std.json.Value)]) -> std.json.Value {
     let colors: std.json.Value = if override_of(state, id) is .Some(own) { own.to_json() } else if id == "custom" {
-        (cn.theme.Inputs.from_json(member(member(state, "customColorScheme"), "colors"), true) ?? cn.theme.CUSTOM_INPUTS).to_json()
+        (cn.theme.Inputs.from_json(cn.app.settings.member(cn.app.settings.member(state, "customColorScheme"), "colors"), true) ?? cn.theme.CUSTOM_INPUTS).to_json()
     } else { .Null }
     slot_patch(dark, id, colors, .None, more)
 }

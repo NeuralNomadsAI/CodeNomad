@@ -21,12 +21,6 @@ const MODE_NAMES: [str; 3] = ["settings.appearance.palette.auto", "settings.appe
 const CONTRASTS: [str; 3] = ["auto", "on", "off"]
 const CONTRAST_NAMES: [str; 3] = ["settings.appearance.palette.auto", "settings.appearance.contrast.on", "settings.appearance.contrast.off"]
 
-priv fn one(key: str, value: std.json.Value) -> std.json.Value {
-    let out = std.json.object()
-    out.push(key.clone(), value)
-    out.finish()
-}
-
 priv fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
 
 /// The patch of `appearancePreferences` that selects a built-in palette.
@@ -39,7 +33,7 @@ pub fn palette_patch(id: str, dark: bool) -> std.json.Value {
     let slot = std.json.object()
     slot.push("scheme", scheme.finish())
     slot.push("presetId", .Null)
-    one(key, slot.finish())
+    cn.app.settings.one(key, slot.finish())
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -48,10 +42,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Palettes { at } => fx.popup("palettes", .At { id: at })
         .Language { tag } => {
             fx.act(.ClosePopup)
-            fx.act(.PatchPrefs { patch: one("locale", text(tag)) })
+            fx.act(.PatchPrefs { patch: cn.app.settings.one("locale", text(tag)) })
         }
-        .Mode { mode } => fx.act(.PatchAppearance { patch: one("mode", text(mode)) })
-        .Contrast { value } => fx.act(.PatchPrefs { patch: one("highContrast", text(value)) })
+        .Mode { mode } => fx.act(.PatchAppearance { patch: cn.app.settings.one("mode", text(mode)) })
+        .Contrast { value } => fx.act(.PatchPrefs { patch: cn.app.settings.one("highContrast", text(value)) })
         .Palette { id, dark } => {
             fx.act(.ClosePopup)
             fx.act(.PatchState { patch: select_patch(cx.ui_state, dark, id, []) })

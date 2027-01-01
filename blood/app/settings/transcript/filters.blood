@@ -87,7 +87,7 @@ priv fn line<M>(mut v: ui.View<M>, cx: cn.app.Cx, row: Row, send: |move std.json
     }
 }
 
-priv fn timeline_patch(key: str, on: bool) -> std.json.Value { one("timelineVisibility", one(key, flag(on))) }
+priv fn timeline_patch(key: str, on: bool) -> std.json.Value { cn.app.settings.one("timelineVisibility", cn.app.settings.one(key, flag(on))) }
 
 /// The header popup: the presets, then each kind of content.
 pub fn filters<M>(mut v: ui.View<M>, cx: cn.app.Cx, send: |move std.json.Value| -> M) {
@@ -140,15 +140,15 @@ pub fn commands(cx: cn.app.Cx) -> Vec<cn.app.Command<std.json.Value>> {
     let cleanup = cx.pref_bool("autoCleanupBlankSessions", true)
     let split = cn.client.str_at(s, "diffViewMode") != .Some("unified")
     let out: Vec<cn.app.Command<std.json.Value>> = [
-        command("thinking", if shown { "commands.thinkingBlocks.label.hide" } else { "commands.thinkingBlocks.label.show" }, "", one("showThinkingBlocks", flag(!shown)))
+        command("thinking", if shown { "commands.thinkingBlocks.label.hide" } else { "commands.thinkingBlocks.label.show" }, "", cn.app.settings.one("showThinkingBlocks", flag(!shown)))
         command("thinking-default-visibility", "commands.thinkingBlocksDefault.label", state(t, thought), default_patch)
-        command("diff-view-split", "commands.diffViewSplit.label", "", one("diffViewMode", text("split")))
-        command("diff-view-unified", "commands.diffViewUnified.label", "", one("diffViewMode", text("unified")))
+        command("diff-view-split", "commands.diffViewSplit.label", "", cn.app.settings.one("diffViewMode", text("split")))
+        command("diff-view-unified", "commands.diffViewUnified.label", "", cn.app.settings.one("diffViewMode", text("unified")))
         command("tool-output-default-visibility", "commands.toolOutputsDefault.label", state(t, mode(.Tool { id: "other" }, s)), edit_patch(.Tool { id: "other" }, cycle(.Tool { id: "other" }, s), s))
         command("diagnostics-default-visibility", "commands.diagnosticsDefault.label", state(t, mode(.Diagnostics, s)), row_patch(.Diagnostics, cycle(.Diagnostics, s)))
         command("tool-inputs-visibility", "commands.toolInputsVisibility.label", state(t, mode(.Inputs, s)), row_patch(.Inputs, cycle(.Inputs, s)))
-        command("token-usage-visibility", "commands.tokenUsageDisplay.label", state(t, if usage { "visible" } else { "hidden" }), one("showUsageMetrics", flag(!usage)))
-        command("auto-cleanup-blank-sessions", "commands.autoCleanupBlankSessions.label", state(t, if cleanup { "enabled" } else { "disabled" }), one("autoCleanupBlankSessions", flag(!cleanup)))
+        command("token-usage-visibility", "commands.tokenUsageDisplay.label", state(t, if usage { "visible" } else { "hidden" }), cn.app.settings.one("showUsageMetrics", flag(!usage)))
+        command("auto-cleanup-blank-sessions", "commands.autoCleanupBlankSessions.label", state(t, if cleanup { "enabled" } else { "disabled" }), cn.app.settings.one("autoCleanupBlankSessions", flag(!cleanup)))
     ]
     out[if split { 2 } else { 3 }].current = true
     out

@@ -29,12 +29,6 @@ priv fn patch(value: std.json.Value) -> std.json.Value {
     out.finish()
 }
 
-priv fn one(key: str, value: std.json.Value) -> std.json.Value {
-    let out = std.json.object()
-    out.push(key.clone(), value)
-    out.finish()
-}
-
 /// The list of rules of one action: one, or none to leave it without a shortcut.
 priv fn rules(rule: Option<std.json.Value>) -> std.json.Value {
     let out: Vec<std.json.Value> = []
@@ -60,7 +54,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
         }
         .Press { press } => match move press {
             .Record { rule } => {
-                if s.recording is .Some(id) { fx.act(.PatchPrefs { patch: patch(one(id, rules(.Some(rule)))) }) }
+                if s.recording is .Some(id) { fx.act(.PatchPrefs { patch: patch(cn.app.settings.one(id, rules(.Some(rule)))) }) }
                 stop(mut s)
             }
             .Refused => s.refused = true
@@ -69,7 +63,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
         }
         .Save { id, value } => {
             stop(mut s)
-            fx.act(.PatchPrefs { patch: patch(one(id, value)) })
+            fx.act(.PatchPrefs { patch: patch(cn.app.settings.one(id, value)) })
         }
         .ResetAll => {
             stop(mut s)
