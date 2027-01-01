@@ -212,8 +212,8 @@ test "the keys' folder is made for its owner alone, and a link is not followed" 
         let dir = std.path.join(temp.path(), "tls")
         // A name keeps its line break: one name, not two.
         let made = material(settings(dir, "one.example\ntwo.example"))?
-        assert !Native.cert_names(made.chain, "one.example") && !Native.cert_names(made.chain, "two.example")
-        assert Native.cert_names(made.chain, "one.example\ntwo.example") && Native.cert_names(made.chain, "localhost")
+        assert !is_for(made.chain, "one.example") && !is_for(made.chain, "two.example")
+        assert is_for(made.chain, "one.example\ntwo.example") && is_for(made.chain, "localhost")
 
         let key = std.path.join(dir, "server-key.pem")
         if std.os.windows() {

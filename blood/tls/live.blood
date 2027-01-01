@@ -2,10 +2,6 @@
 /// a listener presents to each kind of client.
 namespace cn.tls
 
-@derive(Copy) @repr(transparent) priv struct ConnPtr { priv raw: u64 }
-@derive(Copy) @repr(transparent) priv struct ServerPtr { priv raw: u64 }
-@derive(Copy) @repr(C) priv struct Fault { priv kind: u32, priv code: u32 }
-
 /// A pinned server: the lowercase hex SHA-256 of its leaf certificate and, once known, that of the
 /// leaf's public key, which later certificates of the same key match.
 @derive(Eq, Show)
@@ -58,88 +54,141 @@ pub enum Trust { Pinned { pin: Pin }, Roots { store: tls.TrustStore }, Unchecked
 
 priv fn failed(rule: tls.Rule) -> tls.Error { .Protocol { rule, at: .ClientHello } }
 
-priv fn error_of(f: Fault, at: tls.Phase) -> tls.Error {
-    match f.kind {
-        1 => {
-            // X509_V_ERR_*
-            let fault: tls.CertError = match f.code {
-                9 => .NotYetValid
-                10 => .Expired
-                62 | 64 => .NameMismatch
-                7 => .BadSignature
-                24 => .NotCa
-                25 => .PathLenExceeded
-                22 => .ChainTooDeep
-                26 => .ExtendedKeyUsage
-                32 => .KeyUsage
-                34 => .UnknownCriticalExtension
-                47 | 48 => .NameConstraints
-                _ => .UnknownIssuer
-            }
-            .Cert { fault, depth: 0 }
-        }
-        2 => .Alert { code: (f.code & 255).to_u8(), at }
-        _ => {
-            let rule: tls.Rule = match f.code {
-                1 => .BadRecord
-                2 => .BadRecordMac
-                3 => .VersionDowngrade
-                4 => .NoCommonSuite
-                5 => .NoCommonGroup
-                _ => .InternalError
-            }
-            .Protocol { rule, at }
-        }
+/// X509_V_ERR_*
+priv fn cert_error(code: i64) -> tls.Error {
+    let fault: tls.CertError = match code {
+        9 => .NotYetValid
+        10 => .Expired
+        62 | 64 => .NameMismatch
+        7 => .BadSignature
+        24 => .NotCa
+        25 => .PathLenExceeded
+        22 => .ChainTooDeep
+        26 => .ExtendedKeyUsage
+        32 => .KeyUsage
+        34 => .UnknownCriticalExtension
+        47 | 48 => .NameConstraints
+        _ => .UnknownIssuer
     }
+    .Cert { fault, depth: 0 }
 }
 
-/// The two halves a `tls.Conn` and a `tls.Server` carry hold the address of the native object: they are
-/// linear and stamped by their issuer, so nothing else reaches it, nor after it is freed.
+@derive(Copy)
+priv enum State { Shaking, Open, Ended, Broken }
+
+/// A connection. `std.hot` keeps it, for `check_pin` and `choose`, which AWS-LC calls with the `Ssl` alone.
+@derive(Copy)
+priv struct Link {
+    ssl: Ssl
+    /// A server's second certificate.
+    paired: Option<Ctx>
+    state: State = .Shaking
+    leaf: [u8; 32] = [0; 32]
+    /// The pinned server's key: the one given, then its own once it has shown a certificate.
+    key: Option<[u8; 32]> = .None
+    /// The server showed the pinned leaf itself.
+    matched: bool = false
+    mismatch: bool = false
+}
+
+@derive(Copy)
+priv struct Listener { current: Ctx, paired: Option<Ctx> }
+
+/// The two halves a `tls.Conn` and a `tls.Server` carry are the number of a `Link` or a `Listener` in
+/// `std.hot`, which answers nothing once it is freed.
 priv fn halves(raw: u64) -> (u32, u32) { ((raw & 0xffff_ffff).to_u32(), (raw >> 32).to_u32()) }
 priv fn whole(slot: u32, gen: u32) -> u64 { gen.to_u64() << 32 | slot.to_u64() }
 
-priv fn conn_of(c: tls.Conn, issuer: tls.Conn.Issuer) -> ConnPtr fails { tls.Error } {
+priv fn linked(raw: u64) -> Option<Link> { std.hot.try_with_box<Link, Link>(raw) { l => l } }
+priv fn keep(raw: u64, link: Link) { let _ = std.hot.try_with_box_mut<Link, ()>(raw) { mut l => l = link } }
+
+priv fn link_of(c: tls.Conn, issuer: tls.Conn.Issuer) -> (u64, Link) fails { tls.Error } {
     let .Some((slot, gen)) = c.parts(issuer) else { fail failed(.InternalError) }
-    ConnPtr { raw: whole(slot, gen) }
+    let .Some(link) = linked(whole(slot, gen)) else { fail failed(.InternalError) }
+    (whole(slot, gen), link)
 }
 
-priv fn minted(raw: u64, issuer: tls.Conn.Issuer) -> tls.Conn fails { tls.Error } {
-    if raw == 0 { fail failed(.IllegalParameter) }
+priv fn in_state(c: tls.Conn, issuer: tls.Conn.Issuer, ended: bool) -> bool {
+    let .Ok((_, link)) = try link_of(c, issuer) else { return false }
+    link.state is .Ended || !ended && link.state is .Open
+}
+
+priv fn minted(raw: Option<u64>, issuer: tls.Conn.Issuer) -> tls.Conn fails { tls.Error } {
+    let .Some(raw) = raw else { fail failed(.IllegalParameter) }
     let (slot, gen) = halves(raw)
     tls.Conn.mint(issuer, slot, gen)
 }
 
-priv fn take(c: ConnPtr, pending: u64, mut tx: Vec<u8>) needs { Native } {
-    if pending == 0 { return }
-    let start = tx.len()
-    tx.resize_u8(start + pending, 0)
-    let got = Native.take(c, mut tx.slice_mut(start, start + pending))
-    tx.truncate(start + got)
+/// Why AWS-LC gave up, from its last error. The connection serves no more.
+priv fn broken(raw: u64, move link: Link, at: tls.Phase) -> tls.Error needs { Native } {
+    link.state = .Broken
+    keep(raw, link)
+    let error = Native.err_last()
+    let reason = error & 0xfff
+    Native.err_clear()
+    if link.mismatch { return cert_error(50) }
+    if error >> 24 & 255 != LIB_SSL { return .Protocol { rule: .InternalError, at } }
+    // SSL_R_*: a refused certificate, then from 1000 what the other side said, by its TLS number.
+    if reason == 125 { return cert_error(Native.ssl_verdict(link.ssl).to_i64()) }
+    if reason >= 1000 { return .Alert { code: (reason - 1000 & 255).to_u8(), at } }
+    let rule: tls.Rule = match reason {
+        155 | 156 | 247 => .BadRecord
+        139 => .BadRecordMac
+        240 => .VersionDowngrade
+        184 => .NoCommonSuite
+        266 => .NoCommonGroup
+        _ => .InternalError
+    }
+    .Protocol { rule, at }
 }
 
-priv fn peer_of(c: ConnPtr) -> (tls.PeerInfo, tls.ServerPeer) needs { Native } {
-    let suite: u32 = 0
-    let group: u32 = 0
-    let scheme: u32 = 0
-    let chain: u32 = 0
+/// Moves to `tx` what the connection has to send; how much it was.
+priv fn take(ssl: Ssl, mut tx: Vec<u8>) -> u64 needs { Native } {
+    let .Some(out) = Native.ssl_out(ssl) else { return 0 }
+    let start = tx.len()
+    let len = std.num.min(Native.bio_len(.Some(out)), 0x7fff_ffff)
+    if len == 0 { return 0 }
+    tx.resize_u8(start + len, 0)
+    let got = Native.bio_read(out, mut tx.slice_mut(start, start + len), len.to_i32())
+    let got = if got > 0 { got.to_u64() } else { 0 }
+    tx.truncate(start + got)
+    got
+}
+
+priv fn peer_of(ssl: Ssl) -> (tls.PeerInfo, tls.ServerPeer) needs { Native } {
+    defer Native.err_clear()
+    // The name of a TLS 1.2 suite is that of the TLS 1.3 one with the same cipher.
+    let suite: tls.CipherSuite = match (if Native.ssl_cipher(ssl) is .Some(c) { Native.cipher_kind(c) } else { 0 }) {
+        NID_AES_128_GCM => .Aes128GcmSha256
+        NID_AES_256_GCM => .Aes256GcmSha384
+        _ => .ChaCha20Poly1305Sha256
+    }
+    let group = tls.Group.from_code(Native.ssl_group(ssl)) ?? .X25519
     let not_after: i64 = 0
+    let peer = Native.ssl_peer(ssl)
+    if peer is .Some(cert) { let _ = Native.time_out(Native.cert_to(cert), mut not_after) }
+    Native.cert_free(peer)
+    let chain = if Native.ssl_chain(ssl) is .Some(certs) { Native.stack_len(certs) } else { 0 }
+    let data: u64 = 0
+    let len: u32 = 0
+    Native.ssl_chosen(ssl, mut data, mut len)
+    // Its length is one byte in the handshake.
     let name = Vec.filled<u8>(255, 0)
-    let n = Native.info(c, mut suite, mut group, mut scheme, mut chain, mut not_after, mut name)
-    let alpn: Option<str> = if n == 0 { .None } else { .Some(std.text.from_utf8_lossy(name.view_of()[0..n])) }
-    let suite = tls.CipherSuite.from_code(suite.to_u16()) ?? .Aes128GcmSha256
-    let group = tls.Group.from_code(group.to_u16()) ?? .X25519
+    let alpn: Option<str> = if data == 0 || len == 0 || len > 255 { .None } else {
+        let _ = Native.copy(mut name, data, len.to_u64())
+        .Some(std.text.from_utf8_lossy(name.view_of()[0..len.to_u64()]))
+    }
     (
         tls.PeerInfo {
             suite, group, not_after,
             // A PKCS#1 signature, which TLS 1.2 still allows, has no name in `tls.SigScheme`.
-            scheme: tls.SigScheme.from_code(scheme.to_u16()) ?? .RsaPssRsaeSha256,
+            scheme: tls.SigScheme.from_code(Native.ssl_scheme(ssl)) ?? .RsaPssRsaeSha256,
             alpn: alpn.clone(),
             chain_len: std.num.min(chain, 255).to_u8(),
         },
         tls.ServerPeer { suite, group, alpn },
     )
 }
-
 priv fn address_of(name: tls.ServerName) -> (Vec<u8>, bool) {
     let out: Vec<u8> = []
     match name {
@@ -153,7 +202,200 @@ priv fn address_of(name: tls.ServerName) -> (Vec<u8>, bool) {
     (out, false)
 }
 
-priv fn connect(
+/// What a client checks of its server. A pin replaces everything else: the pinned leaf, or another of the
+/// same key. TLS itself checks that the server holds that key.
+priv enum Check { Pin { leaf: [u8; 32], key: Option<[u8; 32]> }, Roots { certs: Vec<Vec<u8>> }, Nothing }
+
+priv fn id_of(hex: str) -> Option<[u8; 32]> {
+    let .Ok(bytes) = try std.enc.hex_decode_vec(hex) else { return .None }
+    if bytes.len() != 32 { return .None }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = bytes[i] }
+    .Some(out)
+}
+
+priv fn pinned(leaf: str, key: str) -> Check fails { tls.Error } {
+    let .Some(id) = id_of(leaf) else { fail failed(.IllegalParameter) }
+    .Pin { leaf: id, key: id_of(key) }
+}
+
+priv fn context() -> Option<Ctx> needs { Native } {
+    let .Some(ctx) = Native.ctx_new(Native.tls()) else { return .None }
+    if Native.ctx_min_version(ctx, TLS_1_2) == 1 && Native.ctx_groups(ctx, [NID_X25519, NID_P256, NID_P384]) == 1
+        && Native.ctx_ciphers(ctx, c"ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305") == 1 {
+        // No session is resumed: neither tickets nor a cache.
+        let _ = Native.ctx_options(ctx, 0x4000)
+        let _ = Native.ctx_sessions(ctx, 0)
+        return .Some(ctx)
+    }
+    Native.ctx_free(.Some(ctx))
+    .None
+}
+
+/// Takes `link.paired`, and `link.ssl` is made here.
+priv fn link_new(ctx: Ctx, paired: Option<Ctx>, check: Check) -> Option<(u64, Ssl)> needs { Native } {
+    let ssl = Native.ssl_new(ctx)
+    let out = Native.bio_new(Native.bio_memory())
+    if ssl is .Some(s) && out is .Some(o) {
+        Native.ssl_set_out(s, o)
+        let link = Link { ssl: s, paired }
+        if check is .Pin { leaf, key } {
+            link.leaf = leaf
+            link.key = key
+        }
+        if std.hot.try_box_new_shared<Link>(link) is .Ok(raw) {
+            if Native.ssl_set_data(s, 0, raw) == 1 { return .Some((raw, s)) }
+            free(raw)
+            return .None
+        }
+    } else if out is .Some(o) { let _ = Native.bio_free(o) }
+    if ssl is .Some(s) { Native.ssl_free(s) }
+    Native.ctx_free(paired)
+    .None
+}
+
+priv fn free(raw: u64) needs { Native } {
+    let .Some(link) = std.hot.try_box_into_inner<Link>(raw) else { return }
+    Native.ssl_free(link.ssl)
+    Native.ctx_free(link.paired)
+}
+
+priv fn trust(ctx: Ctx, certs: Vec<Vec<u8>>) -> bool needs { Native } {
+    let .Some(store) = Native.store_new() else { return false }
+    for der in certs {
+        let buffer = Native.buffer_new(der, 0)
+        let cert: Option<Cert> = if buffer is .Some(b) { Native.buffer_cert(b) } else { .None }
+        if buffer is .Some(b) { Native.buffer_free(b) }
+        let added = cert is .Some(c) && Native.store_add(store, c) == 1
+        Native.cert_free(cert)
+        if !added {
+            Native.store_free(store)
+            return false
+        }
+    }
+    Native.ctx_trust(ctx, store)
+    true
+}
+
+/// A client's connection; none without a server's name. AWS-LC checks no name when it is empty, and takes
+/// one that starts with a dot for all its subdomains.
+priv fn connect(name: tls.ServerName, check: Check, alpn: [u8], now: std.time.Timestamp) -> Option<u64> needs { Native } {
+    defer Native.err_clear()
+    let (host, dns) = address_of(name)
+    let text: Option<Vec<u8>> = if dns { c_text(host) } else { .None }
+    if host.is_empty() || dns && (host[0] == 46 || text is .None) { return .None }
+    let .Some(ctx) = context() else { return .None }
+    defer Native.ctx_free(.Some(ctx))
+    if check is .Roots { certs } && !trust(ctx, certs) { return .None }
+    let .Some((raw, ssl)) = link_new(ctx, .None, check) else { return .None }
+    let ready = (!(text is .Some(t)) || Native.ssl_set_host(ssl, t) == 1) && (alpn.is_empty() || Native.ssl_offer(ssl, alpn) == 0)
+    match check {
+        .Pin { .. } => Native.ssl_check_by(ssl, 1, Native.checks_pin())
+        .Roots { .. } => {
+            let rules = Native.ssl_rules(ssl)
+            Native.rules_time(rules, now.ns / 1_000_000_000)
+            // X509_CHECK_FLAG_NEVER_CHECK_SUBJECT
+            Native.rules_flags(rules, 0x20)
+            ready = ready && (if dns { Native.rules_host(rules, host) } else { Native.rules_ip(rules, host) }) == 1
+            Native.ssl_check(ssl, 1, 0)
+        }
+        .Nothing => ()
+    }
+    if !ready {
+        free(raw)
+        return .None
+    }
+    Native.ssl_connects(ssl)
+    .Some(raw)
+}
+
+/// Called by AWS-LC for a pinned server's certificate: 0 accepts it, 1 refuses it with `alert`.
+@c_fn("cn_tls_check_pin")
+pub fn check_pin(ssl: u64, alert: std.ffi.MutPtr<u8>) -> i32 {
+    provide { std.Unsafe, Native } {
+        alert.write(42) // bad_certificate
+        let ssl = Ssl { raw: ssl }
+        let raw = Native.ssl_data(ssl, 0)
+        let .Some(link) = linked(raw) else { return 1 }
+        let peer = Native.ssl_peer(ssl)
+        let seen: Option<([u8; 32], [u8; 32])> = if peer is .Some(cert) { ids_of(cert) } else { .None }
+        Native.cert_free(peer)
+        if seen is .Some((id, key)) {
+            link.matched = equal(id, link.leaf)
+            if link.matched || link.key is .Some(known) && equal(key, known) {
+                link.key = .Some(key)
+                keep(raw, link)
+                return 0
+            }
+        }
+        link.mismatch = true
+        keep(raw, link)
+        1
+    }
+}
+
+/// Called by AWS-LC for each ClientHello, whose struct starts with the `Ssl`: 1 goes on, -1 ends the
+/// connection. Paired applications offer no ALPN protocol; browsers always offer one.
+@c_fn("cn_tls_choose")
+pub fn choose(hello: std.ffi.Ptr<u64>) -> i32 {
+    provide { std.Unsafe, Native } {
+        let ssl = Ssl { raw: hello.read() }
+        let .Some(link) = linked(Native.ssl_data(ssl, 0)) else { return 0 - 1 }
+        let data: u64 = 0
+        let len: u64 = 0
+        if link.paired is .Some(paired) && Native.hello_has(hello, 16, mut data, mut len) == 0 && Native.ssl_set_ctx(ssl, paired) is .None { return 0 - 1 }
+        1
+    }
+}
+
+priv fn identity(key: str, chain: str) -> Option<Ctx> needs { Native } {
+    let .Some(from) = bio_of(chain) else { return .None }
+    defer { let _ = Native.bio_free(from) }
+    let .Some(secret) = private_key(key) else { return .None }
+    defer Native.key_free(secret)
+    let .Some(ctx) = context() else { return .None }
+    let first = next_cert(from)
+    let ok = first is .Some(cert) && Native.ctx_cert(ctx, cert) == 1 && Native.ctx_key(ctx, secret) == 1 && Native.ctx_check(ctx) == 1
+    Native.cert_free(first)
+    while ok {
+        let .Some(cert) = next_cert(from) else { break }
+        ok = Native.ctx_chain(ctx, cert) == 1
+        Native.cert_free(.Some(cert))
+    }
+    // Reading stops at the end of the text (PEM_R_NO_START_LINE), and not at a damaged certificate.
+    if ok && Native.err_last() & 0xfff == 110 { return .Some(ctx) }
+    Native.ctx_free(.Some(ctx))
+    .None
+}
+
+priv fn listen(m: Material, issuer: tls.Conn.Issuer) -> tls.Server needs { Native } fails { Error } {
+    defer Native.err_clear()
+    let current = identity(m.key, m.chain)
+    Native.err_clear()
+    let paired: Option<Ctx> = if m.paired is .Some(chain) && !chain.is_empty() { identity(m.key, chain) } else { .None }
+    if current is .Some(ctx) && (paired is .Some(_) || (m.paired ?? "").is_empty()) {
+        Native.ctx_choose(ctx, Native.chooses())
+        if std.hot.try_box_new_shared<Listener>(Listener { current: ctx, paired }) is .Ok(raw) {
+            let (slot, gen) = halves(raw)
+            return tls.Server.mint(issuer, slot, gen)
+        }
+    }
+    Native.ctx_free(current)
+    Native.ctx_free(paired)
+    fail .Invalid("The TLS key and certificate do not go together")
+}
+
+priv fn accept_on(server: tls.Server, issuer: tls.Conn.Issuer) -> tls.Conn needs { Native } fails { tls.Error } {
+    defer Native.err_clear()
+    let .Some((slot, gen)) = server.parts(issuer) else { fail failed(.InternalError) }
+    let .Some(listener) = std.hot.try_with_box<Listener, Listener>(whole(slot, gen)) { l => l } else { fail failed(.InternalError) }
+    if listener.paired is .Some(ctx) && Native.ctx_share(ctx) != 1 { fail failed(.InternalError) }
+    let made = link_new(listener.current, listener.paired, .Nothing)
+    if made is .Some((_, ssl)) { Native.ssl_accepts(ssl) }
+    minted(if made is .Some((raw, _)) { .Some(raw) } else { .None }, issuer)?
+}
+
+priv fn connect_through(
     pin: Option<Pin>, learned: std.sync.Mutex<str>, issuer: tls.Conn.Issuer, server_name: tls.ServerName,
     roots: std.sync.Shared<tls.TrustStore>, alpn: [str], now: std.time.Timestamp,
 ) -> tls.Conn needs { Native } fails { tls.Error } {
@@ -163,47 +405,36 @@ priv fn connect(
         offered.push(proto.len().to_u8())
         offered.push_str(proto)
     }
-    let anchors: Vec<u8> = []
-    let wanted: Vec<u8> = []
-    if pin is .Some(p) {
+    let check: Check = if pin is .Some(p) {
         let known = std.sync.Mutex.with<str, str>(learned) { mut k => k.clone() }
-        let hex = "${p.leaf}${if known == "" { p.key } else { known }}"
-        wanted = std.enc.hex_decode_vec(hex) catch { _ => fail failed(.IllegalParameter) }
+        pinned(p.leaf, if known == "" { p.key } else { known })?
     } else {
         // Loaded again for each connection: a few milliseconds for Mozilla's list.
-        std.sync.Shared.with<tls.TrustStore, ()>(roots) { store =>
-            for anchor in store.anchors() { anchors.append_copy(anchor.der) }
-        }
+        .Roots { certs: std.sync.Shared.with<tls.TrustStore, Vec<Vec<u8>>>(roots) { store => anchors_of(store) } }
     }
-    let (host, dns) = address_of(server_name)
-    minted(Native.connect(host, dns, anchors, offered, wanted, true, now.ns / 1_000_000_000), issuer)?
+    minted(connect(server_name, check, offered, now), issuer)?
 }
 
+priv fn anchors_of(store: tls.TrustStore) -> Vec<Vec<u8>> { [anchor.der.clone() for anchor in store.anchors()] }
+
 priv fn connect_to(issuer: tls.Conn.Issuer, server_name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn needs { Native } fails { tls.Error } {
-    let offered: Vec<u8> = []
-    let anchors: Vec<u8> = []
-    let wanted: Vec<u8> = []
-    let check = true
-    match trust {
-        .Pinned { pin } => wanted = std.enc.hex_decode_vec("${pin.leaf}${pin.key}") catch { _ => fail failed(.IllegalParameter) },
-        .Roots { store } => for anchor in store.anchors() { anchors.append_copy(anchor.der) },
-        .Unchecked => check = false,
+    let check: Check = match trust {
+        .Pinned { pin } => pinned(pin.leaf, pin.key)?
+        .Roots { store } => .Roots { certs: anchors_of(store) }
+        .Unchecked => .Nothing
     }
-    if wanted.is_empty() {
+    let offered: Vec<u8> = []
+    if !(trust is .Pinned { .. }) {
         offered.push(8u8)
         offered.push_str("http/1.1")
     }
-    let (host, dns) = address_of(server_name)
-    minted(Native.connect(host, dns, anchors, offered, wanted, check, now.ns / 1_000_000_000), issuer)?
+    minted(connect(server_name, check, offered, now), issuer)?
 }
 
-priv fn key_seen(c: tls.Conn, issuer: tls.Conn.Issuer) -> Option<str> needs { Native } {
-    let .Some((slot, gen)) = c.parts(issuer) else { return .None }
-    let key = Vec.filled<u8>(32, 0)
-    if !Native.learned(ConnPtr { raw: whole(slot, gen) }, mut key) { return .None }
-    .Some(std.enc.hex_str(key))
+priv fn key_seen(c: tls.Conn, issuer: tls.Conn.Issuer) -> Option<str> {
+    let .Ok((_, link)) = try link_of(c, issuer) else { return .None }
+    if link.matched && !(link.state is .Shaking) && link.key is .Some(key) { .Some(std.enc.hex_str(key)) } else { .None }
 }
-
 /// `pin` replaces every other check of the servers this layer connects to: dates, names and roots.
 /// Another server is then refused as `tls.CertError.UnknownIssuer`. Without a pin, the roots given to
 /// each connection decide, `Mozilla`'s when the program provides that layer.
@@ -211,12 +442,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
     let issuer: tls.Conn.Issuer = tls.Conn.Issuer.next()
     let learned: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
 
-    fn serve(m: Material) -> tls.Server fails { Error } {
-        let raw = Native.server_new(m.key, m.chain, m.paired ?? "")
-        if raw == 0 { fail .Invalid("The TLS key and certificate do not go together") }
-        let (slot, gen) = halves(raw)
-        tls.Server.mint(issuer, slot, gen)
-    }
+    fn serve(m: Material) -> tls.Server fails { Error } { listen(m, issuer)? }
 
     fn learned_key() -> Option<str> {
         let key = std.sync.Mutex.with<str, str>(learned) { mut k => k.clone() }
@@ -235,7 +461,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         _seed: [u8; 32],
         now: std.time.Timestamp,
     ) -> tls.Conn fails { tls.Error } {
-        connect(pin, learned, issuer, server_name, roots, alpn, now)?
+        connect_through(pin, learned, issuer, server_name, roots, alpn, now)?
     }
 
     /// `Endpoint.serve` instead: `tls.ServerConfig` reads keys with Blood's own code.
@@ -244,10 +470,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         fail tls.Error.Disabled
     }
 
-    fn accept(server: tls.Server, _seed: [u8; 32]) -> tls.Conn fails { tls.Error } {
-        let .Some((slot, gen)) = server.parts(issuer) else { fail failed(.InternalError) }
-        minted(Native.accept(ServerPtr { raw: whole(slot, gen) }), issuer)?
-    }
+    fn accept(server: tls.Server, _seed: [u8; 32]) -> tls.Conn fails { tls.Error } { accept_on(server, issuer)? }
 
     fn close_server(move server: tls.Server) { do_close_server(move server, issuer) }
 
@@ -257,18 +480,11 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
 
     fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } { do_seal_pair(c, head, body, mut tx, issuer)? }
 
-    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut _tx: Vec<u8>) fails { tls.Error } {
-        let why = Fault { kind: 0, code: 0 }
-        if Native.update(conn_of(c, issuer)?, request is .Requested, mut why) < 0 { fail error_of(why, .Connected) }
-    }
+    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut _tx: Vec<u8>) fails { tls.Error } { do_update(c, request is .Requested, issuer)? }
 
-    fn is_alive(c: tls.Conn) -> bool {
-        c.parts(issuer) is .Some((slot, gen)) && Native.is_open(ConnPtr { raw: whole(slot, gen) })
-    }
+    fn is_alive(c: tls.Conn) -> bool { in_state(c, issuer, false) }
 
-    fn peer_closed(c: tls.Conn) -> bool {
-        c.parts(issuer) is .Some((slot, gen)) && Native.is_ended(ConnPtr { raw: whole(slot, gen) })
-    }
+    fn peer_closed(c: tls.Conn) -> bool { in_state(c, issuer, true) }
 
     fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool { do_close_notify(move c, mut tx, issuer) }
 
@@ -280,12 +496,7 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
     let issuer: tls.Conn.Issuer = tls.Conn.Issuer.next()
     let learned: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
 
-    fn serve(m: Material) -> tls.Server fails { Error } {
-        let raw = Native.server_new(m.key, m.chain, m.paired ?? "")
-        if raw == 0 { fail .Invalid("The TLS key and certificate do not go together") }
-        let (slot, gen) = halves(raw)
-        tls.Server.mint(issuer, slot, gen)
-    }
+    fn serve(m: Material) -> tls.Server fails { Error } { listen(m, issuer)? }
 
     fn learned_key() -> Option<str> {
         let key = std.sync.Mutex.with<str, str>(learned) { mut k => k.clone() }
@@ -304,7 +515,7 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
         _seed: [u8; 32],
         now: std.time.Timestamp,
     ) -> tls.Conn fails { tls.Error } {
-        connect(.None, learned, issuer, server_name, roots, alpn, now)?
+        connect_through(.None, learned, issuer, server_name, roots, alpn, now)?
     }
 
     /// `Endpoint.serve` instead: `tls.ServerConfig` reads keys with Blood's own code.
@@ -313,10 +524,7 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
         fail tls.Error.Disabled
     }
 
-    fn accept(server: tls.Server, _seed: [u8; 32]) -> tls.Conn fails { tls.Error } {
-        let .Some((slot, gen)) = server.parts(issuer) else { fail failed(.InternalError) }
-        minted(Native.accept(ServerPtr { raw: whole(slot, gen) }), issuer)?
-    }
+    fn accept(server: tls.Server, _seed: [u8; 32]) -> tls.Conn fails { tls.Error } { accept_on(server, issuer)? }
 
     fn close_server(move server: tls.Server) { do_close_server(move server, issuer) }
 
@@ -326,18 +534,11 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
 
     fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } { do_seal_pair(c, head, body, mut tx, issuer)? }
 
-    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut _tx: Vec<u8>) fails { tls.Error } {
-        let why = Fault { kind: 0, code: 0 }
-        if Native.update(conn_of(c, issuer)?, request is .Requested, mut why) < 0 { fail error_of(why, .Connected) }
-    }
+    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut _tx: Vec<u8>) fails { tls.Error } { do_update(c, request is .Requested, issuer)? }
 
-    fn is_alive(c: tls.Conn) -> bool {
-        c.parts(issuer) is .Some((slot, gen)) && Native.is_open(ConnPtr { raw: whole(slot, gen) })
-    }
+    fn is_alive(c: tls.Conn) -> bool { in_state(c, issuer, false) }
 
-    fn peer_closed(c: tls.Conn) -> bool {
-        c.parts(issuer) is .Some((slot, gen)) && Native.is_ended(ConnPtr { raw: whole(slot, gen) })
-    }
+    fn peer_closed(c: tls.Conn) -> bool { in_state(c, issuer, true) }
 
     fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool { do_close_notify(move c, mut tx, issuer) }
 
@@ -346,70 +547,154 @@ pub layer Open: tls.Tls, Endpoint needs { Native } {
 
 priv fn do_close_server(move server: tls.Server, issuer: tls.Conn.Issuer) needs { Native } {
     match server.into_parts(issuer) {
-        .Ok((slot, gen)) => Native.server_free(ServerPtr { raw: whole(slot, gen) })
+        .Ok((slot, gen)) => if std.hot.try_box_into_inner<Listener>(whole(slot, gen)) is .Some(l) {
+            Native.ctx_free(.Some(l.current))
+            Native.ctx_free(l.paired)
+        }
         .Err(foreign) => tls.Server.abandon(move foreign)
     }
 }
 
+/// How much of `rx` is whole records: `tls.io` finds the next record at the start of what is left. A header
+/// no record can have is given as it is, for the connection to refuse.
+priv fn records(rx: [u8]) -> u64 {
+    let at: u64 = 0
+    while rx.len() - at >= 5 {
+        let size = rx[at + 3].to_u64() << 8 | rx[at + 4].to_u64()
+        // SSL3_RT_MAX_ENCRYPTED_LENGTH
+        if rx[at] < 20 || rx[at] > 23 || rx[at + 1] != 3 || size > 16704 { return rx.len() }
+        if rx.len() - at - 5 < size { break }
+        at += 5 + size
+    }
+    at
+}
+
+/// Lends `rx` to the connection, until `reclaim`.
+priv fn lend(ssl: Ssl, rx: [u8]) -> bool needs { Native } {
+    let .Some(from) = bio_of(rx) else { return false }
+    Native.ssl_set_in(ssl, .Some(from))
+    // At its end: nothing yet, and not the end of the connection.
+    Native.bio_end(from, 0 - 1) == 1
+}
+
+/// How much of what was lent is left.
+priv fn reclaim(ssl: Ssl) -> u64 needs { Native } {
+    let left = Native.bio_len(Native.ssl_in(ssl))
+    Native.ssl_set_in(ssl, .None)
+    left
+}
+
+const WANT_READ: i32 = 2
+const ZERO_RETURN: i32 = 6
+
 priv fn do_step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>, issuer: tls.Conn.Issuer, learned: std.sync.Mutex<str>) -> tls.Step needs { Native } fails { tls.Error } {
-    let ptr = conn_of(c, issuer)?
-    let used: u64 = 0
-    let pending: u64 = 0
-    let why = Fault { kind: 0, code: 0 }
-    let result = Native.step(ptr, rx, mut used, mut pending, mut why)
-    if result == -2 { fail failed(.InternalError) }
-    rx.consume(used)
-    take(ptr, pending, mut tx)
-    let key = Vec.filled<u8>(32, 0)
-    if result == 2 && Native.learned(ptr, mut key) {
+    let (raw, link) = link_of(c, issuer)?
+    if !(link.state is .Shaking) { fail failed(.InternalError) }
+    let ssl = link.ssl
+    Native.err_clear()
+    let len = records(rx)
+    let answer: i32 = 0
+    let waits = false
+    if lend(ssl, rx.view_of()[0..len]) {
+        answer = Native.ssl_handshake(ssl)
+        waits = answer != 1 && Native.ssl_error(ssl, answer) == WANT_READ
+    }
+    rx.consume(len - reclaim(ssl))
+    let _ = take(ssl, mut tx)
+    // `check_pin` may have written to it.
+    let link = linked(raw) ?? link
+    if waits {
+        Native.err_clear()
+        return .NeedMore
+    }
+    if answer != 1 { fail broken(raw, link, .ServerHello) }
+    Native.err_clear()
+    link.state = .Open
+    keep(raw, link)
+    if link.matched && link.key is .Some(key) {
         let found = std.enc.hex_str(key)
         std.sync.Mutex.with<str, ()>(learned) { mut k => k = found }
     }
-    if result == 1 { return .NeedMore }
-    if result != 2 { fail error_of(why, .ServerHello) }
-    let (server, client) = peer_of(ptr)
+    let (server, client) = peer_of(ssl)
     if server.chain_len > 0 { .Established { peer: server } } else { .ServerEstablished { peer: client } }
 }
 
 priv fn do_open_record(c: tls.Conn, mut rx: Vec<u8>, mut plain: Vec<u8>, mut tx: Vec<u8>, issuer: tls.Conn.Issuer) -> tls.Opened needs { Native } fails { tls.Error } {
-    let ptr = conn_of(c, issuer)?
-    let got: u64 = 0
-    let used: u64 = 0
-    let pending: u64 = 0
-    let why = Fault { kind: 0, code: 0 }
+    let (raw, link) = link_of(c, issuer)?
+    if link.state is .Ended { return .PeerClosed }
+    if !(link.state is .Open) { fail .Protocol { rule: .InternalError, at: .Connected } }
+    let ssl = link.ssl
+    Native.err_clear()
+    let len = records(rx)
     let start = plain.len()
     plain.resize_u8(start + 16384, 0)
-    let result = Native.open(ptr, rx, mut plain.slice_mut(start, start + 16384), mut got, mut used, mut pending, mut why)
-    plain.truncate(start + got)
-    if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
-    rx.consume(used)
-    take(ptr, pending, mut tx)
-    match result {
-        1 => .NeedMore
-        3 => .Data
-        5 => .PeerClosed
-        _ => fail error_of(why, .Connected)
+    let got: i32 = 0
+    let why: i32 = 0
+    if lend(ssl, rx.view_of()[0..len]) {
+        got = Native.ssl_read(ssl, mut plain.slice_mut(start, start + 16384), 16384)
+        if got <= 0 { why = Native.ssl_error(ssl, got) }
     }
+    plain.truncate(start + (if got > 0 { got.to_u64() } else { 0 }))
+    rx.consume(len - reclaim(ssl))
+    let _ = take(ssl, mut tx)
+    if got <= 0 && why != WANT_READ && why != ZERO_RETURN { fail broken(raw, link, .Connected) }
+    Native.err_clear()
+    if got > 0 { return .Data }
+    if why == WANT_READ { return .NeedMore }
+    link.state = .Ended
+    keep(raw, link)
+    .PeerClosed
 }
 
+priv fn send(ssl: Ssl, data: [u8]) -> bool needs { Native } {
+    let at: u64 = 0
+    while at < data.len() {
+        let len = std.num.min(data.len() - at, 1 << 20)
+        let wrote = Native.ssl_write(ssl, data[at..at + len], len.to_i32())
+        if wrote <= 0 { return false }
+        at += wrote.to_u64()
+    }
+    true
+}
+
+/// Writing stays possible once the peer has closed its side.
 priv fn do_seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>, issuer: tls.Conn.Issuer) needs { Native } fails { tls.Error } {
-    let ptr = conn_of(c, issuer)?
-    let pending: u64 = 0
-    let why = Fault { kind: 0, code: 0 }
-    let result = Native.seal(ptr, head, body, mut pending, mut why)
-    if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
-    take(ptr, pending, mut tx)
-    if result < 0 { fail error_of(why, .Connected) }
+    let (raw, link) = link_of(c, issuer)?
+    if !(link.state is .Open || link.state is .Ended) { fail .Protocol { rule: .InternalError, at: .Connected } }
+    Native.err_clear()
+    let done = if !head.is_empty() && !body.is_empty() && head.len() + body.len() <= 16384 {
+        // One record instead of two.
+        let both = head.to_vec()
+        both.append_copy(body.to_vec())
+        send(link.ssl, both)
+    } else { send(link.ssl, head) && send(link.ssl, body) }
+    let _ = take(link.ssl, mut tx)
+    if !done { fail broken(raw, link, .Connected) }
+    Native.err_clear()
 }
 
+/// The new key's record leaves with the next bytes sealed. TLS 1.2 has none.
+priv fn do_update(c: tls.Conn, both: bool, issuer: tls.Conn.Issuer) needs { Native } fails { tls.Error } {
+    let (raw, link) = link_of(c, issuer)?
+    if !(link.state is .Open) { fail .Protocol { rule: .InternalError, at: .Connected } }
+    Native.err_clear()
+    if Native.ssl_version(link.ssl) == TLS_1_3 && Native.ssl_update(link.ssl, if both { 1 } else { 0 }) != 1 { fail broken(raw, link, .Connected) }
+    Native.err_clear()
+}
+
+/// False when the connection cannot say it ends.
 priv fn do_close_notify(move c: tls.Conn, mut tx: Vec<u8>, issuer: tls.Conn.Issuer) -> bool needs { Native } {
     match c.into_parts(issuer) {
         .Ok((slot, gen)) => {
-            let ptr = ConnPtr { raw: whole(slot, gen) }
-            let pending = Native.shutdown(ptr)
-            take(ptr, pending, mut tx)
-            Native.free(ptr)
-            pending > 0
+            let raw = whole(slot, gen)
+            let said: u64 = 0
+            if linked(raw) is .Some(link) && (link.state is .Open || link.state is .Ended) {
+                let _ = Native.ssl_shutdown(link.ssl)
+                Native.err_clear()
+                said = take(link.ssl, mut tx)
+            }
+            free(raw)
+            said > 0
         }
         .Err(foreign) => {
             tls.Conn.abandon(move foreign)
@@ -420,7 +705,7 @@ priv fn do_close_notify(move c: tls.Conn, mut tx: Vec<u8>, issuer: tls.Conn.Issu
 
 priv fn do_close(move c: tls.Conn, issuer: tls.Conn.Issuer) needs { Native } {
     match c.into_parts(issuer) {
-        .Ok((slot, gen)) => Native.free(ConnPtr { raw: whole(slot, gen) })
+        .Ok((slot, gen)) => free(whole(slot, gen))
         .Err(foreign) => tls.Conn.abandon(move foreign)
     }
 }

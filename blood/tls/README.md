@@ -59,8 +59,8 @@ bound.run_tls(server)?
 
 ## Sources
 
-- `package.blood` pins the AWS-LC 5.19.0 archives of `tls.awslc`, by the same hashes. `native.c` is the
-  only code between them and Blood; `folder.c` makes the keys' folder private.
-- `roots.c` is Mozilla's list as published by curl. To update it: download
+- `package.blood` pins the AWS-LC 5.19.0 archives of `tls.awslc`, by the same hashes. `awslc.blood`
+  declares what is called in them: read its head before adding a call.
+- `roots.blood` is Mozilla's list as published by curl. To update it: download
   `https://curl.se/ca/cacert.pem`, check it against `cacert.pem.sha256`, run `roots.ps1`.
 - The HTTPS tests need `openssl` and `curl`; on Windows, those of Git.

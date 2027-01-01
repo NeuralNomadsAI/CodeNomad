@@ -1,5 +1,5 @@
-/// TLS, certificates and cryptography on AWS-LC: the archives `tls.awslc` pins, through a shim that
-/// also covers what `tls.awslc` and `crypto.awslc` leave out. `README.md` says what.
+/// TLS, certificates and cryptography on AWS-LC: the archives `tls.awslc` pins, called directly,
+/// without C of ours. `README.md` says what.
 Package {
     name: "cn.tls"
     caps: [.Clock, .Fs, .Random]
@@ -7,7 +7,7 @@ Package {
     deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
     test_deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     ffi: Ffi {
-        symbols: ["cn_tls_*"]
+        symbols: ["anomaly_awslc_*", "cn_tls_*", "memcpy", "chmod", "GetFileAttributesW", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "SetFileSecurityW", "LocalFree"]
         archives: [
             Archive {
                 target: "linux-x64"
@@ -51,8 +51,6 @@ Package {
             },
         ]
         common: Link {
-            c_sources: ["native.c", "folder.c", "roots.c"]
-            c_flags: ["-std=c17", "-O2", "-Wall", "-Wextra"]
             libs: ["anomaly_awslc_ssl", "anomaly_awslc_crypto"]
         }
         linux: Link { libs: ["dl"], ld_flags: ["-pthread"] }

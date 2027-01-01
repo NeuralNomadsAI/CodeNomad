@@ -1,0 +1,86 @@
+/// What a connection refuses before it is one.
+namespace cn.tls
+
+/// Leaves `share` percent of `bytes`, and gives the rest.
+priv fn cut(mut bytes: Vec<u8>, share: u64) -> Vec<u8> {
+    let at = bytes.len() * share / 100
+    let rest = bytes.view_of()[at..bytes.len()].to_vec()
+    bytes.truncate(at)
+    rest
+}
+
+test "a handshake cut short is never a connection, and a damaged one ends it" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("cn-tls-cut")?
+        defer temp.close_quiet()
+        let made = material(settings(temp.path(), ""))?
+        let store = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.new())
+        defer std.sync.Shared.release<tls.TrustStore>(move store)
+        provide { Live(.Some(pin_of(made.chain)?)) } {
+            let server = Endpoint.serve(made)?
+            defer tls.Tls.close_server(move server)
+            for share in [0u64, 1, 50, 99] {
+                let there = tls.Tls.accept(server, [0; 32])?
+                defer tls.Tls.close(move there)
+                let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [0; 32], std.sys.Clock.wall())?
+                defer tls.Tls.close(move here)
+                let up: Vec<u8> = []
+                let down: Vec<u8> = []
+                let plain: Vec<u8> = []
+                assert tls.Tls.step(here, mut down, mut up)? is .NeedMore
+
+                let rest = cut(mut up, share)
+                assert tls.Tls.step(there, mut up, mut down)? is .NeedMore && down.is_empty() && !tls.Tls.is_alive(there)
+                up.append_copy(rest)
+                assert tls.Tls.step(there, mut up, mut down)? is .NeedMore && !down.is_empty() && !tls.Tls.is_alive(there)
+
+                let rest = cut(mut down, share)
+                assert tls.Tls.step(here, mut down, mut up)? is .NeedMore && !tls.Tls.is_alive(here)
+                assert (try tls.Tls.open_record(here, mut down, mut plain, mut up)) is .Err(tls.Error.Protocol { .. })
+                assert (try tls.Tls.seal_pair(here, [], [1], mut up)) is .Err(tls.Error.Protocol { .. })
+
+                let last = rest.len() - 1
+                rest[last] = rest[last] ^ 1
+                down.append_copy(rest)
+                assert (try tls.Tls.step(here, mut down, mut up)) is .Err(tls.Error.Protocol { rule: .BadRecordMac, .. })
+                assert !tls.Tls.is_alive(here) && Endpoint.key_of(here) is .None && plain.is_empty()
+            }
+        }
+    }
+}
+
+test "a protocol name TLS cannot carry is refused, and a server may refuse those offered" {
+    provide { std.sys.Host, Native, Live(.None) } {
+        let store = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.new())
+        defer std.sync.Shared.release<tls.TrustStore>(move store)
+        for name in ["", "x".repeat(256)] {
+            let refused = try {
+                tls.Tls.close(tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [name.clone()], [], [0; 32], std.sys.Clock.wall())?)
+                false
+            } catch { tls.Error.Protocol { rule: .IllegalParameter, .. } => true, _ => ? }
+            assert refused
+        }
+        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, ["x".repeat(255)], [], [0; 32], std.sys.Clock.wall())?
+        defer tls.Tls.close(move here)
+        // The alert `no_application_protocol`.
+        let down: Vec<u8> = [21, 3, 3, 0, 2, 2, 120]
+        let up: Vec<u8> = []
+        assert (try tls.Tls.step(here, mut down, mut up)) is .Err(tls.Error.Alert { code: 120, .. })
+        assert !tls.Tls.is_alive(here)
+    }
+}
+
+test "a certificate not valid yet, or for another address, is refused" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("cn-tls-early")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let m = material(settings(dir, ""))?
+        let ca = file(dir, "ca-cert.pem")?
+        assert refusal(m, ca, "127.0.0.2", ["h2"])? is .Some(.NameMismatch)
+        // It starts in ten days.
+        m.chain = sign_leaf(dir, 40)?
+        m.paired = .None
+        assert refusal(m, ca, "localhost", [])? is .Some(.NotYetValid)
+    }
+}
