@@ -9,3 +9,17 @@ test "the tokens are read again once OpenCode is followed again" {
     event(mut s, cx, p, .Server { topic: "instance.eventStatus", workspace: "ws_1", data }, mut fx)
     assert fx.jobs.any({ j => j is .Record { .. } })
 }
+
+test "the tokens follow what OpenCode 2 reports of the conversation shown" {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }
+    let cases = [("session.usage.updated", "ses_1", true), ("session.execution.succeeded", "ses_1", true), ("session.usage.updated", "ses_2", false), ("session.execution.started", "ses_1", false)]
+    for (kind, session, read) in cases {
+        let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }) }
+        let fx = cn.app.Fx.new<Msg, Job>()
+        let data = std.json.Value.parse("{\"event\":{\"type\":\"$kind\",\"data\":{\"sessionID\":\"$session\"}}}") ?? .Null
+        event(mut s, cx, p, .Server { topic: "instance.event", workspace: "ws_1", data }, mut fx)
+        let asked = fx.jobs.any({ j => j is .Record { .. } })
+        assert asked == read
+    }
+}

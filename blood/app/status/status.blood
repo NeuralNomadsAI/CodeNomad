@@ -272,9 +272,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
 
 /// A server event is either one of CodeNomad's own or a wrapped OpenCode event.
 priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
-    let name = if topic == "instance.event" { (cn.client.str_at(data, "event.type") ?? "").to_owned() } else { topic.clone() }
+    let sent = if topic == "instance.event" { (cn.client.str_at(data, "event.type") ?? "").to_owned() } else { topic.clone() }
+    // OpenCode 2 has no `session.idle`: these end a turn.
+    let name: str = if sent == "session.execution.succeeded" || sent == "session.execution.failed" || sent == "session.execution.interrupted" { "session.idle" } else { sent }
     let props: view std.json.Value = if topic == "instance.event" && cn.client.at(data, "event.data") is .Some(d) { d } else { data }
-    if p.session is .Some(id) && cn.client.str_at(props, "sessionID") is .Some(at) && id == at && (name == "session.idle" || name == "session.updated") {
+    if p.session is .Some(id) && cn.client.str_at(props, "sessionID") is .Some(at) && id == at && (name == "session.usage.updated" || name == "session.idle") {
         record(mut s, p, mut fx)
     }
     goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
