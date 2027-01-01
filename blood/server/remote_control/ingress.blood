@@ -21,24 +21,21 @@ pub fn serve_ingress(app: cn.server.App, listener: std.os.Fd, origin: str, stop:
     defer { std.sys.Poll.close(mut poller) catch { _ => {} } }
     std.sys.Poll.register(mut poller, listener.borrow().raw_fd(), INGRESS_WIRE, std.sys.Interest.of(.Readable)) ?? return
     let inbox = std.sync.Channel.unbounded<std.os.Fd>()
-    let open = std.sync.Atomic.new(0u64)
     let events: Vec<std.sys.PollEvent> = []
     scope {
         let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         while !stop.is_set() && !app.stops() {
-            let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000)) ?? 0u64
-            while true {
-                let .Ok(fd) = move try std.sys.Net.accept_nonblocking(listener) else { break }
-                // ponytail: 64 at once, from the pool every connection shares.
-                if open.load(.Acquire) >= 64 { std.sys.Net.close_quiet(move fd); continue }
-                match move inbox.send(move fd) {
-                    .Ok(_) => {
-                        let _ = open.fetch_add(1, .AcqRel)
-                        crew.push_linear(fork { serve_one(app, inbox, origin, stop, open) })
-                    }
-                    .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
-                    .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
-                }
+            crew = cn.server.reaped(move crew)
+            // ponytail: 64 at once, from the pool every connection shares. As on every listener, the next one waits.
+            if crew.len_linear() >= 64 { let _ = app.pause(20_000_000); continue }
+            let .Ok(fd) = move try std.sys.Net.accept_nonblocking(listener) else {
+                let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000)) ?? 0u64
+                continue
+            }
+            match move inbox.send(move fd) {
+                .Ok(_) => crew.push_linear(fork { serve_one(app, inbox, origin, stop) }),
+                .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+                .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
             }
         }
         for t in move crew { t.join_ok() }
@@ -46,12 +43,9 @@ pub fn serve_ingress(app: cn.server.App, listener: std.os.Fd, origin: str, stop:
     inbox.close_drain({ move fd => std.sys.Net.close_quiet(move fd) })
 }
 
-priv fn serve_one(
-    app: cn.server.App, inbox: std.sync.Channel<std.os.Fd>, origin: str, stop: std.sync.WaitFlag, open: std.sync.Atomic<u64>,
-)
+priv fn serve_one(app: cn.server.App, inbox: std.sync.Channel<std.os.Fd>, origin: str, stop: std.sync.WaitFlag)
     needs { cn.server.Machine }
 {
-    defer { let _ = open.fetch_sub(1, .AcqRel) }
     let fd = inbox.recv() ?? return
     let channel = cn.server.Channel { origin: origin.clone(), origins: [origin.clone()], ingress: true, proxied: [] }
     cn.server.serve_tunnel(app, move fd, channel, stop)

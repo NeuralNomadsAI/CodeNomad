@@ -326,7 +326,8 @@ fn snapshot(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine 
             w.object({ mut w => write_request(mut w, found); w.field_array("devices", { mut _w => () }) })
         },
         .Device { id, epoch } => {
-            let ch = ex.channel ?? fail .Unauthorized
+            let ch = (ex.channel ?? fail .Unauthorized).clone()
+            if !approves(app, .Some(ch.clone())) { fail .Unavailable }
             let t = begin(app, true) catch { _ => fail .Unavailable }
             let doc = t.doc.clone()
             t.leave(app)
@@ -346,7 +347,8 @@ fn snapshot(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine 
 /// Accepts the waiting request with the code its device shows, or refuses it.
 fn decide(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Trouble } {
     let doc = ex.json_body(1024) catch { r => fail .Said { refusal: r } }
-    let id = (text_at(doc, "id") ?? fail invalid()).lower()
+    let asked = std.Uuid.parse(text_at(doc, "id") ?? fail invalid()) catch { _ => fail invalid() }
+    let id = asked.text()
     let code: Option<str> = match text_at(doc, "action") ?? "" {
         "approve" => { if !only(doc, ["action", "id", "code"]) { fail invalid() }; .Some(text_at(doc, "code") ?? fail invalid()) },
         "refuse" => { if !only(doc, ["action", "id"]) { fail invalid() }; .None },

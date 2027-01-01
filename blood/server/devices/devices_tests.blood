@@ -69,6 +69,8 @@ fn claimed(app: cn.server.App, on: str, proof: str) -> cn.server.Answer needs { 
 fn decided(app: cn.server.App, on: str, who: (str, str), action: str, code: str) -> cn.server.Answer needs { cn.server.Machine } {
     let headers: Vec<(str, str)> = if on.is_empty() { [] } else { [who.clone()] }
     let id = at(from(app, LOCAL, "GET $ROOT", [], ""), "pending.id")
+    // Nothing pending: an id that names no request.
+    if id.len() != 36 { id = "00000000-0000-0000-0000-000000000000" }
     from(app, on, "POST $ROOT/decision", headers, if code.is_empty() { "{\"action\":\"$action\",\"id\":\"$id\"}" } else { "{\"action\":\"$action\",\"id\":\"$id\",\"code\":\"$code\"}" })
 }
 
@@ -315,6 +317,11 @@ test "a new device is accepted by the code it shows, on its own address" {
         assert at(from(app, ONE, "GET $ROOT", [other.clone()], ""), "pending") == "null"
         assert decided(app, ONE, other, "approve", code).status == 410
         assert from(app, TUNNEL, "POST $ROOT/decision", [], "{}").status == 401
+        assert from(app, TUNNEL, "POST $ROOT/decision", [owner_.clone()], "{\"action\":\"refuse\",\"id\":\"x\"}").status == 422
+        // A tunnel that is reconnecting serves no request.
+        set_tunnel(app, .Some(TUNNEL), false)
+        assert at(from(app, TUNNEL, "GET $ROOT", [owner_.clone()], ""), "code") == "approval_unavailable"
+        set_tunnel(app, .Some(TUNNEL), true)
         assert at(claimed(app, TUNNEL, proof), "state") == "pending"
         assert claimed(app, ONE, proof).status == 410
         assert claimed(app, TUNNEL, code).status == 410

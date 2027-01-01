@@ -84,7 +84,7 @@ fn listen(app: App, local: std.os.Fd, remote: Option<host.Https>) needs { Machin
 
 fn close_poller(mut p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
 
-fn reaped(move crew: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
+pub fn reaped(move crew: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
     let left = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
     for t in move crew { if t.is_finished() { t.join_ok() } else { left.push_linear(move t) } }
     left
