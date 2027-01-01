@@ -50,7 +50,8 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                                 v.col("dock", ui.Box {}) { mut v => draw_area(a, w.tab, .Agent, mut v) }
                                 v.col("prompt", ui.Box {}) { mut v => draw_area(a, w.tab, .Composer, mut v) }
                             }
-                            rail(a, w, v.width() - (docked[0] ?? 0.0) - (docked[1] ?? 0.0) >= cn.app.timeline.MIN_CONVERSATION_W, mut v)
+                            // A preview hides the conversation the rail maps.
+                            rail(a, w, a.conversation_area(w.tab) != .Preview && v.width() - (docked[0] ?? 0.0) - (docked[1] ?? 0.0) >= cn.app.timeline.MIN_CONVERSATION_W, mut v)
                         }
                     }
                     if docked[1] is .Some(width) && w.panels.over != .Some(.Right) {
