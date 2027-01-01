@@ -1,0 +1,52 @@
+/// Lines of a file, taken when they are mentioned: `@src/a.rs#3-7` becomes `[./src/a.rs#3-7]`, and they go along.
+namespace cn.app.composer
+
+@derive(Copy, Eq, Show)
+pub enum LinesError { Binary, Range, TooLarge, Unreadable }
+
+pub struct Lines { path: str, a: u64, z: u64 }
+
+pub fn Lines.name(l: Lines) -> str { if l.a == l.z { "${l.path}#${l.a}" } else { "${l.path}#${l.a}-${l.z}" } }
+
+/// Lines `a` to `z`, both counted from 1 and included, with the line endings between them.
+pub fn cut_lines(bytes: [u8], a: u64, z: u64) -> str fails { LinesError } {
+    let whole = std.bytes.to_str(bytes) catch { _ => fail .Binary }
+    if whole.contains("\0") { fail .Binary }
+    let at: u64 = if whole.starts_with("\u{feff}") { 3 } else { 0 }
+    let from: Option<u64> = .None
+    let n = 1u64
+    while at < whole.len() {
+        let next = std.text.find_sub_in(whole, at, whole.len(), "\n") ?? whole.len()
+        if n == a { from = .Some(at) }
+        if n == z {
+            let end = if next > at && next < whole.len() && whole.byte(next - 1) == '\r' { next - 1 } else { next }
+            let .Some(x) = from else { fail .Range }
+            let out = whole[x..end].clone()
+            if out.trim().is_empty() && !out.contains(" ") && !out.contains("\t") { fail .Range }
+            if out.len() > MAX_FILE { fail .TooLarge }
+            return out
+        }
+        at = next + 1
+        n += 1
+    }
+    fail .Range
+}
+
+/// A mark for `name` that nothing in the draft bears yet.
+pub fn Draft.lines_token(d: Draft, name: str) -> str {
+    let n = 1u64
+    loop {
+        let token = if n == 1 { "[./$name]" } else { "[./$name #$n]" }
+        if !d.text.contains(token) && !d.parts.any({ p => p is .Device { token: .Some(t), .. } && t == token }) { return token }
+        n += 1
+    }
+}
+
+/// Attaches the lines. Returns what names them in the text, or nothing when there is no room.
+pub fn Draft.attach_lines(mut d: Draft, name: str, text: str) -> Option<str> {
+    for p in d.parts {
+        if p is .Device { name: other, bytes, token: .Some(t), .. } && other == name && std.text.from_utf8_lossy(bytes) == text { return .Some(t.clone()) }
+    }
+    let token = d.lines_token(name)
+    if d.attach(.Device { name: name.clone(), mime: "text/plain", bytes: std.bytes.of_str(text), token: .Some(token.clone()) }) { .Some(token) } else { .None }
+}

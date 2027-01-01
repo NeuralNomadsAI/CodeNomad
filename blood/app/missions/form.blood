@@ -350,9 +350,9 @@ fn form_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FormMsg
         .Playbook { id } => {
             f.playbook = id
             // A comparison needs its two models.
-            if id == .Compare && !f.agents_open { agents_update(mut f, .Toggle, cx.theme, mut fx) }
+            if id == .Compare && !f.agents_open { agents_update(mut f, .Toggle, cx, mut fx) }
         }
-        .Agents { msg } => agents_update(mut f, move msg, cx.theme, mut fx)
+        .Agents { msg } => agents_update(mut f, move msg, cx, mut fx)
         .Parent { id } => {
             f.parent = id
             fx.act(.ClosePopup)

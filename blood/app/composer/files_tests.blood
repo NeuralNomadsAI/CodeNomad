@@ -1,0 +1,40 @@
+namespace cn.app.composer.tests
+
+priv fn read(name: str, size: u64, shown: bool) -> cn.app.composer.Msg { .File { msg: .Read { session: "ses_a", name: name.clone(), bytes: Vec.zeroed_u8(size), shown } } }
+
+test "a pasted picture is named where it was pasted, chosen files are not, and too much is refused" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "look at")
+        say(mut r, read("clipboard.png", 3, true))
+        say(mut r, read("clipboard.png", 4, true))
+        assert shown(r) == "look at [Image #1] [Image #2]"
+        say(mut r, read("notes.md", 3, false))
+        assert shown(r) == "look at [Image #1] [Image #2]" && r.tab().composer.slots[0].draft.parts.len() == 3
+        assert !r.shows(node("why"))
+        say(mut r, read("big.bin", cn.app.composer.MAX_TOTAL, false))
+        assert r.shows(node("why")) && r.tab().composer.slots[0].draft.parts.len() == 3
+        // For another conversation: its draft holds it, this field shows nothing.
+        say(mut r, .File { msg: .Read { session: "ses_b", name: "clipboard.png", bytes: [1], shown: true } })
+        assert shown(r) == "look at [Image #1] [Image #2]"
+    }
+}
+
+test "files are read whole, a folder and a missing one say so" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = std.path.join(dir.path(), "a.txt")
+        std.sys.Fs.write(at, b"hello")?
+        let said: Vec<str> = []
+        cn.app.composer.read_files("ses_a", [at, dir.path().clone(), std.path.join(dir.path(), "gone.txt")], { move m =>
+            match move m {
+                .Read { name, bytes, .. } => said.push("$name ${bytes.len()}")
+                .Refused { why, .. } => said.push(why)
+                _ => ()
+            }
+        })
+        assert said == ["a.txt 5", "promptInput.attachFiles.rejected.unreadable", "promptInput.attachFiles.rejected.unreadable"]
+        assert cn.app.composer.mime_of("A.PNG") == "image/png" && cn.app.composer.mime_of("Makefile") == "application/octet-stream"
+    }
+}

@@ -18,6 +18,17 @@ pub enum Job {
     Compact { session: str }
     Aside { n: u64, session: str, question: str }
     ReadPast { folder: str }
+    /// Keeps the model chosen with an agent.
+    Like { folder: str, agent: str, model: (str, str) }
+    Background { session: str }
+    ChooseFiles { session: str }
+    PasteFiles { session: str }
+    /// Says whether dictation can work.
+    CheckEar
+    /// Records and writes down until `EndEar`.
+    Ear { id: u64 }
+    EndEar { id: u64, keep: bool }
+    ReadLines { session: str, directory: str, lines: Lines }
     Remember { folder: str, texts: Vec<str> }
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
     Stop { session: str }
@@ -29,8 +40,25 @@ pub enum Job {
 
 pub struct Lists { directory: str, agents: Vec<Agent>, models: Vec<cn.client.agent_api.Model> }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match move job {
+        .ChooseFiles { session } => {
+            let paths = cn.host.files.choose()
+            read_files(session, paths, { move m => tell(.File { msg: m }) })
+            tell(.File { msg: .Done })
+        }
+        .PasteFiles { session } => pasted(session, { move m => tell(.File { msg: m }) })
+        .CheckEar => tell(.Ear { msg: .Checked { problem: ear_problem(b) } })
+        .Ear { id } => listen(id, b, tell)
+        .EndEar { id, keep } => cn.app.settings.speech.Audio.finish(id, keep)
+        rest => ask(move rest, b, tell)
+    }
+}
+
+/// The jobs that need the server and the saved drafts only.
+pub fn ask(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    match move job {
+        .ChooseFiles { .. } | .PasteFiles { .. } | .CheckEar | .Ear { .. } | .EndEar { .. } => ()
         .Save { store, admitted, server, root, name, slot } => tell(save(store, admitted, server, root, name, slot))
         .Recall { store, server, root, key, open, mine } => tell(match move (try take_saved(store, server, root, key, open, mine)) {
             .Ok(slots) => .Recalled { slots }
@@ -112,6 +140,14 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             if move found is .Ok(l) { files = .Some(l) }
             tell(.Found { session, read, files })
         }
+        .ReadLines { session, directory, lines } => {
+            let got: Result<str, LinesError> = .Err(.Unreadable)
+            match try cn.client.files.preview_of(b, directory, lines.path) {
+                .Ok(file) => got = try cut_lines(file.bytes, lines.a, lines.z)
+                .Err(e) => if e == .TooLarge { got = .Err(.TooLarge) }
+            }
+            tell(.LinesRead { session, name: lines.name(), got })
+        }
         .Compact { session } => {
             let done = try cn.client.btw.compact(b.in_session(session, .None))
             tell(.Compacted { session, ok: done is .Ok(_) })
@@ -124,7 +160,15 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 .Err(_) => .Answered { n, text: "", why: .Some("") }
             } })
         }
-        .ReadPast { folder } => if (try cn.client.prompt_history.read(b.in_session("", .Some(folder.clone())))) is .Ok(d) { tell(.PastRead { folder, entries: d.history().to_vec() }) }
+        .ReadPast { folder } => if (try cn.client.prompt_history.read(b.in_session("", .Some(folder.clone())))) is .Ok(d) { tell(.PastRead { folder, entries: d.history().to_vec(), liked: d.agent_models() }) }
+        .Like { folder, agent, model } => {
+            let at = b.in_session("", .Some(folder))
+            if (try cn.client.prompt_history.read(at)) is .Ok(held) {
+                let d = held.clone()
+                if d.set_agent_model(agent, model.0, model.1) { let _ = try cn.client.prompt_history.write(at, d) }
+            }
+        }
+        .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }
         .Remember { folder, texts } => {
             let ok = remember(b.in_session("", .Some(folder.clone())), texts)
             tell(.Wrote { folder, n: texts.len(), ok })

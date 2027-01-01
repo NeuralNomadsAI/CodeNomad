@@ -1,0 +1,24 @@
+namespace cn.app.composer
+
+priv fn cut(text: str, a: u64, z: u64) -> Result<str, LinesError> { try cut_lines(std.bytes.of_str(text), a, z) }
+
+test "lines are cut with their own endings, and nothing else is taken for lines" {
+    assert cut("one\ntwo\nthree\n", 2, 2) == .Ok("two")
+    assert cut("one\r\ntwo\r\nthree\r\n", 1, 2) == .Ok("one\r\ntwo")
+    assert cut("one\r\ntwo\nthree", 1, 3) == .Ok("one\r\ntwo\nthree")
+    assert cut("\u{feff}é\n漢字\n終わり\n", 2, 3) == .Ok("漢字\n終わり")
+    assert cut("\u{feff}é\n", 1, 1) == .Ok("é")
+    assert cut("a\n\nc\n", 1, 3) == .Ok("a\n\nc")
+    for (text, a, z) in [("a\n\nc\n", 2u64, 2u64), ("a\nb\n", 2, 3), ("a\nb\n", 3, 3), ("", 1, 1), ("\u{feff}", 1, 1)] { assert cut(text, a, z) == .Err(.Range) }
+    assert cut("hello\0world\n", 1, 1) == .Err(.Binary)
+    assert (try cut_lines([0x89, 0x50, 0x0a], 1, 1)) is .Err(.Binary)
+}
+
+test "the same lines are one part, changed ones another" {
+    let d = Draft {}
+    assert d.attach_lines("a.rs#1", "one") == .Some("[./a.rs#1]")
+    assert d.attach_lines("a.rs#1", "one") == .Some("[./a.rs#1]") && d.parts.len() == 1
+    assert d.attach_lines("a.rs#1", "two") == .Some("[./a.rs#1 #2]") && d.parts.len() == 2
+    d.text = "[./b.rs#1]"
+    assert d.attach_lines("b.rs#1", "x") == .Some("[./b.rs#1 #2]")
+}

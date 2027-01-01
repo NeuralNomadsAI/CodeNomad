@@ -1,0 +1,59 @@
+/// The More menu of the composer's bar.
+namespace cn.app.composer
+
+@derive(Copy, Eq)
+priv enum MoreItem { Queue, Dictation, Setup, Attach, Older, Newer, Clear }
+
+priv fn State.more(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<(MoreItem, cn.theme.MenuItem)> {
+    let t: view cn.theme.Theme = cx.theme
+    let i = s.find(here(p))
+    let blank = if i is .Some(k) { s.slots[k].draft.text.is_empty() } else { true }
+    let prompt = if i is .Some(k) { s.kind(s.slots[k].draft) is .Some(.Prompt) } else { false }
+    let queues = cn.client.is_at(cx.prefs, "followUpBehavior", "queue")
+    let out: Vec<(MoreItem, cn.theme.MenuItem)> = []
+    out.push((.Queue, cn.theme.MenuItem { label: t.tr(if queues { "promptQueue.actions.steer" } else { "promptInput.send.queueAriaLabel" }).to_owned(), icon: .Some(if queues { .Forward } else { .Rows }), shortcut: cx.keys("prompt-alternate-send"), disabled: !(running(p) && prompt && s.can_send(cx, p)) }))
+    let problem = if s.ear.busy() { "" } else { s.deaf(cx, p) }
+    out.push((.Dictation, cn.theme.MenuItem { label: t.tr("voice.command.dictation").to_owned(), icon: .Some(if dictates(cx) { .CheckSquare } else { .Square }), detail: if problem.is_empty() { "" } else { t.tr(problem).to_owned() } }))
+    if to_set_up(problem) { out.push((.Setup, cn.theme.MenuItem { label: t.tr("voice.live.settings").to_owned(), icon: .Some(.Settings) })) }
+    let shell = if i is .Some(k) { s.slots[k].draft.shell } else { false }
+    out.push((.Attach, cn.theme.MenuItem { label: t.tr(if s.choosing { "promptInput.attachFiles.reading" } else { "promptInput.attachFiles.title" }).to_owned(), icon: .Some(if s.choosing { .Hourglass } else { .Paperclip }), detail: t.tr("promptInput.attachFiles.help").to_owned(), disabled: s.choosing || shell || cx.link != .Online }))
+    let folder = s.folder(p)
+    if s.past.any(folder) {
+        let now = if i is .Some(k) { s.slots[k].draft.clone() } else { Draft {} }
+        out.push((.Older, cn.theme.MenuItem { label: t.tr("promptInput.history.previousAriaLabel").to_owned(), shortcut: cx.keys("prompt-history-prev"), disabled: !s.past.can(folder, now, true) }))
+        out.push((.Newer, cn.theme.MenuItem { label: t.tr("promptInput.history.nextAriaLabel").to_owned(), shortcut: cx.keys("prompt-history-next"), disabled: !s.past.can(folder, now, false) }))
+    }
+    out.push((.Clear, cn.theme.MenuItem { label: t.tr("promptInput.clear.title").to_owned(), icon: .Some(.CloseX), shortcut: cx.keys("clear-input"), disabled: blank }))
+    out
+}
+
+fn State.more_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.theme.ListEvent, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Move { at } => s.more_at = .Some(at)
+        .Pick { at } => {
+            fx.act(.ClosePopup)
+            let items = s.more(cx, p)
+            if at >= items.len() { return }
+            match items[at].0 {
+                .Queue => s.send(cx, p, true, mut fx)
+                .Dictation => s.hear(cx, p, .Mode, mut fx)
+                .Setup => set_up(mut fx)
+                .Attach => s.filed(cx, p, .Choose, mut fx)
+                .Older | .Newer => {
+                    s.step(p, items[at].0 == .Older)
+                    fx.focus(field_id())
+                }
+                .Clear => fx.send(.Clear)
+            }
+        }
+        _ => fx.act(.ClosePopup)
+    }
+}
+
+fn State.draw_more(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    v.col("menu", ui.Box { w: .Hug, min_w: 220.0 }) { mut v =>
+        let lines: Vec<cn.theme.MenuItem> = []
+        for (_, m) in s.more(cx, p) { lines.push(m.clone()) }
+        cn.theme.menu_lines(mut v, cx.theme, lines, s.more_at, { e => .More { e } })
+    }
+}

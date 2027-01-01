@@ -83,6 +83,13 @@ priv fn Past.next(h: Past, folder: str, older: bool) -> Option<u64> {
     .None
 }
 
+pub fn Past.any(h: Past, folder: str) -> bool { h.last(folder) is .Some(_) }
+
+/// Whether `step` would change the field.
+pub fn Past.can(h: Past, folder: str, now: Draft, older: bool) -> bool {
+    if h.at is .None { older && now.text.is_empty() && now.count() == 0 && h.any(folder) } else { !older || h.next(folder, true) is .Some(_) }
+}
+
 /// Up or Down left the text by its edge: the draft that takes its place. Only an empty field, or a line
 /// nobody touched, gives its place.
 pub fn Past.step(mut h: Past, folder: str, session: str, now: Draft, older: bool) -> Option<Draft> {

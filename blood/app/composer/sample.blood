@@ -1,4 +1,4 @@
-/// What `shot` shows of the composer: a side question with its answer.
+/// What `shot` shows of the composer: a side question with its answer, and the list of models.
 namespace cn.app.composer.sample
 
 pub fn btw(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
@@ -14,5 +14,21 @@ pub fn btw(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
     r.tell(tab, .Composer { msg: .Send { other: false } })
     r.lay()
     r.tell(tab, .Composer { msg: .Aside { msg: .Answered { n: r.tab().composer.aside.n, why: .None, text: "Because the line at the **top of the view** is the anchor:\n\n- its page and offset are kept in `list.anchor`\n- a new width lays the pages out again around it\n\n```blood\nlet held = d.hit(0.0, 0.0)\nd.list.scroll_by(d.line_top(held) - kept)\n```" } } })
+    r.lay()
+}
+
+/// The list of models, with a favorite and a recent one.
+pub fn models(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
+    let tab = r.tab().project.tab
+    r.key(.Escape, ui.Mods {})
+    let models: Vec<cn.client.agent_api.Model> = []
+    for (provider, id, label) in [("anthropic", "claude-opus-5-6", "Anthropic · Claude Opus 5.6"), ("anthropic", "claude-sonnet-5-6", "Anthropic · Claude Sonnet 5.6"), ("anthropic", "claude-haiku-5-5", "Anthropic · Claude Haiku 5.5"), ("openai", "gpt-6.3", "OpenAI · GPT-6.3"), ("local", "a-model-with-a-very-long-name-that-cannot-fit-on-one-line", "Local · A model with a very long name that cannot fit on one line")] {
+        models.push(cn.client.agent_api.Model { included: true, limit: .None, label: label.clone(), reference: std.json.Value.parse("{\"providerID\":\"$provider\",\"id\":\"$id\"}") catch { _ => std.json.Value.Null } })
+    }
+    r.app.cx.ui_state = std.json.Value.parse("{\"models\":{\"favorites\":[{\"providerId\":\"openai\",\"modelId\":\"gpt-6.3\"}],\"recents\":[{\"providerId\":\"anthropic\",\"modelId\":\"claude-haiku-5-5\"}]}}") catch { _ => std.json.Value.Null }
+    let snap = cn.client.agent_api.Snapshot { session_known: true, agent: .Some("build"), current: .Some(models[0].reference.clone()) }
+    r.tell(tab, .Composer { msg: .Read { read: r.tab().composer.read, snap, lists: .Some(cn.app.composer.Lists { directory: "/repo/demo", agents: [cn.app.composer.Agent { id: "build", name: "Build" }], models }), seen: [] } })
+    r.lay()
+    r.tell(tab, .Composer { msg: .Open { pick: .Model, at: cn.app.testing.at(.Composer).child("area").child("bar").child("choices").child("model") } })
     r.lay()
 }

@@ -56,6 +56,7 @@ pub fn main() -> u8 {
         if section == "chat" || section == "empty" { cn.app.chat.sample.scene(mut r, section) }
         if section.starts_with("missions") { cn.app.missions.sample(mut r, section) }
         if section == "btw" { cn.app.composer.sample.btw(mut r) }
+        if section == "models" { cn.app.composer.sample.models(mut r) }
         if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
         if section == "status" || section == "notices" {
             r.key(.Escape, ui.Mods {})

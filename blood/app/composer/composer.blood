@@ -27,6 +27,10 @@ pub struct State {
     ctl: Controls = Controls {}
     /// The agents and the models changed since they were read.
     dated: bool = false
+    /// The model being chosen: once the server has it, it is a recent one.
+    picked: Option<(str, str)> = .None
+    /// The model last chosen with each agent, by folder and agent, as `provider/model`.
+    liked: Vec<(str, str, str)> = []
     /// Chosen before there is a conversation.
     agent: Option<str> = .None
     model: Option<std.json.Value> = .None
@@ -51,6 +55,12 @@ pub struct State {
     given: Option<(str, str)> = .None
     /// From other areas, for the field.
     inserts: Vec<(str, bool)> = []
+    /// Lines just read: their conversation, and what names them before and after.
+    swaps: Vec<(str, str, str)> = []
+    /// The dialog that chooses files is open.
+    choosing: bool = false
+    ear: Ear = Ear {}
+    more_at: Option<u64> = .None
     /// What Keep as draft found, for an attempt.
     check: Option<(str, Check)> = .None
     aside: Aside = Aside {}
@@ -75,6 +85,8 @@ pub enum Msg {
     Send { other: bool = false }
     Stop
     Escape
+    /// Stops when it comes twice within a second.
+    Abort
     Take { at: u64 }
     Unpart { at: u64 }
     Unpaste { id: u64 }
@@ -82,6 +94,14 @@ pub enum Msg {
     Query { text: str }
     Move { at: u64 }
     Choose { key: str }
+    /// Adds a model to the favorites, or takes it away.
+    Star { key: str }
+    /// Lists the favorites only, or all the models again.
+    Only
+    Clear
+    Focus
+    /// Runs one of `State.command` without the field.
+    Command { name: str }
     KeepDraft
     Aside { msg: AsideMsg }
     // From `work`.
@@ -99,7 +119,7 @@ pub enum Msg {
     Chosen { session: str, snap: Option<cn.client.agent_api.Snapshot>, ok: bool }
     Stopped { session: str, ok: bool }
     Checked { session: str, id: str, found: Check }
-    PastRead { folder: str, entries: Vec<str> }
+    PastRead { folder: str, entries: Vec<str>, liked: Vec<cn.client.prompt_history.AgentModel> = [] }
     Wrote { folder: str, n: u64, ok: bool }
     // From other areas.
     /// A prompt that was taken back. In a field with something in it, `keep` puts it under that; without it,
@@ -109,6 +129,11 @@ pub enum Msg {
     Redone { session: str }
     /// Text at the caret. A literal one starts its own line and names no file nor paste.
     Insert { text: str, literal: bool = false }
+    Ear { msg: EarMsg }
+    File { msg: FileMsg }
+    OpenMore { at: ui.Id }
+    More { e: cn.theme.ListEvent }
+    LinesRead { session: str, name: str, got: Result<str, LinesError> }
     /// A file or folder of the project, by its path in it.
     Mention { path: str, folder: bool }
     Keep
@@ -135,7 +160,7 @@ fn State.slot(mut s: State, session: str) -> u64 {
 }
 
 /// What sending the draft does. `.None` when it can't leave as it is.
-priv fn State.kind(s: State, d: Draft) -> Option<Kind> {
+fn State.kind(s: State, d: Draft) -> Option<Kind> {
     if d.shell { return if d.command() is .Some(command) { .Some(.Shell { command }) } else { .None } }
     if command_parts(d.text) is .Some(c) && s.menu.offers.commands.find_index({ x => x.name == c.0 }) is .Some(_) && !is_own(c.0) {
         return if d.args(c.1) is .Some(args) { .Some(.Slash { name: c.0.clone(), args }) } else { .None }
@@ -165,6 +190,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Typing { ev } => s.typed.push(ev)
         .Send { other } => s.send(cx, p, other, mut fx)
         .Escape => s.escaped(cx, p, mut fx)
+        .Abort => s.abort(cx, p, mut fx)
         .Aside { msg } => s.aside_said(cx, p, msg, mut fx)
         .Take { at } => s.take = .Some((at, false, false))
         .Unpart { at } => {
@@ -201,7 +227,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.at = 0
             let rows = s.rows(cx)
             for i in 0..rows.len() { if rows[i].on { s.at = i } }
-            fx.popup("pick", .At { id: at })
+            // In a narrow window the list needs all the width: it starts where the bar does.
+            let wide = pick != .Model || s.field.width >= COMPACT_W
+            fx.popup("pick", .At { id: if wide { at } else { cn.app.testing.at(.Composer).child("area").child("bar").child("choices") } })
             if pick != .Thinking { fx.focus(search_id()) }
         }
         .Query { text } => {
@@ -211,10 +239,19 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Move { at } => s.at = at
         .Choose { key } => {
             fx.act(.ClosePopup)
-            s.choose(p, key, mut fx)
+            s.choose(cx, p, key, mut fx)
         }
-        .Chosen { session, snap, ok: _ } => if session == here(p) {
+        .Chosen { session, snap, ok } => if session == here(p) {
             s.ctl.changing = false
+            if std.mem.replace(mut s.picked, .None) is .Some(id) && ok {
+                fx.act(.PatchState { patch: relisted(cx.ui_state, "recents", id, true) })
+                if s.ctl.agent() is .Some(agent) {
+                    let folder = s.folder(p)
+                    s.liked.retain { l => !(l.0 == folder && l.1 == agent) }
+                    s.liked.push((folder.clone(), agent.clone(), "${id.0}/${id.1}"))
+                    fx.run(.Like { folder, agent, model: id })
+                }
+            }
             if move snap is .Some(now) {
                 // Until the next read says which model it runs without one of its own.
                 if now.current is .None { now.current = s.ctl.snap.current.clone() }
@@ -292,7 +329,26 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if found == .Missing { s.slots[i].release(id) }
             if found == .Found { let _ = s.slots[i].seen(id) }
         }
-        .PastRead { folder, entries } => s.past.loaded(folder, entries)
+        .PastRead { folder, entries, liked } => {
+            for l in liked { if s.last_with(folder, l.agent) is .None { s.liked.push((folder.clone(), l.agent.clone(), "${l.provider}/${l.model}")) } }
+            s.past.loaded(folder, entries)
+        }
+        .Star { key } => fx.act(star(cx, key))
+        .Only => {
+            fx.act(only(cx))
+            s.at = 0
+        }
+        .Clear => {
+            let i = s.slot(here(p))
+            s.slots[i].draft = Draft {}
+            s.slots[i].touched()
+            s.slots[i].reset += 1
+            s.past.at = .None
+            s.menu.close()
+            fx.focus(field_id())
+        }
+        .Focus => fx.focus(field_id())
+        .Command { name } => { let _ = s.command(cx, p, name, mut fx) }
         .Wrote { folder, n, ok } => {
             s.past.wrote(folder, n, ok)
             if ok { s.write_past(mut fx) }
@@ -325,6 +381,32 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.inserts.push((text, literal))
             fx.focus(field_id())
         }
+        .File { msg } => s.filed(cx, p, move msg, mut fx)
+        .Ear { msg } => s.hear(cx, p, move msg, mut fx)
+        .OpenMore { at } => {
+            s.more_at = .None
+            fx.popup("more", .At { id: at })
+            // What was missing may be there now.
+            if dictates(cx) || s.ear.problem != .Some("") { fx.run(.CheckEar) }
+        }
+        .More { e } => s.more_said(cx, p, e, mut fx)
+        .LinesRead { session, name, got } => if s.slots.find_index({ x => x.session == session }) is .Some(i) {
+            let typed = "@$name"
+            // Sent or changed meanwhile: the lines are for nobody.
+            if token_spans(s.slots[i].draft.text, typed).is_empty() { return }
+            match got {
+                .Ok(text) => {
+                    if s.slots[i].draft.attach_lines(name, text) is .Some(token) { s.swaps.push((session, typed, token)) } else { s.why = cx.theme.fill("promptInput.attachFiles.rejected.limit", [("name", name.clone())]) }
+                }
+                // The agent can still open it by its path.
+                .Err(.Unreadable) => if s.slots[i].draft.attach(.Path { path: "./$name" }) { s.swaps.push((session, typed, "@./$name")) }
+                .Err(e) => s.why = cx.theme.fill(match e {
+                    .Binary => "promptInput.attachFiles.rejected.binary"
+                    .Range => "promptInput.attachFiles.rejected.lineRange"
+                    _ => "promptInput.attachFiles.rejected.previewTooLarge"
+                }, [("name", name.clone())])
+            }
+        }
         .Mention { path, folder } => if project_part(s.folder(p), path, folder) is .Some(x) {
             let i = s.slot(here(p))
             // The same file twice is one part.
@@ -356,11 +438,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
     let _ = s.slot(here(p))
 }
 
-pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Online => {
             s.ctl.directory = ""
             s.refresh(p, mut fx)
+            if dictates(cx) { fx.run(.CheckEar) }
         }
         .Session => {
             // The lists stay: most conversations of a project share its folder.
@@ -371,6 +454,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.why = ""
             s.compacting = false
             s.escape = 0
+            s.hush(mut fx)
             s.menu.close()
             // What an event asks for is not in this area's name.
             fx.send(.Aside { msg: .Forget })
@@ -381,6 +465,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
         .Prefill { text } => s.inserts.push((text.clone(), true))
         .Server { data, .. } => {
             s.prove(p)
+            // The next turn needs two presses of its own.
+            if !running(p) { s.escape = 0 }
             // Another window chose.
             let kind = cn.client.str_at(data, "event.type") ?? ""
             if (kind == "session.agent.selected" || kind == "session.model.selected") && !s.ctl.changing && cn.client.str_at(data, "event.data.sessionID") is .Some(id) && id == here(p) { s.refresh(p, mut fx) }
@@ -415,8 +501,8 @@ priv fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Jo
     fx.run(.Read { read: s.read, session: here(p), directory: p.path.clone(), known: if s.dated { "" } else { s.ctl.directory.clone() }, ids })
 }
 
-priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut fx: cn.app.Fx<Msg, Job>) {
-    if !s.can_send(cx, p) { return }
+fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.send_heard(other, mut fx) || !s.can_send(cx, p) { return }
     let session = here(p)
     let i = s.slot(session)
     s.why = ""
@@ -431,22 +517,10 @@ priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, 
         return
     }
     if own(s.slots[i].draft) is .Some(name) {
-        let t: view cn.app.state.Talk = p.data.talk
-        let last: Option<str> = .None
-        for k in 0..t.shown() { if t.rows[k].role == "user" { last = .Some(t.rows[k].id.clone()) } }
-        // These change the history: it has to be there, and still.
-        let ready = !running(p) && t.session == session && (name == "compact" || (t.phase == .Ready && t.newer is .None))
-        let act: Option<cn.app.chat.Msg> = if name == "undo" && last is .Some(id) { .Some(.Do { id: id.clone(), what: .Undo }) } else if name == "redo" && t.undo is .Some(_) { .Some(.Do { id: "", what: .Redo }) } else { .None }
-        if !ready || (name != "compact" && act is .None) {
-            s.why = if name == "compact" { cx.theme.fill("commands.compactSession.alert.message", [("message", cx.theme.tr("commands.compactSession.errorFallback").to_owned())]) } else if name == "undo" { cx.theme.tr("commands.undoLastMessage.failed.message").to_owned() } else { cx.theme.tr("commands.redoLastMessage.failed.message").to_owned() }
-            return
-        }
-        s.slots[i].draft.text = ""
-        s.slots[i].reset += 1
-        s.slots[i].rev += 1
-        if move act is .Some(msg) { fx.act(.Tell { msg: .Chat { msg } }) } else {
-            s.compacting = true
-            fx.run(.Compact { session })
+        if s.command(cx, p, name, mut fx) {
+            s.slots[i].draft.text = ""
+            s.slots[i].reset += 1
+            s.slots[i].rev += 1
         }
         return
     }
@@ -467,10 +541,53 @@ priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, 
     fx.run(.Send { session, n: s.n, last: s.last, draft, kind, delivery, fresh })
 }
 
+/// Runs `compact`, `undo`, `redo` or `background` on the open conversation, or says why it can't.
+priv fn State.command(mut s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut fx: cn.app.Fx<Msg, Job>) -> bool {
+    let .Some(session) = p.session else { return false }
+    if cx.link != .Online || s.compacting { return false }
+    if name == "background" {
+        if running(p) { fx.run(.Background { session: session.clone() }) }
+        return true
+    }
+    let t: view cn.app.state.Talk = p.data.talk
+    let last: Option<str> = .None
+    for k in 0..t.shown() { if t.rows[k].role == "user" { last = .Some(t.rows[k].id.clone()) } }
+    // These change the history: it has to be there, and still.
+    let ready = !running(p) && t.session == session && (name == "compact" || (t.phase == .Ready && t.newer is .None))
+    let act: Option<cn.app.chat.Msg> = if name == "undo" && last is .Some(id) { .Some(.Do { id: id.clone(), what: .Undo }) } else if name == "redo" && t.undo is .Some(_) { .Some(.Do { id: "", what: .Redo }) } else { .None }
+    s.why = ""
+    if !ready || (name != "compact" && act is .None) {
+        s.why = if name == "compact" { cx.theme.fill("commands.compactSession.alert.message", [("message", cx.theme.tr("commands.compactSession.errorFallback").to_owned())]) } else if name == "undo" { cx.theme.tr("commands.undoLastMessage.failed.message").to_owned() } else { cx.theme.tr("commands.redoLastMessage.failed.message").to_owned() }
+        return false
+    }
+    if move act is .Some(msg) { fx.act(.Tell { msg: .Chat { msg } }) } else {
+        s.compacting = true
+        fx.run(.Compact { session: session.clone() })
+    }
+    true
+}
+
+/// What the palette and the shortcuts of the window can ask of the composer.
+pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
+    let out: Vec<cn.app.Command<Msg>> = []
+    let bar = cn.app.testing.at(.Composer).child("area").child("bar").child("choices")
+    let locked = s.ctl.changing || (s.ctl.models.is_empty() && s.ctl.agents.is_empty())
+    let idle = p.session is .None || cx.link != .Online || running(p) || s.compacting
+    out.push(cn.app.Command { id: "open-agent-selector", group: .AgentModel, label: "commands.openAgentSelector.label", off: locked, msg: .Open { pick: .Agent, at: bar.child("agent") } })
+    out.push(cn.app.Command { id: "focus-model", group: .AgentModel, label: "commands.openModelSelector.label", off: locked, msg: .Open { pick: .Model, at: bar.child("model") } })
+    out.push(cn.app.Command { id: "focus-variant", group: .AgentModel, label: "commands.selectModelVariant.label", off: locked || s.ctl.snap.current is .None, msg: .Open { pick: .Thinking, at: bar.child("thinking") } })
+    out.push(cn.app.Command { id: "clear-input", group: .InputFocus, label: "commands.clearInput.label", msg: .Clear })
+    out.push(cn.app.Command { id: "focus-input", group: .InputFocus, label: "hotkeys.action.focus-input", quiet: true, msg: .Focus })
+    out.push(cn.app.Command { id: "compact", group: .Session, label: "commands.compactSession.label", off: idle, msg: .Command { name: "compact" } })
+    out.push(cn.app.Command { id: "prompt-dictate", group: .InputFocus, label: "promptInput.voiceInput.dictate", quiet: true, off: p.session is .None, msg: .Ear { msg: .Shortcut } })
+    out.push(cn.app.Command { id: "session-background", group: .Session, label: "hotkeys.action.session-background", quiet: true, off: !running(p), msg: .Command { name: "background" } })
+    out
+}
+
 /// The first Escape on a running conversation asks for a second one within a second.
 priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.slot(here(p))
-    if s.menu.open() { s.menu.close() } else if s.past.at is .Some(_) {
+    if s.menu.open() { s.menu.close() } else if s.ear.busy() { s.hush(mut fx) } else if s.past.at is .Some(_) {
         s.past.at = .None
         s.slots[i].draft = Draft { shell: s.slots[i].draft.shell }
         s.slots[i].touched()
@@ -478,7 +595,11 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
     } else if s.slots[i].draft.shell {
         s.slots[i].draft.shell = false
         s.slots[i].rev += 1
-    } else if running(p) {
+    } else if cx.chords("session-abort").contains(ESCAPE) { s.abort(cx, p, mut fx) }
+}
+
+priv fn State.abort(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if running(p) {
         if s.escape != 0 && cx.now - std.num.min(cx.now, s.escape) <= 1000 {
             s.escape = 0
             if p.session is .Some(session) { fx.run(.Stop { session: session.clone() }) }
@@ -487,17 +608,26 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
 }
 
 /// The folder whose files a mention means.
-priv fn State.folder(s: State, p: cn.app.Project) -> str { if s.ctl.directory.is_empty() { p.path.clone() } else { s.ctl.directory.clone() } }
-pub fn State.rows(s: State, cx: cn.app.Cx) -> Vec<Choice> { s.ctl.choices(s.pick, s.query, cx.theme.tr("thinkingSelector.variant.default")) }
+fn State.folder(s: State, p: cn.app.Project) -> str { if s.ctl.directory.is_empty() { p.path.clone() } else { s.ctl.directory.clone() } }
+pub fn State.rows(s: State, cx: cn.app.Cx) -> Vec<Choice> { s.ctl.choices(s.pick, s.query, tastes(cx), cx.theme) }
+
+priv fn State.last_with(s: State, folder: str, agent: str) -> Option<str> {
+    for l in s.liked { if l.0 == folder && l.1 == agent { return .Some(l.2.clone()) } }
+    .None
+}
 
 priv fn State.write_past(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.past.take() is .Some(x) { fx.run(.Remember { folder: x.0.clone(), texts: x.1.clone() }) }
 }
 
-priv fn State.choose(mut s: State, p: cn.app.Project, key: str, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn State.choose(mut s: State, cx: cn.app.Cx, p: cn.app.Project, key: str, mut fx: cn.app.Fx<Msg, Job>) {
     if s.ctl.changing { return }
-    let (agent, model) = s.ctl.asked(s.pick, key)
+    let liked: Vec<str> = []
+    if s.last_with(s.folder(p), key) is .Some(l) { liked.push(l) }
+    for r in tastes(cx).recents { liked.push(r.clone()) }
+    let (agent, model) = s.ctl.asked(s.pick, key, liked)
     if agent is .None && model is .None { return }
+    s.picked = if s.pick == .Model && p.session is .Some(_) { .Some(halves(key)) } else { .None }
     if agent is .Some(a) { s.ctl.snap.agent = .Some(a.clone()) }
     if model is .Some(m) { s.ctl.snap.current = .Some(m.clone()) }
     // Reads under way still tell the previous choice.
@@ -516,21 +646,21 @@ priv fn State.choose(mut s: State, p: cn.app.Project, key: str, mut fx: cn.app.F
 priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.InputEvent, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
     let .Some(f) = s.fonts else { return }
     let i = s.slot(here(p))
-    let d: view Draft = s.slots[i].draft
+    let (empty, shell) = (s.slots[i].draft.text.is_empty(), s.slots[i].draft.shell)
     let bare_key = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.opt
-    if d.text.is_empty() && s.field.composing == 0 {
-        if ev.kind is .Text { text: "!" } && !d.shell {
+    if empty && s.field.composing == 0 {
+        if ev.kind is .Text { text: "!" } && !shell {
             s.slots[i].draft.shell = true
             s.slots[i].touched()
             return
         }
-        if ev.kind is .Key { key: .Backspace, .. } && d.shell {
+        if ev.kind is .Key { key: .Backspace, .. } && shell {
             s.slots[i].draft.shell = false
             s.slots[i].rev += 1
             return
         }
     }
-    if ev.kind is .Key { key, .. } && (key is .Backspace || key is .Delete) && bare_key && !d.shell && s.field.composing == 0 {
+    if ev.kind is .Key { key, .. } && (key is .Backspace || key is .Delete) && bare_key && !shell && s.field.composing == 0 {
         let at = Span { a: s.field.sel.start(), z: s.field.sel.end() }
         if s.slots[i].draft.unmention(at, key is .Backspace) is .Some(gone) {
             s.field.replace_range(f, gone.a, gone.z, "")
@@ -540,21 +670,20 @@ priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.Inpu
     }
     let caret = s.field.sel
     match s.field.input(f, ev) {
-        .Edge { down } => if s.past.step(s.folder(p), here(p), s.slots[i].draft, !down) is .Some(next) {
-            s.slots[i].draft = next.clone()
-            s.slots[i].touched()
-            s.slots[i].reset += 1
-            s.menu.close()
-        }
+        .Edge { down } => s.step(p, !down)
         .Changed => s.edited(i, cx, p, mut fx)
         .Copy { text, cut } => {
             fx.act(.CopyText { text })
             if cut { s.edited(i, cx, p, mut fx) }
         }
-        .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) {
-            let shown = s.slots[i].draft.paste(text)
-            s.field.insert(f, shown)
-            s.edited(i, cx, p, mut fx)
+        .Paste => {
+            let text = ui.engine.host_clipboard_read(s.host) ?? ""
+            if text.trim().is_empty() && !shell { fx.run(.PasteFiles { session: here(p) }) }
+            if !text.is_empty() {
+                let shown = s.slots[i].draft.paste(text)
+                s.field.insert(f, shown)
+                s.edited(i, cx, p, mut fx)
+            }
         }
         .Key { key, .. } => {
             let n = s.menu.rows.len()
@@ -572,16 +701,24 @@ priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.Inpu
                 if mods.shift && bare_key { s.taken(i, s.menu.at, false, true, cx, p, mut fx) }
                 return
             }
-            // Enter sends and Shift+Enter breaks the line, unless the user chose the reverse.
-            let plain = !mods.shift && bare_key
-            let modified = mods.cmd && !mods.shift && !mods.opt
-            if mods.cmd && mods.shift { s.send(cx, p, true, mut fx) } else if if cx.pref_bool("promptSubmitOnEnter", true) { plain } else { modified } { s.send(cx, p, false, mut fx) } else {
+            let pressed = cn.app.Chord { key: .Enter, mods }
+            if cx.chords("prompt-alternate-send").contains(pressed) { s.send(cx, p, true, mut fx) } else if cx.chords("prompt-send").contains(pressed) { s.send(cx, p, false, mut fx) } else {
                 s.field.insert(f, "\n")
                 s.edited(i, cx, p, mut fx)
             }
         }
         _ => if s.menu.open() && s.field.sel != caret { s.follow(i, cx, mut fx) }
     }
+}
+
+/// Puts the previous or the next prompt of the history in the field.
+fn State.step(mut s: State, p: cn.app.Project, older: bool) {
+    let i = s.slot(here(p))
+    let .Some(next) = s.past.step(s.folder(p), here(p), s.slots[i].draft, older) else { return }
+    s.slots[i].draft = next.clone()
+    s.slots[i].touched()
+    s.slots[i].reset += 1
+    s.menu.close()
 }
 
 priv fn State.edited(mut s: State, i: u64, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
@@ -614,6 +751,7 @@ priv fn State.taken(mut s: State, i: u64, at: u64, tab: bool, path: bool, cx: cn
         // The same part twice is one part; a full draft takes no more.
         if !s.slots[i].draft.attach(part.clone()) && s.slots[i].draft.count() >= MAX_PARTS { return }
     }
+    if c.lines is .Some(l) { fx.run(.ReadLines { session: here(p), directory: s.folder(p), lines: l.clone() }) }
     let go_on = c.stay
     let done = (c.at.a, c.text.clone())
     s.field.replace_range(f, c.at.a, c.at.z, c.text)
@@ -622,6 +760,9 @@ priv fn State.taken(mut s: State, i: u64, at: u64, tab: bool, path: bool, cx: cn
     if go_on { s.menu.done = .Some(done) }
     s.edited(i, cx, p, mut fx)
 }
+/// Where byte `i` goes once `at` holds `n` bytes.
+priv fn shifted(i: u64, at: Span, n: u64) -> u64 { if i >= at.z { i - at.z + at.a + n } else { std.num.min(i, at.a) } }
+
 /// Applies what was typed, brings the field up to date with the conversation on screen, and lays it out.
 pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
     let typed = std.mem.replace(mut s.typed, [])
@@ -632,6 +773,27 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.F
         s.taken(i, row.0, row.1, row.2, cx, p, mut fx)
         fx.focus(field_id())
         stale = true
+    }
+    // Not under a letter that an input method is still composing.
+    let swaps: Vec<(str, str, str)> = if s.field.composing == 0 { std.mem.replace(mut s.swaps, []) } else { [] }
+    for (session, was, token) in swaps {
+        let k = s.slot(session)
+        let at = token_spans(s.slots[k].draft.text, was)
+        if at.is_empty() { continue }
+        let on_screen = s.shown is .Some(x) && x.0 == session && x.1 == s.slots[k].reset
+        if on_screen && s.fonts is .Some(f) {
+            let sel = s.field.sel
+            s.field.replace_range(f, at[0].a, at[0].z, token)
+            // The user goes on where they were typing.
+            s.field.sel = cn.richtext.Caret { anchor: shifted(sel.anchor, at[0], token.len()), caret: shifted(sel.caret, at[0], token.len()) }
+            s.edited(k, cx, p, mut fx)
+            stale = true
+        } else {
+            let text = "${s.slots[k].draft.text[..at[0].a]}$token${s.slots[k].draft.text[at[0].z..]}"
+            s.slots[k].draft.edit(text)
+            s.slots[k].touched()
+            s.slots[k].reset += 1
+        }
     }
     s.field.grab = s.menu.open() && !s.menu.rows.is_empty()
     if !s.inserts.is_empty() && s.fonts is .Some(f) {
@@ -658,6 +820,7 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.F
         s.menu.close()
         stale = true
     }
+    if std.mem.replace(mut s.ear.leaves, .None) is .Some(other) { s.send(cx, p, other, mut fx) }
     s.settle_drafts(cx, p, mut fx)
     i = s.slot(here(p))
     let reset = s.slots[i].reset

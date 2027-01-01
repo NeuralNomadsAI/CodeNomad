@@ -18,6 +18,8 @@ pub struct Cx {
     pub prefs: std.json.Value = .Null
     /// `appearancePreferences` of the server's `ui` state.
     pub appearance: std.json.Value = .Null
+    /// The server's `ui` state, shared by every window: the favorite and the recent `models`, `composerVoiceMode`.
+    pub ui_state: std.json.Value = .Null
     /// The desktop's own appearance, which `system` and `auto` follow.
     pub look: cn.host.look.Look = cn.host.look.Look {}
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
@@ -216,6 +218,8 @@ pub enum Act {
     Leave { key: str }
     /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
     PatchAppearance { patch: std.json.Value }
+    /// A merge patch of `Cx.ui_state`, as `PatchPrefs`.
+    PatchState { patch: std.json.Value }
     /// Appends to the tab's prompt: its areas get `Event.Prefill`.
     Prefill { text: str }
     // From the areas of the shell only.
@@ -230,6 +234,7 @@ pub enum Act {
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
     SetAppearance { appearance: std.json.Value }
+    SetState { state: std.json.Value }
     /// The store was cleared, or its restore preference changed: writes from now on carry this generation.
     Admit { generation: u64 }
     /// A tab keeps one more conversation: the oldest leave when there are too many.

@@ -26,7 +26,7 @@ fn write_out(mut r: cn.app.testing.Rig) needs { ui.WindowHost, cn.client.Api, st
         let w = r.app.work.remove(i) ?? return
         let .Composer { job } = w.job.clone() else { continue }
         let said = std.sync.Mutex.new(Vec.new<Msg>())
-        work(move job, b, { move m => said.with { mut all => all.push(m) } })
+        ask(move job, b, { move m => said.with { mut all => all.push(m) } })
         for m in move said.into_inner() { say(mut r, w.tab, move m) }
     }
 }

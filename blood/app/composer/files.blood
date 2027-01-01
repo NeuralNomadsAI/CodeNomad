@@ -1,0 +1,110 @@
+/// Files of this computer that go with the prompt: chosen, or pasted.
+namespace cn.app.composer
+
+const PICKED: str = "pick-files"
+const PICTURE: str = "clipboard.png"
+
+pub enum FileMsg {
+    Choose
+    /// The dialog is closed, or the clipboard read.
+    Done
+    /// `shown`: a picture, named in the text where it was pasted.
+    Read { session: str, name: str, bytes: Vec<u8>, shown: bool }
+    /// `why` is a message key.
+    Refused { session: str, name: str, why: str }
+}
+
+/// What a file is, by the end of its name.
+pub fn mime_of(name: str) -> str {
+    let .Ok(dot) = try name.rfind(".") else { return "application/octet-stream" }
+    match name[dot + 1..].lower() {
+        "apng" => "image/apng"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "webp" => "image/webp"
+        "gif" => "image/gif"
+        "avif" => "image/avif"
+        "svg" => "image/svg+xml"
+        "mp3" => "audio/mpeg"
+        "wav" => "audio/wav"
+        "ogg" | "oga" | "opus" => "audio/ogg"
+        "flac" => "audio/flac"
+        "m4a" => "audio/mp4"
+        "aac" => "audio/aac"
+        "aif" | "aiff" => "audio/aiff"
+        "weba" => "audio/webm"
+        "pdf" => "application/pdf"
+        "json" => "application/json"
+        "csv" => "text/csv"
+        "md" => "text/markdown"
+        "txt" | "bashrc" | "config" | "env" | "gitignore" | "log" => "text/plain"
+        "c" | "h" => "text/x-c"
+        "cpp" => "text/x-c++src"
+        "cs" => "text/x-csharp"
+        "css" => "text/css"
+        "go" => "text/x-go"
+        "hpp" => "text/x-c++hdr"
+        "html" => "text/html"
+        "java" => "text/x-java-source"
+        "js" | "jsx" | "mjs" => "text/javascript"
+        "py" => "text/x-python"
+        "rs" => "text/x-rust"
+        "sh" => "text/x-shellscript"
+        "toml" => "text/toml"
+        "ts" | "tsx" => "text/typescript"
+        "xml" => "application/xml"
+        "yaml" | "yml" => "application/yaml"
+        _ => "application/octet-stream"
+    }
+}
+
+fn State.filed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FileMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Choose => if !s.choosing {
+            s.choosing = true
+            s.why = ""
+            fx.follow(PICKED, .ChooseFiles { session: here(p) })
+        }
+        .Done => {
+            s.choosing = false
+            fx.focus(field_id())
+        }
+        .Read { session, name, bytes, shown } => {
+            let i = s.slot(session)
+            let mime = mime_of(name)
+            let on_screen = session == here(p)
+            let token: Option<str> = if shown && on_screen { s.slots[i].draft.next_token(mime) } else { .None }
+            if s.slots[i].draft.attach(.Device { name: name.clone(), mime, bytes: move bytes, token: token.clone() }) {
+                s.slots[i].touched()
+                if token is .Some(t) { s.inserts.push((t.clone(), false)) }
+            } else if on_screen { s.why = cx.theme.fill("promptInput.attachFiles.rejected.limit", [("name", name)]) }
+        }
+        .Refused { session, name, why } => if session == here(p) { s.why = cx.theme.fill(why, [("name", name)]) }
+    }
+}
+
+// ---------------------------------------------------------------- work
+
+/// Reads the files at `paths`, one past the limit so that the excess is told.
+pub fn read_files(session: str, paths: [str], tell: |move FileMsg| -> ()) needs { std.sys.Fs } {
+    for i in 0..std.num.min(paths.len(), MAX_FILES + 1) {
+        let name = cn.client.server_path.basename(paths[i])
+        // A folder, or what is no longer there.
+        let size: Option<u64> = try { let at = std.sys.Fs.stat(paths[i])?; if at.kind is .File { .Some(at.len) } else { .None } } catch { _ => .None }
+        let refused = if size is .Some(n) { if n > MAX_FILE { "promptInput.attachFiles.rejected.tooLarge" } else { "" } } else { "promptInput.attachFiles.rejected.unreadable" }
+        if refused.is_empty() && (try std.sys.Fs.read(paths[i])) is .Ok(bytes) {
+            tell(.Read { session: session.clone(), name, bytes: bytes.clone(), shown: false })
+        } else {
+            tell(.Refused { session: session.clone(), name, why: if refused.is_empty() { "promptInput.attachFiles.rejected.unreadable" } else { refused } })
+        }
+    }
+}
+
+/// What was copied, when it isn't text: files, else a picture.
+priv fn pasted(session: str, tell: |move FileMsg| -> ()) needs { cn.host.files.FilesSys, std.sys.Fs, std.sys.Process } {
+    let paths = cn.host.files.copied()
+    if !paths.is_empty() { return read_files(session, paths, tell) }
+    if cn.host.files.picture() is .Some(png) {
+        if png.len() > MAX_FILE { tell(.Refused { session: session.clone(), name: PICTURE, why: "promptInput.attachFiles.rejected.tooLarge" }) } else { tell(.Read { session: session.clone(), name: PICTURE, bytes: png.clone(), shown: true }) }
+    }
+}

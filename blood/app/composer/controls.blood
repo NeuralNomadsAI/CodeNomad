@@ -25,7 +25,15 @@ pub struct Controls {
 @derive(Copy, Eq, Show)
 pub enum Pick { Agent, Model, Thinking }
 
-pub struct Choice { key: str, label: str, detail: str = "", section: str = "", on: bool = false }
+pub struct Choice {
+    key: str
+    label: str
+    detail: str = ""
+    section: str = ""
+    on: bool = false
+    /// Set on a model: whether it is a favorite.
+    star: Option<bool> = .None
+}
 
 /// Provider and model of a reference.
 pub fn pair(r: std.json.Value) -> (str, str) { ((cn.client.str_at(r, "providerID") ?? "").to_owned(), (cn.client.str_at(r, "id") ?? "").to_owned()) }
@@ -109,8 +117,8 @@ pub fn Controls.reference(c: Controls, id: (str, str)) -> Option<std.json.Value>
     first
 }
 
-/// The rows of a list, those `query` keeps. `level` names the default thinking level.
-pub fn Controls.choices(c: Controls, pick: Pick, query: str, level: view str) -> Vec<Choice> {
+/// The rows of a list, those `query` keeps.
+pub fn Controls.choices(c: Controls, pick: Pick, query: str, likes: Tastes, t: cn.theme.Theme) -> Vec<Choice> {
     let q = query.trim().lower()
     let out: Vec<Choice> = []
     match pick {
@@ -125,21 +133,39 @@ pub fn Controls.choices(c: Controls, pick: Pick, query: str, level: view str) ->
         .Model => {
             let now = if c.snap.current is .Some(r) { pair(r) } else { ("", "") }
             let seen = Set.new<str>()
+            let plain: Vec<Choice> = []
             for m in c.models {
                 let id = pair(m.reference)
                 let key = "${id.0}/${id.1}"
-                if !seen.insert(key.clone()) { continue }
+                if !seen.insert(key.clone()) || (id != now && likes.hidden.contains(key)) { continue }
                 let provider = part(m.label, 0)
-                let name = part(m.label, 1)
-                if !finds(q, [name.clone(), provider.clone(), key.clone()]) { continue }
-                out.push(Choice { key, label: name, detail: "", section: provider, on: id == now })
+                // The row of Missions that names no model.
+                if id.1.is_empty() {
+                    if finds(q, [part(m.label, 1)]) { plain.push(Choice { key, label: part(m.label, 1), on: id == now }) }
+                    continue
+                }
+                let section = if provider == id.0 { provider.clone() } else { "$provider · ${id.0}" }
+                out.push(Choice { label: part(m.label, 1), detail: "$provider • $key", section, on: id == now, star: .Some(likes.favorites.contains(key)), key })
             }
             out.sort_by { (x: Choice, y: Choice) -> Ordering => x.section.lower().cmp(y.section.lower()).then(x.label.lower().cmp(y.label.lower())).then(x.key.cmp(y.key)) }
+            // Without a favorite left to show, all of them are.
+            let only = likes.only && out.any({ x => x.star == .Some(true) })
+            let first = plain
+            if only || !q.is_empty() {
+                for x in out { if (!only || x.star == .Some(true) || x.on) && finds(q, [x.label.clone(), x.detail.clone()]) { first.push(x.clone()) } }
+                return first
+            }
+            for x in out { if x.star == .Some(true) { first.push(Choice { section: t.tr("modelSelector.section.favorites").to_owned(), ..x.clone() }) } }
+            for key in likes.recents {
+                for x in out { if x.key == key && x.star != .Some(true) { first.push(Choice { section: t.tr("modelSelector.section.recent").to_owned(), ..x.clone() }) } }
+            }
+            for x in out { if x.star != .Some(true) && !likes.recents.contains(x.key) { first.push(x.clone()) } }
+            return first
         }
         .Thinking => {
             let .Some(now) = c.snap.current else { return out }
             let id = pair(now)
-            out.push(Choice { key: "", label: level.to_owned(), on: variant(now).is_empty() })
+            out.push(Choice { key: "", label: t.tr("thinkingSelector.variant.default").to_owned(), on: variant(now).is_empty() })
             for m in c.models {
                 let v = variant(m.reference)
                 if v.is_empty() || pair(m.reference) != id { continue }
@@ -156,12 +182,14 @@ priv fn finds(q: str, among: [str]) -> bool {
     false
 }
 
-/// What choosing row `key` asks for: an agent, a model reference. An agent brings its own model along.
-pub fn Controls.asked(c: Controls, pick: Pick, key: str) -> (Option<str>, Option<std.json.Value>) {
+/// What choosing row `key` asks for: an agent, a model reference. An agent brings its own model along, else the
+/// first available of `liked`: the one last chosen with it, then the recent ones.
+pub fn Controls.asked(c: Controls, pick: Pick, key: str, liked: [str] = []) -> (Option<str>, Option<std.json.Value>) {
     match pick {
         .Agent => {
             let model: Option<std.json.Value> = .None
             for a in c.agents { if a.id == key && a.model is .Some(id) { model = c.reference(id) } }
+            for name in liked { if model is .None { model = c.reference(halves(name)) } }
             if model is .Some(m) && c.snap.current is .Some(now) && cn.client.agent_api.same_json(m, now) { model = .None }
             (.Some(key.clone()), model)
         }

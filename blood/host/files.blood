@@ -1,0 +1,52 @@
+/// Files the user hands over: the system's open dialog, and the files or the picture on the clipboard.
+namespace cn.host.files
+
+pub shareable extern service FilesSys {
+    fn pick() -> u64 = "cnh_files_pick"
+    fn clip_files() -> u64 = "cnh_clip_files"
+    fn clip_png() -> u64 = "cnh_clip_png"
+    fn len(handle: u64) -> u64 = "cnh_bytes_len"
+    fn take(handle: u64, mut out: [u8]) -> bool = "cnh_bytes_take"
+}
+
+priv fn bytes_of(handle: u64) -> Option<Vec<u8>> needs { FilesSys } {
+    if handle == 0 { return .None }
+    let out = Vec.zeroed_u8(FilesSys.len(handle))
+    if FilesSys.take(handle, mut out) { .Some(out) } else { .None }
+}
+
+priv fn paths(text: str, ending: str) -> Vec<str> { [p.to_owned() for p in std.text.split_views(text, ending.clone()) if !p.is_empty()] }
+
+priv fn printed(name: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command(name)
+    c.args = args.clone()
+    let out = try { std.sys.Process.run_status(c)? } catch { _ => return .None }
+    if out.status == (std.sys.Exit.Code { code: 0 }) && !out.stdout.is_empty() { .Some(out.stdout.clone()) } else { .None }
+}
+
+/// Lets the user choose files, for as long as it takes.
+pub fn choose() -> Vec<str> needs { FilesSys, std.sys.Process } {
+    if std.os.target() is .Windows { return paths(std.text.from_utf8_lossy(bytes_of(FilesSys.pick()) ?? []), "\0") }
+    let out = if std.os.target() is .MacOs {
+        printed("osascript", ["-e", "set out to \"\"", "-e", "repeat with f in (choose file with multiple selections allowed)", "-e", "set out to out & POSIX path of f & linefeed", "-e", "end repeat", "-e", "out"])
+    } else {
+        printed("zenity", ["--file-selection", "--multiple", "--separator=\n"])
+    }
+    paths(out ?? "", "\n")
+}
+
+/// The files copied in the system's file manager. Windows only.
+pub fn copied() -> Vec<str> needs { FilesSys } { paths(std.text.from_utf8_lossy(bytes_of(FilesSys.clip_files()) ?? []), "\0") }
+
+/// The picture on the clipboard, as a PNG.
+pub fn picture() -> Option<Vec<u8>> needs { FilesSys, std.sys.Process } {
+    match std.os.target() {
+        .Windows => bytes_of(FilesSys.clip_png())
+        .Linux => {
+            // As text: what a command prints is read as UTF-8.
+            let text = printed("sh", ["-c", "{ wl-paste --type image/png 2>/dev/null || xclip -selection clipboard -t image/png -o; } | base64 -w0"]) ?? return .None
+            .Some(std.enc.base64_decode_vec(text.trim(), .Standard) catch { _ => return .None })
+        }
+        _ => .None
+    }
+}

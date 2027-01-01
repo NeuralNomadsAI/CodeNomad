@@ -103,6 +103,6 @@ priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn
     }
 }
 /// What to say when the microphone is refused.
-fn permission_key() -> str {
+pub fn permission_key() -> str {
     if std.os.target() is .MacOs { "promptInput.voiceInput.error.permissionDenied" } else { "promptInput.voiceInput.error.permission" }
 }

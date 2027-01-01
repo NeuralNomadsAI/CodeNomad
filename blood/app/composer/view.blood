@@ -7,6 +7,8 @@ const PREFIX_W: f32 = 640.0
 const COMPACT_W: f32 = 460.0
 const ARROW_W: f32 = 260.0
 
+const ESCAPE: cn.app.Chord = cn.app.Chord { key: .Escape, mods: ui.Mods {} }
+
 pub fn faces() -> cn.richtext.Faces {
     let body = cn.theme.font(.Body)
     let mono = cn.theme.font(.MonoSmall)
@@ -30,7 +32,7 @@ priv fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
 fn field_id() -> ui.Id { cn.app.testing.at(.Composer).child("area").child("slot").child("input") }
 
 /// The search field of an open list.
-fn search_id() -> ui.Id { cn.app.testing.popup(0, "composer").child("search").child("text") }
+fn search_id() -> ui.Id { cn.app.testing.popup(0, "composer").child("top").child("find").child("search").child("text") }
 
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
@@ -38,7 +40,10 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let slot: view Slot = s.slots[i]
     v.col("area", ui.Box { style: v.style(ui.Style { bg: .Some(t.c.surface_field) }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Escape)
-        v.key(.Enter, ui.Mods { opt: true }, .Send { other: true })
+        // The field keeps Enter for itself, but with Alt.
+        for c in cx.chords("prompt-send") { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other: false }) } }
+        for c in cx.chords("prompt-alternate-send") { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other: true }) } }
+        for c in cx.chords("session-abort") { if c != ESCAPE { v.key(c.key, c.mods, .Abort) } }
         list(s, t, mut v)
         notice(s, slot, t, mut v)
         parts(slot.draft, t, s.field.width, mut v)
@@ -149,10 +154,16 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             selector(s, t, "model", .Model, "modelSelector.trigger.primary", "model", name, mut v)
             selector(s, t, "thinking", .Thinking, "thinkingSelector.label", "variant", or(level, t.tr("thinkingSelector.variant.default")), mut v)
         }
+        if dictates(cx) {
+            upright(t, "before-mic", mut v)
+            microphone(s, cx, p, mut v)
+        }
+        upright(t, "before-more", mut v)
+        plain(t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, .None, false, .Nothing, mut v)
         upright(t, "before-stop", mut v)
         square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !running(p), .Stop, mut v)
         upright(t, "before-send", mut v)
-        square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !s.can_send(cx, p), .Send { other: false }, mut v)
+        square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !(s.ear.busy() || s.can_send(cx, p)), .Send { other: false }, mut v)
     }
 }
 
@@ -185,6 +196,33 @@ priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, 
     }
 }
 
+/// The microphone: red while it listens, a turning circle while the words are written.
+priv fn microphone(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let press: Msg = .Ear { msg: .Press }
+    match s.ear.step {
+        .Opening | .Recording => plain(t, "mic", t.tr("promptInput.voiceInput.stop.title"), .Mic, .Some(t.c.error), false, move press, mut v)
+        .Writing => plain(t, "mic", "${t.tr("promptInput.voiceInput.transcribing.title")} · ${t.tr("alertDialog.actions.cancel")}", .LoaderCircle, .None, false, move press, mut v)
+        .Idle => {
+            let problem = s.deaf(cx, p)
+            let dictate = t.tr("promptInput.voiceInput.dictate")
+            let name = if problem.is_empty() { cx.with_keys(dictate.to_owned(), "prompt-dictate") } else { t.fill("voice.command.unavailable", [("action", dictate.to_owned()), ("reason", t.tr(problem).to_owned())]) }
+            plain(t, "mic", name, .Mic, .None, !problem.is_empty() && !to_set_up(problem), move press, mut v)
+        }
+    }
+}
+
+/// A button of the bar without a fill. `ink` marks one that is on.
+priv fn plain(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, ink: Option<ui.Color>, off: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { hover_bg: if off { .None } else { .Some(t.c.surface_hover_overlay) }, opacity: if off { cn.theme.DISABLED_OPACITY } else { 1.0 } })
+    v.stack(key, ui.Box { w: .Fixed(t.target(cn.theme.CONTROL_H)), h: .Fill, style: st }) { mut v =>
+        if off { v.describe(ui.DISABLED, "") } else if key == "more" { v.on_click(.OpenMore { at: v.scope_id() }) } else { v.on_click(move msg) }
+        v.describe_label(name)
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => cn.theme.icon(mut v, "icon", glyph, 15.0, ink ?? t.c.text_primary) }
+        cn.theme.tip(mut v, t, name)
+    }
+}
+
 /// Stop, red at all times, fades less than the others when nothing runs.
 const STOP_OFF: f32 = 0.6
 
@@ -202,6 +240,10 @@ priv fn square(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, fil
 
 /// The side question, or the list of agents, models or thinking levels.
 pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    if name == "more" {
+        s.draw_more(cx, p, mut v)
+        return
+    }
     if name == "btw" {
         s.draw_aside(cx, p, mut v)
         return
@@ -217,10 +259,16 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
     }
     if s.pick != .Thinking {
         let hint = t.tr(if s.pick == .Agent { "agentSelector.placeholder" } else { "modelSelector.placeholder.search" })
-        cn.theme.search_field(mut v, t, "search", hint, s.query, "", cn.theme.SearchLook { band: true }, { move text => .Query { text } })
+        v.row("top", ui.Box { align: .Center, pad: ui.Insets { right: 4.0 } }) { mut v =>
+            v.col("find", ui.Box {}) { mut v => cn.theme.search_field(mut v, t, "search", hint, s.query, "", cn.theme.SearchLook { band: true }, { move text => .Query { text } }) }
+            if s.pick == .Model {
+                let likes = tastes(cx)
+                cn.theme.icon_button(mut v, t, "only", t.tr(if likes.only { "modelSelector.favoritesOnly.showAll" } else { "modelSelector.favoritesOnly.toggle.ariaLabel" }), if likes.only { .StarFilled } else { .Star }, cn.theme.IconButtonLook { side: t.target(26.0), on: .Some(likes.only), disabled: !s.query.trim().is_empty() || (likes.favorites.is_empty() && !likes.only) }, .Only)
+            }
+        }
         cn.theme.divider(mut v, t, "line")
     }
-    v.scroll("rows", ui.Box { w: .Fixed(if s.pick == .Thinking { 220.0 } else { 380.0 }), max_h: 360.0 }) { mut v =>
+    v.scroll("rows", ui.Box { w: .Fixed(if s.pick == .Thinking { 220.0 } else { std.f32.min(380.0, v.vp().w - 18.0) }), max_h: 360.0 }) { mut v =>
         if n == 0 { v.row("empty", ui.Box { pad: ui.Insets.all(12.0) }) { mut v => cn.theme.label(mut v, "text", t.tr("unifiedPicker.empty"), .Small, t.c.text_muted) } }
         for i in 0..n {
             let r: view Choice = rows[i]
@@ -234,6 +282,7 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
                 v.describe(ui.SELECTABLE | (if r.on { ui.SELECTED } else { 0 }), "")
                 cn.theme.row_text(mut v, t, r.label, r.detail)
                 if r.on { cn.theme.icon(mut v, "on", .Check, cn.theme.ICON, t.c.accent) }
+                if r.star is .Some(on) { cn.theme.icon_button(mut v, t, "star", t.tr(if on { "modelSelector.favorite.remove" } else { "modelSelector.favorite.add" }), if on { .StarFilled } else { .Star }, cn.theme.IconButtonLook { side: t.target(24.0), ink: if on { .Some(t.c.accent) } else { .None } }, .Star { key: r.key.clone() }) }
             }
         }
     }

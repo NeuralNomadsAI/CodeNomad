@@ -1,0 +1,176 @@
+/// Dictation: the microphone is recorded until the user stops it, the server writes the words down and they go to the field.
+namespace cn.app.composer
+
+/// The recording's job.
+const EAR: str = "dictation"
+/// Recordings are ended by their id, which the Voice page and Direct count in other ranges.
+const EAR_IDS: u64 = 1 << 61
+
+@derive(Copy, Eq, Show)
+pub enum EarStep { Idle, Opening, Recording, Writing }
+
+pub struct Ear {
+    step: EarStep = .Idle
+    /// The recording under way, or the last one.
+    id: u64 = 0
+    n: u64 = 0
+    /// Why nothing can be dictated, as a message key; empty when it can, `.None` until it is known.
+    problem: Option<str> = .None
+    /// Send was asked meanwhile: whether with the other delivery.
+    send: Option<bool> = .None
+    /// The words are on their way to the field, and the prompt leaves after them.
+    leaves: Option<bool> = .None
+}
+
+pub enum EarMsg {
+    /// Turns the dictation mode on or off: it shows the microphone.
+    Mode
+    /// The microphone's button.
+    Press
+    /// The shortcut: it turns the mode on first.
+    Shortcut
+    Recheck
+    Checked { problem: str }
+    Opened { id: u64 }
+    Written { id: u64 }
+    /// The words, or a message key.
+    Heard { id: u64, words: Result<str, str> }
+}
+
+fn Ear.busy(e: Ear) -> bool { e.step != .Idle }
+
+/// The mode is the same in every window.
+pub fn dictates(cx: cn.app.Cx) -> bool { cn.client.is_at(cx.ui_state, "composerVoiceMode", "dictation") }
+
+fn voice_mode(on: bool) -> cn.app.Act {
+    let o = std.json.object()
+    o.push("composerVoiceMode", .Str(if on { "dictation" } else { "off" }))
+    .PatchState { patch: o.finish() }
+}
+
+/// Settings answers these.
+fn to_set_up(problem: str) -> bool { problem == "voice.command.off" || problem == "voice.command.setupDictation" || problem == "voice.command.capabilitiesError" }
+
+/// Opens the Voice page of Settings.
+fn set_up(mut fx: cn.app.Fx<Msg, Job>) {
+    fx.act(.Tell { msg: .Settings { msg: .Select { section: .Voice } } })
+    fx.act(.TogglePreferences)
+    // It may be set up when the user comes back.
+    fx.after(5000, .Ear { msg: .Recheck })
+}
+
+/// Why the microphone can't be used here and now, as a message key; empty when it can.
+pub fn State.deaf(s: State, cx: cn.app.Cx, p: cn.app.Project) -> str {
+    if !cx.pref_bool("showPromptVoiceInput", true) { return "voice.command.off" }
+    if here(p).is_empty() { return "voice.command.noSession" }
+    if s.find(here(p)) is .Some(i) && s.slots[i].draft.shell { return "voice.command.composerUnavailable" }
+    if s.ear.problem is .Some(why) { why.clone() } else { "voice.command.loading" }
+}
+
+fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Mode => {
+            let on = !dictates(cx)
+            s.hush(mut fx)
+            fx.act(voice_mode(on))
+            if on { fx.run(.CheckEar) }
+        }
+        .Press => s.pressed(cx, p, mut fx)
+        .Shortcut => {
+            if !s.ear.busy() && !dictates(cx) { fx.act(voice_mode(true)) }
+            s.pressed(cx, p, mut fx)
+            fx.focus(field_id())
+        }
+        .Recheck => fx.run(.CheckEar)
+        .Checked { problem } => s.ear.problem = .Some(problem)
+        .Opened { id } => if id == s.ear.id && s.ear.step == .Opening { s.ear.step = .Recording }
+        // The longest recording ends by itself.
+        .Written { id } => if id == s.ear.id && s.ear.busy() { s.ear.step = .Writing }
+        .Heard { id, words } => if id == s.ear.id && s.ear.busy() {
+            s.ear.step = .Idle
+            let send = std.mem.replace(mut s.ear.send, .None)
+            match move words {
+                .Ok(text) => {
+                    if !text.trim().is_empty() { s.inserts.push((text.trim().clone(), false)) }
+                    s.ear.leaves = send
+                }
+                .Err(why) => s.why = cx.theme.tr(why).to_owned()
+            }
+        }
+    }
+}
+
+priv fn State.pressed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    match s.ear.step {
+        .Opening | .Recording => {
+            s.ear.step = .Writing
+            fx.run(.EndEar { id: s.ear.id, keep: true })
+        }
+        .Writing => s.hush(mut fx)
+        .Idle => {
+            let problem = s.deaf(cx, p)
+            if to_set_up(problem) {
+                set_up(mut fx)
+            }
+            if !problem.is_empty() { return }
+            s.why = ""
+            s.ear.n += 1
+            s.ear.id = EAR_IDS + (p.tab << 24) + s.ear.n
+            s.ear.step = .Opening
+            fx.follow(EAR, .Ear { id: s.ear.id })
+        }
+    }
+}
+
+/// Drops the dictation and its words.
+fn State.hush(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.ear.busy() { fx.run(.EndEar { id: s.ear.id, keep: false }) }
+    s.ear.step = .Idle
+    s.ear.send = .None
+    s.ear.leaves = .None
+}
+
+/// Send while dictating: the prompt goes once its words are there.
+fn State.send_heard(mut s: State, other: bool, mut fx: cn.app.Fx<Msg, Job>) -> bool {
+    if !s.ear.busy() { return false }
+    if s.ear.send is .None { s.ear.send = .Some(other) }
+    if s.ear.step != .Writing {
+        s.ear.step = .Writing
+        fx.run(.EndEar { id: s.ear.id, keep: true })
+    }
+    true
+}
+
+// ---------------------------------------------------------------- work
+
+priv fn ear_problem(b: cn.client.Backend) -> str needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    if !may_upload() { return "voice.command.setupDictation" }
+    match cn.app.settings.speech.read_caps(b) {
+        .Failed => "voice.command.capabilitiesError"
+        .Unsupported => "voice.command.setupDictation"
+        .Loaded(c) => if !(c.available && c.supports_stt && c.stt_configured) { "voice.command.setupDictation" } else if !cn.app.settings.speech.Audio.devices().microphone { "voice.command.device" } else { "" }
+    }
+}
+
+/// Nothing goes to a server while this computer's choice is another engine, or can't be read.
+priv fn may_upload() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = cn.app.settings.speech.data_base() else { return true }
+    (try cn.app.settings.speech.read_choice(dir)) is .Ok(c) && c.engine == .Some(.Api)
+}
+
+priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    let failed = "promptInput.voiceInput.error.transcribe"
+    let words: Result<str, str> = try {
+        cn.app.settings.speech.Audio.record(id, cn.app.settings.speech.API_PCM_RATE, cn.app.settings.speech.API_MAX_PCM_BYTES)?
+        tell(.Ear { msg: .Opened { id } })
+        // Cancelled: nobody waits.
+        let .Some(clip) = cn.app.settings.speech.Audio.take(id)? else { return }
+        tell(.Ear { msg: .Written { id } })
+        if !may_upload() { .Err("voice.command.setupDictation") } else if cn.app.settings.speech.transcribe(b, clip) is .Some(text) { .Ok(text.clone()) } else { .Err(failed) }
+    } catch {
+        cn.app.settings.speech.CaptureError.Empty => .Ok("")
+        cn.app.settings.speech.CaptureError.PermissionDenied => .Err(cn.app.settings.speech.permission_key())
+        cn.app.settings.speech.CaptureError.Failed => .Err(failed)
+    }
+    tell(.Ear { msg: .Heard { id, words } })
+}

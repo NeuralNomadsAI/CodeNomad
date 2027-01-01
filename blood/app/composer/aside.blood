@@ -133,7 +133,7 @@ fn State.catch_up_aside(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: 
         match s.aside.field.input(f, ev) {
             .Copy { text, .. } => fx.act(.CopyText { text })
             .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) { s.aside.field.insert(f, text) }
-            .Enter { mods } => if mods.cmd && !mods.shift && !mods.opt { if cx.link == .Online { s.aside.ask(here(p), mut fx) } } else { s.aside.field.insert(f, "\n") }
+            .Enter { mods } => if cx.chords("aside-send").contains(cn.app.Chord { key: .Enter, mods }) { if cx.link == .Online { s.aside.ask(here(p), mut fx) } } else { s.aside.field.insert(f, "\n") }
             _ => ()
         }
     }

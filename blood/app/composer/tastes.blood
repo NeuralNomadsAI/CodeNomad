@@ -1,0 +1,87 @@
+/// The user's models: the favorites, the last ones chosen and the hidden ones, as the server keeps them for every window.
+namespace cn.app.composer
+
+const MAX_FAVORITES: u64 = 50
+const MAX_RECENTS: u64 = 5
+
+/// Each model by its `provider/model`.
+pub struct Tastes {
+    favorites: Vec<str> = []
+    /// Newest first.
+    recents: Vec<str> = []
+    hidden: Vec<str> = []
+    /// Only the favorites are listed.
+    only: bool = false
+}
+
+pub fn tastes(cx: cn.app.Cx) -> Tastes {
+    let hidden: Vec<str> = []
+    if cx.prefs.get_view("modelVisibility") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let .Some(ids) = values[i].get_view("hiddenModelIds") else { continue }
+            for k in 0..ids.len() { if ids.at_view(k) is .Some(id) && id.as_str_view() is .Some(name) { hidden.push("${keys[i]}/$name") } }
+        }
+    }
+    Tastes { favorites: listed(cx.ui_state, "favorites"), recents: listed(cx.ui_state, "recents"), hidden, only: cn.client.bool_at(cx.ui_state, "models.favoritesOnly") ?? false }
+}
+
+/// The provider and the model of `provider/model`; a model's own name can hold a `/`.
+pub fn halves(key: str) -> (str, str) {
+    let at = key.find("/") catch { _ => return ("", key.clone()) }
+    (key[..at].clone(), key[at + 1..].clone())
+}
+
+/// Adds a model to the favorites, or takes it away.
+pub fn star(cx: cn.app.Cx, key: str) -> cn.app.Act { .PatchState { patch: relisted(cx.ui_state, "favorites", halves(key), !tastes(cx).favorites.contains(key)) } }
+
+/// Lists the favorites only, or all the models again.
+pub fn only(cx: cn.app.Cx) -> cn.app.Act {
+    let o = std.json.object()
+    o.push("favoritesOnly", .Bool(!tastes(cx).only))
+    .PatchState { patch: under_models(o.finish()) }
+}
+
+priv fn row_key(row: std.json.Value) -> Option<str> {
+    let provider: str = (cn.client.str_at(row, "providerId") ?? "").trim().clone()
+    let model: str = (cn.client.str_at(row, "modelId") ?? "").trim().clone()
+    if provider.is_empty() || model.is_empty() { .None } else { .Some("$provider/$model") }
+}
+
+priv fn listed(state: std.json.Value, field: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(rows) = cn.client.at(state, "models.$field") else { return out }
+    for i in 0..rows.len() { if rows.at_view(i) is .Some(row) && row_key(row) is .Some(key) { out.push(key) } }
+    out
+}
+
+priv fn under_models(move v: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push("models", v)
+    o.finish()
+}
+
+/// A merge patch of the server's `ui` state that puts a model first in `field`, or takes it away.
+pub fn relisted(state: std.json.Value, field: str, id: (str, str), add: bool) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    if add {
+        let o = std.json.object()
+        o.push("providerId", .Str(id.0.clone()))
+        o.push("modelId", .Str(id.1.clone()))
+        std.buf.push(mut rows, o.finish())
+    }
+    let n: u64 = if add { 1 } else { 0 }
+    let most = if field == "favorites" { MAX_FAVORITES } else { MAX_RECENTS }
+    if cn.client.at(state, "models.$field") is .Some(old) {
+        for i in 0..old.len() {
+            if n >= most { break }
+            let .Some(row) = old.at_view(i) else { continue }
+            let .Some(key) = row_key(row) else { continue }
+            if key == "${id.0}/${id.1}" { continue }
+            std.buf.push(mut rows, row.to_owned())
+            n += 1
+        }
+    }
+    let o = std.json.object()
+    o.push(field, .List(rows))
+    under_models(o.finish())
+}

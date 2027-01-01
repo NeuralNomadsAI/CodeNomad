@@ -42,7 +42,7 @@ pub struct Menu {
 }
 
 /// What choosing a row does to the field and the draft.
-pub struct Chosen { at: Span, text: str, part: Option<Part> = .None, stay: bool = false }
+pub struct Chosen { at: Span, text: str, part: Option<Part> = .None, stay: bool = false, lines: Option<Lines> = .None }
 
 /// Names a server's own command can't take.
 fn is_own(name: str) -> bool { name == "btw" || name == "compact" || name == "undo" || name == "redo" }
@@ -232,7 +232,7 @@ pub fn Menu.choose(m: Menu, text: str, i: u64, tab: bool, path: bool) -> Option<
         .Lines { path: found, a, z } => {
             let lines = if a == z { "#$a" } else { "#$a-$z" }
             if tab { return .Some(Chosen { at, text: "@$found$lines", stay: true }) }
-            .Some(Chosen { at, text: "@./$found$lines ", part: .Some(.Path { path: "./$found$lines" }) })
+            .Some(Chosen { at, text: "@$found$lines ", lines: .Some(Lines { path: found.clone(), a, z }) })
         }
         .Agent { name, .. } => .Some(Chosen { at, text: "@$name ", part: .Some(.Agent { name: name.clone() }) })
         .Skill { id, name, .. } => .Some(Chosen { at, text: "", part: .Some(.Skill { id: id.clone(), name: name.clone() }) })

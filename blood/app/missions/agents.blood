@@ -135,7 +135,8 @@ priv fn Form.choose(mut f: Form, key: str, inherit: str) {
     f.choices = f.choices.with_role(role, own) ?? cn.client.settings.missions.ProfileChoices {}
 }
 
-priv fn agents_update(mut f: Form, move msg: AgentsMsg, t: cn.theme.Theme, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn agents_update(mut f: Form, move msg: AgentsMsg, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let t: view cn.theme.Theme = cx.theme
     match move msg {
         .Toggle => {
             f.agents_open = !f.agents_open
@@ -150,7 +151,7 @@ priv fn agents_update(mut f: Form, move msg: AgentsMsg, t: cn.theme.Theme, mut f
             let view = f.picker(role, pick, t)
             f.picking_agents = .Some(Picking { role: role.clone(), view })
             fx.popup("pick", .At { id: at })
-            if pick != .Thinking { fx.act(.FocusPopup { name: "pick", path: ["pick", "search"] }) }
+            if pick != .Thinking { fx.act(.FocusPopup { name: "pick", path: ["pick", "top", "find", "search", "text"] }) }
         }
         .Picker { msg } => match move msg {
             .Query { text } => if std.mem.replace(mut f.picking_agents, .None) is .Some(picking) {
@@ -164,6 +165,8 @@ priv fn agents_update(mut f: Form, move msg: AgentsMsg, t: cn.theme.Theme, mut f
                 next.view.at = at
                 f.picking_agents = .Some(next)
             }
+            .Star { key } => fx.act(cn.app.composer.star(cx, key))
+            .Only => fx.act(cn.app.composer.only(cx))
             .Choose { key } => {
                 fx.act(.ClosePopup)
                 f.choose(key, t.tr("missions.depth.inherit").to_owned())

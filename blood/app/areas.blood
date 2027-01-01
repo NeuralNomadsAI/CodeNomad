@@ -245,6 +245,7 @@ pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
         let t: view Tab = a.tabs[i]
         let tab = t.project.tab
         take_commands(mut out, cn.app.sidebar.commands(t.sidebar, a.cx, t.project), tab, { move m => .Sidebar { msg: m } })
+        take_commands(mut out, cn.app.composer.commands(t.composer, a.cx, t.project), tab, { move m => .Composer { msg: m } })
         take_commands(mut out, cn.app.status.commands(t.status, a.cx, t.project), tab, { move m => .Status { msg: m } })
         take_commands(mut out, cn.app.timeline.commands(t.project), tab, { move m => .Timeline { msg: m } })
         // The launcher has no tab of its own.
@@ -333,7 +334,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
 }
 
 /// Runs on another thread. An area whose `work` listens to the server's events itself takes `live` here.
-pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let Work { tab, job, backend, .. } = move w
     let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
     match move job {

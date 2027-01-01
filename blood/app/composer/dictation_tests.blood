@@ -1,0 +1,91 @@
+/// Dictation as the composer shows it. The recording itself is the `Audio` service's.
+namespace cn.app.composer.tests
+
+priv fn ear(mut r: cn.app.testing.Rig, move m: cn.app.composer.EarMsg) needs { ui.WindowHost } { say(mut r, .Ear { msg: move m }) }
+
+/// What the recording's job was asked, in order.
+priv fn ears(mut r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work {
+        if w.job is .Composer { job: .Ear { .. } } { out.push("listen") }
+        if w.job is .Composer { job: .EndEar { keep, .. } } { out.push(if keep { "end" } else { "drop" }) }
+    }
+    r.app.work.clear()
+    out
+}
+
+/// A conversation in dictation mode, on a server that can write words down.
+priv fn listening() -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = open("ses_a")
+    assert !r.shows(button("mic"))
+    ear(mut r, .Mode)
+    assert r.shows(button("mic"))
+    ear(mut r, .Checked { problem: "" })
+    r.app.work.clear()
+    r
+}
+
+test "what is dictated joins the text, and Send waits for it" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        write(mut r, "Please")
+        r.click(button("mic"))
+        let id = r.tab().composer.ear.id
+        assert ears(mut r) == ["listen"]
+        ear(mut r, .Opened { id })
+        r.click(button("mic"))
+        assert ears(mut r) == ["end"]
+        ear(mut r, .Heard { id, words: .Ok(" look ") })
+        assert shown(r) == "Please look" && sent(r).is_empty()
+
+        // Sent while it listens: once, with its words.
+        r.click(button("mic"))
+        id = r.tab().composer.ear.id
+        press(mut r, .Enter)
+        press(mut r, .Enter)
+        assert ears(mut r) == ["listen", "end"] && shown(r) == "Please look"
+        ear(mut r, .Heard { id, words: .Ok("again") })
+        assert sent(r) == ["Please look again"]
+        ear(mut r, .Heard { id, words: .Ok("again") })
+        assert sent(r) == ["Please look again"] && shown(r).is_empty()
+    }
+}
+
+test "Escape and another conversation drop a dictation, a failure keeps the text" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        write(mut r, "draft")
+        r.click(button("mic"))
+        let id = r.tab().composer.ear.id
+        press(mut r, .Escape)
+        assert ears(mut r) == ["listen", "drop"]
+        ear(mut r, .Heard { id, words: .Ok("late") })
+        assert shown(r) == "draft"
+
+        r.click(button("mic"))
+        press(mut r, .Enter)
+        ear(mut r, .Heard { id: r.tab().composer.ear.id, words: .Err("promptInput.voiceInput.error.transcribe") })
+        // The words are missing: the rest does not leave without them.
+        assert shown(r) == "draft" && sent(r).is_empty() && r.shows(node("why"))
+
+        r.app.work.clear()
+        r.click(button("mic"))
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
+        assert ears(mut r).contains("drop") && !r.tab().composer.ear.busy()
+    }
+}
+
+test "the More menu clears, and a server to set up opens Settings instead of listening" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        write(mut r, "text")
+        r.click(button("more"))
+        // Queue, dictation, files, clear: nothing was sent from here yet.
+        say(mut r, .More { e: .Pick { at: 3 } })
+        assert shown(r).is_empty()
+        ear(mut r, .Checked { problem: "voice.command.setupDictation" })
+        assert r.tab().composer.deaf(r.app.cx, r.tab().project) == "voice.command.setupDictation"
+        r.click(button("mic"))
+        assert ears(mut r).is_empty()
+    }
+}

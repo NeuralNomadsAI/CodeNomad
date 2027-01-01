@@ -78,7 +78,10 @@ priv fn publish(d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, 
     let key = if owner == .State { "appearancePreferences" } else { "settings" }
     let doc = d.shown()
     let part: std.json.Value = if doc.get_view(key) is .Some(v) { v.to_owned() } else { .Null }
-    if owner == .State { fx.act(.SetAppearance { appearance: part }) } else { fx.act(.SetPrefs { prefs: part }) }
+    if owner == .State {
+        fx.act(.SetAppearance { appearance: part })
+        fx.act(.SetState { state: doc.clone() })
+    } else { fx.act(.SetPrefs { prefs: part }) }
 }
 
 priv fn change(mut d: Doc, owner: cn.client.settings.Owner, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
