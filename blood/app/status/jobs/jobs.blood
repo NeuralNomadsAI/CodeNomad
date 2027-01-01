@@ -211,7 +211,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 let title = if r.title.is_empty() { kind.to_owned() } else { r.title.clone() }
                 v.text_box("title", title, .Fill, .Hug, label)
                 if r.status == .Running && s.can_cancel {
-                    cn.app.status.button(cx, mut v, "stop", cx.theme.tr("messageBlock.tool.stop.label"), !s.stopping.contains(r.id), .Stop { id: r.id.clone() })
+                    cn.app.status.button(cx, mut v, "stop", cx.theme.tr("rune.stop"), !s.stopping.contains(r.id), .Stop { id: r.id.clone() })
                 }
             }
             let state = match r.status {

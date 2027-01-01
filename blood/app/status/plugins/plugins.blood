@@ -29,8 +29,13 @@ pub enum Job {
 }
 
 pub fn visible(s: State) -> bool {
-    let plugins = !s.unsupported && (s.failed || (s.snapshot is .Some(x) && !x.controls.is_empty()))
+    let plugins = !s.unsupported && (s.failed || (s.snapshot is .Some(x) && listed(x)))
     plugins || s.apps.snapshot is .Some(_)
+}
+
+/// OpenCode's own built-in plugins are not the user's to switch: they are not listed.
+priv fn listed(x: cn.client.plugins.Snapshot) -> bool {
+    !x.visible_controls().is_empty() || !x.unmatched_runtime().is_empty() || x.controls_available
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -81,10 +86,10 @@ pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, 
     if shown && cn.client.settings.integrations.is_refresh_event(name) { read_apps(mut s.apps, t, mut fx) }
 }
 
-pub fn summary(s: State, _cx: cn.app.Cx) -> Option<str> {
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
     let .Some(x) = s.snapshot else { return .None }
-    let on = x.controls.count { c => c.checked(.Project) }
-    .Some("$on/${x.controls.len()}")
+    let running = x.visible_controls().count({ c => c.runtime is .Some(r) && r.state == .Active }) + x.unmatched_runtime().count({ r => r.state == .Active })
+    .Some("$running ${cx.theme.tr("instanceShell.automations.status.active")}")
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -94,13 +99,17 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if s.failed { v.text("failed", cx.theme.tr("instanceServiceStatus.plugins.errors.load"), bad) }
     if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, bad) }
     cn.app.status.button(cx, mut v, "refresh", cx.theme.tr("instanceServiceStatus.plugins.refresh"), !s.reading, .Read)
-    let .Some(x) = s.snapshot else {
-        apps_draw(s.apps, cx, mut v)
-        return
+    apps_draw(s.apps, cx, mut v)
+    let .Some(x) = s.snapshot else { return }
+    let controls = x.visible_controls()
+    let others = x.unmatched_runtime()
+    if controls.is_empty() && others.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
+    for i in 0..others.len() {
+        let name: str = if others[i].id is .Some(id) { id.clone() } else { others[i].key.clone() }
+        v.text_box(others[i].key, name, .Fill, .Hug, label)
     }
-    if x.controls.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
-    for i in 0..x.controls.len() {
-        let c: view cn.client.plugins.Control = x.controls[i]
+    for i in 0..controls.len() {
+        let c: view cn.client.plugins.Control = controls[i]
         v.row(c.id, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.text_box("name", c.id, .Fill, .Hug, label)
             let on = c.checked(.Project)
@@ -109,7 +118,6 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { id: c.id.clone(), enabled: !on })
         }
     }
-    apps_draw(s.apps, cx, mut v)
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {

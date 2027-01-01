@@ -208,9 +208,6 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             v.text("state", cx.theme.tr("instanceShell.backgroundProcesses.status.running"), muted)
         }
     }
-    if s.rows.is_empty() && s.loaded && !s.failed {
-        v.text("empty", cx.theme.tr("instanceShell.backgroundProcesses.empty"), muted)
-    }
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -226,7 +223,7 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             if !o.gone {
                 cn.app.status.button(cx, mut v, "stop", cx.theme.tr("instanceShell.backgroundProcesses.actions.stopRemove"), !s.stopping.contains(o.id), .Stop { id: o.id.clone() })
             }
-            cn.app.status.button(cx, mut v, "close", cx.theme.tr("dialogs.confirm.cancel"), true, .Close)
+            cn.app.status.button(cx, mut v, "close", cx.theme.tr("alertDialog.actions.cancel"), true, .Close)
         }
         if o.failed {
             v.text("failed", cx.theme.tr("instanceShell.backgroundProcesses.error"), cn.app.status.warn(cx, mut v))

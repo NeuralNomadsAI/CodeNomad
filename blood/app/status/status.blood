@@ -363,11 +363,8 @@ priv fn totals_line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label_key: str
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_muted), pad: ui.Insets.all(12.0) })
     if cx.link is .Failed { why } { v.text("link", why, muted) }
-    if p.session is .None {
-        v.text("none", cx.theme.tr("sessionList.empty"), muted)
-        return
-    }
-    if s.target is .None { return }
+    // Every section is about the open conversation.
+    if p.session is .None || s.target is .None { return }
     v.row("tools", ui.Box { justify: .End, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
         let at = v.scope_id().child("customize")
         cn.theme.icon_button(mut v, cx.theme, "customize", cx.theme.tr("instanceShell.rightPanel.customize.title"), .SlidersHorizontal, cn.theme.IconButtonLook {}, .Layout { msg: .Open { at } })
@@ -393,10 +390,10 @@ priv fn one(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
         }
         "tokens" => if s.totals is .Some(totals) {
             section(s, cx, mut v, id, cx.theme.tr(title_key(id)), .Some("${totals.input + totals.output}")) { mut v =>
-                totals_line(cx, mut v, "input", "contextUsage.tokens.input", "${totals.input}")
-                totals_line(cx, mut v, "output", "contextUsage.tokens.output", "${totals.output}")
-                totals_line(cx, mut v, "reasoning", "contextUsage.tokens.reasoning", "${totals.reasoning}")
-                totals_line(cx, mut v, "cached", "contextUsage.tokens.cacheRead", "${totals.cached}")
+                totals_line(cx, mut v, "input", "contextUsagePanel.labels.input", "${totals.input}")
+                totals_line(cx, mut v, "output", "contextUsagePanel.labels.output", "${totals.output}")
+                totals_line(cx, mut v, "reasoning", "messageBlock.usage.reasoning", "${totals.reasoning}")
+                totals_line(cx, mut v, "cached", "messageBlock.usage.cacheRead", "${totals.cached}")
                 totals_line(cx, mut v, "cost", "contextUsagePanel.labels.cost", cn.app.chat.dollars(totals.cost))
             }
         }
