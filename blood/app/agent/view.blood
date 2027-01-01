@@ -72,6 +72,9 @@ priv fn control(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: s
 }
 
 /// The dock's window-wide keys. `content` is the node the fields are under.
+/// A digit is typed with Shift on AZERTY, where `ui` gives no physical key for the unshifted one.
+priv const DIGIT_MODS: [ui.Mods; 2] = [ui.Mods {}, ui.Mods { shift: true }]
+
 priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) {
     let serial = s.serial
     let none = ui.Mods {}
@@ -88,7 +91,8 @@ priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) 
     if s.permission_at() is .Some(_) {
         v.key(.Char { ch: 'y' }, none, .Pressed { serial, key: "y", act: .Decide { decision: .Once } })
         v.key(.Char { ch: 'a' }, none, .Pressed { serial, key: "a", act: .Decide { decision: .Once } })
-        v.key(.Char { ch: 'a' }, ui.Mods { shift: true }, .Pressed { serial, key: "A", act: .Decide { decision: .Always } })
+        // `ui` names a typed character as typed: Shift+A is 'A', and 'a' with Caps Lock.
+        for ch in ['A', 'a'] { v.key(.Char { ch }, ui.Mods { shift: true }, .Pressed { serial, key: "A", act: .Decide { decision: .Always } }) }
         v.key(.Char { ch: 'n' }, none, .Pressed { serial, key: "n", act: .Decide { decision: .Reject } })
         v.key(.Char { ch: 'd' }, none, .Pressed { serial, key: "d", act: .Decide { decision: .Reject } })
         v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Decide { decision: .Reject } })
@@ -98,7 +102,7 @@ priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) 
         v.key(.Enter, cmd, .Pressed { serial, key: "send", act: .Submit })
         // With several questions a digit answers the card which has the keyboard.
         if is_question(s.forms[i]) && s.forms[i].fields.len() == 1 {
-            for n in 1..10 { v.key(.Char { ch: '0' + n.to_u32() }, none, .Digit { serial, content, at: 0, n: n }) }
+            for n in 1..10 { for mods in DIGIT_MODS { v.key(.Char { ch: '0' + n.to_u32() }, mods, .Digit { serial, content, at: 0, n: n }) } }
         }
     }
 }
@@ -106,7 +110,7 @@ priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) 
 /// The keys of a Question's choice card, the control just declared.
 priv fn card_keys(s: State, content: ui.Id, at: u64, key: str, value: str, mut v: ui.View<Msg>) {
     let serial = s.serial
-    for n in 1..10 { v.on_key(.Char { ch: '0' + n.to_u32() }, ui.Mods {}, .Digit { serial, content, at, n: n }) }
+    for n in 1..10 { for mods in DIGIT_MODS { v.on_key(.Char { ch: '0' + n.to_u32() }, mods, .Digit { serial, content, at, n: n }) } }
     let field = key.clone()
     let picked = value.clone()
     // `on_input` and not `on_key`, which does not tell a held Enter apart.

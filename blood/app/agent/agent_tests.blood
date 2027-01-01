@@ -109,9 +109,10 @@ test "an input drawn before the request changed does nothing" {
 priv fn press(mut r: cn.app.testing.Rig, ch: u32) { r.key(.Char { ch }, ui.Mods {}) }
 
 test "a shortcut answers wherever the keyboard is, except in a field" {
-    let keys: [(u32, ui.Mods, str); 5] = [
+    let keys: [(u32, ui.Mods, str); 6] = [
         ('y', ui.Mods {}, "once")
         ('a', ui.Mods {}, "once")
+        ('A', ui.Mods { shift: true }, "always")
         ('a', ui.Mods { shift: true }, "always")
         ('n', ui.Mods {}, "reject")
         ('d', ui.Mods {}, "reject")
@@ -178,7 +179,7 @@ test "digits and Enter on a card move through the questions, and Enter on the la
     press(mut r, '1')
     assert r.tab().agent.drafts.get_view("frm_2\nq0") is .Some(d) && d.choice.is_none()
     r.input(.Focus { id: card(r, 0, 0) })
-    press(mut r, '2')
+    r.key(.Char { ch: '2' }, ui.Mods { shift: true })
     assert r.scene.focused() == card(r, 1, 0)
     held_enter(mut r)
     assert sent(r).is_empty()
@@ -264,7 +265,7 @@ test "a key never sends a Question left blank; the button does" {
 test "lost events and a new connection read again, and what was typed stays" {
     let r = open("", TWO_QUESTIONS)
     r.input(.Focus { id: card(r, 0, 0) })
-    press(mut r, '2')
+    r.key(.Char { ch: '2' }, ui.Mods { shift: true })
     r.app.work.clear()
     r.send(.Event { event: .Gap })
     assert r.tab().agent.reading
