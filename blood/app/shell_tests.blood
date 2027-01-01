@@ -231,15 +231,20 @@ test "what is asked in a second window happens there" {
     assert r.app.tabs.len() == 4 && r.app.tabs[3].project.win == r.app.wins[0].id
 }
 
+priv fn over(r: cn.app.testing.Rig, operation: ui.FieldOperation, text: str) -> ui.FieldChange {
+    ui.FieldChange { operation, selection: r.app.own.launcher.renaming.selection, text: text.clone() }
+}
+
 test "a tab is renamed from its menu" {
     let r = three(1280.0)
     r.send(.Strip { win: r.app.wins[0].id, e: .Menu { at: 1 } })
     r.click(cn.app.testing.popup(0, "menu").child("rename"))
-    r.tell(0, .Launcher { msg: .Name { text: " Website " } })
+    // The name comes selected: what is typed takes its place.
+    r.tell(0, .Launcher { msg: .Name { change: over(r, .Type, " Website ") } })
     r.tell(0, .Launcher { msg: .SaveName })
     assert names(r) == "demo Website tools" && r.app.wins[0].popups.is_empty()
     r.send(.RenameTab { tab: r.app.tabs[1].project.tab })
-    r.tell(0, .Launcher { msg: .Name { text: "" } })
+    r.tell(0, .Launcher { msg: .Name { change: over(r, .Backspace, "") } })
     r.tell(0, .Launcher { msg: .SaveName })
     assert names(r) == "demo site tools"
 }

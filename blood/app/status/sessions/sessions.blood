@@ -22,7 +22,7 @@ pub struct Target {
 
 pub enum Asking {
     Nothing
-    Rename { id: str, text: str, saving: bool, error: str }
+    Rename { id: str, name: ui.TextField, saving: bool, error: str }
     Delete { id: str, title: str, favorite: bool }
     DeleteMany { targets: Vec<Target>, favorite: bool }
 }
@@ -48,7 +48,7 @@ pub enum Msg {
     AskDelete { id: str, title: str, favorite: bool }
     AskDeleteMany { targets: Vec<Target>, favorite: bool }
     Archive { id: str, archived: bool }
-    Text { text: str }
+    Text { change: ui.FieldChange }
     Rename
     Renamed { id: str, ok: bool }
     Delete
@@ -108,8 +108,12 @@ priv fn State.send(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .AskRename { id, title } => {
-            s.asking = .Rename { id, text: title, saving: false, error: "" }
+            let name = ui.TextField {}
+            name.set(title)
+            name.select_all()
+            s.asking = .Rename { id, name, saving: false, error: "" }
             fx.popup("rename-session", .Dialog)
+            fx.act(.FocusPopup { name: "rename-session", path: ["sessions", "dialog", "name"] })
         }
         .AskDelete { id, title, favorite } => if !s.deleting(id) && !blocks(p, id) {
             s.asking = .Delete { id, title, favorite }
@@ -129,30 +133,31 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if !ok { fx.act(.Notify { text: cx.theme.tr(key).to_owned() }) }
             refresh(mut fx)
         }
-        .Text { text } => {
-            let .Rename { id, text: _, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
-            s.asking = .Rename { id, text, saving, error }
+        .Text { change } => {
+            let .Rename { id, name, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            let _ = name.apply_change(change)
+            s.asking = .Rename { id, name, saving, error }
         }
         .Rename => {
-            let .Rename { id, text, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
-            if saving || text.trim().is_empty() {
-                s.asking = .Rename { id, text, saving, error }
+            let .Rename { id, name, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            if saving || name.value.trim().is_empty() {
+                s.asking = .Rename { id, name, saving, error }
                 return
             }
-            fx.run(.Rename { id: id.clone(), title: text.clone() })
-            s.asking = .Rename { id, text, saving: true, error: "" }
+            fx.run(.Rename { id: id.clone(), title: name.value.clone() })
+            s.asking = .Rename { id, name, saving: true, error: "" }
         }
         .Renamed { id: of, ok } => {
-            let .Rename { id, text, saving, error } = std.mem.replace(mut s.asking, .Nothing) else {
+            let .Rename { id, name, saving, error } = std.mem.replace(mut s.asking, .Nothing) else {
                 refresh(mut fx)
                 return
             }
             if id != of {
-                s.asking = .Rename { id, text, saving, error }
+                s.asking = .Rename { id, name, saving, error }
             } else if ok {
                 fx.act(.ClosePopup)
             } else {
-                s.asking = .Rename { id, text, saving: false, error: cx.theme.tr("sessionList.rename.error").to_owned() }
+                s.asking = .Rename { id, name, saving: false, error: cx.theme.tr("sessionList.rename.error").to_owned() }
             }
             refresh(mut fx)
         }
@@ -217,14 +222,15 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.col("dialog", ui.Box { w: .Fixed(std.num.min<f32>(420.0, v.width() - 64.0)), gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
         match s.asking {
             .Nothing => ()
-            .Rename { id: _, text, saving, error } => {
+            .Rename { id: _, name, saving, error } => {
                 v.text("title", cx.theme.tr("sessionRenameDialog.title"), label)
-                cn.theme.text_field(mut v, cx.theme, "name", cx.theme.tr("sessionRenameDialog.input.label"), cx.theme.tr("sessionRenameDialog.input.label"), text, cn.theme.FieldLook {}, { move t => Msg.Text { text: t.clone() } })
+                cn.theme.edit_field(mut v, cx.theme, "name", cx.theme.tr("sessionRenameDialog.input.label"), name, cn.theme.FieldLook {}, { move change => .Text { change } })
+                v.on_key(.Enter, ui.Mods {}, .Rename)
                 if !error.is_empty() { v.text_box("error", error, .Fill, .Hug, bad) }
                 v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                     cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionRenameDialog.actions.cancel"), true, .Close)
-                    let name = if saving { "sessionRenameDialog.actions.renaming" } else { "sessionRenameDialog.actions.rename" }
-                    cn.app.status.button(cx, mut v, "rename", cx.theme.tr(name), !saving && !text.trim().is_empty(), .Rename)
+                    let action = if saving { "sessionRenameDialog.actions.renaming" } else { "sessionRenameDialog.actions.rename" }
+                    cn.app.status.button(cx, mut v, "rename", cx.theme.tr(action), !saving && !name.value.trim().is_empty(), .Rename)
                 }
             }
             .Delete { id: _, title, favorite } => {

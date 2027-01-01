@@ -99,6 +99,7 @@ priv fn open_editor(mut s: State, move editor: Editor, mut fx: cn.app.Fx<Msg, Jo
     s.confirm_remove = .None
     s.editor = .Some(editor)
     fx.popup("server", .Dialog)
+    fx.act(.FocusPopup { name: "server", path: ["servers", "editor", "url"] })
     fx.run(.Aliases)
 }
 

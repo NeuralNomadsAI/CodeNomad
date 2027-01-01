@@ -436,6 +436,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
                 s.picked = .Some(Element { path, ..element.clone() })
                 s.note = ""
                 fx.popup("comment", .Dialog)
+                fx.act(.FocusPopup { name: "comment", path: ["note", "input"] })
             }
         }
         .Note { text } => s.note = text.clone()

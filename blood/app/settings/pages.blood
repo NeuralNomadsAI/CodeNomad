@@ -126,6 +126,7 @@ priv fn take<M, J>(mut out: cn.app.Fx<Msg, Job>, move fx: cn.app.Fx<M, J>, page:
     for act in move acts {
         match move act {
             .Popup { name, place } => out.act(.Popup { name: "${page.key()}/$name", place })
+            .FocusPopup { name, path } => out.act(.FocusPopup { name: "${page.key()}/$name", path })
             other => out.act(move other)
         }
     }

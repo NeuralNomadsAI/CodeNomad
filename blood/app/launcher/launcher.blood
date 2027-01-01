@@ -43,7 +43,7 @@ pub struct State {
     claims: u64 = 0
     /// The folder of the open menu or rename dialog.
     chosen: str = ""
-    renaming: str = ""
+    renaming: ui.TextField = ui.TextField {}
     /// The tab and folder of a project whose workspace stopped.
     stopped: Option<(u64, str)> = .None
     browser: Browser = Browser {}
@@ -108,7 +108,7 @@ pub enum Msg {
     Rename
     /// From the tab of an open project.
     RenameProject { path: str, name: str, server: str = "" }
-    Name { text: str }
+    Name { change: ui.FieldChange }
     SaveName
     Remove
     /// A page of the project.
@@ -297,6 +297,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if s.waiting() { return }
             if !s.clone.busy { s.clone = Clone { last_parent: s.clone.last_parent.clone() } }
             fx.popup("clone", .Dialog)
+            fx.act(.FocusPopup { name: "clone", path: ["clone", "url-box", "url"] })
         }
         .Clone { msg, on } => clone_update(mut s, cx, msg, on, mut fx)
         .CloseDialog => fx.act(.ClosePopup)
@@ -309,21 +310,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             let shown = s.listed(cx)
             let found = shown.find_index { r => r.path == s.chosen }
             let .Some(i) = found else { return }
-            s.renaming = shown[i].title().to_owned()
-            s.renaming_on = s.server()
+            let (name, on) = (shown[i].title().to_owned(), s.server())
             fx.act(.ClosePopup)
-            fx.popup("rename", .Dialog)
+            s.ask_name(name, on, mut fx)
         }
         .RenameProject { path, name, server } => {
             s.chosen = path
-            s.renaming = name
-            s.renaming_on = server
-            fx.popup("rename", .Dialog)
+            s.ask_name(name, server, mut fx)
         }
-        .Name { text } => s.renaming = text
+        .Name { change } => { let _ = s.renaming.apply_change(change) }
         .SaveName => {
             fx.act(.ClosePopup)
-            let name = s.renaming.trim().clone()
+            let name = s.renaming.value.trim().clone()
             fx.act(.NameProject { path: s.chosen.clone(), name: if name.is_empty() { cn.client.server_path.basename(s.chosen) } else { name.clone() }, server: s.renaming_on.clone() })
             fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name }, on: s.renaming_on.clone(), own: s.own_history(cx) })
         }
@@ -483,6 +481,15 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) { home(s, cx, mut v) }
+
+/// Asks for the name of the project at `chosen`, known to the server `on`.
+priv fn State.ask_name(mut s: State, name: str, on: str, mut fx: cn.app.Fx<Msg, Job>) {
+    s.renaming.set(name)
+    s.renaming.select_all()
+    s.renaming_on = on.clone()
+    fx.popup("rename", .Dialog)
+    fx.act(.FocusPopup { name: "rename", path: ["rename", "field"] })
+}
 
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     match name {

@@ -192,7 +192,9 @@ pub fn menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 pub fn rename(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.col("rename", ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 48.0)), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        input(mut v, t, "field", t.tr("folderSelection.recent.rename"), "", s.renaming, false, .SaveName) { move text => .Name { text } }
+        words(mut v, "title", t, t.tr("folderSelection.recent.rename"), .Small, t.c.text_muted)
+        cn.theme.edit_field(mut v, t, "field", t.tr("folderSelection.recent.rename"), s.renaming, cn.theme.FieldLook {}) { move change => .Name { change } }
+        v.on_key(.Enter, ui.Mods {}, .SaveName)
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             v.spacer("gap", .Fill, .Fixed(1.0))
             button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), false, true, .CloseDialog)

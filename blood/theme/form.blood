@@ -53,6 +53,14 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint:
     v.describe_label(name)
 }
 
+/// The same over a `ui.TextField` of the application, which can hold a selection: after `select_all()`, typing
+/// replaces what it shows. `send` gets what to hand to `apply_change`.
+pub fn edit_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, field: ui.TextField, look: FieldLook, send: |move ui.FieldChange| -> Msg) {
+    let style = v.style(t.field_style(look))
+    v.text_field(key, "", field, ui.FieldSpec { h: .Fixed { pt: t.target(look.size.height()) }, style, font: .Some(font(look.role)) }, send)
+    v.describe_label(name)
+}
+
 /// A password: bullets instead of the text, and copying or cutting it does nothing. `ui` has no such field, so
 /// screen readers and automation still read its value. `submit` is what Enter sends.
 pub fn password_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, move submit: Option<Msg>, send: |move str| -> Msg) {
