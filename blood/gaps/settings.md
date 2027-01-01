@@ -5,4 +5,5 @@
 - Advanced: the environment variables card has no help link.
 - Shortcuts: only what the application binds through `Cx.chords` can be edited; the composer, search, files and conversation keys are fixed in their areas and show as unavailable (`shortcuts/table.blood` `bound`).
 - Transcript: dragging across the popup's buttons to set several rows at once is not ported, nor is the `/thinking` search word of the palette.
-- Theme "system" and contrast "auto" follow Windows and macOS; on Linux they mean dark and normal contrast (needs the settings portal). The system language is not read.
+- Theme "system" and contrast "auto" follow Windows and macOS; on Linux they mean dark and normal contrast (needs the settings portal).
+- Shortcuts: on a French keyboard `Ctrl+^` (previous tab, and with Shift previous session) never arrives. On Windows `ui` drops Ctrl or Alt with an accent key: `MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR)` marks it with the high bit and `ui_win_mapvk_char_to_scalar` answers 0, so `WM_KEYDOWN` sends no `EV_KEY` (`pkg/ui/win/shell_win.c`). Smallest case: `v.key(.Char { ch: '^' }, ui.Mods { cmd: true }, msg)`, French layout. A chord should take the character without that bit. 0.0.28, issue wanted. Outside Windows the names stay those of QWERTY (`host/window.blood` `bracket_keys`).

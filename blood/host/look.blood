@@ -1,4 +1,4 @@
-/// The desktop's appearance, which `system` and `auto` settings follow.
+/// The desktop's appearance and language, which `system` and `auto` settings follow.
 namespace cn.host.look
 
 pub shareable extern service LookSys {
@@ -6,10 +6,25 @@ pub shareable extern service LookSys {
 }
 
 @derive(Copy, Eq, Show)
-pub struct Look { dark: bool = true, contrast: bool = false }
+pub struct Look {
+    dark: bool = true
+    contrast: bool = false
+    /// The desktop's language: its two letters, the first one low; 0 when unknown.
+    language: u32 = 0
+}
+
+/// The language as `fr`, or empty.
+pub fn Look.tag(l: Look) -> str {
+    let out = ""
+    if l.language != 0 {
+        out.push(std.text.from_scalar(l.language & 0xFF))
+        out.push(std.text.from_scalar(l.language >> 8))
+    }
+    out
+}
 
 /// Reads it now; a caller that must follow changes asks again.
 pub fn read() -> Look needs { LookSys } {
     let bits = LookSys.look()
-    Look { dark: bits & 1 != 0, contrast: bits & 2 != 0 }
+    Look { dark: bits & 1 != 0, contrast: bits & 2 != 0, language: bits >> 8 }
 }

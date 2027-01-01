@@ -85,7 +85,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         let title = t.tr("folderSelection.language.ariaLabel")
         cn.app.settings.setting(mut v, t, "row", title) { mut v =>
             let at = v.scope_id().child("trigger")
-            cn.app.settings.picker(mut v, t, "trigger", title, locale(cx.prefs).name(), .Languages { at })
+            cn.app.settings.picker(mut v, t, "trigger", title, locale(cx.prefs, cx.look).name(), .Languages { at })
         }
     }
     cn.app.settings.card(mut v, t, "appearance", "") { mut v =>
@@ -122,7 +122,7 @@ pub fn popup(_s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     if name == "languages" {
         cn.app.settings.options(mut v, "languages") { mut v =>
-            let current = locale(cx.prefs)
+            let current = locale(cx.prefs, cx.look)
             for l in cn.theme.strings.LOCALES {
                 cn.app.settings.option(mut v, t, l.tag(), l.name(), l == current, .Language { tag: l.tag() })
             }

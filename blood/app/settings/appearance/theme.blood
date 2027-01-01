@@ -22,8 +22,9 @@ pub fn palette(appearance: std.json.Value, dark: bool) -> str {
     if cn.theme.built_in(id, dark) is .Some(_) { id.to_owned() } else { cn.theme.default_palette(dark) }
 }
 
-pub fn locale(settings: std.json.Value) -> cn.theme.strings.Locale {
-    cn.theme.strings.Locale.find(cn.client.str_at(settings, "locale") ?? "") ?? .En
+/// The language chosen in the settings, else the desktop's.
+pub fn locale(settings: std.json.Value, look: cn.host.look.Look) -> cn.theme.strings.Locale {
+    cn.theme.strings.Locale.find(cn.client.str_at(settings, "locale") ?? "") ?? cn.theme.strings.Locale.find(look.tag()) ?? .En
 }
 
 pub fn theme(settings: std.json.Value, appearance: std.json.Value, look: cn.host.look.Look, touch: bool) -> cn.theme.Theme {
@@ -34,8 +35,8 @@ pub fn theme(settings: std.json.Value, appearance: std.json.Value, look: cn.host
     if chosen.get_view("colors") is .Some(v) {
         if v.is_object() && cn.theme.Inputs.from_json(v.to_owned(), false) is .Some(inputs) {
             let id: str = (cn.client.str_at(chosen, "id") ?? "custom").to_owned()
-            return cn.theme.Theme.new(id, dark, high, touch, inputs, locale(settings))
+            return cn.theme.Theme.new(id, dark, high, touch, inputs, locale(settings, look))
         }
     }
-    cn.theme.Theme.built_in(palette(appearance, dark), dark, high, touch, locale(settings))
+    cn.theme.Theme.built_in(palette(appearance, dark), dark, high, touch, locale(settings, look))
 }

@@ -30,7 +30,7 @@ pub fn Toggle.patch(t: Toggle, on: bool) -> std.json.Value {
 
 /// A page of the published help, in the interface's language.
 pub fn help_url(cx: cn.app.Cx, page: str) -> str {
-    let tag = cn.app.settings.appearance.locale(cx.prefs).tag()
+    let tag = cn.app.settings.appearance.locale(cx.prefs, cx.look).tag()
     let language: view str = if tag == "pt-BR" { "en" } else { tag }
     "https://codenomad.neuralnomadsai.org/$language/$page"
 }

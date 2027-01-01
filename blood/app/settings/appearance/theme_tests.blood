@@ -1,0 +1,12 @@
+namespace cn.app.settings.appearance
+
+priv fn spoken(saved: str, look: cn.host.look.Look) -> cn.theme.strings.Locale {
+    locale(std.json.decode<std.json.Value>(saved) catch { _ => .Null }, look)
+}
+
+test "until a language is chosen, the application speaks the desktop's" {
+    let desk = cn.host.look.Look { language: 0x7266 }
+    assert desk.tag() == "fr"
+    assert spoken("{}", desk) == .Fr && spoken("{\"locale\":\"de\"}", desk) == .De
+    assert spoken("{}", cn.host.look.Look {}) == .En
+}

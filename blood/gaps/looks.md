@@ -10,23 +10,13 @@ What differs to the eye between CodeNomad in Rust and in Blood: same server, dat
 | Direct window | Windows bar, then the filters and the call button on one row | Windows bar "Direct", a second bar "Direct" with a second X, then the filters | No window bar | Fix | Title and close button doubled, 50 px lost in a small window |
 | Edges between the three panels | One line of 1 px | A line with a dark band of 2 px on each side, 5 px in all | Divider of 1 px | Fix | Reads as a doubled line; the handle can stay wide and unseen |
 | "Customize right panel" | One button, left of the tabs | One in the panel header, the same icon again 50 px lower in Status | - | Fix | Same icon, two different lists |
-| Permissions in Status | The chosen mode is filled | The chosen mode is greyed like a button that cannot be used | Plate under the chosen segment | Fix | The current choice looks unavailable |
-| Rename dialog, keyboard | The name is selected, typing replaces it | Nothing has the keyboard: letters typed on opening are lost | - | Fix | One more click at each rename |
-| Shortcut names on a French keyboard | Ctrl+^ and Ctrl+$ | Ctrl+[ and Ctrl+], also in the palette | - | Fix | Names keys that are not there |
-| Language before sign-in | The language of Windows | English always | - | Fix | First screen in a foreign language for most people |
 | Stop button | Deep red, bright red while running | Salmon, pale then bright | Danger colour of the theme | Fix | Its red is a choice already made |
-| Request from another conversation | Coloured strip, name of the conversation, state | "Permission required - Other conversation" in a plain button | - | Fix | Does not say which conversation waits |
 | Title of a permission request | Strip with a shield and the conversation's name | A bordered button beside nothing | - | Fix | A title that looks like an action to press |
 | Title of the conversation | Always in the header | Only when the window is narrow | - | Fix | With the sidebar closed nothing says where you are |
-| Model menu | Above its button | At the far left of the bar, above the agent | - | Fix | The eye and the mouse have to travel |
-| "/" menu | Whole rows | The last row is cut in two | - | Fix | Looks broken; stop at a whole row |
 | Diff in a tool card, frame | One border | Two borders one inside the other, "DIFF" then "Diff" on two rows | One thin border | Fix | Doubled lines and a doubled title |
 | Diff in a tool card, split button | Icon of two columns | The same fork icon as "Fork" just above | - | Fix | Two actions, one icon |
-| Hidden lines in a diff | "7 lines" with a button that shows them | "... 7", nothing to press | - | Fix | A bare number explains nothing |
 | Scroll bar of the conversation | Thin bar on the right | None | No scroll bar | Fix | No idea of the length nor of the place |
 | "To the end" button | Round arrows, up and down | A heavy triangle over the text, down only | - | Fix | Hides words and weighs more than the text |
-| Files with changes | docs/guide.md, src/cache.rs | guide.md, cache.rs | - | Fix | Two files of the same name cannot be told apart |
-| "Stage file" | Names the file | Does not | - | Fix | You do not know what it will stage |
 | Selected tab of the right panel | Joins its panel, no line under it | The line runs under it, same colour as the others | 2 px accent line under it | Fix | Hard to see which one is open |
 | Rows of Browse | Aligned | "Browse for a folder" and "SideCars" 4 px left of "This computer", and smaller | - | Fix | Misaligned |
 | Rows of Missions | Arrow and flag at the left | 34 px empty at the left | - | Fix | An empty column where something seems missing |
