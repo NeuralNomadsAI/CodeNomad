@@ -66,6 +66,74 @@ priv fn config_of(git: cn.server.git_exec.Git, root: str) -> str needs { cn.serv
     found.text()
 }
 
+/// What proves a sibling checkout. Its own files do, unless the configuration may move a checkout: then Git is asked,
+/// one process each.
+@derive(Copy, Eq)
+priv enum Prover { Files, FilesWithoutConfig, Git }
+
+priv fn key_of(entry: str) -> (str, str) {
+    let cut = entry.find("\n") ?? return (entry.clone(), "".clone())
+    (entry[..cut].clone(), entry[cut + 1..].clone())
+}
+
+/// A file included for some checkouts only, which the listing of the opened one leaves out.
+priv fn harmless(git: cn.server.git_exec.Git, root: str, file: str) -> bool needs { cn.server.git_exec.Machine } {
+    let args: Vec<str> = ["config".clone(), "--file".clone(), file.clone(), "--null".clone(), "--list".clone()]
+    let .Ok(found) = try cn.server.git_exec.run_probe(git, root, args.view_of(), CONFIG_BYTES) else { return false }
+    if found.code != 0 { return false }
+    for entry in found.text().split("\0") {
+        let (key, value) = key_of(entry)
+        if key == "core.worktree" || key == "core.bare" && value != "false" || key == "core.repositoryformatversion"
+            || key.starts_with("extensions.") || key.starts_with("include.") || key.starts_with("includeif.") {
+            return false
+        }
+    }
+    true
+}
+
+/// How to prove the siblings under the configuration `listing`, and the files that answer rests on.
+priv fn prover(git: cn.server.git_exec.Git, root: str, listing: str) -> (Prover, Vec<cn.server.git_exec.Stamped>)
+    needs { cn.server.git_exec.Machine } {
+    let asked: (Prover, Vec<cn.server.git_exec.Stamped>) = (.Git, [])
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"] {
+        if git.var(name).is_some() { return asked }
+    }
+    let env = cn.server.git_exec.ConfigEnv.current(git)
+    let how = Prover.Files
+    let included: Vec<str> = []
+    // Scope, origin, then the key and its value; the last one ends with a separator too.
+    let parts = listing.split("\0")
+    if parts.len() % 3 != 1 { return asked }
+    for i in 0..parts.len() / 3 {
+        let (key, value) = key_of(parts[3 * i + 2])
+        if key == "core.worktree" || key == "core.bare" && value != "false" { return asked }
+        if key == "extensions.worktreeconfig" { how = .FilesWithoutConfig }
+        if key.starts_with("includeif.") {
+            if !key.ends_with(".path") { return asked }
+            if cn.server.git_exec.is_null_device(value) { continue }
+            let origin = parts[3 * i + 1]
+            let from: Option<str> = if origin.starts_with("file:") { cn.server.git_exec.resolve_origin_path(root, origin[5..].clone()) } else { .None }
+            let .Some(file) = cn.server.git_exec.resolve_include_target(from, value, env) else { return asked }
+            if !included.contains(file) { included.push(file.clone()) }
+        }
+    }
+    let .Some(stamps) = cn.server.git_exec.stamp_all(included.view_of()) else { return asked }
+    for file in included { if !harmless(git, root, file) { return asked } }
+    (how, stamps)
+}
+
+/// The checkout at `root`, which Git and OpenCode both list.
+priv fn sibling(git: cn.server.git_exec.Git, root: str, how: Prover) -> Physical needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if how != .Git {
+        // A missing marker must not lead to the repository around it.
+        let .Some(at) = cn.server.git_exec.locate_git_layout(root, true) else { fail native_error() }
+        let found = physical_checkout(root, root, at.admin, at.common)?
+        if how == .Files || found.worktree_config.is_none() { return found }
+    }
+    checkout(git, root)?
+}
+
 priv struct Listed { root: str, fields: Vec<str> }
 
 priv fn worktree_list(git: cn.server.git_exec.Git, scope: str, anchor: str, main: str) -> Vec<Listed>
@@ -117,24 +185,33 @@ priv fn position(listed: [Listed], root: str) -> Option<u64> {
 
 priv struct Verified { candidate: Candidate, check: Physical }
 
+/// How many checkouts are looked at together: most of that time is spent waiting for the disk.
+priv const TOGETHER: u64 = 8
+
+/// Whether each checkout still is as it was read, once `live_common` has just held for `shared`.
+priv fn all_live(checks: [Physical], shared: Physical) -> Vec<bool> needs { cn.server.git_exec.Machine, std.tasks.Tasks } {
+    std.tasks.for_n_bounded(checks.len(), TOGETHER) { i => checks[i].live_beside(shared) }
+}
+
 /// Keeps the candidates which are checkouts of this very repository. A registration whose layout
 /// vanished is left out; an unreadable one inside the scope fails the whole listing.
-priv fn verify(git: cn.server.git_exec.Git, scope: str, local: Physical, main: Physical, move found: Vec<Candidate>)
-    -> Vec<Verified> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+priv fn verify(git: cn.server.git_exec.Git, scope: str, local: Physical, main: Physical, how: Prover, move found: Vec<Candidate>)
+    -> Vec<Verified> needs { cn.server.git_exec.Machine, std.tasks.Tasks } fails { cn.server.fs_util.Refusal } {
     let out: Vec<Verified> = []
-    for candidate in found {
+    let checks = std.tasks.for_n_bounded(found.len(), TOGETHER) { i =>
+        let root = found[i].root.clone()
+        let read: std.Result<Physical, cn.server.fs_util.Refusal> = if root == local.root { .Ok(local.clone()) }
+            else if root == main.root { .Ok(main.clone()) } else { try sibling(git, root, how) }
+        read
+    }
+    for i in 0..found.len() {
+        let candidate = found[i].clone()
         let root = candidate.root.clone()
-        let check = if root == local.root {
-            local.clone()
-        } else if root == main.root {
-            main.clone()
-        } else {
-            match try checkout(git, root) {
-                .Ok(check) => check,
-                .Err(e) => {
-                    if !layout_gone(root) && (scope.is_empty() || cn.server.fs_util.under(scope, root)) { fail e }
-                    continue
-                }
+        let check = match checks[i] {
+            .Ok(check) => check.clone(),
+            .Err(e) => {
+                if !layout_gone(root) && (scope.is_empty() || cn.server.fs_util.under(scope, root)) { fail e.clone() }
+                continue
             }
         }
         if check.root == root && check.common == local.common && check.common_id == local.common_id {
@@ -198,7 +275,7 @@ priv fn project(scope: str, tail: str, root: str, check: Physical, opened: bool,
 
 /// OpenCode refreshes its registrations first: a worktree made outside of it shows up.
 pub fn scan(git: cn.server.git_exec.Git, scope: str, opened: Opened) -> Snapshot
-    needs { cn.server.git_exec.Machine, Native } fails { cn.server.fs_util.Refusal } {
+    needs { cn.server.git_exec.Machine, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
     let same = try { cn.server.fs_util.canonicalize(opened.path)? == opened.path } catch { std.sys.IoError { .. } => false }
     if !same { fail cn.server.fs_util.refusal(503, "Git ownership could not be verified") }
     let local = match probe(git, opened.path)? {
@@ -224,6 +301,7 @@ pub fn scan(git: cn.server.git_exec.Git, scope: str, opened: Opened) -> Snapshot
     if !local.live_opened() || !main.live() { fail native_error() }
 
     let config = config_of(git, local.root)?
+    let (how, included) = prover(git, local.root, config)
     if !Native.refresh(project_id) { fail native_error() }
     let .Some(entries) = Native.registered(project_id) else { fail native_error() }
     if !entries.is_array() { fail native_error() }
@@ -241,15 +319,18 @@ pub fn scan(git: cn.server.git_exec.Git, scope: str, opened: Opened) -> Snapshot
         resolved = candidates(scope, local.root, registered.view_of(), listed.view_of())
     }
     let Resolved { found, unlisted: _ } = move resolved
-    let verified = verify(git, scope, local, main, move found)?
+    let verified = verify(git, scope, local, main, how, move found)?
 
     let tail = if opened.path == local.root { "".clone() } else { opened.path[local.root.len() + 1..].clone() }
     let layouts: Vec<Physical> = [v.check.clone() for v in verified]
     let trees: Vec<Tree> = []
-    for v in verified {
+    if !local.live_common() { fail config_changed() }
+    let live = all_live(layouts.view_of(), local)
+    for i in 0..verified.len() {
+        let v = verified[i].clone()
         let root = v.candidate.root.clone()
         let is_opened = root == local.root
-        if !v.check.live() {
+        if !live[i] {
             if layout_gone(root) { continue }
             fail config_changed()
         }
@@ -283,9 +364,10 @@ pub fn scan(git: cn.server.git_exec.Git, scope: str, opened: Opened) -> Snapshot
     }
     if !trees.any({ t => t.slug == "root" && !t.nested_missing }) { fail native_error() }
 
-    if config_of(git, local.root)? != config { fail config_changed() }
-    if !local.live() || !main.live() { fail config_changed() }
-    for tree in trees { if !tree.layout.live() { fail config_changed() } }
+    if config_of(git, local.root)? != config || !cn.server.git_exec.stamps_match(included.view_of()) { fail config_changed() }
+    if !local.live() || !main.live_beside(local) { fail config_changed() }
+    let kept: Vec<Physical> = [t.layout.clone() for t in trees]
+    if !all_live(kept.view_of(), local).all({ held => held }) { fail config_changed() }
     trees.sort_by_key({ t => "${t.slug != "root"}\0${t.branch.is_some()}\0${t.branch ?? "".clone()}\0${t.slug}" })
     .Git(Catalogue {
         project: project_id,

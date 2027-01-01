@@ -11,7 +11,7 @@ priv fn open_workspace(app: cn.server.App, id: str, folder: str) {
 
 /// `owns`, `plain_subfolder` and the checkout `resolve` names for one folder.
 priv fn asked(app: cn.server.App, id: str, here: str, rows: str, base: str, folder: str) -> str
-    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } {
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, std.r#test.Asserts } {
     provide { Fake(here, rows) } {
         let exact = match try owns(app, id, folder) {
             .Ok(found) => if found.is_some() { "owns" } else { "-" },
@@ -21,6 +21,12 @@ priv fn asked(app: cn.server.App, id: str, here: str, rows: str, base: str, fold
             .Ok(.Some(found)) => found.checkout.replace(base, "").replace("\\", "/")[1..].clone(),
             .Ok(.None) => "-".clone(),
             .Err(_) => "unreadable".clone(),
+        }
+        // A page of conversations asks for many at once, and gets what each alone would.
+        let listed = match try owns_each(app, id, [folder.clone(), base.clone(), folder.clone()]) { .Ok(all) => all.clone(), .Err(_) => [] }
+        if exact != "unreadable" {
+            let alone = exact == "owns" || plain_subfolder(app, id, folder)
+            std.test.assert_eq("listed $folder", listed, [alone, false, alone])
         }
         let talks = (try conversation_proof(app, id, folder)) is .Ok(.Some(_))
         let read = settle_location(app, id, folder, true, false) == .Some(true)

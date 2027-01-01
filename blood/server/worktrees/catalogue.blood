@@ -59,7 +59,12 @@ priv fn Tree.same_folder(t: Tree) -> bool needs { cn.server.git_exec.Machine } {
 
 /// The project folder itself, still the one proved.
 pub fn Tree.owns(t: Tree, dir: str) -> bool needs { cn.server.git_exec.Machine } {
-    t.path == dir && !t.nested_missing && t.projected.is_none() && t.layout.live() && t.same_folder()
+    t.path == dir && t.layout.live_common() && t.owns_beside(dir, t.layout)
+}
+
+/// `owns` for one of many folders, once `live_common` has just held for `shared`.
+pub fn Tree.owns_beside(t: Tree, dir: str, shared: Physical) -> bool needs { cn.server.git_exec.Machine } {
+    t.path == dir && !t.nested_missing && t.projected.is_none() && t.layout.live_beside(shared) && t.same_folder()
 }
 
 /// `dir` (physical) lies in this live checkout's plain project folder.

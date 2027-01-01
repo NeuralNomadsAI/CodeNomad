@@ -192,16 +192,24 @@ pub fn Physical.shares_common(p: Physical, other: Physical) -> bool {
     p.common == other.common && p.common_id == other.common_id && p.config == other.config
 }
 
-pub fn Physical.live(p: Physical) -> bool needs { cn.server.git_exec.Machine } {
+pub fn Physical.live(p: Physical) -> bool needs { cn.server.git_exec.Machine } { p.live_common() && p.live_alone() }
+
+/// What every checkout of the repository shares.
+pub fn Physical.live_common(p: Physical) -> bool needs { cn.server.git_exec.Machine } {
     let now = try stamp(join(p.common, "config"))
-    let same_config = match now { .Ok(found) => found == p.config, .Err(_) => false }
+    if !(match now { .Ok(found) => found == p.config, .Err(_) => false }) { return false }
+    canonical(p.common) && identity(p.common) == .Some(p.common_id.clone())
+        && cn.server.fs_util.is_dir(join(p.common, "objects")) && cn.server.fs_util.is_dir(join(p.common, "refs"))
+}
+
+/// `live` for one of many checkouts, once `live_common` has just held for `shared`.
+pub fn Physical.live_beside(p: Physical, shared: Physical) -> bool needs { cn.server.git_exec.Machine } {
+    if p.shares_common(shared) { p.live_alone() } else { p.live() }
+}
+
+priv fn Physical.live_alone(p: Physical) -> bool needs { cn.server.git_exec.Machine } {
     let worktree = try stamp(join(p.admin, "config.worktree"))
-    let same_worktree = match worktree { .Ok(found) => found == p.worktree_config, .Err(_) => false }
-    if !same_config || !same_worktree { return false }
-    if !canonical(p.common) || identity(p.common) != .Some(p.common_id.clone()) { return false }
-    if !cn.server.fs_util.is_dir(join(p.common, "objects")) || !cn.server.fs_util.is_dir(join(p.common, "refs")) {
-        return false
-    }
+    if !(match worktree { .Ok(found) => found == p.worktree_config, .Err(_) => false }) { return false }
     if !canonical(p.root) || !canonical(p.admin) { return false }
     if identity(p.root) != .Some(p.root_id.clone()) || identity(p.admin) != .Some(p.admin_id.clone()) { return false }
     if !valid_head(p.admin) { return false }

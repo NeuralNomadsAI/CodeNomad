@@ -1,5 +1,6 @@
-- Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), the filesystem-only read placement, the batch and exact-root proofs.
+- Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), the filesystem-only read placement, the exact-root proof.
 - A removal reads its blockers (terminals, sessions of every project) one after the other, not in parallel.
 - A removal does not drop the file watches under the checkout: the file area holds none here yet.
 - `settle_location` does not refuse a read from the filesystem alone (no fast read placement); no caller uses it or `conversation_proof` yet.
 - An event about the worktrees of one project has the catalogues of every project read again.
+- On Windows, Rust also checks that the account running the server owns the checkout (`default_owner`) before proving it from its files. Blood does not: it needs new C. Git makes that check itself whenever it is asked.

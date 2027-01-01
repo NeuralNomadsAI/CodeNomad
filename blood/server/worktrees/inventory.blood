@@ -100,9 +100,8 @@ pub fn Inventory.current(i: Inventory, id: str) -> Option<Snapshot> needs { cn.s
         }
         found
     })
-    let .Some(snapshot) = found else { return .None }
-    if snapshot is .Git(catalogue) && !catalogue.root_live() { return .None }
-    .Some(snapshot.clone())
+    if found is .Some(.Git(catalogue)) && !catalogue.root_live() { return .None }
+    found
 }
 
 /// What was last read of `id`, however old.

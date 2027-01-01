@@ -252,6 +252,82 @@ pub fn Proof.live(p: Proof, inventory: Inventory) -> bool needs { cn.server.git_
     }
 }
 
+/// The opened folder itself, still where it was.
+priv fn opened_proof(root: str, directory: str) -> Option<Proof> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let found = try cn.server.fs_util.canonicalize(directory)
+    match found {
+        .Ok(real) => {
+            if real != root { return .None }
+            let .Some(id) = identity(real) else { fail unverified() }
+            .Some(.Root { directory: directory.clone(), path: real.clone(), identity: id })
+        }
+        .Err(e) => {
+            if e.kind is .NotFound | .NotDir { return .None }
+            fail unverified()
+        }
+    }
+}
+
+/// The physical folder `directory` names, when a checkout may be there.
+priv fn standing(scope: str, root: str, directory: str) -> Option<str> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    // Confined lexically before the filesystem is asked anything.
+    if !cn.server.fs_util.admits_scoped_for(scope, root, directory) { return .None }
+    let found = try cn.server.fs_util.canonicalize(cn.server.fs_util.normalize_git_output(directory))
+    match found {
+        .Ok(real) =>
+            if cn.server.fs_util.is_dir(real) && (scope.is_empty() || cn.server.fs_util.under(scope, real)) { .Some(real.clone()) } else { .None },
+        .Err(e) => {
+            if e.kind is .NotFound | .NotDir { return .None }
+            fail unverified()
+        }
+    }
+}
+
+/// For each folder of a page of conversations, whether `owns` or `plain_subfolder` holds: one catalogue and one look at
+/// what the checkouts share serve them all.
+pub fn owns_each(app: cn.server.App, id: str, directories: [str]) -> Vec<bool>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    let opened = workspace_folder(app, id)?
+    let root = opened.path.clone()
+    let scope = app.launch.scope().clone()
+    let owned: Vec<bool> = []
+    let asked: Vec<(u64, str)> = []
+    for i in 0..directories.len {
+        let directory = directories[i].clone()
+        let own = directory == opened.service
+        owned.push(own && cn.server.fs_util.admits_for(scope, root, directory) && opened_proof(root, directory)?.is_some())
+        if !own { if standing(scope, root, directory)? is .Some(real) { asked.push((i, real.clone())) } }
+    }
+    for attempt in 0..2 {
+        if asked.is_empty() { break }
+        let current: Option<Snapshot> = if attempt == 0 { app.worktrees.current(id) } else { .None }
+        let cached = current.is_some()
+        let snapshot = match current { .Some(snapshot) => snapshot, .None => fresh_of(app, id, opened)? }
+        let .Git(catalogue) = snapshot else {
+            if snapshot is .NotGit && canonical(root) && outside_git(app.git, root) { break }
+            fail unverified()
+        }
+        let .Some(at) = catalogue.index("root") else { break }
+        let shared = catalogue.trees[at].layout.clone()
+        if shared.live_common() {
+            let left: Vec<(u64, str)> = []
+            for one in asked {
+                if catalogue.trees.any({ t => t.owns_beside(one.1, shared) }) || plain_in(app.git, catalogue, one.1) {
+                    owned[one.0] = true
+                } else {
+                    left.push(one.clone())
+                }
+            }
+            asked = left
+        }
+        // A kept catalogue may predate the checkout: one fresh read settles it.
+        if !cached { break }
+    }
+    owned
+}
+
 /// The proof that `directory` is the project folder of a checkout of the opened repository.
 pub fn owns(app: cn.server.App, id: str, directory: str) -> Option<Proof>
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
@@ -259,32 +335,8 @@ pub fn owns(app: cn.server.App, id: str, directory: str) -> Option<Proof>
     let root = opened.path.clone()
     let scope = app.launch.scope().clone()
     if !cn.server.fs_util.admits_for(scope, root, directory) { return .None }
-    if opened.service == directory {
-        let found = try cn.server.fs_util.canonicalize(directory)
-        match found {
-            .Ok(real) => {
-                if real != root { return .None }
-                let .Some(id) = identity(real) else { fail unverified() }
-                return .Some(.Root { directory: directory.clone(), path: real.clone(), identity: id })
-            }
-            .Err(e) => {
-                if e.kind is .NotFound | .NotDir { return .None }
-                fail unverified()
-            }
-        }
-    }
-    // Confined lexically before the filesystem is asked anything.
-    if !cn.server.fs_util.admits_scoped_for(scope, root, directory) { return .None }
-    let spelled = cn.server.fs_util.normalize_git_output(directory)
-    let found = try cn.server.fs_util.canonicalize(spelled)
-    let real = match found {
-        .Ok(real) => real.clone(),
-        .Err(e) => {
-            if e.kind is .NotFound | .NotDir { return .None }
-            fail unverified()
-        }
-    }
-    if !cn.server.fs_util.is_dir(real) || !scope.is_empty() && !cn.server.fs_util.under(scope, real) { return .None }
+    if opened.service == directory { return opened_proof(root, directory)? }
+    let .Some(real) = standing(scope, root, directory)? else { return .None }
 
     let current = app.worktrees.current(id)
     let cached = current.is_some()
@@ -324,11 +376,15 @@ pub fn plain_subfolder(app: cn.server.App, id: str, directory: str) -> bool
     let read = try catalogue_of(app, id, opened)
     let .Ok(snapshot) = read else { return false }
     let .Git(catalogue) = snapshot else { return false }
+    plain_in(app.git, catalogue, real)
+}
+
+priv fn plain_in(git: cn.server.git_exec.Git, catalogue: Catalogue, real: str) -> bool needs { cn.server.git_exec.Machine } {
     let .Some(i) = catalogue.deepest(real) else { return false }
     let project = catalogue.trees[i].path.clone()
     if project == real { return false }
     // The nearest checkout of the folder must be that one: no repository in between.
-    match try discover(app.git, real) {
+    match try discover(git, real) {
         .Ok(.Some(nearest)) => nearest.root == catalogue.trees[i].layout.root,
         _ => false,
     }

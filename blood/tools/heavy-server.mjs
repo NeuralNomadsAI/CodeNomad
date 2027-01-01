@@ -128,6 +128,7 @@ async function fillMissions(server) {
   return file
 }
 
+const sampled = (process.env.CN_SAMPLE ?? "").split(",").filter(Boolean)
 async function readAll(server, round) {
   const rows = {}
   const time = async (what, work) => {
@@ -139,6 +140,13 @@ async function readAll(server, round) {
     const [after, last] = [await sample(server.pid), await sample(trial.opencode)]
     rows[what] = { ms: +took.toFixed(1), cpu: Math.round(after.cpu - mine.cpu), opencode: Math.round(last.cpu - theirs.cpu), private: after.private, ram: after.ram, note }
     say(round, server.name.padEnd(5), what.padEnd(34), rows[what])
+    if (sampled.some((words) => what.includes(words))) {
+      const file = path.join(out, `sample-${server.name}-${what.replace(/[^a-z]+/gi, "-")}.txt`)
+      const sampler = spawn("pwsh", ["-NoProfile", "-File", path.join(tools, "sample.ps1"), `${server.pid}`, "-Seconds", "12", "-Out", file], { windowsHide: true, stdio: "ignore" })
+      let on = true; const end = new Promise((done) => sampler.once("exit", () => { on = false; done() }))
+      while (on) await work().catch((e) => { on = false; say("while sampled:", e.message) })
+      await end
+    }
   }
   rows["process to first answer"] = { ms: +(await server.start()).toFixed(1) }
   await time("open the ten projects", () => server.open())
@@ -188,9 +196,7 @@ async function readAll(server, round) {
   const heavy = (await server.good(`${native}/session?${q({ directory: repo, search: "Heavy conversation", limit: 5 })}`)).json.data.find((s) => s.title === "Heavy conversation")
   await time("window on the heavy conversation", async () => `${(await server.good(`api/workspaces/${w}/session-history/window`, { method: "POST", body: { sessionID: heavy.id, target: { kind: "latest" } } })).text.length} bytes`)
   await time("outline of the heavy conversation", async () => `${(await server.good(`api/workspaces/${w}/session-history/outline`, { method: "POST", body: { sessionID: heavy.id } })).text.length} bytes`)
-  const before = process.env.CN_THREADS && JSON.parse(await meter(`threads ${server.pid}`))
   await time("30 seconds at rest", () => sleep(30_000, ""))
-  if (before) { const names = new Map([...fs.readFileSync(path.join(out, `scale-${server.name}.log`), "utf8").matchAll(/WHO (\d+) (\S+)/g)].map((m) => [m[1], m[2]])); const now = JSON.parse(await meter(`threads ${server.pid}`)); for (const [id, ms] of Object.entries(now).map(([id, ms]) => [id, ms - (before[id] ?? 0)]).sort((a, b) => b[1] - a[1]).slice(0, 25)) if (ms) say("thread", id, names.get(id) ?? "?", ms) }
   const s = await sample(server.pid)
   say(round, server.name, "at the end", s)
   rows.end = s
@@ -225,6 +231,7 @@ async function scale() {
     }
   } finally { await leave() }
   results.rounds = all
+  if (!rounds) return
   say("\n" + "median of".padEnd(36), `${rounds} rounds: Rust ms (cpu) | Blood ms (cpu) | ratio | OpenCode cpu, Rust then Blood`)
   for (const what of Object.keys(all.rust[0])) {
     const of = (name, key) => median(all[name].map((r) => r[what]?.[key] ?? NaN))
@@ -255,7 +262,8 @@ function follow(url, headers, onEvent, onEnd) {
   request.on("error", () => onEnd?.())
   return request
 }
-const textOf = (e) => e.data?.delta ?? e.data?.text
+/** Some events carry an object there: compared by what it holds. */
+const textOf = (e) => { const text = e.data?.delta ?? e.data?.text; return typeof text === "object" ? JSON.stringify(text) : text }
 
 async function endure() {
   const minutes = number("CN_MINUTES", 120)

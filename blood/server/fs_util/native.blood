@@ -18,8 +18,13 @@ fn io_of(code: i64, path: str) -> std.sys.IoError {
 /// The physical spelling of an existing path, links resolved. Unlike `std.sys.Fs.resolve` it fails on a
 /// missing path and, on Windows, expands short names and on-disk case (`GIT~1` is `.git`).
 pub fn canonicalize(path: str) -> str needs { Native } fails { std.sys.IoError } {
-    let out: Vec<u8> = Vec.filled(if std.os.windows() { 98304u64 } else { 4097u64 }, 0u8)
+    let out: Vec<u8> = Vec.filled(4097u64, 0u8)
     let n: i64 = Native.realpath(std.bytes.of_str(path), mut out)
+    // Most requests resolve several paths: only one too long for that (ERROR_INSUFFICIENT_BUFFER) pays for the longest.
+    if std.os.windows() && n == -122 {
+        out = Vec.filled(98304u64, 0u8)
+        n = Native.realpath(std.bytes.of_str(path), mut out)
+    }
     if n < 0 { fail io_of(0 - n, path) }
     out.truncate(n.to_u64())
     let real: str = std.text.from_utf8(out) ?? ""

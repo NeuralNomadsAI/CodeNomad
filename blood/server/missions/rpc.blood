@@ -148,14 +148,14 @@ priv fn Missions.read(m: Missions, a: Ask, id: str) -> std.json.Value
 /// Every Mission of the project, the oldest first.
 priv fn Missions.every(m: Missions, a: Ask, whole: bool) -> Vec<std.json.Value>
     needs { cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
-    m.with({ s =>
+    m.with({ s => s.reading({ =>
         let out: Vec<std.json.Value> = []
         for mission in a.scope.missions(s, a.opened.project)? {
             out.push(if whole { cn.missions.document(s, mission, a.opened.canonical)? }
                 else { cn.missions.listed(s, mission, a.opened.canonical)? })
         }
         out
-    })?
+    })? })?
 }
 
 /// One Mission, with what its coordinator conversation used so far.

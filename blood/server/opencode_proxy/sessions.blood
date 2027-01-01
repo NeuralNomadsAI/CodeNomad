@@ -177,33 +177,40 @@ fn Job.filtered(j: Job, app: cn.server.App, r: cn.server.opencode_wire.Reply, fi
         fail unreadable_list()
     }
     let .Some(rows) = cn.server.opencode_wire.json.elements(text, ["data"]) else { fail unreadable_list() }
-    if !cn.server.opencode_wire.json.raw_at(text, ["cursor"]).starts_with("{") { fail unreadable_list() }
+    // Read apart: it follows two hundred conversations.
+    let sides = cn.server.opencode_wire.json.raw_at(text, ["cursor"])
+    if !sides.starts_with("{") { fail unreadable_list() }
     let cursor = ""
     for side in ["next", "previous"] {
-        let raw = cn.server.opencode_wire.json.raw_at(text, ["cursor", side.clone()])
-        if !cn.server.opencode_wire.json.has(text, ["cursor", side.clone()]) { continue }
+        let raw = cn.server.opencode_wire.json.raw_at(sides, [side.clone()])
+        if !cn.server.opencode_wire.json.has(sides, [side.clone()]) { continue }
         if !cursor.is_empty() { cursor.push(",") }
         if raw == "null" { cursor.push("\"$side\":null"); continue }
-        let .Some(native) = cn.server.opencode_wire.json.text_at(text, ["cursor", side.clone()]) else { fail unreadable_list() }
+        let .Some(native) = cn.server.opencode_wire.json.text_at(sides, [side.clone()]) else { fail unreadable_list() }
         let _ = cn.server.opencode.decode_cursor(native) catch { _ => fail unreadable_list() }
         cursor.push("\"$side\":\"${app.lists.issue(j.workspace, native, filter)}\"")
     }
     if filter.project != "global" && !j.owns_project(app, filter.project) { fail foreign_list() }
-    let known: Map<str, bool> = Map.new()
-    let out = "{\"data\":["
-    let any = false
+    let folders: Vec<str> = []
+    let place: Map<str, u64> = Map.new()
+    let kept: Vec<(u64, str)> = []
     for row in rows {
         if cn.server.opencode_wire.json.str_or(row, ["projectID"], "") != filter.project || cn.server.opencode_wire.json.has(row, ["location", "workspaceID"]) { continue }
         let at = cn.server.opencode_wire.json.str_or(row, ["location", "directory"], "")
         if at.trim().is_empty() || filter.folder.is_some() && filter.folder != Option.Some(at.clone()) { continue }
-        if !known.contains(at) {
-            let proof = cn.server.opencode.owns(app, j.workspace, at) catch { _ => fail unreadable_list() }
-            known.insert(at.clone(), proof.is_some())
+        let i = place.lookup(at) ?? folders.len()
+        if i == folders.len() {
+            place.insert(at.clone(), i)
+            folders.push(at)
         }
-        if !(known.lookup(at) ?? false) { continue }
-        if any { out.push(",") }
-        out.push(row)
-        any = true
+        kept.push((i, row.clone()))
+    }
+    let owned = cn.server.opencode.owns_each(app, j.workspace, folders) catch { _ => fail unreadable_list() }
+    let out = "{\"data\":["
+    for one in kept {
+        if !owned[one.0] { continue }
+        if !out.ends_with("[") { out.push(",") }
+        out.push(one.1)
     }
     "$out],\"cursor\":{$cursor}}"
 }

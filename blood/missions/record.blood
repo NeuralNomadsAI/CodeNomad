@@ -94,6 +94,15 @@ priv fn write<T>(db: cn.sqlite.Db, body: || -> T fails E) -> T needs { cn.sqlite
     out
 }
 
+/// Runs the reads of `body` on one state of the record, and locks it once for them all.
+pub fn Store.reading<T>(s: Store, body: || -> T fails E) -> T needs { cn.sqlite.Sqlite } fails { Error, E } {
+    script(s.db, "BEGIN")?
+    errdefer s.db.roll_back()
+    let out = body()?
+    script(s.db, "COMMIT")?
+    out
+}
+
 /// One row, copied out of SQLite.
 pub struct Row { priv cells: Vec<cn.sqlite.Value> }
 

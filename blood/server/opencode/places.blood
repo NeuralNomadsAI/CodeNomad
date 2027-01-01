@@ -23,6 +23,10 @@ layer Places(app: cn.server.App): cn.server.worktrees.Native needs { std.sys.Net
 pub fn owns(app: cn.server.App, workspace: str, folder: str) -> Option<cn.server.worktrees.Proof> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     provide { Places(app) } { cn.server.worktrees.owns(app, workspace, folder)? }
 }
+/// `worktrees.owns_each`
+pub fn owns_each(app: cn.server.App, workspace: str, folders: [str]) -> Vec<bool> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    provide { Places(app) } { cn.server.worktrees.owns_each(app, workspace, folders)? }
+}
 /// `worktrees.resolve`: a folder below a checkout too, which may not exist yet.
 pub fn resolve(app: cn.server.App, workspace: str, folder: str) -> Option<cn.server.worktrees.Owned> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     provide { Places(app) } { cn.server.worktrees.resolve(app, workspace, folder, false)? }

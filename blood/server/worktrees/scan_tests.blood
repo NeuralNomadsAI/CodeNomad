@@ -50,7 +50,7 @@ pub fn scene(base: str) -> Scene needs { cn.server.git_exec.Machine, std.sys.Env
 
 /// `slug branch removable missing directory` of each row, relative to `base`.
 priv fn rows_of(git: cn.server.git_exec.Git, base: str, scope: str, opened: str, here: str, rows: str) -> Vec<str>
-    needs { cn.server.git_exec.Machine } {
+    needs { cn.server.git_exec.Machine, std.tasks.Tasks } {
     let found = provide { Fake(here, rows) } {
         try scan(git, scope, Opened { path: opened.clone(), service: opened.clone() })
     }
@@ -67,7 +67,7 @@ priv fn rows_of(git: cn.server.git_exec.Git, base: str, scope: str, opened: str,
 }
 
 test "the catalogue joins Git's worktrees to the native registrations, proved on disk" {
-    provide { cn.server.git_exec.Machine, std.sys.SystemEnv } {
+    provide { cn.server.git_exec.Machine, std.sys.SystemEnv, std.tasks.PoolTasks } {
         let t = std.r#test.TempDir.with_prefix("cn-scan")?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = cn.server.fs_util.canonicalize(t.path())?
@@ -89,6 +89,13 @@ test "the catalogue joins Git's worktrees to the native registrations, proved on
             "tree feat true false repo/.codenomad/worktrees/feat",
         ])
         std.test.assert_eq("unregistered", rows_of(git, base, base, main, here, rows_json([main.clone()])), ["root main false false repo"])
+
+        // A checkout whose own configuration moves its files: only Git can tell, and the list refuses what it says.
+        let _ = cn.server.git_exec.fixture_git(main, ["config", "extensions.worktreeConfig", "true"])?
+        let _ = cn.server.git_exec.fixture_git(nested, ["config", "--worktree", "core.worktree", external.clone()])?
+        std.test.assert_eq("moved", rows_of(git, base, base, main, here, rows), ["409 Git worktree marker changed"])
+        let _ = cn.server.git_exec.fixture_git(nested, ["config", "--worktree", "--unset", "core.worktree"])?
+        let _ = cn.server.git_exec.fixture_git(main, ["config", "--unset", "extensions.worktreeConfig"])?
 
         // A project subfolder shows its place in each checkout, missing or not.
         let app = join(main, "app")
