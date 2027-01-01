@@ -4,10 +4,16 @@ namespace cn.server.extensions
 const REQUEST_LIMIT: u64 = (ZIP_LIMIT + 2) / 3 * 4 + 4096
 const CHANGE_LIMIT: u64 = 8192
 
-/// Archives are decompressed two at a time; a further one is answered as unavailable.
-pub struct Jobs { pub slots: std.sync.Semaphore }
+/// What the area holds: archives are decompressed two at a time (a further one is answered as unavailable), and the
+/// plugins' latest snapshots stay in memory.
+pub struct Jobs {
+    pub slots: std.sync.Semaphore
+    pub snapshots: std.sync.Mutex<PluginDataStore>
+}
 
-pub fn Jobs.new() -> Jobs { Jobs { slots: std.sync.Semaphore.new(2) } }
+pub fn Jobs.new() -> Jobs {
+    Jobs { slots: std.sync.Semaphore.new(2), snapshots: std.sync.Mutex.new(PluginDataStore.new()) }
+}
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true, rename_all: "camelCase")
@@ -36,6 +42,11 @@ struct ScriptInstall {
 struct ChangeRequest {
     digest: str
     enabled: Option<bool> = .None
+}
+
+pub fn Jobs.close(move jobs: Jobs) {
+    let Jobs { slots: _, snapshots } = move jobs
+    let _ = snapshots.into_inner()
 }
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
@@ -140,7 +151,23 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         }
         return done("changed")
     }
+    if ex.on(.Post, "/api/panel-scripts/:id/call") {
+        let id = ex.params[0].clone()
+        let answered = call_answer(app, data, id, body(mut ex, NOTE_REQUEST_BYTES)?)?
+        if !ex.live() { fail Refusal.Disabled }
+        return .Some(answered)
+    }
+    if ex.on(.Put, "/api/panel-scripts/:id/data") {
+        let id = ex.params[0].clone()
+        if !valid_id(id) { fail Refusal.Invalid }
+        let pushed = body(mut ex, SNAPSHOT_BYTES + 4096)?
+        if !ex.live() { fail Refusal.Disabled }
+        let now = now_ms()
+        let (answer, _, _) = app.extensions.snapshots.with({ mut store => push_data(data, mut store, id, pushed.view_of(), now)? })
+        return .Some(answer)
+    }
     if ex.on(.Get, "/api/panel-scripts/:id/sources") {
+
         let id = ex.params[0].clone()
         let digest = ex.field("digest") ?? fail Refusal.Invalid
         if ex.query.contains("&") { fail Refusal.Invalid }
@@ -211,4 +238,23 @@ priv fn script_job(app: cn.server.App, archive: str) -> Script needs { cn.server
     if !app.extensions.slots.try_acquire_one() { fail Refusal.Unavailable }
     defer app.extensions.slots.release(1)
     read_script_archive(bytes.view_of())?
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// One call of a running package. Only preferences and global plugin data need no OpenCode; the other methods are
+/// answered as unavailable (`blood/gaps/extensions.md`).
+priv fn call_answer(app: cn.server.App, data: str, id: str, bytes: std.bytes.Bytes) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let call = read_call(bytes.view_of())?
+    let record = call_grant(data, id, call)?
+    if call.method == "preferences.get" { return preferences_of(record) }
+    if call.method == "preferences.set" {
+        return std.json.Value.Str(set_preferences(data, id, call.digest, call.input.clone())?)
+    }
+    if call.method == "plugin.getData" && requested_scope(call)? is .Some(.Global) {
+        let plugin = record.effective_plugin_id()
+        return app.extensions.snapshots.with({ mut store => store.read(plugin, Scope.Global) })
+    }
+    fail Refusal.Unavailable
 }

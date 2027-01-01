@@ -61,3 +61,33 @@ test "a panel script is reviewed, installed, read and removed over HTTP" {
         assert cn.server.call(app, "GET", "/api/panel-scripts", [], "").body == "[]"
     }
 }
+
+priv fn ask(app: cn.server.App, digest: str, method: str, rest: str) -> cn.server.Answer needs { cn.server.Machine } {
+    cn.server.call(app, "POST", "/api/panel-scripts/audit.script/call", [("content-type", "application/json")],
+        "{\"instanceId\":\"ws1\",\"digest\":\"$digest\",\"method\":\"$method\"$rest}")
+}
+
+test "a running panel script keeps preferences and reads the data pushed for its plugin" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-call-routes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base })
+        defer app.close()
+        let json = [("content-type", "application/json")]
+        let meta = SCRIPT_META.replace("\"session.context\"", "\"session.context\",\"panel.preferences\",\"plugin.data\"")
+        let pack = zipped([("manifest.json", meta), ("init.js", "export default 1")])?
+        let digest = sha256_hex(pack.view_of())
+        assert cn.server.call(app, "POST", "/api/panel-scripts?enableByDefault=true", json, install_text(pack, "")).status == 200
+        let one = "/api/panel-scripts/audit.script"
+        assert ask(app, digest, "preferences.get", "").body == "{}"
+        assert ask(app, digest, "preferences.set", ",\"input\":{\"a\":1}").body == "\"saved\""
+        assert ask(app, digest, "preferences.get", "").body == "{\"a\":1}"
+        let pushed = cn.server.call(app, "PUT", "$one/data", json, "{\"data\":{\"n\":2}}")
+        assert pushed.status == 200 && pushed.body.contains("\"stored\":true")
+        assert ask(app, digest, "plugin.getData", ",\"input\":{\"scope\":\"global\"}").body.contains("\"data\":{\"n\":2}")
+        // Not granted to this package; then granted but in need of OpenCode, which is not reached yet.
+        assert ask(app, digest, "images.list", "").status == 403
+        assert ask(app, digest, "plugin.getData", ",\"sessionID\":\"ses_1\"").status == 503
+    }
+}

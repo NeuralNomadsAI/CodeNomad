@@ -76,8 +76,10 @@ pub fn App.close(move app: App) {
         last_tabs,
         wake,
         pair,
+        extensions,
     } = move app
     cn.server.git_exec.Git.close(move git)
+    cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
     cn.server.workspaces.Open.close(move open)
     cn.server.temporary_workspaces.Temporary.close(move temporary)

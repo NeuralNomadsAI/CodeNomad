@@ -1,6 +1,6 @@
 # Panel extensions: what is missing
 
-- `/api/panel-scripts/{id}/call` is not routed (grants, notes, preferences and plugin calls are ported): needs session and project checks against the OpenCode connection. `/data`, `/worktree` and `/viewport-frame` are not routed either.
+- `/api/panel-scripts/{id}/call` answers `preferences.*` and global `plugin.getData`; every other method answers 503 until the server reaches OpenCode. `/worktree` and `/viewport-frame` are not routed.
 - The extension catalogue, integration bundles and their updates are not fetched or routed (`catalog`, `bundle`, `viewport` hold the checks): needs the release client with its redirect checks and `plugin_controls`.
 - `/dev-folder` is not routed (`dev_folder` is ported): needs the workspace Location checks.
 - OpenCode agent and skill files are not published (`opencode_files` plans and applies them): a package holding some is refused at install (503). Needs the OpenCode global folder and configuration.
