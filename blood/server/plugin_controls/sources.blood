@@ -1,0 +1,323 @@
+/// Plugin source declarations (`opencode/plugin-sources.ts`): serialized adds with their duplicate
+/// checks, and confirmed removals with the rules that belonged to them. A refusal with a code is a
+/// `Fail` whose message is `code:<code>`.
+namespace cn.server.plugin_controls.sources
+
+priv const ADD_QUEUE: str = "plugin-sources\nadd"
+priv const NO_SCOPE: str = "OpenCode configuration scope is unavailable"
+
+pub fn coded(status: u64, code: str) -> cn.server.subagent_depth.Fail {
+    cn.server.plugin_controls.engine.refuse(status, "code:${code}")
+}
+
+priv fn stale() -> cn.server.subagent_depth.Fail { coded(409, "stale") }
+
+pub struct Added {
+    pub scope: str,
+    pub spec: str,
+}
+
+priv fn contains(list: Vec<str>, value: str) -> bool {
+    for found in list { if found == value { return true } }
+    false
+}
+
+priv fn identities_of(catalog: Vec<cn.server.integrations.Entry>, spec: str) -> Vec<str> {
+    let out = cn.server.plugin_controls.spec.plugin_package_identities(spec)
+    for at in cn.server.plugin_controls.catalog.integrations_for_spec(catalog, spec) {
+        out.push("integration:${catalog[at].id}")
+    }
+    out
+}
+
+/// Refused when one of `targets` already declares the same package or integration. `ids` are known
+/// plugin ids, which are rules rather than declarations.
+priv fn assert_not_declared(targets: Vec<str>, identities: Vec<str>, ids: Vec<str>,
+    catalog: Vec<cn.server.integrations.Entry>) fails { cn.server.subagent_depth.Fail } {
+    for target in targets {
+        if target.starts_with("-") || (contains(ids, target) && !target.contains("*")) { continue }
+        for key in identities_of(catalog, target) {
+            if contains(identities, key) { fail coded(409, "duplicate") }
+        }
+    }
+}
+
+priv fn targets_in(entries: Vec<cn.server.plugin_controls.doc.PluginEntry>, mut out: Vec<str>) {
+    for entry in entries { out.push(entry.target.clone()) }
+}
+
+priv fn known_ids(snapshot: cn.server.plugin_controls.snapshot.Snapshot) -> Vec<str> {
+    let ids: Vec<str> = []
+    for control in snapshot.controls { ids.push(control.id.clone()) }
+    for entry in snapshot.runtime { if entry.id is .Some(id) { ids.push(id.clone()) } }
+    for i in 0..snapshot.rules.len() { ids.push(snapshot.rules[i].selector.clone()) }
+    ids
+}
+
+/// `POST /api/workspaces/:id/plugin-sources`, with the reviewed catalog (empty when unavailable)
+/// and the time after which nothing more is written.
+pub fn add(env: cn.server.plugin_controls.engine.Env, location: cn.server.plugin_controls.engine.RequestLocation,
+    project: bool, spec: str, catalog: Vec<cn.server.integrations.Entry>, seconds: u64)
+    -> Added
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    if cn.server.plugin_controls.spec.validate_plugin_source_spec(spec) is .Some(refused) {
+        fail coded(422, cn.server.plugin_controls.spec.code_name(refused.code))
+    }
+    cn.server.plugin_controls.engine.lock_queue(env.fence, ADD_QUEUE)
+    defer cn.server.plugin_controls.engine.unlock_queue(env.fence, ADD_QUEUE)
+    let deadline = std.sys.Clock.now() + seconds * 1_000_000_000
+    let identities = checked(env, location, project, spec, catalog)?
+    if std.sys.Clock.now() >= deadline { fail coded(503, "timeout") }
+    write_source(env, location, project, spec, catalog, identities, deadline)?
+    Added { scope: if project { "project" } else { "global" }, spec: spec.clone() }
+}
+
+priv struct Checked {
+    identities: Vec<str>,
+    ids: Vec<str>,
+}
+
+priv fn checked(env: cn.server.plugin_controls.engine.Env,
+    location: cn.server.plugin_controls.engine.RequestLocation, project: bool, spec: str,
+    catalog: Vec<cn.server.integrations.Entry>) -> Checked
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs,
+        cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let ctx = cn.server.plugin_controls.engine.read_context(env, location)?
+    let base = cn.server.plugin_controls.snapshot.snapshot_base(ctx.eval)?
+    let snapshot = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval, .None).snapshot.clone()
+    // An unreadable document here is the generic failure, not a document refusal.
+    let raw: Vec<str> = []
+    for i in 0..ctx.eval.targets.len() {
+        try {
+            let d = cn.server.subagent_depth.fs.load(ctx.eval.targets[i].io_path)?
+            targets_in(cn.server.plugin_controls.doc.document_plugins(d)?, mut raw)
+        } catch {
+            _ => fail cn.server.subagent_depth.Fail.Generic,
+        }
+    }
+    let loaded: Vec<str> = []
+    for entry in snapshot.runtime { if entry.id is .Some(id) { loaded.push(id.clone()) } }
+    let matched = cn.server.plugin_controls.catalog.integrations_for_spec(catalog, spec)
+    // Native integrations install in Global only, and a loaded integration is already there.
+    for at in matched { if project && catalog[at].family == "native" { fail coded(422, "global-only") } }
+    for at in matched { if contains(loaded, catalog[at].plugin) { fail coded(409, "duplicate") } }
+    let identities = identities_of(catalog, spec)
+    let ids = known_ids(snapshot)
+    let configured: Vec<str> = []
+    for source in snapshot.sources { configured.push(source.target.clone()) }
+    assert_not_declared(configured, identities, [], catalog)?
+    assert_not_declared(raw, identities, ids, catalog)?
+    if contains(ids, spec) { fail coded(422, "plugin-id") }
+    Checked { identities, ids }
+}
+
+/// The document with `spec` appended, checked again against what it declares now.
+priv fn appended(d: cn.server.subagent_depth.document.Document, spec: str, checked: Checked,
+    catalog: Vec<cn.server.integrations.Entry>) -> str fails { cn.server.subagent_depth.Fail } {
+    let targets: Vec<str> = []
+    targets_in(cn.server.plugin_controls.engine.plugins_of(d)?, mut targets)
+    assert_not_declared(targets, checked.identities, checked.ids, catalog)?
+    try { cn.server.plugin_controls.doc.append_plugin_control_rule(d, spec)? } catch {
+        e => fail cn.server.subagent_depth.mapped(e),
+    }
+}
+
+priv fn write_source(env: cn.server.plugin_controls.engine.Env,
+    location: cn.server.plugin_controls.engine.RequestLocation, project: bool, spec: str,
+    catalog: Vec<cn.server.integrations.Entry>, checked: Checked, deadline: u64)
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    cn.server.plugin_controls.engine.edit_document(env, location, project, deadline,
+        { d => try { appended(d, spec, checked, catalog)? } })?
+}
+
+priv struct Removal {
+    project: bool,
+    target: str,
+    index: Option<u64>,
+}
+
+priv fn removal_error(e: cn.server.subagent_depth.document.DocError) -> cn.server.subagent_depth.Fail {
+    if e is .Conflict(_) { stale() } else { cn.server.subagent_depth.mapped(e) }
+}
+
+/// `DELETE` of the entry at `index` declaring `target`, or with no index of an orphan plugin id.
+pub fn remove(env: cn.server.plugin_controls.engine.Env, location: cn.server.plugin_controls.engine.RequestLocation,
+    project: bool, expected_revision: str, target: str, index: Option<u64>) -> Added
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    if !is_expected_revision(expected_revision) { fail stale() }
+    let removal = Removal { project, target: target.clone(), index }
+    try {
+        cn.server.plugin_controls.engine.edit_plugin_documents(env, location, project, expected_revision,
+            { view => try { plan(view, removal)? } })?
+    } catch {
+        cn.server.subagent_depth.Fail.Status(status, message) => {
+            // A changed configuration is the same stale confirmation.
+            if status == 409 && message == "OpenCode configuration changed since confirmation" { fail stale() }
+            fail cn.server.plugin_controls.engine.refuse(status, message)
+        }
+        cn.server.subagent_depth.Fail.Generic => fail cn.server.subagent_depth.Fail.Generic,
+    }
+    Added { scope: if project { "project" } else { "global" }, spec: target.clone() }
+}
+
+pub fn is_expected_revision(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// The rules of `id` in the confirmed document, apart from its declarations and those `keep` wants.
+priv fn rules_of(own: cn.server.plugin_controls.engine.DocumentTarget, id: str,
+    keep: (cn.server.plugin_controls.snapshot.ConfiguredRule) -> bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..own.rules.len() {
+        if own.rules[i].selector != id { continue }
+        let declaration = false
+        for source in own.sources { if source.entry_index == own.rules[i].entry_index { declaration = true } }
+        if !declaration && !keep(own.rules[i]) { out.push(own.rules[i].entry_index) }
+    }
+    out
+}
+
+priv fn plan(view: cn.server.plugin_controls.engine.DocumentsView, removal: Removal)
+    -> Vec<cn.server.plugin_controls.engine.Update> fails { cn.server.subagent_depth.Fail } {
+    let found: Option<u64> = .None
+    for i in 0..view.targets.len() { if view.targets[i].project == removal.project { found = .Some(i) } }
+    let .Some(at) = found else { fail stale() }
+    let own = view.targets[at].clone()
+    let .Some(own_order) = own.order else { fail stale() }
+    if !own.consistent { fail stale() }
+    let .Some(index) = removal.index else { return plan_orphan(view, own, removal)? }
+    let source: Option<u64> = .None
+    for i in 0..own.sources.len() {
+        if source.is_none() && own.sources[i].entry_index == index && own.sources[i].target == removal.target {
+            source = .Some(i)
+        }
+    }
+    let .Some(at_source) = source else { fail stale() }
+    let .Some(id) = own.sources[at_source].plugin_id else {
+        let text = try {
+            cn.server.plugin_controls.doc.remove_plugin_source_entry(own.document, index, removal.target, [], [])?
+        } catch {
+            e => fail removal_error(e)
+        }
+        let updates: Vec<cn.server.plugin_controls.engine.Update> = [
+            cn.server.plugin_controls.engine.Update { project: removal.project, text },
+        ]
+        return updates
+    }
+    plan_declared(view, own, removal, index, own_order, id, own.sources[at_source].path.clone())?
+}
+
+priv fn plan_orphan(view: cn.server.plugin_controls.engine.DocumentsView,
+    own: cn.server.plugin_controls.engine.DocumentTarget, removal: Removal)
+    -> Vec<cn.server.plugin_controls.engine.Update> fails { cn.server.subagent_depth.Fail } {
+    let orphan = false
+    for control in view.snapshot.controls { if control.id == removal.target && control.orphan { orphan = true } }
+    let indexes = rules_of(own, removal.target, { _ => false })
+    if !orphan || indexes.is_empty() { fail stale() }
+    let disable = "-${removal.target}"
+    let text = try {
+        cn.server.plugin_controls.doc.replace_plugin_control_rules(own.document, indexes,
+            [removal.target.clone(), disable.clone()], .None)?
+    } catch {
+        e => fail removal_error(e)
+    }
+    let updates: Vec<cn.server.plugin_controls.engine.Update> = [
+        cn.server.plugin_controls.engine.Update { project: removal.project, text },
+    ]
+    updates
+}
+
+priv fn plan_declared(view: cn.server.plugin_controls.engine.DocumentsView,
+    own: cn.server.plugin_controls.engine.DocumentTarget, removal: Removal, index: u64, own_order: u64,
+    id: str, path: Option<str>) -> Vec<cn.server.plugin_controls.engine.Update>
+    fails { cn.server.subagent_depth.Fail } {
+    // A pending bare rule could turn into a package before OpenCode reports it.
+    for i in 0..view.targets.len() {
+        let pending = !view.targets[i].consistent
+        if view.targets[i].order is .Some(order) && order <= own_order { pending = false }
+        if !pending { continue }
+        for entry in view.targets[i].raw { if entry.text && entry.target == id { fail stale() } }
+    }
+    // Where this declaration sits among all of them, to ask whether another one still loads `id`.
+    let global: Option<u64> = .None
+    for i in 0..view.snapshot.sources.len() {
+        if global.is_none() && view.snapshot.sources[i].entry_index == index
+            && view.snapshot.sources[i].target == removal.target && view.snapshot.sources[i].path == path {
+            global = .Some(i)
+        }
+    }
+    let .Some(at_global) = global else { fail stale() }
+    let remains = cn.server.plugin_controls.snapshot.another_loader(view.eval, view.snapshot.sources,
+        view.snapshot.runtime, id, .Some(at_global))
+    let removed: Option<(u64, u64)> = .None
+    for i in 0..view.sequence.entries.len() {
+        if removed.is_none() && view.sequence.entries[i].document == own_order
+            && view.sequence.entries[i].entry_index == index {
+            removed = .Some((own_order, index))
+        }
+    }
+    let rules = rules_of(own, id, { rule =>
+        if rule.enabled {
+            cn.server.plugin_controls.defined_before(view.sequence, id, own_order, rule.entry_index, removed)
+        } else {
+            remains
+        }
+    })
+    let disable = "-${id}"
+    let text = try {
+        cn.server.plugin_controls.doc.remove_plugin_source_entry(own.document, index, removal.target, rules,
+            [id.clone(), disable.clone()])?
+    } catch {
+        e => fail removal_error(e)
+    }
+    let updates: Vec<cn.server.plugin_controls.engine.Update> = [
+        cn.server.plugin_controls.engine.Update { project: removal.project, text },
+    ]
+    // Rules in other documents that named the removed definition, by document.
+    for order in 0..view.documents.len() {
+        if order == own_order { continue }
+        let indexes = losing(view, id, order, removed)
+        if indexes.is_empty() { continue }
+        let other: Option<u64> = .None
+        for i in 0..view.targets.len() { if view.targets[i].order == .Some(order) { other = .Some(i) } }
+        let .Some(at_other) = other else { fail coded(422, "dependent-rule") }
+        if !view.targets[at_other].consistent { fail stale() }
+        let cleaned = try {
+            cn.server.plugin_controls.doc.replace_plugin_control_rules(view.targets[at_other].document, indexes,
+                [id.clone()], .None)?
+        } catch {
+            e => fail removal_error(e)
+        }
+        updates.push(cn.server.plugin_controls.engine.Update {
+            project: view.targets[at_other].project, text: cleaned,
+        })
+    }
+    updates
+}
+
+priv fn losing(view: cn.server.plugin_controls.engine.DocumentsView, id: str, order: u64,
+    removed: Option<(u64, u64)>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..view.sequence.entries.len() {
+        if view.sequence.entries[i].document != order || view.sequence.entries[i].plugin_id is .Some(_) { continue }
+        let index = view.sequence.entries[i].entry_index
+        if !view.documents[order].plugins[index].text || view.documents[order].plugins[index].target != id { continue }
+        if cn.server.plugin_controls.defined_before(view.sequence, id, order, index, .None)
+            && !cn.server.plugin_controls.defined_before(view.sequence, id, order, index, removed) {
+            out.push(index)
+        }
+    }
+    out
+}

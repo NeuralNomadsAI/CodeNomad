@@ -1,0 +1,751 @@
+/// `PluginControls` (`opencode/plugin-controls.ts`): context acquisition, the snapshot with its
+/// revisions, activation rules and the prepared commits behind them.
+namespace cn.server.plugin_controls.engine
+
+priv const MIB: u64 = 1_048_576
+priv const MISSIONS_ID: str = "codenomad.missions"
+priv const FOREIGN: str = "Location is not owned by this workspace"
+priv const UNREADABLE: str = "Unable to read OpenCode plugin configuration"
+priv const NO_SCOPE: str = "OpenCode configuration scope is unavailable"
+priv const INACTIVE: str = "Location is not owned by an active worktree"
+priv const UNAUTHORIZED_ID: str = "Plugin ID is not present in the authorized inventory"
+
+/// The OpenCode connection behind `subagent_depth.Host`: empty while there is none. A write is
+/// refused once it changed.
+pub service Connection {
+    fn identity() -> str;
+}
+
+/// What this server knows besides the request.
+pub struct Env {
+    pub workspace: str,
+    /// The process's revision key.
+    pub key: Vec<u8>,
+    /// OpenCode's cache folder, empty when unknown.
+    pub cache: str,
+    /// CodeNomad's data folder, where the Missions switch lives.
+    pub data: str,
+    pub fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>,
+}
+
+/// Gives back its share of the fence.
+pub fn release(move env: Env) {
+    let Env { workspace, key, cache, data, fence } = env
+    std.sync.Shared.release_mutex(move fence)
+}
+
+pub struct RequestLocation {
+    pub directory: str,
+    pub workspace_id: Option<str>,
+}
+
+pub struct ReadContext {
+    pub connection: str,
+    pub pin: str,
+    pub eval: cn.server.plugin_controls.snapshot.EvalContext,
+}
+
+pub fn refuse(status: u64, message: str) -> cn.server.subagent_depth.Fail {
+    cn.server.subagent_depth.refuse(status, message)
+}
+
+priv fn file_fail(e: cn.server.subagent_depth.document.DocError) -> cn.server.subagent_depth.Fail {
+    cn.server.subagent_depth.mapped(e)
+}
+
+pub fn load(path: str) -> cn.server.subagent_depth.document.Document
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    try { cn.server.subagent_depth.fs.load(path)? } catch { e => fail file_fail(e) }
+}
+
+pub fn plugins_of(d: cn.server.subagent_depth.document.Document) -> Vec<cn.server.plugin_controls.doc.PluginEntry>
+    fails { cn.server.subagent_depth.Fail } {
+    try { cn.server.plugin_controls.doc.document_plugins(d)? } catch { e => fail file_fail(e) }
+}
+
+priv fn assert_current(connection: str)
+    needs { Connection } fails { cn.server.subagent_depth.Fail } {
+    if Connection.identity() != connection { fail refuse(503, "OpenCode service connection changed") }
+}
+
+priv struct Pinned {
+    connection: str,
+    directory: str,
+    pin: str,
+}
+
+priv fn acquire(env: Env, input: RequestLocation) -> Pinned
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    if !cn.server.subagent_depth.Host.exists(env.workspace) { fail refuse(404, "Workspace not found") }
+    let directory = cn.server.subagent_depth.jsonc.js_trim(input.directory)
+    let selector: Option<str> = .None
+    if input.workspace_id is .Some(found) { selector = .Some(cn.server.subagent_depth.jsonc.js_trim(found).clone()) }
+    if directory.is_empty() || directory.contains("\0") || selector == .Some("") {
+        fail refuse(422, "Invalid OpenCode location")
+    }
+    if !cn.server.subagent_depth.Host.ready(env.workspace) { fail refuse(503, "OpenCode service is unavailable") }
+    let connection = Connection.identity()
+    if connection.is_empty() { fail refuse(503, "OpenCode service is unavailable") }
+    // A `workspaceID` selector is retired: OpenCode identifies locations by directory.
+    if selector is .Some(_) { fail refuse(403, FOREIGN) }
+    let .Some(location) = cn.server.subagent_depth.Host.owned(env.workspace, directory) else {
+        fail refuse(403, FOREIGN)
+    }
+    // Pinned before OpenCode is read, then owned again while the pin holds.
+    let .Some(pin) = cn.server.plugin_controls.pin.capture(location) else { fail refuse(403, FOREIGN) }
+    if cn.server.subagent_depth.Host.owned(env.workspace, location) != .Some(location.clone())
+        || !cn.server.plugin_controls.pin.still_live(location, pin) {
+        fail refuse(403, FOREIGN)
+    }
+    assert_current(connection)?
+    Pinned { connection: connection.clone(), directory: location.clone(), pin: pin.clone() }
+}
+
+priv fn native(path: str, directory: str) -> Option<std.json.Value> needs { cn.server.subagent_depth.Host } {
+    let query = "${path}?location%5Bdirectory%5D="
+    std.url.encode_component(mut query, directory)
+    cn.server.subagent_depth.Host.get(query, 12, 16 * MIB)
+}
+
+priv fn global_of(entries: Vec<std.json.Value>) -> str fails { cn.server.subagent_depth.Fail } {
+    let global = ""
+    for entry in entries {
+        if cn.server.subagent_depth.rules.is_type(entry, "directory") {
+            global = cn.server.subagent_depth.rules.path_of(entry) ?? ""
+            break
+        }
+    }
+    if global.is_empty() || !cn.server.subagent_depth.node_path.Style.host().valid_absolute(global) {
+        fail refuse(503, "OpenCode did not report its global configuration directory")
+    }
+    global
+}
+
+priv fn targets_of(global: str, directory: str, entries: Vec<std.json.Value>)
+    -> Vec<cn.server.plugin_controls.snapshot.ResolvedTarget>
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    if !style.valid_absolute(directory) { fail refuse(422, "OpenCode location directory is invalid") }
+    let out: Vec<cn.server.plugin_controls.snapshot.ResolvedTarget> = []
+    for target in cn.server.subagent_depth.resolve_targets(style, global, directory, entries, false)? {
+        out.push(cn.server.plugin_controls.snapshot.ResolvedTarget {
+            project: target.project, path: target.path.clone(), io_path: target.io.clone(), exists: target.exists,
+        })
+    }
+    out
+}
+
+priv fn local_inventory(runtime: Vec<std.json.Value>)
+    -> Vec<cn.server.plugin_controls.discovery.InventoryItem> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let out: Vec<cn.server.plugin_controls.discovery.InventoryItem> = []
+    for entry in runtime {
+        let .Some(id) = cn.server.settings.text_of(entry, "id") else { continue }
+        let source = cn.server.settings.at(entry, "source")
+        if cn.server.settings.text_of(source, "type") != .Some("local") { continue }
+        let .Some(path) = cn.server.settings.text_of(source, "path") else { continue }
+        out.push(cn.server.plugin_controls.discovery.resolve_inventory_item(id, path))
+    }
+    out
+}
+
+/// The plugin id behind each configured local target, when exactly one id reports it.
+priv fn local_identities(entries: Vec<std.json.Value>, runtime: Vec<std.json.Value>, location: str,
+    style: cn.server.subagent_depth.node_path.Style)
+    -> Map<str, cn.server.plugin_controls.snapshot.LocalIdentity> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let targets: Vec<str> = []
+    for entry in entries {
+        if !cn.server.subagent_depth.rules.is_type(entry, "document") { continue }
+        let document = cn.server.subagent_depth.rules.path_of(entry)
+        let info = cn.server.settings.at(entry, "info")
+        let plugins = cn.server.plugin_controls.snapshot.normalize_plugin_entries(cn.server.settings.at(info, "plugins"))
+        for plugin in plugins {
+            if plugin.text && plugin.target.starts_with("-") { continue }
+            let local = cn.server.plugin_controls.snapshot.configured_local_target(
+                style, location, document.clone(), plugin.target)
+            if local is .Some(path) { targets.push(path.clone()) }
+        }
+    }
+    let out: Map<str, cn.server.plugin_controls.snapshot.LocalIdentity> = []
+    if targets.is_empty() { return out }
+    let inventory = local_inventory(runtime)
+    for target in targets {
+        let .Some(declared) = cn.server.plugin_controls.discovery.declared_entrypoint_of(target) else { continue }
+        let .Some(selected) = declared else { continue }
+        let reporting = cn.server.plugin_controls.discovery.reporting_entries(selected, inventory)
+        if reporting.is_empty() { continue }
+        let id = inventory[reporting[0]].id.clone()
+        let paths: Vec<str> = []
+        let single = true
+        for at in reporting {
+            if inventory[at].id != id { single = false }
+            paths.push(inventory[at].service.clone())
+        }
+        if single { out.insert(target.clone(), cn.server.plugin_controls.snapshot.LocalIdentity { id, paths }) }
+    }
+    out
+}
+
+pub fn read_context(env: Env, input: RequestLocation) -> ReadContext
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let pinned = acquire(env, input)?
+    let config = native("/api/config", pinned.directory)
+    let plugin = native("/api/plugin", pinned.directory)
+    assert_current(pinned.connection)?
+    if !cn.server.plugin_controls.pin.still_live(pinned.directory, pinned.pin) { fail refuse(403, FOREIGN) }
+    let .Some(list) = config else { fail refuse(503, UNREADABLE) }
+    let .Some(inventory) = plugin else { fail refuse(503, UNREADABLE) }
+    let data = cn.server.settings.at(inventory, "data")
+    if !list.is_array() || !data.is_array() { fail refuse(503, UNREADABLE) }
+    let entries = cn.server.settings.items_of(list)
+    let runtime = cn.server.settings.items_of(data)
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    let global = global_of(entries)?
+    let targets = targets_of(global, pinned.directory, entries)?
+    let versions = cn.server.plugin_controls.git_versions.read(env.cache, runtime)
+    let identities = local_identities(entries, runtime, pinned.directory, style)
+    assert_current(pinned.connection)?
+    ReadContext {
+        connection: pinned.connection.clone(),
+        pin: pinned.pin.clone(),
+        eval: cn.server.plugin_controls.snapshot.EvalContext {
+            location: cn.server.plugin_controls.snapshot.ControlLocation {
+                directory: pinned.directory.clone(), workspace_id: .None,
+            },
+            entries, runtime, style, global_dir: global.clone(), targets, package_versions: versions,
+            existing_entrypoints: .None, discovery_loaders: .None, local_identities: identities,
+        },
+    }
+}
+
+/// Which reported local plugins their discovery folder still loads.
+priv fn verify_entrypoints(mut ctx: ReadContext)
+    needs { Connection, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    let folders = cn.server.plugin_controls.snapshot.discovery_folders(ctx.eval.entries, ctx.eval.style)
+    let existing: Vec<str> = []
+    for entry in ctx.eval.runtime {
+        let source = cn.server.settings.at(entry, "source")
+        if cn.server.settings.text_of(source, "type") != .Some("local") { continue }
+        let .Some(file) = cn.server.settings.text_of(source, "path") else { continue }
+        let .Some(child) = cn.server.plugin_controls.snapshot.discovery_child(ctx.eval.style, folders, file) else {
+            continue
+        }
+        let .Some(loaded) = cn.server.plugin_controls.discovery.discovery_entrypoint_of(child) else { continue }
+        let .Some(selected) = loaded else { continue }
+        let same = selected == file
+        if !same {
+            same = try {
+                cn.server.fs_util.canonicalize(selected)? == cn.server.fs_util.canonicalize(file)?
+            } catch {
+                _ => false,
+            }
+        }
+        if same { existing.push(file.clone()) }
+    }
+    assert_current(ctx.connection)?
+    ctx.eval.existing_entrypoints = .Some(existing)
+}
+
+priv fn loaders_of(ctx: ReadContext) -> Option<Vec<Vec<str>>> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let folders = cn.server.plugin_controls.snapshot.discovery_folders(ctx.eval.entries, ctx.eval.style)
+    cn.server.plugin_controls.discovery.discovery_loaders(folders, local_inventory(ctx.eval.runtime))
+}
+
+priv fn base_of(ctx: ReadContext) -> cn.server.plugin_controls.snapshot.SnapshotBase
+    fails { cn.server.subagent_depth.Fail } {
+    cn.server.plugin_controls.snapshot.snapshot_base(ctx.eval)?
+}
+
+priv fn same_plugins(a: Vec<cn.server.plugin_controls.doc.PluginEntry>,
+    b: Vec<cn.server.plugin_controls.doc.PluginEntry>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].target != b[i].target || a[i].text != b[i].text { return false }
+        let left: str = if a[i].options is .Some(value) { value.encode() } else { "" }
+        let right: str = if b[i].options is .Some(value) { value.encode() } else { "" }
+        if left != right { return false }
+    }
+    true
+}
+
+priv fn normalized_at(documents: Vec<cn.server.plugin_controls.snapshot.ConfigDocumentView>,
+    style: cn.server.subagent_depth.node_path.Style, path: str) -> Option<u64> {
+    for i in 0..documents.len() {
+        if documents[i].path is .Some(found) && style.same(found, path) { return .Some(i) }
+    }
+    .None
+}
+
+/// `GET /api/workspaces/:id/plugin-controls`.
+pub fn read(env: Env, location: RequestLocation) -> cn.server.plugin_controls.snapshot.Snapshot
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let ctx = read_context(env, location)?
+    let base = base_of(ctx)?
+    let evaluated = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval, .None)
+    let unresolved = false
+    for control in evaluated.snapshot.controls {
+        if control.runtime is .None && !control.builtin { unresolved = true }
+    }
+    if unresolved {
+        ctx.eval.discovery_loaders = loaders_of(ctx)
+        assert_current(ctx.connection)?
+        evaluated = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval, .None)
+    }
+    let snapshot = evaluated.snapshot.clone()
+    let (documents, _) = cn.server.plugin_controls.snapshot.config_documents(ctx.eval)
+    for i in 0..ctx.eval.targets.len() {
+        let target = ctx.eval.targets[i].clone()
+        // An unreadable or lagging document gets no revision: it cannot be confirmed.
+        let .Some(d) = try { .Some(cn.server.subagent_depth.fs.load(target.io_path)?) } catch { _ => .None } else {
+            continue
+        }
+        if !d.exists { continue }
+        let .Some(raw) = try { .Some(cn.server.plugin_controls.doc.document_plugins(d)?) } catch { _ => .None } else {
+            continue
+        }
+        let .Some(at) = normalized_at(documents, ctx.eval.style, target.path) else { continue }
+        if !same_plugins(documents[at].plugins, raw) { continue }
+        let revision = cn.server.plugin_controls.pin.document_revision(env.key.slice(0, env.key.len()), env.workspace,
+            ctx.eval.location.directory, target.project, target.path, ctx.connection, d)
+        let scope: str = if target.project { "project" } else { "global" }
+        for k in 0..snapshot.targets.len() {
+            if snapshot.targets[k].scope == scope { snapshot.targets[k].expected_revision = .Some(revision.clone()) }
+        }
+    }
+    assert_current(ctx.connection)?
+    if !cn.server.plugin_controls.pin.still_live(ctx.eval.location.directory, ctx.pin) { fail refuse(403, FOREIGN) }
+    snapshot
+}
+
+/// The per-file queue of a plugin edit.
+pub fn queue_key(workspace: str, directory: str, project: bool) -> str {
+    if !project { return "${workspace}\nglobal" }
+    let d = cn.server.subagent_depth.jsonc.js_trim(directory)
+    let end = d.len()
+    while end > 0 && (d.byte(end - 1) == '/' || d.byte(end - 1) == '\\') { end -= 1 }
+    "${workspace}\nproject\n${std.text.lower(d[..end].clone())}"
+}
+
+pub fn lock_queue(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, key: str)
+    needs { std.sys.Clock } {
+    while !std.sync.Shared.with_mutex(fence, { mut f => f.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+}
+
+pub fn unlock_queue(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, key: str) {
+    std.sync.Shared.with_mutex(fence, { mut f => f.unlock(key) })
+}
+
+/// The identity a worktree deletion is refused against, for an owned Location.
+priv fn checkout_identity(env: Env, directory: str) -> str
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let .Some(checkout) = cn.server.subagent_depth.Host.checkout(env.workspace, directory) else {
+        fail refuse(403, INACTIVE)
+    }
+    cn.server.worktrees.worktree_identity(checkout)
+}
+
+priv fn target_at(targets: Vec<cn.server.plugin_controls.snapshot.ResolvedTarget>, project: bool) -> Option<u64> {
+    for i in 0..targets.len() { if targets[i].project == project { return .Some(i) } }
+    .None
+}
+
+pub struct Activation {
+    pub location: RequestLocation,
+    pub plugin_id: str,
+    pub project: bool,
+    pub enabled: bool,
+    pub managed_by: Option<str>,
+}
+
+pub struct ActivationResult {
+    pub snapshot: cn.server.plugin_controls.snapshot.Snapshot,
+    pub rule: str,
+    pub target: cn.server.plugin_controls.snapshot.ControlTarget,
+    pub changed: bool,
+    pub reload_pending: bool,
+}
+
+/// `PATCH /api/workspaces/:id/plugin-controls`.
+pub fn mutate(env: Env, request: Activation) -> ActivationResult
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let key = queue_key(env.workspace, request.location.directory, request.project)
+    lock_queue(env.fence, key)
+    defer unlock_queue(env.fence, key)
+    let ctx = read_context(env, request.location)?
+    let .Some(at) = target_at(ctx.eval.targets, request.project) else { fail refuse(503, NO_SCOPE) }
+    let identity = checkout_identity(env, ctx.eval.location.directory)?
+    let admission = std.sync.Shared.with_mutex(env.fence, { mut f => f.enter([identity.clone()]) })
+    let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
+    defer std.sync.Shared.with_mutex(env.fence, { mut f => f.leave(move entered) })
+    activate(env, request, mut ctx, at)?
+}
+
+/// One candidate edit of the target document.
+priv struct Candidate {
+    remove: Vec<u64>,
+    append: Option<str>,
+}
+
+priv fn kept_without(entries: Vec<cn.server.plugin_controls.doc.PluginEntry>, removed: Vec<u64>)
+    -> Vec<cn.server.plugin_controls.doc.PluginEntry> {
+    let out: Vec<cn.server.plugin_controls.doc.PluginEntry> = []
+    for i in 0..entries.len() {
+        let gone = false
+        for index in removed { if index == i { gone = true } }
+        if !gone { out.push(entries[i].clone()) }
+    }
+    out
+}
+
+/// Activation needs the literal declaration; only edit authority depends on the options.
+priv fn matching_prefix(projected: Vec<cn.server.plugin_controls.doc.PluginEntry>,
+    raw: Vec<cn.server.plugin_controls.doc.PluginEntry>) -> u64 {
+    let n: u64 = 0
+    while n < projected.len() && n < raw.len() && projected[n].target == raw[n].target
+        && projected[n].text == raw[n].text { n += 1 }
+    n
+}
+
+/// Whether a definition of `id` that a new rule relies on is on disk, not only in OpenCode's answer.
+priv fn proven(evaluated: cn.server.plugin_controls.snapshot.Evaluated,
+    style: cn.server.subagent_depth.node_path.Style, id: str, position: u64, verified: u64) -> bool
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    // How many entries of each earlier document the file still declares as OpenCode reported them.
+    let prefixes: Vec<u64> = []
+    for i in 0..evaluated.documents.len() {
+        let count: u64 = 0
+        if i == position {
+            count = verified
+        } else if evaluated.documents[i].path is .Some(path) {
+            if style.is_absolute(path) {
+                count = try {
+                    let raw = cn.server.plugin_controls.doc.document_plugins(cn.server.subagent_depth.fs.load(path)?)?
+                    matching_prefix(evaluated.documents[i].plugins, raw)
+                } catch {
+                    _ => 0,
+                }
+            }
+        } else {
+            count = 18_446_744_073_709_551_615
+        }
+        prefixes.push(count)
+    }
+    // The rule itself ends the target document, so every definition before it there is read.
+    cn.server.plugin_controls.defined_before_if(evaluated.sequence, id, position, verified,
+        { entry => entry.document == position || entry.entry_index < prefixes[entry.document] })
+}
+
+priv fn activate(env: Env, request: Activation, mut ctx: ReadContext, at: u64) -> ActivationResult
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    verify_entrypoints(mut ctx)?
+    ctx.eval.discovery_loaders = loaders_of(ctx)
+    // The Missions are this server's: switching them edits no plugin rule.
+    let missions = !request.project && request.plugin_id == MISSIONS_ID && request.managed_by == .Some("codenomad")
+    let target = ctx.eval.targets[at].clone()
+    let d = load(target.io_path)?
+    let raw = plugins_of(d)?
+    let base = base_of(ctx)?
+    let authoritative = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval, .None)
+    let authorized: Vec<str> = []
+    for control in authoritative.snapshot.controls { authorized.push(control.id.clone()) }
+    let (projected, safe) = cn.server.plugin_controls.snapshot.mutation_target_plugins(
+        base.documents, ctx.eval.style, target.path, raw, authorized)
+    let before = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval,
+        .Some(cn.server.plugin_controls.snapshot.Overlay {
+            service_path: target.path.clone(), plugins: projected.clone(), project: request.project,
+        })).snapshot.clone()
+    let id = request.plugin_id.clone()
+    let found: Option<u64> = .None
+    for i in 0..before.controls.len() { if before.controls[i].id == id { found = .Some(i) } }
+    let out_target = cn.server.plugin_controls.snapshot.public_target(target)
+    if missions && cn.server.missions.present(env.data) {
+        let changed = cn.server.missions.switched_on(env.data) != request.enabled
+        try {
+            if request.enabled { cn.server.missions.switch_on(env.data)? }
+            else { cn.server.missions.switch_off(env.data, "")? }
+        } catch {
+            _ => fail cn.server.subagent_depth.Fail.Generic,
+        }
+        return ActivationResult { snapshot: before, rule: id.clone(), target: out_target, changed, reload_pending: false }
+    }
+    // No plugin is managed by CodeNomad.
+    let .Some(index) = found else { fail refuse(403, UNAUTHORIZED_ID) }
+    if request.managed_by is .Some(_) { fail refuse(403, UNAUTHORIZED_ID) }
+    let desired: cn.server.plugin_controls.snapshot.ScopeRuleState = if request.enabled { .Enabled } else { .Disabled }
+    let rule = if request.enabled { id.clone() } else { "-${id}" }
+    assert_current(ctx.connection)?
+    let current = if request.project { before.controls[index].project } else { before.controls[index].global }
+    if safe && current == desired {
+        return ActivationResult { snapshot: before, rule, target: out_target, changed: false, reload_pending: false }
+    }
+
+    let removable: Vec<u64> = []
+    if safe {
+        removable = cn.server.plugin_controls.snapshot.replaceable_rule_indexes(raw, projected, before,
+            target.path, request.project, id, ctx.eval.style)
+    }
+    let candidates: Vec<Candidate> = []
+    if !removable.is_empty() {
+        candidates.push(Candidate { remove: removable.clone(), append: .None })
+        candidates.push(Candidate { remove: removable.clone(), append: .Some(rule.clone()) })
+    }
+    candidates.push(Candidate { remove: [], append: .Some(rule.clone()) })
+
+    let chosen: Option<u64> = .None
+    let snapshot: Option<cn.server.plugin_controls.snapshot.Snapshot> = .None
+    for i in 0..candidates.len() {
+        let append = candidates[i].append.clone()
+        let plugins = if candidates[i].remove.is_empty() { projected.clone() }
+            else { kept_without(projected, removable) }
+        if append is .Some(added) {
+            plugins.push(cn.server.plugin_controls.doc.PluginEntry { target: added.clone(), text: true, options: .None })
+        }
+        let evaluated = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval,
+            .Some(cn.server.plugin_controls.snapshot.Overlay {
+                service_path: target.path.clone(), plugins: plugins.clone(), project: request.project,
+            }))
+        let .Some(position) = normalized_at(evaluated.documents, ctx.eval.style, target.path) else { continue }
+        let scope: cn.server.plugin_controls.snapshot.ConfigScope = if request.project { .Project } else { .Global }
+        let through: Option<u64> = .None
+        for k in 0..evaluated.documents.len() {
+            if evaluated.documents[k].scope == scope { through = .Some(evaluated.documents[k].order) }
+        }
+        if cn.server.plugin_controls.enabled_through(evaluated.sequence, id, through ?? position) != request.enabled {
+            continue
+        }
+        if append is .Some(_) && request.enabled {
+            // During a reload only the matching prefix proves a definition still exists on disk.
+            let verified = if safe { plugins.len() - 1 } else { matching_prefix(projected, raw) }
+            if !proven(evaluated, ctx.eval.style, id, position, verified) { continue }
+        }
+        chosen = .Some(i)
+        snapshot = .Some(evaluated.snapshot.clone())
+        break
+    }
+    let .Some(index_of_choice) = chosen else {
+        fail refuse(403, "OpenCode's plugin order cannot reach this state without a package spec")
+    }
+    let .Some(after) = snapshot else { fail cn.server.subagent_depth.Fail.Generic }
+    let disable = "-${id}"
+    let updated = try {
+        cn.server.plugin_controls.doc.replace_plugin_control_rules(d, candidates[index_of_choice].remove,
+            [id.clone(), disable.clone()], candidates[index_of_choice].append.clone())?
+    } catch {
+        e => fail file_fail(e)
+    }
+    publish_one(d, updated, ctx.connection, .None)?
+    out_target.exists = true
+    ActivationResult { snapshot: after, rule, target: out_target, changed: true, reload_pending: true }
+}
+
+/// What must still hold right before the rename.
+priv fn guard(connection: str, pinned: Option<(str, str)>)
+    needs { Connection, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    if pinned is .Some((directory, pin)) && !cn.server.plugin_controls.pin.still_live(directory, pin) {
+        fail refuse(403, FOREIGN)
+    }
+    assert_current(connection)?
+}
+
+priv fn prepared_for(d: cn.server.subagent_depth.document.Document, updated: str)
+    -> cn.server.subagent_depth.fs.Prepared
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    try { cn.server.subagent_depth.fs.prepare(d, updated)? } catch { e => fail file_fail(e) }
+}
+
+priv fn verify(prepared: cn.server.subagent_depth.fs.Prepared)
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    try { prepared.verify()? } catch { e => fail file_fail(e) }
+}
+
+priv fn publish(mut prepared: cn.server.subagent_depth.fs.Prepared)
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    try { prepared.publish()? } catch { e => fail file_fail(e) }
+}
+
+/// Prepares, checks, and renames one document.
+pub fn publish_one(d: cn.server.subagent_depth.document.Document, updated: str, connection: str,
+    pinned: Option<(str, str)>)
+    needs { Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let prepared = prepared_for(d, updated)?
+    defer prepared.release()
+    verify(prepared)?
+    guard(connection, pinned.clone())?
+    publish(mut prepared)?
+}
+
+/// Publishes `first` then `second`, with both locks held until the two are done.
+pub fn publish_two(first: cn.server.subagent_depth.document.Document, first_text: str,
+    second: cn.server.subagent_depth.document.Document, second_text: str, connection: str)
+    needs { Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    // Prepared in write-path order, so two editors cannot deadlock.
+    let ordered = first.write < second.write
+    assert_current(connection)?
+    let one = prepared_for(if ordered { first } else { second }, if ordered { first_text } else { second_text })?
+    defer one.release()
+    assert_current(connection)?
+    let two = prepared_for(if ordered { second } else { first }, if ordered { second_text } else { first_text })?
+    defer two.release()
+    verify(one)?
+    verify(two)?
+    guard(connection, .None)?
+    if ordered { publish(mut one)? } else { publish(mut two)? }
+    guard(connection, .None)?
+    if ordered { publish(mut two)? } else { publish(mut one)? }
+}
+
+/// One document edit for `POST /plugin-sources`: nothing is written after `deadline` (`Clock.now`).
+pub fn edit_document(env: Env, location: RequestLocation, project: bool, deadline: u64,
+    change: (cn.server.subagent_depth.document.Document) -> Result<str, cn.server.subagent_depth.Fail>)
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let key = queue_key(env.workspace, location.directory, project)
+    lock_queue(env.fence, key)
+    defer unlock_queue(env.fence, key)
+    let pinned = acquire(env, location)?
+    let config = native("/api/config", pinned.directory)
+    assert_current(pinned.connection)?
+    if !cn.server.plugin_controls.pin.still_live(pinned.directory, pinned.pin) { fail refuse(403, FOREIGN) }
+    let .Some(list) = config else { fail refuse(503, UNREADABLE) }
+    if !list.is_array() { fail refuse(503, UNREADABLE) }
+    let entries = cn.server.settings.items_of(list)
+    let global = global_of(entries)?
+    let targets = targets_of(global, pinned.directory, entries)?
+    let .Some(at) = target_at(targets, project) else { fail refuse(503, NO_SCOPE) }
+    let identity = checkout_identity(env, pinned.directory)?
+    let admission = std.sync.Shared.with_mutex(env.fence, { mut f => f.enter([identity.clone()]) })
+    let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
+    defer std.sync.Shared.with_mutex(env.fence, { mut f => f.leave(move entered) })
+    let d = load(targets[at].io_path)?
+    assert_current(pinned.connection)?
+    let updated = match change(d) { .Ok(found) => found.clone(), .Err(e) => fail e.clone() }
+    if std.sys.Clock.now() >= deadline { fail refuse(503, "code:timeout") }
+    publish_one(d, updated, pinned.connection, .Some((pinned.directory.clone(), pinned.pin.clone())))?
+}
+
+/// The documents behind a confirmed removal, as OpenCode applied them and as they are on disk.
+pub struct DocumentTarget {
+    pub project: bool,
+    pub document: cn.server.subagent_depth.document.Document,
+    pub raw: Vec<cn.server.plugin_controls.doc.PluginEntry>,
+    pub order: Option<u64>,
+    pub consistent: bool,
+    pub sources: Vec<cn.server.plugin_controls.snapshot.ConfiguredSource>,
+    pub rules: Vec<cn.server.plugin_controls.snapshot.ConfiguredRule>,
+}
+
+pub struct DocumentsView {
+    pub eval: cn.server.plugin_controls.snapshot.EvalContext,
+    pub snapshot: cn.server.plugin_controls.snapshot.Snapshot,
+    pub sequence: cn.server.plugin_controls.AppliedSequence,
+    pub documents: Vec<cn.server.plugin_controls.snapshot.ConfigDocumentView>,
+    pub targets: Vec<DocumentTarget>,
+}
+
+/// A new text for one scope.
+pub struct Update {
+    pub project: bool,
+    pub text: str,
+}
+
+priv fn view_target(ctx: ReadContext, evaluated: cn.server.plugin_controls.snapshot.Evaluated,
+    target: cn.server.plugin_controls.snapshot.ResolvedTarget, d: cn.server.subagent_depth.document.Document)
+    -> DocumentTarget fails { cn.server.subagent_depth.Fail } {
+    let raw = plugins_of(d)?
+    let order: Option<u64> = .None
+    let consistent = false
+    if normalized_at(evaluated.documents, ctx.eval.style, target.path) is .Some(at) {
+        order = .Some(evaluated.documents[at].order)
+        consistent = d.exists && same_plugins(evaluated.documents[at].plugins, raw)
+    }
+    let sources: Vec<cn.server.plugin_controls.snapshot.ConfiguredSource> = []
+    for i in 0..evaluated.snapshot.sources.len() {
+        if evaluated.snapshot.sources[i].path is .Some(path) && ctx.eval.style.same(path, target.path) {
+            sources.push(evaluated.snapshot.sources[i].clone())
+        }
+    }
+    let rules: Vec<cn.server.plugin_controls.snapshot.ConfiguredRule> = []
+    for i in 0..evaluated.snapshot.rules.len() {
+        if evaluated.snapshot.rules[i].path is .Some(path) && ctx.eval.style.same(path, target.path) {
+            rules.push(evaluated.snapshot.rules[i].clone())
+        }
+    }
+    DocumentTarget {
+        project: target.project, document: d.clone(), raw, order, consistent, sources, rules,
+    }
+}
+
+/// `editPluginDocuments`, for `DELETE /plugin-sources`: the confirmed `scope` is published after
+/// the documents that depend on it.
+pub fn edit_plugin_documents(env: Env, location: RequestLocation, project: bool, expected_revision: str,
+    edit: (DocumentsView) -> Result<Vec<Update>, cn.server.subagent_depth.Fail>)
+    needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    // Global then Project, always in that order.
+    let global_key = queue_key(env.workspace, location.directory, false)
+    lock_queue(env.fence, global_key)
+    defer unlock_queue(env.fence, global_key)
+    let project_key = queue_key(env.workspace, location.directory, true)
+    lock_queue(env.fence, project_key)
+    defer unlock_queue(env.fence, project_key)
+    let ctx = read_context(env, location)?
+    if target_at(ctx.eval.targets, project).is_none() { fail refuse(503, NO_SCOPE) }
+    let identity = checkout_identity(env, ctx.eval.location.directory)?
+    let admission = std.sync.Shared.with_mutex(env.fence, { mut f => f.enter([identity.clone()]) })
+    let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
+    defer std.sync.Shared.with_mutex(env.fence, { mut f => f.leave(move entered) })
+    remove_confirmed(env, mut ctx, project, expected_revision, edit)?
+}
+
+priv fn remove_confirmed(env: Env, mut ctx: ReadContext, project: bool, expected_revision: str,
+    edit: (DocumentsView) -> Result<Vec<Update>, cn.server.subagent_depth.Fail>)
+    needs { Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    verify_entrypoints(mut ctx)?
+    let documents: Vec<cn.server.subagent_depth.document.Document> = []
+    for i in 0..ctx.eval.targets.len() { documents.push(load(ctx.eval.targets[i].io_path)?) }
+    let .Some(at) = target_at(ctx.eval.targets, project) else { fail refuse(503, NO_SCOPE) }
+    let actual = cn.server.plugin_controls.pin.document_revision(env.key.slice(0, env.key.len()), env.workspace,
+        ctx.eval.location.directory, project, ctx.eval.targets[at].path, ctx.connection, documents[at])
+    if !cn.server.plugin_controls.pin.revision_eq(expected_revision, actual) {
+        fail refuse(409, "OpenCode configuration changed since confirmation")
+    }
+    ctx.eval.discovery_loaders = loaders_of(ctx)
+    assert_current(ctx.connection)?
+    let base = base_of(ctx)?
+    let evaluated = cn.server.plugin_controls.snapshot.evaluate_documents(base, ctx.eval, .None)
+    let targets: Vec<DocumentTarget> = []
+    for i in 0..ctx.eval.targets.len() {
+        targets.push(view_target(ctx, evaluated, ctx.eval.targets[i], documents[i])?)
+    }
+    let view = DocumentsView {
+        eval: ctx.eval.clone(),
+        snapshot: evaluated.snapshot.clone(),
+        sequence: evaluated.sequence.clone(),
+        documents: evaluated.documents.clone(),
+        targets,
+    }
+    let updates = match edit(view) { .Ok(found) => found.clone(), .Err(e) => fail e.clone() }
+    let own: Option<u64> = .None
+    let other: Option<u64> = .None
+    for i in 0..updates.len() {
+        if updates[i].project == project { own = .Some(i) } else { other = .Some(i) }
+    }
+    if updates.is_empty() { return }
+    let .Some(mine) = own else { fail cn.server.subagent_depth.Fail.Generic }
+    let .Some(dependent) = other else {
+        publish_one(documents[at], updates[mine].text, ctx.connection, .None)?
+        return
+    }
+    let .Some(theirs) = target_at(ctx.eval.targets, !project) else { fail refuse(503, NO_SCOPE) }
+    // Dependent cleanup first, the confirmed source last.
+    publish_two(documents[theirs], updates[dependent].text, documents[at], updates[mine].text, ctx.connection)?
+}

@@ -1,0 +1,58 @@
+/// The physical identity of a Location, taken before OpenCode is read and checked again before a
+/// write, and the revision a confirmation carries.
+namespace cn.server.plugin_controls.pin
+
+priv fn identity(path: str) -> str needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
+    cn.server.fs_util.directory_identity(path)?
+}
+
+priv fn missing(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        false
+    } catch {
+        std.sys.IoError { kind, .. } => kind is .NotFound,
+    }
+}
+
+/// A directory reached without any link: its own identity, or its nearest existing ancestor's
+/// while it does not exist yet.
+pub fn capture(directory: str) -> Option<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    let at = directory.clone()
+    while missing(at) {
+        let parent = style.dirname(at)
+        if parent == at { return .None }
+        at = parent.clone()
+    }
+    try {
+        let canonical = cn.server.fs_util.canonicalize(at)?
+        if canonical != at { return .None }
+        .Some("${at}\n${identity(at)?}")
+    } catch {
+        _ => .None,
+    }
+}
+
+pub fn still_live(directory: str, pin: str) -> bool needs { std.sys.Fs, cn.server.fs_util.Native } {
+    capture(directory) == .Some(pin.clone())
+}
+
+/// HMAC-SHA256 over everything a confirmed edit depends on, under a key of this process.
+pub fn document_revision(key: [u8], workspace: str, location: str, project: bool, path: str, connection: str,
+    d: cn.server.subagent_depth.document.Document) -> str {
+    let parts: Vec<std.json.Value> = [
+        cn.server.settings.jstr(workspace), cn.server.settings.jstr(location),
+        cn.server.settings.jbool(project), cn.server.settings.jstr(path),
+        cn.server.settings.jstr(d.requested), cn.server.settings.jstr(d.write),
+        cn.server.settings.jstr(connection), cn.server.settings.jbool(d.exists),
+        cn.server.settings.json("${d.mode}"), cn.server.settings.jbool(d.bom),
+        cn.server.settings.jstr(d.text),
+    ]
+    let payload = cn.server.settings.jlist(parts).encode()
+    std.enc.hex_32(std.crypto.hmac_sha256(key, std.bytes.of_str(payload)))
+}
+
+pub fn revision_eq(expected: str, actual: str) -> bool {
+    std.crypto.ct_eq(std.bytes.of_str(expected), std.bytes.of_str(actual))
+}

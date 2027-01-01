@@ -1,0 +1,33 @@
+namespace cn.server.plugin_controls
+
+priv fn rule(document: u64, entry_index: u64, remove: bool, target: str, plugin_id: Option<str>) -> AppliedEntry {
+    AppliedEntry { document, entry_index, remove, target: target.clone(), plugin_id: plugin_id.clone() }
+}
+
+test "the applied order follows OpenCode" {
+    assert matches_selector("*", "acme.demo") && matches_selector("acme.*", "acme.demo")
+    assert !matches_selector("acme.*", "acme") && matches_selector("acme.demo", "acme.demo")
+    let sequence = AppliedSequence {
+        start_ids: ["builtin.one"],
+        entries: [
+            rule(0, 0, true, "pkg.id", .None),
+            rule(0, 1, false, "pkg@1", .Some("pkg.id")),
+            rule(1, 0, true, "pkg.*", .None),
+            rule(1, 1, false, "pkg.id", .None),
+        ],
+    }
+    assert !defined_before(sequence, "pkg.id", 0, 0, .None)
+    assert defined_before(sequence, "pkg.id", 1, 1, .None)
+    assert !defined_before(sequence, "pkg.id", 1, 1, .Some((0, 1)))
+    assert defined_before(sequence, "opencode.builtin", 0, 0, .None)
+    assert enabled_through(sequence, "pkg.id", 0) && enabled_through(sequence, "pkg.id", 1)
+    assert enabled_through(sequence, "builtin.one", 1)
+}
+
+test "ids sort as the English collator does" {
+    for (a, b) in [("a", "A"), ("A", "b"), ("a_b", "a-b"), ("a-b", "a.b"), ("a.b", "a1"), ("a1", "ab"), ("ab", "abc")] {
+        std.test.assert_eq(a, control_id_cmp(a, b), -1)
+        std.test.assert_eq(b, control_id_cmp(b, a), 1)
+    }
+    assert control_id_cmp("x", "x") == 0
+}

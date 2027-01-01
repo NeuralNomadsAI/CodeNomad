@@ -1,0 +1,148 @@
+/// The `package.json` version of a plugin installed from Git, read where OpenCode keeps the package
+/// (`@opencode/Npm` `resolve`, 2.6.7). Read only, and only for the running commit: any doubt gives
+/// none, and the commit is shown.
+namespace cn.server.plugin_controls.git_versions
+
+priv const MOST: u64 = 64
+priv const MANIFEST: u64 = 65_536
+priv const LOCK: u64 = 4_194_304
+
+/// By spec, the version of each Git plugin of OpenCode's `runtime` inventory. `cache` is OpenCode's
+/// cache folder, empty when unknown.
+pub fn read(cache: str, runtime: Vec<std.json.Value>)
+    -> Map<str, cn.server.plugin_controls.snapshot.PackageVersionInfo> needs { std.sys.Fs } {
+    let out: Map<str, cn.server.plugin_controls.snapshot.PackageVersionInfo> = []
+    if cache.is_empty() { return out }
+    let seen: u64 = 0
+    for entry in runtime {
+        let source = cn.server.settings.at(entry, "source")
+        if cn.server.settings.text_of(source, "type") != .Some("package") { continue }
+        let .Some(target) = cn.server.settings.text_of(source, "target") else { continue }
+        let found = cn.server.plugin_controls.spec.git_plugin_revision(target, cn.server.settings.text_of(source, "version"))
+        let .Some(revision) = found else { continue }
+        if seen >= MOST { break }
+        seen += 1
+        if version(cache, target, revision) is .Some(shown) {
+            out.insert(target.clone(), cn.server.plugin_controls.snapshot.PackageVersionInfo {
+                revision: revision.clone(), version: shown.clone(),
+            })
+        }
+    }
+    out
+}
+
+priv fn json(path: str, limit: u64) -> Option<std.json.Value> needs { std.sys.Fs } {
+    try {
+        let info = std.sys.Fs.lstat(path)?
+        if !(info.kind is .File) || info.len > limit { return .None }
+        let text = std.sys.Fs.read_text(path)?
+        .Some(std.json.Value.parse(text)?)
+    } catch {
+        _ => .None,
+    }
+}
+
+priv fn version(cache: str, target: str, revision: str) -> Option<str> needs { std.sys.Fs } {
+    let root = newest_generation(std.path.join(std.path.join(cache, "npm"), key(target)))?
+    let name = ""
+    if cn.server.plugin_controls.spec.git_alias(target) is .Some(alias) {
+        name = alias.clone()
+    } else {
+        let manifest = json(std.path.join(root, "package.json"), MANIFEST)?
+        let dependencies = cn.server.settings.field(manifest, "dependencies")?
+        let names = cn.server.settings.keys_of(dependencies)
+        if names.len() != 1 { return .None }
+        name = names[0].clone()
+    }
+    if !cn.server.plugin_controls.spec.valid_package_name(name) { return .None }
+    // The commit npm locked: the first of its two lock files that names one.
+    let locked: Option<str> = .None
+    for file in ["package-lock.json", "node_modules/.package-lock.json"] {
+        if locked is .None { locked = locked_commit(std.path.join(root, file), name) }
+    }
+    if locked != .Some(revision.clone()) { return .None }
+    let folder = std.path.join(std.path.join(root, "node_modules"), name)
+    let manifest = json(std.path.join(folder, "package.json"), MANIFEST)?
+    let found = cn.server.settings.text_of(manifest, "version")?
+    let units = std.utf16.utf8_to_utf16(found).len()
+    if units < 1 || units > 256 || found != cn.server.subagent_depth.jsonc.js_trim(found)
+        || cn.server.plugin_controls.has_control_character(found) { return .None }
+    .Some(found.clone())
+}
+
+priv fn locked_commit(path: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let lock = json(path, LOCK)?
+    let package = cn.server.settings.at(cn.server.settings.at(lock, "packages"), "node_modules/${name}")
+    let resolved = cn.server.settings.text_of(package, "resolved")?
+    let hash = resolved.len()
+    while hash > 0 && resolved.byte(hash - 1) != '#' { hash -= 1 }
+    if hash == 0 { return .None }
+    let tail = "${resolved[hash..resolved.len()]}"
+    let end: u64 = 0
+    while end < tail.len() && !(tail.byte(end) == ':' && end + 1 < tail.len() && tail.byte(end + 1) == ':') { end += 1 }
+    let commit = "${tail[0..end]}"
+    if cn.server.plugin_controls.spec.is_hex_revision(commit) { .Some(commit.clone()) } else { .None }
+}
+
+priv fn number(name: str) -> Option<u64> {
+    if name.is_empty() || name.len() > 19 { return .None }
+    let value: u64 = 0
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < '0' || b > '9' { return .None }
+        value = value * 10 + (b - '0').to_u64()
+    }
+    .Some(value)
+}
+
+/// OpenCode installs each update in a folder numbered after the last, and marks a refused one
+/// `<number>.rejected`.
+priv fn newest_generation(root: str) -> Option<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    try { for entry in std.sys.Fs.list(root)? { names.push(entry.name.clone()) } } catch { _ => return .None }
+    let best: Option<u64> = .None
+    let chosen = ""
+    for name in names {
+        let .Some(value) = number(name) else { continue }
+        let marker = "${name}.rejected"
+        let rejected = false
+        for other in names { if other == marker { rejected = true } }
+        if !rejected && value >= (best ?? 0) {
+            best = .Some(value)
+            chosen = name.clone()
+        }
+    }
+    if chosen.is_empty() { .None } else { .Some(std.path.join(root, chosen)) }
+}
+
+/// The folder OpenCode names after a Git spec: `git-<last segment>-<hash of the spec>`.
+pub fn key(spec: str) -> str {
+    let hash: u64 = 0
+    while hash < spec.len() && spec.byte(hash) != '#' { hash += 1 }
+    let head = "${spec[0..hash]}"
+    let decoded = cn.server.plugin_controls.spec.decode_component(head) ?? head.clone()
+    let repository = if std.text.lower(decoded).ends_with(".git") { "${decoded[0..decoded.len() - 4]}" }
+        else { decoded.clone() }
+    let from: u64 = 0
+    for i in 0..repository.len() {
+        let b = repository.byte(i)
+        if b == '/' || b == ':' || b == '\\' { from = i + 1 }
+    }
+    let slug = ""
+    let replaced = false
+    for c in "${repository[from..repository.len()]}".chars() {
+        let u: u32 = c
+        let kept = u < 128 && (std.text.is_ascii_alpha(u.to_u8()) || (u >= 48 && u <= 57) || u == 46 || u == 95 || u == 45)
+        if kept {
+            std.text.push_char(mut slug, c)
+        } else if !replaced {
+            slug.push("-")
+        }
+        replaced = !kept
+    }
+    while slug.starts_with("-") { slug = "${slug[1..slug.len()]}" }
+    while slug.ends_with("-") { slug = "${slug[0..slug.len() - 1]}" }
+    if slug.is_empty() { slug = "repository" }
+    let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(spec)))
+    "git-${slug}-${digest[0..12]}"
+}

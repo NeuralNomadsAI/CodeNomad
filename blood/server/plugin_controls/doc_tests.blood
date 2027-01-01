@@ -1,0 +1,54 @@
+namespace cn.server.plugin_controls.doc
+
+priv fn doc_for(text: str) -> cn.server.subagent_depth.document.Document
+    fails { cn.server.subagent_depth.document.DocError } {
+    let bytes = std.bytes.of_str(text)
+    cn.server.subagent_depth.document.decode("/x/opencode.jsonc", "/x/opencode.jsonc", true, 420, bytes)?
+}
+
+priv fn plugins_of(text: str) -> str {
+    let bare = if text.starts_with("\u{feff}") { "${text[3..text.len()]}" } else { text.clone() }
+    let parsed = cn.server.subagent_depth.jsonc.parse(bare, true)
+    assert !parsed.errors
+    cn.server.settings.at(parsed.value ?? .Null, "plugins").encode()
+}
+
+test "plugin edits keep comments, the byte order mark, line endings and compact arrays" {
+    let crlf = "\u{feff}{\r\n  // keep\r\n  \"plugins\": [\r\n    \"-first\",\r\n    { \"package\": \"obj\", \"options\": { \"a\": 1 } }\r\n  ]\r\n}\r\n"
+    let out = append_plugin_control_rule(doc_for(crlf)?, "@scope/new@1")?
+    assert out.starts_with("\u{feff}") && out.contains("// keep") && !out.replace("\r\n", "").contains("\n")
+    assert plugins_of(out) == "[\"-first\",{\"package\":\"obj\",\"options\":{\"a\":1}},\"@scope/new@1\"]"
+
+    let inline = append_plugin_control_rule(doc_for("{\n  \"plugins\": [\n    \"a\" // note\n  ]\n}\n")?, "b")?
+    assert inline.contains("\"a\", // note") && plugins_of(inline) == "[\"a\",\"b\"]"
+
+    let compact = doc_for("{\"plugins\":[\"keep\",\"p@1\",\"-p.id\",\"p.id\"],\"shell\":\"keep\"}")?
+    let removed = remove_plugin_source_entry(compact, 1, "p@1", [2, 3], ["p.id", "-p.id"])?
+    assert removed.contains("\"shell\":\"keep\"") && plugins_of(removed) == "[\"keep\"]"
+    assert plugins_of(remove_plugin_source_entry(doc_for("{ \"plugins\": [\"solo\"] }")?, 0, "solo", [], [])?) == "[]"
+
+    let noted = doc_for("{\n  \"plugins\": [\n    \"-p.id\", // why\n    \"p@1\",\n    \"keep\",\n    \"p.id\"\n  ]\n}\n")?
+    let kept = remove_plugin_source_entry(noted, 1, "p@1", [0, 3], ["p.id", "-p.id"])?
+    assert kept.contains("// why") && plugins_of(kept) == "[\"keep\"]"
+
+    let replaced = replace_plugin_control_rules(doc_for("{\n  \"plugins\": [\n    \"-a\",\n    \"b\"\n  ]\n}\n")?,
+        [0], ["a", "-a"], .Some("a"))?
+    assert plugins_of(replaced) == "[\"b\",\"a\"]"
+
+    let expanded = append_plugin_control_rule(doc_for("{\"plugins\":[]}")?, "a")?
+    assert expanded == "{\n  \"plugins\": [\n    \"a\"\n  ]\n}\n"
+}
+
+test "a changed plugin entry is refused as a conflict" {
+    let base = doc_for("{ \"plugins\": [\"a\", \"b\"] }")?
+    let other = try { remove_plugin_source_entry(base, 1, "a", [], [])?.clone() } catch {
+        cn.server.subagent_depth.document.DocError.Conflict(_) => "conflict",
+        _ => "other",
+    }
+    assert other == "conflict"
+    let itself = try { remove_plugin_source_entry(base, 0, "a", [0], ["a"])?.clone() } catch {
+        cn.server.subagent_depth.document.DocError.Conflict(_) => "conflict",
+        _ => "other",
+    }
+    assert itself == "conflict"
+}

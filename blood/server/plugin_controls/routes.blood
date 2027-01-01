@@ -1,0 +1,222 @@
+/// `GET`/`PATCH /api/workspaces/:id/plugin-controls` and `POST`/`DELETE .../plugin-sources`, as
+/// functions of the raw query or the JSON body the HTTP layer accepted. Not routed yet.
+namespace cn.server.plugin_controls.routes
+
+priv const INVALID_ACTIVATION: str = "Invalid plugin activation request"
+priv const INVALID_SOURCE: str = "Invalid plugin source request"
+priv const ADD_SECONDS: u64 = 20
+
+priv fn answer(status: u64, move body: std.json.Value) -> cn.server.usage.Answer {
+    cn.server.usage.Answer { status, body }
+}
+
+priv fn error_body(message: str) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "error", cn.server.settings.jstr(message))
+    out
+}
+
+priv fn invalid(message: str) -> cn.server.usage.Answer { answer(400, error_body(message)) }
+
+priv fn trimmed(value: Option<std.json.Value>, most: u64) -> Option<str> {
+    let found = value?
+    let text = cn.server.subagent_depth.jsonc.js_trim(found.as_str()?)
+    let units = std.utf16.utf8_to_utf16(text).len()
+    if units < 1 || units > most { return .None }
+    .Some(text.clone())
+}
+
+/// `{ directory, workspaceID? }`, strictly.
+priv fn location_of(value: std.json.Value) -> Option<cn.server.plugin_controls.engine.RequestLocation> {
+    if !value.is_object() { return .None }
+    for key in cn.server.settings.keys_of(value) { if key != "directory" && key != "workspaceID" { return .None } }
+    let directory = trimmed(cn.server.settings.field(value, "directory"), 32_768)?
+    let workspace: Option<str> = .None
+    if cn.server.settings.field(value, "workspaceID") is .Some(given) {
+        workspace = .Some(trimmed(.Some(given), 1_024)?)
+    }
+    .Some(cn.server.plugin_controls.engine.RequestLocation { directory, workspace_id: workspace })
+}
+
+priv fn query_location(raw: str) -> Option<cn.server.plugin_controls.engine.RequestLocation> {
+    let fields = cn.server.usage.fields(raw)
+    let object = cn.server.settings.obj()
+    let seen: u64 = 0
+    for key in ["directory", "workspaceID"] {
+        let .Some(values) = fields.get_cloned(key) else { continue }
+        if values.len() != 1 { return .None }
+        cn.server.settings.put(mut object, key, cn.server.settings.jstr(values[0]))
+        seen += 1
+    }
+    if fields.len() != seen { return .None }
+    location_of(object)
+}
+
+priv fn project_of(value: std.json.Value) -> Option<bool> {
+    match cn.server.settings.text_of(value, "scope") ?? "" {
+        "global" => .Some(false),
+        "project" => .Some(true),
+        _ => .None,
+    }
+}
+
+priv fn controls_error(e: cn.server.subagent_depth.Fail) -> cn.server.usage.Answer {
+    match e {
+        .Status(status, message) => answer(status, error_body(message)),
+        .Generic => answer(500, error_body("Plugin activation controls failed")),
+    }
+}
+
+priv fn sources_error(e: cn.server.subagent_depth.Fail) -> cn.server.usage.Answer {
+    match e {
+        .Status(status, message) => {
+            let body = error_body("Plugin source update refused")
+            if message.starts_with("code:") {
+                cn.server.settings.put(mut body, "code", cn.server.settings.jstr("${message[5..message.len()]}"))
+            }
+            answer(status, body)
+        }
+        .Generic => answer(500, error_body("Plugin source update failed")),
+    }
+}
+
+/// `GET plugin-controls`, with the raw query string.
+pub fn get_controls(env: cn.server.plugin_controls.engine.Env, raw: str) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs,
+        cn.server.fs_util.Native } {
+    let .Some(location) = query_location(raw) else { return invalid(INVALID_ACTIVATION) }
+    try {
+        let snapshot = cn.server.plugin_controls.engine.read(env, location)?
+        answer(200, cn.server.plugin_controls.snapshot.snapshot_json(snapshot))
+    } catch {
+        e => controls_error(e)
+    }
+}
+
+priv fn activation(body: std.json.Value) -> Option<cn.server.plugin_controls.engine.Activation> {
+    if !body.is_object() { return .None }
+    for key in cn.server.settings.keys_of(body) {
+        if !(key == "location" || key == "pluginId" || key == "scope" || key == "enabled" || key == "managedBy") {
+            return .None
+        }
+    }
+    let location = location_of(cn.server.settings.at(body, "location"))?
+    let plugin = cn.server.subagent_depth.jsonc.js_trim(cn.server.settings.text_of(body, "pluginId")?)
+    if !cn.server.plugin_controls.valid_plugin_id(plugin) { return .None }
+    let project = project_of(body)?
+    let enabled = cn.server.settings.field(body, "enabled")?.as_bool()?
+    let managed: Option<str> = .None
+    if cn.server.settings.field(body, "managedBy") is .Some(given) {
+        if given.as_str() != .Some("codenomad") { return .None }
+        managed = .Some("codenomad")
+    }
+    .Some(cn.server.plugin_controls.engine.Activation {
+        location, plugin_id: plugin.clone(), project, enabled, managed_by: managed,
+    })
+}
+
+/// `PATCH plugin-controls`.
+pub fn patch_controls(env: cn.server.plugin_controls.engine.Env, body: std.json.Value) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native } {
+    let .Some(request) = activation(body) else { return invalid(INVALID_ACTIVATION) }
+    try {
+        let result = cn.server.plugin_controls.engine.mutate(env, request)?
+        let target = cn.server.settings.obj()
+        cn.server.settings.put(mut target, "scope", cn.server.settings.jstr(result.target.scope))
+        cn.server.settings.put(mut target, "path", cn.server.settings.jstr(result.target.path))
+        cn.server.settings.put(mut target, "exists", cn.server.settings.jbool(result.target.exists))
+        let out = cn.server.settings.obj()
+        cn.server.settings.put(mut out, "snapshot", cn.server.plugin_controls.snapshot.snapshot_json(result.snapshot))
+        cn.server.settings.put(mut out, "rule", cn.server.settings.jstr(result.rule))
+        cn.server.settings.put(mut out, "target", target)
+        cn.server.settings.put(mut out, "changed", cn.server.settings.jbool(result.changed))
+        cn.server.settings.put(mut out, "reloadPending", cn.server.settings.jbool(result.reload_pending))
+        answer(200, out)
+    } catch {
+        e => controls_error(e)
+    }
+}
+
+priv fn added(result: cn.server.plugin_controls.sources.Added) -> cn.server.usage.Answer {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "scope", cn.server.settings.jstr(result.scope))
+    cn.server.settings.put(mut out, "spec", cn.server.settings.jstr(result.spec))
+    cn.server.settings.put(mut out, "reloadPending", cn.server.settings.jbool(true))
+    answer(200, out)
+}
+
+priv struct AddRequest {
+    location: cn.server.plugin_controls.engine.RequestLocation,
+    project: bool,
+    spec: str,
+}
+
+priv fn add_request(body: std.json.Value) -> Option<AddRequest> {
+    if !body.is_object() || body.len() != 3 { return .None }
+    let location = location_of(cn.server.settings.at(body, "location"))?
+    let project = project_of(body)?
+    // The exact string: what is stored is what was sent.
+    let spec = cn.server.settings.text_of(body, "spec")?
+    let units = std.utf16.utf8_to_utf16(spec).len()
+    if units < 1 || units > 512 { return .None }
+    .Some(AddRequest { location, project, spec: spec.clone() })
+}
+
+/// `POST plugin-sources`, with the reviewed integration catalog.
+pub fn post_source(env: cn.server.plugin_controls.engine.Env, body: std.json.Value,
+    catalog: Vec<cn.server.integrations.Entry>) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native } {
+    let .Some(request) = add_request(body) else { return invalid(INVALID_SOURCE) }
+    try {
+        added(cn.server.plugin_controls.sources.add(
+            env, request.location, request.project, request.spec, catalog, ADD_SECONDS)?)
+    } catch {
+        e => sources_error(e)
+    }
+}
+
+priv struct RemoveRequest {
+    location: cn.server.plugin_controls.engine.RequestLocation,
+    project: bool,
+    revision: str,
+    target: str,
+    index: Option<u64>,
+}
+
+priv fn remove_request(body: std.json.Value) -> Option<RemoveRequest> {
+    if !body.is_object() { return .None }
+    let location = location_of(cn.server.settings.at(body, "location"))?
+    let project = project_of(body)?
+    let revision = cn.server.settings.text_of(body, "expectedRevision")?
+    if !cn.server.plugin_controls.sources.is_expected_revision(revision) { return .None }
+    if cn.server.settings.has(body, "target") {
+        if body.len() != 5 { return .None }
+        let target = cn.server.settings.text_of(body, "target")?
+        let units = std.utf16.utf8_to_utf16(target).len()
+        if units < 1 || units > 32_768 { return .None }
+        let n = cn.server.settings.field(body, "entryIndex")?.as_f64()?
+        if !(n >= 0.0 && n <= 100_000.0) || n.to_i64().to_f64() != n { return .None }
+        return .Some(RemoveRequest {
+            location, project, revision: revision.clone(), target: target.clone(), index: .Some(n.to_i64().to_u64()),
+        })
+    }
+    if body.len() != 4 { return .None }
+    let plugin = cn.server.settings.text_of(body, "pluginId")?
+    let units = std.utf16.utf8_to_utf16(plugin).len()
+    if units < 1 || units > 256 { return .None }
+    .Some(RemoveRequest { location, project, revision: revision.clone(), target: plugin.clone(), index: .None })
+}
+
+/// `DELETE plugin-sources`.
+pub fn delete_source(env: cn.server.plugin_controls.engine.Env, body: std.json.Value) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, cn.server.fs_util.Native } {
+    let .Some(r) = remove_request(body) else { return invalid(INVALID_SOURCE) }
+    try {
+        added(cn.server.plugin_controls.sources.remove(env, r.location, r.project, r.revision, r.target, r.index)?)
+    } catch {
+        e => sources_error(e)
+    }
+}

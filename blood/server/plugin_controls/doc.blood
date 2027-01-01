@@ -1,0 +1,365 @@
+/// JSONC `plugins` editing (`opencode/plugin-control-document.ts`, `plugin-source-document.ts`):
+/// appends rules and sources keeping comments, BOM, line endings and indentation, and deletes
+/// targeted entries, checking the result against what was asked.
+namespace cn.server.plugin_controls.doc
+
+priv const STALE: str = "OpenCode plugin entry changed since it was read"
+priv const DISPLAYED: str = "OpenCode plugin entry changed since it was displayed"
+priv const UNMODIFIABLE: str = "Unable to update OpenCode plugins without replacing the document"
+priv const FOREIGN: str = "Unable to update OpenCode plugins without changing other settings"
+
+/// A `plugins` entry: a string (rule or spec), or `{ package, options }`.
+pub struct PluginEntry {
+    pub target: str,
+    pub text: bool,
+    pub options: Option<std.json.Value>,
+}
+
+priv fn invalid(message: str) -> cn.server.subagent_depth.document.DocError {
+    cn.server.subagent_depth.document.invalid(message)
+}
+
+priv fn conflict(message: str) -> cn.server.subagent_depth.document.DocError {
+    cn.server.subagent_depth.document.conflict(message)
+}
+
+priv fn root_of(text: str) -> Option<std.json.Value> {
+    let parsed = cn.server.subagent_depth.jsonc.parse(text, true)
+    if parsed.errors { return .None }
+    parsed.value.clone()
+}
+
+/// The `plugins` array of a decoded document.
+pub fn document_plugins(d: cn.server.subagent_depth.document.Document) -> Vec<PluginEntry>
+    fails { cn.server.subagent_depth.document.DocError } {
+    let .Some(root) = root_of(d.text) else { fail invalid("OpenCode configuration is malformed") }
+    let out: Vec<PluginEntry> = []
+    let .Some(list) = cn.server.settings.field(root, "plugins") else { return out }
+    if !list.is_array() { return out }
+    for entry in cn.server.settings.items_of(list) {
+        if entry.as_str() is .Some(text) {
+            if text.is_empty() || text == "-" { fail invalid("OpenCode plugin entry is invalid") }
+            out.push(PluginEntry { target: text.clone(), text: true, options: .None })
+            continue
+        }
+        if !entry.is_object() { fail invalid("OpenCode plugin source is invalid") }
+        let package = cn.server.settings.text_of(entry, "package") ?? ""
+        if package.is_empty() { fail invalid("OpenCode plugin source is invalid") }
+        let options = cn.server.settings.field(entry, "options")
+        if options is .Some(found) && !found.is_object() { fail invalid("OpenCode plugin options must be an object") }
+        out.push(PluginEntry { target: package.clone(), text: false, options })
+    }
+    out
+}
+
+/// `{env:NAME}` or `{file:path}`.
+priv fn has_variable(s: str) -> bool {
+    for marker in ["{env:", "{file:"] {
+        let from: u64 = 0
+        while from + marker.len() <= s.len() {
+            let rest = "${s[s.floor_char_boundary(from)..s.len()]}"
+            if rest.starts_with(marker) {
+                let after = "${rest[marker.len()..rest.len()]}"
+                if after.contains("}") && !after.starts_with("}") { return true }
+            }
+            from += 1
+        }
+    }
+    false
+}
+
+priv fn has_variable_value(value: std.json.Value) -> bool {
+    if value.as_str() is .Some(text) { return has_variable(text) }
+    if value.is_array() {
+        for item in cn.server.settings.items_of(value) { if has_variable_value(item) { return true } }
+    }
+    if value.is_object() {
+        for key in cn.server.settings.keys_of(value) {
+            if has_variable_value(cn.server.settings.at(value, key)) { return true }
+        }
+    }
+    false
+}
+
+pub fn contains_config_variable_entry(entry: PluginEntry) -> bool {
+    if has_variable(entry.target) { return true }
+    let .Some(options) = entry.options else { return false }
+    has_variable_value(options)
+}
+
+priv fn formatting(text: str) -> cn.server.subagent_depth.jsonc.Formatting {
+    let indent = cn.server.subagent_depth.jsonc.first_indent(text) ?? "  "
+    let tab = indent.contains("\t")
+    cn.server.subagent_depth.jsonc.Formatting {
+        eol: cn.server.subagent_depth.jsonc.eol_of(text).clone(),
+        insert_spaces: !tab,
+        tab_size: if tab || indent.is_empty() { 1 } else { indent.len() },
+    }
+}
+
+priv fn finish(d: cn.server.subagent_depth.document.Document, updated: str, eol: str) -> str {
+    let out = if d.bom { "\u{feff}" } else { "" }
+    let text = out.clone()
+    text.push(updated)
+    if !updated.ends_with("\n") { text.push(eol) }
+    text
+}
+
+priv fn plugins_array(tree: cn.server.subagent_depth.jsonc.Tree) -> Option<u64> {
+    let found = tree.find(tree.root, [cn.server.subagent_depth.jsonc.Seg.Key("plugins")])?
+    if tree.nodes[found].kind == .Array { .Some(found) } else { .None }
+}
+
+priv fn has_plugins_property(text: str) -> bool {
+    let tree = cn.server.subagent_depth.jsonc.parse_tree(text, true)
+    let .Some(root) = tree.root else { return false }
+    for property in tree.nodes[root].children {
+        if tree.key_of(property) is .Some(name) && name == "plugins" { return true }
+    }
+    false
+}
+
+priv fn line_start(text: str, offset: i64) -> i64 {
+    let i = if offset > text.len().to_i64() { text.len().to_i64() } else { offset }
+    while i > 0 {
+        if text.byte((i - 1).to_u64()) == '\n' { return i }
+        i -= 1
+    }
+    0
+}
+
+priv fn line_feed_from(text: str, from: i64) -> Option<i64> {
+    let i = if from < 0 { 0 } else { from.to_u64() }
+    while i < text.len() {
+        if text.byte(i) == '\n' { return .Some(i.to_i64()) }
+        i += 1
+    }
+    .None
+}
+
+priv fn only(text: str, allowed: str) -> bool {
+    for i in 0..text.len() {
+        let found = false
+        for k in 0..allowed.len() { if allowed.byte(k) == text.byte(i) { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn blanks_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }
+    i
+}
+
+/// `/^([ \t]*,)?[ \t]*\/\/[^\r\n]*\r?$/`: whether the tail has its comma.
+priv fn trailing_line_comment(tail: str) -> Option<bool> {
+    let i = blanks_end(tail, 0)
+    let comma = i < tail.len() && tail.byte(i) == ','
+    if comma { i = blanks_end(tail, i + 1) }
+    if !(i + 1 < tail.len() && tail.byte(i) == '/' && tail.byte(i + 1) == '/') { return .None }
+    let end = if tail.ends_with("\r") { tail.len() - 1 } else { tail.len() }
+    for k in (i + 2)..end { if tail.byte(k) == '\r' || tail.byte(k) == '\n' { return .None } }
+    .Some(comma)
+}
+
+priv fn applied(text: str, path: [cn.server.subagent_depth.jsonc.Seg], value: std.json.Value,
+    options: cn.server.subagent_depth.jsonc.Formatting) -> str fails { cn.server.subagent_depth.document.DocError } {
+    let segments: Vec<cn.server.subagent_depth.jsonc.Seg> = []
+    for segment in path { segments.push(segment.clone()) }
+    let edits = try { cn.server.subagent_depth.jsonc.modify(text, segments, .Some(value.clone()), options)? }
+        catch { _ => fail invalid(UNMODIFIABLE) }
+    let .Some(out) = cn.server.subagent_depth.jsonc.apply_edits(text, edits) else { fail invalid(UNMODIFIABLE) }
+    out.clone()
+}
+
+priv fn append_entry(text: str, index: u64, rule: str, options: cn.server.subagent_depth.jsonc.Formatting) -> str
+    fails { cn.server.subagent_depth.document.DocError } {
+    let tree = cn.server.subagent_depth.jsonc.parse_tree(text, true)
+    let .Some(array) = plugins_array(tree) else { fail invalid(UNMODIFIABLE) }
+    let count = tree.nodes[array].children.len()
+    if count > 0 {
+        let last = tree.nodes[array].children[count - 1]
+        let offset = tree.nodes[last].offset
+        let end = tree.end(last)
+        // A comment right after the last element stays on its line.
+        if line_feed_from(text, end) is .Some(line_end)
+            && trailing_line_comment(cn.server.subagent_depth.jsonc.slice(text, end, line_end)) is .Some(comma) {
+            let lead = cn.server.subagent_depth.jsonc.slice(text, line_start(text, offset), offset)
+            let width = blanks_end(lead, 0)
+            let out = cn.server.subagent_depth.jsonc.slice(text, 0, end)
+            if !comma { out.push(",") }
+            out.push(cn.server.subagent_depth.jsonc.slice(text, end, line_end + 1))
+            out.push("${lead[0..width]}")
+            out.push(cn.server.subagent_depth.jsonc.stringify(cn.server.settings.jstr(rule), ""))
+            if comma { out.push(",") }
+            out.push(options.eol)
+            out.push(cn.server.subagent_depth.jsonc.slice(text, line_end + 1, text.len().to_i64()))
+            return out
+        }
+    }
+    applied(text, [cn.server.subagent_depth.jsonc.Seg.Key("plugins"),
+        cn.server.subagent_depth.jsonc.Seg.Index(index.to_i64())], cn.server.settings.jstr(rule), options)?
+}
+
+/// Whether `updated` is `original` with exactly the `removed` entries gone and `appended` added.
+priv fn verify(original: str, updated: str, removed: Vec<u64>, appended: Option<str>, message: str)
+    fails { cn.server.subagent_depth.document.DocError } {
+    let .Some(expected) = root_of(original) else { fail invalid(message) }
+    let next: Vec<std.json.Value> = []
+    if cn.server.settings.field(expected, "plugins") is .Some(list) {
+        if !list.is_array() { fail invalid(message) }
+        let items = cn.server.settings.items_of(list)
+        for i in 0..items.len() { if !listed(removed, i) { next.push(items[i].clone()) } }
+    }
+    if appended is .Some(rule) { next.push(cn.server.settings.jstr(rule)) }
+    let wanted = expected.clone()
+    cn.server.settings.put(mut wanted, "plugins", cn.server.settings.jlist(next))
+    let .Some(found) = root_of(updated) else { fail invalid(message) }
+    if found.encode() != wanted.encode() { fail invalid(message) }
+}
+
+priv fn listed(indexes: Vec<u64>, index: u64) -> bool {
+    for found in indexes { if found == index { return true } }
+    false
+}
+
+/// Appends one string entry at the end of `plugins`.
+pub fn append_plugin_control_rule(d: cn.server.subagent_depth.document.Document, rule: str) -> str
+    fails { cn.server.subagent_depth.document.DocError } {
+    let plugins = document_plugins(d)?
+    let options = formatting(d.text)
+    let updated = if !plugins.is_empty() || has_plugins_property(d.text) {
+        append_entry(d.text, plugins.len(), rule, options)?
+    } else {
+        let list: Vec<std.json.Value> = [cn.server.settings.jstr(rule)]
+        applied(d.text, [cn.server.subagent_depth.jsonc.Seg.Key("plugins")], cn.server.settings.jlist(list), options)?
+    }
+    verify(d.text, updated, [], .Some(rule.clone()), FOREIGN)?
+    finish(d, updated, options.eol)
+}
+
+/// `deletePluginEntries`: whole lines where an entry has its own, and the commas that go with it.
+priv fn delete_entries(text: str, removed: Vec<u64>) -> str fails { cn.server.subagent_depth.document.DocError } {
+    let tree = cn.server.subagent_depth.jsonc.parse_tree(text, true)
+    let .Some(array) = plugins_array(tree) else { fail invalid(UNMODIFIABLE) }
+    let count = tree.nodes[array].children.len()
+    for index in removed { if index >= count { fail invalid(UNMODIFIABLE) } }
+    let bytes = std.bytes.of_str(text)
+    let scanner = cn.server.subagent_depth.jsonc.Scanner {}
+    // The comma after each element that goes with a removal, by element; -1 for none.
+    let commas: Vec<i64> = []
+    for _ in 0..count { commas.push(-1) }
+    let first: u64 = 0
+    while first < count {
+        if !listed(removed, first) {
+            first += 1
+            continue
+        }
+        let last = first
+        while listed(removed, last + 1) { last += 1 }
+        // A run at the end gives up the comma before it instead.
+        let shift: u64 = if last == count - 1 && first > 0 { 1 } else { 0 }
+        for index in (first - shift)..(last - shift + 1) {
+            let child = tree.nodes[array].children[index]
+            scanner.set_position(tree.end(child).to_u64())
+            let token = scanner.scan(bytes)
+            while token.trivia() { token = scanner.scan(bytes) }
+            if token == .Comma { commas[index] = scanner.offset.to_i64() }
+        }
+        first = last + 1
+    }
+    let edits: Vec<cn.server.subagent_depth.jsonc.Edit> = []
+    for index in 0..count {
+        if !listed(removed, index) { continue }
+        let child = tree.nodes[array].children[index]
+        let offset = tree.nodes[child].offset
+        let end = tree.end(child)
+        let comma = commas[index]
+        let start = line_start(text, offset)
+        let whole: Option<i64> = .None
+        if line_feed_from(text, end) is .Some(line_end) {
+            let tail = if comma >= 0 && comma < line_end {
+                let joined = cn.server.subagent_depth.jsonc.slice(text, end, comma)
+                joined.push(cn.server.subagent_depth.jsonc.slice(text, comma + 1, line_end))
+                joined
+            } else {
+                cn.server.subagent_depth.jsonc.slice(text, end, line_end)
+            }
+            if only(cn.server.subagent_depth.jsonc.slice(text, start, offset), " \t") && only(tail, " \t\r") {
+                whole = .Some(line_end)
+            }
+        }
+        if whole is .Some(line_end) {
+            edits.push(cn.server.subagent_depth.jsonc.edit(start, line_end + 1 - start, ""))
+            if comma >= 0 && comma < line_end { commas[index] = -1 }
+        } else {
+            edits.push(cn.server.subagent_depth.jsonc.edit(offset, end - offset, ""))
+        }
+    }
+    for comma in commas { if comma >= 0 { edits.push(cn.server.subagent_depth.jsonc.edit(comma, 1, "")) } }
+    let .Some(out) = cn.server.subagent_depth.jsonc.apply_edits(text, edits) else { fail invalid(UNMODIFIABLE) }
+    out.clone()
+}
+
+priv fn contains(list: [str], value: str) -> bool {
+    for found in list { if found == value { return true } }
+    false
+}
+
+/// `replacePluginControlRules`: removes the rules at `remove`, then appends `rule`.
+pub fn replace_plugin_control_rules(d: cn.server.subagent_depth.document.Document, remove: [u64], expected: [str],
+    rule: Option<str>) -> str fails { cn.server.subagent_depth.document.DocError } {
+    if remove.is_empty() {
+        let .Some(added) = rule else { fail invalid("OpenCode plugins edit is empty") }
+        return append_plugin_control_rule(d, added)?
+    }
+    let plugins = document_plugins(d)?
+    let removed: Vec<u64> = []
+    for index in remove {
+        if index >= plugins.len() || !plugins[index].text || !contains(expected, plugins[index].target) {
+            fail conflict(STALE)
+        }
+        if !listed(removed, index) { removed.push(index) }
+    }
+    let options = formatting(d.text)
+    let updated = delete_entries(d.text, removed)?
+    if rule is .Some(added) { updated = append_entry(updated, plugins.len() - removed.len(), added, options)? }
+    verify(d.text, updated, removed, rule.clone(), FOREIGN)?
+    finish(d, updated, options.eol)
+}
+
+/// `removePluginSourceEntry`: the source at `index` and the rules that belonged to it.
+pub fn remove_plugin_source_entry(d: cn.server.subagent_depth.document.Document, index: u64, target: str,
+    rules: [u64], expected: [str]) -> str fails { cn.server.subagent_depth.document.DocError } {
+    let plugins = document_plugins(d)?
+    if index >= plugins.len() || plugins[index].target != target { fail conflict(DISPLAYED) }
+    let removed: Vec<u64> = [index]
+    for rule in rules {
+        if rule == index || rule >= plugins.len() || !plugins[rule].text || !contains(expected, plugins[rule].target) {
+            fail conflict(DISPLAYED)
+        }
+        if !listed(removed, rule) { removed.push(rule) }
+    }
+    let options = formatting(d.text)
+    let updated = delete_entries(d.text, removed)?
+    verify(d.text, updated, removed, .None,
+        "Unable to remove the OpenCode plugin entry without changing other settings")?
+    finish(d, updated, options.eol)
+}
+
+/// Removes the string entries equal to one of `expected` from an existing file; whether it changed.
+pub fn remove_exact_rules(path: str, expected: [str]) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    if expected.is_empty() { return false }
+    let d = cn.server.subagent_depth.fs.load(path)?
+    if !d.exists { return false }
+    let plugins = document_plugins(d)?
+    let indexes: Vec<u64> = []
+    for i in 0..plugins.len() { if plugins[i].text && contains(expected, plugins[i].target) { indexes.push(i) } }
+    if indexes.is_empty() { return false }
+    let updated = replace_plugin_control_rules(d, indexes, expected, .None)?
+    cn.server.subagent_depth.fs.replace(d, updated)?
+    true
+}

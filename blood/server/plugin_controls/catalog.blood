@@ -1,0 +1,207 @@
+/// Reviewed integration catalog schema (`opencode/integrations/contract.ts`) and which of its
+/// integrations a source spec designates. Fetching and persisting it are not ported.
+namespace cn.server.plugin_controls.catalog
+
+priv const MAX_BYTES: u64 = 262_144
+priv const MAX_ENTRIES: u64 = 64
+
+priv fn lower_ascii(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+pub fn valid_integration_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 32 || !lower_ascii(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        if !(lower_ascii(s.byte(i)) || digit(s.byte(i)) || s.byte(i) == '-') { return false }
+    }
+    true
+}
+
+priv fn prefixed_id(s: str, prefix: str) -> bool {
+    s.starts_with(prefix) && valid_integration_id("${s[prefix.len()..s.len()]}")
+}
+
+pub fn valid_range(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(digit(b) || "xX*^~<>=|. -".contains("${s[i..i + 1]}")) { return false }
+    }
+    true
+}
+
+priv fn valid_display_name(s: str) -> bool {
+    let prefix = "OpenCode for "
+    if !s.starts_with(prefix) { return false }
+    let rest = "${s[prefix.len()..s.len()]}"
+    if rest.is_empty() || units(s) > 60 { return false }
+    let first = true
+    for c in rest.chars() {
+        let u: u32 = c
+        if first && cn.server.subagent_depth.jsonc.js_space(u) { return false }
+        if u == 10 || u == 13 || u == 0x2028 || u == 0x2029 { return false }
+        first = false
+    }
+    true
+}
+
+priv fn valid_locale_key(s: str) -> bool {
+    if s.len() < 2 || !lower_ascii(s.byte(0)) || !lower_ascii(s.byte(1)) { return false }
+    if s.len() == 2 { return true }
+    if s.byte(2) != '-' || s.len() < 5 || s.len() > 7 || !(s.byte(3) >= 'A' && s.byte(3) <= 'Z') { return false }
+    for i in 4..s.len() { if !std.text.is_ascii_alpha(s.byte(i)) { return false } }
+    true
+}
+
+priv fn valid_app_version(s: str) -> bool {
+    let parts: u64 = 1
+    let digits: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == '.' {
+            if digits == 0 { return false }
+            parts += 1
+            digits = 0
+        } else if digit(s.byte(i)) {
+            digits += 1
+        } else {
+            return false
+        }
+    }
+    digits > 0 && parts <= 3
+}
+
+priv fn positive_integer(value: std.json.Value) -> bool {
+    let .Some(n) = value.as_f64() else { return false }
+    n >= 1.0 && n <= 9_007_199_254_740_991.0 && n.to_i64().to_f64() == n
+}
+
+priv fn only_keys(value: std.json.Value, allowed: [str]) -> bool {
+    if !value.is_object() { return false }
+    for key in cn.server.settings.keys_of(value) {
+        let known = false
+        for found in allowed { if found == key { known = true } }
+        if !known { return false }
+    }
+    true
+}
+
+priv fn bounded(value: std.json.Value, most: u64) -> bool {
+    let .Some(text) = value.as_str() else { return false }
+    !text.is_empty() && units(text) <= most
+}
+
+priv fn valid_summary(summary: std.json.Value) -> bool {
+    if !summary.is_object() || summary.len() > 16 || !cn.server.settings.has(summary, "en") { return false }
+    for locale in cn.server.settings.keys_of(summary) {
+        if !valid_locale_key(locale) || !bounded(cn.server.settings.at(summary, locale), 300) { return false }
+    }
+    true
+}
+
+priv fn valid_app(app: std.json.Value) -> bool {
+    if !only_keys(app, ["name", "versions"]) || !bounded(cn.server.settings.at(app, "name"), 60) { return false }
+    let .Some(versions) = cn.server.settings.field(app, "versions") else { return true }
+    valid_range(versions.as_str() ?? "")
+}
+
+/// Required for `native`, and refused for the others.
+priv fn valid_host(entry: std.json.Value, family: str) -> bool {
+    let .Some(host) = cn.server.settings.field(entry, "host") else { return family != "native" }
+    family == "native" && host.is_object() && host.len() == 2
+        && positive_integer(cn.server.settings.at(host, "protocol"))
+        && valid_range(cn.server.settings.text_of(host, "range") ?? "")
+}
+
+/// Only `vendor-mcp` may name its vendor server.
+priv fn valid_vendor(entry: std.json.Value, family: str) -> bool {
+    let .Some(vendor) = cn.server.settings.field(entry, "vendor") else { return true }
+    if family != "vendor-mcp" || !only_keys(vendor, ["server", "minAppVersion"])
+        || !bounded(cn.server.settings.at(vendor, "server"), 80) { return false }
+    let .Some(minimum) = cn.server.settings.field(vendor, "minAppVersion") else { return true }
+    valid_app_version(minimum.as_str() ?? "")
+}
+
+priv fn git_prefixes(entry: std.json.Value) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let .Some(sources) = cn.server.settings.field(entry, "sources") else { return .Some(out) }
+    if !only_keys(sources, ["git"]) { return .None }
+    let .Some(git) = cn.server.settings.field(sources, "git") else { return .Some(out) }
+    if !git.is_array() || git.len() > 8 { return .None }
+    for item in cn.server.settings.items_of(git) {
+        let prefix = item.as_str()?
+        if !prefix.starts_with("github:NeuralNomadsAI/opencode-integrations#") || units(prefix) > 200 { return .None }
+        out.push(prefix.clone())
+    }
+    .Some(out)
+}
+
+priv const KEYS: [str; 14] = ["id", "package", "range", "displayName", "family", "plugin", "rpc", "summary",
+    "app", "host", "vendor", "docs", "status", "sources"]
+
+priv fn parse_entry(item: std.json.Value) -> Option<cn.server.integrations.Entry> {
+    if !only_keys(item, KEYS) { return .None }
+    let id = cn.server.settings.text_of(item, "id")?
+    let package = cn.server.settings.text_of(item, "package")?
+    let range = cn.server.settings.text_of(item, "range")?
+    let display = cn.server.settings.text_of(item, "displayName")?
+    let family = cn.server.settings.text_of(item, "family")?
+    let plugin = cn.server.settings.text_of(item, "plugin")?
+    let rpc = cn.server.settings.text_of(item, "rpc")?
+    let docs = cn.server.settings.text_of(item, "docs")?
+    let status = cn.server.settings.text_of(item, "status")?
+    if !valid_integration_id(id) || !prefixed_id(package, "@neuralnomads/opencode-") || !valid_range(range)
+        || !valid_display_name(display) || !(family == "native" || family == "vendor-mcp" || family == "api")
+        || !prefixed_id(plugin, "neuralnomads.") || !prefixed_id(rpc, "neuralnomads.")
+        || !docs.starts_with("https://github.com/NeuralNomadsAI/opencode-integrations/") || units(docs) > 300
+        || !(status == "preview" || status == "stable" || status == "deprecated") {
+        return .None
+    }
+    let summary = cn.server.settings.at(item, "summary")
+    let app = cn.server.settings.at(item, "app")
+    if !valid_summary(summary) || !valid_app(app) || !valid_host(item, family) || !valid_vendor(item, family) {
+        return .None
+    }
+    let git = git_prefixes(item)?
+    .Some(cn.server.integrations.Entry {
+        id: id.clone(), family: family.clone(), package: package.clone(), range: range.clone(),
+        plugin: plugin.clone(), rpc: rpc.clone(), git, display_name: display.clone(), summary, app,
+        docs: docs.clone(), status: status.clone(),
+    })
+}
+
+/// The complete `integrationCatalogSchema`; `None` refuses the whole document.
+pub fn parse_catalog_value(value: std.json.Value) -> Option<Vec<cn.server.integrations.Entry>> {
+    if !value.is_object() || value.len() != 2 || cn.server.settings.at(value, "schemaVersion").as_f64() != .Some(1.0) {
+        return .None
+    }
+    let list = cn.server.settings.field(value, "integrations")?
+    if !list.is_array() || list.len() > MAX_ENTRIES || value.encode().len() > MAX_BYTES { return .None }
+    let out: Vec<cn.server.integrations.Entry> = []
+    for item in cn.server.settings.items_of(list) {
+        let entry = parse_entry(item)?
+        for found in out {
+            if found.id == entry.id || found.package == entry.package || found.plugin == entry.plugin
+                || found.rpc == entry.rpc { return .None }
+        }
+        out.push(entry)
+    }
+    .Some(out)
+}
+
+/// The integrations a spec designates by registry package or Git prefix (`integrationsForSpec`).
+pub fn integrations_for_spec(catalog: Vec<cn.server.integrations.Entry>, spec: str) -> Vec<u64> {
+    let package = cn.server.plugin_controls.spec.registry_package_name(spec)
+    let out: Vec<u64> = []
+    for i in 0..catalog.len() {
+        let matched = package == .Some(catalog[i].package.clone())
+        for prefix in catalog[i].git { if spec.starts_with(prefix) { matched = true } }
+        if matched { out.push(i) }
+    }
+    out
+}

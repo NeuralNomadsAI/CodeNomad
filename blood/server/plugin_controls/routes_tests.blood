@@ -1,0 +1,224 @@
+/// The routes against a fake OpenCode which reports what the two files held when it was provided.
+namespace cn.server.plugin_controls.routes
+
+priv const ACME: str = "[{\"id\":\"acme.plugin\",\"source\":{\"type\":\"package\",\"target\":\"acme-plugin@1.0.0\"},\"features\":{\"gui\":true},\"state\":{\"status\":\"active\"}}]"
+
+priv layer FakeOpenCode(root: str, config: str, runtime: str): cn.server.subagent_depth.Host {
+    fn ready(id: str) -> bool { true }
+    fn exists(id: str) -> bool { id == "w" }
+    fn owned(id: str, directory: str) -> Option<str> { if directory == root { .Some(root.clone()) } else { .None } }
+    fn checkout(id: str, location: str) -> Option<str> { .Some(location.clone()) }
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value> {
+        if path.starts_with("/api/plugin") {
+            return .Some(cn.server.settings.json("{\"data\":${runtime}}"))
+        }
+        .Some(cn.server.settings.json(config))
+    }
+}
+
+priv layer Connected(name: str): cn.server.plugin_controls.engine.Connection {
+    fn identity() -> str { name.clone() }
+}
+
+priv struct Fixture {
+    global_dir: str,
+    project: str,
+    global: str,
+    local: str,
+    data: str,
+}
+
+priv fn fixture(base: str) -> Fixture needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
+    let global_dir = std.path.join(base, "global")
+    let project = std.path.join(base, "project")
+    std.sys.Fs.make_dir_all(global_dir)?
+    std.sys.Fs.make_dir_all(project)?
+    // OpenCode and the ownership check name folders as the disk does.
+    let global_dir = cn.server.fs_util.canonicalize(global_dir)?
+    let project = cn.server.fs_util.canonicalize(project)?
+    Fixture {
+        global: std.path.join(global_dir, "opencode.jsonc"),
+        local: std.path.join(project, "opencode.jsonc"),
+        data: std.path.join(base, "data"),
+        global_dir, project,
+    }
+}
+
+priv fn document(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.is_empty() { return "" }
+    let bare = if text.starts_with("\u{feff}") { "${text[3..text.len()]}" } else { text.clone() }
+    let info = cn.server.subagent_depth.jsonc.parse(bare, true).value ?? .Null
+    ",{\"type\":\"document\",\"path\":${std.json.encode(path)},\"info\":${info.encode()}}"
+}
+
+priv fn reported(f: Fixture) -> str needs { std.sys.Fs } {
+    "[{\"type\":\"directory\",\"path\":${std.json.encode(f.global_dir)}}${document(f.global)}${document(f.local)}]"
+}
+
+priv fn environment(f: Fixture, fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>)
+    -> cn.server.plugin_controls.engine.Env {
+    let key: Vec<u8> = []
+    for i in 0..32 { key.push(i.to_u8()) }
+    cn.server.plugin_controls.engine.Env { workspace: "w", key, cache: "", data: f.data.clone(), fence: std.sync.Shared.share(fence) }
+}
+
+priv fn body(f: Fixture, members: str) -> std.json.Value {
+    cn.server.settings.json("{\"location\":{\"directory\":${std.json.encode(f.project)}},${members}}")
+}
+
+priv fn query(f: Fixture) -> str {
+    let out = "directory="
+    std.url.encode_component(mut out, f.project)
+    out
+}
+
+/// The expected revision a read of the current files gives for `scope`.
+priv fn revision(read: cn.server.usage.Answer, scope: str) -> str {
+    for target in cn.server.settings.items_of(cn.server.settings.at(read.body, "targets")) {
+        if cn.server.settings.text_of(target, "scope") == .Some(scope.clone()) {
+            return cn.server.settings.text_of(target, "expectedRevision") ?? ""
+        }
+    }
+    ""
+}
+
+priv fn code(answer: cn.server.usage.Answer) -> str {
+    cn.server.settings.text_of(answer.body, "code") ?? ""
+}
+
+test "a rule is added and taken back keeping the file's comment, mark and line endings" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("controls")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let f = fixture(cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?)?
+        let first = "\u{feff}{\r\n  // keep global\r\n  \"plugins\": [\r\n    \"acme-plugin@1.0.0\"\r\n  ]\r\n}\r\n"
+        std.sys.write_text(f.global, first)?
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        let env = environment(f, fence)
+        defer cn.server.plugin_controls.engine.release(move env)
+        provide { FakeOpenCode(f.project, reported(f), ACME), Connected("one") } {
+            let read = get_controls(env, query(f))
+            assert read.status == 200 && revision(read, "global").len() == 64
+            assert read.body.encode().contains("\"id\":\"acme.plugin\"")
+            let disabled = patch_controls(env, body(f, "\"pluginId\":\"acme.plugin\",\"scope\":\"global\",\"enabled\":false"))
+            assert disabled.status == 200 && disabled.body.encode().contains("\"rule\":\"-acme.plugin\",")
+            assert disabled.body.encode().contains("\"changed\":true,\"reloadPending\":true")
+            let text = std.sys.Fs.read_text(f.global)?
+            assert text.starts_with("\u{feff}") && text.contains("// keep global") && text.contains("\"-acme.plugin\"")
+            assert !text.replace("\r\n", "").contains("\n")
+            assert get_controls(env, "directory=%2Fother").status == 403
+            assert patch_controls(env, body(f, "\"pluginId\":\"no.such\",\"scope\":\"global\",\"enabled\":true")).status == 403
+            assert patch_controls(env, body(f, "\"pluginId\":\"acme.plugin\",\"scope\":\"global\"")).status == 400
+        }
+        provide { FakeOpenCode(f.project, reported(f), ACME), Connected("one") } {
+            let again = patch_controls(env, body(f, "\"pluginId\":\"acme.plugin\",\"scope\":\"global\",\"enabled\":false"))
+            assert again.body.encode().contains("\"changed\":false")
+            let enabled = patch_controls(env, body(f, "\"pluginId\":\"acme.plugin\",\"scope\":\"global\",\"enabled\":true"))
+            assert enabled.status == 200 && !std.sys.Fs.read_text(f.global)?.contains("\"-acme.plugin\"")
+        }
+    }
+}
+
+test "a source is added once, and removed only with the revision that was confirmed" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("sources")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let f = fixture(cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?)?
+        std.sys.write_text(f.global, "{ \"plugins\": [\"acme-plugin@1.0.0\", \"-acme.plugin\"] }")?
+        std.sys.write_text(f.local, "{}")?
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        let env = environment(f, fence)
+        defer cn.server.plugin_controls.engine.release(move env)
+        provide { FakeOpenCode(f.project, reported(f), ACME), Connected("one") } {
+            let local = post_source(env, body(f, "\"scope\":\"project\",\"spec\":\"./local\""), [])
+            assert local.status == 422 && code(local) == "local-path"
+            let twice = post_source(env, body(f, "\"scope\":\"project\",\"spec\":\"acme-plugin\""), [])
+            assert twice.status == 409 && code(twice) == "duplicate"
+            let named = post_source(env, body(f, "\"scope\":\"project\",\"spec\":\"acme.plugin\""), [])
+            assert named.status == 422 && code(named) == "plugin-id"
+            let added = post_source(env, body(f, "\"scope\":\"project\",\"spec\":\"@scope/new@^1.0.0\""), [])
+            assert added.status == 200 && std.sys.Fs.read_text(f.local)?.contains("@scope/new@^1.0.0")
+        }
+        provide { FakeOpenCode(f.project, reported(f), ACME), Connected("one") } {
+            let confirmed = revision(get_controls(env, query(f)), "global")
+            let member = "\"scope\":\"global\",\"target\":\"acme-plugin@1.0.0\",\"entryIndex\":0"
+            let stale = delete_source(env, body(f, "${member},\"expectedRevision\":\"${"0".repeat(64)}\""))
+            assert stale.status == 409 && code(stale) == "stale"
+            let removed = delete_source(env, body(f, "${member},\"expectedRevision\":\"${confirmed}\""))
+            std.test.assert_eq("removed", removed.body.encode(),
+                "{\"scope\":\"global\",\"spec\":\"acme-plugin@1.0.0\",\"reloadPending\":true}")
+            // The disable rule stays: the source added above has not loaded and could provide the id.
+            assert cn.server.subagent_depth.jsonc.parse(std.sys.Fs.read_text(f.global)?, true).value
+                is .Some(after) && after.encode() == "{\"plugins\":[\"-acme.plugin\"]}"
+        }
+    }
+}
+
+/// OpenCode still reporting `shared` for a Global file, with the Project document it has read.
+priv fn lagging(f: Fixture, shared: str, local: str) -> str {
+    let head = "{\"type\":\"directory\",\"path\":${std.json.encode(f.global_dir)}}"
+    "[${head},{\"type\":\"document\",\"path\":${std.json.encode(f.global)},\"info\":{\"plugins\":${shared}}}${local}]"
+}
+
+priv const PKG: str = "[{\"id\":\"acme.plugin\",\"source\":{\"type\":\"package\",\"target\":\"acme-pkg@1\"},\"state\":{\"status\":\"active\"}}]"
+
+test "enabling never turns a bare id into a declaration of a deleted package" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("controls")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let f = fixture(cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?)?
+        std.sys.write_text(f.local, "{\"plugins\":[\"*\"]}")?
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        let env = environment(f, fence)
+        defer cn.server.plugin_controls.engine.release(move env)
+        // The Global file was deleted; OpenCode has not reloaded.
+        let config = lagging(f, "[\"acme-pkg@1\",\"-acme.plugin\"]", document(f.local))
+        provide { FakeOpenCode(f.project, config, PKG), Connected("one") } {
+            let enabled = patch_controls(env, body(f, "\"pluginId\":\"acme.plugin\",\"scope\":\"global\",\"enabled\":true"))
+            assert enabled.status == 409 || enabled.status == 403
+            assert (std.sys.Fs.read_text(f.global) ?? "absent") == "absent"
+        }
+    }
+}
+
+test "a removal is refused while a Project rule for it awaits a reload" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("sources")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let f = fixture(cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?)?
+        std.sys.write_text(f.global, "{\"plugins\":[\"acme-pkg@1\"]}")?
+        std.sys.write_text(f.local, "{\"plugins\":[\"acme.plugin\"]}")?
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        let env = environment(f, fence)
+        defer cn.server.plugin_controls.engine.release(move env)
+        provide { FakeOpenCode(f.project, lagging(f, "[\"acme-pkg@1\"]", ""), PKG), Connected("one") } {
+            let confirmed = revision(get_controls(env, query(f)), "global")
+            let member = "\"scope\":\"global\",\"target\":\"acme-pkg@1\",\"entryIndex\":0"
+            let refused = delete_source(env, body(f, "${member},\"expectedRevision\":\"${confirmed}\""))
+            assert refused.status == 409 && code(refused) == "stale"
+            assert std.sys.Fs.read_text(f.global)? == "{\"plugins\":[\"acme-pkg@1\"]}"
+            assert std.sys.Fs.read_text(f.local)? == "{\"plugins\":[\"acme.plugin\"]}"
+        }
+    }
+}
+
+test "nothing is written once the OpenCode connection changed" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("controls")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let f = fixture(cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?)?
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        let env = environment(f, fence)
+        defer cn.server.plugin_controls.engine.release(move env)
+        provide { FakeOpenCode(f.project, reported(f), ACME), Connected("") } {
+            assert post_source(env, body(f, "\"scope\":\"global\",\"spec\":\"foo\""), []).status == 503
+            assert !(std.sys.Fs.read_text(f.global) ?? "").contains("foo")
+        }
+    }
+}

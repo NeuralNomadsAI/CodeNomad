@@ -1,0 +1,656 @@
+/// Plugin package spec validation and identity (`opencode/plugin-source-document.ts`), matching
+/// `npm-package-arg` 13.0.2 + `validate-npm-package-name` + `hosted-git-info`.
+namespace cn.server.plugin_controls.spec
+
+priv const MAX_SPEC: u64 = 512
+
+@derive(Eq, Show)
+pub enum SpecErrorCode {
+    InvalidSpec
+    LocalPath
+    PluginId
+}
+
+pub fn code_name(code: SpecErrorCode) -> str {
+    match code {
+        .InvalidSpec => "invalid-spec",
+        .LocalPath => "local-path",
+        .PluginId => "plugin-id",
+    }
+}
+
+pub struct SpecError {
+    pub code: SpecErrorCode,
+    pub message: str,
+}
+
+priv enum ParsedSpec {
+    Registry(Option<str>)
+    Alias(Option<str>, str)
+    Git(Option<str>, str, bool)
+    Local
+    Remote
+    Invalid
+}
+
+priv fn cut(s: str, from: u64, to: u64) -> str { "${s[from..to]}" }
+
+priv fn from_byte(s: str, from: u64) -> str { cut(s, from, s.len()) }
+
+/// The index of the first `b` at or after `from`, or the length.
+priv fn index_of(s: str, b: u8, from: u64) -> u64 {
+    for i in from..s.len() { if s.byte(i) == b { return i } }
+    s.len()
+}
+
+priv fn last_index_of(s: str, b: u8) -> Option<u64> {
+    let i = s.len()
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == b { return .Some(i) }
+    }
+    .None
+}
+
+priv fn lower(s: str) -> str { std.text.lower(s) }
+
+priv fn starts_ci(s: str, prefix: str) -> bool { s.len() >= prefix.len() && lower(cut(s, 0, prefix.len())) == prefix }
+
+priv fn ends_ci(s: str, suffix: str) -> bool {
+    s.len() >= suffix.len() && lower(from_byte(s, s.len() - suffix.len())) == suffix
+}
+
+priv fn trim(s: str) -> str { cn.server.subagent_depth.jsonc.js_trim(s).clone() }
+
+priv fn refused(code: SpecErrorCode, message: str) -> Option<SpecError> {
+    .Some(SpecError { code: code.clone(), message: message.clone() })
+}
+
+priv const LOCAL_PATH: str = "Local plugin paths are not accepted"
+priv const INVALID_SPEC: str = "Plugin package spec is invalid"
+
+/// Validates a plugin source spec as OpenCode's `plugin add` does; `None` accepts it.
+pub fn validate_plugin_source_spec(spec: str) -> Option<SpecError> {
+    let printable = true
+    for i in 0..spec.len() { if spec.byte(i) < 0x20 || spec.byte(i) > 0x7e { printable = false } }
+    if spec.is_empty() || spec.len() > MAX_SPEC || spec != trim(spec) || !printable {
+        return refused(.InvalidSpec, INVALID_SPEC)
+    }
+    let folded = lower(spec)
+    if folded.contains("{env:") || folded.contains("{file:") {
+        return refused(.InvalidSpec, "Configuration variables are not accepted in a plugin spec")
+    }
+    if spec.starts_with("-") || spec.contains("*") || spec.starts_with("opencode.") {
+        return refused(.PluginId, "Plugin activation selectors are not package specs")
+    }
+    if is_local_prefix(spec) { return refused(.LocalPath, LOCAL_PATH) }
+    match parse_npa(spec, 0) {
+        .Registry(name) => if name is .Some(_) { .None } else { refused(.InvalidSpec, INVALID_SPEC) },
+        .Alias(_, _) => .None,
+        .Git(_, _, file) => if file { refused(.LocalPath, LOCAL_PATH) } else { .None },
+        .Local => refused(.LocalPath, LOCAL_PATH),
+        .Remote => refused(.InvalidSpec, "Only registry and Git plugin specs are accepted"),
+        .Invalid => refused(.InvalidSpec, INVALID_SPEC),
+    }
+}
+
+/// Registry package name for integration catalog recognition (`registryPackageName`).
+pub fn registry_package_name(spec: str) -> Option<str> {
+    match parse_npa(spec, 0) {
+        .Alias(_, target) => .Some(lower(target)),
+        .Registry(name) => { let found = name?; .Some(lower(found)) }
+        _ => .None,
+    }
+}
+
+priv fn add_name(mut keys: Vec<str>, name: Option<str>) {
+    if name is .Some(found) { add_key(mut keys, "name:${lower(found)}") }
+}
+
+/// Keeps `keys` sorted and free of duplicates.
+priv fn add_key(mut keys: Vec<str>, key: str) {
+    let out: Vec<str> = []
+    let placed = false
+    for i in 0..keys.len() {
+        if keys[i] == key { return }
+        if !placed && key < keys[i] {
+            out.push(key.clone())
+            placed = true
+        }
+        out.push(keys[i].clone())
+    }
+    if !placed { out.push(key.clone()) }
+    keys = move out
+}
+
+/// Normalized package identity keys (`name:<pkg>`, `git:<repo>`), as `pluginPackageIdentities`.
+pub fn plugin_package_identities(spec: str) -> Vec<str> {
+    let keys: Vec<str> = []
+    match parse_npa(spec, 0) {
+        .Registry(name) => add_name(mut keys, name),
+        .Alias(name, target) => {
+            add_name(mut keys, name)
+            add_key(mut keys, "name:${lower(target)}")
+        }
+        .Git(name, repository, _) => {
+            add_name(mut keys, name)
+            if !repository.is_empty() { add_key(mut keys, "git:${lower(repository)}") }
+        }
+        _ => {}
+    }
+    keys
+}
+
+/// `gitPluginRevision` (`plugin-package-versions-contract.ts`).
+pub fn git_plugin_revision(target: str, version: Option<str>) -> Option<str> {
+    let revision = version?
+    if std.utf16.utf8_to_utf16(target).len() > 4096 || !is_hex_revision(revision) { return .None }
+    let .Git(_, _, _) = parse_npa(target, 0) else { return .None }
+    .Some(revision.clone())
+}
+
+/// The alias a Git spec names its package with (`name@git+…`).
+pub fn git_alias(target: str) -> Option<str> {
+    match parse_npa(target, 0) {
+        .Git(name, _, _) => name.clone(),
+        _ => .None,
+    }
+}
+
+pub fn is_hex_revision(value: str) -> bool {
+    if value.len() != 40 && value.len() != 64 { return false }
+    for i in 0..value.len() { if hex_value(value.byte(i)) is .None { return false } }
+    true
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+priv fn drive_prefix(spec: str) -> bool {
+    spec.len() >= 2 && std.text.is_ascii_alpha(spec.byte(0)) && spec.byte(1) == ':'
+}
+
+priv fn is_local_prefix(spec: str) -> bool {
+    if spec.starts_with("./") || spec.starts_with(".\\") || spec.starts_with("../") || spec.starts_with("..\\")
+        || spec.starts_with("/") || spec.starts_with("\\") || spec.starts_with("~") {
+        return true
+    }
+    if drive_prefix(spec) && spec.len() >= 3 && (spec.byte(2) == '/' || spec.byte(2) == '\\') { return true }
+    starts_ci(spec, "file:") || starts_ci(spec, "git+file:")
+}
+
+priv fn is_file_type(s: str) -> bool { ends_ci(s, ".tgz") || ends_ci(s, ".tar.gz") || ends_ci(s, ".tar") }
+
+priv fn has_slashes(s: str) -> bool { s.contains("/") || (std.os.windows() && s.contains("\\")) }
+
+priv fn is_url_scheme(s: str) -> bool {
+    let rest = if starts_ci(s, "git+") { from_byte(s, 4) } else { s.clone() }
+    let colon = index_of(rest, ':', 0)
+    if colon == 0 || colon == rest.len() { return false }
+    for i in 0..colon { if !std.text.is_ascii_alpha(rest.byte(i)) { return false } }
+    true
+}
+
+/// `user@host.tld:path`.
+priv fn is_git_scp(s: str) -> bool {
+    let at = index_of(s, '@', 0)
+    if at == 0 || at == s.len() { return false }
+    let colon = index_of(s, ':', at + 1)
+    if colon == s.len() || colon == at + 1 || colon + 1 == s.len() { return false }
+    cut(s, at + 1, colon).contains(".")
+}
+
+priv fn is_file_spec(spec: str) -> bool {
+    if spec.is_empty() { return false }
+    if starts_ci(spec, "file:") || spec.starts_with(".") || spec.starts_with("~/") || spec.starts_with("/") {
+        return true
+    }
+    if std.os.windows() && spec.starts_with("\\") { return true }
+    drive_prefix(spec)
+}
+
+/// `npa(arg)` (`npm-package-arg` 13.0.2 `lib/npa.js:23-114`).
+priv fn parse_npa(arg: str, depth: u8) -> ParsedSpec {
+    if arg.is_empty() || depth > 2 { return .Invalid }
+    let skip: u64 = 1
+    while skip < arg.len() && arg.byte(skip) >= 0x80 && arg.byte(skip) < 0xc0 { skip += 1 }
+    let at = index_of(arg, '@', skip)
+    let name_part = cut(arg, 0, at)
+    let name: Option<str> = .None
+    let spec = arg.clone()
+    if is_url_scheme(arg) {
+    } else if is_git_scp(arg) {
+        spec = "git+ssh://${arg}"
+    } else if !name_part.starts_with("@") && (has_slashes(name_part) || is_file_type(name_part)) {
+    } else if at < arg.len() {
+        name = .Some(name_part.clone())
+        spec = if at + 1 == arg.len() { "*" } else { from_byte(arg, at + 1) }
+    } else if valid_package_name(arg) {
+        name = .Some(arg.clone())
+        spec = "*"
+    }
+    resolve_npa(name, spec, depth)
+}
+
+priv fn resolve_npa(name: Option<str>, spec: str, depth: u8) -> ParsedSpec {
+    if name is .Some(found) && !valid_package_name(found) { return .Invalid }
+    if is_file_spec(spec) { return .Local }
+    if starts_ci(spec, "npm:") {
+        if depth > 0 { return .Invalid }
+        return match parse_npa(from_byte(spec, 4), depth + 1) {
+            .Registry(target) => if target is .Some(found) { .Alias(name.clone(), found.clone()) } else { .Invalid },
+            _ => .Invalid,
+        }
+    }
+    if hosted_git(spec) is .Some((repository, committish)) {
+        if !valid_committish(committish) { return .Invalid }
+        return .Git(name.clone(), repository.clone(), false)
+    }
+    if !spec.is_empty() && is_url_scheme(spec) { return from_url(name, spec) }
+    if !spec.is_empty() && (has_slashes(spec) || is_file_type(spec)) { return .Local }
+    let trimmed = trim(spec)
+    if is_semver_version(trimmed) || is_semver_range(trimmed) || unencoded(trimmed) { .Registry(name.clone()) }
+    else { .Invalid }
+}
+
+/// `encodeURIComponent(s) === s`.
+priv fn unencoded(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') || "-_.!~*'()".contains(cut(s, i, i + 1))) {
+            return false
+        }
+    }
+    true
+}
+
+/// `validate-npm-package-name`'s `validForOldPackages`.
+pub fn valid_package_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") || name.starts_with("-") || name.starts_with("_")
+        || name != trim(name) || lower(name) == "node_modules" || lower(name) == "favicon.ico" {
+        return false
+    }
+    // Only ASCII is left unencoded, so byte slicing below stays on character boundaries.
+    for i in 0..name.len() { if name.byte(i) >= 0x80 { return false } }
+    if unencoded(name) { return true }
+    if !name.starts_with("@") { return false }
+    let slash = index_of(name, '/', 1)
+    if slash == 1 || slash + 1 >= name.len() { return false }
+    let scope = cut(name, 1, slash)
+    let pkg = from_byte(name, slash + 1)
+    !pkg.contains("/") && !pkg.starts_with(".") && unencoded(scope) && unencoded(pkg)
+}
+
+priv fn parts(s: str, separator: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + separator.len() <= s.len() {
+        if cut_bytes_match(s, i, separator) {
+            out.push(cut(s, from, i))
+            i += separator.len()
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(from_byte(s, from))
+    out
+}
+
+priv fn cut_bytes_match(s: str, at: u64, what: str) -> bool {
+    for k in 0..what.len() { if s.byte(at + k) != what.byte(k) { return false } }
+    true
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+/// Non-empty dot-separated `[0-9A-Za-z-]+` identifiers.
+priv fn identifiers(s: str) -> bool {
+    for part in parts(s, ".") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !(std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') || b == '-') { return false }
+        }
+    }
+    true
+}
+
+priv fn wildcard(part: str) -> bool { part == "*" || part == "x" || part == "X" }
+
+/// `[v=]*M.m.p[-pre][+build]`; a partial one may stop early or end in wildcards.
+priv fn semver(spec: str, partial: bool) -> bool {
+    let from: u64 = 0
+    while from < spec.len() && (spec.byte(from) == 'v' || spec.byte(from) == '=') { from += 1 }
+    let s = from_byte(spec, from)
+    let plus = index_of(s, '+', 0)
+    if plus < s.len() && !identifiers(from_byte(s, plus + 1)) { return false }
+    let core = cut(s, 0, plus)
+    let dash = index_of(core, '-', 0)
+    let numbers = parts(cut(core, 0, dash), ".")
+    if numbers.len() > 3 || (!partial && numbers.len() != 3) { return false }
+    let wild = false
+    for part in numbers {
+        if partial && wildcard(part) { wild = true }
+        else if wild || !digits(part) { return false }
+    }
+    dash == core.len() || (!wild && identifiers(from_byte(core, dash + 1)))
+}
+
+priv fn is_semver_version(spec: str) -> bool { semver(spec, false) }
+
+priv const OPERATORS: [str; 8] = [">=", "<=", "~>", ">", "<", "=", "^", "~"]
+
+priv fn is_comparator(token: str) -> bool {
+    if wildcard(token) { return true }
+    for operator in OPERATORS {
+        if token.starts_with(operator) { return semver(from_byte(token, operator.len()), true) }
+    }
+    semver(token, true)
+}
+
+priv fn is_operator(token: str) -> bool {
+    for operator in OPERATORS { if token == operator { return true } }
+    false
+}
+
+/// Loose mode: one `||` branch with a usable comparator, or an empty branch, is enough.
+priv fn is_semver_range(spec: str) -> bool {
+    let range = trim(spec)
+    if range.is_empty() || range == "*" { return true }
+    for raw in parts(range, "||") {
+        let branch = trim(raw)
+        if branch.is_empty() { return true }
+        let tokens: Vec<str> = []
+        for piece in parts(branch.replace("\t", " ").replace("\r", " ").replace("\n", " "), " ") {
+            if !piece.is_empty() { tokens.push(piece.clone()) }
+        }
+        let i: u64 = 0
+        while i < tokens.len() {
+            if is_operator(tokens[i]) {
+                if i + 1 < tokens.len() && semver(tokens[i + 1], true) { return true }
+            } else if is_comparator(tokens[i]) {
+                return true
+            }
+            i += 1
+        }
+    }
+    false
+}
+
+/// `setGitAttrs` (`npm-package-arg/lib/npa.js:212-253`).
+priv fn valid_committish(committish: str) -> bool {
+    if committish.is_empty() { return true }
+    let seen = false
+    let range = false
+    let subdir = false
+    for part in parts(committish, "::") {
+        let colon = index_of(part, ':', 0)
+        if colon == part.len() {
+            if range || seen { return false }
+            seen = true
+            continue
+        }
+        let key = cut(part, 0, colon)
+        if key == "semver" {
+            if seen || range || decode_component(from_byte(part, colon + 1)) is .None { return false }
+            range = true
+        } else if key == "path" {
+            if subdir { return false }
+            subdir = true
+        }
+    }
+    true
+}
+
+/// `decodeURIComponent`, `None` where it throws.
+pub fn decode_component(input: str) -> Option<str> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < input.len() {
+        if input.byte(i) == '%' {
+            if i + 2 >= input.len() { return .None }
+            let high = hex_value(input.byte(i + 1))?
+            let low = hex_value(input.byte(i + 2))?
+            out.push(high * 16 + low)
+            i += 3
+        } else {
+            out.push(input.byte(i))
+            i += 1
+        }
+    }
+    try { .Some("${std.bytes.to_str(out.slice(0, out.len()))?}") } catch { _ => .None }
+}
+
+priv fn strip_git(s: str) -> str { if ends_ci(s, ".git") { cut(s, 0, s.len() - 4) } else { s.clone() } }
+
+priv fn is_github_shorthand(arg: str) -> bool {
+    let n = arg.len()
+    let hash = index_of(arg, '#', 0)
+    let slash = index_of(arg, '/', 0)
+    let space = n
+    let i = n
+    while i > 0 {
+        i -= 1
+        let b = arg.byte(i)
+        if b == ' ' || (b >= 9 && b <= 13) { space = i }
+    }
+    let second = if slash == n { n } else { index_of(arg, '/', slash + 1) }
+    let ends_well = if hash < n { hash > 0 && arg.byte(hash - 1) != '/' } else { !arg.ends_with("/") }
+    only_after_hash(space, hash, n) && slash > 0 && slash < n && ends_well && !arg.starts_with(".")
+        && only_after_hash(index_of(arg, '@', 0), hash, n) && only_after_hash(index_of(arg, ':', 0), hash, n)
+        && only_after_hash(second, hash, n)
+}
+
+/// Absent, or written after the `#`.
+priv fn only_after_hash(at: u64, hash: u64, n: u64) -> bool { at == n || (hash < n && at > hash) }
+
+priv fn known_protocol(proto: str) -> bool {
+    match proto {
+        "github" | "gitlab" | "bitbucket" | "gist" | "sourcehut" | "http" | "https" | "git" | "git+ssh"
+        | "git+https" | "ssh" => true,
+        _ => false,
+    }
+}
+
+priv fn correct_protocol(arg: str) -> str {
+    let colon = index_of(arg, ':', 0)
+    if colon == arg.len() || known_protocol(lower(cut(arg, 0, colon))) { return arg.clone() }
+    let at = index_of(arg, '@', 0)
+    if at < arg.len() { return if at > colon { "git+ssh://${arg}" } else { arg.clone() } }
+    let rest = from_byte(arg, colon + 1)
+    if rest.starts_with("//") { return arg.clone() }
+    "${cut(arg, 0, colon + 1)}//${rest}"
+}
+
+/// `git@host:path` written as a URL: the last colon becomes a slash unless it is a port.
+priv fn correct_scp(url: str) -> str {
+    let hash = index_of(url, '#', 0)
+    let prefix = cut(url, 0, hash)
+    let .Some(colon) = last_index_of(prefix, ':') else { return url.clone() }
+    let at = index_of(prefix, '@', 0)
+    if at < prefix.len() && colon < at { return url.clone() }
+    let after = from_byte(prefix, colon + 1)
+    if after.starts_with("//") || digits(cut(after, 0, index_of(after, '/', 0))) { return url.clone() }
+    "${cut(prefix, 0, colon)}/${after}${from_byte(url, hash)}"
+}
+
+priv fn parse_url(text: str) -> Option<std.url.Url> {
+    try { .Some(std.url.parse(text)?) } catch { _ => .None }
+}
+
+priv fn host_key(host: str) -> Option<str> {
+    let bare = if host.starts_with("www.") { from_byte(host, 4) } else { host.clone() }
+    match bare {
+        "github.com" => .Some("github"),
+        "gitlab.com" => .Some("gitlab"),
+        "bitbucket.org" => .Some("bitbucket"),
+        "gist.github.com" => .Some("gist"),
+        "git.sr.ht" => .Some("sourcehut"),
+        _ => .None,
+    }
+}
+
+priv fn allowed_protocol(key: str, scheme: str) -> bool {
+    match scheme {
+        "git+ssh" | "https" => true,
+        "git+https" | "ssh" => key != "sourcehut",
+        "git" => key == "github" || key == "gist",
+        "http" => key == "github",
+        _ => false,
+    }
+}
+
+priv fn shortcut(key: str, user: Option<str>, project: str) -> str {
+    // `hosted-git-info` leaves the owner out of a gist shortcut.
+    if key == "gist" { return "gist:${project}" }
+    let .Some(owner) = user else { return "${key}:${project}" }
+    "${key}:${owner}/${project}"
+}
+
+/// `hosted-git-info` `fromUrl`: the shortcut without its committish, and the committish.
+priv fn hosted_git(spec: str) -> Option<(str, str)> {
+    if spec.is_empty() { return .None }
+    let candidate = if is_github_shorthand(spec) { "github:${spec}" } else { correct_protocol(spec) }
+    let colon = index_of(candidate, ':', 0)
+    if colon == candidate.len() { return .None }
+    let proto = lower(cut(candidate, 0, colon))
+    if proto == "github" || proto == "gitlab" || proto == "bitbucket" || proto == "gist" || proto == "sourcehut" {
+        return hosted_shortcut(proto, from_byte(candidate, colon + 1))
+    }
+    hosted_url(correct_scp(candidate))
+}
+
+/// `github:user/repo#ref` and its siblings.
+priv fn hosted_shortcut(proto: str, rest: str) -> Option<(str, str)> {
+    let hash = index_of(rest, '#', 0)
+    let path = cut(rest, 0, hash)
+    let raw_hash = if hash < rest.len() { from_byte(rest, hash + 1) } else { "" }
+    if path.starts_with("//") { return .None }
+    let name = if path.starts_with("/") { from_byte(path, 1) } else { path.clone() }
+    let at = index_of(name, '@', 0)
+    if at < name.len() { name = from_byte(name, at + 1) }
+    let user: Option<str> = .None
+    let project = name.clone()
+    if last_index_of(name, '/') is .Some(slash) {
+        let owner = decode_component(cut(name, 0, slash))?
+        if !owner.is_empty() { user = .Some(owner.clone()) }
+        project = from_byte(name, slash + 1)
+    }
+    let repo = strip_git(decode_component(project)?)
+    if repo.is_empty() || (proto != "gist" && user is .None) { return .None }
+    let committish = decode_component(raw_hash)?
+    .Some((shortcut(proto, user, repo), committish.clone()))
+}
+
+/// The `n`th path segment, empty when there is none.
+priv fn segment(segments: Vec<str>, n: u64) -> str { if n < segments.len() { segments[n].clone() } else { "" } }
+
+/// A web or SSH address of a hosted repository.
+priv fn hosted_url(address: str) -> Option<(str, str)> {
+    let url = parse_url(address)?
+    let key = host_key(lower(url.host))?
+    if !allowed_protocol(key, url.scheme) { return .None }
+    let path = if url.path.starts_with("/") { from_byte(url.path, 1) } else { url.path.clone() }
+    let hash = url.fragment.clone() ?? ""
+    let segments = parts(path, "/")
+    let user: Option<str> = .Some(segment(segments, 0))
+    let project = segment(segments, 1)
+    let committish = hash.clone()
+    if key == "github" {
+        let kind = segment(segments, 2)
+        if !kind.is_empty() {
+            if kind != "tree" { return .None }
+            committish = segment(segments, 3)
+        }
+    } else if key == "bitbucket" {
+        if segment(segments, 2) == "get" { return .None }
+    } else if key == "gitlab" {
+        if path.contains("/-/") || path.contains("/archive.tar.gz") { return .None }
+        let slash = last_index_of(path, '/')?
+        user = .Some(cut(path, 0, slash))
+        project = from_byte(path, slash + 1)
+    } else if key == "gist" {
+        if segment(segments, 2) == "raw" { return .None }
+        if project.is_empty() {
+            if segment(segments, 0).is_empty() { return .None }
+            user = .None
+            project = segment(segments, 0)
+        }
+    } else {
+        let aux = segment(segments, 2)
+        if !aux.is_empty() && aux != "tree" { return .None }
+    }
+    let repo = decode_component(strip_git(project))?
+    let owner: Option<str> = .None
+    if user is .Some(raw) {
+        if raw.is_empty() { return .None }
+        let found = decode_component(raw)?
+        owner = .Some(found.clone())
+    }
+    if repo.is_empty() { return .None }
+    let wanted = decode_component(committish)?
+    .Some((shortcut(key, owner, repo), wanted.clone()))
+}
+
+/// `fromURL` (`npm-package-arg/lib/npa.js:372-430`).
+priv fn from_url(name: Option<str>, raw: str) -> ParsedSpec {
+    if starts_ci(raw, "git+ssh://") {
+        let rest = from_byte(raw, 10)
+        let hash = index_of(rest, '#', 0)
+        let target = cut(rest, 0, hash)
+        let colon = index_of(target, ':', 0)
+        if colon > 0 && colon + 1 < target.len() {
+            let after = from_byte(target, colon + 1)
+            if !digits(cut(after, 0, index_of(after, '/', 0))) {
+                let committish = if hash < rest.len() { from_byte(rest, hash + 1) } else { "" }
+                if !valid_committish(committish) { return .Invalid }
+                return .Git(name.clone(), repository_identity(target), false)
+            }
+        }
+    }
+    let normalized = if starts_ci(raw, "git+file://") { raw.replace("\\", "/") } else { raw.clone() }
+    let .Some(url) = parse_url(normalized) else { return .Invalid }
+    let scheme = lower(url.scheme)
+    match scheme {
+        "git" | "git+http" | "git+https" | "git+rsync" | "git+ftp" | "git+file" | "git+ssh" => {
+            if !valid_committish(url.fragment.clone() ?? "") { return .Invalid }
+            let href = url.text.clone()
+            let fetch = cut(href, 0, index_of(href, '#', 0))
+            if starts_ci(fetch, "git+") { fetch = from_byte(fetch, 4) }
+            .Git(name.clone(), repository_identity(fetch), scheme == "git+file")
+        }
+        "http" | "https" => .Remote,
+        _ => .Invalid,
+    }
+}
+
+/// `gitRepositoryIdentity` (`plugin-source-document.ts:95-106`).
+priv fn repository_identity(fetch: str) -> str {
+    if fetch.is_empty() { return "" }
+    let spec = cut(fetch, 0, index_of(fetch, '#', 0))
+    if parse_url(spec) is .Some(url) && !url.host.is_empty() {
+        let path = url.path.clone()
+        while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+        return "${url.host}${strip_git(path)}"
+    }
+    let without = spec.clone()
+    if last_index_of(spec, '@') is .Some(at) { without = from_byte(spec, at + 1) }
+    let colon = index_of(without, ':', 0)
+    let host = cut(without, 0, colon)
+    if colon < without.len() && !host.is_empty() && !host.contains("/") {
+        let path = from_byte(without, colon + 1)
+        while path.starts_with("/") { path = from_byte(path, 1) }
+        return "${host}/${strip_git(path)}"
+    }
+    strip_git(spec)
+}

@@ -1,0 +1,193 @@
+/// Discovery loader proofs (`opencode/plugin-discovery-loaders.ts`). A selection is three-valued:
+/// `.Some(.Some(file))` the selected entrypoint, `.Some(.None)` provably nothing, `.None` uncertain.
+namespace cn.server.plugin_controls.discovery
+
+priv const MAX_CHILDREN: u64 = 256
+priv const EXTENSIONS: [str; 8] = [".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"]
+
+/// Whether a `relative` path leaves its base.
+pub fn escapes(style: cn.server.subagent_depth.node_path.Style, relative: str) -> bool {
+    let separator: str = if style is .Win32 { "..\\" } else { "../" }
+    relative == ".." || relative.starts_with(separator) || relative.starts_with("../") || style.is_absolute(relative)
+}
+
+priv fn extname(name: str) -> str {
+    let from: u64 = 0
+    for i in 0..name.len() { if name.byte(i) == '/' || name.byte(i) == '\\' { from = i + 1 } }
+    let i = name.len()
+    while i > from + 1 {
+        i -= 1
+        if name.byte(i) == '.' { return "${name[i..name.len()]}" }
+    }
+    ""
+}
+
+priv fn known_extension(extension: str) -> bool {
+    for found in EXTENSIONS { if found == extension { return true } }
+    false
+}
+
+pub fn discovery_entrypoint_shape(style: cn.server.subagent_depth.node_path.Style, child: str, file: str) -> bool {
+    let relative = style.relative(child, file)
+    if relative.is_empty() { return child.ends_with(".ts") || child.ends_with(".js") }
+    if escapes(style, relative) || relative.contains("/") || relative.contains("\\") { return false }
+    let extension = extname(relative)
+    if !known_extension(extension) { return false }
+    let stem = "${relative[0..relative.len() - extension.len()]}"
+    stem == "server" || stem == "index"
+}
+
+/// The `server.*`, else `index.*`, file a plugin folder loads.
+pub fn selected_entrypoint(directory: str) -> Option<Option<str>> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let names: Vec<str> = []
+    try { for entry in std.sys.Fs.list(directory)? { names.push(entry.name.clone()) } } catch { _ => return .None }
+    if names.len() > MAX_CHILDREN { return .None }
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    for base in ["server", "index"] {
+        let prefix = "${base}."
+        let found: Vec<str> = []
+        for name in names {
+            let folded = std.text.lower(name)
+            if folded == base || folded.starts_with(prefix) { found.push(name.clone()) }
+        }
+        if found.is_empty() { continue }
+        if found.len() > 1 { return .None }
+        let only = found[0].clone()
+        let extension = extname(only)
+        if only != "${base}${extension}" || !known_extension(extension) { return .None }
+        let file = std.path.join(directory, only)
+        try {
+            if !(std.sys.Fs.stat(file)?.kind is .File) { return .None }
+            let root = cn.server.fs_util.canonicalize(directory)?
+            let server = cn.server.fs_util.canonicalize(file)?
+            if escapes(style, style.relative(root, server)) { return .None }
+        } catch {
+            _ => return .None,
+        }
+        return .Some(.Some(file.clone()))
+    }
+    .Some(.None)
+}
+
+priv enum Found {
+    Missing
+    File
+    Dir
+    Other
+    Unreadable
+}
+
+priv fn found_at(path: str) -> Found needs { std.sys.Fs } {
+    try {
+        match std.sys.Fs.stat(path)?.kind {
+            .File => Found.File,
+            .Dir => Found.Dir,
+            _ => Found.Other,
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { Found.Missing } else { Found.Unreadable },
+    }
+}
+
+/// What a child of a `plugin` folder loads.
+pub fn discovery_entrypoint_of(child: str) -> Option<Option<str>> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    match found_at(child) {
+        .Missing => .Some(.None),
+        .Unreadable => .None,
+        .File => .Some(if child.ends_with(".ts") || child.ends_with(".js") { .Some(child.clone()) } else { .None }),
+        .Dir => selected_entrypoint(child),
+        .Other => .Some(.None),
+    }
+}
+
+/// What a configured local folder loads.
+pub fn declared_entrypoint_of(target: str) -> Option<Option<str>> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    match found_at(target) {
+        .Missing => .Some(.None),
+        .Unreadable => .None,
+        .Dir => selected_entrypoint(target),
+        _ => .Some(.None),
+    }
+}
+
+pub struct InventoryItem {
+    pub id: str,
+    pub service: str,
+    pub path: str,
+    pub real: str,
+}
+
+priv fn real_path(path: str) -> str needs { std.sys.Fs, cn.server.fs_util.Native } {
+    try { cn.server.fs_util.canonicalize(path)?.clone() } catch { _ => path.clone() }
+}
+
+pub fn resolve_inventory_item(id: str, service: str) -> InventoryItem
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    InventoryItem { id: id.clone(), service: service.clone(), path: service.clone(), real: real_path(service) }
+}
+
+/// The positions of the inventory entries that `entrypoint` reports.
+pub fn reporting_entries(entrypoint: str, inventory: Vec<InventoryItem>) -> Vec<u64>
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let real = real_path(entrypoint)
+    let out: Vec<u64> = []
+    for i in 0..inventory.len() {
+        if inventory[i].path == entrypoint || inventory[i].real == real { out.push(i) }
+    }
+    out
+}
+
+/// The plugin ids of every loader in the discovery folders, `None` when a folder cannot be read.
+pub fn discovery_loaders(folders: Vec<str>, inventory: Vec<InventoryItem>) -> Option<Vec<Vec<str>>>
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let loaders: Vec<Vec<str>> = []
+    for folder in folders {
+        let names: Vec<str> = []
+        let readable = true
+        try { for entry in std.sys.Fs.list(folder)? { names.push(entry.name.clone()) } } catch {
+            std.sys.IoError { kind, .. } => if !(kind is .NotFound | .NotDir) { readable = false },
+        }
+        if !readable { return .None }
+        if names.len() > MAX_CHILDREN { return .None }
+        for name in names {
+            let ids: Vec<str> = []
+            let .Some(selection) = discovery_entrypoint_of(std.path.join(folder, name)) else {
+                loaders.push(ids)
+                continue
+            }
+            let .Some(entrypoint) = selection else { continue }
+            for at in reporting_entries(entrypoint, inventory) {
+                let id = inventory[at].id.clone()
+                if !listed(ids, id) { ids.push(id.clone()) }
+            }
+            loaders.push(ids)
+        }
+    }
+    .Some(loaders)
+}
+
+priv fn listed(ids: Vec<str>, id: str) -> bool {
+    for found in ids { if found == id { return true } }
+    false
+}
+
+/// `fileURLToPath`: encoded separators and malformed escapes are refused.
+pub fn file_url_to_path(raw: str, style: cn.server.subagent_depth.node_path.Style) -> Option<str> {
+    let url = try { std.url.parse(raw)? } catch { _ => return .None }
+    if url.scheme != "file" || url.query is .Some(_) || url.fragment is .Some(_) { return .None }
+    let folded = std.text.lower(url.path)
+    if folded.contains("%2f") || (style is .Win32 && folded.contains("%5c")) { return .None }
+    let decoded = cn.server.plugin_controls.spec.decode_component(url.path)?
+    if decoded.contains("\u{0}") { return .None }
+    let remote = !url.host.is_empty() && std.text.lower(url.host) != "localhost"
+    if style is .Posix {
+        if remote { return .None }
+        return .Some(decoded.clone())
+    }
+    let path = decoded.replace("/", "\\")
+    if remote { return .Some("\\\\${url.host}${path}") }
+    if path.len() < 3 || path.byte(0) != '\\' || !std.text.is_ascii_alpha(path.byte(1)) || path.byte(2) != ':' {
+        return .None
+    }
+    .Some("${path[1..path.len()]}")
+}

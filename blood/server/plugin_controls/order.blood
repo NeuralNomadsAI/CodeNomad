@@ -1,0 +1,128 @@
+/// OpenCode's applied plugin order (`opencode/plugin-activation-order.ts`) and ID/collation rules.
+namespace cn.server.plugin_controls
+
+pub struct AppliedEntry {
+    pub document: u64,
+    pub entry_index: u64,
+    pub remove: bool,
+    pub target: str,
+    pub plugin_id: Option<str>,
+}
+
+pub struct AppliedSequence {
+    pub entries: Vec<AppliedEntry>,
+    pub start_ids: Vec<str>,
+}
+
+pub fn matches_selector(selector: str, plugin_id: str) -> bool {
+    if selector == "*" { return true }
+    if !selector.ends_with(".*") { return selector == plugin_id }
+    let n = selector.len() - 2
+    plugin_id.len() > n && plugin_id.byte(n) == '.' && plugin_id.starts_with("${selector[0..n]}")
+}
+
+priv fn defined_at_start(sequence: AppliedSequence, id: str) -> bool {
+    if id.starts_with("opencode.") { return true }
+    for start in sequence.start_ids { if start == id { return true } }
+    false
+}
+
+priv fn defines(entry: AppliedEntry, id: str) -> bool {
+    if entry.remove { return false }
+    let .Some(own) = entry.plugin_id else { return false }
+    own == id
+}
+
+/// Whether a verified definition of `id` precedes position `(document, entry_index)`.
+pub fn defined_before_if(sequence: AppliedSequence, id: str, document: u64, entry_index: u64,
+    verified: (AppliedEntry) -> bool) -> bool {
+    if defined_at_start(sequence, id) { return true }
+    for i in 0..sequence.entries.len() {
+        let before = sequence.entries[i].document < document
+            || (sequence.entries[i].document == document && sequence.entries[i].entry_index < entry_index)
+        if before && defines(sequence.entries[i], id) && verified(sequence.entries[i]) { return true }
+    }
+    false
+}
+
+/// The same, ignoring the entry at `exclude`.
+pub fn defined_before(sequence: AppliedSequence, id: str, document: u64, entry_index: u64,
+    exclude: Option<(u64, u64)>) -> bool {
+    let skip = exclude ?? (18_446_744_073_709_551_615, 0)
+    let (skip_document, skip_index) = skip
+    defined_before_if(sequence, id, document, entry_index,
+        { entry => entry.document != skip_document || entry.entry_index != skip_index })
+}
+
+/// Whether `id` is enabled after the documents up to `through` (inclusive).
+pub fn enabled_through(sequence: AppliedSequence, id: str, through: u64) -> bool {
+    let has_definition = false
+    for i in 0..sequence.entries.len() {
+        if sequence.entries[i].document <= through && defines(sequence.entries[i], id) { has_definition = true }
+    }
+    let defined = defined_at_start(sequence, id) || !has_definition
+    let enabled = defined
+    for i in 0..sequence.entries.len() {
+        if sequence.entries[i].document > through { continue }
+        if sequence.entries[i].remove {
+            if defined && matches_selector(sequence.entries[i].target, id) { enabled = false }
+        } else if defines(sequence.entries[i], id) {
+            defined = true
+            enabled = true
+        } else if defined && matches_selector(sequence.entries[i].target, id) {
+            enabled = true
+        }
+    }
+    enabled
+}
+
+pub fn valid_plugin_id(value: str) -> bool {
+    let units = std.utf16.utf8_to_utf16(value).len()
+    units >= 1 && units <= 256 && value == cn.server.subagent_depth.jsonc.js_trim(value)
+        && !value.starts_with("-") && !value.contains("*") && !has_control_character(value)
+}
+
+/// `[\u0000-\u001f\u007f-\u009f]`.
+pub fn has_control_character(value: str) -> bool {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 32 || b == 127 { return true }
+        if b == 0xc2 && i + 1 < value.len() && value.byte(i + 1) >= 0x80 && value.byte(i + 1) <= 0x9f { return true }
+    }
+    false
+}
+
+pub fn is_exact_selector(selector: str) -> bool {
+    selector != "*" && !selector.ends_with(".*") && valid_plugin_id(selector)
+}
+
+/// The root collation order of ASCII punctuation, before digits and letters.
+priv const PUNCTUATION: str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$"
+
+priv fn primary(b: u8) -> u64 {
+    for i in 0..PUNCTUATION.len() { if PUNCTUATION.byte(i) == b { return i } }
+    let n: u64 = b.to_u64()
+    if std.text.is_ascii_alpha(b) { return 1000 + (n | 32) }
+    if b >= '0' && b <= '9' { return 500 + n }
+    // Deliberate limit: non-ASCII sorts after the ASCII letters by code point, not by its base letter.
+    if b >= 128 { return 2000 + n }
+    n
+}
+
+/// `new Intl.Collator("en", { sensitivity: "variant" }).compare`, negative, zero or positive.
+pub fn control_id_cmp(left: str, right: str) -> i64 {
+    let shared = if left.len() < right.len() { left.len() } else { right.len() }
+    let case: i64 = 0
+    for i in 0..shared {
+        let a = left.byte(i)
+        let b = right.byte(i)
+        if a == b { continue }
+        let x = primary(a)
+        let y = primary(b)
+        if x != y { return if x < y { -1 } else { 1 } }
+        // Same letter: lowercase first, decided only if nothing else differs.
+        if case == 0 { case = if a > b { -1 } else { 1 } }
+    }
+    if left.len() != right.len() { return if left.len() < right.len() { -1 } else { 1 } }
+    case
+}

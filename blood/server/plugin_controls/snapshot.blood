@@ -1,0 +1,863 @@
+/// Snapshot and applied-order evaluation (`opencode/plugin-controls.ts`).
+namespace cn.server.plugin_controls.snapshot
+
+pub struct ControlLocation {
+    pub directory: str,
+    pub workspace_id: Option<str>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ConfigScope {
+    Global
+    Project
+    Other
+    Virtual
+}
+
+pub fn scope_name(scope: ConfigScope) -> str {
+    match scope {
+        .Global => "global",
+        .Project => "project",
+        .Other => "other",
+        .Virtual => "virtual",
+    }
+}
+
+pub enum RuntimeSource {
+    Builtin
+    Sdk
+    Local(str)
+    /// Target, version, revision, outdated, updating.
+    Package(str, Option<str>, Option<str>, bool, bool)
+}
+
+pub struct RuntimeEntry {
+    pub key: str,
+    pub id: Option<str>,
+    pub source: RuntimeSource,
+    pub server: bool,
+    pub tui: bool,
+    pub rpc: bool,
+    pub gui: bool,
+    pub failed: Option<str>,
+    pub reference: Option<str>,
+}
+
+pub struct ConfiguredRule {
+    pub selector: str,
+    pub enabled: bool,
+    pub scope: ConfigScope,
+    pub path: Option<str>,
+    pub order: u64,
+    pub entry_index: u64,
+}
+
+pub struct ConfiguredSource {
+    pub target: str,
+    pub scope: ConfigScope,
+    pub path: Option<str>,
+    pub entry_index: u64,
+    pub has_options: bool,
+    pub plugin_id: Option<str>,
+}
+
+/// `default`, `enabled` or `disabled`.
+@derive(Copy, Eq, Show)
+pub enum ScopeRuleState {
+    Default
+    Enabled
+    Disabled
+}
+
+pub struct ActivationControl {
+    pub id: str,
+    pub runtime: Option<RuntimeEntry>,
+    pub builtin: bool,
+    pub effective: ScopeRuleState,
+    pub global: ScopeRuleState,
+    pub project: ScopeRuleState,
+    pub controlling_rule: Option<ConfiguredRule>,
+    pub orphan: bool,
+}
+
+pub struct ControlTarget {
+    pub scope: str,
+    pub path: str,
+    pub exists: bool,
+    pub expected_revision: Option<str>,
+}
+
+pub struct Snapshot {
+    pub location: ControlLocation,
+    pub runtime: Vec<RuntimeEntry>,
+    pub rules: Vec<ConfiguredRule>,
+    pub sources: Vec<ConfiguredSource>,
+    pub controls: Vec<ActivationControl>,
+    pub targets: Vec<ControlTarget>,
+}
+
+pub struct ConfigDocumentView {
+    pub path: Option<str>,
+    pub scope: ConfigScope,
+    pub plugins: Vec<cn.server.plugin_controls.doc.PluginEntry>,
+    pub order: u64,
+}
+
+pub struct LocalIdentity {
+    pub id: str,
+    pub paths: Vec<str>,
+}
+
+pub struct PackageVersionInfo {
+    pub revision: str,
+    pub version: str,
+}
+
+pub struct ResolvedTarget {
+    pub project: bool,
+    pub path: str,
+    pub io_path: str,
+    pub exists: bool,
+}
+
+pub fn public_target(t: ResolvedTarget) -> ControlTarget {
+    ControlTarget {
+        scope: if t.project { "project" } else { "global" },
+        path: t.path.clone(),
+        exists: t.exists,
+        expected_revision: .None,
+    }
+}
+
+/// What one evaluation reads besides the plugin documents.
+pub struct EvalContext {
+    pub location: ControlLocation,
+    pub entries: Vec<std.json.Value>,
+    pub runtime: Vec<std.json.Value>,
+    pub style: cn.server.subagent_depth.node_path.Style,
+    pub global_dir: str,
+    pub targets: Vec<ResolvedTarget>,
+    pub package_versions: Map<str, PackageVersionInfo>,
+    pub existing_entrypoints: Option<Vec<str>>,
+    /// The plugin ids of each discovery loader; `None` when they could not be read.
+    pub discovery_loaders: Option<Vec<Vec<str>>>,
+    pub local_identities: Map<str, LocalIdentity>,
+}
+
+pub struct SnapshotBase {
+    pub runtime: Vec<RuntimeEntry>,
+    pub runtime_source_ids: Map<str, str>,
+    pub documents: Vec<ConfigDocumentView>,
+    /// The position of each document among the configuration entries.
+    pub source_orders: Vec<u64>,
+}
+
+pub struct Overlay {
+    pub service_path: str,
+    pub plugins: Vec<cn.server.plugin_controls.doc.PluginEntry>,
+    pub project: bool,
+}
+
+pub struct Evaluated {
+    pub snapshot: Snapshot,
+    pub sequence: cn.server.plugin_controls.AppliedSequence,
+    pub documents: Vec<ConfigDocumentView>,
+}
+
+priv fn contains(list: Vec<str>, value: str) -> bool {
+    for found in list { if found == value { return true } }
+    false
+}
+
+priv fn add(mut list: Vec<str>, value: str) { if !contains(list, value) { list.push(value.clone()) } }
+
+priv fn is_type(entry: std.json.Value, kind: str) -> bool {
+    cn.server.subagent_depth.rules.is_type(entry, kind)
+}
+
+priv fn path_of(entry: std.json.Value) -> Option<str> { cn.server.settings.text_of(entry, "path") }
+
+pub fn discovery_folders(entries: Vec<std.json.Value>, style: cn.server.subagent_depth.node_path.Style) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in entries {
+        if is_type(entry, "directory") && path_of(entry) is .Some(path) {
+            out.push(style.join(path, "plugin"))
+            out.push(style.join(path, "plugins"))
+        }
+    }
+    out
+}
+
+/// The direct child of a discovery folder that loads `file`.
+pub fn discovery_child(style: cn.server.subagent_depth.node_path.Style, folders: Vec<str>, file: str) -> Option<str> {
+    for folder in folders {
+        let relative = style.relative(folder, file)
+        if relative.is_empty() || cn.server.plugin_controls.discovery.escapes(style, relative) { continue }
+        let end: u64 = 0
+        while end < relative.len() && relative.byte(end) != '/' && relative.byte(end) != '\\' { end += 1 }
+        let child = style.join(folder, "${relative[0..end]}")
+        if cn.server.plugin_controls.discovery.discovery_entrypoint_shape(style, child, file) { return .Some(child) }
+    }
+    .None
+}
+
+pub fn configured_local_target(style: cn.server.subagent_depth.node_path.Style, location: str,
+    document: Option<str>, target: str) -> Option<str> {
+    if target.starts_with("file://") { return cn.server.plugin_controls.discovery.file_url_to_path(target, style) }
+    if target.starts_with("./") || target.starts_with("../") {
+        let base = if document is .Some(path) { style.dirname(path) } else { location.clone() }
+        return .Some(style.join(base, target))
+    }
+    if style.is_absolute(target) { .Some(target.clone()) } else { .None }
+}
+
+priv fn invalid_source() -> cn.server.subagent_depth.Fail {
+    cn.server.subagent_depth.refuse(503, "OpenCode returned an invalid plugin source")
+}
+
+priv fn invalid_inventory() -> cn.server.subagent_depth.Fail {
+    cn.server.subagent_depth.refuse(503, "OpenCode returned an invalid plugin inventory")
+}
+
+priv fn flag(v: std.json.Value, key: str) -> bool { cn.server.settings.at(v, key).as_bool() == .Some(true) }
+
+priv fn runtime_source(source: std.json.Value, versions: Map<str, PackageVersionInfo>) -> RuntimeSource
+    fails { cn.server.subagent_depth.Fail } {
+    match cn.server.settings.text_of(source, "type") ?? "" {
+        "builtin" => .Builtin,
+        "sdk" => .Sdk,
+        "local" => {
+            let path = cn.server.settings.text_of(source, "path") ?? ""
+            if path.is_empty() { fail invalid_source() }
+            .Local(path.clone())
+        }
+        "package" => {
+            let target = cn.server.settings.text_of(source, "target") ?? ""
+            if target.is_empty() { fail invalid_source() }
+            let raw = cn.server.settings.text_of(source, "version")
+            let revision = cn.server.plugin_controls.spec.git_plugin_revision(target, raw.clone())
+            let version = raw.clone()
+            if revision is .Some(commit) {
+                let short = "${commit[0..std.num.min(commit.len(), 7)]}"
+                if versions.lookup(target) is .Some(installed) && installed.revision == commit {
+                    version = .Some(installed.version.clone())
+                } else {
+                    version = .Some(short.clone())
+                }
+            }
+            .Package(target.clone(), version, revision, flag(source, "outdated"), flag(source, "updating"))
+        }
+        _ => fail invalid_source(),
+    }
+}
+
+priv fn source_detail(source: RuntimeSource) -> (str, str) {
+    match source {
+        .Builtin => ("builtin", "builtin"),
+        .Sdk => ("sdk", "sdk"),
+        .Local(path) => ("local", path.clone()),
+        .Package(target, _, _, _, _) => ("package", target.clone()),
+    }
+}
+
+priv fn runtime_entry(plugin: std.json.Value, index: u64, versions: Map<str, PackageVersionInfo>) -> RuntimeEntry
+    fails { cn.server.subagent_depth.Fail } {
+    let state = cn.server.settings.at(plugin, "state")
+    if !plugin.is_object() || !state.is_object() { fail invalid_inventory() }
+    let source = runtime_source(cn.server.settings.at(plugin, "source"), versions)?
+    let id: Option<str> = .None
+    if cn.server.settings.text_of(plugin, "id") is .Some(found) && cn.server.plugin_controls.valid_plugin_id(found) {
+        id = .Some(found.clone())
+    }
+    let features = cn.server.settings.at(plugin, "features")
+    let failed: Option<str> = .None
+    let reference: Option<str> = .None
+    let status = cn.server.settings.text_of(state, "status") ?? ""
+    if status == "failed" {
+        let .Some(error) = cn.server.settings.text_of(state, "error") else { fail invalid_inventory() }
+        failed = .Some(error.clone())
+        reference = cn.server.settings.text_of(state, "ref")
+    } else if status != "active" {
+        fail invalid_inventory()
+    }
+    let (kind, detail) = source_detail(source)
+    let key = if id is .Some(own) { own.clone() } else { "${kind}:${detail}:${index}" }
+    RuntimeEntry {
+        key, id, source,
+        server: flag(features, "server"), tui: flag(features, "tui"),
+        rpc: flag(features, "rpc"), gui: flag(features, "gui"),
+        failed, reference,
+    }
+}
+
+priv fn classify_scope(ctx: EvalContext, path: Option<str>) -> ConfigScope {
+    let .Some(found) = path else { return .Virtual }
+    let parent = ctx.style.dirname(found)
+    if ctx.style.same(parent, ctx.global_dir) { return .Global }
+    let root = if ctx.style.basename(parent) == ".opencode" { ctx.style.dirname(parent) } else { parent.clone() }
+    if ctx.style.contains(root, ctx.location.directory) { .Project } else { .Other }
+}
+
+/// `normalizePluginEntries`: what OpenCode reports, keeping only usable entries.
+pub fn normalize_plugin_entries(input: std.json.Value) -> Vec<cn.server.plugin_controls.doc.PluginEntry> {
+    let out: Vec<cn.server.plugin_controls.doc.PluginEntry> = []
+    if !input.is_array() { return out }
+    for entry in cn.server.settings.items_of(input) {
+        if entry.as_str() is .Some(text) {
+            out.push(cn.server.plugin_controls.doc.PluginEntry { target: text.clone(), text: true, options: .None })
+        } else if cn.server.settings.text_of(entry, "package") is .Some(package) {
+            let options: Option<std.json.Value> = .None
+            let found = cn.server.settings.at(entry, "options")
+            if found.is_object() { options = .Some(found.clone()) }
+            out.push(cn.server.plugin_controls.doc.PluginEntry { target: package.clone(), text: false, options })
+        }
+    }
+    out
+}
+
+/// The `document` entries in order, and each one's position among all entries.
+pub fn config_documents(ctx: EvalContext) -> (Vec<ConfigDocumentView>, Vec<u64>) {
+    let documents: Vec<ConfigDocumentView> = []
+    let orders: Vec<u64> = []
+    for i in 0..ctx.entries.len() {
+        if !is_type(ctx.entries[i], "document") { continue }
+        let path = path_of(ctx.entries[i])
+        let scope = classify_scope(ctx, path.clone())
+        let info = cn.server.settings.at(ctx.entries[i], "info")
+        documents.push(ConfigDocumentView {
+            path, scope,
+            plugins: normalize_plugin_entries(cn.server.settings.at(info, "plugins")),
+            order: documents.len(),
+        })
+        orders.push(i)
+    }
+    (documents, orders)
+}
+
+pub fn snapshot_base(ctx: EvalContext) -> SnapshotBase fails { cn.server.subagent_depth.Fail } {
+    let runtime: Vec<RuntimeEntry> = []
+    for i in 0..ctx.runtime.len() { runtime.push(runtime_entry(ctx.runtime[i], i, ctx.package_versions)?) }
+    let ids: Map<str, str> = []
+    for entry in runtime {
+        let .Some(id) = entry.id else { continue }
+        if entry.source is .Package(target, _, _, _, _) { ids.insert(target.clone(), id.clone()) }
+    }
+    let (documents, source_orders) = config_documents(ctx)
+    SnapshotBase { runtime, runtime_source_ids: ids, documents, source_orders }
+}
+
+priv fn overlaid(ctx: EvalContext, path: Option<str>, overlay: Overlay) -> bool {
+    let .Some(found) = path else { return false }
+    ctx.style.same(found, overlay.service_path)
+}
+
+priv fn overlay_view(overlay: Overlay, path: Option<str>, order: u64) -> ConfigDocumentView {
+    ConfigDocumentView {
+        path: path.clone(),
+        scope: if overlay.project { .Project } else { .Global },
+        plugins: overlay.plugins.clone(),
+        order,
+    }
+}
+
+/// The documents as they would be with `overlay` written.
+priv fn apply_overlay(base: SnapshotBase, ctx: EvalContext, overlay: Overlay) -> Vec<ConfigDocumentView> {
+    let present = false
+    for i in 0..base.documents.len() {
+        if overlaid(ctx, base.documents[i].path.clone(), overlay) { present = true }
+    }
+    let out: Vec<ConfigDocumentView> = []
+    if present {
+        for i in 0..base.documents.len() {
+            if overlaid(ctx, base.documents[i].path.clone(), overlay) {
+                out.push(overlay_view(overlay, base.documents[i].path.clone(), base.documents[i].order))
+            } else {
+                out.push(base.documents[i].clone())
+            }
+        }
+        return out
+    }
+    let directory = ctx.style.dirname(overlay.service_path)
+    let own: Option<u64> = .None
+    let physical: Option<u64> = .None
+    for i in 0..ctx.entries.len() {
+        if is_type(ctx.entries[i], "directory") && path_of(ctx.entries[i]) is .Some(path)
+            && ctx.style.same(path, directory) {
+            own = .Some(i)
+        }
+        if path_of(ctx.entries[i]) is .Some(_) { physical = .Some(i) }
+    }
+    // Before its own directory entry, otherwise after the last entry that has a path.
+    let limit: u64 = if own is .Some(at) { at } else if physical is .Some(at) { at + 1 } else { 0 }
+    let insert: u64 = 0
+    for order in base.source_orders { if order < limit { insert += 1 } }
+    for i in 0..insert { out.push(base.documents[i].clone()) }
+    out.push(overlay_view(overlay, .Some(overlay.service_path.clone()), insert))
+    for i in insert..base.documents.len() {
+        let shifted = base.documents[i].clone()
+        shifted.order += 1
+        out.push(shifted)
+    }
+    out
+}
+
+priv fn configured_id(ctx: EvalContext, document: Option<str>, target: str, direct: Map<str, str>) -> Option<str> {
+    let local = configured_local_target(ctx.style, ctx.location.directory, document, target)
+    let .Some(path) = local else { return direct.lookup(target) }
+    let identity = ctx.local_identities.lookup(path)?
+    .Some(identity.id.clone())
+}
+
+priv fn identities_overlap(a: Vec<str>, target: str) -> bool {
+    for key in cn.server.plugin_controls.spec.plugin_package_identities(target) {
+        if contains(a, key) { return true }
+    }
+    false
+}
+
+/// Whether something other than source `except` could still load `id`.
+pub fn another_loader(ctx: EvalContext, sources: Vec<ConfiguredSource>, runtime: Vec<RuntimeEntry>, id: str,
+    except: Option<u64>) -> bool {
+    let has = false
+    let target = ""
+    let identities: Vec<str> = []
+    let local: Option<str> = .None
+    if except is .Some(at) && at < sources.len() {
+        has = true
+        target = sources[at].target.clone()
+        identities = cn.server.plugin_controls.spec.plugin_package_identities(target)
+        local = configured_local_target(ctx.style, ctx.location.directory, sources[at].path.clone(), target)
+    }
+    for i in 0..sources.len() {
+        if except == .Some(i) { continue }
+        let .Some(other) = sources[i].plugin_id else { return true }
+        if other == id || (has && (sources[i].target == target || identities_overlap(identities, sources[i].target))) {
+            return true
+        }
+    }
+    for entry in runtime {
+        let .Some(own) = entry.id else { continue }
+        if own == id && !(has && accounted(ctx, entry.source, target, local.clone())) { return true }
+    }
+    let .Some(loaders) = ctx.discovery_loaders else { return true }
+    for i in 0..loaders.len() {
+        if loaders[i].is_empty() || contains(loaders[i], id) { return true }
+    }
+    false
+}
+
+/// Whether the runtime entry is the one the excluded source loads.
+priv fn accounted(ctx: EvalContext, source: RuntimeSource, target: str, local: Option<str>) -> bool {
+    match source {
+        .Package(found, _, _, _, _) => found == target,
+        .Local(path) => {
+            let .Some(wanted) = local else { return false }
+            let .Some(identity) = ctx.local_identities.lookup(wanted) else { return false }
+            contains(identity.paths, path)
+        }
+        _ => false,
+    }
+}
+
+priv fn state_of(rules: Vec<ConfiguredRule>, id: str, scope: Option<ConfigScope>) -> (ScopeRuleState, Option<u64>) {
+    let i = rules.len()
+    while i > 0 {
+        i -= 1
+        let scoped = if scope is .Some(wanted) { rules[i].scope == wanted } else { true }
+        if scoped && cn.server.plugin_controls.matches_selector(rules[i].selector, id) {
+            let state: ScopeRuleState = if rules[i].enabled { .Enabled } else { .Disabled }
+            return (state, .Some(i))
+        }
+    }
+    (.Default, .None)
+}
+
+priv fn disabled_by_rule(rules: Vec<ConfiguredRule>, id: str) -> bool {
+    for i in 0..rules.len() {
+        if !rules[i].enabled && cn.server.plugin_controls.matches_selector(rules[i].selector, id) { return true }
+    }
+    false
+}
+
+priv fn rule_in(document: ConfigDocumentView, selector: str, enabled: bool, entry_index: u64) -> ConfiguredRule {
+    ConfiguredRule {
+        selector: selector.clone(), enabled, scope: document.scope,
+        path: document.path.clone(), order: document.order, entry_index,
+    }
+}
+
+priv fn applied_in(document: ConfigDocumentView, entry_index: u64, remove: bool, target: str, plugin_id: Option<str>)
+    -> cn.server.plugin_controls.AppliedEntry {
+    cn.server.plugin_controls.AppliedEntry {
+        document: document.order, entry_index, remove, target: target.clone(), plugin_id: plugin_id.clone(),
+    }
+}
+
+/// What OpenCode's ordered `plugins` entries add up to.
+priv struct Walk {
+    known: Vec<str>,
+    declared: Vec<str>,
+    reported: Vec<str>,
+    rules: Vec<ConfiguredRule>,
+    sources: Vec<ConfiguredSource>,
+    applied: Vec<cn.server.plugin_controls.AppliedEntry>,
+}
+
+/// A later mention of a known definition selects it instead of declaring it again.
+priv fn selects_known(walk: Walk, target: str, id: Option<str>) -> bool {
+    let first = (id is .Some(_) || contains(walk.reported, target)) && !contains(walk.declared, target)
+    !first && contains(walk.known, target)
+}
+
+priv fn declare(mut walk: Walk, document: ConfigDocumentView, entry_index: u64, target: str, has_options: bool,
+    id: Option<str>) {
+    walk.sources.push(ConfiguredSource {
+        target: target.clone(), scope: document.scope, path: document.path.clone(),
+        entry_index, has_options, plugin_id: id.clone(),
+    })
+}
+
+priv fn reenable(mut walk: Walk, document: ConfigDocumentView, entry_index: u64, id: Option<str>) {
+    let .Some(own) = id else { return }
+    if disabled_by_rule(walk.rules, own) { walk.rules.push(rule_in(document, own, true, entry_index)) }
+}
+
+priv fn walk_entry(mut walk: Walk, ctx: EvalContext, base: SnapshotBase, document: ConfigDocumentView,
+    entry_index: u64) {
+    let target = document.plugins[entry_index].target.clone()
+    if !document.plugins[entry_index].text {
+        let id = configured_id(ctx, document.path.clone(), target, base.runtime_source_ids)
+        walk.applied.push(applied_in(document, entry_index, false, target, id.clone()))
+        let has_options = if document.plugins[entry_index].options is .Some(_) { true } else { false }
+        declare(mut walk, document, entry_index, target, has_options, id.clone())
+        if target.starts_with("opencode.") || selects_known(walk, target, id.clone()) {
+            walk.rules.push(rule_in(document, target, true, entry_index))
+        } else {
+            reenable(mut walk, document, entry_index, id.clone())
+        }
+        add(mut walk.declared, target)
+        if id is .Some(own) { add(mut walk.known, own) }
+        return
+    }
+    if target.starts_with("-") {
+        let selector = "${target[1..target.len()]}"
+        walk.applied.push(applied_in(document, entry_index, true, selector, .None))
+        walk.rules.push(rule_in(document, selector, false, entry_index))
+        return
+    }
+    let id = configured_id(ctx, document.path.clone(), target, base.runtime_source_ids)
+    let selects = target == "*" || target.ends_with(".*") || target.starts_with("opencode.")
+        || selects_known(walk, target, id.clone())
+    if selects {
+        walk.applied.push(applied_in(document, entry_index, false, target, .None))
+        walk.rules.push(rule_in(document, target, true, entry_index))
+        return
+    }
+    walk.applied.push(applied_in(document, entry_index, false, target, id.clone()))
+    declare(mut walk, document, entry_index, target, false, id.clone())
+    add(mut walk.declared, target)
+    reenable(mut walk, document, entry_index, id.clone())
+    if id is .Some(own) { add(mut walk.known, own) }
+}
+
+pub fn evaluate_documents(base: SnapshotBase, ctx: EvalContext, overlay: Option<Overlay>) -> Evaluated {
+    let documents = if overlay is .Some(found) { apply_overlay(base, ctx, found) } else { base.documents.clone() }
+    let discovery = discovery_folders(ctx.entries, ctx.style)
+    let start_ids: Vec<str> = []
+    let reported: Vec<str> = []
+    for entry in base.runtime {
+        if entry.source is .Package(target, _, _, _, _) { add(mut reported, target) }
+        let .Some(id) = entry.id else { continue }
+        let at_start = match entry.source {
+            .Builtin => true,
+            .Sdk => true,
+            .Local(path) => discovery_child(ctx.style, discovery, path) is .Some(_) && entrypoint_exists(ctx, path),
+            .Package(_, _, _, _, _) => false,
+        }
+        if at_start { add(mut start_ids, id) }
+    }
+    let walk = Walk {
+        known: start_ids.clone(), declared: [], reported,
+        rules: [], sources: [], applied: [],
+    }
+    for i in 0..documents.len() {
+        for entry_index in 0..documents[i].plugins.len() {
+            walk_entry(mut walk, ctx, base, documents[i], entry_index)
+        }
+    }
+
+    let ids: Vec<str> = []
+    for entry in base.runtime {
+        let .Some(id) = entry.id else { continue }
+        if cn.server.plugin_controls.valid_plugin_id(id) { insert_sorted(mut ids, id) }
+    }
+    for i in 0..walk.rules.len() {
+        if cn.server.plugin_controls.is_exact_selector(walk.rules[i].selector) {
+            insert_sorted(mut ids, walk.rules[i].selector)
+        }
+    }
+
+    let controls: Vec<ActivationControl> = []
+    for id in ids { controls.push(control_of(ctx, base, walk.rules, walk.sources, id)) }
+    let targets: Vec<ControlTarget> = []
+    for i in 0..ctx.targets.len() { targets.push(public_target(ctx.targets[i])) }
+    Evaluated {
+        snapshot: Snapshot {
+            location: ctx.location.clone(), runtime: base.runtime.clone(),
+            rules: walk.rules.clone(), sources: walk.sources.clone(), controls, targets,
+        },
+        sequence: cn.server.plugin_controls.AppliedSequence { entries: walk.applied.clone(), start_ids },
+        documents,
+    }
+}
+
+priv fn entrypoint_exists(ctx: EvalContext, path: str) -> bool {
+    let .Some(existing) = ctx.existing_entrypoints else { return true }
+    contains(existing, path)
+}
+
+priv fn insert_sorted(mut ids: Vec<str>, id: str) {
+    if contains(ids, id) { return }
+    let out: Vec<str> = []
+    let placed = false
+    for found in ids {
+        if !placed && cn.server.plugin_controls.control_id_cmp(id, found) < 0 {
+            out.push(id.clone())
+            placed = true
+        }
+        out.push(found.clone())
+    }
+    if !placed { out.push(id.clone()) }
+    ids = move out
+}
+
+priv fn control_of(ctx: EvalContext, base: SnapshotBase, rules: Vec<ConfiguredRule>, sources: Vec<ConfiguredSource>,
+    id: str) -> ActivationControl {
+    let (effective, controlling) = state_of(rules, id, .None)
+    let (global, _) = state_of(rules, id, .Some(.Global))
+    let (project, _) = state_of(rules, id, .Some(.Project))
+    let runtime: Option<RuntimeEntry> = .None
+    let builtin = id.starts_with("opencode.")
+    for entry in base.runtime {
+        let .Some(own) = entry.id else { continue }
+        if own != id { continue }
+        if runtime is .None {
+            if entry.source is .Builtin { builtin = true }
+            runtime = .Some(entry.clone())
+        }
+    }
+    let orphan = runtime is .None && !builtin && !another_loader(ctx, sources, base.runtime, id, .None)
+    let rule: Option<ConfiguredRule> = .None
+    if controlling is .Some(at) { rule = .Some(rules[at].clone()) }
+    ActivationControl {
+        id: id.clone(), runtime, builtin, effective, global, project, controlling_rule: rule, orphan,
+    }
+}
+
+priv fn entries_equal(a: cn.server.plugin_controls.doc.PluginEntry, b: cn.server.plugin_controls.doc.PluginEntry)
+    -> bool {
+    if a.target != b.target || a.text != b.text { return false }
+    let left: str = if a.options is .Some(value) { value.encode() } else { "" }
+    let right: str = if b.options is .Some(value) { value.encode() } else { "" }
+    left == right
+}
+
+/// `mutationTargetPlugins`: what OpenCode read from the file, plus the rules just appended to it, and
+/// whether leaving the file as it is would change nothing.
+pub fn mutation_target_plugins(documents: Vec<ConfigDocumentView>, style: cn.server.subagent_depth.node_path.Style,
+    service_path: str, raw: Vec<cn.server.plugin_controls.doc.PluginEntry>, authorized: Vec<str>)
+    -> (Vec<cn.server.plugin_controls.doc.PluginEntry>, bool) {
+    let normalized: Vec<cn.server.plugin_controls.doc.PluginEntry> = []
+    let i = documents.len()
+    while i > 0 {
+        i -= 1
+        let .Some(path) = documents[i].path else { continue }
+        if !style.same(path, service_path) { continue }
+        normalized = documents[i].plugins.clone()
+        break
+    }
+    let safe = true
+    for k in 0..raw.len() {
+        if cn.server.plugin_controls.doc.contains_config_variable_entry(raw[k]) { safe = false }
+    }
+    let at: u64 = 0
+    let pending: Vec<cn.server.plugin_controls.doc.PluginEntry> = []
+    for k in 0..raw.len() {
+        if cn.server.plugin_controls.doc.contains_config_variable_entry(raw[k]) {
+            if at < normalized.len() { at += 1 }
+            continue
+        }
+        if at < normalized.len() {
+            if entries_equal(raw[k], normalized[at]) { at += 1 } else { safe = false }
+            continue
+        }
+        if !raw[k].text {
+            safe = false
+            continue
+        }
+        let s = raw[k].target.clone()
+        let selector = if s.starts_with("-") { "${s[1..s.len()]}" } else { s.clone() }
+        let known = false
+        for id in authorized { if cn.server.plugin_controls.matches_selector(selector, id) { known = true } }
+        if selector.is_empty() || !known {
+            safe = false
+            continue
+        }
+        pending.push(raw[k].clone())
+    }
+    let complete = at == normalized.len()
+    let plugins = normalized.clone()
+    for entry in pending { plugins.push(entry.clone()) }
+    (plugins, safe && complete)
+}
+
+/// `replaceableRuleIndexes`: the exact rules for `plugin_id` that a new rule may replace.
+pub fn replaceable_rule_indexes(raw: Vec<cn.server.plugin_controls.doc.PluginEntry>,
+    projected: Vec<cn.server.plugin_controls.doc.PluginEntry>, snapshot: Snapshot, service_path: str,
+    project: bool, plugin_id: str, style: cn.server.subagent_depth.node_path.Style) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if raw.len() != projected.len() { return out }
+    for i in 0..raw.len() { if !entries_equal(raw[i], projected[i]) { return out } }
+    let scope: ConfigScope = if project { .Project } else { .Global }
+    let disable = "-${plugin_id}"
+    for index in 0..raw.len() {
+        if !raw[index].text || (raw[index].target != plugin_id && raw[index].target != disable) { continue }
+        let source = false
+        for i in 0..snapshot.sources.len() {
+            if snapshot.sources[i].scope == scope && snapshot.sources[i].entry_index == index
+                && snapshot.sources[i].path is .Some(path) && style.same(path, service_path) { source = true }
+        }
+        if !source { out.push(index) }
+    }
+    out
+}
+
+priv fn put_text(mut out: std.json.Value, key: str, value: str) {
+    cn.server.settings.put(mut out, key, cn.server.settings.jstr(value))
+}
+
+priv fn put_some(mut out: std.json.Value, key: str, value: Option<str>) {
+    if value is .Some(found) { put_text(mut out, key, found) }
+}
+
+priv fn put_flag(mut out: std.json.Value, key: str, value: bool) {
+    cn.server.settings.put(mut out, key, cn.server.settings.jbool(value))
+}
+
+priv fn put_number(mut out: std.json.Value, key: str, value: u64) {
+    cn.server.settings.put(mut out, key, cn.server.settings.json("${value}"))
+}
+
+priv fn true_flag(mut out: std.json.Value, key: str, value: bool) { if value { put_flag(mut out, key, true) } }
+
+priv fn runtime_json(entry: RuntimeEntry) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    put_text(mut out, "key", entry.key)
+    put_some(mut out, "id", entry.id.clone())
+    let source = cn.server.settings.obj()
+    let (kind, _) = source_detail(entry.source)
+    put_text(mut source, "type", kind)
+    match entry.source {
+        .Local(path) => put_text(mut source, "path", path),
+        .Package(target, version, revision, outdated, updating) => {
+            put_text(mut source, "target", target)
+            put_some(mut source, "version", version.clone())
+            put_some(mut source, "revision", revision.clone())
+            true_flag(mut source, "outdated", outdated)
+            true_flag(mut source, "updating", updating)
+        }
+        _ => {}
+    }
+    cn.server.settings.put(mut out, "source", source)
+    let features = cn.server.settings.obj()
+    true_flag(mut features, "server", entry.server)
+    true_flag(mut features, "tui", entry.tui)
+    true_flag(mut features, "rpc", entry.rpc)
+    true_flag(mut features, "gui", entry.gui)
+    cn.server.settings.put(mut out, "features", features)
+    let state = cn.server.settings.obj()
+    if entry.failed is .Some(error) {
+        put_text(mut state, "status", "failed")
+        put_text(mut state, "error", error)
+        put_some(mut state, "ref", entry.reference.clone())
+    } else {
+        put_text(mut state, "status", "active")
+    }
+    cn.server.settings.put(mut out, "state", state)
+    out
+}
+
+priv fn rule_json(rule: ConfiguredRule) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    put_text(mut out, "selector", rule.selector)
+    put_flag(mut out, "enabled", rule.enabled)
+    put_text(mut out, "scope", scope_name(rule.scope))
+    put_some(mut out, "path", rule.path.clone())
+    put_number(mut out, "order", rule.order)
+    put_number(mut out, "entryIndex", rule.entry_index)
+    out
+}
+
+priv fn state_name(state: ScopeRuleState) -> str {
+    match state {
+        .Default => "default",
+        .Enabled => "enabled",
+        .Disabled => "disabled",
+    }
+}
+
+/// The wire shape of `GET /api/workspaces/:id/plugin-controls`.
+pub fn snapshot_json(s: Snapshot) -> std.json.Value {
+    let location = cn.server.settings.obj()
+    put_text(mut location, "directory", s.location.directory)
+    put_some(mut location, "workspaceID", s.location.workspace_id.clone())
+    let runtime: Vec<std.json.Value> = []
+    for entry in s.runtime { runtime.push(runtime_json(entry)) }
+    let rules: Vec<std.json.Value> = []
+    for i in 0..s.rules.len() { rules.push(rule_json(s.rules[i])) }
+    let sources: Vec<std.json.Value> = []
+    for source in s.sources {
+        let row = cn.server.settings.obj()
+        put_text(mut row, "target", source.target)
+        put_text(mut row, "scope", scope_name(source.scope))
+        put_some(mut row, "path", source.path.clone())
+        put_number(mut row, "entryIndex", source.entry_index)
+        put_flag(mut row, "hasOptions", source.has_options)
+        put_some(mut row, "pluginId", source.plugin_id.clone())
+        sources.push(row)
+    }
+    let configured = cn.server.settings.obj()
+    cn.server.settings.put(mut configured, "rules", cn.server.settings.jlist(rules))
+    cn.server.settings.put(mut configured, "sources", cn.server.settings.jlist(sources))
+    let controls: Vec<std.json.Value> = []
+    for control in s.controls {
+        let row = cn.server.settings.obj()
+        put_text(mut row, "id", control.id)
+        if control.runtime is .Some(entry) { cn.server.settings.put(mut row, "runtime", runtime_json(entry)) }
+        put_flag(mut row, "builtin", control.builtin)
+        put_text(mut row, "effective", state_name(control.effective))
+        put_text(mut row, "global", state_name(control.global))
+        put_text(mut row, "project", state_name(control.project))
+        if control.controlling_rule is .Some(rule) {
+            cn.server.settings.put(mut row, "controllingRule", rule_json(rule))
+        }
+        true_flag(mut row, "orphan", control.orphan)
+        controls.push(row)
+    }
+    let targets: Vec<std.json.Value> = []
+    for target in s.targets {
+        let row = cn.server.settings.obj()
+        put_text(mut row, "scope", target.scope)
+        put_text(mut row, "path", target.path)
+        put_flag(mut row, "exists", target.exists)
+        put_some(mut row, "expectedRevision", target.expected_revision.clone())
+        targets.push(row)
+    }
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "location", location)
+    cn.server.settings.put(mut out, "runtime", cn.server.settings.jlist(runtime))
+    cn.server.settings.put(mut out, "configured", configured)
+    cn.server.settings.put(mut out, "controls", cn.server.settings.jlist(controls))
+    cn.server.settings.put(mut out, "targets", cn.server.settings.jlist(targets))
+    out
+}

@@ -1,1 +1,6 @@
-- `plugin_controls` (catalog, discovery, pinning, engine and routes) is not ported.
+- Not routed: `routes.blood` needs a live `subagent_depth.Host` and `engine.Connection` (OpenCode client, workspace ownership).
+- The integration catalog is validated and matched, not fetched or persisted: `post_source` takes it as an argument.
+- A write checks the connection identity, not a revoked principal or a replaced workspace. The 20 s add deadline is checked between steps; OpenCode reads are not cancelled.
+- A body string with an unpaired surrogate fails JSON parsing (400) instead of answering 403 or 409.
+- Plugin ids outside ASCII sort by code point, not by the English collator.
+- Only part of the Rust HTTP suite (`tests_http/`) is ported.

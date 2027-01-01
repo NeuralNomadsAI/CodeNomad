@@ -1,0 +1,58 @@
+namespace cn.server.plugin_controls.spec
+
+priv fn share_identity(a: str, b: str) -> bool {
+    let other = plugin_package_identities(b)
+    for key in plugin_package_identities(a) {
+        for found in other { if found == key { return true } }
+    }
+    false
+}
+
+test "specs are accepted and refused as the reference does" {
+    for spec in ["foo", "@scope/pkg", "@scope/pkg@^1.2.0", "foo@latest", "foo@1.2.3", "bar@npm:foo@1",
+        "plugin@NPM:other@1", "github:user/repo", "user/repo#v1",
+        "github:NeuralNomadsAI/opencode-integrations#fixture-v0.1.0::path:/integrations/fixture",
+        "git+https://github.com/user/repo.git#v1", "git+ssh://git@example.com/x.git", "foo@>=1 <2", "foo@^1 || ^2",
+        "pkg@>=1.0.0 ||", "pkg@garbage ||", "pkg@>=1.0.0 garbage", "pkg@1.2.3+build.1", "gist:alice/123456"] {
+        std.test.assert_eq(spec, validate_plugin_source_spec(spec) is .None, true)
+    }
+    for spec in ["./plugin", "../plugin", "/abs/plugin", "~/plugin", "C:\\plugin", "\\\\server\\share\\plugin",
+        "file:../plugin", "git+file:///tmp/repo", "plugin.tgz", "foo@plugin.tar.gz", "foo@a/b/c"] {
+        let found = validate_plugin_source_spec(spec)
+        std.test.assert_eq(spec, found is .Some(e) && e.code == .LocalPath, true)
+    }
+    for spec in ["plugin@tag%", "pkg@1.2.3+%", "pkg@V1.2.3 garbage", "github:org/repo#main::other",
+        "github:org/repo#main::semver:^1.0.0", "github:org/repo#path:/a::path:/b", "https://example.com/plugin.tgz",
+        "foo@{env:VERSION}", "{file:./spec}", "foo\u{7}", "foo@1\n", "foo@\t1", " foo", "foo ", "a b",
+        "foo@1\u{2028}x", "github:u/r#v1\u{202e}", "foo@1\u{a0}", "plügin", ""] {
+        let found = validate_plugin_source_spec(spec)
+        std.test.assert_eq(spec, found is .Some(e) && e.code == .InvalidSpec, true)
+    }
+    for spec in ["-foo", "foo.*", "*", "opencode.builtin"] {
+        let found = validate_plugin_source_spec(spec)
+        std.test.assert_eq(spec, found is .Some(e) && e.code == .PluginId, true)
+    }
+}
+
+test "a package keeps one identity across spec spellings" {
+    for (a, b) in [("foo", "foo@1.2.3"), ("foo@^1", "foo@next"), ("Foo", "foo@2"), ("bar@npm:foo@1", "foo"),
+        ("bar@npm:foo@1", "bar@3"), ("plugin@NPM:other@1", "other@2"), ("gist:alice/123456", "gist:123456"),
+        ("gist:alice/123456", "https://gist.github.com/alice/123456"), ("pkg@garbage ||", "pkg@1.0.0"),
+        ("github:user/repo", "git+https://github.com/user/repo.git#v2"),
+        ("user/repo#main", "git+ssh://git@github.com/user/repo.git"),
+        ("git+https://example.com/a/b.git", "git+ssh://git@example.com:2222/a/b.git#v1"),
+        ("git+https://Example.com/a/b", "git+ssh://git@example.com:a/b.git")] {
+        std.test.assert_eq(a, share_identity(a, b), true)
+    }
+    for (a, b) in [("git+https://example.com/a/b.git", "git+https://example.com/a/c.git"), ("foo", "foobar"),
+        ("@a/foo", "@b/foo")] {
+        std.test.assert_eq(a, share_identity(a, b), false)
+    }
+    assert registry_package_name("plugin@NPM:other@1") == .Some("other")
+    assert plugin_package_identities("./local").is_empty()
+    assert plugin_package_identities("github:org/repo#main::other").is_empty()
+    let revision = "a".repeat(40)
+    assert git_plugin_revision("github:user/repo", .Some(revision.clone())) == .Some(revision.clone())
+    assert git_plugin_revision("foo@1.2.3", .Some(revision)) is .None
+    assert git_plugin_revision("github:user/repo", .Some("1.2.3")) is .None
+}

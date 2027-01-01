@@ -1,0 +1,34 @@
+namespace cn.server.plugin_controls.discovery
+
+test "file URLs are decoded as fileURLToPath does" {
+    for raw in ["file:///tmp/a%2Fb", "file:///tmp/a%2fb", "file:///tmp/a%zzb", "file:///tmp/a%2"] {
+        std.test.assert_eq(raw, file_url_to_path(raw, .Posix) is .None, true)
+    }
+    assert file_url_to_path("file:///tmp/a%20b", .Posix) == .Some("/tmp/a b")
+    assert file_url_to_path("file:///C:/a%5Cb", .Win32) is .None
+    assert file_url_to_path("file:///C:/a/b", .Win32) == .Some("C:\\a\\b")
+}
+
+test "a plugin folder loads server before index, and neither when ambiguous" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("discovery")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?
+        assert selected_entrypoint(base) is .Some(none) && none is .None
+        std.sys.write_text(std.path.join(base, "index.ts"), "")?
+        assert selected_entrypoint(base) == .Some(.Some(std.path.join(base, "index.ts")))
+        std.sys.write_text(std.path.join(base, "server.js"), "")?
+        assert selected_entrypoint(base) == .Some(.Some(std.path.join(base, "server.js")))
+        let second = std.path.join(base, "server.ts")
+        std.sys.write_text(second, "")?
+        assert selected_entrypoint(base) is .None
+        assert discovery_entrypoint_of(second) == .Some(.Some(second.clone()))
+        let readme = std.path.join(base, "readme.md")
+        std.sys.write_text(readme, "")?
+        assert discovery_entrypoint_of(readme) is .Some(nothing) && nothing is .None
+    }
+    assert discovery_entrypoint_shape(.Posix, "/g/plugins/a.ts", "/g/plugins/a.ts")
+    assert discovery_entrypoint_shape(.Posix, "/g/plugins/dir", "/g/plugins/dir/server.mjs")
+    assert !discovery_entrypoint_shape(.Posix, "/g/plugins/dir", "/g/plugins/dir/sub/server.mjs")
+    assert escapes(.Posix, "../outside")
+}
