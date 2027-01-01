@@ -53,7 +53,7 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 
 ## Differences in answers that succeed
 
-- `GET api/meta` · server-core and each area · `capabilities` lists 6 entries, Rust 34. The Blood application reads it to offer cloning (`workspace-clone`, absent) and temporary folders.
+- `GET api/meta` · each area · `capabilities` leaves out the areas whose routes are still missing: `workspace-files`, `history-prefetch`, `service-usage`, `provider-usage`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `missions`, `server-self-update`, `desktop-update`. Each adds its name to `capabilities` in `server/areas.blood`.
 
 ## Calls that fail (86)
 
