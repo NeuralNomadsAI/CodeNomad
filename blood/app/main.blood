@@ -3,7 +3,7 @@
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.notifications.ToastSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } {
             let bus = cn.app.Bus.new()
@@ -13,6 +13,7 @@ pub fn main() -> u8 {
                 let lasting = fork { bus.serve_long() }
                 let streams = fork { bus.live.serve() }
                 let pins = fork { cn.client.serve_pins() }
+                workers.push_linear(fork { toast_clicks(bus) })
                 let code = window(bus)
                 bus.close()
                 let _ = std.tasks.Task.join(move lasting)
@@ -27,14 +28,22 @@ pub fn main() -> u8 {
     } }
 }
 
-/// The folder of the profile this launch opens. Without one the application works and keeps nothing.
-priv fn store() -> Option<cn.app.platform.storage.Store> needs { std.sys.Env, std.sys.Fs } {
+/// Brings back the clicks on the system's notifications, which come on a thread of the system's.
+priv fn toast_clicks(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.notifications.ToastSys } {
+    // Elsewhere nothing is shown yet, and there is nothing to wait on.
+    if !(std.os.target() is .Windows) { return }
+    while !bus.closed() {
+        if cn.host.notifications.next_click(250) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
+    }
+}
+
+/// The profile this launch opens. Without one the application works and keeps nothing.
+priv fn profile() -> Option<cn.app.platform.data_profiles.Profile> needs { std.sys.Env, std.sys.Fs } {
     let home = cn.app.platform.data_profiles.home_directory() ?? return .None
     let launch = cn.app.platform.data_profiles.Launch.read(home, home)
     let first = cn.app.platform.data_profiles.select(launch, "") catch { _ => return .None }
     let choices = cn.app.platform.data_profiles.read_choices(first.choices_dir()) ?? ""
-    let profile = cn.app.platform.data_profiles.select(launch, choices) catch { _ => return .None }
-    try cn.app.platform.storage.Store.open(profile.state_dir())
+    .Some(cn.app.platform.data_profiles.select(launch, choices) catch { _ => return .None })
 }
 
 priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg>) needs { ui.WindowHost } {
@@ -42,11 +51,16 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys } {
+priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys, cn.host.notifications.ToastSys } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
-    a.cx.store = store()
+    let profile = profile()
+    a.cx.store = if profile is .Some(p) { try cn.app.platform.storage.Store.open(p.state_dir()) } else { .None }
+    // Each profile is a sender of its own, as in the Rust application.
+    let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
+    let sender = cn.host.notifications.Delivery.for_profile(name)
+    let posted: Vec<cn.host.notifications.Presented> = Vec.new_linear<cn.host.notifications.Presented>()
     a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
     let first = true
@@ -76,6 +90,9 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
     ) {
         if a.wins.is_empty() { break }
         a.cx.now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+        let focused = false
+        for w in a.wins { if r.window(w.id) is .Some(info) && info.focused { focused = true } }
+        a.cx.focused = focused
         let front = a.wins[0].id
         bus.host.store(r.window_handle(front), .Release)
         if first {
@@ -103,11 +120,24 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
                     if late { r.wake_now() }
                     let _ = slot.sh.screenshot(picture)
                 }
+                if a.raise == .Some(slot.id) {
+                    a.raise = .None
+                    slot.sh.set_visible(true)
+                }
                 r.restore_slot(i, move slot)
             }
         }
         for (win, m) in move later { let _ = r.send(mut a, win, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
+        for t in move std.mem.replace(mut a.toasts, []) {
+            if sender is .Some(s) {
+                match move s.show(t.title, t.body, t.id, false) {
+                    .Some(shown) => posted.push_linear(move shown)
+                    .None => ()
+                }
+            }
+        }
     }
+    Vec.drain_with(move posted) { move shown => shown.hide() }
     0
 }
 

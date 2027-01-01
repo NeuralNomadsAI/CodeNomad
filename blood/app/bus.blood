@@ -51,11 +51,14 @@ pub fn Bus.release(move b: Bus) {
     cn.client.stream.Live.close(move live)
 }
 
-priv fn Bus.say(b: Bus, move m: Msg) needs { Bell } {
+/// Hands a message to the window's thread and wakes it.
+pub fn Bus.say(b: Bus, move m: Msg) needs { Bell } {
     let _ = b.back.try_send(move m)
     let host = b.host.load(.Acquire)
     if host != 0 { let _ = Bell.post(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
 }
+
+pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
 pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {

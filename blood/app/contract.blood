@@ -20,6 +20,10 @@ pub struct Cx {
     pub appearance: std.json.Value = .Null
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
+    /// The open tabs, set for the notifications area only.
+    pub open: Vec<OpenTab> = []
+    /// One of the application's windows has the keyboard.
+    pub focused: bool = false
     /// Unix milliseconds, refreshed by the loop.
     pub now: u64 = 0
     /// Seconds east of UTC on this computer, to show times.
@@ -43,6 +47,15 @@ pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_
 /// The server as one of its workspaces sees it.
 pub fn Cx.backend_in(cx: Cx, workspace: str) -> Option<cn.client.Backend> {
     if cx.backend is .Some(b) { .Some(b.in_workspace(workspace)) } else { .None }
+}
+
+pub struct OpenTab {
+    pub tab: u64
+    pub workspace: str
+    pub name: str
+    pub session: Option<str> = .None
+    /// On screen in one of the windows.
+    pub shown: bool = false
 }
 
 /// One project tab, as the areas inside it see it.
@@ -169,6 +182,10 @@ pub enum Act {
     /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
     PatchAppearance { patch: std.json.Value }
     // From the areas of the shell only.
+    /// A notification of the system; a click on it comes back with `id`.
+    Toast { id: u64, title: str, body: str }
+    /// Brings the window of `tab` forward, or the first one, and shows the tab and `session` there.
+    Reveal { tab: u64, session: Option<str> = .None }
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
     SetAppearance { appearance: std.json.Value }

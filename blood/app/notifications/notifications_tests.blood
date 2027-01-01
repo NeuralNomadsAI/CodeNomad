@@ -2,12 +2,90 @@ namespace cn.app.notifications
 
 test "kinds go where the saved table says, else where they always went" {
     let none: std.json.Value = .Null
-    assert route(none, .SessionDone) == Route { screen: false, history: false }
-    assert route(none, .Files) == Route { screen: true, history: true }
-    assert route(none, .Copy) == Route { screen: true, history: false }
+    assert route(none, .SessionDone) == Route { screen: false, history: false, system: true }
+    assert route(none, .Files) == Route { screen: true, history: true, system: false }
+    assert route(none, .Copy) == Route { screen: true, history: false, system: false }
     let saved = std.json.Value.parse(r#"{"notificationRouting":{"files":{"screen":false},"sessionDone":{"history":true,"screen":null}}}"#)?
-    assert route(saved, .Files) == Route { screen: false, history: true }
-    assert route(saved, .SessionDone) == Route { screen: false, history: true }
+    assert route(saved, .Files) == Route { screen: false, history: true, system: false }
+    assert route(saved, .SessionDone) == Route { screen: false, history: true, system: true }
+}
+
+test "the three former switches speak until there is a table" {
+    let old = std.json.Value.parse(r#"{"notifyOnIdle":false,"notifyOnNeedsInput":true}"#)?
+    assert !route(old, .SessionDone).system && route(old, .NeedsInput).system
+    let off = std.json.Value.parse(r#"{"osNotificationsEnabled":false}"#)?
+    assert !route(off, .DirectMessages).system && !route(off, .Updates).system
+    let table = std.json.Value.parse(r#"{"notifyOnIdle":false,"notificationRouting":{"sessionDone":{"system":null}}}"#)?
+    assert route(table, .SessionDone).system
+}
+
+fn cx(focused: bool, session: str) -> cn.app.Cx {
+    let c = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), focused }
+    c.open.push(cn.app.OpenTab { tab: 7, workspace: "w1", name: "Project", session: .Some(session.clone()), shown: true })
+    c
+}
+
+fn from_server(kind: str, data: str) -> cn.app.Event {
+    let json = "{\"type\":\"instance.event\",\"instanceId\":\"w1\",\"event\":{\"id\":\"evt_${kind}\",\"type\":\"$kind\",\"data\":$data}}"
+    .Server { topic: "instance.event", workspace: "w1", data: std.json.Value.parse(json) catch { _ => .Null } }
+}
+
+/// The cue the last read was asked for.
+fn asked_read(fx: cn.app.Fx<Msg, Job>) -> Option<Cue> {
+    let out: Option<Cue> = .None
+    for j in fx.jobs { if j is .Verify { cue } { out = .Some(cue.clone()) } }
+    out
+}
+
+fn toasts_in(fx: cn.app.Fx<Msg, Job>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in fx.acts { if a is .Toast { body, .. } { out.push(body.clone()) } }
+    out
+}
+
+/// Hears `events`, confirms what is read, and says what the system was told.
+fn told(c: cn.app.Cx, events: Vec<cn.app.Event>, move answer: Option<str>) -> Vec<str> {
+    let s = State {}
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut s, c, .Prefs, mut fx)
+    for e in events { event(mut s, c, e.clone(), mut fx) }
+    let cue = asked_read(fx)
+    let after = cn.app.Fx.new<Msg, Job>()
+    if cue is .Some(cue) { update(mut s, c, .Verified { cue: cue.clone(), label: answer.clone() }, mut after) }
+    toasts_in(after)
+}
+
+const ASK: str = r#"{"id":"per_1","sessionID":"ses_a"}"#
+const RAN: str = r#"{"sessionID":"ses_a"}"#
+
+test "a question or an ended turn is told away from the window, when a read confirms it" {
+    let ask = from_server("permission.asked", ASK)
+    assert told(cx(false, "ses_b"), [ask.clone()], .Some("Fix")).len() == 1
+    assert told(cx(true, "ses_b"), [ask.clone()], .Some("Fix")).is_empty()
+    assert told(cx(false, "ses_b"), [ask.clone()], .None).is_empty()
+    assert told(cx(false, "ses_b"), [from_server("session.execution.succeeded", RAN)], .Some("Fix")).len() == 1
+    assert told(cx(false, "ses_b"), [from_server("session.execution.interrupted", r#"{"sessionID":"ses_a","reason":"manual"}"#)], .Some("Fix")).is_empty()
+}
+
+test "what is answered or working again before the read ends is not told" {
+    let answered: Vec<cn.app.Event> = [from_server("permission.asked", ASK), from_server("permission.replied", r#"{"requestID":"per_1","sessionID":"ses_a"}"#)]
+    assert told(cx(false, "ses_b"), answered, .Some("Fix")).is_empty()
+    let again: Vec<cn.app.Event> = [from_server("session.execution.succeeded", RAN), from_server("session.execution.started", RAN)]
+    assert told(cx(false, "ses_b"), again, .Some("Fix")).is_empty()
+}
+
+test "nothing is read before the settings are known, and a replayed event is told once" {
+    let s = State {}
+    let c = cx(false, "ses_b")
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut s, c, from_server("permission.asked", ASK), mut fx)
+    assert fx.jobs.is_empty()
+    event(mut s, c, .Prefs, mut fx)
+    let cue = asked_read(fx) ?? fail std.NotFound {}
+    update(mut s, c, .Verified { cue, label: .Some("Fix") }, mut fx)
+    let again = cn.app.Fx.new<Msg, Job>()
+    event(mut s, c, from_server("permission.asked", ASK), mut again)
+    assert again.jobs.is_empty()
 }
 
 test "three bubbles at most, fifty kept, and reading empties the count" {

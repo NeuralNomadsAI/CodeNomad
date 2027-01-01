@@ -26,17 +26,27 @@ pub fn Category.key(c: Category) -> str {
     }
 }
 
-/// Where a notice of a kind goes inside the application.
+/// Where a notice of a kind goes: a bubble, the bell, a notification of the system.
 @derive(Copy, Eq, Show)
-pub struct Route { screen: bool, history: bool }
+pub struct Route { screen: bool, history: bool, system: bool }
 
 pub fn route(prefs: std.json.Value, category: Category) -> Route {
     let screen = !(category == .NeedsInput || category == .SessionDone || category == .DirectMessages)
     let history = category == .Updates || category == .Files || category == .Projects || category == .Opencode
     let at = "notificationRouting.${category.key()}"
+    let system = category == .NeedsInput || category == .SessionDone || category == .DirectMessages || category == .Updates
+    // Before there was a table, three switches said what the system was told.
+    if !(cn.client.at(prefs, "notificationRouting") is .Some(table) && table.is_object()) {
+        system = system && (cn.client.bool_at(prefs, "osNotificationsEnabled") ?? true) && match category {
+            .NeedsInput => cn.client.bool_at(prefs, "notifyOnNeedsInput") ?? true
+            .SessionDone => cn.client.bool_at(prefs, "notifyOnIdle") ?? true
+            _ => true
+        }
+    }
     Route {
         screen: cn.client.bool_at(prefs, "$at.screen") ?? screen
         history: cn.client.bool_at(prefs, "$at.history") ?? history
+        system: cn.client.bool_at(prefs, "$at.system") ?? system
     }
 }
 
@@ -51,6 +61,7 @@ pub struct Record {
     /// Unix milliseconds.
     at: u64
     read: bool = false
+    spot: Option<Spot> = .None
 }
 
 pub struct State {
@@ -62,6 +73,13 @@ pub struct State {
     filter: Option<Variant> = .None
     /// Event ids already shown: a reconnected stream replays them.
     seen: Vec<str> = []
+    /// Nothing is told before the settings say where.
+    confirmed: bool = false
+    waiting: Vec<Cue> = []
+    reading: Vec<Cue> = []
+    told: Vec<str> = []
+    /// The system notifications sent, and where a click on each leads.
+    sent: Vec<(u64, Option<Spot>)> = []
 }
 
 pub enum Msg {
@@ -77,16 +95,24 @@ pub enum Msg {
     ClearAll
     Filter { variant: Option<Variant> }
     Settings
+    Verified { cue: Cue, label: Option<str> }
+    /// A notification of the system was clicked.
+    Clicked { id: u64 }
+    Follow { spot: Spot }
+    Found { spot: Spot }
 }
 
-pub enum Job { Nothing }
+pub enum Job {
+    Verify { cue: Cue }
+    Check { spot: Spot }
+}
 
 pub fn unread(s: State) -> u64 { s.history.count { r => !r.read } }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Notice { text } => post(mut s, cx, .Projects, .Info, "", text, LIFETIME_MS, mut fx)
-        .Post { category, variant, title, body, lasts_ms } => post(mut s, cx, category, variant, title, body, lasts_ms, mut fx)
+        .Notice { text } => post(mut s, cx, .Projects, .Info, "", text, LIFETIME_MS, .None, false, mut fx)
+        .Post { category, variant, title, body, lasts_ms } => post(mut s, cx, category, variant, title, body, lasts_ms, .None, false, mut fx)
         .Gone { id } => s.toasts.retain { r => r.id != id }
         .Open => fx.popup("history", .Float)
         .Close => fx.act(.ClosePopup)
@@ -99,16 +125,35 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             fx.act(.TogglePreferences)
         }
+        .Verified { cue, label } => {
+            // Answered or working again while it was read: the cue is gone.
+            if (s.reading.find_index { c => c == cue }) is .Some(i) {
+                let _ = s.reading.remove(i) ?? return
+                if label is .Some(name) { announce(mut s, cx, cue, name, mut fx) }
+            }
+            pump(mut s, cx, mut fx)
+        }
+        .Clicked { id } => if (s.sent.find_index { x => x.0 == id }) is .Some(i) { follow(cx, s.sent[i].1.clone(), mut fx) }
+        .Follow { spot } => {
+            fx.act(.ClosePopup)
+            follow(cx, .Some(spot), mut fx)
+        }
+        .Found { spot } => if tab_of(cx, spot) is .Some(tab) { fx.act(.Reveal { tab, session: spot.session.clone() }) }
     }
 }
 
-priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, title: str, body: str, lasts_ms: i64, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, title: str, body: str, lasts_ms: i64, spot: Option<Spot>, seen: bool, mut fx: cn.app.Fx<Msg, Job>) {
     let text = body.trim()
     if text.is_empty() { return }
     let to = route(cx.prefs, category)
     s.next += 1
     let id = s.next
-    let record = Record { id, variant, title: title.trim().clone(), body: text.clone(), at: cx.now }
+    let record = Record { id, variant, title: title.trim().clone(), body: text.clone(), at: cx.now, read: seen, spot: spot.clone() }
+    if to.system && may_interrupt(cx) {
+        if s.sent.len() >= CUES { let _ = s.sent.remove(0) ?? return }
+        s.sent.push((id, spot.clone()))
+        fx.act(.Toast { id, title: if record.title.is_empty() { cn.app.TITLE } else { record.title.clone() }, body: record.body.clone() })
+    }
     if to.history {
         s.history.insert(0, record.clone()) catch { std.NotFound { .. } => () }
         s.history.truncate(HISTORY)
@@ -121,9 +166,27 @@ priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, 
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
-    // OpenCode's own toasts. Questions and finished turns need the conversation observer.
-    let .Server { topic, data, .. } = e else { return }
-    if topic != "instance.event" || !cn.client.is_at(data, "event.type", "tui.toast.show") { return }
+    match e {
+        .Prefs => {
+            s.confirmed = true
+            pump(mut s, cx, mut fx)
+        }
+        // What was heard may have changed unheard.
+        .Offline => {
+            s.waiting.clear()
+            s.reading.clear()
+        }
+        .Server { workspace, data, .. } => {
+            toast_of_opencode(mut s, cx, workspace, data, mut fx)
+            hear(mut s, workspace, data)
+            pump(mut s, cx, mut fx)
+        }
+        _ => ()
+    }
+}
+
+priv fn toast_of_opencode(mut s: State, cx: cn.app.Cx, workspace: str, data: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    if !cn.client.is_at(data, "type", "instance.event") || !cn.client.is_at(data, "event.type", "tui.toast.show") { return }
     let id = cn.client.str_at(data, "event.id") ?? ""
     let body = cn.client.str_at(data, "event.data.message") ?? ""
     if id.is_empty() || s.seen.contains(id.to_owned()) { return }
@@ -137,7 +200,8 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
     }
     let asked = (cn.client.at(data, "event.data.duration").and_then { move d => d.as_f64() } ?? -1.0)
     let lasts = if asked == 0.0 { 8000 } else if asked > 0.0 { asked.to_i64() } else { LIFETIME_MS }
-    post(mut s, cx, .Opencode, variant, cn.client.str_at(data, "event.data.title") ?? "", body, lasts, mut fx)
+    let spot: Option<Spot> = .Some(Spot { workspace: workspace.clone() })
+    post(mut s, cx, .Opencode, variant, cn.client.str_at(data, "event.data.title") ?? "", body, lasts, spot, false, mut fx)
 }
 
 /// The bell of the title bar.
@@ -182,6 +246,10 @@ pub fn toasts(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.col("layer", ui.Box { h: .Fill, align: .End, justify: .End, gap: 8.0, pad: ui.Insets.all(16.0), style: over }) { mut v =>
         for r in s.toasts {
             v.col_at("toast", r.id, ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 32.0)), style: box }) { mut v =>
+                if r.spot is .Some(spot) {
+                    v.on_click(.Follow { spot: spot.clone() })
+                    v.describe_click_label(r.body)
+                }
                 card(cx, mut v, r, "", .Gone { id: r.id })
             }
         }
@@ -238,7 +306,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
                 previous = name
                 let box = v.style(ui.Style { bg: if r.read { .None } else { .Some(t.c.surface_hover) }, radius: 4.0 })
                 v.col_at("item", r.id, ui.Box { style: box }) { mut v =>
-                    v.on_click(.Read { id: r.id })
+                    v.on_click(if r.spot is .Some(spot) { .Follow { spot: spot.clone() } } else { .Read { id: r.id } })
                     v.describe_click_label(r.body)
                     card(cx, mut v, r, time, .Delete { id: r.id })
                 }
@@ -253,8 +321,16 @@ priv fn filter(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, variant: 
     cn.theme.button(mut v, cx.theme, key, cx.theme.tr(key), cn.theme.ButtonLook { size: cx.theme.sized(.Small), icon: if on { .Some(.Check) } else { .None }, on: .Some(on) }, .Filter { variant })
 }
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    match move job {
+        .Verify { cue } => {
+            let label = label_of(b, cue.workspace, cue.session, cue.category, cue.pending.clone())
+            tell(.Verified { cue, label })
+        }
+        .Check { spot } => {
+            if label_of(b, spot.workspace, spot.session ?? "", .Sessions, .None) is .Some(_) { tell(.Found { spot }) }
+        }
+    }
 }
 
 /// What `shot` shows: a few notices and the history opened on them.

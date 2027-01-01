@@ -1,0 +1,134 @@
+/// What a conversation has to tell the user, by the rules of the Rust application: a question or a
+/// permission which still waits, a turn which ended and left its session idle, a compaction. A cue
+/// from the server's events is checked with one read before it is told.
+namespace cn.app.notifications
+
+const READS: u64 = 2
+const CUES: u64 = 128
+const TOLD: u64 = 256
+
+/// Where a notice leads.
+@derive(Eq)
+pub struct Spot { pub workspace: str, pub session: Option<str> = .None }
+
+@derive(Eq)
+pub struct Cue {
+    pub workspace: str
+    pub session: str
+    pub category: Category
+    pub id: str
+    /// The question (`true`) or permission which must still wait.
+    pub pending: Option<(bool, str)> = .None
+}
+
+priv fn Cue.key(c: Cue) -> str { "${c.workspace}|${c.session}|${c.category.key()}|${c.id}" }
+
+/// Takes what a server event asks to tell, or takes back.
+priv fn hear(mut s: State, workspace: str, data: std.json.Value) {
+    let .Some(route) = cn.client.stream.route_of(data) else { return }
+    let .Some(e) = data.get_view("event") else { return }
+    let session = route.session ?? cn.client.value.text(e, "data.form.sessionID")
+    if session == "global" || !cn.client.apis.valid_id(session) { return }
+    let event = cn.client.value.text(e, "id")
+    match route.native {
+        "permission.asked" => asked(mut s, workspace, session, false, first(e, "data.id", "data.permissionID"))
+        "form.created" => asked(mut s, workspace, session, true, cn.client.value.text(e, "data.form.id"))
+        "permission.replied" => answered(mut s, workspace, false, first(e, "data.requestID", "data.id"))
+        "form.replied" | "form.cancelled" => answered(mut s, workspace, true, cn.client.value.text(e, "data.id"))
+        "session.execution.succeeded" | "session.execution.failed" => ended(mut s, workspace, session, event)
+        "session.execution.interrupted" => {
+            // A turn the user stopped, or which the server's shutdown cut, is no news.
+            if cn.client.is_at(e, "data.reason", "inactivity") { ended(mut s, workspace, session, event) } else { busy(mut s, workspace, session) }
+        }
+        "session.execution.started" | "session.step.started" | "session.retry.scheduled" | "session.compaction.started" => busy(mut s, workspace, session)
+        "session.compaction.ended" => s.add(Cue { workspace: workspace.clone(), session, category: .Sessions, id: event })
+        _ => ()
+    }
+}
+
+priv fn first(e: std.json.Value, a: str, b: str) -> str {
+    let v = cn.client.value.text(e, a)
+    if v.is_empty() { cn.client.value.text(e, b) } else { v }
+}
+
+priv fn asked(mut s: State, workspace: str, session: str, form: bool, id: str) {
+    if id.is_empty() { return }
+    s.add(Cue { workspace: workspace.clone(), session: session.clone(), category: .NeedsInput, id: "$form:$id", pending: .Some((form, id.clone())) })
+}
+
+priv fn answered(mut s: State, workspace: str, form: bool, id: str) {
+    let what = (form, id.clone())
+    s.waiting.retain { c => c.workspace != workspace || c.pending != .Some(what.clone()) }
+    s.reading.retain { c => c.workspace != workspace || c.pending != .Some(what.clone()) }
+}
+
+/// The session works again: an end not yet told is no longer one.
+priv fn busy(mut s: State, workspace: str, session: str) {
+    s.waiting.retain { c => c.category != .SessionDone || c.workspace != workspace || c.session != session }
+    s.reading.retain { c => c.category != .SessionDone || c.workspace != workspace || c.session != session }
+}
+
+priv fn ended(mut s: State, workspace: str, session: str, event: str) {
+    busy(mut s, workspace, session)
+    s.add(Cue { workspace: workspace.clone(), session: session.clone(), category: .SessionDone, id: event.clone() })
+}
+
+priv fn State.add(mut s: State, move c: Cue) {
+    if c.id.is_empty() || s.told.contains(c.key()) || s.waiting.contains(c) || s.reading.contains(c) { return }
+    if s.waiting.len() >= CUES { let _ = s.waiting.remove(0) ?? return }
+    s.waiting.push(c)
+}
+
+/// Whether a notice may reach outside the window now.
+priv fn may_interrupt(cx: cn.app.Cx) -> bool { !cx.focused || cx.pref_bool("osNotificationsAllowWhenVisible", false) }
+
+priv fn wanted(cx: cn.app.Cx, category: Category) -> bool {
+    let to = route(cx.prefs, category)
+    to.screen || to.history || to.system && may_interrupt(cx)
+}
+
+/// Reads what waits, two at a time, once the settings are known.
+priv fn pump(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.confirmed { return }
+    while s.reading.len() < READS && !s.waiting.is_empty() {
+        let cue = s.waiting.remove(0) ?? return
+        if !cx.open.any({ t => t.workspace == cue.workspace }) || !wanted(cx, cue.category) { continue }
+        s.reading.push(cue.clone())
+        fx.run(.Verify { cue })
+    }
+}
+
+/// Tells a cue the read confirmed, under the session's title.
+priv fn announce(mut s: State, cx: cn.app.Cx, cue: Cue, label: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = cx.open.find_index({ t => t.workspace == cue.workspace }) else { return }
+    if s.told.len() >= TOLD { let _ = s.told.remove(0) ?? return }
+    s.told.push(cue.key())
+    let body = match cue.category {
+        .NeedsInput => cx.theme.fill("sessionEvents.notify.needsInput", [("label", label.clone())])
+        .SessionDone => cx.theme.fill("sessionEvents.notify.done", [("label", label.clone())])
+        _ => cx.theme.fill("sessionEvents.sessionCompactedToast", [("label", "\"$label\"")])
+    }
+    // About the conversation in front of the user: nothing to come back to.
+    let seen = cx.focused && cx.open.any({ t => t.shown && t.workspace == cue.workspace && t.session == .Some(cue.session.clone()) })
+    let spot = Spot { workspace: cue.workspace.clone(), session: .Some(cue.session.clone()) }
+    post(mut s, cx, cue.category, .Info, cx.open[i].name, body, LIFETIME_MS, .Some(spot), seen, mut fx)
+}
+
+/// The tab a notice leads to: the one already showing its session, else the project's first.
+priv fn tab_of(cx: cn.app.Cx, spot: Spot) -> Option<u64> {
+    if (cx.open.find_index { t => t.workspace == spot.workspace && t.session == spot.session }) is .Some(i) { return .Some(cx.open[i].tab) }
+    if (cx.open.find_index { t => t.workspace == spot.workspace }) is .Some(i) { .Some(cx.open[i].tab) } else { .None }
+}
+
+/// Brings the window forward at once, then opens the conversation when it is still there.
+priv fn follow(cx: cn.app.Cx, spot: Option<Spot>, mut fx: cn.app.Fx<Msg, Job>) {
+    let tab: Option<u64> = if spot is .Some(at) { tab_of(cx, at) } else { .None }
+    fx.act(.Reveal { tab: tab ?? 0 })
+    if spot is .Some(at) && at.session is .Some(_) && tab is .Some(_) { fx.run(.Check { spot: at.clone() }) }
+}
+
+/// A read which confirms a cue, or that a conversation still exists.
+priv fn label_of(b: cn.client.Backend, workspace: str, session: str, category: Category, pending: Option<(bool, str)>) -> Option<str> needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    let at = b.in_workspace(workspace).in_session(session, .None)
+    if category == .Sessions { cn.client.agent_api.notification_label(at) } else { cn.client.agent_api.notification_session(at, pending) }
+}
