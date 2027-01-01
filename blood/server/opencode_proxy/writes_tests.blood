@@ -1,0 +1,314 @@
+namespace cn.server.opencode_proxy
+
+/// One request and what it must give: `want` starts the answer, `reached` is what OpenCode then got.
+struct Try { m: str = "POST", path: str, body: str = "", kind: str = "application/json", headers: Vec<(str, str)> = [], want: str, reached: str = "" }
+
+fn changes(fake: cn.server.opencode_wire.Fake, from: u64) -> str {
+    let out = ""
+    let all = fake.asked()
+    for i in from..all.len() {
+        let a = all[i].clone()
+        if a.method == "GET" || a.path.contains("/api/worktree") { continue }
+        if !out.is_empty() { out.push(" | ") }
+        // What a message's environment holds is this computer's.
+        out.push("${a.method} ${a.path}${if a.body.is_empty() || a.path.ends_with("/environment") { "" } else { " ${a.body}" }}")
+        if !a.header("x-opencode-directory").is_empty() { out.push(" in ${a.header("x-opencode-directory")}") }
+        if a.body.is_empty() && !a.header("content-type").is_empty() { out.push(" typed") }
+    }
+    out
+}
+
+/// Every difference between what was wanted and what came.
+fn tried(app: cn.server.App, fake: cn.server.opencode_wire.Fake, tries: Vec<Try>) -> Vec<str> needs { cn.server.Machine } {
+    let wrong: Vec<str> = []
+    for t in tries {
+        let from = fake.asked().len()
+        let headers = [(h.0.clone(), h.1.clone()) for h in t.headers]
+        if !t.body.is_empty() && !t.kind.is_empty() { headers.push(("content-type", t.kind.clone())) }
+        let r = cn.server.call(app, t.m, "/workspaces/w/instance${t.path}", headers, t.body)
+        let input = input_target(http_method(t.m), "/workspaces/w/instance${t.path[0..t.path.find("?") ?? t.path.len()]}").is_some()
+        let early = r.header("x-codenomad-before-dispatch") == "1"
+        let got = "${r.status} ${r.body}"
+        let did = changes(fake, from)
+        if !got.starts_with(t.want) { wrong.push("${t.m} ${t.path} ${t.body}: answered $got, not ${t.want}") }
+        if did != t.reached { wrong.push("${t.m} ${t.path} ${t.body}: sent [$did], not [${t.reached}]") }
+        let refused = input && !did.contains("${t.m} ${t.path}")
+        if early != refused { wrong.push("${t.m} ${t.path} ${t.body}: marked before dispatch: $early") }
+    }
+    wrong
+}
+fn http_method(m: str) -> http.Method { match m { "GET" => .Get, "PATCH" => .Patch, "DELETE" => .Delete, "PUT" => .Put, _ => .Post } }
+
+fn writing(name: str, more: str -> Vec<(str, cn.server.opencode_wire.Told)>, tries: (str, str) -> Vec<Try>) -> Vec<str> needs { cn.server.Machine, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let dir = cn.server.opencode.scratch(name)
+    let folder = cn.server.fs_util.canonicalize(dir)?
+    let sub = cn.server.settings.host_join(folder, "sub")
+    std.sys.Fs.make_dir_all(sub)?
+    // Only a repository has folders below it that are its own.
+    let _ = cn.server.git_exec.fixture_git(folder, ["init", "-q"])?
+    let no_content = cn.server.opencode_wire.Told { status: 204 }
+    let rules: Vec<(str, cn.server.opencode_wire.Told)> = []
+    for r in more(folder) { rules.push(r.clone()) }
+    for r in [
+        ("/api/location", told("{\"directory\":${quoted(folder)},\"project\":{\"id\":\"p1\",\"canonical\":${quoted(folder)},\"directory\":${quoted(folder)}}}"))
+        ("/api/worktree", told("[{\"directory\":${quoted(folder)}}]")), ("/api/worktree/refresh", no_content.clone())
+        ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}"))
+        ("/api/session/ses_sub", told("{\"data\":${row("ses_sub", sub)}}"))
+        ("/api/session/ses_far", told("{\"data\":${row("ses_far", "/other")}}"))
+        ("/api/session/ses_cn_schedule_1", told("{\"data\":${row("ses_cn_schedule_1", folder)}}"))
+        ("/api/session/ses_gone", cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_gone\"}" })
+        ("/api/session/ses_1/environment", no_content.clone())
+        ("/api/session/ses_sub/environment", no_content)
+    ] { rules.push(r.clone()) }
+    let fake = opencode(rules)
+    let wrong = [w.replace(cn.server.opencode_wire.json.quoted(folder).replace("\"", ""), "~") for w in served(dir, folder, fake, { app => tried(app, fake, tries(folder, sub)) })]
+    fake.close()
+    std.sys.Fs.remove_tree(dir)?
+    wrong
+}
+
+/// A message with the file `uri`.
+fn with_file(uri: str) -> str { "{\"text\":\"x\",\"files\":[{\"uri\":${quoted(uri)}}]}" }
+fn in_body(folder: str) -> str { "\"location\":{\"directory\":${quoted(folder)}}" }
+fn form(id: str, state: str) -> cn.server.opencode_wire.Told { told("{\"data\":{\"id\":\"$id\",\"sessionID\":\"ses_1\",\"state\":{\"status\":\"$state\"}}}") }
+
+fn all_well(wrong: Vec<str>) needs { std.test.Asserts } { for w in wrong { std.test.assert_eq_str("difference", w, "") } }
+
+test "a message leaves once, after its environment, and a refused one never does" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        all_well(writing("write-prompt", { _ => [
+            ("/api/session/ses_1/prompt", told("{\"data\":{\"id\":\"m\"}}"))
+            ("/api/session/ses_1/prompt", told("{\"data\":{\"id\":\"m\"}}"))
+            ("/api/session/ses_1/prompt", cn.server.opencode_wire.Told { status: 503, body: "{\"error\":\"opencode_unavailable_before_send\"}" })
+            ("/api/session/ses_1/prompt", cn.server.opencode_wire.Told { status: 1 })
+            ("/api/session/ses_sub/shell", cn.server.opencode_wire.Told { status: 204 })
+        ] }, { folder, sub =>
+            let p = "/api/session/ses_1/prompt"
+            let sent = "PUT /api/session/ses_1/environment | POST $p"
+            let hi = "{\"text\":\"hello\"}"
+            [
+                Try { path: "$p", body: "$hi", want: "200 {\"data\":{\"id\":\"m\"}}", reached: "$sent $hi" }
+                Try { path: "$p", body: with_file(cn.server.settings.host_join(sub, "..")), want: "200 ", reached: "$sent ${with_file(cn.server.settings.host_join(sub, ".."))}" }
+                // OpenCode's own refusal is passed on as it is, and never tried again.
+                Try { path: "$p", body: "$hi", want: "503 {\"error\":\"opencode_unavailable_before_send\"}", reached: "$sent $hi" }
+                Try { path: "$p", body: "$hi", want: "502 ", reached: "$sent $hi" }
+                Try { path: "/api/session/ses_sub/shell", body: "{\"command\":\"pwd\"}", want: "204 ", reached: "PUT /api/session/ses_sub/environment | POST /api/session/ses_sub/shell {\"command\":\"pwd\"}" }
+                Try { path: "$p", body: "hello", kind: "text/plain", want: "400 {\"error\":\"Session input requires a JSON object\"}" }
+                Try { path: "$p", body: "[]", want: "400 {\"error\":\"Session input requires a JSON object\"}" }
+                Try { path: "$p", body: "{\"text\":", want: "400 {\"statusCode\":400" }
+                Try { path: "$p", body: "{\"text\":\"x\",\"metadata\":{\"automation\":true}}", want: "403 " }
+                Try { path: "$p", body: with_file("file:///other/secret"), want: "403 {\"error\":\"Prompt file does not belong to workspace\"}" }
+                Try { path: "$p", body: with_file("\\\\server\\share\\x"), want: "403 {\"error\":\"Prompt file does not belong to workspace\"}" }
+                Try { path: "$p", body: with_file("ftp://x/y"), want: "400 {\"error\":\"Prompt file does not belong to workspace\"}" }
+                Try { path: "$p", body: "{\"text\":\"x\",\"directory\":\"/other\"}", want: "403 " }
+                Try { path: "$p", body: "{\"text\":\"x\",\"workspaceID\":\"wrk\"}", want: "400 " }
+                Try { path: "$p?directory=%2Fother", body: "$hi", want: "403 " }
+                Try { path: "$p", body: "$hi", headers: [("x-codenomad-session-directory", "%2Fother")], want: "403 " }
+                Try { path: "/api/session/ses_far/prompt", body: "$hi", want: "403 " }
+                Try { path: "/api/session/ses_cn_schedule_1/prompt", body: "$hi", want: "403 " }
+                Try { path: "/api/session/ses_gone/prompt", body: "$hi", want: "404 " }
+            ]
+        })?)
+    }
+}
+
+test "a message waits for its environment to be taken" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        all_well(writing("write-env", { _ => [("/api/session/ses_1/environment", cn.server.opencode_wire.Told { status: 500 })] }, { _, _ =>
+            [Try { path: "/api/session/ses_1/shell", body: "{\"command\":\"pwd\"}", want: "502 {\"error\":\"session_environment_failed\"}", reached: "PUT /api/session/ses_1/environment" }]
+        })?)
+    }
+}
+
+test "each change of a conversation says only what it may" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let done = cn.server.opencode_wire.Told { status: 204 }
+        all_well(writing("write-change", { folder => [
+            ("/api/session/ses_1/agent", done.clone()), ("/api/session/ses_1/inbox/inb_1", done.clone()), ("/api/experimental/session/ses_1/wait", done.clone())
+            ("/api/session/ses_1/compact", told("{\"data\":{\"id\":\"c\"}}")), ("/api/session/ses_1/generate", told("{\"text\":\"a\"}"))
+            ("/api/session/ses_1/fork", told("{\"data\":{\"id\":\"ses_f\",\"projectID\":\"p1\",\"location\":{\"directory\":${quoted(folder)}},\"fork\":{\"sessionID\":\"ses_1\"}}}"))
+            ("/api/session/ses_1/fork", told("{\"data\":{\"id\":\"ses_f\",\"projectID\":\"p1\",\"location\":{\"directory\":\"/other\"},\"fork\":{\"sessionID\":\"ses_1\"}}}"))
+            ("/api/session", told("{\"data\":{\"id\":\"ses_n\"}}"))
+        ] }, { folder, sub =>
+            let s = "/api/session/ses_1"
+            let item = "$s/inbox/inb_1"
+            let wait = "/api/experimental/session/ses_1/wait"
+            let here = "{\"directory\":${quoted(folder)}}"
+            [
+                Try { m: "PATCH", path: "$s", body: "{\"title\":\"New\"}", want: "200 ", reached: "PATCH $s {\"title\":\"New\"}" }
+                Try { m: "PATCH", path: "$s", body: "{\"archived\":true}", want: "200 ", reached: "PATCH $s {\"archived\":true}" }
+                Try { m: "PATCH", path: "$s", body: "{}", want: "400 " }
+                Try { m: "PATCH", path: "$s", body: "{\"title\":\"  \"}", want: "400 {\"error\":\"Invalid session title\"}" }
+                Try { m: "PATCH", path: "$s", body: "{\"title\":123}", want: "400 " }
+                Try { m: "PATCH", path: "$s", body: "{\"archived\":\"yes\"}", want: "400 " }
+                Try { m: "PATCH", path: "$s", body: "{\"unknown\":true}", want: "501 " }
+                Try { m: "PATCH", path: "$s", body: "{\"parentID\":\"ses_2\"}", want: "403 " }
+                Try { m: "PATCH", path: "/api/session/ses_far", body: "{\"title\":\"x\"}", want: "403 " }
+                Try { m: "DELETE", path: "$s", want: "200 ", reached: "DELETE $s" }
+                Try { path: "$s/agent", body: "{\"agent\":\"plan\"}", want: "204 ", reached: "POST $s/agent {\"agent\":\"plan\"}" }
+                Try { path: "$s/agent", body: "{\"agent\":\"plan\",\"extra\":1}", want: "501 " }
+                Try { path: "$s/generate", body: "{\"prompt\":\"why\"}", want: "200 {\"text\":\"a\"}", reached: "POST $s/generate {\"prompt\":\"why\"}" }
+                Try { path: "$s/compact", want: "200 ", reached: "POST $s/compact {}" }
+                Try { path: "$s/compact", body: "{\"delivery\":\"bogus\"}", want: "400 {\"error\":\"Invalid compact delivery\"}" }
+                Try { path: "$s/compact", body: "{\"id\":\"  \"}", want: "400 " }
+                Try { path: "$wait", want: "204 ", reached: "POST $wait" }
+                Try { path: "$wait", body: "{}", want: "204 ", reached: "POST $wait {}" }
+                Try { path: "$wait", body: "{\"delivery\":\"queue\"}", want: "501 " }
+                Try { m: "PATCH", path: "$item", body: "{\"delivery\":\"steer\"}", kind: "Application/JSON; charset=utf-8", want: "204 ", reached: "PATCH $item {\"delivery\":\"steer\"}" }
+                Try { m: "PATCH", path: "$item", want: "204 ", reached: "PATCH $item" }
+                Try { m: "DELETE", path: "$item", want: "204 ", reached: "DELETE $item" }
+                Try { m: "PATCH", path: "$item", body: "{\"delivery\":\"steer\"}", kind: "application/jsonp", want: "400 " }
+                Try { m: "PATCH", path: "$item", body: "{\"delivery\":\"bogus\"}", want: "400 {\"error\":\"Invalid inbox delivery\"}" }
+                Try { m: "PATCH", path: "$item", body: "[]", want: "400 " }
+                Try { path: "$item", want: "403 " }
+                Try { path: "/api/session/active/compact", want: "501 " }
+                Try { path: "/api/session/global/compact", want: "501 " }
+                Try { path: "$s/fork", want: "200 {\"data\":{\"id\":\"ses_f\"", reached: "POST $s/fork {}" }
+                // A copy that landed elsewhere is not shown.
+                Try { path: "$s/fork", want: "403 ", reached: "POST $s/fork {}" }
+                Try { path: "/api/session", body: "{\"title\":\"T\"}", want: "200 ", reached: "POST /api/session {\"title\":\"T\",\"location\":$here}" }
+                Try { path: "/api/session", body: "{\"location\":{\"directory\":\"/other\"}}", want: "403 " }
+                Try { path: "/api/session", body: "{\"parentID\":\"ses_1\"}", want: "403 " }
+            ]
+        })?)
+    }
+}
+
+test "accounts, MCP servers and plugins are changed in one place, their secrets never repeated" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let done = cn.server.opencode_wire.Told { status: 204 }
+        all_well(writing("write-accounts", { _ => [
+            ("/api/integration/openai/connect/key", done.clone())
+            ("/api/integration/openai/connect/key", cn.server.opencode_wire.Told { status: 400, body: "{\"message\":\"sk-1 is wrong\"}" })
+            ("/api/integration/azure/connect/external", done.clone()), ("/api/credential/cre_1/activate", done.clone()), ("/api/credential/cre_1", done.clone())
+            ("/api/experimental/mcp/org%2Flinear/connect", told("{}")), ("/api/plugin/update", told("{}"))
+            ("/api/plugin/check", cn.server.opencode_wire.Told { status: 422, body: "{\"error\":\"plugin_check_failed\"}" })
+        ] }, { folder, sub =>
+            let key = "/api/integration/openai/connect/key"
+            let ext = "/api/integration/azure/connect/external"
+            let cre = "/api/credential/cre_1"
+            let mcp = "/api/experimental/mcp/org%2Flinear/connect"
+            let at = place_query(folder)
+            let below = place_query(sub)
+            let header = ""
+            std.enc.push_percent(mut header, "{\"directory\":${quoted(sub)}}", .Component)
+            let named = ""
+            std.enc.push_percent(mut named, sub, .Component)
+            [
+                Try { path: "$key", body: "{\"key\":\"sk-1\",\"label\":\"Work\"}", want: "204 ", reached: "POST $key?$at {\"key\":\"sk-1\",\"label\":\"Work\"}" }
+                // Its refusal could repeat the key.
+                Try { path: "$key", body: "{\"key\":\"sk-1\"}", want: "400 {\"_tag\":\"OpenCodeContractError\"", reached: "POST $key?$at {\"key\":\"sk-1\"}" }
+                Try { path: "$ext", body: "{\"methodID\":\"cli\",${in_body(sub)}}", want: "204 ", reached: "POST $ext?$below {\"methodID\":\"cli\"}" }
+                Try { path: "$ext", body: "{\"methodID\":\"cli\",\"location\":null}", want: "204 ", reached: "POST $ext?$at {\"methodID\":\"cli\"}" }
+                Try { path: "$ext", body: "{\"methodID\":\"cli\"}", headers: [("x-codenomad-location", header.clone())], want: "204 ", reached: "POST $ext {\"methodID\":\"cli\"} in $named" }
+                Try { path: "$ext?$at", body: "{\"methodID\":\"cli\",${in_body(sub)}}", want: "400 {\"error\":\"Conflicting location context\"}" }
+                Try { path: "$cre/activate", want: "204 ", reached: "POST $cre/activate" }
+                Try { path: "$cre/activate?$below", body: "{${in_body(sub)}}", headers: [("x-codenomad-location", header.clone())], want: "204 ", reached: "POST $cre/activate" }
+                Try { m: "PATCH", path: "$cre", body: "{\"label\":\"B\",${in_body(sub)}}", want: "204 ", reached: "PATCH $cre {\"label\":\"B\"}" }
+                Try { m: "DELETE", path: "$cre", want: "204 ", reached: "DELETE $cre" }
+                Try { m: "PATCH", path: "$cre", body: "{\"label\":\"   \"}", want: "400 " }
+                Try { path: "$key", body: "{\"key\":\"secret-999\"", want: "400 {\"error\":\"Invalid JSON\"}" }
+                Try { path: "$key", body: "{\"key\":\"k\",\"extra\":true}", want: "400 " }
+                Try { path: "$key", want: "400 " }
+                Try { path: "$key", body: "{\"key\":\"k\"}", kind: "text/plain", want: "400 " }
+                Try { path: "$key", body: "{\"key\":\"k\",${in_body("/other")}}", want: "403 " }
+                Try { path: "$cre/activate?location[directory]=/other", want: "403 " }
+                Try { path: "$cre/export", want: "403 " }
+                Try { path: "/api/credential/%2e%2e/activate", want: "400 " }
+                Try { path: "$mcp", want: "200 ", reached: "POST $mcp?$at" }
+                Try { path: "$mcp", body: "{\"extra\":true}", want: "400 " }
+                Try { path: "/api/experimental/mcp/org/linear/connect", want: "403 " }
+                Try { path: "/api/experimental/mcp/org%2F..%2Fadmin/connect", want: "400 " }
+                Try { path: "/api/plugin/update", body: "{\"targets\":[\"x@latest\"],${in_body(sub)}}", want: "200 ", reached: "POST /api/plugin/update?$below {\"targets\":[\"x@latest\"]}" }
+                Try { path: "/api/plugin/update", body: "{\"targets\":[123]}", want: "400 " }
+                // A plugin's refusal is shown.
+                Try { path: "/api/plugin/check", body: "{\"target\":\"x\"}", want: "422 {\"error\":\"plugin_check_failed\"}", reached: "POST /api/plugin/check?$at {\"target\":\"x\"}" }
+                Try { path: "/api/plugin/check", body: "{\"directory\":\"/other\"}", want: "403 " }
+                Try { path: "/api/plugin/check", body: "{\"metadata\":{\"schedule\":true}}", want: "403 " }
+            ]
+        })?)
+    }
+}
+
+test "a question is answered while it waits, and a permission only refused from here" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        all_well(writing("write-controls", { _ =>
+            let done = cn.server.opencode_wire.Told { status: 204 }
+            [
+                ("/api/session/ses_1/form/f1", form("f1", "pending")), ("/api/session/ses_1/form/f2", form("f2", "answered"))
+                ("/api/session/ses_1/form/f3", cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"FormNotFoundError\"}" })
+                ("/api/session/ses_1/form/f1/reply", done.clone()), ("/api/session/ses_1/interrupt", done.clone())
+                ("/api/session/ses_1/permission/p1", told("{\"data\":{\"id\":\"p1\",\"sessionID\":\"ses_1\"}}")), ("/api/session/ses_1/permission/p1/reply", done.clone())
+            ]
+        }, { _, _ =>
+            let s = "/api/session/ses_1"
+            let yes = "{\"answer\":{\"a\":1}}"
+            [
+                Try { path: "$s/form/f1/reply", body: "$yes", want: "204 ", reached: "POST $s/form/f1/reply $yes" }
+                Try { path: "$s/form/f1/reply", body: "{\"other\":1}", want: "400 {\"error\":\"Invalid question request\"" }
+                Try { path: "$s/form/f2/reply", body: "$yes", want: "409 {\"_tag\":\"FormAlreadySettledError\"" }
+                Try { path: "$s/form/f3/reply", body: "$yes", want: "404 {\"_tag\":\"FormNotFoundError\"" }
+                Try { path: "$s/permission/p1/reply", body: "{\"decision\":\"reject\"}", want: "204 ", reached: "POST $s/permission/p1/reply {\"decision\":\"reject\"}" }
+                Try { path: "$s/permission/p1/reply", body: "{\"decision\":\"once\"}", want: "501 " }
+                Try { path: "$s/permission/p1/reply", body: "{\"decision\":\"maybe\"}", want: "400 {\"error\":\"Invalid permission decision\"" }
+                Try { path: "$s/interrupt?resume=maybe", want: "400 {\"error\":\"Invalid interruption request\"" }
+                Try { path: "$s/interrupt", want: "204 ", reached: "POST $s/interrupt {}" }
+            ]
+        })?)
+    }
+}
+
+fn switch_agent(app: cn.server.App) -> str needs { cn.server.Machine } {
+    let r = cn.server.call(app, "POST", "/workspaces/w/instance/api/session/ses_1/agent", [("content-type", "application/json")], "{\"agent\":\"plan\"}")
+    "${r.status} ${r.body}"
+}
+fn is_free(app: cn.server.App, folder: str) -> bool {
+    app.open.state.with({ mut tabs =>
+        match tabs.fence.try_block([folder.clone()]) { .Some(b) => { tabs.fence.unblock(b); true }, .None => false }
+    })
+}
+
+test "a change is refused while its checkout is deleted or its conversation moves, and held until it ends" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("write-fence")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let fake = opencode([
+            ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}"))
+            ("/api/session/ses_1/agent", cn.server.opencode_wire.Told { body: "{}", hold_ms: 1_500 })
+        ])
+        let seen = served(dir, folder, fake, { app =>
+            let out: Vec<str> = []
+            for key in [cn.server.worktrees.session_fence("ses_1"), folder.clone()] {
+                let blocked = app.open.state.with({ mut tabs => tabs.fence.block([key.clone()]) })
+                out.push(switch_agent(app))
+                app.open.state.with({ mut tabs => tabs.fence.unblock(blocked) })
+            }
+            out.push(changes(fake, 0))
+            scope {
+                let asking = fork { switch_agent(app) }
+                let until = std.sys.Clock.now() + 20_000_000_000
+                while changes(fake, 0).is_empty() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(5)) }
+                out.push("${is_free(app, folder)}")
+                out.push(asking.join_ok())
+            }
+            out.push("${is_free(app, folder)}")
+            out
+        })
+        std.test.assert_eq_str("moves", seen[0], "409 {\"error\":\"Session move is in progress\"}")
+        std.test.assert_eq_str("deleted", seen[1], "409 {\"error\":\"Worktree deletion is in progress\"}")
+        std.test.assert_eq_str("nothing sent", seen[2], "")
+        std.test.assert_eq_str("free while it runs", seen[3], "false")
+        std.test.assert_eq_str("answer", seen[4][0..4].clone(), "200 ")
+        std.test.assert_eq_str("free after", seen[5], "true")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a conversation's commands get the settings' variables and never this server's secrets" {
+    let server = cn.server.settings.json("{\"environmentVariables\":{\"TEMP\":\"b\",\"Extra\":\"1\"}}")
+    let inherited: Vec<(str, str)> = [("Path", "p"), ("TEMP", "a"), ("OPENCODE_PASSWORD", "x"), ("CNRS_ANY", "x"), ("=C:", "x")]
+    std.test.assert_eq_str("variables", cn.server.opencode.session_environment(inherited, server, true)?, "{\"variables\":{\"Extra\":\"1\",\"Path\":\"p\",\"TEMP\":\"b\"}}")
+    let bad = try cn.server.opencode.session_environment(inherited, cn.server.settings.json("{\"environmentVariables\":{\"A\":1}}"), true)
+    assert bad is .Err(_)
+}

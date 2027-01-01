@@ -11,10 +11,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         ex.json(200, "[${std.text.join(rows, ",")}]")
         return true
     }
-    if ex.on(.Post, "/api/workspaces") {
-        open_route(app, mut ex)
-        return true
-    }
+    if ex.on(.Post, "/api/workspaces") { create(app, mut ex); return true }
     if ex.on(.Post, "/api/workspaces/creation/cancel") {
         if claimed_key(mut ex) is .Some(key) {
             let now = std.sys.Clock.now() / 1_000_000

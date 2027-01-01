@@ -1,0 +1,549 @@
+/// What changes something in OpenCode. It is admitted against the deletions and moves under way, checked
+/// again once admitted, and once sent it is followed to its end even when its caller left: until OpenCode
+/// answers, nobody knows whether it happened.
+namespace cn.server.opencode_proxy
+
+const BODY_BYTES: u64 = 1_048_576
+/// How long an answer nobody waits for is followed.
+const DRAIN_NS: u64 = 60_000_000_000
+/// A fork or a deletion: OpenCode copies or removes every message before it answers.
+const LONG_NS: u64 = 1_800_000_000_000
+/// For a lock of a conversation's rules.
+const LOCK_NS: u64 = 10_000_000_000
+
+/// What is sent once admitted.
+struct Write {
+    /// Absent for a request without a body.
+    body: Option<str> = .None
+    /// The checkouts it acts in, besides its conversation's.
+    checkouts: Vec<str> = []
+    /// What `observed` made of the folders it names, to compare after the admission.
+    seen: Vec<(str, str)> = []
+    /// The folder OpenCode receives in a header.
+    header: Option<str> = .None
+    /// A message: what its environment and files need comes before it.
+    input: Option<std.json.Value> = .None
+}
+
+/// The end of a session's route: `fork`, `inbox/3`, or nothing for its row.
+fn Job.action(j: Job) -> str {
+    let t = tail(j.path.route, "/api/session/") ?? tail(j.path.route, "/api/experimental/session/") ?? []
+    let out = ""
+    for i in 1..std.num.max(t.len(), 1) { if i > 1 { out.push("/") }; out.push(t[i]) }
+    out
+}
+
+/// A request beside the conversation's own folder: it may name another one of the workspace.
+fn Job.is_aside(j: Job) -> bool {
+    let a = j.action()
+    j.session.is_some() && (a == "background" || a == "inbox" || a.starts_with("inbox/"))
+}
+
+fn Job.write(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Said } {
+    let route = j.path.route.clone()
+    let input = j.action()
+    let is_input = input_target(j.method, ex.path).is_some()
+    let raw = ex.body(if is_input && input == "prompt" { cn.server.opencode.PROMPT_BYTES } else { BODY_BYTES }) catch { r =>
+        fail if r.status == 413 { Said { status: 413, body: "{\"statusCode\":413,\"code\":\"FST_ERR_CTP_BODY_TOO_LARGE\",\"error\":\"Payload Too Large\",\"message\":\"Request body is too large\"}" } } else { said(r) }
+    }
+    let text = std.text.from_utf8(raw.view_of().to_vec()) ?? fail refused(400, "Invalid JSON")
+    let kind = ex.header("content-type") ?? ""
+    let control = control_of(route, j.method)
+    let w = Write {}
+    if is_input { w = j.message(app, kind, text, input == "shell")? }
+    let row_only = j.session.is_some() && is_row(route) && is_row_only(j.method, text)
+    let record = j.admit(app)?
+    let scoped = is_account_write(route, j.method) || is_place_write(route, j.method)
+    if !row_only && !scoped && !j.is_supported(app)? { fail unported() }
+    if record is .Some(r) {
+        if cn.server.opencode_wire.is_carrier(j.session ?? "", r.text) { fail said(cn.server.opencode_wire.carrier_denied()) }
+        j.check_bound(ex, r.folder, is_input || is_entry(route, j.method))?
+        // Only what acts on the row alone, or for a turn, may come from a folder inside a checkout.
+        let exact = route == "/api/session" || input == "fork" || input.starts_with("revert") || is_row(route) && !row_only
+        if exact && !j.owns(app, r.folder)? { fail foreign() }
+        w.checkouts.push(r.folder.clone())
+    }
+    if !is_input {
+        let data = body_of(kind, text, control != Control.None, scoped)?
+        if cn.server.opencode_wire.is_schedule_input(text) { fail said(cn.server.opencode_wire.carrier_denied()) }
+        w = if control != Control.None { j.control(app, ex, control, data)? } else if scoped { j.scoped(app, data, text.is_empty(), w)? } else { j.change(app, data, text.is_empty(), w)? }
+    }
+    for f in j.folders { w.checkouts.push(f.clone()) }
+    if j.place is .Some(p) { w.checkouts.push(p.clone()) }
+    if record.is_none() && !scoped { w.checkouts.push(j.opened.service.clone()) }
+
+    // A turn should find the tools of this server. Before the admission, which a wait must not hold.
+    if is_input && input != "shell" { if record is .Some(r) { cn.server.tool_link.before_send(app, r.folder, std.sys.Clock.now() + cn.server.tool_link.WAIT_NS) } }
+    let rules = if j.method is .Patch && is_row(route) && !row_only { lock_rules(app, j.session ?? "")? } else { "" }
+    let end = try { j.admitted(app, mut ex, record, w, enter(app, j, w.checkouts, j.session ?? "")?)? }
+    if !rules.is_empty() { app.open.state.with({ mut tabs => tabs.fence.unlock(rules) }) }
+    end?
+}
+
+/// One writer of a conversation's permission rules at a time. The answer is for `unlock`.
+fn lock_rules(app: cn.server.App, session: str) -> str needs { std.sys.Clock } fails { Said } {
+    let key = "permission-mode\n$session"
+    let until = std.sys.Clock.now() + LOCK_NS
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
+        if std.sys.Clock.now() > until || app.stops() { fail upstream() }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    key
+}
+
+/// Whether the opened folder is what it says: no repository, or one OpenCode knows too.
+fn Job.is_supported(j: Job, app: cn.server.App) -> bool needs { cn.server.Machine } fails { Said } {
+    let s = cn.server.opencode.repository(app, j.workspace, j.opened) catch { r => fail said(r) }
+    !(s is .Unreadable)
+}
+
+/// The folder a message says it was written for must still be its conversation's.
+fn Job.check_bound(j: Job, ex: cn.server.Ex, folder: str, asked: bool) needs { cn.server.Machine } fails { Said } {
+    let all = ex.all("x-codenomad-session-directory")
+    if !asked || all.is_empty() { return }
+    let bad = refused(400, "Invalid session directory header")
+    if all.len() > 1 || all[0].len() > 16_384 { fail bad }
+    let bound = cn.server.sidecars.decode_component(all[0]) ?? fail bad
+    if !same_folder(folder, bound) { fail foreign() }
+}
+
+/// The JSON a request carries, `{}` without a body.
+fn body_of(kind: str, text: str, control: bool, scoped: bool) -> std.json.Value fails { Said } {
+    if text.is_empty() { return cn.server.settings.obj() }
+    if !is_json(kind) { fail if control { invalid("Invalid session control") } else if scoped { refused(400, "Invalid request body") } else { refused(400, "Session request requires a JSON object") } }
+    std.json.Value.parse(text) catch { _ => fail refused(400, "Invalid JSON") }
+}
+
+/// The refusal of a control, which its caller shows.
+fn invalid(message: str) -> Said {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("error", message)
+    w.field_str("message", message)
+    w.end_object()
+    Said { status: 400, body: w.finish() }
+}
+
+// ---- What each write may say
+
+fn only(v: std.json.Value, keys: [str]) -> bool { v.is_object() && cn.server.settings.keys_of(v).all({ k => among(k, keys) }) }
+/// A text of at most `max` UTF-16 units; `empty`, whether it may say nothing.
+fn is_text(v: std.json.Value, max: u64, empty: bool) -> bool {
+    match v.as_str() { .Some(s) => (empty || !s.trim().is_empty()) && cn.server.provider_usage.units(s) <= max && !s.contains("\0"), .None => false }
+}
+fn is_one_of(v: std.json.Value, all: [str]) -> bool { among(v.as_str() ?? "", all) }
+
+/// A message, a command or a shell line: parsed and measured before OpenCode is asked anything.
+fn Job.message(mut j: Job, app: cn.server.App, kind: str, text: str, shell: bool) -> Write needs { cn.server.Machine } fails { Said } {
+    let bad = refused(400, "Session input requires a JSON object")
+    let media = kind[0..kind.find(";") ?? kind.len()].trim()
+    let data = cn.server.settings.obj()
+    if !text.is_empty() {
+        if !media.eq_ignore_ascii_case("application/json") { fail bad }
+        data = std.json.Value.parse(text) catch { _ => fail Said { status: 400, body: "{\"statusCode\":400,\"error\":\"Bad Request\",\"message\":\"Invalid JSON request body\"}" } }
+    }
+    if !data.is_object() { fail bad }
+    if cn.server.opencode_wire.is_schedule_input(text) { fail said(cn.server.opencode_wire.carrier_denied()) }
+    if !shell { cn.server.opencode.check_inline(data) catch { r => fail said(r) } }
+    let named = cn.server.opencode.named_folders(data, j.opened.service) catch { r => fail said(r) }
+    let out = Write {}
+    let changed = false
+    for f in named { let at = j.observed(app, mut out, f)?; if at != f { changed = true } }
+    let query: Vec<(str, str)> = []
+    for q in j.query { query.push((q.0.clone(), if q.0 == "directory" || q.0 == "location[directory]" { j.observed(app, mut out, q.1)? } else { q.1.clone() })) }
+    j.query = query
+    if j.place is .Some(p) {
+        let at = j.observed(app, mut out, p)?
+        if out.seen.any({ s => s.1 != at }) { fail refused(400, "Conflicting location context") }
+    }
+    // Both are admitted above, and need not be the conversation's own.
+    j.folders = []
+    j.place = .None
+    out.body = .Some(if text.is_empty() { "{}" } else { text.clone() })
+    if changed {
+        for key in ["directory", "cwd"] { if out.place_of(cn.server.settings.text_of(data, key)) is .Some(at) { cn.server.settings.put(mut data, key, cn.server.settings.jstr(at)) } }
+        let location = cn.server.settings.at(data, "location")
+        if out.place_of(cn.server.settings.text_of(location, "directory")) is .Some(at) {
+            cn.server.settings.put(mut location, "directory", cn.server.settings.jstr(at))
+            cn.server.settings.put(mut data, "location", location)
+        }
+        out.body = .Some(data.encode())
+    }
+    out.input = .Some(data)
+    out
+}
+
+fn Write.place_of(w: Write, named: Option<str>) -> Option<str> {
+    let .Some(n) = named else { return .None }
+    for s in w.seen { if s.0 == n { return .Some(s.1.clone()) } }
+    .None
+}
+
+/// The real folder `named` is, one of this workspace's, which may not exist yet.
+fn Job.observed(j: Job, app: cn.server.App, mut w: Write, named: str) -> str needs { cn.server.Machine } fails { Said } {
+    if w.place_of(.Some(named.clone())) is .Some(at) { return at }
+    let o = place_of(app, j, named)?
+    w.checkouts.push(o.checkout.clone())
+    w.seen.push((named.clone(), o.directory.clone()))
+    o.directory
+}
+fn place_of(app: cn.server.App, j: Job, named: str) -> cn.server.worktrees.Owned needs { cn.server.Machine } fails { Said } {
+    let at = named.trim().clone()
+    if cn.server.opencode.is_network(at) || !cn.server.fs_util.admits_scoped_for(app.launch.scope(), j.opened.path, std.path.normalize_in(std.path.host_flavor(), at)) { fail foreign() }
+    let real = cn.server.fs_util.canonical_or_ancestor(at) ?? fail foreign()
+    let found = cn.server.opencode.resolve(app, j.workspace, real) catch { _ => fail before_send() }
+    let .Some(o) = found else { fail foreign() }
+    if o.directory != real { fail foreign() }
+    o
+}
+fn before_send() -> Said { said(cn.server.opencode_wire.unavailable_before_send()) }
+
+/// An answer to what a conversation waits for, or its interruption.
+fn Job.control(j: Job, app: cn.server.App, ex: cn.server.Ex, c: Control, data: std.json.Value) -> Write needs { cn.server.Machine } fails { Said } {
+    let w = Write { checkouts: [] }
+    match c {
+        .Interrupt => {
+            let resume: Vec<str> = []
+            for q in j.query { if q.0 == "resume" { resume.push(q.1.clone()) } }
+            let v = cn.server.settings.at(data, "resume")
+            if !only(data, ["resume"]) || cn.server.settings.has(data, "resume") && v.as_bool().is_none() || resume.len() > 1 || resume.any({ r => r != "true" && r != "false" }) { fail invalid("Invalid interruption request") }
+        }
+        .Permission => {
+            if !only(data, ["decision", "message"]) || !is_one_of(cn.server.settings.at(data, "decision"), ["once", "always", "reject"]) || cn.server.settings.has(data, "message") && !is_text(cn.server.settings.at(data, "message"), 4_096, true) {
+                fail invalid("Invalid permission decision")
+            }
+            // What was reviewed is proved with `controls`, which is not here yet (gaps/opencode.md).
+            if cn.server.settings.text_of(data, "decision") != Option.Some("reject") { fail unported() }
+        }
+        .Reply => if !only(data, ["answer"]) { fail invalid("Invalid question request") }
+        .Cancel => if !data.is_object() || !cn.server.settings.keys_of(data).is_empty() { fail invalid("Invalid question request") }
+        .None => ()
+    }
+    if c != Control.Interrupt { j.pending(app, c)? }
+    if !(j.method is .Delete) { w.body = .Some(data.encode()) }
+    if j.session.is_none() { w.header = j.form_folder(app, ex)? }
+    if j.session is .Some(_) { w.checkouts.push(j.opened.service.clone()) }
+    w
+}
+
+/// The folder a question without a conversation is asked in.
+fn Job.form_folder(j: Job, app: cn.server.App, ex: cn.server.Ex) -> Option<str> needs { cn.server.Machine } fails { Said } {
+    let bad = refused(400, "Invalid Form location")
+    let all = ex.all("x-opencode-directory")
+    if ex.header("x-opencode-workspace").is_some() || all.len() > 1 { fail bad }
+    let folder: Option<str> = if all.is_empty() { .None } else { .Some(cn.server.sidecars.decode_component(all[0]) ?? fail bad) }
+    if folder is .Some(f) { if !is_folder_text(f) { fail bad } }
+    if j.place is .Some(p) { if p != (folder ?? j.opened.service) { fail refused(400, "Conflicting Form location") } }
+    if folder is .Some(f) { if !j.owns(app, f)? { fail foreign() } }
+    folder
+}
+
+/// The request answered is still waiting, in this conversation.
+fn Job.pending(j: Job, app: cn.server.App, c: Control) needs { cn.server.Machine } fails { Said } {
+    let id = j.path.segments[4].clone()
+    let sid = j.path.segments[2].clone()
+    let form = c != Control.Permission
+    let path = "/api/session/"
+    std.enc.push_percent(mut path, sid, .Component)
+    path.push(if form { "/form/" } else { "/permission/" })
+    std.enc.push_percent(mut path, id, .Component)
+    let r = j.link.e.fetch(cn.server.opencode_wire.call(path).within(15_000), 2_097_152) catch { x => { app.opencode.failed(j.link, x.why); fail upstream() } }
+    let gone = if form { "{\"_tag\":\"FormNotFoundError\",\"id\":${cn.server.opencode_wire.json.quoted(id)},\"message\":\"Question is no longer pending for this session\"}" } else {
+        "{\"_tag\":\"PermissionNotFoundError\",\"message\":\"Permission is no longer pending for this session\",\"requestID\":${cn.server.opencode_wire.json.quoted(id)}}"
+    }
+    if r.status == 404 && cn.server.opencode_wire.json.str_or(r.body, ["_tag"], "") == (if form { "FormNotFoundError" } else { "PermissionNotFoundError" }) { fail Said { status: 404, body: gone } }
+    if !r.ok() || !cn.server.opencode_wire.json.raw_at(r.body, ["data"]).starts_with("{") { fail upstream() }
+    if cn.server.opencode_wire.json.str_or(r.body, ["data", "id"], "") != id || cn.server.opencode_wire.json.str_or(r.body, ["data", "sessionID"], "") != sid { fail Said { status: 404, body: gone } }
+    if !form { return }
+    let state = cn.server.opencode_wire.json.raw_at(r.body, ["data", "state"])
+    if state.is_empty() || state == "null" { fail upstream() }
+    if cn.server.opencode_wire.json.str_or(r.body, ["data", "state", "status"], "") != "pending" {
+        fail Said { status: 409, body: "{\"_tag\":\"FormAlreadySettledError\",\"id\":${cn.server.opencode_wire.json.quoted(id)},\"message\":\"Question is no longer pending for this session\"}" }
+    }
+}
+
+/// What a change of a conversation, or a new one, may say.
+fn Job.change(mut j: Job, app: cn.server.App, data: std.json.Value, empty: bool, w0: Write) -> Write needs { cn.server.Machine } fails { Said } {
+    let w = w0.clone()
+    if !data.is_object() { fail refused(400, "Session request requires a JSON object") }
+    if cn.server.settings.has(data, "parentID") { fail refused(403, "Parent session creation is not available through a workspace") }
+    let create = j.path.route == "/api/session"
+    let a = j.action()
+    let here = if create { if j.folders.is_empty() { j.opened.service.clone() } else { j.folders[0].clone() } } else { w.checkouts[0].clone() }
+    if cn.server.settings.has(data, "location") {
+        let l = cn.server.settings.at(data, "location")
+        if cn.server.settings.keys_of(l).len() != 1 || cn.server.settings.text_of(l, "directory") != Option.Some(here.clone()) { fail foreign() }
+    }
+    let quiet = a == "background" || a == "wait"
+    let item = a.starts_with("inbox/")
+    let ok = if create { only(data, ["title", "location", "agent", "model"]) }
+        else if a == "fork" { only(data, ["before"]) }
+        else if a == "revert/stage" { only(data, ["messageID", "partID"]) }
+        else if a == "compact" { only(data, ["id", "delivery"]) }
+        else if quiet || j.method is .Delete { only(data, []) }
+        else if a.is_empty() { only(data, ["permissions", "title", "archived"]) }
+        else if item { only(data, ["delivery"]) }
+        else if a == "agent" { only(data, ["agent"]) }
+        else if a == "model" { only(data, ["model"]) }
+        else if a == "generate" { only(data, ["prompt"]) }
+        else { only(data, ["value"]) }
+    if !ok { fail unported() }
+    if a.is_empty() && !create && j.method is .Patch {
+        if cn.server.settings.keys_of(data).is_empty() { fail refused(400, "Session patch requires at least one field") }
+        let title = cn.server.settings.text_of(data, "title") ?? ""
+        if cn.server.settings.has(data, "title") && (title.trim().is_empty() || title.len() > 4_096) { fail refused(400, "Invalid session title") }
+        if cn.server.settings.has(data, "archived") && cn.server.settings.at(data, "archived").as_bool().is_none() { fail refused(400, "Invalid session archived flag") }
+        if cn.server.settings.has(data, "permissions") && !is_rules(cn.server.settings.at(data, "permissions")) { fail refused(400, "Invalid conversation permissions") }
+    }
+    let name = if a == "compact" { "compact" } else { "inbox" }
+    if a == "compact" && cn.server.settings.has(data, "id") && (cn.server.settings.text_of(data, "id") ?? "").trim().is_empty() { fail refused(400, "Invalid compact id") }
+    if (a == "compact" || item) && cn.server.settings.has(data, "delivery") && !is_one_of(cn.server.settings.at(data, "delivery"), ["steer", "queue"]) { fail refused(400, "Invalid $name delivery") }
+    let sent = data.clone()
+    if create {
+        // The folder is said in the body alone.
+        if !j.owns(app, here)? { fail foreign() }
+        j.query.retain({ q => q.0 != "directory" && q.0 != "location[directory]" })
+        check_autonomous(app)?
+        cn.server.settings.put(mut sent, "location", cn.server.settings.json("{\"directory\":${cn.server.opencode_wire.json.quoted(here)}}"))
+    }
+    if !(j.method is .Delete) && !((quiet || item) && empty) { w.body = .Some(sent.encode()) }
+    w
+}
+
+/// Ordered rules as OpenCode has them.
+fn is_rules(v: std.json.Value) -> bool {
+    v.is_array() && cn.server.settings.items_of(v).all({ r =>
+        cn.server.settings.keys_of(r).len() == 3 && cn.server.settings.text_of(r, "action").is_some() && cn.server.settings.text_of(r, "resource").is_some()
+            && is_one_of(cn.server.settings.at(r, "effect"), ["allow", "ask", "deny"])
+    })
+}
+
+/// A new conversation that must ask first needs rules this server cannot write yet: refused, never
+/// opened with more rights than the settings give (gaps/opencode.md).
+fn check_autonomous(app: cn.server.App) needs { cn.server.Machine } fails { Said } {
+    let no = refused(503, "Conversation permissions unavailable")
+    let ui = app.settings.raw_config_owner("ui") catch { _ => fail no }
+    let set = cn.server.settings.at(ui, "settings")
+    if cn.server.settings.has(set, "newConversationPermissions") && cn.server.settings.text_of(set, "newConversationPermissions") != Option.Some("autonomous") { fail no }
+}
+
+/// The name under which the rules this server wrote for a conversation are kept.
+fn rules_key(record: str) -> str {
+    let os = if std.os.windows() { "win32" } else if std.os.macos() { "darwin" } else { "linux" }
+    std.enc.hex_str(std.crypto.sha256("[\"host:$os\",\"${cn.server.opencode_wire.json.str_or(record, ["id"], "")}\",${cn.server.opencode_wire.json.u64_at(record, ["time", "created"]) ?? 0}]"))
+}
+
+/// Before a turn, rules this server owns follow the configuration. Until it can, a conversation it
+/// supervises gets no message from here.
+fn check_rules(app: cn.server.App, record: str) needs { cn.server.Machine } fails { Said } {
+    let no = refused(503, "Conversation permissions unavailable")
+    let raw = cn.server.opencode_wire.json.raw_at(record, ["permissions"])
+    if raw.is_empty() || raw == "null" { return }
+    let rules = cn.server.settings.json(raw)
+    if !is_rules(rules) { fail no }
+    let all = cn.server.settings.items_of(rules)
+    for i in 1..std.num.max(all.len(), 1) {
+        if !is_ask(all[i - 1], "edit") || !is_ask(all[i], "shell") { continue }
+        let kept = app.settings.private_state_owner("sessionPermissionBlocks") catch { _ => fail no }
+        if cn.server.settings.has(kept, rules_key(record)) { fail no }
+    }
+}
+fn is_ask(r: std.json.Value, action: str) -> bool {
+    cn.server.settings.text_of(r, "action") == Option.Some(action.clone()) && cn.server.settings.text_of(r, "resource") == Option.Some("*") && cn.server.settings.text_of(r, "effect") == Option.Some("ask")
+}
+
+/// Accounts, MCP servers and plugins: their place may be said in the query, a header or the body, always the same.
+fn Job.scoped(mut j: Job, app: cn.server.App, data0: std.json.Value, empty: bool, w0: Write) -> Write needs { cn.server.Machine } fails { Said } {
+    let w = w0.clone()
+    let data = data0.clone()
+    if !data.is_object() { fail refused(400, "Invalid request body") }
+    let bad = refused(400, "Location does not belong to workspace")
+    let inside: Option<str> = .None
+    let location = cn.server.settings.at(data, "location")
+    if !location.is_null() {
+        if !only(location, ["directory"]) { fail bad }
+        let named = if cn.server.settings.has(location, "directory") { cn.server.settings.text_of(location, "directory") ?? fail bad } else { j.opened.service.clone() }
+        if !is_folder_text(named) || cn.server.provider_usage.units(named) > 4_096 { fail bad }
+        inside = .Some(named)
+    }
+    let named = j.folders.clone()
+    if j.place is .Some(p) { named.push(p.clone()) }
+    if inside is .Some(f) { named.push(f.clone()) }
+    if cn.server.settings.text_of(data, "directory") is .Some(f) { named.push(f) }
+    let at = ""
+    for f in named {
+        let found = cn.server.opencode.resolve(app, j.workspace, f) catch { r => fail said(r) }
+        let .Some(o) = found else { fail foreign() }
+        if !at.is_empty() && at != o.directory { fail refused(400, "Conflicting location context") }
+        at = o.directory.clone()
+        w.checkouts.push(o.checkout.clone())
+        w.seen.push((f.clone(), o.directory.clone()))
+    }
+    if !is_scoped_body(j.path.route, j.method, data, empty) { fail refused(400, "Invalid request body") }
+    let credential = j.path.route.starts_with("/api/credential/")
+    let queried = !j.folders.is_empty()
+    j.query.retain({ q => q.0 != "directory" && q.0 != "location[directory]" })
+    if !credential {
+        if queried || j.place.is_none() { j.query.push(("location[directory]", if at.is_empty() { j.opened.service.clone() } else { at })) } else { w.header = .Some(at) }
+    }
+    if named.is_empty() { w.checkouts.push(j.opened.service.clone()) }
+    j.folders = []
+    j.place = .None
+    let kept = cn.server.settings.obj()
+    for k in cn.server.settings.keys_of(data) { if k != "location" { cn.server.settings.put(mut kept, k, cn.server.settings.at(data, k)) } }
+    let silent = empty || credential && j.method is .Post || is_mcp_toggle(j.path.route, j.method) && cn.server.settings.keys_of(kept).is_empty()
+    if !(j.method is .Delete) && !silent { w.body = .Some(kept.encode()) }
+    w
+}
+
+fn is_scoped_body(route: str, m: http.Method, d: std.json.Value, empty: bool) -> bool {
+    let label = cn.server.settings.at(d, "label")
+    let answer = cn.server.settings.at(d, "answer")
+    let labelled = (label.is_null() || is_text(label, 512, true)) && (answer.is_null() || answer.is_object())
+    let bare = empty || only(d, ["location"])
+    if m is .Delete || is_mcp_toggle(route, m) || route.ends_with("/activate") && route.starts_with("/api/credential/") { return bare }
+    if route.starts_with("/api/credential/") { return only(d, ["label", "location"]) && is_text(label, 256, false) }
+    if route == "/api/plugin/check" {
+        let target = cn.server.settings.at(d, "target")
+        return only(d, ["target", "location"]) && (target.is_null() || is_plugin(target))
+    }
+    if route == "/api/plugin/update" {
+        let targets = cn.server.settings.at(d, "targets")
+        let all = cn.server.settings.items_of(targets)
+        return only(d, ["targets", "location"]) && (targets.is_null() || targets.is_array() && all.len() <= 128 && all.all({ t => is_plugin(t) }))
+    }
+    let method = is_text(cn.server.settings.at(d, "methodID"), 256, false)
+    let t = tail(route, "/api/integration/") ?? return false
+    if t[t.len() - 1] == "complete" {
+        let code = cn.server.settings.at(d, "code")
+        return only(d, ["code", "location"]) && is_text(code, 16_384, false) && (code.as_str() ?? "").len() <= 16_384
+    }
+    match t[2] {
+        "key" => only(d, ["key", "answer", "label", "location"]) && is_text(cn.server.settings.at(d, "key"), 65_536, false) && (cn.server.settings.text_of(d, "key") ?? "").len() <= 65_536 && labelled
+        "oauth" | "external" => only(d, ["methodID", "answer", "label", "location"]) && method && labelled
+        "command" => only(d, ["methodID", "label", "location"]) && method && labelled
+        _ => false
+    }
+}
+fn is_plugin(v: std.json.Value) -> bool { is_text(v, 512, false) && !std.bytes.of_str(v.as_str() ?? "").any({ b => b < 32 || b == 127 }) }
+
+// ---- Once admitted
+
+/// Whether two records are of the same conversation in the same place.
+fn is_same_target(a: str, b: str) -> bool {
+    for key in ["id", "location", "projectID", "parentID", "fork"] {
+        if !is_same(cn.server.settings.json(cn.server.opencode_wire.json.raw_at(a, [key.clone()])), cn.server.settings.json(cn.server.opencode_wire.json.raw_at(b, [key.clone()]))) { return false }
+    }
+    cn.server.opencode_wire.json.raw_at(a, ["time", "created"]) == cn.server.opencode_wire.json.raw_at(b, ["time", "created"])
+}
+/// Equal whatever the order of their keys.
+fn is_same(a: std.json.Value, b: std.json.Value) -> bool {
+    if !a.is_object() || !b.is_object() { return a.encode() == b.encode() }
+    let keys = cn.server.settings.keys_of(a)
+    keys.len() == cn.server.settings.keys_of(b).len() && keys.all({ k => cn.server.settings.has(b, k) && is_same(cn.server.settings.at(a, k), cn.server.settings.at(b, k)) })
+}
+
+/// The conversation, read again: the same one, in the same place, still this workspace's.
+fn Job.recheck(j: Job, app: cn.server.App, record: Record) needs { cn.server.Machine } fails { Said } {
+    let id = j.session ?? ""
+    let fresh = j.link.e.record(id, cn.server.opencode_wire.Budget.new()) catch { x => fail if x is .Missing { foreign() } else { of_lookup(id, x) } }
+    if !is_same_target(record.text, fresh) { fail foreign() }
+    if cn.server.opencode_wire.is_carrier(id, fresh) { fail said(cn.server.opencode_wire.carrier_denied()) }
+    if !j.reads(app, record.folder)? { fail foreign() }
+}
+
+/// The checks that only hold while `held` does, then the request itself.
+fn Job.admitted(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Option<Record>, w: Write, move held: cn.server.worktrees.Entered) needs { cn.server.Machine } fails { Said } {
+    let ready = try j.ready(app, record, w)
+    if ready is .Err(x) { leave(app, move held); fail x.clone() }
+    let c = cn.server.opencode_wire.call(j.target_of(w.header.is_some()))
+    c.method = j.method
+    c.headers = j.headers.clone()
+    if w.header is .Some(f) {
+        let at = ""
+        std.enc.push_percent(mut at, f, .Component)
+        c.headers.push(("x-opencode-directory", at))
+    }
+    if w.body is .Some(b) { c.headers.push(("content-type", "application/json")); c.body = std.slice.to_vec(b) }
+    // The last look before it leaves: from here on it may have happened.
+    let still = try j.still(app, ex)
+    if still is .Err(x) { leave(app, move held); fail x.clone() }
+    let a = j.action()
+    let deletes = is_row(j.path.route) && j.method is .Delete
+    let long = a == "fork" || deletes
+    if long { app.open.state.with({ mut tabs => tabs.fence.release_directories(mut held) }) }
+    if deletes { app.feed.begin_deletion(j.session ?? "") }
+    if a == "fork" { j.source = record.clone() }
+    let sent = try j.dispatch(app, mut ex, c, if a == "generate" { 0 } else if long { LONG_NS } else { DRAIN_NS })
+    if deletes { app.feed.settle_deletion(j.session ?? "") }
+    leave(app, move held)
+    match sent {
+        .Ok(status) => if w.input.is_some() && status >= 200 && status < 300 { let _ = app.last_tabs.set(j.session ?? "", j.workspace) }
+        .Err(x) => fail Said { sent: true, ..x.clone() }
+    }
+}
+
+fn Job.ready(j: Job, app: cn.server.App, record: Option<Record>, w: Write) needs { cn.server.Machine } fails { Said } {
+    for s in w.seen { if (cn.server.opencode.resolve(app, j.workspace, s.0) catch { _ => fail before_send() }) is .Some(o) && o.directory == s.1 { continue }; fail foreign() }
+    if record is .Some(r) { j.recheck(app, r)? }
+    let .Some(data) = w.input else { return }
+    let .Some(r) = record else { return }
+    let a = j.action()
+    if a != "shell" { cn.server.opencode.check_files(app, j.workspace, j.opened, data) catch { x => fail said(x) } }
+    check_rules(app, r.text)?
+    let server = app.settings.raw_config_owner("server") catch { _ => fail refused(502, "session_environment_failed") }
+    let vars = cn.server.opencode.session_environment(app.launch.env, server, std.os.windows()) catch { x => fail said(x) }
+    let path = "/api/session/"
+    std.enc.push_percent(mut path, j.session ?? "", .Component)
+    path.push("/environment")
+    let put = try j.link.e.fetch(cn.server.opencode_wire.json_call(.Put, path, vars).within(15_000), 1_048_576)
+    match put { .Ok(x) => if !x.ok() { fail refused(502, "session_environment_failed") }, .Err(_) => fail refused(502, "session_environment_failed") }
+    // That took time: the conversation may have moved meanwhile.
+    j.recheck(app, r)?
+}
+
+/// Sends `c`, answers with what OpenCode says, and returns once it has said it all, `drain` after the
+/// caller is gone at the latest. Returns the status.
+fn Job.dispatch(j: Job, app: cn.server.App, mut ex: cn.server.Ex, c: cn.server.opencode_wire.Call, drain: u64) -> u16 needs { cn.server.Machine } fails { Said } {
+    let parts = std.sync.Channel.new<Part>(2)
+    let stop = std.tasks.CancelSource.new()
+    let lost = std.tasks.CancelSource.new()
+    let bell = ex.handle()
+    let seen = Seen { watch: app.opencode.watch(j.link.id, lost) }
+    let end = scope {
+        let task = fork { read_answer(j.link, c, parts, bell, stop) }
+        let end = try j.pass(app, mut ex, parts, bell, mut seen, lost, true)
+        let until = std.sys.Clock.now() + drain
+        while !seen.over {
+            let now = std.sys.Clock.now()
+            if now >= until || app.stops() { break }
+            match parts.recv_timeout(std.num.min(until - now, LOOK_NS)) {
+                .Ok(.Head { status, .. }) => seen.status = status
+                .Ok(.Piece(_)) => ()
+                .Ok(.End) | .Ok(.Lost { .. }) => seen.over = true
+                .Err(.Timeout) => ()
+                .Err(_) => seen.over = true
+            }
+        }
+        stop.cancel()
+        parts.close()
+        task.join_ok()
+        end
+    }
+    app.opencode.unwatch(seen.watch)
+    bell.release()
+    stop.close()
+    lost.close()
+    parts.release()
+    if seen.status == 401 { let _ = app.opencode.invalidate(j.link.id) }
+    end?
+    seen.status
+}
+
+/// A fork of another conversation than the one asked, or elsewhere, is not shown.
+fn is_fork_of(text: str, source: str) -> bool {
+    let row = if cn.server.opencode_wire.json.has(text, ["data"]) { cn.server.opencode_wire.json.raw_at(text, ["data"]) } else { text.clone() }
+    let id = cn.server.opencode_wire.json.str_or(source, ["id"], "")
+    cn.server.opencode_wire.json.raw_at(row, ["projectID"]) == cn.server.opencode_wire.json.raw_at(source, ["projectID"]) && cn.server.opencode_wire.json.str_or(row, ["fork", "sessionID"], "") == id
+        && is_same(cn.server.settings.json(cn.server.opencode_wire.json.raw_at(row, ["location"])), cn.server.settings.json(cn.server.opencode_wire.json.raw_at(source, ["location"])))
+}

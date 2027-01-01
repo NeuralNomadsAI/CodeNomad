@@ -4,6 +4,7 @@ namespace cn.server.host
 pub shareable extern service StartNative {
     fn set_env(name: [u8], value: [u8]) -> i32 = "cn_set_env"
     fn saved_path(machine: i32, mut out: [u8]) -> i64 = "cn_saved_path"
+    fn avx2() -> i32 = "cn_avx2"
     fn os_facts(mut out: [u8]) -> i64 = "cn_os_facts"
 }
 

@@ -1,0 +1,205 @@
+/// A scheduled task of the user, through a small launcher: a task cannot start a program without its console window.
+namespace cn.server.opencode.login
+
+/// Beside the server; copied where an update of CodeNomad does not replace it while it runs.
+const LAUNCHER: str = "codenomad-login-launcher.exe"
+
+pub struct Task { spec: Spec, system: str, modules: str, home: str, launcher: str, source: str, env: Vec<(str, str)> }
+
+enum State { Owned { target: Option<str> }, Disabled, Absent, Foreign }
+
+fn folder_of(env: [(str, str)], name: str) -> Option<str> {
+    let path = cn.server.older_install.held(env, name)?
+    if cn.server.settings.is_absolute(path) { .Some(path) } else { .None }
+}
+
+fn Task.of(spec: Spec, env: [(str, str)], source: str) -> Option<Task> {
+    let system = folder_of(env, "SystemRoot")?
+    let home = folder_of(env, "USERPROFILE")?
+    let local = folder_of(env, "LOCALAPPDATA")?
+    .Some(Task {
+        system: "$system\\System32\\WindowsPowerShell\\v1.0", modules: "$system\\System32\\WindowsPowerShell\\v1.0\\Modules", home
+        launcher: "$local\\${spec.launcher_folder}\\${spec.launcher}", source: source.clone(), env: env.to_vec(), spec: spec.clone()
+    })
+}
+
+fn Task.powershell(t: Task, script: str) -> str needs { std.sys.Process } fails { Failure } {
+    let whole = "$$ErrorActionPreference='Stop';$$ProgressPreference='SilentlyContinue';Import-Module ${literal("${t.modules}\\ScheduledTasks\\ScheduledTasks.psd1")};$script"
+    let bytes: Vec<u8> = []
+    for u in std.utf16.utf8_to_utf16(whole) { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
+    let cmd = std.sys.command("${t.system}\\powershell.exe")
+    for a in ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", std.enc.base64_str(bytes.view_of(), .Standard)] { std.sys.arg(mut cmd, a) }
+    let env: Vec<str> = ["PSModulePath=${t.modules}"]
+    for v in t.env { if !v.0.eq_ignore_ascii_case("PSModulePath") { env.push("${v.0}=${v.1}") } }
+    cmd.env = .Some(env)
+    printed(move cmd, 30)?
+}
+
+/// What a command of the system printed, in `seconds` at most.
+fn printed(move cmd: std.sys.Command, seconds: u64) -> str needs { std.sys.Process } fails { Failure } {
+    cmd.timeout_ns = seconds * 1_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure.Failed }
+    if out.timed_out || !(out.status is .Code { code: 0 }) || out.stdout.len() > 65_536 { fail Failure.Failed }
+    out.stdout.trim()
+}
+
+const STATE: str = r#"function State {
+    try { $t=Get-ScheduledTask -TaskPath '\' -TaskName '@task' -ErrorAction Stop }
+    catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; return 'absent' }
+    if ($t.Description -cne '@about') { return 'foreign' }
+    if (!$t.Settings.Enabled -or [string]$t.State -eq 'Disabled') { return 'disabled' }
+    $a=''; if ($t.Actions -and $t.Actions.Count -gt 0 -and $null -ne $t.Actions[0].Arguments) { $a=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$t.Actions[0].Arguments)) }
+    "owned $a"
+};"#
+
+/// How the task stands after `effect`.
+fn Task.state(t: Task, effect: str) -> State needs { std.sys.Process } fails { Failure } {
+    let raw = t.powershell("${STATE}${effect}State".replace("@task", t.spec.task).replace("@about", t.spec.about))?
+    if raw == "owned" || raw.starts_with("owned ") {
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(raw[5..raw.len()].clone().trim()), .Standard) catch { _ => return .Owned { target: .None } }
+        return .Owned { target: target_of(std.text.from_utf8_lossy(bytes.view_of()), t.spec.lasting) }
+    }
+    match raw { "disabled" => .Disabled, "absent" => .Absent, "foreign" => .Foreign, _ => fail Failure.Failed }
+}
+
+fn Task.read(t: Task) -> Entry needs { std.sys.Process } fails { Failure } { match t.state("")? { .Owned { target } => .Owned { target: target.clone() }, _ => .Absent } }
+
+fn Task.install(t: Task, p: Program) needs { cn.server.Machine } fails { Failure } {
+    if t.state("")? is .Foreign { fail Failure.Failed }
+    let sid = t.powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")?
+    let xml = task_xml(t.spec, sid, t.launcher, t.home, p)?
+    let bytes = std.sys.Fs.read(t.source) catch { _ => fail Failure.Unavailable }
+    let same = match try std.sys.Fs.read(t.launcher) { .Ok(old) => old == bytes, .Err(_) => false }
+    if !same { place(t.launcher, bytes.view_of()) catch { _ => fail Failure.Failed } }
+    let after = t.state("if ((State) -eq 'foreign') { 'foreign'; exit 0 };Register-ScheduledTask -TaskPath '\\' -TaskName '@task' -Xml ${literal(xml)} -Force | Out-Null;")?
+    if !(after is .Owned { .. }) { fail Failure.Failed }
+}
+
+fn Task.remove(t: Task) needs { cn.server.Machine } fails { Failure } {
+    match t.state("$$s=State; if ($$s -eq 'disabled' -or $$s -like 'owned*') { Unregister-ScheduledTask -TaskPath '\\' -TaskName '@task' -Confirm:$$false };")? {
+        .Absent => { let _ = try std.sys.Fs.remove(t.launcher) }
+        .Foreign => ()
+        _ => fail Failure.Failed
+    }
+}
+
+/// Replaces the launcher. One that runs as long as its server cannot be written over, only renamed aside.
+fn place(target: str, bytes: [u8]) needs { cn.server.Machine } fails { std.sys.IoError } {
+    let folder = cn.server.settings.parent_of(target)
+    std.sys.Fs.make_dir_all(folder)?
+    for e in std.sys.Fs.list(folder)? { if e.name.contains(".old.") { let _ = try std.sys.Fs.remove(cn.server.settings.host_join(folder, e.name)) } }
+    if (try cn.server.fs_util.write_replacing(target, bytes)) is .Ok(_) { return }
+    let aside = "$target.old.${(std.Uuid.v4() ?? std.Uuid.nil()).text()}"
+    std.sys.Fs.rename(target, aside)?
+    let done = try cn.server.fs_util.write_replacing(target, bytes)
+    if done is .Err(e) { let _ = try std.sys.Fs.rename(aside, target); fail e.clone() }
+    let _ = try std.sys.Fs.remove(aside)
+}
+
+/// The OpenCode of a WSL distribution, without a shell.
+fn wsl_program(system: str, chosen: str) -> Option<Program> {
+    let names = chosen.trim().replace("/", "\\")
+    if !cn.server.settings.is_absolute(system) || names.contains("\0") || names.contains("\n") || names.contains("\r") { return .None }
+    let parts = [p.clone() for p in names.split("\\") if !p.is_empty()]
+    if parts.len() < 3 || parts[1].starts_with("-") { return .None }
+    let args: Vec<str> = ["--distribution", parts[1].clone(), "--exec", "/${std.text.join(parts[2..parts.len()].to_vec(), "/")}", "serve", "--service"]
+    .Some(Program { command: "$system\\System32\\wsl.exe", args })
+}
+
+// ---- The task's text
+
+/// `text` as PowerShell reads a literal, which every kind of single quote ends.
+fn literal(text: str) -> str {
+    let out = "'"
+    for c in text.chars() {
+        std.text.push_char(mut out, c)
+        if c == '\'' || c == '\u{2018}' || c == '\u{2019}' || c == '\u{201a}' || c == '\u{201b}' { std.text.push_char(mut out, c) }
+    }
+    "$out'"
+}
+
+fn is_space(c: std.text.Char) -> bool { let u: u32 = c; u == 32 || u >= 9 && u <= 13 || u == 0x85 || u == 0xa0 || u == 0x1680 || u >= 0x2000 && u <= 0x200a || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 }
+fn has_control(s: str) -> bool {
+    for c in s.chars() { let u: u32 = c; if u < 32 || u >= 127 && u < 160 { return true } }
+    false
+}
+
+/// `word` as Windows programs split their command line.
+fn argument(word: str) -> str {
+    let plain = !word.is_empty()
+    for c in word.chars() { if is_space(c) || c == '"' { plain = false } }
+    if plain { return word.clone() }
+    let out = "\""
+    let slashes = 0u64
+    for c in word.chars() {
+        if c == '\\' { slashes += 1; continue }
+        out.push("\\".repeat(if c == '"' { 2 * slashes + 1 } else { slashes }))
+        std.text.push_char(mut out, c)
+        slashes = 0
+    }
+    out.push("\\".repeat(2 * slashes))
+    "$out\""
+}
+
+/// The words of a command line; absent when a quote stays open.
+fn split(line: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let word = ""
+    let begun = false
+    let quoted = false
+    let slashes = 0u64
+    for c in line.chars() {
+        if c == '\\' { slashes += 1; begun = true; continue }
+        let before = slashes
+        slashes = 0
+        if c == '"' {
+            word.push("\\".repeat(before / 2))
+            begun = true
+            if before % 2 == 1 { word.push("\"") } else { quoted = !quoted }
+            continue
+        }
+        word.push("\\".repeat(before))
+        if is_space(c) && !quoted {
+            if begun { out.push(word.clone()); word = ""; begun = false }
+        } else { std.text.push_char(mut word, c); begun = true }
+    }
+    word.push("\\".repeat(slashes))
+    if quoted { return .None }
+    if begun { out.push(word) }
+    .Some(out)
+}
+
+/// The launcher's arguments: its mode, the variables of the started program, then the command.
+fn words_of(spec: Spec, p: Program) -> Vec<str> {
+    let out: Vec<str> = if spec.lasting { ["--supervise"] } else { [] }
+    for v in spec.env { out.push("--env"); out.push("${v.0}=${v.1}") }
+    out.push("--")
+    for w in p.words() { out.push(w.clone()) }
+    out
+}
+
+fn target_of(line: str, lasting: bool) -> Option<str> {
+    let words = split(line)?
+    let i = 0u64
+    if lasting { if words.is_empty() || words[0] != "--supervise" { return .None }; i = 1 }
+    while i < words.len() && words[i] == "--env" { i += 2 }
+    if i + 1 >= words.len() || words[i] != "--" { return .None }
+    let path = words[i + 1].clone()
+    if std.path.is_abs_in(.Windows, path) { .Some(path) } else { .None }
+}
+
+fn is_sid(sid: str) -> bool {
+    if !sid.starts_with("S-1-") { return false }
+    let rest = sid[4..sid.len()].clone()
+    let parts = rest.split("-")
+    parts.len() >= 2 && parts.all({ p => !p.is_empty() && std.bytes.of_str(p).all({ b => b >= '0' && b <= '9' }) })
+}
+
+fn xml_text(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+fn task_xml(spec: Spec, sid: str, launcher: str, home: str, p: Program) -> str fails { Failure } {
+    let words = words_of(spec, p)
+    if !is_sid(sid) || words.any({ w => has_control(w) }) { fail Failure.Failed }
+    let args = std.text.join([argument(w) for w in words], " ")
+    "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>${spec.about}</Description></RegistrationInfo><Triggers><LogonTrigger><Enabled>true</Enabled><UserId>$sid</UserId></LogonTrigger></Triggers><Principals><Principal id=\"Author\"><UserId>$sid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority></Settings><Actions Context=\"Author\"><Exec><Command>${xml_text(launcher)}</Command><Arguments>${xml_text(args)}</Arguments><WorkingDirectory>${xml_text(home)}</WorkingDirectory></Exec></Actions></Task>"
+}

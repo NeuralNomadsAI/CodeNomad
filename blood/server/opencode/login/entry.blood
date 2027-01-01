@@ -1,0 +1,153 @@
+/// What starts when the user opens a session: the desktop server, or OpenCode for a server without one.
+namespace cn.server.opencode.login
+
+@derive(Eq, Show)
+pub enum Failure { Unavailable, Unsupported, Failed }
+
+/// One entry of the system, and the names that tell it from anyone else's.
+@derive(Eq)
+pub struct Spec {
+    about: str
+    task: str
+    launcher_folder: str
+    launcher: str
+    label: str
+    unit: str
+    /// Started again after a crash, and absent once its program is.
+    lasting: bool
+    /// Variables of the started program; never a secret.
+    env: Vec<(str, str)> = []
+}
+
+pub fn opencode_spec() -> Spec {
+    Spec {
+        about: "CodeNomad: start OpenCode at login", task: "CodeNomad-OpenCode-Login", launcher_folder: "CodeNomadOpenCodeLogin", launcher: "opencode-login-launcher.exe",
+        label: "org.codenomad.opencode-login", unit: "codenomad-opencode-login.service", lasting: false
+    }
+}
+pub fn server_spec() -> Spec {
+    Spec {
+        about: "CodeNomad: start CodeNomad server at login", task: "CodeNomad-Server-Login", launcher_folder: "CodeNomadServerLogin", launcher: "server-login-launcher.exe",
+        label: "org.codenomad.server-login", unit: "codenomad-server-login.service", lasting: true
+    }
+}
+
+/// Only the server of the default configuration folder takes over the OpenCode entry.
+fn Spec.is_default(s: Spec) -> bool { s.task == server_spec().task }
+
+/// What an entry runs.
+pub struct Program { command: str, args: Vec<str> }
+
+fn server_program(command: str) -> Program {
+    let args: Vec<str> = []
+    for a in "serve --desktop-daemon --host-from-config --start-opencode-on-boot --unrestricted-root --https true --http true".split(" ") { args.push(a.clone()) }
+    Program { command: command.clone(), args }
+}
+fn Program.words(p: Program) -> Vec<str> {
+    let out: Vec<str> = [p.command.clone()]
+    for a in p.args { out.push(a.clone()) }
+    out
+}
+
+// ---- One server entry per configuration folder, which is what owns a server
+
+/// The folder behind links, folded as the system compares names. A deleted folder keeps its identity.
+fn identity(folder: str) -> str needs { cn.server.Machine } {
+    let path = std.path.normalize_in(std.path.host_flavor(), folder)
+    while path.len() > 1 && (path.ends_with("/") || path.ends_with("\\")) && !path.ends_with(":\\") { path = path[0..path.len() - 1].clone() }
+    folded(std.path.normalize_in(std.path.host_flavor(), cn.server.fs_util.canonical_or_ancestor(path) ?? path))
+}
+fn folded(text: str) -> str { if std.os.windows() { std.text.lower(text) } else { text.clone() } }
+
+/// `spec` under the names of `folder`'s entry: the default folder keeps them as they are.
+fn for_folder(spec: Spec, folder: str, default: str) -> Spec needs { cn.server.Machine } {
+    let id = identity(folder)
+    if id == identity(default) { return spec.clone() }
+    let suffix = cn.server.extensions.sha256_hex(std.bytes.of_str(id))[0..16].clone()
+    let s = server_spec()
+    Spec {
+        task: "${s.task}-$suffix", launcher: "server-login-launcher-$suffix.exe", label: "${s.label}.$suffix", unit: "codenomad-server-login-$suffix.service"
+        ..spec.clone()
+    }
+}
+
+fn file_name(l: cn.server.settings.Location) -> str { folded(std.path.file_name_in(std.path.host_flavor(), l.config) ?? "") }
+
+/// The entry of the server at `location`, with what it needs to run like this one.
+fn spec_of(location: cn.server.settings.Location, default: cn.server.settings.Location, env: [(str, str)]) -> Spec needs { cn.server.Machine } {
+    let spec = server_spec()
+    // The desktop sets `CLI_CONFIG` for the default file too: only another file has to be passed.
+    if identity(location.base) != identity(default.base) || file_name(location) != file_name(default) { spec.env.push(("CLI_CONFIG", location.config.clone())) }
+    // The desktop's profile identity: it selects where this server keeps its Desktop Voice choices.
+    for key in ["CODENOMAD_UPDATE_CHANNEL", "CODENOMAD_PROFILE_CONFIG_IDENTITY"] {
+        for v in env { if v.0 == key && !v.1.is_empty() { spec.env.push((key.clone(), v.1.clone())) } }
+    }
+    for_folder(spec, location.base, default.base)
+}
+
+// ---- Which entry is on, whoever keeps it
+
+@derive(Copy, Eq)
+pub enum Which { Opencode, Server }
+
+@derive(Eq, Show)
+pub enum Entry {
+    Absent
+    /// The program it starts, when it can be read.
+    Owned { target: Option<str> }
+}
+
+pub service Entries {
+    fn read(w: Which) -> Result<Entry, Failure>;
+    fn install(w: Which, p: Program) -> Result<(), Failure>;
+    fn remove(w: Which) -> Result<(), Failure>;
+}
+
+fn is_on(w: Which) -> bool needs { Entries } { Entries.read(w) is .Ok(.Owned { .. }) }
+fn lift<T: std.Clone>(r: Result<T, Failure>) -> T fails { Failure } { match r { .Ok(v) => v.clone(), .Err(e) => fail e.clone() } }
+
+/// Starting OpenCode becomes starting the server, which starts OpenCode; true once it has.
+fn migrate(p: Program) -> bool needs { Entries } {
+    if !(Entries.install(.Server, p) is .Ok(_)) { return false }
+    let _ = Entries.remove(.Opencode)
+    true
+}
+
+/// Whether the desktop server starts at login. `first`: it is the default folder's.
+fn read_server(first: bool, p: Program) -> bool needs { Entries } fails { Failure } {
+    let on = lift(Entries.read(.Server))? is .Owned { .. }
+    if !first || !is_on(.Opencode) { return on }
+    if on { let _ = Entries.remove(.Opencode); return true }
+    migrate(p)
+}
+
+fn set_server(first: bool, p: Option<Program>) needs { Entries } fails { Failure } {
+    if p is .Some(program) {
+        lift(Entries.install(.Server, program))?
+        if first { let _ = Entries.remove(.Opencode) }
+    } else {
+        lift(Entries.remove(.Server))?
+        if first { lift(Entries.remove(.Opencode))? }
+    }
+}
+
+/// After an update: the entry follows its program, `own`. One that starts another installation is left to it.
+fn refresh_server(first: bool, p: Program, own: str) needs { Entries, cn.server.Machine } {
+    match Entries.read(.Server) {
+        .Err(_) => ()
+        .Ok(.Absent) => if first && is_on(.Opencode) { let _ = migrate(p) }
+        .Ok(.Owned { target }) => {
+            let .Some(t) = target else { return }
+            if !is_mine(t, own) || !(Entries.install(.Server, p) is .Ok(_)) { return }
+            if first && is_on(.Opencode) { let _ = Entries.remove(.Opencode) }
+        }
+    }
+}
+
+fn real(path: str) -> str needs { cn.server.Machine } { folded(std.path.normalize_in(std.path.host_flavor(), cn.server.fs_util.canonicalize(path) ?? path)) }
+
+/// An entry is this installation's when it starts this program, or one that is gone.
+fn is_mine(target: str, own: str) -> bool needs { cn.server.Machine } {
+    if real(target) == real(own) { return true }
+    (try std.sys.Fs.stat(target)) is .Err(std.sys.IoError { kind: .NotFound, .. })
+}

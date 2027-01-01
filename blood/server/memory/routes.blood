@@ -11,7 +11,7 @@ priv fn reply(mut ex: cn.server.Ex, outcome: Result<std.json.Value, MemoryError>
     }
 }
 
-priv fn store_of(app: cn.server.App) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
+fn store_of(app: cn.server.App) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
     Store.new(app.settings.location.base, git_environment(app.launch.env.clone()))
 }
 
@@ -53,7 +53,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
             let .Some(flag) = wanted_flag(body) else { fail refuse(.Invalid, "Invalid memory preference") }
             let now = set_enabled(app.settings, store_of(app), flag, { => !ex.live() })?
             std.sync.Shared.with_mutex(app.instructions.written, { mut w => w.memory_setting(now) })
-            cn.server.publish(app, "{\"type\":\"memory.changed\"}")
+            changed(app)
             enabled_body(now)
         }
         reply(mut ex, outcome)
@@ -65,7 +65,9 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
             let .Some((operation, context)) = request_of(body) else { fail refuse(.Invalid, "Invalid memory request") }
             let call = Call { settings: app.settings.clone(), store: store_of(app), target: .Ui(context) }
             let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
-            provide { OpenedProjects(app) } { call.execute_ui(operation, now, { => !ex.live() })? }
+            let done: Result<std.json.Value, MemoryError> = provide { OpenedProjects(app) } { try call.execute_ui(operation, now, { => !ex.live() }) }
+            if writes(operation) { changed(app) }
+            done?
         }
         reply(mut ex, outcome)
         return true

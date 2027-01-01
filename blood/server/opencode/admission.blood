@@ -26,6 +26,8 @@ pub fn Refusal.text(r: Refusal) -> str {
     }
 }
 
+/// The caller waited enough; the search goes on.
+pub fn slow() -> Refusal { failed("Timed out waiting for OpenCode") }
 fn failed(message: str) -> Refusal { .Failed { message: message.clone() } }
 
 /// `major.minor.patch`, an optional build ignored; absent for any other label.

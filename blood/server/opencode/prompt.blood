@@ -1,0 +1,166 @@
+/// What a message may carry: its inline data, the folders it names, the files it points at, and the
+/// environment its commands run in.
+namespace cn.server.opencode
+
+pub const PROMPT_BYTES: u64 = 33_554_432
+const INLINE_BYTES: u64 = 20_971_520
+const INLINE_FILES: u64 = 10
+
+fn bad_file() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, "Prompt file does not belong to workspace") }
+
+fn files_of(body: std.json.Value) -> Vec<std.json.Value> { cn.server.settings.items_of(cn.server.settings.at(body, "files")) }
+
+/// The `data:` files of a message, counted before anything is asked of the disk.
+pub fn check_inline(body: std.json.Value) fails { cn.server.fs_util.Refusal } {
+    let count = 0u64
+    let total = 0u64
+    for f in files_of(body) {
+        let uri = cn.server.settings.text_of(f, "uri") ?? ""
+        if uri.len() < 5 || !uri.is_char_boundary(5) || !uri[0..5].eq_ignore_ascii_case("data:") { continue }
+        let bad = cn.server.fs_util.refusal(400, "Prompt attachment data is invalid")
+        let .Some((metadata, payload)) = cn.server.direct.data_uri(uri) else { fail bad }
+        let .Some(size) = cn.server.direct.inline_size(metadata, payload) else { fail bad }
+        count += 1
+        total += size
+        if count > INLINE_FILES || total > INLINE_BYTES { fail cn.server.fs_util.refusal(413, "Prompt attachments exceed the supported limits") }
+    }
+}
+
+/// The folders a message names, `default` where it leaves one empty.
+pub fn named_folders(body: std.json.Value, default: str) -> Vec<str> fails { cn.server.fs_util.Refusal } {
+    let bad = cn.server.fs_util.refusal(400, "Location does not belong to workspace")
+    let out: Vec<str> = []
+    let found: Vec<std.json.Value> = []
+    if cn.server.settings.has(body, "workspace") || cn.server.settings.has(body, "workspaceID") { fail bad }
+    if cn.server.settings.has(body, "directory") { found.push(cn.server.settings.at(body, "directory")) }
+    let location = cn.server.settings.at(body, "location")
+    if !location.is_null() {
+        if !location.is_object() || cn.server.settings.has(location, "workspace") || cn.server.settings.has(location, "workspaceID") { fail bad }
+        found.push(cn.server.settings.at(location, "directory"))
+    }
+    for v in found {
+        let folder = if v.is_null() { default.clone() } else { v.as_str() ?? fail bad }
+        if folder.trim().is_empty() || folder.contains("\0") { fail bad }
+        out.push(folder)
+    }
+    out
+}
+
+/// `start=` and `end=` lines, as a file's address may end.
+fn is_lines(query: str) -> bool {
+    let start = 0u64
+    let end = 0u64
+    for pair in query.split("&") {
+        let at = pair.find("=") ?? return false
+        let raw = pair[at + 1..pair.len()].clone()
+        for b in std.bytes.of_str(raw) { if b < '0' || b > '9' { return false } }
+        let n = std.num.parse_u64(raw) catch { _ => return false }
+        if n == 0 { return false }
+        match pair[0..at].clone() {
+            "start" => { if start > 0 { return false }; start = n }
+            "end" => { if end > 0 { return false }; end = n }
+            _ => return false
+        }
+    }
+    start > 0 && (end == 0 || start <= end)
+}
+
+/// The file `uri` points at; absent when it is none of this computer's.
+fn file_path(uri: str) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    let drive = uri.len() > 2 && std.text.is_ascii_alpha(uri.byte(0)) && uri.byte(1) == ':' && (uri.byte(2) == '/' || uri.byte(2) == '\\')
+    if uri.starts_with("/") || uri.starts_with("\\") || drive {
+        if uri.contains("\0") { fail bad_file() }
+        return .Some(uri.clone())
+    }
+    if uri.starts_with("media:") {
+        let hash = uri["media:".len()..uri.len()].clone()
+        if hash.len() != 64 { fail bad_file() }
+        for b in std.bytes.of_str(hash) { if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { fail bad_file() } }
+        return .None
+    }
+    let scheme = uri[0..uri.find(":") ?? fail bad_file()].lower()
+    if scheme == "data" { return .None }
+    if scheme == "http" || scheme == "https" {
+        let _ = std.url.parse(uri) catch { _ => fail bad_file() }
+        return .None
+    }
+    if scheme != "file" || uri.contains("#") { fail bad_file() }
+    let rest = uri["file:".len()..uri.len()].clone()
+    let at = rest.find("?") ?? rest.len()
+    if at < rest.len() {
+        if !is_lines(rest[at + 1..rest.len()].clone()) { fail bad_file() }
+        rest = rest[0..at].clone()
+    }
+    if rest.starts_with("//") {
+        let after = rest[2..rest.len()].clone()
+        let at = after.find("/") ?? after.len()
+        let host = after[0..at].lower()
+        if !host.is_empty() && host != "localhost" { fail bad_file() }
+        rest = after[at..after.len()].clone()
+    }
+    let low = rest.lower()
+    if low.contains("%2f") || low.contains("%5c") { fail bad_file() }
+    let path = cn.server.sidecars.decode_component(rest) ?? fail bad_file()
+    if path.len() >= 4 && path.byte(0) == '/' && std.text.is_ascii_alpha(path.byte(1)) && path.byte(2) == ':' && path.byte(3) == '/' { path = path[1..path.len()].clone() }
+    if path.is_empty() || path.contains("\0") { fail bad_file() }
+    .Some(path)
+}
+
+/// A spelling that names another computer or a device.
+pub fn is_network(path: str) -> bool { path.starts_with("//") || path.starts_with("\\/") || path.starts_with("/\\") || path.starts_with("\\??\\") }
+
+/// Every file a message points at is in the opened folder or a checkout of its repository.
+pub fn check_files(app: cn.server.App, workspace: str, opened: cn.server.worktrees.Opened, body: std.json.Value) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let list = cn.server.settings.at(body, "files")
+    if !cn.server.settings.has(body, "files") { return }
+    if !list.is_array() { fail bad_file() }
+    let foreign = cn.server.fs_util.refusal(403, "Prompt file does not belong to workspace")
+    let scope = app.launch.scope()
+    let trees: Option<cn.server.worktrees.Snapshot> = .None
+    for f in cn.server.settings.items_of(list) {
+        let uri = cn.server.settings.text_of(f, "uri") ?? ""
+        if uri.trim().is_empty() { fail bad_file() }
+        let .Some(path) = file_path(uri)? else { continue }
+        // Refused by its spelling before the disk is asked, then by where it really is.
+        if is_network(path) || !cn.server.fs_util.admits_scoped_for(scope, opened.path, std.path.normalize_in(std.path.host_flavor(), path)) { fail foreign }
+        let real = cn.server.fs_util.canonicalize(path) catch { _ => fail foreign }
+        if !cn.server.fs_util.admits_canonical(scope, opened.path, real) { fail foreign }
+        if cn.server.fs_util.under(opened.path, real) {
+            if (try cn.server.fs_util.canonicalize(opened.path)).unwrap_or("") != opened.path { fail foreign }
+            continue
+        }
+        if trees.is_none() { trees = .Some(repository(app, workspace, opened) catch { _ => fail cn.server.opencode_wire.unavailable_before_send() }) }
+        let owned = match trees { .Some(.Git(c)) => c.root_live() && c.trees.any({ t => t.contains(real) }), _ => false }
+        if !owned { fail foreign }
+    }
+}
+
+const NEVER_PASSED: str = " OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD CODENOMAD_SERVER_PASSWORD CODENOMAD_AUTOMATION_BRIDGE_TOKEN CODENOMAD_BOOTSTRAP_TOKEN OPENCODE_DB XDG_STATE_HOME OPENCODE_CONFIG_CONTENT "
+
+/// The variables of a conversation's commands: this server's, then those of the settings. Never the
+/// secrets one program hands the next.
+pub fn session_environment(inherited: Vec<(str, str)>, server: std.json.Value, windows: bool) -> str fails { cn.server.fs_util.Refusal } {
+    let bad = cn.server.fs_util.refusal(502, "session_environment_failed")
+    let all: std.BTreeMap<str, (str, str)> = std.BTreeMap.new<str, (str, str)>()
+    let configured = cn.server.settings.at(server, "environmentVariables")
+    if !configured.is_null() && !configured.is_object() { fail bad }
+    let pairs = [(h.0.clone(), h.1.clone()) for h in inherited]
+    for key in cn.server.settings.keys_of(configured) {
+        let value = cn.server.settings.text_of(configured, key) ?? fail bad
+        if key.is_empty() || key.contains("=") || key.contains("\0") || value.contains("\0") { fail bad }
+        pairs.push((key.clone(), value))
+    }
+    for p in pairs {
+        let upper = std.text.ascii_upper_str(p.0)
+        if p.0.is_empty() || p.0.contains("=") || upper.starts_with("CNRS_") || NEVER_PASSED.contains(" $upper ") { continue }
+        all.insert(if windows { upper } else { p.0.clone() }, (p.0.clone(), p.1.clone()))
+    }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("variables")
+    w.begin_object()
+    for (_, v) in all.entries_cloned() { w.field_str(v.0, v.1) }
+    w.end_object()
+    w.end_object()
+    w.finish()
+}

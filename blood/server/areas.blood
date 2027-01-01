@@ -20,6 +20,10 @@ pub struct App {
     pub opencode: cn.server.opencode.Connection
     pub feed: cn.server.events.Feed
     pub instructions: cn.server.session_instructions.Entries
+    pub lists: cn.server.opencode_proxy.Lists
+    pub tools: cn.server.tool_link.Desk
+    /// The entry that starts CodeNomad at login changes one at a time.
+    pub login: std.sync.Semaphore
     pub temporary: cn.server.temporary_workspaces.Temporary
     pub releases: meta.Releases
     pub git: cn.server.git_exec.Git
@@ -61,6 +65,9 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         opencode: cn.server.opencode.Connection.new(cn.server.opencode.Host.of(launch), launch.opencode, !launch.opencode.is_empty()),
         feed: cn.server.events.Feed.new(),
         instructions: cn.server.session_instructions.Entries.new(),
+        lists: cn.server.opencode_proxy.Lists.new(),
+        tools: cn.server.tool_link.Desk.new(),
+        login: std.sync.Semaphore.new(1),
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.scope()),
         releases: meta.Releases.new(),
         git: cn.server.git_exec.Git.new(launch.env.clone()),
@@ -101,6 +108,9 @@ pub fn App.close(move app: App) {
         opencode,
         feed,
         instructions,
+        lists,
+        tools,
+        login,
         temporary,
         releases,
         git,
@@ -132,6 +142,8 @@ pub fn App.close(move app: App) {
     cn.server.opencode.Connection.close(move opencode)
     cn.server.events.Feed.close(move feed)
     cn.server.session_instructions.Entries.close(move instructions)
+    cn.server.opencode_proxy.Lists.close(move lists)
+    cn.server.tool_link.Desk.close(move tools)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
     last_tabs.close()
@@ -211,6 +223,8 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if events.route(app, mut ex)? { return true }
     if opencode.route(app, mut ex)? { return true }
     if sessions.route(app, mut ex)? { return true }
+    if opencode.login.route(app, mut ex)? { return true }
+    if opencode_proxy.route(app, mut ex)? { return true }
     // Last: a path no area took may be a preview's asset, named by its `Referer`.
     if cn.server.previews.fallback(app, mut ex)? { return true }
     false
@@ -275,6 +289,7 @@ fn heard(app: App, endpoint: u64, kind: str, event: str) needs { Machine } {
         }
     }
     session_instructions.heard(app.instructions, endpoint, kind, event)
+    app.tools.seen(kind, opencode_wire.json.str_or(event, ["data", "sessionID"], ""))
 }
 
 /// OpenCode's stream was lost: what was learned from it no longer holds.
@@ -303,6 +318,11 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { app.direct.run(app) })
         tasks.push_linear(fork { session_instructions.follow(app) })
         tasks.push_linear(fork { sessions.run(app) })
+        // Tasks cannot share the keys of the HTTPS listener: it runs on this one.
+        if remote is .Some(_) { listen(app, listener, remote) }
+        tasks.push_linear(fork { sessions.run(app) })
+        tasks.push_linear(fork { agent_tools.run(app) })
+        tasks.push_linear(fork { if app.launch.background { opencode.login.refresh(app) } })
         tasks.push_linear(fork { cn.server.push.watch(app) })
         tasks.push_linear(fork { app.bridges.run(app) })
         tasks.push_linear(fork { native_browser.run(app) })

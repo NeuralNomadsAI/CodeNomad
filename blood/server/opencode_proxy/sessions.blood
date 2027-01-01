@@ -1,0 +1,238 @@
+/// The lists of conversations and projects, cut down to what the workspace owns.
+namespace cn.server.opencode_proxy
+
+const LIST_MS: u64 = 300_000
+const HANDLE: str = "cn_sl_"
+/// Continuations kept; the one unused for longest goes first.
+const HANDLES: u64 = 4_096
+
+/// What a list may show. `folder` is absent for the whole project.
+@derive(Eq, Show)
+struct Filter { project: str, git: bool = true, folder: Option<str> = .None }
+
+priv struct Kept { handle: str, workspace: str, cursor: str, filter: Filter }
+
+/// OpenCode's cursors stay here: a caller gets a handle, which keeps the list it was given for.
+pub struct Lists { priv kept: std.sync.Mutex<std.OrderedMap<str, Kept>> }
+
+pub fn Lists.new() -> Lists { Lists { kept: std.sync.Mutex.new(std.OrderedMap.new<str, Kept>()) } }
+pub fn Lists.close(move l: Lists) {
+    let Lists { kept } = move l
+    let _ = kept.into_inner()
+}
+
+/// The same handle for the same page, so that a reader of all pages notices a loop.
+fn Lists.issue(l: Lists, workspace: str, cursor: str, filter: Filter) -> str {
+    let identity = "$workspace\0${filter.project}\0${filter.folder ?? "-"}\0${filter.git}\0$cursor"
+    let handle = "$HANDLE${std.enc.hex_str(std.crypto.sha256(identity)[0..16])}"
+    l.kept.with({ mut all =>
+        let _ = all.remove(handle)
+        if all.len() >= HANDLES { let _ = all.remove(all.key_at(0) ?? "") }
+        all.insert(handle.clone(), Kept { handle: handle.clone(), workspace: workspace.clone(), cursor: cursor.clone(), filter: filter.clone() })
+    })
+    handle
+}
+
+fn Lists.read(l: Lists, handle: str, workspace: str) -> Option<Kept> {
+    l.kept.with({ mut all =>
+        let .Some(found) = all.get_cloned(handle) else { return .None }
+        if found.workspace != workspace { return .None }
+        let _ = all.remove(handle)
+        all.insert(handle.clone(), found.clone())
+        .Some(found)
+    })
+}
+
+fn bad_list() -> Said { refused(400, "Session list does not belong to workspace") }
+fn foreign_list() -> Said { refused(403, "Session list does not belong to workspace") }
+fn unreadable_list() -> Said { refused(502, "Invalid upstream session list response") }
+
+/// The repository as Git has it now; absent when there is no Git to ask.
+fn Job.repository(j: Job, app: cn.server.App) -> Option<cn.server.worktrees.Snapshot> needs { cn.server.Machine } {
+    match try cn.server.opencode.repository(app, j.workspace, j.opened) {
+        .Ok(.MissingGit) | .Err(_) => .None
+        .Ok(s) => .Some(s)
+    }
+}
+
+/// Whether `project` is the opened repository's, as OpenCode names it.
+fn Job.owns_project(j: Job, app: cn.server.App, project: str) -> bool needs { cn.server.Machine } {
+    match j.repository(app) { .Some(.Git(c)) => c.project == project, _ => false }
+}
+
+/// Without Git, the one project whose folder is the opened one.
+fn Job.owns_project_plainly(j: Job, app: cn.server.App, project: str) -> bool needs { cn.server.Machine } fails { Said } {
+    let r = j.ask(app, "/api/project", LIST_MS, JSON_BYTES)?
+    if !r.ok() { fail upstream() }
+    let .Some(all) = cn.server.opencode_wire.json.elements(r.body, []) else { fail upstream() }
+    for p in all {
+        if cn.server.opencode_wire.json.str_or(p, ["id"], "") != project { continue }
+        let at = cn.server.fs_util.normalize_git_output(cn.server.opencode_wire.json.str_or(p, ["canonical"], ""))
+        return cn.server.fs_util.admits_for(app.launch.scope(), j.opened.path, at) && (try cn.server.fs_util.canonicalize(at)).unwrap_or("") == j.opened.path
+    }
+    false
+}
+
+/// A list names exactly a checkout's project folder.
+fn Job.owns(j: Job, app: cn.server.App, folder: str) -> bool needs { cn.server.Machine } fails { Said } {
+    (cn.server.opencode.owns(app, j.workspace, folder) catch { _ => fail upstream() }).is_some()
+}
+
+fn Job.drop_places(mut j: Job) { j.query.retain({ q => !among(q.0, ["directory", "location[directory]", "project", "subpath"]) }) }
+
+fn Job.list(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Said } {
+    let filter = j.list_scope(app)?
+    let .Some(filter) = filter else { return j.forward(app, mut ex)? }
+    let r = j.ask(app, j.target(), LIST_MS, JSON_BYTES) catch { _ => fail unreadable_list() }
+    ex.set("cache-control", "no-store")
+    let text = j.filtered(app, r, filter)?
+    j.still(app, ex)?
+    ex.json(200, text)
+}
+
+/// Settles what a list may show, and rewrites its query accordingly; absent when OpenCode's own
+/// answer for one owned folder can go out as it is.
+fn Job.list_scope(mut j: Job, app: cn.server.App) -> Option<Filter> needs { cn.server.Machine } fails { Said } {
+    let root = j.opened.service.clone()
+    let inherited: Option<Kept> = .None
+    let cursors: Vec<str> = []
+    for q in j.query { if q.0 == "cursor" { cursors.push(q.1.clone()) } }
+    if cursors.len() > 1 { fail bad_list() }
+    if cursors.len() == 1 && cursors[0].starts_with(HANDLE) {
+        let .Some(kept) = app.lists.read(cursors[0], j.workspace) else { fail foreign_list() }
+        for q in mut j.query { if q.0 == "cursor" { q.1 = kept.cursor.clone() } }
+        inherited = .Some(kept)
+    }
+    // A cursor says where by itself: whatever the caller adds neither widens nor blocks it.
+    if (cn.server.opencode.take_cursor(mut j.query) catch { r => fail said(r) }) is .Some(scope) {
+        let kept: Option<Filter> = match inherited { .Some(k) => .Some(k.filter.clone()), .None => .None }
+        return match scope {
+            .Directory { directory, global } => {
+                let git = directory != root || (match kept { .Some(k) => k.git, .None => false })
+                if git && j.repository(app).is_none() { fail foreign_list() }
+                if !j.owns(app, directory)? { fail foreign_list() }
+                match kept {
+                    .Some(k) => .Some(Filter { project: k.project, git, folder: .Some(k.folder ?? directory) })
+                    .None => if global { .Some(Filter { project: "global", git, folder: .Some(directory) }) } else { .None }
+                }
+            }
+            .Project { id } => {
+                if !j.owns_project(app, id) { fail foreign_list() }
+                .Some(match kept { .Some(k) => Filter { project: k.project, folder: k.folder }, .None => Filter { project: id } })
+            }
+        }
+    }
+    let project = ""
+    let subpath: Option<str> = .None
+    let literal = false
+    let elsewhere = false
+    for q in j.query {
+        match q.0 {
+            "project" => { if q.1.is_empty() || !project.is_empty() { fail bad_list() }; project = q.1.clone() }
+            "subpath" => { if !cn.server.opencode.safe_subpath(q.1) || subpath.is_some() { fail bad_list() }; subpath = .Some(q.1.clone()) }
+            "directory" => literal = true
+            "location[directory]" => elsewhere = true
+            _ => ()
+        }
+    }
+    if project.is_empty() && (subpath.is_some() || elsewhere) { fail bad_list() }
+    let whole = subpath is .None || subpath == Option.Some("") || subpath == Option.Some(".")
+    if project == "global" && (!literal || subpath.is_some()) || !project.is_empty() && (!whole || !cn.server.opencode_wire.valid_id(project)) { fail foreign_list() }
+    if literal && elsewhere { fail foreign_list() }
+    let folder = if j.folders.is_empty() { root.clone() } else { j.folders[0].clone() }
+    if folder != root && j.repository(app).is_none() { fail foreign_list() }
+    if !j.folders.is_empty() && !j.owns(app, folder)? { fail foreign() }
+    if j.place is .Some(p) {
+        if !j.owns(app, p)? { fail foreign() }
+        if !j.folders.is_empty() && folder != p { fail refused(400, "Conflicting location context") }
+    }
+    if project.is_empty() {
+        if !literal { j.query.push(("directory", root)) }
+        return .None
+    }
+    if project == "global" { return .Some(Filter { project, git: folder != root, folder: .Some(folder) }) }
+    if j.repository(app).is_none() {
+        // The opened folder's own list, which OpenCode pages by itself.
+        if !j.owns_project_plainly(app, project)? || folder != root { fail foreign_list() }
+        j.drop_places()
+        j.query.push(("directory", root))
+        return .None
+    }
+    if !j.owns_project(app, project) { fail foreign_list() }
+    .Some(Filter { project, folder: if literal { .Some(folder) } else { .None } })
+}
+
+/// OpenCode's page without the conversations of other folders, its cursors replaced by handles.
+fn Job.filtered(j: Job, app: cn.server.App, r: cn.server.opencode_wire.Reply, filter: Filter) -> str needs { cn.server.Machine } fails { Said } {
+    let kind = r.headers.get("content-type") ?? ""
+    let media = kind[0..kind.find(";") ?? kind.len()].trim()
+    let text = std.text.from_utf8(r.body) ?? fail unreadable_list()
+    if !media.eq_ignore_ascii_case("application/json") || !cn.server.opencode_wire.json.valid(text) { fail unreadable_list() }
+    if !r.ok() {
+        let tag = cn.server.opencode_wire.json.str_or(text, ["_tag"], "")
+        if cn.server.opencode_wire.json.text_at(text, ["message"]).is_some() && !cn.server.opencode_wire.json.has(text, ["data"]) {
+            if r.status == 400 && tag == "InvalidCursorError" { fail Said { status: 400, body: "{\"_tag\":\"InvalidCursorError\",\"message\":\"Invalid session list cursor\"}" } }
+            if r.status == 401 && tag == "UnauthorizedError" { fail Said { status: 401, body: "{\"_tag\":\"UnauthorizedError\",\"message\":\"Unauthorized\"}" } }
+        }
+        fail unreadable_list()
+    }
+    let .Some(rows) = cn.server.opencode_wire.json.elements(text, ["data"]) else { fail unreadable_list() }
+    if !cn.server.opencode_wire.json.raw_at(text, ["cursor"]).starts_with("{") { fail unreadable_list() }
+    let cursor = ""
+    for side in ["next", "previous"] {
+        let raw = cn.server.opencode_wire.json.raw_at(text, ["cursor", side.clone()])
+        if !cn.server.opencode_wire.json.has(text, ["cursor", side.clone()]) { continue }
+        if !cursor.is_empty() { cursor.push(",") }
+        if raw == "null" { cursor.push("\"$side\":null"); continue }
+        let .Some(native) = cn.server.opencode_wire.json.text_at(text, ["cursor", side.clone()]) else { fail unreadable_list() }
+        let _ = cn.server.opencode.decode_cursor(native) catch { _ => fail unreadable_list() }
+        cursor.push("\"$side\":\"${app.lists.issue(j.workspace, native, filter)}\"")
+    }
+    if filter.project != "global" && !j.owns_project(app, filter.project) { fail foreign_list() }
+    let known: Map<str, bool> = Map.new()
+    let out = "{\"data\":["
+    let any = false
+    for row in rows {
+        if cn.server.opencode_wire.json.str_or(row, ["projectID"], "") != filter.project || cn.server.opencode_wire.json.has(row, ["location", "workspaceID"]) { continue }
+        let at = cn.server.opencode_wire.json.str_or(row, ["location", "directory"], "")
+        if at.trim().is_empty() || filter.folder.is_some() && filter.folder != Option.Some(at.clone()) { continue }
+        if !known.contains(at) {
+            let proof = cn.server.opencode.owns(app, j.workspace, at) catch { _ => fail unreadable_list() }
+            known.insert(at.clone(), proof.is_some())
+        }
+        if !(known.lookup(at) ?? false) { continue }
+        if any { out.push(",") }
+        out.push(row)
+        any = true
+    }
+    "$out],\"cursor\":{$cursor}}"
+}
+
+/// The opened repository's project alone, its sandboxes among the known worktrees.
+fn Job.projects(j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Said } {
+    let r = j.ask(app, j.target(), LIST_MS, JSON_BYTES)?
+    if !r.ok() { ex.json(r.status, r.text()); return }
+    let .Some(all) = cn.server.opencode_wire.json.elements(r.body, []) else { fail upstream() }
+    let trees: Option<cn.server.worktrees.Catalogue> = match j.repository(app) { .Some(.Git(c)) => .Some(c), _ => .None }
+    let main = match trees { .Some(c) => c.main.clone(), .None => j.opened.path.clone() }
+    let out: Vec<std.json.Value> = []
+    for text in all {
+        let p = std.json.Value.parse_bytes(text) catch { _ => fail upstream() }
+        if trees is .Some(c) { if cn.server.settings.text_of(p, "id") != Option.Some(c.project.clone()) { continue } }
+        let at = cn.server.fs_util.normalize_git_output(cn.server.settings.text_of(p, "canonical") ?? "")
+        if at.is_empty() || !cn.server.fs_util.admits_for("", main, at) || (try cn.server.fs_util.canonicalize(at)).unwrap_or("") != main { continue }
+        let boxes = cn.server.settings.at(p, "sandboxes")
+        if boxes.is_array() {
+            let kept: Vec<std.json.Value> = []
+            for b in cn.server.settings.items_of(boxes) {
+                let path = b.as_str() ?? ""
+                let known = path == j.opened.service || (match trees { .Some(c) => c.trees.any({ t => t.service == path || t.service_root == path }), .None => false })
+                if known { kept.push(b.clone()) }
+            }
+            cn.server.settings.put(mut p, "sandboxes", cn.server.settings.jlist(move kept))
+        }
+        out.push(p)
+    }
+    j.still(app, ex)?
+    ex.json(200, cn.server.settings.jlist(move out).encode())
+}

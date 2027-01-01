@@ -1,0 +1,148 @@
+/// A file of the user's session: a systemd unit on Linux, a launch agent on macOS.
+namespace cn.server.opencode.login
+
+const SYSTEMCTL: str = "/usr/bin/systemctl"
+
+pub struct Unit {
+    spec: Spec
+    file: str
+    /// Linux: the link that turns the unit on.
+    wanted: Option<str>
+    path: Option<str>
+}
+
+fn Unit.of(spec: Spec, env: [(str, str)]) -> Option<Unit> needs { std.sys.Fs } {
+    let home = cn.server.older_install.held(env, "HOME")?
+    if !home.starts_with("/") { return .None }
+    let path = cn.server.older_install.held(env, "PATH")
+    if std.os.target() is .MacOs { return .Some(Unit { file: "$home/Library/LaunchAgents/${spec.label}.plist", wanted: .None, path, spec: spec.clone() }) }
+    let kernel = std.sys.Fs.read_text("/proc/sys/kernel/osrelease") ?? "microsoft"
+    if !(std.os.target() is .Linux) || cn.server.older_install.held(env, "WSL_DISTRO_NAME").is_some() || kernel.lower().contains("microsoft") || (try std.sys.Fs.stat(SYSTEMCTL)) is .Err(_) { return .None }
+    let units = "$home/.config/systemd/user"
+    .Some(Unit { file: "$units/${spec.unit}", wanted: .Some("$units/default.target.wants/${spec.unit}"), path, spec: spec.clone() })
+}
+
+fn Unit.content(u: Unit) -> Option<str> needs { std.sys.Fs } fails { Failure } {
+    let s = std.sys.Fs.lstat(u.file) catch { std.sys.IoError { kind, .. } => if kind is .NotFound { return .None } else { fail Failure.Failed } }
+    if !(s.kind is .File) || s.len >= 65_536 { fail Failure.Failed }
+    .Some(std.sys.Fs.read_text(u.file) catch { _ => fail Failure.Failed })
+}
+
+fn Unit.owns(u: Unit, text: str) -> bool { text.contains(if u.wanted.is_some() { "Description=${u.spec.about}\n" } else { "<string>${u.spec.label}</string>" }) }
+
+fn Unit.linked(u: Unit) -> bool needs { std.sys.Fs } {
+    let .Some(link) = u.wanted else { return true }
+    let s = std.sys.Fs.lstat(link) ?? return false
+    s.kind is .Symlink && (std.sys.Fs.resolve(link) ?? return false) == (std.sys.Fs.resolve(u.file) ?? return false)
+}
+
+fn Unit.read(u: Unit) -> Entry needs { std.sys.Fs } fails { Failure } {
+    let .Some(text) = u.content()? else { return .Absent }
+    if !u.owns(text) || !u.linked() { return .Absent }
+    .Owned { target: if u.wanted.is_some() { unit_target(text) } else { agent_target(text) } }
+}
+
+fn Unit.write(u: Unit, p: Program) needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let held = u.content()?
+    if held is .Some(text) { if !u.owns(text) { fail Failure.Failed } }
+    let text = if u.wanted.is_some() { unit_text(u.spec, p, u.path)? } else { agent_text(u.spec, p, u.path)? }
+    if held == .Some(text.clone()) { return }
+    try {
+        std.sys.Fs.make_dir_all(cn.server.settings.parent_of(u.file))?
+        cn.server.fs_util.write_replacing(u.file, std.bytes.of_str(text).view_of())?
+    } catch { _ => fail Failure.Failed }
+}
+
+fn systemctl(args: Vec<str>) needs { std.sys.Process } fails { Failure } {
+    let cmd = std.sys.command(SYSTEMCTL)
+    std.sys.arg(mut cmd, "--user")
+    for a in args { std.sys.arg(mut cmd, a) }
+    let _ = printed(move cmd, 15)?
+}
+
+fn Unit.install(u: Unit, p: Program) needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    u.write(p)?
+    if u.wanted.is_none() { return }
+    systemctl(["daemon-reload"])?
+    systemctl(["enable", u.spec.unit.clone()])?
+    if !u.linked() { fail Failure.Failed }
+}
+
+fn Unit.remove(u: Unit) needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let .Some(text) = u.content()? else { return }
+    if !u.owns(text) { return }
+    if u.wanted is .Some(link) {
+        let _ = try systemctl(["disable", u.spec.unit.clone()])
+        if u.linked() && (try std.sys.Fs.lstat(link)) is .Ok(_) { std.sys.Fs.remove(link) catch { _ => fail Failure.Failed } }
+    }
+    std.sys.Fs.remove(u.file) catch { _ => fail Failure.Failed }
+    if u.wanted.is_some() { let _ = try systemctl(["daemon-reload"]) }
+}
+
+/// `PATH` as the writer has it, then the entry's own variables.
+fn variables(spec: Spec, path: Option<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if path is .Some(p) { out.push(("PATH", p.clone())) }
+    for v in spec.env { out.push(v.clone()) }
+    out
+}
+
+fn breaks(s: str) -> bool { s.contains("\r") || s.contains("\n") || s.contains("\0") }
+fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%") }
+
+fn unit_text(spec: Spec, p: Program, path: Option<str>) -> str fails { Failure } {
+    let vars = variables(spec, path)
+    if p.words().any({ w => breaks(w) }) || vars.any({ v => breaks(v.1) }) { fail Failure.Failed }
+    let argv = std.text.join(["\"${escape(w).replace("$$", "$$$$")}\"" for w in p.words()], " ")
+    let env = std.text.join(["Environment=\"${v.0}=${escape(v.1)}\"\n" for v in vars], "")
+    let condition = if spec.lasting && p.command.starts_with("/") { "ConditionPathExists=${p.command.replace("%", "%%")}\n" } else { "" }
+    "[Unit]\nDescription=${spec.about}\n$condition\n[Service]\nType=simple\n${env}ExecStart=$argv\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+}
+
+/// The program of `ExecStart`, whose first word is quoted.
+fn unit_target(text: str) -> Option<str> {
+    let from = (text.find("\nExecStart=\"") ?? return .None) + 12
+    let out = ""
+    // The sign just met, 0 without one.
+    let held: u32 = 0
+    for c in text[from..text.len()].chars() {
+        // `\\`, `\"`, `%%` and `$$` stand for their second character.
+        if held != 0 {
+            let now: u32 = c
+            if held != 92 && now != held { return .None }
+            std.text.push_char(mut out, c)
+            held = 0
+        } else if c == '"' { return if out.starts_with("/") { .Some(out) } else { .None } }
+        else if c == '\n' { return .None }
+        else if c == '\\' || c == '%' || c == '$' { let u: u32 = c; held = u }
+        else { std.text.push_char(mut out, c) }
+    }
+    .None
+}
+
+/// What no XML document may hold.
+fn unfit(s: str) -> bool {
+    for c in s.chars() { let u: u32 = c; if u <= 8 || u >= 11 && u <= 31 || u == 0xfffe || u == 0xffff { return true } }
+    false
+}
+fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+fn agent_text(spec: Spec, p: Program, path: Option<str>) -> str fails { Failure } {
+    let vars = variables(spec, path)
+    if p.words().any({ w => unfit(w) }) || vars.any({ v => unfit(v.1) }) { fail Failure.Failed }
+    let argv = std.text.join(["<string>${xml(w)}</string>" for w in p.words()], "")
+    let dict = std.text.join(["<key>${v.0}</key><string>${xml(v.1)}</string>" for v in vars], "")
+    let env = if dict.is_empty() { "" } else { "\n  <key>EnvironmentVariables</key><dict>$dict</dict>" }
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>${spec.label}</string>\n  <key>ProgramArguments</key><array>$argv</array>$env\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>\n</dict>\n</plist>\n"
+}
+
+fn agent_target(text: str) -> Option<str> {
+    let key = "<key>ProgramArguments</key>"
+    let rest = text[(text.find(key) ?? return .None) + key.len()..text.len()].clone().trim_start()
+    if !rest.starts_with("<array>") { return .None }
+    let first = rest[7..rest.len()].clone().trim_start()
+    if !first.starts_with("<string>") { return .None }
+    let raw = first[8..first.find("</string>") ?? return .None].clone()
+    let out = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    if out.starts_with("/") { .Some(out) } else { .None }
+}

@@ -189,7 +189,7 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
         let record = {
             if !app.extensions.slots.try_acquire_one() { fail Refusal.Unavailable }
             defer app.extensions.slots.release(1)
-            read_dev_folder(app.launch.root, path)?
+            read_dev_folder(app.launch.scope(), path)?
         }
         if !ex.live() { fail Refusal.Disabled }
         let done = install_dev(data, move record, p.enabled)?

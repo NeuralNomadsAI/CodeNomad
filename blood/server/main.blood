@@ -8,6 +8,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
     let vars: Map<str, str> = Map.new()
     for v in std.sys.Env.vars() { vars.insert(v.0.clone(), v.1.clone()) }
     let home = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+    if args.len() > 0 && args[0] == "opencode" {
+        let (code, line) = provide { Machine } { opencode.command(args[1..args.len()], opencode.Host.read("")) }
+        say(line)
+        return code
+    }
     let command = host.parse(args, vars, home, std.sys.Fs.resolve(".") ?? "") catch {
         host.Usage { text } => { std.sys.Stdio.eprintln("error: $text"); return 1 }
     }
@@ -36,6 +41,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
             match done { .Ok(text) => { say(text); 0 }, .Err(e) => { std.sys.Stdio.eprintln("error: ${e.text}"); 1 } }
         },
         .Print { text } => { say(text); 0 },
+        .RemoveLoginEntry { folder } => provide { Machine } { if cn.server.opencode.login.remove_folder_entry(folder, home, releases.env) { 0 } else { 1 } },
         _ => { std.sys.Stdio.eprintln("error: this command is not ported yet"); 1 },
     }
 }

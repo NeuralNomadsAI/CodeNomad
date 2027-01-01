@@ -442,7 +442,9 @@ priv fn move_members(app: cn.server.App, m: Move, members: Vec<Row>, live: () ->
     let keys: Vec<str> = [session_fence(members[i].id) for i in 0..members.len()]
     let blocked = app.open.state.with({ mut tabs => tabs.fence.try_block(keys.clone()) })
     let .Some(blocked) = blocked else { fail changed("A session request is in progress") }
+    for member in members { app.feed.begin_move(member.id) }
     let done = try move_blocked(app, m, members, live)
+    for member in members { app.feed.settle_move(member.id) }
     app.open.state.with({ mut tabs => tabs.fence.unblock(move blocked) })
     done?
 }

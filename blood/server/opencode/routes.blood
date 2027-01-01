@@ -33,7 +33,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     }
     if ex.on(.Post, "/api/opencode/update") {
         match try app.opencode.upgrade(consent_of(asked(mut ex)?)) {
-            .Ok(version) => ex.json(200, "{\"success\":true,\"version\":${std.json.encode(version)}}")
+            .Ok(version) => { ex.json(200, "{\"success\":true,\"version\":${std.json.encode(version)}}"); cn.server.opencode.login.refresh(app) }
             .Err(u) => {
                 std.sys.Stdio.eprintln("Failed to update OpenCode: ${u.why}")
                 ex.json(u.status(), "{\"error\":\"${u.code}\",\"success\":false}")

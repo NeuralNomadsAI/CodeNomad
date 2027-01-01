@@ -13,7 +13,7 @@ priv fn asked_opencode(e: cn.server.opencode_wire.Endpoint) -> Vec<str> needs { 
 }
 
 test "a discard reads sessions, refuses a carrier found on reread and counts only its own absence as removed" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, tls.Disabled, std.tasks.PoolTasks } {
         let absent = "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_gone\"}"
         let fake = cn.server.opencode_wire.Fake.new([
             ("/api/session".clone(), cn.server.opencode_wire.Told { body: "{}" }),

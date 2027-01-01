@@ -1,0 +1,430 @@
+/// `/workspaces/:id/instance/*`: OpenCode's own API, as far as one workspace may use it. A request is
+/// admitted (route, folders, conversation), then sent, and its answer goes out as it comes.
+namespace cn.server.opencode_proxy
+
+const ACQUIRE_NS: u64 = 30_000_000_000
+/// How often a request that waits looks whether its workspace is still open.
+const LOOK_NS: u64 = 1_000_000_000
+const JSON_BYTES: u64 = 8_388_608
+
+/// A refusal on its way to the caller: most are `{"error":.}`, some have OpenCode's shape. `sent`: the
+/// request had left for OpenCode.
+@derive(Eq, Show)
+struct Said { status: u16, body: str, sent: bool = false }
+
+fn said(r: cn.server.fs_util.Refusal) -> Said {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    if !r.code.is_empty() { w.field_str("code", r.code) }
+    w.field_str("error", r.message)
+    w.end_object()
+    Said { status: r.status, body: w.finish() }
+}
+fn refused(status: u16, message: str) -> Said { said(cn.server.fs_util.refusal(status, message)) }
+fn foreign() -> Said { refused(403, "Location does not belong to workspace") }
+fn upstream() -> Said { said(cn.server.opencode_wire.upstream_error()) }
+fn closed() -> Said { refused(404, "Workspace not found") }
+fn unported() -> Said { refused(501, "Route not implemented in this prototype") }
+
+/// A request on its way to OpenCode.
+struct Job {
+    workspace: str
+    opened: cn.server.worktrees.Opened
+    link: cn.server.opencode.Link
+    method: http.Method
+    path: Path
+    query: Vec<(str, str)>
+    /// The folders its query names.
+    folders: Vec<str>
+    /// The one `x-codenomad-location` names.
+    place: Option<str>
+    session: Option<str>
+    headers: Vec<(str, str)>
+    budget: cn.server.opencode_wire.Budget
+    /// The conversation forked, which the answer must be of.
+    source: Option<Record> = .None
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/background-shells") {
+        ex.set("cache-control", "no-store")
+        let id = ex.params[0].clone()
+        match try shells_of(app, ex, id) { .Ok(text) => ex.json(200, text), .Err(x) => ex.json(x.status, x.body) }
+        return true
+    }
+    let .Some(t) = tail(ex.path, "/workspaces/") else { return false }
+    if t.len() < 2 || t[1] != "instance" { return false }
+    let id = t[0].clone()
+    let input = input_target(ex.method, ex.path).is_some()
+    let end = if input { ex.path.find(";") ?? ex.path.len() } else { ex.path.len() }
+    let raw = ex.path["/workspaces/".len() + id.len() + "/instance".len()..end].clone()
+    if is_account_path(raw, ex.method) { ex.set("cache-control", "no-store") }
+    let answer = try relay(app, mut ex, id, raw)
+    if answer is .Err(x) {
+        // What a message is refused for here never reached OpenCode: the caller may send it again.
+        if input && !x.sent { ex.set("x-codenomad-before-dispatch", "1") }
+        ex.json(x.status, if input && !x.sent && x == upstream() { before_send().body } else { x.body })
+    }
+    true
+}
+
+fn is_account_path(raw: str, m: http.Method) -> bool {
+    if path_of(raw) is .Some(p) { if is_account(trimmed(p.route), m) { return true } }
+    let r = trimmed(raw)
+    r == "/api/credential" || r.starts_with("/api/credential/") || r.starts_with("/api/integration/") && r.contains("/connect/")
+}
+fn trimmed(route: str) -> str {
+    let n = route.len()
+    while n > 0 && route.byte(n - 1) == '/' { n -= 1 }
+    route[0..n].clone()
+}
+
+fn relay(app: cn.server.App, mut ex: cn.server.Ex, id: str, raw: str) needs { cn.server.Machine } fails { Said } {
+    let j = job(app, ex, id, raw)?
+    if is_shell_route(j.path.route, j.method) { return j.shell(app, mut ex)? }
+    if !(j.method is .Get) { return j.write(app, mut ex)? }
+    let route = j.path.route.clone()
+    if route == "/api/session" { return j.list(app, mut ex)? }
+    let record = j.admit(app)?
+    if route == "/api/session/active" { return j.active(app, mut ex)? }
+    if route == "/api/project" { return j.projects(app, mut ex)? }
+    if record is .Some(r) {
+        if is_row(route) && ex.header("x-codenomad-session-placement") == Option.Some("1") { ex.json(200, "{\"data\":${r.text}}"); return }
+    }
+    j.forward(app, mut ex)?
+}
+
+/// Reads and checks everything about the request that OpenCode is not needed for, then connects to it.
+fn job(app: cn.server.App, ex: cn.server.Ex, id: str, raw: str) -> Job needs { cn.server.Machine } fails { Said } {
+    let opened = cn.server.worktrees.workspace_folder(app, id) catch { r => fail said(r) }
+    let invalid = refused(400, "Invalid workspace instance path")
+    let .Some(path) = path_of(raw) else { fail invalid }
+    if path.route.ends_with("/") { path.route = path.route[0..path.route.len() - 1].clone() }
+    let route = path.route.clone()
+    let mcp = route.starts_with("/api/experimental/mcp/") && !is_mcp_toggle(route, .Post)
+    if (route.starts_with("/api/credential/") || route.starts_with("/api/integration/") || mcp) && !path.segments.all({ s => is_segment(s) }) { fail invalid }
+    if !is_allowed(ex.method, route) { fail refused(403, "OpenCode route is not available through a workspace") }
+    let control = control_of(route, ex.method)
+    if control == Control.None && !is_guarded(route, ex.method) { fail unported() }
+    let link = connect(app, is_account(route, ex.method))?
+    let same = (try cn.server.fs_util.canonicalize(opened.service)).unwrap_or("") == opened.path
+    if !same { fail foreign() }
+    let place = place_header(ex) catch { r => fail said(r) }
+    let query: Vec<(str, str)> = []
+    let folders: Vec<str> = []
+    let named = ""
+    for part in ex.query.split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let key = cn.server.form(part[0..at])
+        let value = if at < part.len() { cn.server.form(part[at + 1..part.len()]) } else { "" }
+        let folder = key == "directory" || key == "location[directory]"
+        // Once under each name at most, and never one of OpenCode's own workspaces.
+        if folder && (named.contains("$key;") || !is_folder_text(value)) || among(key, ["workspace", "workspaceID", "location[workspace]", "location[workspaceID]"]) {
+            fail refused(400, "Location does not belong to workspace")
+        }
+        if folder { named.push("$key;"); folders.push(value.clone()) }
+        query.push((key, value))
+    }
+    let t = tail(route, "/api/session/") ?? tail(route, "/api/experimental/session/") ?? []
+    let session: Option<str> = if t.is_empty() || t[0] == "active" || t[0] == "global" { .None } else { .Some(t[0].clone()) }
+    Job { workspace: id.clone(), opened, link, method: ex.method, path, query, folders, place, session, headers: sent_headers(ex), budget: cn.server.opencode_wire.Budget.new() }
+}
+
+fn connect(app: cn.server.App, account: bool) -> cn.server.opencode.Link needs { std.sys.Clock } fails { Said } {
+    match try app.opencode.acquire(std.sys.Clock.now() + ACQUIRE_NS) {
+        .Ok(link) => link
+        .Err(x) => {
+            let .Unsupported { actual, reason } = x else { fail upstream() }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            if !account { w.field_str("actualVersion", actual) }
+            w.field_str("error", "opencode_update_required")
+            w.field_str("message", if account { "OpenCode update required" } else { x.text() })
+            w.field_str("minimumVersion", cn.server.opencode.MINIMUM_VERSION)
+            w.field_str("reason", reason)
+            w.end_object()
+            fail Said { status: 426, body: w.finish() }
+        }
+    }
+}
+
+// ---- Who owns what
+
+/// Whether a read may name `folder`: a project folder of the repository's checkouts, or a plain
+/// folder inside one. An owner that cannot be read fails.
+fn Job.reads(j: Job, app: cn.server.App, folder: str) -> bool needs { cn.server.Machine } fails { Said } {
+    if folder == j.opened.service || (try cn.server.fs_util.canonicalize(folder)).unwrap_or("") == j.opened.path && cn.server.fs_util.admits_for(app.launch.scope(), j.opened.path, folder) { return true }
+    if cn.server.opencode.plain_subfolder(app, j.workspace, folder) { return true }
+    (cn.server.opencode.owns(app, j.workspace, folder) catch { _ => fail upstream() }).is_some()
+}
+
+/// The conversation a request names, as OpenCode has it. `text` carries `listWorktreeSlug`.
+struct Record { text: str, folder: str }
+
+/// Checks the folders and the conversation a read names, and finds where that conversation is.
+fn Job.admit(mut j: Job, app: cn.server.App) -> Option<Record> needs { cn.server.Machine } fails { Said } {
+    let messages = match j.session { .Some(_) => j.path.segments.len() > 3 && j.path.segments[3] == "message", .None => false }
+    for f in j.folders { if !j.reads(app, f)? { fail foreign() } }
+    if j.place is .Some(p) {
+        if !j.reads(app, p)? { fail foreign() }
+        if !j.folders.is_empty() && !j.folders.all({ f => same_folder(f, p) }) { fail refused(400, "Conflicting location context") }
+    }
+    let .Some(id) = j.session else { return .None }
+    // Opening a conversation joins this workspace to those told of its moves, unless one crosses the read.
+    let binding = is_row(j.path.route) && j.query.is_empty() && j.place.is_none()
+    loop {
+        let since = app.feed.placement()
+        let found = try j.located(app, id, messages)
+        if binding && !app.feed.finish_read(j.workspace, id, since, found.is_ok()) {
+            if app.opencode.is_current(j.link.id) && is_open(app, j) { continue }
+            fail upstream()
+        }
+        let r = found?
+        // A folder named beside a conversation is the one it is in.
+        if !messages && !j.is_aside() && !j.folders.all({ f => same_folder(f, r.folder) }) { fail foreign() }
+        return .Some(r)
+    }
+}
+
+fn same_folder(a: str, b: str) -> bool needs { cn.server.Machine } {
+    if a == b { return true }
+    let x = (try cn.server.fs_util.canonicalize(a)).unwrap_or("")
+    !x.is_empty() && x == (try cn.server.fs_util.canonicalize(b)).unwrap_or("")
+}
+
+fn Job.located(j: Job, app: cn.server.App, id: str, messages: bool) -> Record needs { cn.server.Machine } fails { Said } {
+    let max = if messages { cn.server.opencode_wire.LONG_RECORD_BYTES } else { cn.server.opencode_wire.RECORD_BYTES }
+    if !messages && !cn.server.opencode_wire.valid_id(id) { fail refused(400, "Invalid session ID") }
+    let text = j.link.e.session(id, j.budget, !messages, max) catch { x => fail of_lookup(id, x) }
+    let no_place = "{\"error\":\"Session does not belong to workspace\"}"
+    let elsewhere = Said { status: 403, body: "{\"error\":\"Session does not belong to workspace\",\"reason\":\"session_located_elsewhere\"}" }
+    if cn.server.opencode_wire.json.has(text, ["location", "workspaceID"]) { fail elsewhere }
+    let folder = cn.server.opencode_wire.json.str_or(text, ["location", "directory"], "")
+    if folder.is_empty() { fail Said { status: 403, body: no_place } }
+    if !j.reads(app, folder)? {
+        // Only another repository proves that the conversation left this one.
+        fail if is_departed(app, j.opened.path, folder) { elsewhere } else { Said { status: 403, body: no_place } }
+    }
+    let slug = slug_of(app, j.workspace, j.opened.path, folder)
+    let end = text.len() - 1
+    Record { folder, text: if slug.is_empty() { text } else { "${text[0..end].trim_end()},\"listWorktreeSlug\":${cn.server.opencode_wire.json.quoted(slug)}}" } }
+}
+
+fn of_lookup(id: str, x: cn.server.opencode_wire.Lookup) -> Said {
+    match x {
+        .Missing => Said { status: 404, body: cn.server.opencode_wire.not_found(id) }
+        .Unattempted => upstream()
+        .Refused { refusal } => said(refusal)
+    }
+}
+
+fn is_departed(app: cn.server.App, root: str, folder: str) -> bool needs { cn.server.Machine } {
+    if !cn.server.fs_util.admits_for(app.launch.scope(), root, folder) { return false }
+    let .Ok(there) = try cn.server.worktrees.common_directory(app.git, folder) else { return false }
+    let .Ok(here) = try cn.server.worktrees.common_directory(app.git, root) else { return false }
+    there.is_some() && there != here
+}
+
+/// The checkout `folder` is in, as the worktree list names it.
+fn slug_of(app: cn.server.App, workspace: str, root: str, folder: str) -> str needs { cn.server.Machine } {
+    let real = (try cn.server.fs_util.canonicalize(folder)).unwrap_or("")
+    if real == root { return "root" }
+    let .Some(.Git(c)) = app.worktrees.current(workspace) else { return "" }
+    match c.deepest(real) { .Some(i) => c.trees[i].slug.clone(), .None => "" }
+}
+
+fn is_open(app: cn.server.App, j: Job) -> bool {
+    match try cn.server.worktrees.workspace_folder(app, j.workspace) { .Ok(o) => o.path == j.opened.path, .Err(_) => false }
+}
+
+/// Before an answer made here goes out: the caller, OpenCode and the workspace are still the same.
+fn Job.still(j: Job, app: cn.server.App, ex: cn.server.Ex) fails { Said } {
+    if !ex.live() { fail refused(401, "Unauthorized") }
+    if !app.opencode.is_current(j.link.id) { fail upstream() }
+    if !is_open(app, j) { fail closed() }
+}
+
+// ---- To OpenCode and back
+
+fn Job.target(j: Job) -> str { j.target_of(false) }
+/// Without the opened folder when a header says where, `in_header`.
+fn Job.target_of(j: Job, in_header: bool) -> str {
+    let placeless = in_header || j.session.is_some() || j.path.route == "/api/session" || j.path.route == "/api/project" || j.path.route == "/api/session/active" || j.path.route.starts_with("/api/credential/")
+    let all = j.query.clone()
+    if !placeless && !all.any({ q => q.0 == "directory" || q.0 == "location[directory]" }) { all.push(("location[directory]", j.opened.service.clone())) }
+    let out = ""
+    for s in j.path.segments { out.push("/"); std.enc.push_percent(mut out, s, .Component) }
+    let mark = "?"
+    for q in all {
+        out.push(mark)
+        std.enc.push_percent(mut out, q.0, .Component)
+        out.push("=")
+        std.enc.push_percent(mut out, q.1, .Component)
+        mark = "&"
+    }
+    out
+}
+
+/// How far an exchange went.
+struct Seen { watch: u64, status: u16 = 0, over: bool = false }
+
+/// What the task that talks to OpenCode tells the one that talks to the caller.
+enum Part {
+    Head { status: u16, headers: http.ClientHeaders }
+    Piece(Vec<u8>)
+    End
+    Lost { why: cn.server.opencode_wire.Why }
+}
+
+fn tell(parts: std.sync.Channel<Part>, bell: cn.ws.Handle, move p: Part) -> bool {
+    match parts.send(move p) { .Ok(_) => { bell.wake(); true }, .Err(_) => false }
+}
+
+/// Reads OpenCode's answer to `c`, never further ahead of the caller than the channel holds.
+fn read_answer(link: cn.server.opencode.Link, c: cn.server.opencode_wire.Call, parts: std.sync.Channel<Part>, bell: cn.ws.Handle, stop: std.tasks.CancelSource) needs { cn.server.Machine } {
+    let opened = try link.e.open_until(c, stop.token())
+    match move opened {
+        .Err(x) => { let _ = tell(parts, bell, Part.Lost { why: x.why }) }
+        .Ok(s) => {
+            defer s.close()
+            if !tell(parts, bell, Part.Head { status: s.status(), headers: s.headers() }) { return }
+            loop {
+                match try s.next_until(stop.token()) {
+                    .Ok(.Some(bytes)) => if !tell(parts, bell, Part.Piece(bytes)) { return }
+                    .Ok(.None) => { let _ = tell(parts, bell, Part.End); return }
+                    .Err(x) => { let _ = tell(parts, bell, Part.Lost { why: x.why }); return }
+                }
+            }
+        }
+    }
+}
+
+/// Sends the request and passes the answer on. The caller's departure, its lost rights and the loss
+/// of this OpenCode end it; a closed workspace does until the answer has begun.
+fn Job.forward(j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Said } {
+    let c = cn.server.opencode_wire.call(j.target())
+    c.method = j.method
+    c.headers = j.headers.clone()
+    let parts = std.sync.Channel.new<Part>(2)
+    let stop = std.tasks.CancelSource.new()
+    let bell = ex.handle()
+    let seen = Seen { watch: app.opencode.watch(j.link.id, stop) }
+    let end = scope {
+        let task = fork { read_answer(j.link, c, parts, bell, stop) }
+        let end = try j.pass(app, mut ex, parts, bell, mut seen, stop, false)
+        stop.cancel()
+        parts.close()
+        task.join_ok()
+        end
+    }
+    app.opencode.unwatch(seen.watch)
+    bell.release()
+    stop.close()
+    parts.release()
+    // Only now: the connection's end would have cut the explanation short.
+    if seen.status == 401 { let _ = app.opencode.invalidate(j.link.id) }
+    end?
+}
+
+/// `lost` is for a write, which goes on without its OpenCode or its workspace: only its caller is told.
+fn Job.pass(j: Job, app: cn.server.App, mut ex: cn.server.Ex, parts: std.sync.Channel<Part>, bell: cn.ws.Handle, mut seen: Seen, lost: std.tasks.CancelSource, writing: bool) needs { cn.server.Machine } fails { Said } {
+    let begun = false
+    let whole: Option<Vec<u8>> = .None
+    loop {
+        if writing {
+            let why = if lost.is_cancelled() && seen.status != 401 { Option.Some(upstream()) } else if !is_open(app, j) { Option.Some(closed()) } else { Option<Said>.None }
+            if why is .Some(x) { if begun { bell.cut(); return }; fail x }
+        }
+        let next: Option<Part> = .None
+        match parts.try_recv() {
+            .Ok(p) => next = .Some(p)
+            .Err(_) => match ex.wait(.Some(LOOK_NS)) {
+                // A test's caller has no connection to wait on.
+                .Closed => { if !ex.live() || app.stops() { return }; if parts.recv_timeout(LOOK_NS) is .Ok(p) { next = .Some(p) } }
+                .Data => if parts.recv_timeout(LOOK_NS) is .Ok(p) { next = .Some(p) }
+                _ => if !begun && !is_open(app, j) { fail closed() }
+            }
+        }
+        let .Some(part) = next else { continue }
+        match part {
+            .Head { status, headers } => {
+                seen.status = status
+                if status == 401 { app.opencode.unwatch(seen.watch) }
+                if j.instead(app, status, headers)? is .Some(s) { ex.json(s.status, s.body); return }
+                for name in ["cache-control", "etag", "last-modified", "vary"] {
+                    let all = headers.get_all(name)
+                    if all.is_empty() { continue }
+                    let line = all[0].clone()
+                    for i in 1..all.len() { line.push(", "); line.push(all[i]) }
+                    ex.set(name, line)
+                }
+                let kind = headers.get("content-type") ?? ""
+                if status == 204 || status == 304 { ex.send(status, "", ""); return }
+                if j.source.is_some() && status >= 200 && status < 300 { whole = .Some([]); continue }
+                begun = true
+                let size: Option<u64> = match headers.get("content-length") { .Some(n) => (try std.num.parse_u64(n)).ok(), .None => .None }
+                let sent = match size { .Some(n) => ex.sized(status, kind, n), .None => ex.stream(status, kind) }
+                if !sent { return }
+            }
+            .Piece(bytes) => if whole.is_some() {
+                let held = whole.take() ?? []
+                held.append_move(bytes)
+                if held.len() > cn.server.opencode_wire.RECORD_BYTES { fail upstream() }
+                whole = .Some(held)
+            } else if !ex.write(bytes) { return }
+            .End => {
+                seen.over = true
+                if whole is .Some(held) {
+                    if j.source is .Some(from) { if !is_fork_of(std.text.from_utf8_lossy(held), from.text) { fail foreign() } }
+                    ex.send(seen.status, "application/json", held)
+                }
+                return
+            }
+            .Lost { why } => {
+                seen.over = true
+                app.opencode.failed(j.link, why)
+                if !begun { fail upstream() }
+                // A whole answer must not be made of half of one.
+                bell.cut()
+                return
+            }
+        }
+    }
+}
+
+/// What the caller gets instead of OpenCode's answer, when it does not go out as it is.
+fn Job.instead(j: Job, app: cn.server.App, status: u16, headers: http.ClientHeaders) -> Option<Said> fails { Said } {
+    let route = j.path.route.clone()
+    let messages = j.session.is_some() && j.path.segments.len() > 3 && j.path.segments[3] == "message"
+    let account = is_account(route, j.method)
+    if !messages && !account { return .None }
+    // Both read a document: OpenCode neither sends them elsewhere nor answers that nothing changed.
+    if status == 301 || status == 302 || status == 303 || status == 307 || status == 308 {
+        let _ = app.opencode.invalidate(j.link.id)
+        fail Said { status: 500, body: "{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"fetch failed\"}" }
+    }
+    let ok = status >= 200 && status < 300
+    if ok || messages && (headers.get("content-type") ?? "").contains("application/json") { return .None }
+    if status == 304 { let _ = app.opencode.invalidate(j.link.id); fail upstream() }
+    let version = if j.link.e.version.is_empty() { "v2" } else { j.link.e.version.clone() }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("_tag", "OpenCodeContractError")
+    if account {
+        w.field_str("error", http.reason(status))
+        w.field_str("message", "OpenCode account request returned HTTP $status")
+    } else { w.field_str("message", "OpenCode $version: ${j.method.name()} $route returned HTTP $status") }
+    w.field_u64("status", status.to_u64())
+    w.field_str("profile", "modern")
+    w.field_str("method", j.method.name())
+    if messages { w.field_str("path", route) }
+    w.end_object()
+    .Some(Said { status, body: w.finish() })
+}
+
+/// A whole JSON answer of OpenCode for this server to read, `Said` when there is none.
+fn Job.ask(j: Job, app: cn.server.App, path: str, ms: u64, max: u64) -> cn.server.opencode_wire.Reply needs { cn.server.Machine } fails { Said } {
+    let c = cn.server.opencode_wire.call(path).within(ms)
+    j.link.e.fetch(c, max) catch { x => { app.opencode.failed(j.link, x.why); fail upstream() } }
+}

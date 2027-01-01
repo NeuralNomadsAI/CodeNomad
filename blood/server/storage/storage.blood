@@ -173,7 +173,7 @@ fn claim(app: cn.server.App, key: str, name: str, folder: str, saved: i64) -> bo
     let conflict = differs(current, mine) || differs(first, mine)
     for one in visits(app)? { if one.0 == name { if one.1 == key { visit = one.2 } else { conflict = true } } }
     for w in open_paths(app) { if w.1 != key && legacy_name(w.1) == name { conflict = true } }
-    let shared = if conflict { true } else { sibling(app.launch.root, key) ?? return false }
+    let shared = if conflict { true } else { sibling(app.launch.scope(), key) ?? return false }
     if shared { write(owner, "false")?; return false }
     if current is .None {
         // A visit after the file was saved rules this project out; it never proves the file is its own.

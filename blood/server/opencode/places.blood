@@ -1,0 +1,48 @@
+/// What `worktrees` asks of OpenCode, answered by the connected one, and its checks with that answer.
+namespace cn.server.opencode
+
+/// The OpenCode in use, asked for only when a check has to read the repository again.
+fn in_use(app: cn.server.App) -> Option<cn.server.opencode_wire.Endpoint> needs { std.sys.Clock } {
+    let link = app.opencode.acquire(std.sys.Clock.now() + TIMEOUT_NS) catch { _ => return .None }
+    .Some(link.e.clone())
+}
+
+/// `worktrees.Attached`, over the OpenCode found at each call.
+layer Places(app: cn.server.App): cn.server.worktrees.Native needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn location(directory: str) -> Option<std.json.Value> { provide { cn.server.worktrees.Attached(in_use(app)) } { cn.server.worktrees.Native.location(directory) } }
+    fn refresh(project: str) -> bool { provide { cn.server.worktrees.Attached(in_use(app)) } { cn.server.worktrees.Native.refresh(project) } }
+    fn registered(project: str) -> Option<std.json.Value> { provide { cn.server.worktrees.Attached(in_use(app)) } { cn.server.worktrees.Native.registered(project) } }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> {
+        provide { cn.server.worktrees.Attached(in_use(app)) } { cn.server.worktrees.Native.create(project, from, revision, parent, name) }
+    }
+    fn delete(project: str, directory: str, force: bool) -> cn.server.worktrees.Deletion {
+        provide { cn.server.worktrees.Attached(in_use(app)) } { cn.server.worktrees.Native.delete(project, directory, force) }
+    }
+}
+/// `worktrees.owns`
+pub fn owns(app: cn.server.App, workspace: str, folder: str) -> Option<cn.server.worktrees.Proof> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    provide { Places(app) } { cn.server.worktrees.owns(app, workspace, folder)? }
+}
+/// `worktrees.resolve`: a folder below a checkout too, which may not exist yet.
+pub fn resolve(app: cn.server.App, workspace: str, folder: str) -> Option<cn.server.worktrees.Owned> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    provide { Places(app) } { cn.server.worktrees.resolve(app, workspace, folder, false)? }
+}
+/// `worktrees.plain_subfolder`
+pub fn plain_subfolder(app: cn.server.App, workspace: str, folder: str) -> bool needs { cn.server.Machine } {
+    provide { Places(app) } { cn.server.worktrees.plain_subfolder(app, workspace, folder) }
+}
+/// The workspace's repository, read again when what is known of it is old.
+pub fn repository(app: cn.server.App, workspace: str, opened: cn.server.worktrees.Opened) -> cn.server.worktrees.Snapshot needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    provide { Places(app) } { app.worktrees.validated(app.git, app.launch.scope(), workspace, opened)? }
+}
+
+/// The folder of a conversation at `directory`, as OpenCode is to be given it: of an open project first, else any
+/// folder this server serves. Without a project open, a network share is nobody's.
+pub fn owned_folder(app: cn.server.App, directory: str) -> Option<str> needs { cn.server.Machine } {
+    let real = cn.server.fs_util.canonical_for(app.launch.scope(), "", directory)
+    let open: Vec<str> = app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] })
+    for id in open { if (try resolve(app, id, directory)) is .Ok(.Some(o)) { return .Some(o.directory.clone()) } }
+    // A link followed elsewhere meanwhile is not the folder first seen.
+    let real = real?
+    if cn.server.fs_util.is_dir(real) && cn.server.fs_util.canonical_for(app.launch.scope(), "", directory) == .Some(real.clone()) { .Some(real) } else { .None }
+}

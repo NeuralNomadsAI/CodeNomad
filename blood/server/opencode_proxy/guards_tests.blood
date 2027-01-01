@@ -1,0 +1,67 @@
+namespace cn.server.opencode_proxy
+
+fn route_of(raw: str) -> str { match path_of(raw) { .Some(p) => p.route, .None => "-" } }
+
+test "the allowlist names each route once and admits nothing beside them" {
+    let seen: Vec<str> = []
+    for line in ALLOWED.split("\n") { assert !seen.contains(line); seen.push(line.clone()) }
+    let ok: Vec<(http.Method, str)> = [
+        (.Get, "/api/agent"), (.Get, "/api/vcs"), (.Get, "/api/vcs/status"), (.Get, "/api/fs/read/a/b"), (.Get, "/api/session/ses_1/message")
+        (.Post, "/api/session/ses_1/prompt"), (.Post, "/api/experimental/mcp/org%2Fserver/connect"), (.Delete, "/api/session/ses_1/form/frm_1"), (.Post, "/api/credential/c1/activate")
+        (.Get, "/api/integration/mcp_deadbeef12345678"), (.Get, "/api/session/s/permission/per_1"), (.Post, "/api/session/s/revert/stage")
+    ]
+    for r in ok { if !is_allowed(r.0, r.1) { std.test.assert_eq_str(r.1, "refused", "allowed") } }
+    let bad: Vec<(http.Method, str)> = [
+        (.Post, "/api/agent"), (.Get, "/api/unknown"), (.Get, "/api/agent/a/b"), (.Get, "/api/fs/read/"), (.Post, "/api/experimental/mcp/org/server/connect")
+        (.Get, "/api/session//message"), (.Get, "/api/session/s/permission/a b"), (.Put, "/api/session/s"), (.Get, "/api/session/ses_1/prompt"), (.Get, "/api")
+    ]
+    for r in bad { if is_allowed(r.0, r.1) { std.test.assert_eq_str(r.1, "allowed", "refused") } }
+}
+
+test "a path is decoded once, and refused when any decoding of it climbs" {
+    std.test.assert_eq_str("plain", route_of("/api/session/ses_1/message"), "/api/session/ses_1/message")
+    std.test.assert_eq_str("not an escape", route_of("/api/session/foo%ZZ/message"), "/api/session/foo%ZZ/message")
+    std.test.assert_eq_str("four times", route_of("/api/session/%2525252e%2525252e/message"), "/api/session/%25252e%25252e/message")
+    for bad in ["/api/session/%252e%252e/message", "/api/session/%25252e%25252e/message", "/api/session/%25FF/message", "/api/session/ses%2F1/prompt", "/api/credential/cred%2F1", "/api/integration/int%2F1/connect/oauth", "/api/../x", "/api\\x"] {
+        std.test.assert_eq_str(bad, route_of(bad), "-")
+    }
+    let p = path_of("/api/session/ses_1/message/") ?? Path { route: "", segments: [] }
+    assert p.segments == ["api", "session", "ses_1", "message"]
+}
+
+test "an MCP server's name holds encoded slashes, and nothing that climbs" {
+    for ok in ["org%2Fserver/connect", "org%2Fserver/disconnect", "%40scope%2Fpkg%2Fv2/connect"] {
+        let route = route_of("/api/experimental/mcp/$ok")
+        if !is_allowed(.Post, route) || !is_mcp_toggle(route, .Post) || !is_guarded(route, .Post) { std.test.assert_eq_str(ok, route, "a toggle") }
+    }
+    let raw = route_of("/api/experimental/mcp/org/server/connect")
+    assert !is_allowed(.Post, raw) && !is_mcp_toggle(raw, .Post)
+    for bad in ["..%2Fadmin", "org%2F..%2Fadmin", "org%2F.%2Fserver", "org%2F%2e%2e%2Fadmin", "org%252Fserver", "org%25252Fserver", "org%5Cserver", "org%00server", "org%0Aserver", "%2Fserver", "server%2F", "org%2F%2Fserver"] {
+        std.test.assert_eq_str(bad, route_of("/api/experimental/mcp/$bad/connect"), "-")
+    }
+}
+
+test "what sends a message is told from its path, however it is written" {
+    for ok in ["prompt", "prompt/", "prompt;v=1", "%70rompt", "command/", "shell", "shell/", "shell;v=1"] {
+        if input_target(.Post, "/workspaces/w/instance/api/session/ses_1/$ok") != Option.Some(Sent { workspace: "w", session: "ses_1" }) { std.test.assert_eq_str(ok, "-", "an input") }
+    }
+    for bad in ["ses_1/shell//", "a/b/shell", "ses_1/prompt//", "ses_1/command//", "/prompt", "ses_1/fork"] {
+        if input_target(.Post, "/workspaces/w/instance/api/session/$bad").is_some() { std.test.assert_eq_str(bad, "an input", "-") }
+    }
+    assert input_target(.Get, "/workspaces/w/instance/api/session/ses_1/prompt").is_none()
+}
+
+test "JSON is told by the start of its type" {
+    for ok in ["application/json", "Application/JSON; charset=utf-8", "application/json ; charset=utf-8", "application/json foo", "application/json-patch+json"] { assert is_json(ok) }
+    for bad in ["application/jsonp", "application/json_v2", "text/plain", ""] { assert !is_json(bad) }
+}
+
+test "an answer to a conversation is told from its other writes" {
+    assert control_of("/api/session/s/interrupt", .Post) == Control.Interrupt && control_of("/api/session/s/permission/p/reply", .Post) == Control.Permission
+    assert control_of("/api/session/s/form/f/reply", .Post) == Control.Reply && control_of("/api/session/global/form/f", .Delete) == Control.Cancel
+    for (m, route) in [(http.Method.Post, "/api/session/global/interrupt"), (.Post, "/api/session/active/interrupt"), (.Get, "/api/session/s/interrupt"), (.Post, "/api/session/s/prompt"), (.Post, "/api/session/s/form//reply")] {
+        assert control_of(route, m) == Control.None
+    }
+    assert is_row_only(.Delete, "") && is_row_only(.Patch, "{\"title\":\"t\",\"archived\":true}")
+    for bad in ["{}", "[]", "x", "{\"title\":\"t\",\"permissions\":[]}"] { assert !is_row_only(.Patch, bad) }
+}

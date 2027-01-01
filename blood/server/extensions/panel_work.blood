@@ -30,7 +30,7 @@ pub fn Plan.value(p: Plan) -> std.json.Value {
 /// The checkouts of the workspace's repository.
 priv fn checkouts(app: cn.server.App, h: Here) -> cn.server.worktrees.Catalogue
     needs { cn.server.Machine, cn.server.worktrees.Native } fails { cn.server.fs_util.Refusal } {
-    match app.worktrees.read(app.git, app.launch.root, h.id, h.opened)? {
+    match app.worktrees.read(app.git, app.launch.scope(), h.id, h.opened)? {
         .Git(catalogue) => catalogue,
         _ => fail cn.server.git_exec.bad("Workspace is not a Git repository"),
     }

@@ -1,6 +1,5 @@
-- Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), event ownership, the filesystem-only read placement, the batch and exact-root proofs.
+- Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), the filesystem-only read placement, the batch and exact-root proofs.
 - A removal reads its blockers (terminals, sessions of every project) one after the other, not in parallel.
 - A removal does not drop the file watches under the checkout: the file area holds none here yet.
-- A family move does not mark `events.placement` (`begin_move`/`settle_move`): `App.feed` has the router, but no entry for it.
 - `settle_location` does not refuse a read from the filesystem alone (no fast read placement); no caller uses it or `conversation_proof` yet.
 - An event about the worktrees of one project has the catalogues of every project read again.

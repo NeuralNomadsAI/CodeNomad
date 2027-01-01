@@ -1,0 +1,18 @@
+namespace cn.server.opencode
+
+fn only(dir: str, root: str) -> Host { Host { env: [("npm_config_prefix", root.clone()), ("PATH", "")], cwd: dir.clone(), temp: dir.clone() } }
+
+test "the command reads and restores an installation, and says why it refuses" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("command")
+        let p = Prefix { root: within(dir, ["prefix"]) }
+        let (code, said) = command(["status"], only(dir, p.root))
+        assert code == 0
+        assert cn.server.opencode_wire.json.str_or(said, ["installed", "prefix"], "") == p.root && cn.server.opencode_wire.json.raw_at(said, ["installed", "version"]) == "null"
+        let (none, why) = command(["rollback"], only(dir, p.root))
+        std.test.assert_eq_str("no previous", "$none $why", "1 {\"code\":\"upgrade_failed\",\"error\":\"No previous OpenCode installation to restore\",\"ok\":false}")
+        let (bad, usage) = command(["install", "1", "2"], only(dir, p.root))
+        assert bad == 1 && usage.contains("usage: codenomad-rs opencode")
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

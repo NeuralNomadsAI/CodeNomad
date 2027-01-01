@@ -27,3 +27,15 @@ pub fn wanted_for(app: cn.server.App, session: str) -> Option<bool> needs { cn.s
     if conversation_folder(app, session) is .Err(_) { return .None }
     try { .Some(enabled(app.settings)?) } catch { _ => .None }
 }
+
+/// A hint for the open interfaces, without content: what they show may be out of date.
+fn changed(app: cn.server.App) needs { cn.server.Machine } { cn.server.publish(app, "{\"type\":\"memory.changed\"}") }
+
+/// The `memory` tool called by a conversation. Cancelled before its journal is written, a change is not made; after that, it is.
+pub fn agent_call(app: cn.server.App, session: str, input: std.json.Value, cancelled: () -> bool) -> Result<str, str> needs { cn.server.Machine } {
+    let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
+    let done = provide { OpenedProjects(app) } { tool_call(app.settings, store_of(app), session, input, now, cancelled) }
+    if writes(input) { changed(app) }
+    done
+}
+fn writes(input: std.json.Value) -> bool { let a = cn.server.settings.text_of(input, "action") ?? ""; a == "save" || a == "delete" }

@@ -1,0 +1,145 @@
+namespace cn.server.tool_link
+
+/// Notes when each call starts and ends; one that `slow` names takes a while.
+layer Noting(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, at_once: u64): Served needs { std.sys.Clock } {
+    fn name() -> str { "codenomad" }
+    fn at_once() -> u64 { at_once }
+    fn call(params: std.json.Value, cancel: std.tasks.CancelSource) -> std.json.Value {
+        let name = cn.server.settings.text_of(params, "name") ?? ""
+        std.sync.Shared.with_mutex(log, { mut l => l.push("start $name") })
+        let until = std.sys.Clock.now() + if name.starts_with("slow") { 1_500_000_000u64 } else { 0 }
+        while std.sys.Clock.now() < until && !cancel.is_cancelled() { std.sys.Clock.sleep(std.time.millis(10)) }
+        std.sync.Shared.with_mutex(log, { mut l => l.push("end $name${if cancel.is_cancelled() { " cancelled" } else { "" }}") })
+        cn.server.settings.json("{\"from\":\"${caller(params)}\",\"in\":${cn.server.opencode_wire.json.quoted(cn.server.settings.text_of(cn.server.settings.at(params, "_meta"), FOLDER) ?? "")}}")
+    }
+}
+
+const PATH: str = "/api/experimental/client-mcp"
+fn ask(id: str, method: str, params: str) -> str { "> {\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}" }
+fn calling(id: str, name: str) -> str { ask(id, "tools/call", "{\"name\":\"$name\",\"_meta\":{\"ai.opencode/sessionID\":\"ses_1\"}}") }
+
+/// Links `folder` to an OpenCode that plays `scripts`, one per socket, until it heard `count` messages.
+/// Gives what it heard, then what ran.
+fn linked(name: str, at_once: u64, count: u64, scripts: Vec<Vec<str>>) -> (Vec<str>, Vec<str>) needs { cn.server.Machine, std.sys.Env } fails { std.sys.IoError } {
+    let dir = cn.server.opencode.scratch(name)
+    let folder = cn.server.fs_util.canonicalize(dir)?
+    let host = cn.server.opencode.Host.read("")
+    let rules: Vec<(str, cn.server.opencode_wire.Told)> = [
+        ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}" })
+        ("/openapi.json", cn.server.opencode_wire.Told { body: cn.server.opencode.declared("", "") })
+    ]
+    for s in scripts { rules.push((PATH.clone(), cn.server.opencode_wire.Told { status: 101, body: std.text.join(s, "\n") })) }
+    let fake = cn.server.opencode_wire.Fake.new(rules)
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    let ran = provide { Noting(log.share(), at_once) } { fake.run({ e =>
+        cn.server.opencode.stopped_cli(dir, e.url)
+        cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+        let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: host.cwd.clone(), temp: host.temp.clone(), auth: .{ skip: true }, opencode: cn.server.opencode.fake_cli(dir).binary })
+        app.tools.links.replace(cn.server.settings.items_of(cn.server.settings.json("[{\"name\":\"memory\"}]")))
+        scope {
+            let daemon = fork { app.opencode.run() }
+            let _ = try app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000)
+            let serving = fork { app.tools.links.run(app) }
+            app.tools.links.keep([folder.clone()])
+            let until = std.sys.Clock.now() + 20_000_000_000
+            while fake.heard().len() < count && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(10)) }
+            app.tools.links.stop()
+            serving.join_ok()
+            app.opencode.stop()
+            daemon.join_ok()
+        }
+        app.close()
+        std.sync.Shared.with_mutex(log, { mut l => l.clone() })
+    }) }
+    let heard = [h.replace(cn.server.opencode_wire.json.quoted(folder), "HERE") for h in fake.heard()]
+    std.sync.Shared.release_mutex(move log)
+    fake.close()
+    std.sys.Fs.remove_tree(dir)?
+    (heard, ran)
+}
+
+fn result(id: str, value: str) -> str { "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":$value}" }
+const DONE: str = "{\"from\":\"ses_1\",\"in\":HERE}"
+
+test "OpenCode learns the tools of a folder, and a call says who and where it comes from" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let (heard, ran) = linked("link-tools", 4, 5, [[
+            ask("\"a\"", "initialize", "{\"protocolVersion\":\"2025-06-18\"}"), "<"
+            ask("1", "tools/list", "{}"), "<"
+            "> {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+            "> not JSON"
+            calling("2", "help"), "<"
+            ask("3", "resources/list", "{}"), "<"
+            ask("4", "ping", "{}"), "<"
+        ]])?
+        std.test.assert_eq_str("initialize", heard[0], result("\"a\"", "{\"capabilities\":{\"tools\":{}},\"protocolVersion\":\"2025-06-18\",\"serverInfo\":{\"name\":\"codenomad\",\"version\":\"${cn.server.VERSION}\"}}"))
+        std.test.assert_eq_str("list", heard[1], result("1", "{\"tools\":[{\"name\":\"memory\"}]}"))
+        std.test.assert_eq_str("call", heard[2], result("2", DONE))
+        std.test.assert_eq_str("unknown", heard[3], "{\"id\":3,\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found: resources/list\"}}")
+        std.test.assert_eq_str("ping", heard[4], result("4", "{}"))
+        std.test.assert_eq_str("ran", std.text.join(ran, ","), "start help,end help")
+    }
+}
+
+test "a lost link comes back while a call runs, and the next call waits for it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let (heard, ran) = linked("link-lost", 1, 2, [[calling("1", "slow"), "wait", "x"], [calling("2", "next"), ask("3", "ping", "{}"), "<", "<"]])?
+        std.test.assert_eq_str("the socket is read meanwhile", heard[0], result("3", "{}"))
+        std.test.assert_eq_str("its turn", heard[1], result("2", DONE))
+        std.test.assert_eq_str("in order", std.text.join(ran, ","), "start slow,end slow,start next,end next")
+    }
+}
+
+test "a call OpenCode gives up gets no answer, and a link closed on purpose answers what ran" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let (heard, ran) = linked("link-cancel", 2, 1, [[
+            calling("1", "slow-a"), calling("2", "slow-b"), calling("3", "never")
+            "> {\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}"
+            "> {\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3}}"
+            ask("4", "ping", "{}"), "<", "<", "<"
+        ]])?
+        std.test.assert_eq_str("ping", heard[0], result("4", "{}"))
+        assert heard.contains(result("2", DONE)) && !heard.any({ h => h.contains("\"id\":1,") || h.contains("\"id\":3,") })
+        assert ran.contains("end slow-a cancelled") && ran.contains("end slow-b") && !ran.contains("start never")
+    }
+}
+
+test "a folder is recent for half an hour after its last work, and only in an open project beside another server" {
+    let hour = 3_600_000_000_000u64
+    let w = Work { places: [Place { folder: "/old", tab: .Some("w"), worked: hour }, Place { folder: "/open", tab: .Some("w"), worked: 2 * hour }, Place { folder: "/free", tab: .None, worked: 2 * hour }] }
+    let now = 2 * hour + 60_000_000_000
+    std.test.assert_eq_str("alone", std.text.join(lately(w, now), ","), "/open,/free")
+    // Noted after the caller read the clock.
+    std.test.assert_eq_str("noted meanwhile", std.text.join(lately(w, 2 * hour - 1), ","), "/open,/free")
+    w.shared = true
+    std.test.assert_eq_str("beside another", std.text.join(lately(w, now), ","), "/open")
+}
+
+test "only the folders of conversations at work are noted, while tools are served" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("link-places")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let app = cn.server.App.new(cn.server.Launch { auth: .{ skip: true } })
+        app.tools.seen("session.execution.started", "ses_1")
+        assert app.tools.work.with({ mut w => w.callers.is_empty() })
+        app.tools.work.with({ mut w => w.served = true })
+        app.tools.seen("session.execution.started", "ses_1")
+        app.tools.seen("session.step.started", "ses_1")
+        app.tools.seen("session.text.delta", "ses_2")
+        std.test.assert_eq_str("callers", std.text.join(app.tools.work.with({ mut w => w.callers.clone() }), ","), "ses_1")
+        assert place(app, folder) is .Some(p) && p.tab.is_none()
+        assert place(app, cn.server.settings.host_join(folder, "gone")).is_none()
+        app.open.state.with({ mut tabs =>
+            let at = cn.server.settings.json("{\"directory\":${cn.server.opencode_wire.json.quoted(folder)}}")
+            let _ = try tabs.store.register(cn.server.workspaces.Opening { id: "w", path: folder.clone(), binary: "opencode", location: at }, "2026-01-01T00:00:00.000Z")
+        })
+        std.test.assert_eq_str("its project", tab_of(app, folder).unwrap_or(.None).unwrap_or(""), "w")
+        assert writes_for(app, folder)
+        // Without OpenCode nothing is linked: a send leaves at once.
+        let before = std.sys.Clock.now()
+        before_send(app, folder, before + 60_000_000_000)
+        assert std.sys.Clock.now() - before < 30_000_000_000
+        app.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

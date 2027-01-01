@@ -1,0 +1,117 @@
+/// `GET` and `POST /api/opencode/login-start`, and the entry kept on its program after an update.
+namespace cn.server.opencode.login
+
+/// The entries of this computer.
+layer Installed(env: Vec<(str, str)>, server: Spec): Entries needs { cn.server.Machine } {
+    fn read(w: Which) -> Result<Entry, Failure> {
+        let spec = if w == .Server { server.clone() } else { opencode_spec() }
+        if std.os.windows() { try (Task.of(spec, env.view_of(), beside()) ?? return .Err(.Unavailable)).read() } else { try (Unit.of(spec, env.view_of()) ?? return .Err(.Unavailable)).read() }
+    }
+    fn install(w: Which, p: Program) -> Result<(), Failure> {
+        let spec = if w == .Server { server.clone() } else { opencode_spec() }
+        if std.os.windows() { try (Task.of(spec, env.view_of(), beside()) ?? return .Err(.Unavailable)).install(p) } else { try (Unit.of(spec, env.view_of()) ?? return .Err(.Unavailable)).install(p) }
+    }
+    fn remove(w: Which) -> Result<(), Failure> {
+        let spec = if w == .Server { server.clone() } else { opencode_spec() }
+        if std.os.windows() { try (Task.of(spec, env.view_of(), beside()) ?? return .Err(.Unavailable)).remove() } else { try (Unit.of(spec, env.view_of()) ?? return .Err(.Unavailable)).remove() }
+    }
+}
+
+fn own() -> str needs { std.sys.Process } { std.sys.Process.self_path() ?? "" }
+fn beside() -> str needs { std.sys.Process } { cn.server.settings.host_join(cn.server.settings.parent_of(own()), LAUNCHER) }
+
+/// Whether this computer has such entries. A server of a test never touches them: only a real start has an ID. An
+/// AppImage is mounted elsewhere at each start, and its program is not copied out of it yet.
+fn is_available(app: cn.server.App) -> bool needs { cn.server.Machine } {
+    !app.launch.start_id.is_empty() && has_entries(app.launch.env.view_of())
+}
+
+fn has_entries(env: [(str, str)]) -> bool needs { cn.server.Machine } {
+    if cn.server.older_install.held(env, "APPDIR").is_some() { return false }
+    if std.os.windows() { Task.of(opencode_spec(), env, "").is_some() && cn.server.fs_util.is_file(beside()) } else { Unit.of(opencode_spec(), env).is_some() }
+}
+
+fn current(app: cn.server.App) -> Spec needs { cn.server.Machine } {
+    spec_of(app.settings.location, cn.server.settings.Location.resolve("", app.launch.home, app.launch.home), app.launch.env.view_of())
+}
+
+/// The chosen OpenCode as an entry can run it: a program, not a script.
+fn opencode_program(c: cn.server.opencode.Connection) -> Program needs { cn.server.Machine } fails { Failure } {
+    let chosen = c.selected().path
+    if cn.server.opencode.is_wsl(chosen) { return wsl_program(c.host.var("SystemRoot") ?? "", chosen) ?? fail Failure.Unsupported }
+    let cmd = c.host.command(chosen, ["serve", "--service"]) catch { _ => fail Failure.Unsupported }
+    let s = std.sys.Fs.stat(cmd.program) catch { _ => fail Failure.Unsupported }
+    let runs = if std.os.windows() { cmd.program.lower().ends_with(".exe") } else { s.mode & 73u16 != 0u16 }
+    if !cn.server.settings.is_absolute(cmd.program) || cmd.raw_win_args.is_some() || !(s.kind is .File) || !runs { fail Failure.Unsupported }
+    Program { command: cmd.program.clone(), args: cmd.args.clone() }
+}
+
+// `app.login` is held throughout: one change at a time, and reading moves an old entry to the new one.
+
+fn read(app: cn.server.App) -> bool needs { cn.server.Machine } fails { Failure } {
+    app.login.acquire(1)
+    defer app.login.release(1)
+    let spec = current(app)
+    provide { Installed(app.launch.env.clone(), spec.clone()) } {
+        if app.launch.background { read_server(spec.is_default(), server_program(own()))? } else { lift(Entries.read(.Opencode))? is .Owned { .. } }
+    }
+}
+
+fn set(app: cn.server.App, on: bool) needs { cn.server.Machine } fails { Failure } {
+    app.login.acquire(1)
+    defer app.login.release(1)
+    let spec = current(app)
+    provide { Installed(app.launch.env.clone(), spec.clone()) } {
+        if app.launch.background { set_server(spec.is_default(), if on { .Some(server_program(own())) } else { .None })? }
+        else if on { lift(Entries.install(.Opencode, opencode_program(app.opencode)?))? }
+        else { lift(Entries.remove(.Opencode))? }
+    }
+}
+
+/// At the start of a desktop server, and once OpenCode was updated.
+pub fn refresh(app: cn.server.App) needs { cn.server.Machine } {
+    if !is_available(app) { return }
+    app.login.acquire(1)
+    defer app.login.release(1)
+    let spec = current(app)
+    provide { Installed(app.launch.env.clone(), spec.clone()) } {
+        if app.launch.background { refresh_server(spec.is_default(), server_program(own()), own()) }
+        else if is_on(.Opencode) { if (try opencode_program(app.opencode)) is .Ok(p) { let _ = Entries.install(.Opencode, p) } }
+    }
+}
+
+/// `--remove-login-entry`: the entry of a configuration folder that was deleted. Never the default one.
+pub fn remove_folder_entry(folder: str, home: str, env: Vec<(str, str)>) -> bool needs { cn.server.Machine } {
+    let spec = for_folder(server_spec(), folder, cn.server.settings.Location.resolve("", home, home).base)
+    if spec.is_default() || !has_entries(env.view_of()) { return true }
+    provide { Installed(env, spec) } { Entries.remove(.Server) is .Ok(_) }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let asks = ex.on(.Get, "/api/opencode/login-start")
+    if !asks && !ex.on(.Post, "/api/opencode/login-start") { return false }
+    let wanted: Option<bool> = .None
+    if !asks {
+        let body: std.json.Value = ex.json_body(4_096) catch { _ => fail cn.server.fs_util.refusal(400, "login-start-input-invalid") }
+        if cn.server.settings.keys_of(body).len() == 1 { wanted = cn.server.settings.at(body, "enabled").as_bool() }
+        if wanted.is_none() { fail cn.server.fs_util.refusal(400, "login-start-input-invalid") }
+        // Without a sign-in, any program of this computer could ask.
+        if app.auth.settings.skip { fail cn.server.fs_util.refusal(401, "login-start-human-required") }
+    }
+    if !is_available(app) {
+        if !asks { fail refusal(.Unavailable) }
+        ex.json(200, "{\"state\":\"unavailable\"}")
+        return true
+    }
+    let on = try { if wanted is .Some(w) { set(app, w)? }; read(app)? } catch { f => fail refusal(f) }
+    ex.json(200, "{\"state\":\"${if on { "on" } else { "off" }}\"}")
+    true
+}
+
+fn refusal(f: Failure) -> cn.server.fs_util.Refusal {
+    match f {
+        .Unavailable => cn.server.fs_util.refusal(503, "login-start-unavailable")
+        .Unsupported => cn.server.fs_util.refusal(422, "login-start-unsupported-binary")
+        .Failed => cn.server.fs_util.refusal(500, "login-start-failed")
+    }
+}

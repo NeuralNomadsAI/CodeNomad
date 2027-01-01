@@ -1,0 +1,31 @@
+namespace cn.login
+
+fn words(text: str) -> Vec<str> { [w.clone() for w in text.split(" ")] }
+
+test "a line names its mode, its variables and a whole program path" {
+    let .Some(a) = parse(words("--supervise --env A=b=c -- C:\\x\\s.exe serve --env D=e").view_of()) else { assert false; return }
+    assert a.supervise && a.program == "C:\\x\\s.exe"
+    assert a.vars == [("A", "b=c")]
+    assert a.args == ["serve", "--env", "D=e"]
+    for bad in ["", "--", "-- s.exe", "-- C:\\x\\s.cmd", "--supervise C:\\x\\s.exe", "--supervise --env A -- C:\\x\\s.exe"] { assert parse(words(bad).view_of()) is .None }
+}
+
+/// A program that notes each run, asks to start again six times, then leaves.
+fn script(dir: str) -> str {
+    "$$f='$dir\\runs.txt'; Add-Content $$f \"supervised=$$env:$SUPERVISED own=$$env:OWN\"; if (@(Get-Content $$f).Count -le 6) { exit 75 }; exit 0"
+}
+
+test "a program that asks for it starts again at once, and its clean end is the launcher's" {
+    if !std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-login")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let shell = "${std.sys.Env.var("SystemRoot") ?? ""}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        let asked = Asked { supervise: true, vars: [("OWN", "1")], program: shell, args: ["-NoProfile", "-Command", script(dir.path())] }
+        assert run(asked) == 0
+        let seen = std.sys.Fs.read_text("${dir.path()}\\runs.txt")?
+        assert seen.trim().split("\n").len() == 7
+        assert !seen.contains("supervised= ")
+        assert seen.contains("supervised=1 own=1")
+    }
+}

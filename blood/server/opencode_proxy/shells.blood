@@ -1,0 +1,164 @@
+/// The shells agents leave running: their list for a folder, their output and their end.
+namespace cn.server.opencode_proxy
+
+const SHELL_MS: u64 = 15_000
+const JOBS_MS: u64 = 10_000
+const SHELL_LIST: u64 = 4_194_304
+
+/// A shell's conversation, when it is known, says where it belongs: its tool may run elsewhere.
+fn Job.owner_of(j: Job, app: cn.server.App, shell: str, session: str) -> Option<str> needs { cn.server.Machine } fails { Said } {
+    let named = cn.server.opencode_wire.json.str_or(shell, ["metadata", "sessionID"], "")
+    let id = if named.trim().is_empty() && !session.is_empty() { session.clone() } else { named }
+    let folder = if id.is_empty() { cn.server.opencode_wire.json.str_or(shell, ["cwd"], "") } else {
+        if !cn.server.opencode_wire.valid_id(id) { return .None }
+        let record = j.link.e.record(id, cn.server.opencode_wire.Budget.new()) catch { x => fail of_lookup(id, x) }
+        match try cn.server.opencode_wire.folder(record) { .Ok(.Some(f)) => f.clone(), _ => return .None }
+    }
+    if is_folder_text(folder) && j.owns(app, folder)? { .Some(folder) } else { .None }
+}
+
+priv struct Worker { shell: str, session: str }
+
+/// The shells OpenCode runs as jobs, `only` one of them when it is not empty.
+fn Job.jobs(j: Job, app: cn.server.App, only: str) -> Vec<Worker> needs { cn.server.Machine } fails { Said } {
+    // The last read of an output races its job's end: only the list leaves ended ones out.
+    let r = j.ask(app, if only.is_empty() { "/api/experimental/job?kind=shell&status=running" } else { "/api/experimental/job?kind=shell" }, JOBS_MS, SHELL_LIST)?
+    if !r.ok() { fail upstream() }
+    let wrapped = cn.server.opencode_wire.json.elements(r.body, ["data"])
+    let .Some(all) = if wrapped.is_some() { wrapped } else { cn.server.opencode_wire.json.elements(r.body, []) } else { fail upstream() }
+    let out: Vec<Worker> = []
+    for job in all {
+        let shell = cn.server.opencode_wire.json.str_or(job, ["shellID"], "")
+        if cn.server.opencode_wire.json.str_or(job, ["kind"], "") != "shell" || shell.is_empty() || !only.is_empty() && shell != only { continue }
+        let session = cn.server.opencode_wire.json.str_or(job, ["sessionID"], "")
+        if session.is_empty() && cn.server.opencode_wire.json.raw_at(job, ["sessionID"]) != "null" || !session.is_empty() && !cn.server.opencode_wire.valid_id(session) { fail upstream() }
+        // Two conversations for one shell: neither can be believed.
+        if out.any({ w => w.shell == shell && w.session != session }) { fail upstream() }
+        out.push(Worker { shell, session })
+    }
+    out
+}
+
+fn place_query(folder: str) -> str {
+    let out = "location%5Bdirectory%5D="
+    std.enc.push_percent(mut out, folder, .Component)
+    out
+}
+
+/// `GET /api/workspaces/:id/background-shells?directory=`
+fn shells_of(app: cn.server.App, ex: cn.server.Ex, id: str) -> str needs { cn.server.Machine } fails { Said } {
+    let folder = ex.field("directory") ?? ""
+    if ex.query.contains("&") || !ex.query.starts_with("directory=") || folder.is_empty() || folder.contains("\0") { fail refused(400, "Invalid shell location") }
+    let opened = cn.server.worktrees.workspace_folder(app, id) catch { _ => fail closed() }
+    let owned = try cn.server.opencode.owns(app, id, folder)
+    if !(owned is .Ok(.Some(_))) { fail refused(403, "Shell location does not belong to workspace") }
+    let link = app.opencode.acquire(std.sys.Clock.now() + JOBS_MS * 1_000_000) catch { _ => fail refused(503, "OpenCode is unavailable") }
+    let j = Job {
+        workspace: id.clone(), opened, link, method: .Get, path: Path { route: "/api/shell", segments: [] }, query: [], folders: [], place: .None, session: .None, headers: []
+        budget: cn.server.opencode_wire.Budget.new()
+    }
+    let text = j.running_shells(app, folder) catch { _ => fail refused(502, "Background shell inventory is unavailable") }
+    j.still(app, ex) catch { x => fail if x.status == 502 { refused(502, "Background shell inventory is unavailable") } else { x } }
+    text
+}
+
+fn Job.running_shells(j: Job, app: cn.server.App, folder: str) -> str needs { cn.server.Machine } fails { Said } {
+    let jobs = j.jobs(app, "")?
+    let r = j.ask(app, "/api/shell?${place_query(folder)}", JOBS_MS, SHELL_LIST)?
+    let at = cn.server.opencode_wire.json.str_or(r.body, ["location", "directory"], "")
+    let .Some(all) = cn.server.opencode_wire.json.elements(r.body, ["data"]) else { fail upstream() }
+    if !r.ok() || !is_folder_text(at) { fail upstream() }
+    let out = ""
+    for shell in all {
+        let id = cn.server.opencode_wire.json.str_or(shell, ["id"], "")
+        for w in jobs {
+            if w.shell != id || j.owner_of(app, shell, w.session)?.is_none() { continue }
+            if !out.is_empty() { out.push(",") }
+            out.push(with_session(shell, w.session))
+        }
+    }
+    "{\"data\":[$out],\"location\":{\"directory\":${cn.server.opencode_wire.json.quoted(at)}}}"
+}
+
+/// `shell` with its job's conversation when it does not name one itself.
+fn with_session(shell: str, session: str) -> str {
+    if session.is_empty() || !cn.server.opencode_wire.json.str_or(shell, ["metadata", "sessionID"], "").trim().is_empty() { return shell.clone() }
+    let v = cn.server.settings.json(shell)
+    let m = cn.server.settings.owner(cn.server.settings.at(v, "metadata"))
+    cn.server.settings.put(mut m, "sessionID", cn.server.settings.jstr(session))
+    cn.server.settings.put(mut v, "metadata", m)
+    v.encode()
+}
+
+/// The folder `x-opencode-directory` names.
+fn shell_header(ex: cn.server.Ex) -> Option<str> fails { Said } {
+    let all = ex.all("x-opencode-directory")
+    if all.is_empty() { return .None }
+    let .Some(folder) = cn.server.sidecars.decode_component(all[0]) else { fail refused(400, "Invalid shell directory header") }
+    if all.len() > 1 || all[0].len() > 16_384 || !is_folder_text(folder) { fail refused(400, "Invalid shell directory header") }
+    .Some(folder)
+}
+
+/// `/api/shell*`
+fn Job.shell(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Said } {
+    if ex.header("x-opencode-workspace").is_some() { fail refused(400, "Invalid location context") }
+    let named = j.folders.clone()
+    if shell_header(ex)? is .Some(f) { named.push(f) }
+    if j.place is .Some(f) { named.push(f.clone()) }
+    if named.is_empty() { named.push(j.opened.service.clone()) }
+    for f in named { if !j.owns(app, f)? { fail foreign() } }
+    let folder = named[0].clone()
+    if j.path.route == "/api/shell" {
+        let r = j.ask(app, "/api/shell?${place_query(folder)}", SHELL_MS, SHELL_LIST)?
+        if !r.ok() { ex.send(r.status, r.headers.get("content-type") ?? "", r.body); return }
+        let .Some(all) = cn.server.opencode_wire.json.elements(r.body, ["data"]) else { fail upstream() }
+        let kept: Vec<std.json.Value> = []
+        for s in all {
+            let cwd = cn.server.opencode_wire.json.str_or(s, ["cwd"], "")
+            if is_folder_text(cwd) && j.owns(app, cwd)? { kept.push(cn.server.settings.json(s)) }
+        }
+        j.still(app, ex)?
+        let v = cn.server.settings.json(r.text())
+        cn.server.settings.put(mut v, "data", cn.server.settings.jlist(move kept))
+        ex.json(200, v.encode())
+        return
+    }
+    let id = j.path.segments[2].clone()
+    let one = "/api/shell/"
+    std.enc.push_percent(mut one, id, .Component)
+    let r = j.ask(app, "$one?${place_query(folder)}", SHELL_MS, SHELL_LIST)?
+    if r.status == 404 && cn.server.opencode_wire.json.str_or(r.body, ["_tag"], "") == "ShellNotFoundError" { fail refused(404, "Shell not found") }
+    let text = if cn.server.opencode_wire.json.raw_at(r.body, ["data"]).starts_with("{") { cn.server.opencode_wire.json.raw_at(r.body, ["data"]) } else { r.text() }
+    if !r.ok() || cn.server.opencode_wire.json.str_or(text, ["id"], "") != id { fail upstream() }
+    let session = ""
+    if cn.server.opencode_wire.json.str_or(text, ["metadata", "sessionID"], "").trim().is_empty() { for w in j.jobs(app, id)? { session = w.session.clone() } }
+    let .Some(home) = j.owner_of(app, text, session)? else { fail refused(403, "Shell does not belong to workspace") }
+    if j.folders.is_empty() { j.query.push(("location[directory]", folder)) }
+    if j.method is .Get { return j.forward(app, mut ex)? }
+    // Ending a shell counts as a write in each folder named: a deletion of their worktree waits for it.
+    named.push(home)
+    let held = enter(app, j, named, "")?
+    let sent = try j.forward(app, mut ex)
+    leave(app, move held)
+    sent?
+}
+
+/// Admits a write in the checkouts of `folders`, and to `session`, unless one is being deleted or moved.
+fn enter(app: cn.server.App, j: Job, folders: Vec<str>, session: str) -> cn.server.worktrees.Entered needs { cn.server.Machine } fails { Said } {
+    let keys: Vec<str> = []
+    for f in folders {
+        let real = (try cn.server.fs_util.canonicalize(f)).unwrap_or("")
+        if real.is_empty() {
+            if app.open.state.with({ mut tabs => tabs.fence.is_blocked(f) }) { fail refused(409, "Worktree deletion is in progress") }
+            fail foreign()
+        }
+        keys.push(cn.server.worktrees.checkout_root(app.launch.scope(), real))
+    }
+    if !session.is_empty() { keys.push(cn.server.worktrees.session_fence(session)) }
+    let held: Result<cn.server.worktrees.Entered, cn.server.worktrees.Refused> = app.open.state.with({ mut tabs => tabs.fence.enter(keys) })
+    match move held {
+        .Ok(e) => e,
+        .Err(why) => fail refused(409, match why { .Deletion => "Worktree deletion is in progress", .SessionMove => "Session move is in progress" }),
+    }
+}
+fn leave(app: cn.server.App, move held: cn.server.worktrees.Entered) { app.open.state.with({ mut tabs => tabs.fence.leave(move held) }) }

@@ -1,0 +1,146 @@
+/// `POST /api/workspaces`: a folder is opened once OpenCode says where it sees it.
+namespace cn.server.workspaces
+
+const LOCATE_MS: u64 = 15_000
+/// How often a creation under way looks whether it was cancelled.
+const LOOK_NS: u64 = 50_000_000
+
+/// Why a folder was not opened: a status and, for an OpenCode to update, the JSON the client shows.
+struct NotOpened { status: u16 = 400, text: str, json: bool = false }
+fn not_opened(text: str) -> NotOpened { NotOpened { text: text.clone() } }
+
+/// A creation under way; its request ID is free again at its end.
+struct Creation { path: str, name: Option<str>, key: str }
+fn Creation.cancelled(c: Creation, app: cn.server.App) -> bool { !c.key.is_empty() && app.open.state.with({ mut tabs => tabs.store.cancelled(c.key) }) }
+
+fn create(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    match try opened(app, mut ex) {
+        .Ok(.Some(row)) => { app.feed.workspaces(app); ex.json(201, row) }
+        // Nobody is left to answer.
+        .Ok(_) => ()
+        .Err(x) => if x.json { ex.json(x.status, x.text) } else { text(mut ex, x.status, x.text) }
+    }
+}
+
+fn opened(app: cn.server.App, mut ex: cn.server.Ex) -> Option<str> needs { cn.server.Machine } fails { NotOpened } {
+    let body: std.json.Value = ex.json_body(BODY_LIMIT) catch { _ => fail not_opened(INVALID_CLAIM) }
+    let asked = Creation { path: cn.server.settings.text_of(body, "path") ?? fail not_opened(INVALID_CLAIM), name: optional(body, "name")?, key: "" }
+    if optional(body, "requestId")? is .Some(key) {
+        let key = js_trim(key)
+        if !request_id_valid(key) { fail not_opened(INVALID_CLAIM) }
+        let now = std.sys.Clock.now() / 1_000_000
+        let claimed: Result<(), Refused> = app.open.state.with({ mut tabs => try tabs.store.claim(key, now) })
+        if claimed is .Err(x) { fail not_opened(x.message) }
+        asked.key = key
+    }
+    let done: Result<Option<str>, NotOpened> = try open_folder(app, asked, ex)
+    if !asked.key.is_empty() { app.open.state.with({ mut tabs => tabs.store.finish(asked.key) }) }
+    done?
+}
+
+fn optional(body: std.json.Value, key: str) -> Option<str> fails { NotOpened } {
+    let v = cn.server.settings.at(body, key)
+    if v.is_null() { return .None }
+    .Some(v.as_str() ?? fail not_opened(INVALID_CLAIM))
+}
+
+fn open_folder(app: cn.server.App, c: Creation, ex: cn.server.Ex) -> Option<str> needs { cn.server.Machine } fails { NotOpened } {
+    let scope = app.launch.scope()
+    let path = authorize_dir(app.launch.root, scope, scope.is_empty(), c.path) ?? fail not_opened("Workspace directory is not authorized")
+    let going = not_opened("Workspace directory is being removed")
+    if app.open.state.with({ mut tabs => tabs.fence.is_deleting_root(path) }) { fail going }
+    let directory = locate(app, c, path)?
+    if !ex.live() { return .None }
+    if (try cn.server.fs_util.canonicalize(path)).unwrap_or("") != path || !cn.server.fs_util.is_dir(path) { fail not_opened("Workspace folder changed during opening") }
+    let temporary = app.temporary.holds(path)
+    let location = cn.server.settings.obj()
+    cn.server.settings.put(mut location, "directory", cn.server.settings.jstr(directory))
+    let id = (std.Uuid.v4() ?? std.Uuid.nil()).text()
+    let opening = Opening {
+        id: id.clone(), path: path.clone(), name: c.name.clone(), request_id: if c.key.is_empty() { .None } else { .Some(c.key.clone()) }
+        binary: app.opencode.binary(), location, temporary
+    }
+    let now = iso_millis(std.sys.Clock.wall())
+    let done: Result<str, NotOpened> = app.open.state.with({ mut tabs =>
+        if tabs.fence.is_deleting_root(path) { .Err(going.clone()) } else {
+            match try tabs.store.register(opening.clone(), now) {
+                .Ok(_) => .Ok(wire(tabs.store.workspaces[tabs.store.workspaces.len() - 1]).encode())
+                .Err(x) => .Err(not_opened(x.message))
+            }
+        }
+    })
+    .Some(done?)
+}
+
+fn cancelled(c: Creation) -> NotOpened { not_opened("Workspace creation request ${c.key} was cancelled") }
+
+/// The OpenCode to ask, waiting for it no longer than the creation lasts.
+fn acquire(app: cn.server.App, c: Creation, until: u64) -> cn.server.opencode.Link needs { cn.server.Machine } fails { cn.server.opencode.Refusal } {
+    loop {
+        if c.cancelled(app) { fail .Failed { message: cancelled(c).text } }
+        let now = std.sys.Clock.now()
+        let got = try app.opencode.acquire(std.num.min(until, now + LOOK_NS))
+        match got {
+            .Ok(link) => return link.clone()
+            // The search goes on when a caller stops waiting for it.
+            .Err(x) => if x != cn.server.opencode.slow() || std.sys.Clock.now() >= until { fail x.clone() }
+        }
+    }
+}
+
+/// Where OpenCode sees the folder.
+fn locate(app: cn.server.App, c: Creation, path: str) -> str needs { cn.server.Machine } fails { NotOpened } {
+    let until = std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS
+    let got = try acquire(app, c, until)
+    if got is .Err(.Missing { .. }) {
+        // OpenCode may have been installed since the server chose its command.
+        app.opencode.adopt(app.opencode.selected().path)
+        got = try acquire(app, c, until)
+    }
+    let link = match got {
+        .Ok(l) => l.clone()
+        .Err(.Failed { message }) => fail not_opened(message)
+        .Err(.Missing { message }) => fail to_update(message, "missing", .None)
+        .Err(.Unsupported { actual, reason }) => fail to_update(cn.server.opencode.Refusal.Unsupported { actual: actual.clone(), reason: reason.clone() }.text(), reason, .Some(actual.clone()))
+    }
+    let ask = "/api/location?location%5Bdirectory%5D="
+    std.enc.push_percent(mut ask, path, .Component)
+    let r = try link.e.fetch(cn.server.opencode_wire.call(ask).within(LOCATE_MS), 131_072)
+    // A plugin that arrives or leaves makes OpenCode reload, which cuts the requests under way.
+    let again = match r { .Ok(x) => x.status >= 500, .Err(x) => !(x.why is .Timeout) }
+    if again {
+        for _ in 0..20u64 { if c.cancelled(app) { fail cancelled(c) }; std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+        r = try link.e.fetch(cn.server.opencode_wire.call(ask).within(LOCATE_MS), 131_072)
+    }
+    if c.cancelled(app) { fail cancelled(c) }
+    let gone = not_opened("OpenCode location is unavailable")
+    let text = match r {
+        .Ok(x) => if x.ok() { x.text() } else { fail gone }
+        .Err(x) => { app.opencode.failed(link, x.why); fail gone }
+    }
+    let told = cn.server.opencode_wire.json.str_or(if cn.server.opencode_wire.json.has(text, ["data"]) { cn.server.opencode_wire.json.raw_at(text, ["data"]) } else { text }, ["directory"], "")
+    let directory = cn.server.fs_util.normalize_git_output(told)
+    if told.is_empty() || !cn.server.fs_util.admits_for(app.launch.scope(), path, directory) || (try cn.server.fs_util.canonicalize(directory)).unwrap_or("") != path { fail gone }
+    directory
+}
+
+/// 426: this computer's OpenCode is missing or too old. The client offers to install or update it.
+fn to_update(message: str, reason: str, actual: Option<str>) -> NotOpened {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    if actual is .Some(v) { w.field_str("actualVersion", v) }
+    w.field_str("error", "opencode_update_required")
+    w.field_str("message", message)
+    if actual is .Some(_) { w.field_str("minimumVersion", cn.server.opencode.MINIMUM_VERSION) }
+    w.field_str("reason", reason)
+    w.end_object()
+    NotOpened { status: 426, text: w.finish(), json: true }
+}
+
+/// Uses the OpenCode command the settings name now, unless the server was started with one. The running one goes on.
+pub fn adopt_command(app: cn.server.App) needs { cn.server.Machine } {
+    if app.opencode.is_pinned() { return }
+    app.opencode.adopt(app.opencode.selected().path)
+    let binary = app.opencode.binary()
+    app.open.state.with({ mut tabs => for w in mut tabs.store.workspaces { w.binary = binary.clone() } })
+}

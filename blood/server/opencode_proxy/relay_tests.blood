@@ -1,0 +1,158 @@
+namespace cn.server.opencode_proxy
+
+fn told(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+fn quoted(s: str) -> str { cn.server.opencode_wire.json.quoted(s) }
+/// A conversation of `folder`.
+fn row(id: str, folder: str) -> str { "{\"id\":\"$id\",\"projectID\":\"p1\",\"location\":{\"directory\":${quoted(folder)}}}" }
+
+/// Runs `body` against a server whose workspace `w` is `folder`, its OpenCode answering `rules`.
+fn served(dir: str, folder: str, fake: cn.server.opencode_wire.Fake, body: cn.server.App -> Vec<str>) -> Vec<str> needs { cn.server.Machine, std.sys.Env } {
+    let host = cn.server.opencode.Host.read("")
+    fake.run({ e =>
+        cn.server.opencode.stopped_cli(dir, e.url)
+        cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+        let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: folder.clone(), temp: host.temp.clone(), auth: .{ skip: true }, opencode: cn.server.opencode.fake_cli(dir).binary })
+        app.open.state.with({ mut tabs =>
+            let at = cn.server.settings.json("{\"directory\":${quoted(folder)}}")
+            let _ = try tabs.store.register(cn.server.workspaces.Opening { id: "w", path: folder.clone(), binary: "opencode", location: at }, "2026-01-01T00:00:00.000Z")
+        })
+        app.feed.workspaces(app)
+        let out = scope {
+            let task = fork { app.opencode.run() }
+            let out = body(app)
+            app.opencode.stop()
+            task.join_ok()
+            out
+        }
+        app.close()
+        out
+    })
+}
+
+fn opencode(rules: Vec<(str, cn.server.opencode_wire.Told)>) -> cn.server.opencode_wire.Fake {
+    let all: Vec<(str, cn.server.opencode_wire.Told)> = [("/api/info", told("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}")), ("/openapi.json", told(cn.server.opencode.declared("", "")))]
+    for r in rules { all.push(r.clone()) }
+    cn.server.opencode_wire.Fake.new(all)
+}
+
+fn get(app: cn.server.App, path: str, headers: Vec<(str, str)>) -> str needs { cn.server.Machine } {
+    let r = cn.server.call(app, "GET", "/workspaces/w/instance$path", headers, "")
+    "${r.status} ${r.body}"
+}
+
+test "a workspace reads its own conversations as OpenCode tells them" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("relay")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let fake = opencode([
+            ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}"))
+            ("/api/session/ses_2", told("{\"data\":${row("ses_2", cn.server.settings.host_join(folder, "gone"))}}"))
+            ("/api/session/ses_1/message", cn.server.opencode_wire.Told { kind: "application/json; charset=utf-8", body: "{\"data\":[1,2]}" })
+            ("/api/session/ses_1/message", cn.server.opencode_wire.Told { status: 500, kind: "text/html", body: "<b>" })
+            ("/api/session/ses_3", cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_3\"}" })
+            ("/api/agent", told("{\"data\":[]}"))
+            ("/api/project", told("[{\"id\":\"p1\",\"canonical\":${quoted(folder)},\"sandboxes\":[${quoted(folder)},\"/other\"]},{\"id\":\"p2\",\"canonical\":\"/other\"}]"))
+        ])
+        let seen = served(dir, folder, fake, { app =>
+            [
+                get(app, "/api/session/ses_1", [("x-codenomad-session-placement", "1")])
+                get(app, "/api/session/ses_1/message?limit=2", [("cookie", "secret"), ("x-kept", "yes")])
+                get(app, "/api/session/ses_1/message", [])
+                get(app, "/api/session/ses_2", [])
+                get(app, "/api/session/ses_3", [])
+                get(app, "/api/agent", [])
+                get(app, "/api/agent?directory=%2Fother", [])
+                get(app, "/api/agent?workspace=x", [])
+                get(app, "/api/secret", [])
+                get(app, "/api/%2e%2e/agent", [])
+                get(app, "/api/project", [])
+            ]
+        })
+        std.test.assert_eq_str("row", seen[0], "200 {\"data\":{\"id\":\"ses_1\",\"projectID\":\"p1\",\"location\":{\"directory\":${quoted(folder)}},\"listWorktreeSlug\":\"root\"}}")
+        std.test.assert_eq_str("messages", seen[1], "200 {\"data\":[1,2]}")
+        std.test.assert_eq_str("not JSON", seen[2], "500 {\"_tag\":\"OpenCodeContractError\",\"message\":\"OpenCode 2.6.7: GET /api/session/ses_1/message returned HTTP 500\",\"status\":500,\"profile\":\"modern\",\"method\":\"GET\",\"path\":\"/api/session/ses_1/message\"}")
+        std.test.assert_eq_str("another folder", seen[3], "403 {\"error\":\"Session does not belong to workspace\"}")
+        std.test.assert_eq_str("unknown", seen[4][0..3].clone(), "404")
+        std.test.assert_eq_str("agents", seen[5], "200 {\"data\":[]}")
+        std.test.assert_eq_str("foreign", seen[6], "403 {\"error\":\"Location does not belong to workspace\"}")
+        std.test.assert_eq_str("OpenCode's workspaces", seen[7], "400 {\"error\":\"Location does not belong to workspace\"}")
+        std.test.assert_eq_str("unlisted", seen[8], "403 {\"error\":\"OpenCode route is not available through a workspace\"}")
+        std.test.assert_eq_str("climbing", seen[9], "400 {\"error\":\"Invalid workspace instance path\"}")
+        std.test.assert_eq_str("projects", seen[10], "200 [{\"id\":\"p1\",\"canonical\":${quoted(folder)},\"sandboxes\":[${quoted(folder)}]}]")
+        for a in fake.asked() {
+            if a.path.starts_with("/api/session/ses_1/message?") {
+                std.test.assert_eq_str("query", a.path, "/api/session/ses_1/message?limit=2")
+                assert a.header("cookie").is_empty() && a.header("x-kept") == "yes" && a.header("authorization").starts_with("Basic ")
+            }
+            if a.path.starts_with("/api/agent") { std.test.assert_eq_str("default folder", a.path, "/api/agent?${place_query(folder)}") }
+        }
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a refusal by OpenCode arrives whole, then the connection is given up" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("relay-401")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let fake = opencode([("/api/agent", cn.server.opencode_wire.Told { status: 401, body: "{\"message\":\"who\"}", hold_ms: 50 })])
+        let seen = served(dir, folder, fake, { app =>
+            let _ = try app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000)
+            let before = app.opencode.generation()
+            let said = get(app, "/api/agent", [])
+            [said, "${app.opencode.generation() > before}"]
+        })
+        assert seen[0].starts_with("401 ") && seen[0].contains("{\"message\":\"who\"}")
+        std.test.assert_eq_str("given up", seen[1], "true")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "running conversations and shells are those of the workspace" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("relay-active")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let fake = opencode([
+            ("/api/session/active", told("{\"data\":{\"ses_1\":{\"type\":\"busy\"},\"ses_2\":{\"type\":\"busy\"}}}"))
+            ("/api/session/ses_1", told("{\"data\":${row("ses_1", folder)}}"))
+            ("/api/session/ses_2", told("{\"data\":${row("ses_2", "/other")}}"))
+            ("/api/experimental/job", told("{\"data\":[{\"id\":\"j\",\"kind\":\"shell\",\"shellID\":\"sh_1\",\"sessionID\":\"ses_1\"},{\"id\":\"k\",\"kind\":\"shell\",\"shellID\":\"sh_2\",\"sessionID\":\"ses_2\"}]}"))
+            ("/api/shell", told("{\"location\":{\"directory\":${quoted(folder)}},\"data\":[{\"id\":\"sh_1\",\"cwd\":${quoted(folder)}},{\"id\":\"sh_2\",\"cwd\":${quoted(folder)}},{\"id\":\"sh_3\",\"cwd\":${quoted(folder)}}]}"))
+            ("/api/shell/sh_2", told("{\"data\":{\"id\":\"sh_2\",\"cwd\":${quoted(folder)}}}"))
+        ])
+        let at = place_query(folder).replace("location%5Bdirectory%5D=", "")
+        let seen = served(dir, folder, fake, { app =>
+            let shells = cn.server.call(app, "GET", "/api/workspaces/w/background-shells?directory=$at", [], "")
+            let bad = cn.server.call(app, "GET", "/api/workspaces/w/background-shells?directory=%2Fother", [], "")
+            [
+                get(app, "/api/session/active", [])
+                get(app, "/api/session/active?paginated=1", [])
+                "${shells.status} ${shells.body}"
+                "${bad.status} ${bad.body}"
+                get(app, "/api/shell/sh_2/output", [])
+            ]
+        })
+        std.test.assert_eq_str("active", seen[0], "200 {\"data\":{\"ses_1\":{\"type\":\"busy\"}}}")
+        std.test.assert_eq_str("paged", seen[1], "200 {\"data\":{\"ses_1\":{\"type\":\"busy\"}},\"paginated\":true}")
+        std.test.assert_eq_str("shells", seen[2], "200 {\"data\":[{\"id\":\"sh_1\",\"cwd\":${quoted(folder)},\"metadata\":{\"sessionID\":\"ses_1\"}}],\"location\":{\"directory\":${quoted(folder)}}}")
+        std.test.assert_eq_str("foreign", seen[3], "403 {\"error\":\"Shell location does not belong to workspace\"}")
+        std.test.assert_eq_str("another's output", seen[4], "403 {\"error\":\"Shell does not belong to workspace\"}")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a page ends where the next one starts" {
+    assert read_cursor(cursor_of(7, "ses_1")) == Option.Some((7u64, "ses_1")) && read_cursor("%").is_none() && read_cursor("").is_none()
+    let all = Lists.new()
+    let filter = Filter { project: "p1" }
+    let a = all.issue("w", "native", filter)
+    assert a.starts_with(HANDLE) && a == all.issue("w", "native", filter) && a != all.issue("v", "native", filter)
+    assert all.read(a, "v").is_none() && all.read("cn_sl_x", "w").is_none()
+    let kept = all.read(a, "w")
+    assert kept is .Some(k) && k.cursor == "native" && k.filter == filter
+    for i in 0..HANDLES { let _ = all.issue("w", "c$i", filter) }
+    assert all.read(a, "w").is_none()
+    all.close()
+}

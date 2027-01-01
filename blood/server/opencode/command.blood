@@ -1,0 +1,66 @@
+/// `codenomad-rs opencode install [<version>] | rollback | status`: one line of JSON, and 1 when refused.
+namespace cn.server.opencode
+
+fn version_in(package: str) -> Option<str> needs { std.sys.Fs } { cn.server.opencode_wire.json.text_at(manifest(package), ["version"]) }
+
+fn Prefix.write(p: Prefix, mut w: std.json.Writer) needs { std.sys.Fs } {
+    w.field_object("installed") { mut w =>
+        w.field_str("binary", p.binary())
+        w.field_str("prefix", p.root)
+        w.field("previous", version_in(within(p.root, [PREVIOUS])))
+        w.field("version", if is_file(p.binary()) { version_in(p.package()) } else { Option<str>.None })
+    }
+}
+
+fn Connection.roll_back(c: Connection) -> Prefix needs { cn.server.Machine } fails { Unfit } {
+    let p = c.plan(false).prefix ?? fail unwritable()
+    let lock = p.lock()?
+    defer std.sys.Fs.remove(lock) ?? ()
+    let .Some(before) = version_in(within(p.root, [PREVIOUS])) else { fail Unfit { why: "No previous OpenCode installation to restore" } }
+    let staging = p.staging()?
+    defer drop_tree(staging)
+    p.swap_back(staging)?
+    if c.host.probe(p.binary()).version != Option.Some(before) { fail Unfit { why: "Restored OpenCode version verification failed" } }
+    p
+}
+fn unwritable() -> Unfit { Unfit { why: "The PATH executable is not a writable npm installation" } }
+
+fn Connection.obey(c: Connection, args: [str]) -> Prefix needs { cn.server.Machine } fails { Unfit } {
+    if args.len() == 1 && args[0] == "rollback" { return c.roll_back()? }
+    if args.len() == 0 || args.len() > 2 || args[0] != "install" { fail Unfit { why: "usage: codenomad-rs opencode install [<version>] | rollback | status" } }
+    let version = if args.len() == 2 { args[1].clone() } else {
+        let p = c.plan(false).prefix ?? fail unwritable()
+        c.host.newest(p) catch { r => fail unfit(r) }
+    }
+    let p = c.install(version, .None)?
+    c.host.register_path(p.commands()) catch { r => fail unfit(r) }
+    p
+}
+
+/// Runs the command; its exit code and its line.
+pub fn command(args: [str], move host: Host) -> (u8, str) needs { cn.server.Machine } {
+    let c = Connection.new(move host, "", false)
+    defer c.close()
+    let w = std.json.Writer.new()
+    if args.len() == 1 && args[0] == "status" {
+        let plan = c.plan(true)
+        let s = c.default()
+        let shown = if plan.prefix.is_some() { plan.prefix.clone() } else { c.host.npm_prefix() }
+        w.object { mut w =>
+            plan.notices(mut w)
+            if shown is .Some(p) { p.write(mut w) } else { w.field_null("installed") }
+            w.field_bool("ok", true)
+            w.field("plan", match plan.prefix { .Some(p) => Option.Some(p.root.clone()), .None => Option<str>.None })
+            w.field_object("resolved") { mut w => w.field_str("path", s.path); w.field("source", if s.source.is_empty() { Option<str>.None } else { Option.Some(s.source.clone()) }) }
+        }
+        return (0, w.finish())
+    }
+    let done = try c.obey(args)
+    w.object { mut w =>
+        match done {
+            .Ok(p) => { p.write(mut w); w.field_bool("ok", true) }
+            .Err(u) => { w.field_str("code", u.code); w.field_str("error", u.why); w.field_bool("ok", false) }
+        }
+    }
+    (if done is .Ok(_) { 0 } else { 1 }, w.finish())
+}

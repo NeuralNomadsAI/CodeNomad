@@ -95,6 +95,15 @@ fn Prefix.swap(p: Prefix, staged: str, staging: str) needs { std.sys.Fs } fails 
     } }
 }
 
+/// The previous package back in place; the replaced one becomes the previous, so doing it again undoes it.
+fn Prefix.swap_back(p: Prefix, staging: str) needs { std.sys.Fs } fails { Unfit } {
+    let why = Unfit { why: "Cannot restore the previous OpenCode installation" }
+    let (current, previous, parked) = (p.package(), within(p.root, [PREVIOUS]), within(staging, ["rolled-back"]))
+    std.sys.Fs.rename(current, parked) catch { _ => fail why }
+    std.sys.Fs.rename(previous, current) catch { _ => { std.sys.Fs.rename(parked, current) ?? (); fail why } }
+    std.sys.Fs.rename(parked, previous) catch { _ => fail why }
+}
+
 /// npm's commands for every name of the package. A companion script someone edited stays.
 fn Prefix.publish(p: Prefix, names: Vec<str>) needs { std.sys.Fs } fails { Unfit } {
     p.must_be_vacant(names)?
@@ -169,7 +178,7 @@ fn Prefix.not_removed(p: Prefix, old: Legacy, programs: Vec<str>, kind: std.sys.
 
 /// `cli` in `staging`: `@opencode/cli` at `version`, with the first platform package whose program
 /// runs and says it is that version. Returns the commands it declares.
-fn Host.stage(h: Host, p: Prefix, version: str, staging: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Unfit } {
+fn Host.stage(h: Host, p: Prefix, version: str, staging: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, cn.server.host.StartNative } fails { Unfit } {
     let npm = h.npm(p)
     let root = within(staging, ["cli"])
     std.sys.Fs.make_dir_all(within(root, ["bin"])) catch { _ => fail Unfit { why: "Cannot write the OpenCode package" } }
@@ -215,7 +224,7 @@ fn place(source: str, target: str) needs { std.sys.Fs } fails { Refusal } {
 }
 
 /// At least `version` in `p`, never an older one. Returns the installed version.
-fn Host.install_in(h: Host, p: Prefix, version: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Unfit } {
+fn Host.install_in(h: Host, p: Prefix, version: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Random, cn.server.host.StartNative } fails { Unfit } {
     let probe = h.probe(p.binary())
     let has = if probe.valid { probe.version ?? "unknown" } else { "" }
     if has.is_empty() {

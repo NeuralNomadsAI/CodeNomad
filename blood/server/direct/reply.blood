@@ -81,7 +81,7 @@ priv struct ReplyBody {
 }
 
 /// Decoded size of a `data:` URI, `.None` when its data is invalid.
-priv fn inline_size(metadata: str, payload: str) -> Option<u64> {
+pub fn inline_size(metadata: str, payload: str) -> Option<u64> {
     if base64_marker(metadata).is_some() {
         let length = payload.len()
         let padding: u64 = 0
@@ -93,21 +93,7 @@ priv fn inline_size(metadata: str, payload: str) -> Option<u64> {
         }
         return .Some(length / 4 * 3 - padding)
     }
-    let size: u64 = 0
-    let i: u64 = 0
-    while i < payload.len() {
-        if payload.byte(i) == '%' {
-            if i + 2 >= payload.len() || std.enc.hex_nibble(payload.byte(i + 1)).is_none()
-                || std.enc.hex_nibble(payload.byte(i + 2)).is_none() {
-                return .None
-            }
-            i += 3
-        } else {
-            i += 1
-        }
-        size += 1
-    }
-    .Some(size)
+    match cn.server.sidecars.decode_component(payload) { .Some(text) => .Some(text.len()), .None => .None }
 }
 
 /// The composer's limits on the number and size of attached files.

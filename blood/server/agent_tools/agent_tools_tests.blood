@@ -14,7 +14,7 @@ priv layer FakeTools(move cell: std.sync.Shared<std.sync.Mutex<World>>): Tools {
         out.push(std.json.Value.Str("$area"))
         out
     }
-    fn run(name: str, session: str, folder: str, input: std.json.Value) -> Outcome {
+    fn run(name: str, session: str, folder: str, input: std.json.Value, cancel: std.tasks.CancelSource) -> Outcome {
         match name {
             "act" => Outcome.Content(input.clone()),
             "direct" => Outcome.Refused("no"),
@@ -61,6 +61,8 @@ priv fn params(name: str) -> std.json.Value {
 test "a call is answered for its caller, JSON kept as text" {
     let cell = std.sync.Shared.new_mutex(World { log: [] })
     defer std.sync.Shared.release_mutex(move cell)
+    let never = std.tasks.CancelSource.new()
+    defer never.close()
     provide { FakeTools(cell.share()) } {
         for row in [
             ("memory", "{\"content\":[{\"type\":\"text\",\"text\":\" {\\\"ok\\\":1}\"}]}"),
@@ -69,10 +71,10 @@ test "a call is answered for its caller, JSON kept as text" {
             ("direct", "{\"content\":[{\"type\":\"text\",\"text\":\"no\"}],\"isError\":true}"),
             ("rm", "{\"content\":[{\"type\":\"text\",\"text\":\"Unknown tool\"}],\"isError\":true}"),
         ] {
-            assert call(params(row.0), "ses_1", "/work").encode() == row.1
+            assert call(params(row.0), "ses_1", "/work", never).encode() == row.1
         }
         for caller in ["", "a/b", "x".repeat(201)] {
-            assert call(params("help"), caller, "/work").encode().contains("did not say which conversation")
+            assert call(params("help"), caller, "/work", never).encode().contains("did not say which conversation")
         }
     }
 }

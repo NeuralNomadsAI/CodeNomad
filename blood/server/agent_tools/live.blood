@@ -1,0 +1,44 @@
+/// The tools of this server's own areas, and the task that gives them to OpenCode.
+namespace cn.server.agent_tools
+
+/// Direct, conversation search and the preview give theirs once they reach OpenCode from here.
+layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
+    fn definitions(area: Area) -> Vec<std.json.Value> {
+        match area {
+            .Help => [cn.server.help.tool_definition()]
+            .Memory => [cn.server.memory.tool_definition()]
+            _ => []
+        }
+    }
+    fn run(name: str, session: str, folder: str, input: std.json.Value, cancel: std.tasks.CancelSource) -> Outcome {
+        match name {
+            "help" => match try cn.server.help.tool_call(input) { .Ok(t) => .Done(t.clone()), .Err(.Topic { message }) => .Refused(message.clone()) }
+            "memory" => match cn.server.memory.agent_call(app, session, input, { => cancel.is_cancelled() }) { .Ok(t) => .Done(t.clone()), .Err(message) => .Refused(message.clone()) }
+            _ => .Unknown
+        }
+    }
+    fn memory_enabled() -> bool { (try cn.server.memory.enabled(app.settings)).unwrap_or(false) }
+    fn preview_available() -> bool { false }
+    fn missions_on() -> bool { false }
+    fn alone() -> bool { cn.server.automation.alone(cn.server.older_install.bridges_folder(app.launch.env.view_of())) }
+}
+
+/// The MCP server OpenCode sees.
+layer Codenomad(app: cn.server.App): cn.server.tool_link.Served needs { cn.server.Machine } {
+    fn name() -> str { SERVER_NAME.clone() }
+    fn at_once() -> u64 { AT_ONCE }
+    fn call(params: std.json.Value, cancel: std.tasks.CancelSource) -> std.json.Value {
+        let folder = text_at(cn.server.settings.at(params, "_meta"), cn.server.tool_link.FOLDER)
+        provide { Given(app) } { cn.server.agent_tools.call(params, cn.server.tool_link.caller(params), folder, cancel) }
+    }
+}
+
+/// Gives the tools to the folders at work until the server stops.
+pub fn run(app: cn.server.App) needs { cn.server.Machine } {
+    scope {
+        let links = fork { provide { Codenomad(app) } { app.tools.links.run(app) } }
+        provide { Given(app), cn.server.tool_link.Folders(app) } { serve() }
+        app.tools.links.stop()
+        links.join_ok()
+    }
+}

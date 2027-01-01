@@ -17,7 +17,7 @@ priv fn operations(e: cn.server.opencode_wire.Endpoint) -> Vec<str> needs { std.
 }
 
 /// What a recording OpenCode was asked, one line each, then the answers.
-priv fn recorded(f: cn.server.opencode_wire.Fake) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+priv fn recorded(f: cn.server.opencode_wire.Fake) -> Vec<str> needs { cn.ws.Io, std.tasks.Tasks } {
     let answers = f.run({ e => operations(e) })
     let lines: Vec<str> = []
     for a in f.asked() { lines.push("${a.method} ${a.path} ${a.body}".trim().clone()) }
@@ -25,7 +25,7 @@ priv fn recorded(f: cn.server.opencode_wire.Fake) -> Vec<str> needs { std.sys.Ne
     lines
 }
 test "each worktree operation asks OpenCode in its own words, and a lost deletion is not a refused one" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, tls.Disabled, std.tasks.PoolTasks } {
         let fake = cn.server.opencode_wire.Fake.new([
             ("/api/worktree".clone(), cn.server.opencode_wire.Told { body: "{}" }),
             ("/api/worktree".clone(), cn.server.opencode_wire.Told { body: "{}" }),

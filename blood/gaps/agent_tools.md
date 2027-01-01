@@ -1,2 +1,2 @@
-- Nothing serves it yet: `cn.server.agent_tools.Tools` and `Links` need the tool link, direct, sessions, help, memory, automation, native_browser and missions areas.
+- `live.blood` gives `help` and `memory`. Direct (`direct.Host`), conversation search (the history reads) and the preview (`native_browser.Host`, `automation`) offer nothing until they have a live host; each then adds its definition and its call there.
 - A wake during the folder reads is only seen at the next tick: the loop reads and links in turn, without a task beside the read.

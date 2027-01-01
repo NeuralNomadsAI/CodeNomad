@@ -1,0 +1,83 @@
+namespace cn.server.workspaces
+
+fn told(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+fn posted(app: cn.server.App, body: str) -> str needs { cn.server.Machine } {
+    let r = cn.server.call(app, "POST", "/api/workspaces", [("content-type", "application/json")], body)
+    "${r.status} ${r.body}"
+}
+
+/// Runs `body` against a server whose root is `folder`, its OpenCode being `version` and answering `locations` in turn.
+fn beside(dir: str, folder: str, version: str, locations: Vec<cn.server.opencode_wire.Told>, body: cn.server.App -> Vec<str>) -> Vec<str> needs { cn.server.Machine, std.sys.Env } {
+    let host = cn.server.opencode.Host.read("")
+    let rules: Vec<(str, cn.server.opencode_wire.Told)> = [("/api/info", told("{\"version\":\"$version\",\"pid\":7,\"urls\":[]}")), ("/openapi.json", told(cn.server.opencode.declared("", "")))]
+    for l in locations { rules.push(("/api/location", l.clone())) }
+    let fake = cn.server.opencode_wire.Fake.new(rules)
+    let out = fake.run({ e =>
+        cn.server.opencode.stopped_cli(dir, e.url)
+        cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+        let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: folder.clone(), temp: host.temp.clone(), auth: .{ skip: true }, opencode: cn.server.opencode.fake_cli(dir).binary })
+        let out = scope {
+            let task = fork { app.opencode.run() }
+            let out = body(app)
+            app.opencode.stop()
+            task.join_ok()
+            out
+        }
+        app.close()
+        out
+    })
+    fake.close()
+    out
+}
+
+test "a folder opens once OpenCode confirms it, and its request ID is used once" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("open")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let path = cn.server.opencode_wire.json.quoted(folder)
+        let at = told("{\"data\":{\"directory\":$path}}")
+        let seen = beside(dir, folder, "2.6.7", [cn.server.opencode_wire.Told { status: 503 }, at.clone(), told("{\"data\":{\"directory\":\"/other\"}}"), at], { app =>
+            let asked = "{\"path\":$path,\"name\":\"Mine\",\"requestId\":\" r1 \"}"
+            let first = posted(app, asked)
+            let row = cn.server.settings.json(first[4..first.len()].clone())
+            let listed = cn.server.call(app, "GET", "/api/workspaces", [], "").body
+            [
+                first[0..3].clone()
+                "${cn.server.settings.text_of(row, "name") ?? ""} ${cn.server.settings.text_of(row, "status") ?? ""} ${cn.server.settings.text_of(row, "requestId") ?? ""} ${cn.server.settings.at(row, "location").encode()}"
+                "${listed == "[${row.encode()}]"}"
+                posted(app, asked)
+                posted(app, "{\"path\":$path}")
+                posted(app, "{\"path\":\"no-such-folder\"}")
+                posted(app, "{\"path\":3}")
+                posted(app, "{\"path\":$path,\"name\":4}")
+                posted(app, "{\"path\":$path,\"requestId\":\"\"}")
+                posted(app, "{\"path\":\".\"}")[0..3].clone()
+            ]
+        })
+        let want = [
+            "201", "Mine ready r1 {\"directory\":$path}", "true"
+            "400 Workspace creation request r1 is already in use"
+            // OpenCode names another folder.
+            "400 OpenCode location is unavailable"
+            "400 Workspace directory is not authorized"
+            "400 $INVALID_CLAIM", "400 $INVALID_CLAIM", "400 $INVALID_CLAIM"
+            "201"
+        ]
+        for i in 0..want.len() { std.test.assert_eq_str("answer $i", seen[i], want[i]) }
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "an OpenCode too old asks for its update" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("open-old")
+        let folder = cn.server.fs_util.canonicalize(dir)?
+        let seen = beside(dir, folder, "2.6.6", [], { app => [posted(app, "{\"path\":\".\"}")] })
+        std.test.assert_eq_str("answer", seen[0], "426 {\"actualVersion\":\"2.6.6\",\"error\":\"opencode_update_required\",\"message\":\"opencode_update_required: OpenCode 2.6.6; requires OpenCode 2.6.7 or later\",\"minimumVersion\":\"2.6.7\",\"reason\":\"native_contract\"}")
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "without a root, any folder of this computer may be opened" {
+    assert (cn.server.Launch { root: "/work", unrestricted: true }).scope().is_empty() && (cn.server.Launch { root: "/work" }).scope() == "/work"
+}

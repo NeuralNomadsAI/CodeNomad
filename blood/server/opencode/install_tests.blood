@@ -78,6 +78,9 @@ test "the platform packages are tried in the order of OpenCode's own installer" 
         ("linux", "x64", true, "linux-x64-musl linux-x64-baseline-musl linux-x64 linux-x64-baseline"), ("linux", "arm64", false, "linux-arm64 linux-arm64-musl")
         ("darwin", "arm64", false, "darwin-arm64")
     ] { std.test.assert_eq_str("$system $cpu", std.text.join(candidates(all, Platform { system: system.clone(), cpu: cpu.clone(), musl }) ?? [], " ").replace("@opencode/cli-", ""), want) }
+    for (system, musl, want) in [("windows", false, "windows-x64-baseline windows-x64"), ("linux", true, "linux-x64-baseline-musl linux-x64-musl linux-x64-baseline linux-x64"), ("linux", false, "linux-x64-baseline linux-x64 linux-x64-baseline-musl linux-x64-musl")] {
+        std.test.assert_eq_str("$system without AVX2", std.text.join(candidates(all, Platform { system: system.clone(), cpu: "x64", musl, old: true }) ?? [], " ").replace("@opencode/cli-", ""), want)
+    }
     std.test.assert_eq_str("none", outcome(try candidates([], Platform { system: "linux", cpu: "x64" })), "OpenCode does not provide a binary for linux-x64")
 }
 
@@ -92,6 +95,9 @@ test "a new package takes the place of the old one, which is kept" {
             assert told(try p.swap(within(staging, ["cli"]), staging)) == "done"
         }
         assert manifest(p.package()).contains("2.6.0") && manifest(within(p.root, [PREVIOUS])).contains("2.5.0")
+        let aside = p.staging() catch { u => { std.test.assert_eq_str("staging", u.why, ""); return } }
+        assert told(try p.swap_back(aside)) == "done"
+        assert manifest(p.package()).contains("2.5.0") && manifest(within(p.root, [PREVIOUS])).contains("2.6.0")
         // The folders left by an interrupted installer go with the next one.
         let lock = p.lock() catch { u => { std.test.assert_eq_str("lock", u.why, ""); return } }
         assert (std.sys.Fs.list(p.root)?).all({ f => !f.name.starts_with(".codenomad-npm-") })

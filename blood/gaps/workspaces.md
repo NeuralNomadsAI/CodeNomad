@@ -1,2 +1,1 @@
-- `POST /api/workspaces`: a creation cancelled while OpenCode is reached or asked answers once that ends, not at once; a missing OpenCode is looked for again from `opencodeBinary` only after a write of the settings.
 - Closing a tab does not yet forget its worktree proofs and file watches.

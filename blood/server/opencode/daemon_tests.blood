@@ -1,6 +1,6 @@
 namespace cn.server.opencode
 
-layer Real = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.tasks.PoolTasks }
+layer Real = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, tls.Disabled, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.tasks.PoolTasks }
 
 fn why<T>(r: Result<T, Refusal>) -> str { match r { .Ok(_) => "", .Err(x) => x.text() } }
 fn soon() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + TIMEOUT_NS }

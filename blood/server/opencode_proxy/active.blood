@@ -1,0 +1,100 @@
+/// `GET /api/session/active`: which conversations of this workspace are running. A reader of pages may
+/// get part of the answer and is told so; the others get all of it or an error.
+namespace cn.server.opencode_proxy
+
+/// Below the 45 seconds the application waits.
+const ACTIVE_NS: u64 = 33_000_000_000
+const PAGE_NS: u64 = 3_000_000_000
+const PAGE: u64 = 128
+
+priv enum Whose { Ours, Others, Unknown }
+
+/// Where a page ends: the last conversation looked at, and the placements known when its first page was read.
+fn cursor_of(since: u64, last: str) -> str { std.enc.base64_str("$since $last", .UrlNoPad) }
+fn read_cursor(token: str) -> Option<(u64, str)> {
+    let raw = std.enc.base64_decode_vec(token, .UrlNoPad) catch { _ => return .None }
+    let text = raw.into_str() catch { _ => return .None }
+    let at = text.find(" ") ?? return .None
+    .Some((std.num.parse_u64(text[0..at]) catch { _ => return .None }, text[at + 1..text.len()].clone()))
+}
+
+fn Job.active(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Said } {
+    let start = std.sys.Clock.now()
+    let after = ""
+    let paged = false
+    for q in j.query {
+        if q.0 == "after" && !q.1.is_empty() && q.1.len() <= 1_024 && after.is_empty() { after = q.1.clone(); paged = true }
+        if q.0 == "paginated" && (q.1 == "1" || q.1.eq_ignore_ascii_case("true")) { paged = true }
+    }
+    j.query.retain({ q => q.0 != "after" && q.0 != "paginated" })
+    let since = app.feed.placement()
+    let from = (since, "")
+    if !after.is_empty() {
+        let .Some(c) = read_cursor(after) else { fail refused(400, "Invalid active session cursor") }
+        from = c
+    }
+    let r = j.ask(app, j.target(), ACTIVE_NS / 1_000_000, JSON_BYTES)?
+    if !r.ok() { ex.json(r.status, r.text()); return }
+    let text = r.text()
+    let .Ok(native) = try std.json.Value.parse(text) else { fail upstream() }
+    let running = cn.server.settings.at(native, "data")
+    if !running.is_object() { fail upstream() }
+    // One that is being deleted has no status, and costs the others none.
+    let ids = cn.server.settings.keys_of(running)
+    ids.retain({ id => id > from.1 && !app.feed.is_deleting(id) })
+    ids.sort()
+
+    let ours: Vec<str> = []
+    let others: Vec<str> = []
+    let whole = from.1.is_empty() || !app.feed.changed_up_to(from.0, from.1)
+    let next = ""
+    let last = ""
+    let known: Map<str, bool> = Map.new()
+    for id in ids {
+        let spent = std.sys.Clock.now() - start
+        if spent > ACTIVE_NS || paged && !last.is_empty() && (spent > PAGE_NS || ours.len() >= PAGE) {
+            if !paged { fail upstream() }
+            if last.is_empty() { whole = false } else { next = last.clone() }
+            break
+        }
+        if !ex.live() { return }
+        match j.whose(app, id, mut known) { .Ours => ours.push(id.clone()), .Others => others.push(id.clone()), .Unknown => whole = false }
+        last = id.clone()
+    }
+    // A move during the look makes its answer doubtful: asked again once, unresolved when it moves again.
+    for side in [true, false] {
+        let again = app.feed.changed_among(since, if side { ours } else { others })
+        if again.is_empty() { continue }
+        let now = app.feed.placement()
+        known.clear()
+        for id in again {
+            let whose = j.whose(app, id, mut known)
+            ours.retain({ x => x != id })
+            match whose { .Ours => ours.push(id.clone()), .Others => (), .Unknown => whole = false }
+        }
+        if !app.feed.changed_among(now, again).is_empty() { whole = false }
+    }
+    if !paged && !whole { fail upstream() }
+    j.still(app, ex)?
+    let data = cn.server.settings.obj()
+    for id in ours { cn.server.settings.put(mut data, id, cn.server.settings.at(running, id)) }
+    cn.server.settings.put(mut native, "data", data)
+    if paged { cn.server.settings.put(mut native, "paginated", cn.server.settings.jbool(true)) }
+    if !whole { cn.server.settings.put(mut native, "incomplete", cn.server.settings.jbool(true)) }
+    if !next.is_empty() { cn.server.settings.put(mut native, "nextCursor", cn.server.settings.jstr(cursor_of(std.num.min(from.0, since), next))) }
+    ex.json(200, native.encode())
+}
+
+/// `known` keeps what was learnt of each folder.
+fn Job.whose(j: Job, app: cn.server.App, id: str, mut known: Map<str, bool>) -> Whose needs { cn.server.Machine } {
+    let folder: Option<str> = match try j.link.e.session(id, cn.server.opencode_wire.Budget.new(), true, cn.server.opencode_wire.RECORD_BYTES) {
+        .Ok(r) => (try cn.server.opencode_wire.folder(r)).unwrap_or(.None)
+        .Err(.Missing) => .None
+        .Err(_) => return .Unknown
+    }
+    let .Some(f) = folder else { return .Others }
+    if !known.contains(f) {
+        match try j.reads(app, f) { .Ok(owned) => known.insert(f.clone(), owned), .Err(_) => return .Unknown }
+    }
+    if known.lookup(f) ?? false { .Ours } else { .Others }
+}

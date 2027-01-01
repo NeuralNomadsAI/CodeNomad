@@ -1,0 +1,199 @@
+namespace cn.server.opencode.login
+
+const OWN: str = "/opt/codenomad-rs"
+
+struct Held { on: bool, target: Option<str>, writes: u64 }
+
+/// The system's entries, counted.
+layer Counted(move server: std.sync.Shared<std.sync.Mutex<Held>>, move old: std.sync.Shared<std.sync.Mutex<Held>>): Entries {
+    fn read(w: Which) -> Result<Entry, Failure> { if w == .Server { entry(server) } else { entry(old) } }
+    fn install(w: Which, p: Program) -> Result<(), Failure> { if w == .Server { put(server, p) } else { put(old, p) }; .Ok(()) }
+    fn remove(w: Which) -> Result<(), Failure> { if w == .Server { take(server) } else { take(old) }; .Ok(()) }
+}
+fn entry(c: std.sync.Shared<std.sync.Mutex<Held>>) -> Result<Entry, Failure> {
+    let h = c.with_mutex({ mut h => h.clone() })
+    if h.on { .Ok(.Owned { target: h.target.clone() }) } else { .Ok(.Absent) }
+}
+fn put(c: std.sync.Shared<std.sync.Mutex<Held>>, p: Program) { c.with_mutex({ mut h => h.on = true; h.target = .Some(p.command.clone()); h.writes += 1 }) }
+fn take(c: std.sync.Shared<std.sync.Mutex<Held>>) { c.with_mutex({ mut h => h.on = false; h.target = .None }) }
+fn held(on: bool, target: Option<str>) -> std.sync.Shared<std.sync.Mutex<Held>> { std.sync.Shared.new_mutex(Held { on, target: target.clone(), writes: 0 }) }
+fn writes(c: std.sync.Shared<std.sync.Mutex<Held>>) -> u64 { c.with_mutex({ mut h => h.writes }) }
+
+test "only an entry of this installation, or a broken one, follows an update" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-login-own")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let mine = cn.server.settings.host_join(dir.path(), "codenomad é.exe")
+        let other = cn.server.settings.host_join(dir.path(), "other.exe")
+        std.sys.write_text(mine, "1")?
+        std.sys.write_text(other, "2")?
+        let gone = cn.server.settings.host_join(dir.path(), "gone.exe")
+        let spelled = if std.os.windows() { mine.upper() } else { mine.clone() }
+        let cases: Vec<(bool, Option<str>, u64)> = [
+            (true, .Some(mine.clone()), 1), (true, .Some(spelled), 1), (true, .Some(gone), 1),
+            (true, .Some(other), 0), (true, .None, 0), (false, .None, 0),
+        ]
+        for c in cases {
+            let server = held(c.0, c.1)
+            defer server.release_mutex()
+            let old = held(false, .None)
+            defer old.release_mutex()
+            provide { Counted(server.share(), old.share()) } { refresh_server(true, server_program(mine), mine) }
+            assert writes(server) == c.2
+        }
+    }
+}
+
+test "starting OpenCode at login becomes starting the server, for the default folder alone" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        for first in [true, false] {
+            let server = held(false, .None)
+            defer server.release_mutex()
+            let old = held(true, .Some("/bin/opencode"))
+            defer old.release_mutex()
+            provide { Counted(server.share(), old.share()) } {
+                assert read_server(first, server_program(OWN))? == first
+                assert is_on(.Opencode) != first
+                set_server(first, .Some(server_program(OWN)))?
+                set_server(first, .None)?
+                assert !is_on(.Server)
+                assert is_on(.Opencode) != first
+            }
+        }
+    }
+}
+
+test "the default folder keeps its names, and another one gets its own" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-login-names")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let default = place_of(dir.path(), "défaut", "config.yaml")
+        let none: Vec<(str, str)> = []
+        assert spec_of(default, default, none.view_of()) == server_spec()
+        let profile: Vec<(str, str)> = [("CODENOMAD_UPDATE_CHANNEL", "work"), ("CODENOMAD_PROFILE_CONFIG_IDENTITY", "/é x/config.yaml")]
+        let work = spec_of(default, default, profile.view_of())
+        assert work.is_default() && work.env == profile
+        let file = place_of(dir.path(), "défaut", "other.yaml")
+        assert spec_of(file, default, none.view_of()).env == [("CLI_CONFIG", file.config.clone())]
+        let custom = place_of(dir.path(), "émilie café", "config.yaml")
+        std.sys.Fs.make_dir_all(custom.base)?
+        let own = spec_of(custom, default, none.view_of())
+        assert !own.is_default() && own.launcher != server_spec().launcher && own.label != server_spec().label && own.unit != server_spec().unit
+        assert own.env == [("CLI_CONFIG", custom.config.clone())]
+        if std.os.windows() { assert for_folder(server_spec(), custom.base.upper(), default.base).task == own.task }
+        // Once its folder is deleted, the same entry is still the one to remove.
+        std.sys.Fs.remove_tree(custom.base)?
+        assert for_folder(server_spec(), custom.base, default.base).task == own.task
+    }
+}
+fn place_of(root: str, folder: str, file: str) -> cn.server.settings.Location {
+    cn.server.settings.Location.resolve(cn.server.settings.host_join(cn.server.settings.host_join(root, folder), file), "", "")
+}
+
+fn sample(command: str) -> Program { Program { command: command.clone(), args: ["serve", "--service"] } }
+
+test "each system gets the text the Rust server writes" {
+    let xml = task_xml(opencode_spec(), "S-1-5-21-1234", "C:\\Users\\fixture\\launcher.exe", "C:\\Users\\fixture", sample("C:\\Code & Files\\opencode.exe"))?
+    std.r#test.assert_eq_str("task", xml, r#"<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Description>CodeNomad: start OpenCode at login</Description></RegistrationInfo><Triggers><LogonTrigger><Enabled>true</Enabled><UserId>S-1-5-21-1234</UserId></LogonTrigger></Triggers><Principals><Principal id="Author"><UserId>S-1-5-21-1234</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority></Settings><Actions Context="Author"><Exec><Command>C:\Users\fixture\launcher.exe</Command><Arguments>-- &quot;C:\Code &amp; Files\opencode.exe&quot; serve --service</Arguments><WorkingDirectory>C:\Users\fixture</WorkingDirectory></Exec></Actions></Task>"#)
+    let p = sample("/home/u/Code & $$files%/opencode")
+    let path: Option<str> = .Some("/opt/code:/bin")
+    std.r#test.assert_eq_str("unit", unit_text(opencode_spec(), p, path)?, "[Unit]\nDescription=CodeNomad: start OpenCode at login\n\n[Service]\nType=simple\nEnvironment=\"PATH=/opt/code:/bin\"\nExecStart=\"/home/u/Code & $$$$files%%/opencode\" \"serve\" \"--service\"\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
+    std.r#test.assert_eq_str("agent", agent_text(opencode_spec(), p, path)?, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>org.codenomad.opencode-login</string>\n  <key>ProgramArguments</key><array><string>/home/u/Code &amp; $$files%/opencode</string><string>serve</string><string>--service</string></array>\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/code:/bin</string></dict>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>\n</dict>\n</plist>\n")
+}
+
+test "the program an entry starts is read back from it" {
+    let program = "/home/u/Code & $$files% \"é\"\\/codenomad-rs"
+    assert unit_target(unit_text(server_spec(), server_program(program), .Some("/bin"))?) == .Some(program.clone())
+    assert agent_target(agent_text(server_spec(), server_program(program), .Some("/bin"))?) == .Some(program.clone())
+    let spec = server_spec()
+    spec.env = [("CLI_CONFIG", "C:\\Users\\Élodie \"É\"\\my config\\config.yaml"), ("CODENOMAD_UPDATE_CHANNEL", "work")]
+    for own in ["C:\\CodeNomad\\codenomad-rs.exe", "C:\\Program Files\\Café Nomad\\codenomad-rs.exe", "C:\\dir with \"quotes\"\\codenomad-rs.exe"] {
+        let words = words_of(spec, server_program(own))
+        let line = std.text.join([argument(w) for w in words], " ")
+        assert split(line) == .Some(words.clone())
+        assert target_of("  $line  ", true) == .Some(own.clone())
+    }
+    for bad in ["--supervise -- \"open", "--other C:\\x\\codenomad-rs.exe", "--supervise -- relative\\codenomad-rs.exe", "   "] { assert target_of(bad, true) is .None }
+}
+
+test "text that could break out of an entry is refused" {
+    for sid in ["not-a-sid", "S-1-5", "S-1-5-", "S-1--5", "S-1-5-21\n"] { assert (try task_xml(opencode_spec(), sid, "x", "y", sample("C:\\a.exe"))) is .Err(_) }
+    assert (try task_xml(opencode_spec(), "S-1-5-18", "x", "y", sample("C:\\a\nb.exe"))) is .Err(_)
+    assert (try unit_text(opencode_spec(), sample("/a"), .Some("a\nb"))) is .Err(_)
+    std.r#test.assert_eq_str("literal", literal("a''b"), "'a''''b'")
+}
+
+test "an OpenCode of WSL starts without a shell" {
+    let .Some(p) = wsl_program("C:\\Windows", "\\\\wsl.localhost\\Fixture distro\\home\\user\\opencode") else { assert false; return }
+    assert p.command == "C:\\Windows\\System32\\wsl.exe"
+    assert p.args == ["--distribution", "Fixture distro", "--exec", "/home/user/opencode", "serve", "--service"]
+    assert wsl_program("C:\\Windows", "\\\\wsl.localhost\\Fixture distro") is .None
+}
+
+/// A task store of the test's own: nothing here reaches the system's.
+fn fake_tasks(t: Task, file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "${t.modules}\\ScheduledTasks"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir\\ScheduledTasks.psd1", "@{RootModule='fake.psm1'; ModuleVersion='1.0'}")?
+    std.sys.write_text("$dir\\fake.psm1", "\u{feff}$$file = ${literal(file)}\n".concat(r#"function Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction)
+    if (![IO.File]::Exists($file)) { throw [Management.Automation.ErrorRecord]::new([Exception]::new('none'),'none','ObjectNotFound',$null) }
+    $description,$arguments,$state = [IO.File]::ReadAllLines($file)
+    [pscustomobject]@{ Description=$description; State=$state; Settings=@{Enabled=($state -ne 'Disabled')}; Actions=@([pscustomobject]@{ Arguments=$arguments }) }
+}
+function Register-ScheduledTask { param($TaskPath,$TaskName,$Xml,[switch]$Force)
+    $task = ([xml]$Xml).Task
+    [IO.File]::WriteAllLines($file, [string[]]@($task.RegistrationInfo.Description, $task.Actions.Exec.Arguments, 'Ready'))
+}
+function Unregister-ScheduledTask { param($TaskPath,$TaskName,[switch]$Confirm) [IO.File]::Delete($file) }
+"#))?
+}
+
+test "a Windows task of ours is replaced and removed, and anyone else's is left alone" {
+    if !std.os.windows() { return }
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-login-task")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let source = "$root\\source.exe"
+        std.sys.write_text(source, "launcher")?
+        let .Some(t) = Task.of(server_spec(), cn.server.git_exec.environment_snapshot().view_of(), source) else { assert false; return }
+        t.spec.task = "CodeNomad-Test-Login"
+        t.modules = "$root\\Modules"
+        t.launcher = "$root\\launcher\\launcher.exe"
+        let store = "$root\\task.txt"
+        fake_tasks(t, store)?
+        let own = "C:\\Program Files\\Café Nomad\\codenomad-rs.exe"
+        assert t.read()? == .Absent
+        std.sys.write_text(store, "${t.spec.about}\n--supervise -- C:\\Other\\codenomad-rs.exe serve\nReady\n")?
+        t.install(server_program(own))?
+        assert t.read()? == Entry.Owned { target: .Some(own.clone()) }
+        assert std.sys.Fs.read_text(t.launcher)? == "launcher"
+        std.sys.write_text(store, "${t.spec.about}\n--supervise -- C:\\Other\\codenomad-rs.exe serve\nDisabled\n")?
+        assert t.read()? == .Absent
+        t.remove()?
+        assert !std.sys.Fs.exists(store)? && !std.sys.Fs.exists(t.launcher)?
+        let foreign = "foreign\n-- C:\\x.exe\nReady\n"
+        std.sys.write_text(store, foreign)?
+        assert (try t.install(server_program(own))) is .Err(.Failed)
+        t.remove()?
+        assert std.sys.Fs.read_text(store)? == foreign
+    }
+}
+
+test "a macOS agent of ours is replaced and removed, and anyone else's is left alone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-login-agent")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let u = Unit { spec: opencode_spec(), file: "${dir.path()}/agents/own.plist", wanted: .None, path: .Some("/bin") }
+        assert u.read()? == .Absent
+        u.install(sample("/one/opencode"))?
+        u.install(sample("/two/opencode"))?
+        assert u.read()? == Entry.Owned { target: .Some("/two/opencode") }
+        u.remove()?
+        assert !std.sys.Fs.exists(u.file)?
+        std.sys.write_text(u.file, "someone else's")?
+        assert (try u.install(sample("/one/opencode"))) is .Err(.Failed)
+        u.remove()?
+        assert std.sys.Fs.read_text(u.file)? == "someone else's"
+    }
+}

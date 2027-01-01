@@ -1,0 +1,349 @@
+/// Which of OpenCode's routes a workspace reaches, and how a path is decoded before it is compared:
+/// what is checked here is what OpenCode receives.
+namespace cn.server.opencode_proxy
+
+/// `:` is one segment, `a|b` a choice, `*` the rest.
+const ALLOWED: str = "GET /api/agent|command|config|integration|location|mcp|model|plugin|provider|reference|skill
+GET /api/mcp/resource
+GET /api/websearch/provider
+GET /api/agent/:
+GET /api/model/default
+GET /api/permission/request
+GET /api/form
+GET /api/project
+GET /api/vcs
+GET /api/vcs/status
+GET /api/fs/list
+GET /api/fs/read/*
+GET /api/pty
+GET /api/pty/:
+GET /api/shell
+GET /api/shell/:
+GET /api/shell/:/output
+POST /api/pty|shell
+PUT /api/pty/:
+DELETE /api/pty/:
+DELETE /api/shell/:
+POST /api/experimental/mcp/:/connect|disconnect
+DELETE /api/credential/:
+PATCH /api/credential/:
+POST /api/credential/:/activate
+GET /api/integration/:
+POST /api/integration/:/connect/key|oauth|command|external
+POST /api/plugin/check|update
+GET /api/integration/:/connect/oauth|command/:
+DELETE /api/integration/:/connect/oauth|command/:
+POST /api/integration/:/connect/oauth/:/complete
+GET /api/session
+GET /api/session/active
+POST /api/session
+POST /api/experimental/session/import
+GET /api/session/:
+GET /api/session/:/message
+GET /api/session/:/message/:
+GET /api/session/:/inbox
+GET /api/session/:/permission|form
+GET /api/session/:/permission/#
+DELETE /api/session/:
+DELETE /api/session/:/inbox/:
+PATCH /api/session/:
+POST /api/session/:/agent|model|move|prompt|command|shell|compact|interrupt|background|fork|generate
+POST /api/experimental/session/:/wait
+PATCH /api/session/:/inbox/:
+POST /api/session/:/revert/stage
+DELETE /api/session/:/revert
+PUT /api/experimental/session/:/instructions/entries/:
+DELETE /api/experimental/session/:/instructions/entries/:
+GET /api/experimental/session/:/instructions/entries
+POST /api/session/:/permission/:/reply
+POST /api/session/:/form/:/reply
+DELETE /api/session/:/form/:
+GET /api/experimental/session/:/log"
+
+/// Routes the relay answers for, ownership checked. The others are refused although allowed.
+const SESSION_WRITES: [str; 10] = ["prompt", "command", "shell", "agent", "model", "fork", "background", "compact", "revert/stage", "generate"]
+
+fn is_allowed(method: http.Method, route: str) -> bool {
+    let parts = route.split("/")
+    for line in ALLOWED.split("\n") {
+        let at = line.find(" ") ?? continue
+        if line[0..at] == method.name() && fits(line[at + 1..line.len()].clone().split("/"), parts) { return true }
+    }
+    false
+}
+
+fn fits(pattern: Vec<str>, parts: Vec<str>) -> bool {
+    for i in 0..pattern.len() {
+        if i >= parts.len() { return false }
+        let p = pattern[i].clone()
+        if p == "*" { return !parts[i].is_empty() || i + 1 < parts.len() }
+        let ok = match p {
+            ":" => !parts[i].is_empty(),
+            "#" => is_plain_id(parts[i]),
+            _ => p.split("|").contains(parts[i]),
+        }
+        if !ok { return false }
+    }
+    pattern.len() == parts.len()
+}
+
+/// A permission request's ID.
+fn is_plain_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 256 { return false }
+    for b in std.bytes.of_str(s) { if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false } }
+    true
+}
+
+// ---- Paths
+
+/// `s` with its `%XX` decoded, other `%` kept; absent when the result is not UTF-8.
+fn decoded(s: str) -> Option<str> {
+    if !s.contains("%") { return .Some(s.clone()) }
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '%' && i + 2 < s.len() {
+            if hex(s.byte(i + 1)) is .Some(hi) { if hex(s.byte(i + 2)) is .Some(lo) { out.push(hi * 16 + lo); i += 3; continue } }
+        }
+        out.push(b)
+        i += 1
+    }
+    .Some(out.into_str() catch { _ => return .None })
+}
+fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    let l = b | 32
+    if l >= 'a' && l <= 'f' { .Some(l - 'a' + 10) } else { .None }
+}
+
+fn is_forbidden(s: str) -> bool { s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("\0") }
+
+/// One segment, decoded up to three times to see through repeated encodings; absent when a stage
+/// of it would leave the segment.
+fn segment_of(s: str) -> Option<str> {
+    if !s.contains("%") { return if is_forbidden(s) { .None } else { .Some(s.clone()) } }
+    let at = s.clone()
+    for _ in 0..3u64 {
+        let .Some(next) = decoded(at) else { return .None }
+        if is_forbidden(next) { return .None }
+        let same = next == at
+        at = next
+        if same || !at.contains("%") { break }
+    }
+    .Some(at)
+}
+
+fn has_control(s: str) -> bool {
+    for c in s.chars() { let u: u32 = c; if u < 32 || u >= 127 && u < 160 { return true } }
+    false
+}
+fn is_climbing(s: str) -> bool { s.split("/").any({ p => p.is_empty() || p == "." || p == ".." }) }
+
+/// An MCP server's name may hold slashes, encoded.
+fn is_mcp_name(name: str) -> bool {
+    !name.is_empty() && cn.server.provider_usage.units(name) <= 256 && !name.contains("\\") && !has_control(name) && !is_climbing(name)
+}
+fn mcp_name(raw: str) -> Option<str> {
+    if raw.contains("/") || raw.contains("\\") { return .None }
+    let .Some(name) = decoded(raw) else { return .None }
+    if !is_mcp_name(name) { return .None }
+    let at = name.clone()
+    for _ in 0..2u64 {
+        if !at.contains("%") { break }
+        let .Some(next) = decoded(at) else { return .None }
+        if next == at { break }
+        if next.contains("/") || next.contains("\\") || has_control(next) || is_climbing(next) { return .None }
+        at = next
+    }
+    .Some(name)
+}
+
+/// A path under `/instance`, decoded once. `segments` are what the request to OpenCode is made of.
+@derive(Eq, Show)
+struct Path { route: str, segments: Vec<str> }
+
+fn path_of(raw: str) -> Option<Path> {
+    if raw.contains("\\") { return .None }
+    let trimmed = if raw.len() > 1 && raw.ends_with("/") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    let parts = trimmed.split("/")
+    if parts.len() == 6 && parts[0].is_empty() {
+        let .Some(action) = segment_of(parts[5]) else { return .None }
+        let plain = segment_of(parts[1]) == Option.Some("api") && segment_of(parts[2]) == Option.Some("experimental") && segment_of(parts[3]) == Option.Some("mcp")
+        if plain && (action == "connect" || action == "disconnect") {
+            let .Some(name) = mcp_name(parts[4]) else { return .None }
+            return .Some(Path { route: "/api/experimental/mcp/${name.replace("/", "%2F")}/$action", segments: ["api", "experimental", "mcp", name, action] })
+        }
+    }
+    for p in raw.split("/") { if segment_of(p).is_none() { return .None } }
+    let .Some(route) = decoded(raw) else { return .None }
+    let bare = if route.len() > 1 && route.ends_with("/") { route[0..route.len() - 1].clone() } else { route.clone() }
+    let from = 0u64
+    while from < bare.len() && bare.byte(from) == '/' { from += 1 }
+    .Some(Path { route, segments: bare[from..bare.len()].clone().split("/") })
+}
+
+fn among(s: str, all: [str]) -> bool { all.any({ x => x == s }) }
+
+/// One part of a credential or integration route.
+fn is_segment(s: str) -> bool {
+    if s.is_empty() || s.contains("/") || cn.server.provider_usage.units(s) > 256 { return false }
+    for b in std.bytes.of_str(s) { if b < 32 || b == 127 { return false } }
+    true
+}
+
+// ---- What a route does
+
+/// The parts of `route` after `prefix`; absent when it starts otherwise.
+fn tail(route: str, prefix: str) -> Option<Vec<str>> {
+    if !route.starts_with(prefix) { return .None }
+    .Some(route[prefix.len()..route.len()].clone().split("/"))
+}
+
+fn is_account_write(route: str, m: http.Method) -> bool {
+    if tail(route, "/api/credential/") is .Some(t) {
+        return match m { .Patch | .Delete => t.len() == 1 && is_segment(t[0]), .Post => t.len() == 2 && is_segment(t[0]) && t[1] == "activate", _ => false }
+    }
+    let .Some(t) = tail(route, "/api/integration/") else { return false }
+    if t.len() < 3 || !is_segment(t[0]) || t[1] != "connect" { return false }
+    match m {
+        .Post => t.len() == 3 && among(t[2], ["key", "oauth", "command", "external"]) || t.len() == 5 && t[2] == "oauth" && is_segment(t[3]) && t[4] == "complete",
+        .Delete => is_attempt(t),
+        _ => false,
+    }
+}
+fn is_attempt(t: Vec<str>) -> bool { t.len() == 4 && is_segment(t[0]) && t[1] == "connect" && (t[2] == "oauth" || t[2] == "command") && is_segment(t[3]) }
+
+/// Its answers, which may carry credentials, are never stored.
+fn is_account(route: str, m: http.Method) -> bool {
+    if is_account_write(route, m) { return true }
+    if !(m is .Get) { return false }
+    match tail(route, "/api/integration/") { .Some(t) => is_attempt(t), .None => false }
+}
+
+fn is_mcp_toggle(route: str, m: http.Method) -> bool {
+    let .Some(t) = tail(route, "/api/experimental/mcp/") else { return false }
+    m is .Post && t.len() == 2 && mcp_name(t[0]).is_some() && (t[1] == "connect" || t[1] == "disconnect")
+}
+/// Changes what a whole folder runs: its place is checked like an account's.
+fn is_place_write(route: str, m: http.Method) -> bool { is_mcp_toggle(route, m) || m is .Post && (route == "/api/plugin/check" || route == "/api/plugin/update") }
+
+/// The conversation's own row.
+fn is_row(route: str) -> bool { match tail(route, "/api/session/") { .Some(t) => t.len() == 1, .None => false } }
+
+/// Whether a write of a conversation's row changes nothing but that row: a deletion, a rename or an
+/// archive. It writes nothing in the folder, so it proves it as a read does. Anything else in a
+/// `PATCH` changes what the conversation may run.
+fn is_row_only(m: http.Method, body: [u8]) -> bool {
+    if m is .Delete { return true }
+    if !(m is .Patch) { return false }
+    let v = std.json.Value.parse_bytes(body) catch { _ => return false }
+    let keys = cn.server.settings.keys_of(v)
+    !keys.is_empty() && keys.all({ k => k == "title" || k == "archived" })
+}
+
+fn is_shell_route(route: str, m: http.Method) -> bool {
+    if route == "/api/shell" { return m is .Get }
+    let .Some(t) = tail(route, "/api/shell/") else { return false }
+    if !is_segment(t[0]) { return false }
+    t.len() == 1 && m is .Get | .Delete || t.len() == 2 && t[1] == "output" && m is .Get
+}
+
+fn is_entry(route: str, m: http.Method) -> bool {
+    if !(m is .Put | .Delete) { return false }
+    match tail(route, "/api/experimental/session/") { .Some(t) => t.len() == 4 && !t[0].is_empty() && t[1] == "instructions" && t[2] == "entries" && !t[3].is_empty(), .None => false }
+}
+
+/// An answer to what a conversation waits for, or its interruption: checked against OpenCode
+/// instead of `is_guarded`.
+@derive(Copy, Eq, Show)
+enum Control { None, Interrupt, Permission, Reply, Cancel }
+
+fn control_of(route: str, m: http.Method) -> Control {
+    let .Some(t) = tail(route, "/api/session/") else { return .None }
+    if t[0].is_empty() || t[0] == "active" || t.any({ p => p.is_empty() }) { return .None }
+    let answered = m is .Post && t.len() == 4 && t[3] == "reply"
+    if answered && t[1] == "form" { return .Reply }
+    if m is .Delete && t.len() == 3 && t[1] == "form" { return .Cancel }
+    if t[0] == "global" { return .None }
+    if answered && t[1] == "permission" { return .Permission }
+    if m is .Post && t.len() == 2 && t[1] == "interrupt" { .Interrupt } else { .None }
+}
+/// Whether the relay checks who owns what before sending this.
+fn is_guarded(route: str, m: http.Method) -> bool {
+    if is_shell_route(route, m) { return true }
+    let t = tail(route, "/api/session/") ?? tail(route, "/api/experimental/session/") ?? []
+    let sid = if t.is_empty() { "-" } else { t[0].clone() }
+    if m is .Get {
+        if sid.is_empty() || sid == "global" || sid == "active" && route != "/api/session/active" { return false }
+        return !route.starts_with("/api/fs/") && !route.starts_with("/api/pty") && !route.starts_with("/api/shell")
+    }
+    if is_account_write(route, m) || is_place_write(route, m) { return true }
+    if sid.is_empty() || sid == "active" || sid == "global" { return false }
+    if is_entry(route, m) { return true }
+    if route.starts_with("/api/experimental/") { return m is .Post && t.len() == 2 && t[1] == "wait" }
+    match m {
+        .Post => route == "/api/session" || SESSION_WRITES.any({ w => route.ends_with("/$w") }) && !t.is_empty(),
+        .Patch | .Delete => t.len() == 1 || t.len() == 3 && t[1] == "inbox" && !t[2].is_empty() || m is .Delete && t.len() == 2 && t[1] == "revert",
+        _ => false,
+    }
+}
+
+/// The workspace and conversation a request sends a message, a command or a shell line to.
+@derive(Eq, Show)
+struct Sent { workspace: str, session: str }
+
+fn input_target(m: http.Method, path: str) -> Option<Sent> {
+    if !(m is .Post) { return .None }
+    let plain = path[0..path.find(";") ?? path.len()].clone()
+    let .Some(t) = tail(plain, "/workspaces/") else { return .None }
+    if t.len() < 2 || t[1] != "instance" { return .None }
+    let .Some(p) = path_of(plain["/workspaces/".len() + t[0].len() + "/instance".len()..plain.len()]) else { return .None }
+    let route = if p.route.ends_with("/") { p.route[0..p.route.len() - 1].clone() } else { p.route.clone() }
+    let .Some(s) = tail(route, "/api/session/") else { return .None }
+    if s.len() != 2 || s[0].is_empty() || !among(s[1], ["prompt", "command", "shell"]) { return .None }
+    .Some(Sent { workspace: t[0].clone(), session: s[0].clone() })
+}
+
+// ---- Headers
+
+/// JSON by its type's start, as JavaScript's `/^application\/json\b/i` reads it.
+fn is_json(kind: str) -> bool {
+    let n = "application/json".len()
+    if kind.len() < n || !kind.is_char_boundary(n) || !kind[0..n].eq_ignore_ascii_case("application/json") { return false }
+    kind.len() == n || !(std.text.is_ascii_alnum(kind.byte(n)) || kind.byte(n) == '_')
+}
+
+/// The folder `x-codenomad-location` names.
+fn place_header(ex: cn.server.Ex) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    let all = ex.all("x-codenomad-location")
+    if all.is_empty() { return .None }
+    let bad = cn.server.fs_util.refusal(400, "Invalid location context")
+    if all.len() > 1 || all[0].len() > 16_384 { fail bad }
+    let .Some(text) = cn.server.sidecars.decode_component(all[0]) else { fail bad }
+    let v = std.json.Value.parse_bytes(text) catch { _ => fail bad }
+    let directory = cn.server.settings.text_of(v, "directory") ?? ""
+    if cn.server.settings.keys_of(v).len() != 1 || !is_folder_text(directory) { fail bad }
+    .Some(directory)
+}
+fn is_folder_text(s: str) -> bool { !s.trim().is_empty() && !s.contains("\0") }
+
+const NOT_SENT: [str; 27] = [
+    "authorization", "connection", "cookie", "forwarded", "host", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "set-cookie", "te",
+    "trailer", "transfer-encoding", "upgrade", "content-length", "content-type", "x-forwarded-for", "x-forwarded-host", "x-forwarded-port", "x-forwarded-proto",
+    "x-codenomad-location", "x-codenomad-human-answer", "x-codenomad-media", "x-codenomad-pending-reconciliation", "x-codenomad-permission-diff", "x-codenomad-permission-review",
+    "x-codenomad-session-directory",
+]
+
+/// The caller's headers OpenCode receives: nothing of who the caller is, nor of its connection.
+fn sent_headers(ex: cn.server.Ex) -> Vec<(str, str)> {
+    let hop: Vec<str> = []
+    for line in ex.all("connection") { for t in line.split(",") { hop.push(t.trim().lower()) } }
+    let out: Vec<(str, str)> = []
+    for h in ex.headers {
+        // Bodies are read whole here, and passed on as they come: nothing would undo a compression.
+        if among(h.0, NOT_SENT) || h.0 == "x-codenomad-session-placement" || h.0 == "accept-encoding" || h.0.starts_with("x-opencode-") || hop.contains(h.0) { continue }
+        out.push(h.clone())
+    }
+    out
+}

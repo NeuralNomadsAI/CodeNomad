@@ -27,10 +27,11 @@ pub enum Outcome {
     Unknown
 }
 
-pub service Tools {
+pub shareable service Tools {
     fn definitions(area: Area) -> Vec<std.json.Value>;
     /// `name` is `memory`, `direct`, `session_search`, `help`, `preview`, `inspect`, `act` or `screenshot`.
-    fn run(name: str, session: str, folder: str, input: std.json.Value) -> Outcome;
+    /// Once OpenCode gives the call up, `cancel` is cancelled.
+    fn run(name: str, session: str, folder: str, input: std.json.Value, cancel: std.tasks.CancelSource) -> Outcome;
     fn memory_enabled() -> bool;
     fn preview_available() -> bool;
     fn missions_on() -> bool;
@@ -93,7 +94,7 @@ priv fn text_at(v: std.json.Value, key: str) -> str {
 }
 
 /// `tools/call`: the result for OpenCode. `session` and `folder` are what the link's metadata says of the caller.
-pub fn call(params: std.json.Value, session: str, folder: str) -> std.json.Value needs { Tools } {
+pub fn call(params: std.json.Value, session: str, folder: str, cancel: std.tasks.CancelSource) -> std.json.Value needs { Tools } {
     if !valid_caller(session) { return refusal("OpenCode did not say which conversation calls") }
     let input = std.json.Value.Null
     if params.get_view("arguments") is .Some(found) { input = found.to_owned() }
@@ -101,7 +102,7 @@ pub fn call(params: std.json.Value, session: str, folder: str) -> std.json.Value
     let known = name == "memory" || name == "direct" || name == "session_search" || name == "help"
         || name == "preview" || name == "inspect" || name == "act" || name == "screenshot"
     if !known { return refusal("Unknown tool") }
-    match Tools.run(name, session, folder, input) {
+    match Tools.run(name, session, folder, input, cancel) {
         .Content(content) => result(content),
         // The space keeps JSON a text for a script: OpenCode parses one that starts with `{`.
         // A search and the help answer prose.

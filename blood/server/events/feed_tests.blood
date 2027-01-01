@@ -86,3 +86,27 @@ test "a reader starts with the statuses, is replaced by its own next stream and 
         assert app.feed.both.with({ mut b => b.readers.len_linear() }) == 0 && app.feed.both.with({ mut b => !b.hub.has_subscribers() })
     }
 }
+
+test "another OpenCode gets its own token, and who followed the previous one's sessions is forgotten" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{})
+        defer app.close()
+        open(app, "w1", "/repo")
+        let known = Known { source: "", token: "" }
+        let hello = "{\"type\":\"server.connected\",\"data\":{}}"
+        let tokens: Vec<str> = []
+        for pid in [1u64, 1, 2] {
+            let link = cn.server.opencode.Link { id: pid, e: cn.server.opencode_wire.Endpoint { url: "http://127.0.0.1:1", password: "", pid }, can: cn.server.opencode.Capabilities {} }
+            let greeted = false
+            let before = app.worktrees.serial()
+            assert app.feed.hear(app, link, hello, mut known, mut greeted) is .None
+            tokens.push(known.token.clone())
+            // Worktrees may have changed while nobody listened, and change again when OpenCode says so.
+            let _ = app.feed.hear(app, link, "{\"type\":\"worktree.updated\",\"data\":{\"projectID\":\"p\"}}", mut known, mut greeted)
+            assert app.worktrees.serial() == before + 2
+            if pid == 1 { assert app.feed.finish_read("w1", "ses_1", app.feed.placement(), true) && app.feed.both.with({ mut b => b.router.is_recipient("ses_1", "w1") }) }
+        }
+        assert tokens[0] == tokens[1] && tokens[1] != tokens[2]
+        assert !app.feed.both.with({ mut b => b.router.is_recipient("ses_1", "w1") })
+    }
+}

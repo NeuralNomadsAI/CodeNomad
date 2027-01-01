@@ -1,0 +1,351 @@
+/// The tools this server gives to OpenCode's models without a plugin. For each folder it opens a WebSocket
+/// to `client-mcp` and answers MCP requests over it: OpenCode gives the tools to the conversations of that
+/// folder and names the calling one. The tools go when the socket closes, so a lost link reconnects.
+namespace cn.server.tool_link
+
+const CONNECT_NS: u64 = 10_000_000_000
+const RETRY_NS: u64 = 500_000_000
+const RETRY_MAX_NS: u64 = 10_000_000_000
+/// How often a silent link checks that its OpenCode was not replaced.
+const LOOK_NS: u64 = 5_000_000_000
+const MAX_BYTES: u64 = 1_048_576
+/// Calls of one link waiting for their turn; one more is refused.
+const WAITING: u64 = 64
+/// The key of a call's `_meta` under which its link says which folder it came to: OpenCode does not.
+pub const FOLDER: str = "codenomad/folder"
+
+/// One MCP server.
+pub shareable service Served {
+    fn name() -> str;
+    /// Calls of one link that run together. With 1 they run in the order received.
+    fn at_once() -> u64;
+    /// The result of one `tools/call`, given its `params`. Once OpenCode gives the call up, `cancel` is
+    /// cancelled and the result is dropped.
+    fn call(params: std.json.Value, cancel: std.tasks.CancelSource) -> std.json.Value;
+}
+
+/// The conversation OpenCode says is calling. The arguments of the model cannot set it.
+pub fn caller(params: std.json.Value) -> str {
+    cn.server.settings.text_of(cn.server.settings.at(params, "_meta"), "ai.opencode/sessionID") ?? ""
+}
+
+linear struct Live { id: u64, directory: str, stop: std.tasks.CancelSource, bell: Option<cn.ws.Handle> }
+struct Inner {
+    tools: Vec<std.json.Value>
+    live: Vec<Live>
+    /// `true` once OpenCode listed the tools of a folder, `false` while it cannot be linked. A folder
+    /// being linked, or not linked, is absent.
+    listed: std.BTreeMap<str, bool>
+}
+
+/// The linked folders of one MCP server.
+pub struct Links { priv inner: std.sync.Mutex<Inner>, priv starts: std.sync.Channel<u64> }
+
+pub fn Links.new() -> Links {
+    Links { inner: std.sync.Mutex.new(Inner { tools: [], live: Vec.new_linear<Live>(), listed: std.BTreeMap.new<str, bool>() }), starts: std.sync.Channel.unbounded<u64>() }
+}
+pub fn Links.close(move l: Links) {
+    let Links { inner, starts } = move l
+    let Inner { live, .. } = inner.into_inner()
+    live.drain_with({ move x => end(move x) })
+    starts.release()
+}
+
+/// The link stops as soon as it sees it, and writes no more in `listed`.
+fn end(move x: Live) {
+    let Live { stop, bell, .. } = move x
+    stop.cancel()
+    stop.close()
+    if move bell is .Some(b) { b.wake(); b.release() }
+}
+
+/// Links exactly these folders.
+pub fn Links.keep(l: Links, folders: Vec<str>) {
+    l.inner.with({ mut i =>
+        let all = std.mem.replace(mut i.live, Vec.new_linear<Live>())
+        all.drain_with({ move x =>
+            if folders.contains(x.directory) { i.live.push_linear(move x) } else {
+                let _ = i.listed.remove(x.directory)
+                end(move x)
+            }
+        })
+    })
+    l.add(folders)
+}
+
+/// Links these folders too.
+pub fn Links.add(l: Links, folders: Vec<str>) {
+    for f in folders {
+        let id = l.inner.with({ mut i =>
+            if i.live.view_linear().any({ x => x.directory == f }) { 0u64 } else {
+                let id = std.sync.next_unique_id()
+                i.live.push_linear(Live { id, directory: f.clone(), stop: std.tasks.CancelSource.new(), bell: .None })
+                id
+            }
+        })
+        if id != 0 { let _ = l.starts.send(id) }
+    }
+}
+
+/// A link lists its tools once: another list takes new links.
+pub fn Links.replace(l: Links, tools: Vec<std.json.Value>) {
+    l.keep([])
+    l.inner.with({ mut i => i.tools = tools.clone() })
+}
+
+/// How `folder` stands, see `listed`.
+pub fn Links.listed(l: Links, folder: str) -> Option<bool> { l.inner.with({ mut i => i.listed.get_cloned(folder) }) }
+
+/// Ends `run`.
+pub fn Links.stop(l: Links) {
+    l.keep([])
+    l.starts.close()
+}
+
+/// Serves the links until `Links.stop`.
+pub fn Links.run(l: Links, app: cn.server.App) needs { cn.server.Machine, Served } {
+    scope {
+        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let id = l.starts.recv() catch { std.sync.ChannelClosed {} => break }
+            let left = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for t in move crew { if t.is_finished() { t.join_ok() } else { left.push_linear(move t) } }
+            crew = move left
+            crew.push_linear(fork { l.serve(app, id) })
+        }
+        for t in move crew { t.join_ok() }
+    }
+}
+
+/// What the link `id` needs to know of itself; absent once it is stopped.
+fn Links.find(l: Links, id: u64) -> Option<(str, std.tasks.CancelSource)> {
+    l.inner.with({ mut i =>
+        for x in i.live.view_linear() { if x.id == id { return .Some((x.directory.clone(), x.stop.share())) } }
+        .None
+    })
+}
+
+/// A stopped link writes nothing: the next one of its folder may have written already.
+fn Links.set(l: Links, id: u64, state: Option<bool>) {
+    l.inner.with({ mut i =>
+        let folder = ""
+        for x in i.live.view_linear() { if x.id == id { folder = x.directory.clone() } }
+        if folder.is_empty() { return }
+        match state { .Some(b) => { let _ = i.listed.insert(folder, b) }, .None => { let _ = i.listed.remove(folder) } }
+    })
+}
+
+/// How to wake the link `id`; the last one is released.
+fn Links.attach(l: Links, id: u64, move bell: Option<cn.ws.Handle>) {
+    let old = l.inner.with({ mut i =>
+        let mine: Option<cn.ws.Handle> = move bell
+        for x in mut i.live { if x.id == id { mine = std.mem.replace(mut x.bell, move mine) } }
+        mine
+    })
+    if move old is .Some(b) { b.release() }
+}
+fn Links.ring(l: Links, id: u64) { l.inner.with({ mut i => for x in i.live.view_linear() { if x.id == id { if x.bell is .Some(b) { b.wake() } } } }) }
+
+// ---- One folder
+
+linear struct Job { number: u64, params: std.json.Value, cancel: std.tasks.CancelSource }
+struct Done { number: u64, result: std.json.Value }
+/// `socket` counts the sockets of the link: an answer goes only where its question came from.
+linear struct Running { number: u64, socket: u64, id: std.json.Value, cancel: std.tasks.CancelSource }
+
+/// What one message asks.
+enum Asked { Nothing, Call { id: std.json.Value, params: std.json.Value }, Cancel { id: std.json.Value }, Reply { text: str, listed: bool } }
+
+fn Links.serve(l: Links, app: cn.server.App, id: u64) needs { cn.server.Machine, Served } {
+    let found = l.find(id)
+    let .Some((directory, stop)) = move found else { return }
+    let jobs = std.sync.Channel.unbounded<Job>()
+    let done = std.sync.Channel.unbounded<Done>()
+    let tools = l.inner.with({ mut i => i.tools.clone() })
+    scope {
+        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        // The calls a lost socket left running keep their place: the next ones wait for them.
+        let running = Vec.new_linear<Running>()
+        let delay = RETRY_NS
+        let last = ""
+        let started = 0u64
+        let socket = 0u64
+        while !stop.is_cancelled() {
+            // Linking a folder loads it in OpenCode, which would hold a worktree that is being deleted.
+            let root = cn.server.worktrees.checkout_root(app.launch.scope(), directory)
+            let deleting = app.open.state.with({ mut tabs => tabs.fence.is_deleting_root(root) })
+            let why = ""
+            if deleting { l.set(id, .Some(false)) } else if app.opencode.link() is .Some(oc) {
+                let opened = l.open(id, oc, directory)
+                match move opened {
+                    .Err(text) => { l.set(id, .Some(false)); why = text }
+                    .Ok(s) => {
+                        let linked = std.sys.Clock.now()
+                        socket += 1
+                        let waiting: Vec<(std.json.Value, std.json.Value)> = []
+                        while !stop.is_cancelled() {
+                            if !settle(mut s, mut running, done, socket) { why = GONE.clone(); break }
+                            while !waiting.is_empty() && running.len_linear() < Served.at_once() {
+                                let (call, params) = try { waiting.remove(0)? } catch { _ => break }
+                                started += 1
+                                let cancel = std.tasks.CancelSource.new()
+                                match move jobs.send(Job { number: started, params, cancel: cancel.share() }) {
+                                    .Ok(_) => ()
+                                    .Err(.Full { item }) | .Err(.Closed { item }) => drop_job(move item)
+                                }
+                                running.push_linear(Running { number: started, socket, id: call, cancel })
+                                crew.push_linear(fork { l.work(id, jobs, done) })
+                            }
+                            match s.recv(.Some(LOOK_NS)) {
+                                .Text { text } => match asked(text, directory, tools) {
+                                    .Nothing => ()
+                                    .Cancel { id: gone } => {
+                                        waiting.retain({ w => !is_same(w.0, gone) })
+                                        for r in running.view_linear() { if r.socket == socket && is_same(r.id, gone) { r.cancel.cancel() } }
+                                    }
+                                    .Call { id: call, params } => if waiting.len() < WAITING { waiting.push((call, params)) } else if !s.say(answer_to(call, "result", refusal("Not run: too many calls are waiting"))) { why = GONE.clone(); break }
+                                    .Reply { text, listed } => {
+                                        if !s.say(text) { why = GONE.clone(); break }
+                                        if listed { l.set(id, .Some(true)) }
+                                    }
+                                }
+                                .Closed { reason, .. } => { why = reason; break }
+                                // The next connection goes to the OpenCode that replaced it.
+                                .Timeout => if !app.opencode.is_current(oc.id) { break }
+                                _ => ()
+                            }
+                        }
+                        l.attach(id, .None)
+                        if stop.is_cancelled() {
+                            // Closed on purpose: says what never ran, and answers what did.
+                            for w in waiting { if !s.say(answer_to(w.0, "result", refusal("Not run: CodeNomad closed its tools"))) { break } }
+                            while running.view_linear().any({ r => r.socket == socket }) {
+                                if (try done.recv()) is .Ok(d) { let _ = told(mut s, mut running, d, socket) } else { break }
+                            }
+                            s.close(1000, "")
+                        } else { s.drop() }
+                        // A link closed soon after it opened is retried more and more slowly, its reason
+                        // logged once, and sends stop waiting for it.
+                        if std.sys.Clock.now() - linked > RETRY_MAX_NS {
+                            l.set(id, .None)
+                            delay = RETRY_NS
+                            last = ""
+                        } else { l.set(id, .Some(false)) }
+                    }
+                }
+            }
+            if !why.is_empty() && why != last && !stop.is_cancelled() {
+                app.log.write(.Warn, Served.name(), "The ${Served.name()} tools are waiting for OpenCode: $why")
+                last = why
+            }
+            let _ = stop.token().wait_timeout(delay)
+            delay = std.num.min(delay * 2, RETRY_MAX_NS)
+        }
+        // What started still finishes.
+        for t in move crew { t.join_ok() }
+        running.drain_with({ move r => forget(move r) })
+    }
+    jobs.close_drain({ move j => drop_job(move j) })
+    done.release()
+    stop.close()
+}
+const GONE: str = "it stopped reading"
+fn drop_job(move j: Job) { let Job { cancel, .. } = move j; cancel.close() }
+fn forget(move r: Running) { let Running { cancel, .. } = move r; cancel.close() }
+
+/// One call, beside the socket that goes on reading.
+fn Links.work(l: Links, id: u64, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { Served } {
+    let got = try jobs.recv()
+    let .Ok(job) = move got else { return }
+    let Job { number, params, cancel } = move job
+    let result = Served.call(params, cancel)
+    cancel.close()
+    let _ = done.send(Done { number, result })
+    l.ring(id)
+}
+
+/// Answers the calls that ended; false once the socket takes nothing.
+fn settle(mut s: cn.ws.Socket, mut running: Vec<Running>, done: std.sync.Channel<Done>, socket: u64) -> bool needs { cn.ws.Io } {
+    while done.try_recv() is .Ok(d) { if !told(mut s, mut running, d, socket) { return false } }
+    true
+}
+fn told(mut s: cn.ws.Socket, mut running: Vec<Running>, d: Done, socket: u64) -> bool needs { cn.ws.Io } {
+    let text = ""
+    let all = std.mem.replace(mut running, Vec.new_linear<Running>())
+    all.drain_with({ move r =>
+        if r.number != d.number { running.push_linear(move r) } else {
+            if r.socket == socket && !r.cancel.is_cancelled() { text = answer_to(r.id, "result", d.result) }
+            forget(move r)
+        }
+    })
+    text.is_empty() || s.say(text)
+}
+
+/// The socket of a folder, whose bell `Links` holds from then on.
+fn Links.open(l: Links, id: u64, oc: cn.server.opencode.Link, directory: str) -> Result<cn.ws.Socket, str> needs { cn.server.Machine, Served } {
+    let made = try cn.ws.Wire.new()
+    let wire = match move made { .Ok(w) => w, .Err(e) => return .Err("$e") }
+    l.attach(id, .Some(wire.handle()))
+    let url = "ws${oc.e.url["http".len()..oc.e.url.len()]}/api/experimental/client-mcp?location%5Bdirectory%5D="
+    std.enc.push_percent(mut url, directory, .Component)
+    url.push("&name=${Served.name()}")
+    let login = "Basic ${std.enc.base64_str("opencode:${oc.e.password}", .Standard)}"
+    let got = provide { http.LiteralLookup } { try cn.ws.Socket.connect(move wire, url, [("authorization", login)], .None, MAX_BYTES, CONNECT_NS) }
+    match move got { .Ok(s) => .Ok(s), .Err(e) => { l.attach(id, .None); .Err("$e") } }
+}
+
+// ---- The messages
+
+/// Numbers and texts are different identities.
+fn is_same(a: std.json.Value, b: std.json.Value) -> bool { a.encode() == b.encode() }
+
+/// The result of a call that failed.
+pub fn refusal(message: str) -> std.json.Value { cn.server.agent_tools.refusal(message) }
+
+fn answer_to(id: std.json.Value, key: str, value: std.json.Value) -> str {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "id", id.clone())
+    cn.server.settings.put(mut out, "jsonrpc", cn.server.settings.jstr("2.0"))
+    cn.server.settings.put(mut out, key, value.clone())
+    out.encode()
+}
+
+fn asked(text: str, folder: str, tools: Vec<std.json.Value>) -> Asked needs { Served } {
+    let request = std.json.Value.parse(text) catch { _ => return .Nothing }
+    // Responses need no reply.
+    let method = cn.server.settings.text_of(request, "method") ?? return .Nothing
+    let id = cn.server.settings.at(request, "id")
+    let params = cn.server.settings.at(request, "params")
+    if !is_id(id) { return if method == "notifications/cancelled" { Asked.Cancel { id: cn.server.settings.at(params, "requestId") } } else { Asked.Nothing } }
+    let result = cn.server.settings.obj()
+    match method {
+        "tools/call" => {
+            let meta = cn.server.settings.at(params, "_meta")
+            if meta.is_object() {
+                cn.server.settings.put(mut meta, FOLDER, cn.server.settings.jstr(folder))
+                cn.server.settings.put(mut params, "_meta", meta)
+            }
+            return .Call { id, params }
+        }
+        "initialize" => {
+            let about = cn.server.settings.obj()
+            cn.server.settings.put(mut about, "name", cn.server.settings.jstr(Served.name()))
+            cn.server.settings.put(mut about, "version", cn.server.settings.jstr(cn.server.VERSION))
+            let can = cn.server.settings.obj()
+            cn.server.settings.put(mut can, "tools", cn.server.settings.obj())
+            cn.server.settings.put(mut result, "capabilities", can)
+            // OpenCode only offers versions it supports.
+            cn.server.settings.put(mut result, "protocolVersion", cn.server.settings.at(params, "protocolVersion"))
+            cn.server.settings.put(mut result, "serverInfo", about)
+        }
+        "ping" => ()
+        "tools/list" => cn.server.settings.put(mut result, "tools", cn.server.settings.jlist(tools.clone()))
+        _ => {
+            let error = cn.server.settings.json("{\"code\":-32601}")
+            cn.server.settings.put(mut error, "message", cn.server.settings.jstr("Method not found: $method"))
+            return .Reply { text: answer_to(id, "error", error), listed: false }
+        }
+    }
+    .Reply { text: answer_to(id, "result", result), listed: method == "tools/list" }
+}
+fn is_id(v: std.json.Value) -> bool { !v.is_null() && !v.is_object() && !v.is_array() && !v.is_bool() }

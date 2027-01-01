@@ -1,6 +1,6 @@
 namespace cn.server.opencode_wire
 
-layer Real = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks }
+layer Real = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, tls.Disabled, std.tasks.PoolTasks }
 
 fn told(status: u16, body: str) -> Told { Told { status, body: body.clone() } }
 fn denied(id: str, dir: str, ws: Option<str>, record: str) -> bool {
@@ -35,7 +35,7 @@ fn read(e: Endpoint, max: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys
 }
 fn config(e: Endpoint) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } { e.config_folder() catch { x => return x.reason } }
 
-fn faked(rules: Vec<(str, Told)>, body: Endpoint -> Vec<str>) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+fn faked(rules: Vec<(str, Told)>, body: Endpoint -> Vec<str>) -> Vec<str> needs { cn.ws.Io, std.tasks.Tasks } {
     let f = Fake.new(rules)
     let out = f.run(body)
     f.close()

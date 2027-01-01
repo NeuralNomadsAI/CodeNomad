@@ -4,6 +4,8 @@ namespace cn.server.opencode_wire
 @derive(Eq, Show)
 pub struct Asked { pub method: str, pub path: str, pub headers: Vec<(str, str)>, pub body: str }
 /// `bytes` follow `body`. `status` 0 never answers, 1 hangs up. The answer ends `hold_ms` after its body.
+/// `status` 101 opens a WebSocket that follows the lines of `body`: `> text` says it, `<` hears one
+/// message, `wait` half a second passes, `x` hangs up. At the end it goes on hearing.
 pub struct Told { pub status: u16 = 200, pub kind: str = "application/json", pub body: str = "", pub bytes: Vec<u8> = [], pub hold_ms: u64 = 0 }
 
 pub fn Asked.header(a: Asked, name: str) -> str {
@@ -13,14 +15,17 @@ pub fn Asked.header(a: Asked, name: str) -> str {
 
 /// `rules` are paths and their answers: a path named several times gives them in turn, then keeps
 /// the last. An unknown path answers 404.
-pub struct Fake { rules: Vec<(str, Told)>, seen: std.sync.Mutex<Vec<Asked>>, over: std.sync.WaitFlag }
+pub struct Fake { rules: Vec<(str, Told)>, seen: std.sync.Mutex<Vec<Asked>>, said: std.sync.Mutex<Vec<str>>, over: std.sync.WaitFlag }
 
-pub fn Fake.new(rules: Vec<(str, Told)>) -> Fake { Fake { rules: rules.clone(), seen: std.sync.Mutex.new([]), over: std.sync.WaitFlag.new() } }
+pub fn Fake.new(rules: Vec<(str, Told)>) -> Fake { Fake { rules: rules.clone(), seen: std.sync.Mutex.new([]), said: std.sync.Mutex.new([]), over: std.sync.WaitFlag.new() } }
 pub fn Fake.close(move f: Fake) {
-    let Fake { seen, over, .. } = move f
+    let Fake { seen, said, over, .. } = move f
+    let _ = said.into_inner()
     let _ = seen.into_inner()
     over.close()
 }
+/// What its WebSockets heard so far.
+pub fn Fake.heard(f: Fake) -> Vec<str> { f.said.with({ mut s => s.clone() }) }
 /// What was asked so far, in order.
 pub fn Fake.asked(f: Fake) -> Vec<Asked> { f.seen.with({ mut s => s.clone() }) }
 
@@ -40,7 +45,7 @@ fn Fake.answer(f: Fake, move a: Asked) -> Told {
 
 /// Runs `body` while `f` answers at the endpoint it receives, and returns what it noted: a test
 /// cannot assert in `body`, which counts as another task.
-pub fn Fake.run(f: Fake, body: Endpoint -> Vec<str>) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+pub fn Fake.run(f: Fake, body: Endpoint -> Vec<str>) -> Vec<str> needs { cn.ws.Io, std.tasks.Tasks } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) ?? return ["no port"]
     let port = std.sys.Net.local_port(listener) ?? 0
     let noted = scope {
@@ -56,7 +61,7 @@ pub fn Fake.run(f: Fake, body: Endpoint -> Vec<str>) -> Vec<str> needs { std.sys
     std.sys.Net.close_quiet(move listener)
     noted
 }
-fn serve(listener: std.os.Fd, f: Fake) needs { std.sys.Net, std.tasks.Tasks } {
+fn serve(listener: std.os.Fd, f: Fake) needs { cn.ws.Io, std.tasks.Tasks } {
     let fds = std.sync.Channel.unbounded<std.os.Fd>()
     scope {
         let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -76,13 +81,22 @@ fn serve(listener: std.os.Fd, f: Fake) needs { std.sys.Net, std.tasks.Tasks } {
     fds.close_drain({ move fd => std.sys.Net.close_quiet(move fd) })
 }
 
-fn one(fds: std.sync.Channel<std.os.Fd>, f: Fake) needs { std.sys.Net } {
+fn one(fds: std.sync.Channel<std.os.Fd>, f: Fake) needs { cn.ws.Io } {
     let fd = fds.recv() ?? return
-    defer std.sys.Net.close_quiet(move fd)
+    let asked = heard(fd) ?? { std.sys.Net.close_quiet(move fd); return }
+    let key = asked.header("sec-websocket-key")
+    let told = f.answer(move asked)
+    if told.status == 101 { f.play(move fd, key, told.body); return }
+    reply(fd, f, told)
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// One whole request.
+fn heard(fd: std.os.Fd) -> Option<Asked> needs { std.sys.Net } {
     let rx = std.bytes.Bytes.new()
     let cut = 0u64
     while cut == 0 {
-        if (std.sys.Net.recv(fd, mut rx) ?? 0u64) == 0 { return }
+        if (std.sys.Net.recv(fd, mut rx) ?? 0u64) == 0 { return .None }
         let at = std.bytes.find(rx.view_of(), 0, rx.len(), "\r\n\r\n")
         if at < rx.len() { cut = at + 4 }
     }
@@ -94,13 +108,49 @@ fn one(fds: std.sync.Channel<std.os.Fd>, f: Fake) needs { std.sys.Net } {
         asked.headers.push((lines[i][0..at].lower(), lines[i][at + 1..lines[i].len()].trim()))
     }
     let size = std.num.parse_u64(asked.header("content-length")) ?? 0
-    while rx.len() < cut + size { if (std.sys.Net.recv(fd, mut rx) ?? 0u64) == 0 { return } }
+    while rx.len() < cut + size { if (std.sys.Net.recv(fd, mut rx) ?? 0u64) == 0 { return .None } }
     asked.body = std.text.from_utf8_lossy(rx.view_range(cut, cut + size))
-    let told = f.answer(move asked)
+    .Some(asked)
+}
+
+fn reply(fd: std.os.Fd, f: Fake, told: Told) needs { std.sys.Net } {
     if told.status == 0 { let _ = f.over.wait_timeout(20_000_000_000); return }
     if told.status == 1 { return }
     let size = if told.hold_ms > 0 { "" } else { "content-length: ${told.body.len() + told.bytes.len()}\r\n" }
     std.sys.Net.send(fd, "HTTP/1.1 ${told.status} X\r\ncontent-type: ${told.kind}\r\n${size}connection: close\r\n\r\n${told.body}") ?? ()
     std.sys.Net.send(fd, told.bytes) ?? ()
     if told.hold_ms > 0 { let _ = f.over.wait_timeout(told.hold_ms * 1_000_000) }
+}
+
+fn Fake.play(f: Fake, move fd: std.os.Fd, key: str, script: str) needs { cn.ws.Io } {
+    let made = try cn.ws.Wire.new()
+    match move made {
+        .Err(_) => std.sys.Net.close_quiet(move fd)
+        .Ok(wire) => {
+            std.sys.Net.set_nonblocking(fd, true) ?? ()
+            wire.adopt(move fd, std.bytes.Bytes.new())
+            let opened = try cn.ws.Socket.accept(move wire, key, .None, 1_048_576)
+            match move opened {
+                .Err(_) => ()
+                .Ok(s) => {
+                    for line in script.split("\n") {
+                        if line == "x" { s.drop(); return }
+                        if line == "wait" { let _ = f.over.wait_timeout(500_000_000) } else if line == "<" { let _ = f.hear(mut s) } else { let _ = s.say(line[2..line.len()].clone()) }
+                    }
+                    while f.hear(mut s) {}
+                    s.drop()
+                }
+            }
+        }
+    }
+}
+/// Hears one message; false once the other side is gone.
+fn Fake.hear(f: Fake, mut s: cn.ws.Socket) -> bool needs { cn.ws.Io } {
+    loop {
+        match s.recv(.Some(20_000_000_000)) {
+            .Text { text } => { f.said.with({ mut h => h.push(text) }); return true }
+            .Closed { .. } | .Timeout => return false
+            _ => ()
+        }
+    }
 }

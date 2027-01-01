@@ -26,6 +26,7 @@ Package {
             "cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_pid", "cn_pid_alive", "cn_process_started", "cn_host_name",
             "cn_dpapi", "cn_keychain", "cn_interfaces", "cn_peer", "cn_set_env", "cn_saved_path", "cn_os_facts",
             "cn_replace_file", "cn_publish_new", "cn_keep_owner",
+            "cn_dpapi", "cn_keychain", "cn_interfaces", "cn_peer", "cn_set_env", "cn_saved_path", "cn_os_facts", "cn_avx2",
         ]
         common: Link {
             c_sources: [

@@ -92,6 +92,22 @@ pub fn Feed.workspaces(f: Feed, app: cn.server.App) {
 /// The worktrees of `workspace`, or of all, changed.
 pub fn Feed.inventory_changed(f: Feed, workspace: Option<str>) { f.both.with({ mut b => b.router.inventory_changed(workspace) }) }
 
+// ---- Where sessions are
+
+/// To be compared after a read of sessions: a move or a deletion meanwhile makes it doubtful.
+pub fn Feed.placement(f: Feed) -> u64 { f.both.with({ mut b => b.router.placements.now() }) }
+pub fn Feed.changed_among(f: Feed, since: u64, sessions: Vec<str>) -> Vec<str> { f.both.with({ mut b => b.router.placements.changed_among(since, sessions) }) }
+pub fn Feed.changed_up_to(f: Feed, since: u64, last: str) -> bool { f.both.with({ mut b => b.router.placements.changed_up_to(since, last) }) }
+pub fn Feed.is_deleting(f: Feed, session: str) -> bool { f.both.with({ mut b => b.router.placements.is_deleting(session) }) }
+/// A conversation being moved counts as changed for every read under way.
+pub fn Feed.begin_move(f: Feed, session: str) { f.both.with({ mut b => b.router.placements.begin_move(.Some(session.clone())) }) }
+pub fn Feed.settle_move(f: Feed, session: str) { f.both.with({ mut b => b.router.placements.settle_move(.Some(session.clone())) }) }
+/// Its events say nothing of a session while it is being deleted from here.
+pub fn Feed.begin_deletion(f: Feed, session: str) { f.both.with({ mut b => b.router.placements.begin_deletion(session) }) }
+pub fn Feed.settle_deletion(f: Feed, session: str) { f.both.with({ mut b => b.router.placements.settle_deletion(session) }) }
+/// Ends a read of one session, `owned` by `workspace` or not; false when it must be read again.
+pub fn Feed.finish_read(f: Feed, workspace: str, session: str, since: u64, owned: bool) -> bool { f.both.with({ mut b => b.router.finish_read(workspace, session, since, owned) }) }
+
 // ---- OpenCode's stream
 
 /// Until the server stops.
@@ -122,10 +138,10 @@ fn Feed.report(f: Feed, status: str, reason: Option<str>) {
 }
 
 /// Which OpenCode greeted last, and the token the UI knows it by.
-priv struct Known { source: str, token: str }
+struct Known { source: str, token: str }
 
 /// Why a subscription ended. `keep`: OpenCode is well, only what was read of it was lost.
-priv struct End { reason: str = "Shared OpenCode event stream ended", keep: bool = false }
+struct End { reason: str = "Shared OpenCode event stream ended", keep: bool = false }
 
 priv fn Feed.follow(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
     let known = Known { source: "", token: "" }
@@ -192,7 +208,7 @@ priv fn Feed.subscribe(f: Feed, app: cn.server.App, link: cn.server.opencode.Lin
 }
 
 /// Takes one event of OpenCode; absent while the subscription goes on.
-priv fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, payload: str, mut known: Known, mut greeted: bool) -> Option<End> needs { cn.server.Machine } {
+fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, payload: str, mut known: Known, mut greeted: bool) -> Option<End> needs { cn.server.Machine } {
     let .Some(text) = cn.server.events.bridge.one_line(payload.clone()) else { return .Some(End {}) }
     if cn.server.opencode_wire.json.text_at(text, ["type"]).is_none() { return .Some(End {}) }
     match cn.server.events.bridge.relay(text) {

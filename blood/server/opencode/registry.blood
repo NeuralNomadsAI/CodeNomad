@@ -208,10 +208,10 @@ fn append(path: str, bytes: [u8], last: bool) needs { std.sys.Fs } fails { std.s
     if last { std.sys.Fs.sync(fd, .Ordered)? }
 }
 
-/// The system and processor of the platform packages, and whether the C library is musl.
-struct Platform { system: str, cpu: str, musl: bool = false }
+/// The system and processor of the platform packages, whether the C library is musl, and the processor without AVX2.
+struct Platform { system: str, cpu: str, musl: bool = false, old: bool = false }
 
-fn Host.platform(h: Host) -> Platform needs { std.sys.Process, std.sys.Fs } {
+fn Host.platform(h: Host) -> Platform needs { std.sys.Process, std.sys.Fs, cn.server.host.StartNative } {
     let system = match std.os.target() { .Windows => "windows", .MacOs => "darwin", _ => "linux" }
     let cpu = match std.os.host_cpu() { .X86_64 => "x64", .Aarch64 => "arm64" }
     // An x64 server emulated on ARM still sees the real processor here.
@@ -223,20 +223,21 @@ fn Host.platform(h: Host) -> Platform needs { std.sys.Process, std.sys.Fs } {
             ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "" }
         if "${said.stdout}${said.stderr}".lower().contains("musl") { musl = true }
     }
-    Platform { system, cpu, musl }
+    let old = cpu == "x64" && cn.server.host.StartNative.avx2() == 0
+    Platform { system, cpu, musl, old }
 }
 
-/// The platform packages to try, the likeliest first. The one that runs is kept, so an older
-/// processor without AVX2 costs a second download rather than a wrong program.
+/// The platform packages to try, the likeliest first. The one that runs is kept.
 fn candidates(dependencies: Vec<str>, m: Platform) -> Vec<str> fails { Refusal } {
     let suffix = "-${m.system}-${m.cpu}"
     let base = ""
     for d in dependencies { if d.ends_with(suffix) { base = d.clone(); break } }
     if base.is_empty() { fail failed("OpenCode does not provide a binary for ${m.system}-${m.cpu}") }
     let x64 = m.cpu == "x64"
-    let endings: Vec<str> = if m.system != "linux" { if x64 { ["", "-baseline"] } else { [""] } }
-        else if m.musl { if x64 { ["-musl", "-baseline-musl", "", "-baseline"] } else { ["-musl", ""] } }
-        else if x64 { ["", "-baseline", "-musl", "-baseline-musl"] } else { ["", "-musl"] }
+    let (new, old) = if m.old { ("-baseline", "") } else { ("", "-baseline") }
+    let endings: Vec<str> = if m.system != "linux" { if x64 { [new.clone(), old.clone()] } else { [""] } }
+        else if m.musl { if x64 { ["$new-musl", "$old-musl", new.clone(), old.clone()] } else { ["-musl", ""] } }
+        else if x64 { [new.clone(), old.clone(), "$new-musl", "$old-musl"] } else { ["", "-musl"] }
     let names: Vec<str> = []
     for e in endings { names.push("$base$e") }
     if m.system == "windows" && !x64 {

@@ -230,7 +230,7 @@ pub fn Connection.acquire(c: Connection, deadline: u64) -> Link needs { std.sys.
         if start > 0 { let _ = c.work.send(.Search { flight: start, deadline: std.num.max(deadline, now + TIMEOUT_NS) }) }
         if step? is .Some(link) { return link }
         now = std.sys.Clock.now()
-        if now >= deadline { fail failed("Timed out waiting for OpenCode") }
+        if now >= deadline { fail slow() }
         std.sys.Clock.sleep(std.time.nanos(std.num.min(LOOK_NS, deadline - now)))
     }
 }

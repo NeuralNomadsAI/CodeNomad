@@ -48,20 +48,18 @@ pub fn default_folder() -> str needs { std.sys.Env } {
     std.path.join(base, "opencode")
 }
 
-/// Where running servers advertise their automation bridge, shared by every CodeNomad of this user.
-pub fn bridges_folder() -> str needs { std.sys.Env } {
-    let local: Option<str> = if std.os.target() is .Windows { set_var("LOCALAPPDATA") } else { .None }
-    let base = match local {
-        .Some(folder) => std.path.join(folder, "CodeNomad"),
-        .None => match set_var("XDG_RUNTIME_DIR") {
-            .Some(folder) => std.path.join(folder, "codenomad"),
-            .None => {
-                let home = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
-                std.path.join(std.path.join(std.sys.Env.var(home) ?? "", ".config"), "codenomad")
-            },
-        },
-    }
+/// Where running servers advertise their automation bridge, under the environment `env`: shared by every CodeNomad of this user.
+pub fn bridges_folder(env: [(str, str)]) -> str {
+    let windows = std.os.windows()
+    let local = if windows { held(env, "LOCALAPPDATA") } else { Option<str>.None }
+    let base = if local is .Some(folder) { std.path.join(folder, "CodeNomad") }
+        else if held(env, "XDG_RUNTIME_DIR") is .Some(folder) { std.path.join(folder, "codenomad") }
+        else { std.path.join(std.path.join(held(env, if windows { "USERPROFILE" } else { "HOME" }) ?? "", ".config"), "codenomad") }
     std.path.join(base, "automation-bridges")
+}
+pub fn held(env: [(str, str)], name: str) -> Option<str> {
+    for v in env { if v.0 == name && !v.1.is_empty() { return .Some(v.1.clone()) } }
+    .None
 }
 
 priv fn folded(path: str) -> str needs { std.sys.Fs } {

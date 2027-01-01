@@ -1,0 +1,11 @@
+/// The program a Windows logon task starts: a task cannot start a console program without its window.
+/// Ships beside the server as `codenomad-login-launcher.exe`.
+Package {
+    name: "cn.login"
+    entry: "cn.login.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Random]
+    deps: [
+        Dep { name: "cn.host", source: .Workspace, caps: [.Fs, .Process], allow_ffi: true }
+    ]
+    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+}

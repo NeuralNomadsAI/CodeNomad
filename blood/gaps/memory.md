@@ -1,1 +1,1 @@
-- The `memory` tool (`tool_call`) is not plugged: it needs the link that lists this server's tools to OpenCode.
+- `memory.changed` follows every change asked, a refused one included.

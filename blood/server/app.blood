@@ -22,7 +22,7 @@ pub struct Launch {
     /// The user's home folder.
     pub home: str = ""
     pub root: str = ""
-    /// `--unrestricted-root`: folders outside `root` are allowed too.
+    /// `--unrestricted-root`: any folder of this computer may be opened.
     pub unrestricted: bool = false
     pub hostname: str = ""
     pub start_id: str = ""
@@ -62,8 +62,8 @@ pub struct Launch {
     pub remote_control_api: str = ""
 }
 
-/// The authorized folder: `root`, or empty (any local absolute folder) when unrestricted.
-pub fn Launch.scope(l: Launch) -> str { if l.unrestricted { "".clone() } else { l.root.clone() } }
+/// The folder everything opened must be in; empty for any.
+pub fn Launch.scope(l: Launch) -> str { if l.unrestricted { "" } else { l.root.clone() } }
 
 /// A connection or listener to reach when a session ends or the server stops.
 linear struct Peer {

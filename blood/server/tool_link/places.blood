@@ -1,0 +1,172 @@
+/// Which folders get the tools: those where a conversation works, as OpenCode's events tell.
+namespace cn.server.tool_link
+
+/// How long a folder stays recent after work was seen in it.
+const RECENT_NS: u64 = 1_800_000_000_000
+/// What a send waits for a cold folder to list the tools.
+pub const WAIT_NS: u64 = 5_000_000_000
+
+/// A folder where a conversation worked: the tab of its project if one is open, and when. Without one it is
+/// forgotten `RECENT_NS` after its last work.
+struct Place { folder: str, tab: Option<str>, worked: u64 }
+
+struct Work {
+    /// Conversations seen at work, whose folder is not read yet.
+    callers: Vec<str> = []
+    places: Vec<Place> = []
+    /// There are tools to give.
+    served: bool = false
+    /// Another server runs: each then links the folders of its own open projects only.
+    shared: bool = false
+}
+
+/// The links of the `codenomad` tools, and the folders they are for.
+pub struct Desk { pub links: Links, priv work: std.sync.Mutex<Work>, priv bell: std.sync.Channel<u8> }
+
+pub fn Desk.new() -> Desk { Desk { links: Links.new(), work: std.sync.Mutex.new(Work {}), bell: std.sync.Channel.new<u8>(1) } }
+pub fn Desk.close(move d: Desk) {
+    let Desk { links, work, bell } = move d
+    links.close()
+    let _ = work.into_inner()
+    bell.release()
+}
+
+/// The next call can come from a conversation at work. The event does not say where it is.
+pub fn Desk.seen(d: Desk, kind: str, session: str) {
+    match kind {
+        // Steps and ends keep a long turn recent.
+        "session.created" | "session.step.started" | "session.execution.started" | "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => ()
+        _ => return
+    }
+    if session.is_empty() { return }
+    d.work.with({ mut w => if w.served && !w.callers.contains(session) { w.callers.push(session.clone()) } })
+}
+
+fn Desk.note(d: Desk, p: Place) {
+    d.work.with({ mut w =>
+        w.places.retain({ x => x.folder != p.folder })
+        w.places.push(p.clone())
+    })
+}
+
+fn is_there(folder: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(folder)) is .Ok(_) }
+
+/// `folder` with a conversation at work now; absent when it is gone or this server does not serve it.
+fn place(app: cn.server.App, folder: str) -> Option<Place> needs { cn.server.Machine } {
+    if !is_there(folder) { return .None }
+    let known: Option<str> = app.tools.work.with({ mut w =>
+        for p in w.places { if p.folder == folder { if p.tab is .Some(t) { return .Some(t.clone()) } } }
+        .None
+    })
+    let tab = if known.is_some() { known } else { tab_of(app, folder)? }
+    .Some(Place { folder: folder.clone(), tab, worked: std.sys.Clock.now() })
+}
+
+/// The tab whose project `folder` belongs to, none for a folder served without one; absent for a foreign one.
+fn tab_of(app: cn.server.App, folder: str) -> Option<Option<str>> needs { cn.server.Machine } {
+    let open: Vec<str> = app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] })
+    for id in open {
+        if cn.server.opencode.plain_subfolder(app, id, folder) || (try cn.server.opencode.owns(app, id, folder)) is .Ok(.Some(_)) { return .Some(.Some(id.clone())) }
+    }
+    // Without a project open, a network share is nobody's.
+    if cn.server.fs_util.canonical_for(app.launch.scope(), "", folder).is_none() { return .None }
+    .Some(.None)
+}
+
+/// With another server running, whether the texts of the conversations of `folder` are this one's to write:
+/// only in an open project.
+pub fn writes_for(app: cn.server.App, folder: str) -> bool needs { cn.server.Machine } { match tab_of(app, folder) { .Some(t) => t.is_some(), .None => false } }
+
+/// A client opens a conversation of `folder`: it is linked ahead of the next send, as after work there.
+pub fn shown(app: cn.server.App, folder: str) needs { cn.server.Machine } {
+    if !app.tools.work.with({ mut w => w.served }) { return }
+    if place(app, folder) is .Some(p) { app.tools.note(p); app.tools.wake() }
+}
+fn Desk.wake(d: Desk) { let _ = d.bell.try_send(1) }
+
+/// Before a send that starts a turn: has its folder linked and waits until `until` for OpenCode to list the
+/// tools. Nothing waits for a linked folder, for one that cannot be linked, or when no tool is served. The
+/// send goes out either way.
+pub fn before_send(app: cn.server.App, folder: str, until: u64) needs { cn.server.Machine } {
+    if !app.tools.work.with({ mut w => w.served }) { return }
+    // Without OpenCode, nothing is linked.
+    let oc = app.opencode.link() ?? return
+    let p = place(app, folder) ?? return
+    if p.tab.is_none() && app.tools.work.with({ mut w => w.shared }) { return }
+    // Noted here: the send does not wait for the other conversations at work to be read.
+    app.tools.note(p)
+    if app.tools.links.listed(folder).is_some() { return }
+    app.tools.wake()
+    // Only the first send of a folder waits, for a few milliseconds of OpenCode's time.
+    while app.tools.links.listed(folder).is_none() && std.sys.Clock.now() < until && app.opencode.is_current(oc.id) && !app.stops() { std.sys.Clock.sleep(std.time.millis(10)) }
+}
+
+/// The folders where a conversation worked lately. With another server running, only the open projects.
+fn lately(w: Work, now: u64) -> Vec<str> { [p.folder.clone() for p in w.places if now < p.worked + RECENT_NS && (!w.shared || p.tab.is_some())] }
+
+/// Finds where the conversations seen since the last look are, and forgets the folders that went. Nothing is
+/// locked while OpenCode or the disk is read.
+fn look(app: cn.server.App, link: cn.server.opencode.Link) needs { cn.server.Machine } {
+    let callers = app.tools.work.with({ mut w => std.mem.replace(mut w.callers, []) })
+    for id in callers {
+        if app.stops() { return }
+        match try link.e.record(id, cn.server.opencode_wire.Budget.new()) {
+            .Ok(text) => if place(app, cn.server.opencode_wire.json.str_or(text, ["location", "directory"], "")) is .Some(p) { app.tools.note(p) }
+            // Deleted, or not a conversation.
+            .Err(.Missing) => ()
+            .Err(_) => app.tools.work.with({ mut w => if !w.callers.contains(id) { w.callers.push(id.clone()) } })
+        }
+    }
+    let now = std.sys.Clock.now()
+    let open = tabs(app)
+    let gone: Vec<(str, u64)> = []
+    for p in app.tools.work.with({ mut w => w.places.clone() }) {
+        let held = match p.tab { .Some(t) => open.any({ o => o.0 == t }), .None => false }
+        if !(held || now < p.worked + RECENT_NS) || !is_there(p.folder) { gone.push((p.folder.clone(), p.worked)) }
+    }
+    // Read again: a tab opened while the disk was read keeps its folder. A closed one, at a restart of the
+    // application too, leaves its folder as one that never had any.
+    let open = tabs(app)
+    app.tools.work.with({ mut w =>
+        // A folder noted again meanwhile stays.
+        w.places.retain({ p => !gone.any({ g => g.0 == p.folder && g.1 == p.worked }) })
+        for p in mut w.places { if !(match p.tab { .Some(t) => open.any({ o => o.0 == t }), .None => false }) { p.tab = .None } }
+    })
+}
+
+/// The open tabs and the folder OpenCode knows each by.
+fn tabs(app: cn.server.App) -> Vec<(str, str)> {
+    app.open.state.with({ mut tabs => [(w.id.clone(), cn.server.settings.text_of(w.location, "directory") ?? w.path.clone()) for w in tabs.store.workspaces] })
+}
+
+/// `agent_tools.serve` over these links.
+pub layer Folders(app: cn.server.App): cn.server.agent_tools.Links needs { cn.server.Machine } {
+    fn publish(tools: Vec<std.json.Value>) { app.tools.links.replace(tools) }
+    fn set_shared(shared: bool) { app.tools.work.with({ mut w => w.shared = shared }) }
+    fn set_served(served: bool) { app.tools.work.with({ mut w => w.served = served }) }
+    // Missions do not run in this server yet.
+    fn missions_built() -> bool { false }
+    fn forget_callers() { app.tools.work.with({ mut w => w.callers = [] }) }
+    fn endpoint() -> Option<u64> { match app.opencode.link() { .Some(l) => .Some(l.id), .None => .None } }
+    fn lately() -> Vec<str> {
+        let now = std.sys.Clock.now()
+        app.tools.work.with({ mut w => cn.server.tool_link.lately(w, now) })
+    }
+    fn recent(endpoint: u64) -> Vec<str> {
+        if app.opencode.link() is .Some(l) { if l.id == endpoint { look(app, l) } }
+        let now = std.sys.Clock.now()
+        app.tools.work.with({ mut w => cn.server.tool_link.lately(w, now) })
+    }
+    fn places(endpoint: u64) -> Vec<str> {
+        let out: Vec<str> = app.tools.work.with({ mut w => [p.folder.clone() for p in w.places if p.tab.is_some()] })
+        for t in tabs(app) { out.push(t.1.clone()) }
+        out
+    }
+    fn add(folders: Vec<str>) { app.tools.links.add(folders) }
+    fn keep(folders: Vec<str>) { app.tools.links.keep(folders) }
+    fn wait() -> bool {
+        let until = std.sys.Clock.now() + cn.server.agent_tools.TICK_MS * 1_000_000
+        while !app.stops() && std.sys.Clock.now() < until { if app.tools.bell.recv_timeout(250_000_000) is .Ok(_) { break } }
+        !app.stops()
+    }
+}

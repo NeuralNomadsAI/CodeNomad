@@ -1,4 +1,4 @@
-# Builds out\windows: codenomad.exe (application), codenomad-rs.exe (server) and every library they load
+# Builds out\windows: codenomad.exe (application), codenomad-rs.exe (server), the program its logon task starts and every library they load
 # that Windows does not have, so that the folder runs on another PC. Needs `blood` and `clang` on PATH,
 # and Visual Studio's C++ redistributable files when a program loads them.
 # CODENOMAD_UPDATER_PUBKEY pins the release key; without it the build never installs an update.
@@ -19,7 +19,7 @@ $pin = 'app\updates\key.blood'
 $unpinned = Get-Content $pin -Raw
 try {
     if ($key) { Set-Content $pin $unpinned.Replace('PUBLIC_KEY: str = ""', "PUBLIC_KEY: str = `"$key`"") -NoNewline }
-    foreach ($target in @('cn.app.main.main', 'codenomad'), @('cn.server.main', 'codenomad-rs')) {
+    foreach ($target in @('cn.app.main.main', 'codenomad'), @('cn.server.main', 'codenomad-rs'), @('cn.login.main', 'codenomad-login-launcher')) {
         blood --no-color build $target[0] -o "$out\$($target[1]).exe"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }

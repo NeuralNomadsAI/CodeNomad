@@ -52,8 +52,19 @@ int64_t cn_os_facts(uint8_t *out, uint64_t len) {
     int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, (char *)out, (int)len, NULL, NULL);
     return n > 0 ? n - 1 : 0;
 }
+
+// 40 is PF_AVX2_INSTRUCTIONS_AVAILABLE.
+int32_t cn_avx2(void) { return IsProcessorFeaturePresent(40) != 0; }
 #else
 #include <sys/utsname.h>
+
+int32_t cn_avx2(void) {
+#if defined(__x86_64__)
+    return __builtin_cpu_supports("avx2") != 0;
+#else
+    return 0;
+#endif
+}
 
 // The kernel's release.
 int64_t cn_os_facts(uint8_t *out, uint64_t len) {

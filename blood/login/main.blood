@@ -1,0 +1,69 @@
+/// `[--supervise] [--env NAME=VALUE]... -- program [argument]...`
+namespace cn.login
+
+/// What the server reads to know that leaving with `START_AGAIN` restarts it.
+const SUPERVISED: str = "CNRS_SUPERVISED_LAUNCHER"
+const START_AGAIN: u8 = 75
+const QUICK_CRASHES: u64 = 5
+
+pub struct Asked { supervise: bool, vars: Vec<(str, str)>, program: str, args: Vec<str> }
+
+pub fn parse(words: [str]) -> Option<Asked> {
+    let supervise = words.len() > 0 && words[0] == "--supervise"
+    let i: u64 = if supervise { 1 } else { 0 }
+    let vars: Vec<(str, str)> = []
+    while i + 1 < words.len() && words[i] == "--env" {
+        let pair = words[i + 1].clone()
+        let at = pair.find("=") ?? return .None
+        vars.push((pair[0..at].clone(), pair[at + 1..pair.len()].clone()))
+        i += 2
+    }
+    if i + 1 >= words.len() || words[i] != "--" { return .None }
+    let program = words[i + 1].clone()
+    if !std.path.is_abs_in(.Windows, program) || !program.lower().ends_with(".exe") { return .None }
+    .Some(Asked { supervise, vars, program, args: words[i + 2..words.len()].to_vec() })
+}
+
+fn Asked.command(a: Asked) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(a.program)
+    for w in a.args { std.sys.arg(mut cmd, w) }
+    let env: Vec<str> = []
+    for v in std.sys.Env.vars() {
+        if !v.0.eq_ignore_ascii_case(SUPERVISED) && !a.vars.any({ own => own.0.eq_ignore_ascii_case(v.0) }) { env.push("${v.0}=${v.1}") }
+    }
+    for v in a.vars { env.push("${v.0}=${v.1}") }
+    if a.supervise { env.push("$SUPERVISED=1") }
+    cmd.env = .Some(env)
+    cmd
+}
+
+/// Starts the program again until it leaves by itself; gives up on one that crashes at once.
+pub fn run(a: Asked) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let quick = 0u64
+    let pause = 2i64
+    loop {
+        let started = std.sys.Clock.now()
+        let child = try cn.host.spawn_detached(a.command())
+        let code: Option<i64> = match move child {
+            .Err(_) => .None,
+            .Ok(c) => {
+                if !a.supervise { return match move c.detach() { .Ok(_) => 0, .Err(e) => { let std.sys.IoDetachError { child, error: _ } = move e; child.abort(); 1 } } }
+                match try c.wait() { .Ok(.Code { code }) => .Some(code.to_i64()), _ => .None }
+            },
+        }
+        if !a.supervise { return 1 }
+        if code == .Some(0) { return 0 }
+        if code == .Some(START_AGAIN.to_i64()) { pause = 2; continue }
+        let ran = (std.sys.Clock.now() - started) / 1_000_000_000
+        if ran >= 60 { quick = 0; pause = 2 } else if ran < 10 { quick += 1; if quick >= QUICK_CRASHES { return 1 } }
+        std.sys.Clock.sleep(std.time.seconds(pause))
+        pause = if pause > 15 { 30 } else { pause * 2 }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) { words.push(a); i += 1 }
+    match parse(words) { .Some(a) => run(a), .None => 1 }
+}
