@@ -42,7 +42,7 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
                 let streams = fork { bus.live.serve() }
                 let pins = fork { cn.client.serve_pins() }
                 workers.push_linear(fork { toast_clicks(bus) })
-                let launches = fork { answer_launches(owner) }
+                let launches = fork { answer_launches(bus, owner) }
                 // Installed without a server of its own and not paired, it waits for a link or an address.
                 let server = fork { if address is .None && cn.app.platform.boot.own_server() is .Some(_) { keep_server(bus, ended) } }
                 let writer = fork { bus.serve_ordered() }
@@ -90,8 +90,8 @@ priv fn toast_clicks(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.notifications
 }
 
 /// Brings the window forward for another launch of this profile, until the owner stops.
-priv fn answer_launches(owner: Option<cn.host.second_launch.Owner>) needs { cn.host.second_launch.LaunchSys, cn.host.window.WindowSys } {
-    if owner is .Some(o) { o.serve { _ => { let _ = cn.host.window.raise_window(cn.app.TITLE) } } }
+priv fn answer_launches(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>) needs { cn.host.second_launch.LaunchSys, cn.host.window.WindowSys } {
+    if owner is .Some(o) { o.serve { _ => { let _ = cn.host.window.raise_window(bus.window.load(.Acquire)) } } }
 }
 
 /// The server this device is paired with, when the application comes without one of its own.
@@ -170,7 +170,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
     let posted: Vec<cn.host.notifications.Presented> = Vec.new_linear<cn.host.notifications.Presented>()
     a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
-    let desktop = cn.app.platform.desktop.Keeper.new(cn.app.TITLE)
+    let desktop = cn.app.platform.desktop.Keeper.new()
     a.cx.zone = cn.host.date.local_time_zone() ?? "UTC"
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
@@ -179,8 +179,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
     bus.say(.SystemSettings)
     // No message is taken before.
     let pause: u64 = 0
-    // The windows that have their italic face.
-    let faced: Vec<u64> = []
+    r.font(ui.FACE_USER, cn.app.rich.italic())
     while r.next(
         mut a,
         { a, mut sh =>
@@ -235,6 +234,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
         a.cx.focused = focused
         let front = a.wins[0].id
         bus.host.store(r.window_handle(front), .Release)
+        let system = cn.app.platform.desktop.Windowing.handle(r.window_handle(front))
+        bus.window.store(system, .Release)
         if first {
             first = false
             if address is .Some(address) {
@@ -266,8 +267,6 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
             let scale = if r.window(id) is .Some(info) { info.scale.to_f64() } else { 1.0 }
             let taken = r.take_slot(i)
             if move taken is .Some(slot) {
-                let host = slot.sh.host_text().handle
-                if !faced.contains(host) { faced.push(host); cn.app.rich.load(mut slot.sh) }
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
@@ -340,7 +339,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
             let (win, stands) = drop_of(a, a.tabs[t].project.win) { win => r.window_handle(win) }
             let _ = r.send(mut a, front, .SendTab { tab, win, stands }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }
-        desktop.tick(on_desktop(a))
+        desktop.tick(system, on_desktop(a))
         if widths != a.widths && a.cx.store is .Some(s) {
             widths = a.widths
             let _ = try cn.app.platform.storage.save_file(s.dir, cn.app.WIDTHS_FILE, 8192, std.bytes.of_str(cn.app.encode_widths(widths)))

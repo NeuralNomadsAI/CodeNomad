@@ -21,18 +21,19 @@ pub struct Now {
 }
 
 pub linear struct Keeper {
-    title: str
     wanted: bool = false
     awake: Option<cn.host.desktop.KeepAwake>
     badge: u32 = 0
+    /// The window that carries the count.
+    on: u64 = 0
     /// When the system last refused the count, as on a desktop without a taskbar.
     refused: u64 = 0
 }
 
-pub fn Keeper.new(title: str) -> Keeper { Keeper { title: title.clone(), awake: .None } }
+pub fn Keeper.new() -> Keeper { Keeper { awake: .None } }
 
-/// After each turn of the window loop.
-pub fn Keeper.tick(mut k: Keeper, now: Now) needs { cn.host.window.WindowSys, cn.host.desktop.DesktopSys, std.sys.Process, std.sys.Fs } {
+/// After each turn of the window loop; `window` is the system's handle of the one in front.
+pub fn Keeper.tick(mut k: Keeper, window: u64, now: Now) needs { cn.host.window.WindowSys, cn.host.desktop.DesktopSys, std.sys.Process, std.sys.Fs } {
     // Asked once per change: a system that cannot hold itself awake is not asked every turn.
     if now.awake != k.wanted {
         k.wanted = now.awake
@@ -40,8 +41,8 @@ pub fn Keeper.tick(mut k: Keeper, now: Now) needs { cn.host.window.WindowSys, cn
     }
     // A refusal takes a millisecond: it is asked again a second later, not at every turn.
     let at = std.perf.now_ns()
-    if now.waiting == k.badge || (k.refused > 0 && at - k.refused < 1_000_000_000) { return }
-    if cn.host.window.set_badge(k.title, now.waiting, now.label) { k.badge = now.waiting; k.refused = 0 } else { k.refused = at }
+    if (now.waiting == k.badge && (now.waiting == 0 || window == k.on)) || (k.refused > 0 && at - k.refused < 1_000_000_000) { return }
+    if cn.host.window.set_badge(window, now.waiting, now.label) { k.badge = now.waiting; k.on = window; k.refused = 0 } else { k.refused = at }
 }
 
 fn Keeper.wake(mut k: Keeper, move next: Option<cn.host.desktop.KeepAwake>) needs { cn.host.desktop.DesktopSys, std.sys.Process } {

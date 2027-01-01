@@ -7,35 +7,10 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-typedef struct {
-    const wchar_t *title;
-    HWND found;
-} Find;
-
-static BOOL CALLBACK match(HWND w, LPARAM p) {
-    Find *f = (Find *)p;
-    DWORD pid = 0;
-    wchar_t text[256] = {0};
-    GetWindowThreadProcessId(w, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    GetWindowTextW(w, text, 256);
-    if (wcscmp(text, f->title)) return TRUE;
-    f->found = w;
-    return FALSE;
-}
-
 static bool wide(const uint8_t *text, size_t len, wchar_t *out, int cap) {
     int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, out, cap - 1) : 0;
     out[n] = 0;
     return !len || n > 0;
-}
-
-static HWND window(const uint8_t *title, size_t len) {
-    wchar_t name[256];
-    if (!wide(title, len, name, 256)) return NULL;
-    Find f = {name, NULL};
-    EnumWindows(match, (LPARAM)&f);
-    return f.found;
 }
 
 // The digit keys (bit n-1 for key n) which type AZERTY's character unshifted in `layout`.
@@ -97,9 +72,9 @@ static uint32_t of_layout(const uint8_t *id, size_t len, uint32_t (*read)(HKL)) 
 uint32_t cnh_layout_digit_row(const uint8_t *id, size_t len) { return of_layout(id, len, digit_row); }
 uint32_t cnh_layout_bracket_keys(const uint8_t *id, size_t len) { return of_layout(id, len, bracket_keys); }
 
-bool cnh_window_raise(const uint8_t *title, size_t len) {
-    HWND w = window(title, len);
-    if (!w) return false;
+bool cnh_window_raise(uint64_t window) {
+    HWND w = (HWND)(uintptr_t)window;
+    if (!IsWindow(w)) return false;
     if (IsIconic(w)) ShowWindowAsync(w, SW_RESTORE);
     return SetForegroundWindow(w);
 }
@@ -268,10 +243,10 @@ static HICON disc(uint32_t count) {
 }
 
 // Zero clears the overlay. `label` is what a screen reader says.
-bool cnh_window_badge(const uint8_t *title, size_t len, uint32_t count, const uint8_t *label, size_t label_len) {
-    HWND w = window(title, len);
+bool cnh_window_badge(uint64_t window, uint32_t count, const uint8_t *label, size_t label_len) {
+    HWND w = (HWND)(uintptr_t)window;
     wchar_t text[128];
-    if (!w || !wide(label, label_len, text, 128)) return false;
+    if (!IsWindow(w) || !wide(label, label_len, text, 128)) return false;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     ITaskbarList3 *bar = NULL;
     bool done = false;

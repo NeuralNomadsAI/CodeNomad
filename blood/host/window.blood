@@ -1,4 +1,4 @@
-/// This process's window, found by its title. Windows only: elsewhere every call says it did nothing.
+/// This process's windows, each named by its native handle. Windows only: elsewhere every call says it did nothing.
 namespace cn.host.window
 
 pub shareable extern service WindowSys {
@@ -7,8 +7,8 @@ pub shareable extern service WindowSys {
     fn layout_digit_row(id: [u8]) -> u32 = "cnh_layout_digit_row"
     fn bracket_keys() -> u32 = "cnh_window_bracket_keys"
     fn layout_bracket_keys(id: [u8]) -> u32 = "cnh_layout_bracket_keys"
-    fn raise(title: [u8]) -> bool = "cnh_window_raise"
-    fn badge(title: [u8], count: u32, label: [u8]) -> bool = "cnh_window_badge"
+    fn raise(window: u64) -> bool = "cnh_window_raise"
+    fn badge(window: u64, count: u32, label: [u8]) -> bool = "cnh_window_badge"
     fn frame(window: u64, rects: [i32]) -> bool = "cnh_window_frame"
     fn command(window: u64, command: u32) -> bool = "cnh_window_command"
     fn maximized(window: u64) -> bool = "cnh_window_maximized"
@@ -63,9 +63,9 @@ pub fn pointed() -> Option<(i32, i32, u64)> needs { WindowSys } {
 }
 
 /// Brings the window to the front, restoring it when minimized.
-pub fn raise_window(title: str) -> bool needs { WindowSys } { WindowSys.raise(std.bytes.of_str(title)) }
+pub fn raise_window(window: u64) -> bool needs { WindowSys } { WindowSys.raise(window) }
 
 /// The count over the taskbar icon, which zero removes; `label` is what a screen reader says.
-pub fn set_badge(title: str, count: u32, label: str) -> bool needs { WindowSys } {
-    WindowSys.badge(std.bytes.of_str(title), count, std.bytes.of_str(label))
+pub fn set_badge(window: u64, count: u32, label: str) -> bool needs { WindowSys } {
+    WindowSys.badge(window, count, std.bytes.of_str(label))
 }
