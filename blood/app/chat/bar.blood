@@ -1,0 +1,40 @@
+/// The scroll bar: where the reader is in the messages read so far. It stands in the margin of the text.
+namespace cn.app.chat
+
+const THUMB_W: f32 = 4.0
+const THUMB_LEAST: f32 = 24.0
+
+/// The top and the height of the thumb, unless everything is on screen.
+pub fn thumb(d: cn.richtext.Doc) -> Option<(f32, f32)> {
+    let total = ui.engine.points(d.list.rows.total())
+    let hidden = total - d.view_h
+    if hidden < 1.0 || d.view_h < 2.0 * THUMB_LEAST { return .None }
+    let h = std.f32.max(d.view_h * d.view_h / total, THUMB_LEAST)
+    .Some((std.f32.clamp(d.offset() / hidden, 0.0, 1.0) * (d.view_h - h), h))
+}
+
+/// The pointer on the bar: the thumb follows it, and a press beside the thumb brings it there. Says whether the view moved.
+fn drag_bar(mut s: State, ev: ui.InputEvent) -> bool {
+    let .Some((top, h)) = thumb(s.doc) else { s.bar = .None; return false }
+    match ev.kind {
+        .Down { button: .Left, .. } => s.bar = .Some(if ev.y >= top && ev.y < top + h { ev.y - top } else { h / 2.0 })
+        .Up { .. } | .Cancel => { s.bar = .None; return false }
+        .Move => ()
+        _ => return false
+    }
+    let .Some(grip) = s.bar else { return false }
+    let hidden = ui.engine.points(s.doc.list.rows.total()) - s.doc.view_h
+    s.doc.halt()
+    s.doc.scroll_by((ev.y - grip) / (s.doc.view_h - h) * hidden - s.doc.offset())
+}
+
+fn draw_bar(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let .Some((top, h)) = thumb(s.doc) else { return }
+    let ink = if s.bar is .Some(_) { t.c.scrollbar_thumb_hover } else { t.c.scrollbar_thumb }
+    let look = v.style(ui.Style { bg: .Some(ink), hover_bg: .Some(t.c.scrollbar_thumb_hover), corners: .Capsule })
+    v.row("side", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.col("bar", ui.Box { w: .Fixed(cn.theme.SCROLLBAR), h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => v.rect("thumb", ui.Box { w: .Fixed(THUMB_W), h: .Fixed(h), style: look }) }
+        v.decorative()
+        v.on_input { (move ev: ui.InputEvent) -> ui.Reply<Msg> => if ev.kind is .Down { .. } | .Move | .Up { .. } | .Cancel { .Send(.Bar { ev }) } else { .Pass } }
+    }
+}

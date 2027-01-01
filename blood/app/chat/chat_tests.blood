@@ -337,3 +337,31 @@ test "a wait for a quota is said under the conversation until it ends, and only 
         assert !r.shows(wait)
     }
 }
+
+fn bar(mut r: cn.app.testing.Rig, move kind: ui.InputKind, y: f32) needs { ui.WindowHost } {
+    tell(mut r, .Bar { ev: ui.InputEvent { kind, x: 4.0, y, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 } })
+}
+
+test "the thumb of the scroll bar tells the place, follows the pointer and keeps to the end" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        let (low, h) = cn.app.chat.thumb(r.tab().chat.doc) ?? (0.0, 0.0)
+        let view = r.tab().chat.doc.view_h
+        assert h >= 24.0 && std.f32.abs(low + h - view) < 0.1
+        bar(mut r, .Down { button: .Left, clicks: 1 }, low + 5.0)
+        assert at_end(r)
+        bar(mut r, .Move, 5.0)
+        assert r.tab().chat.doc.offset() < 1.0
+        bar(mut r, .Move, view * 3.0)
+        assert at_end(r)
+        bar(mut r, .Up { button: .Left }, 0.0)
+        bar(mut r, .Move, 0.0)
+        assert at_end(r)
+        // A press beside the thumb brings its middle there.
+        bar(mut r, .Down { button: .Left, clicks: 1 }, view / 2.0)
+        let (top, h) = cn.app.chat.thumb(r.tab().chat.doc) ?? (0.0, 0.0)
+        assert std.f32.abs(top + h / 2.0 - view / 2.0) < view / 20.0
+        put(mut r, read(0, 1))
+        assert cn.app.chat.thumb(r.tab().chat.doc) is .None
+    }
+}

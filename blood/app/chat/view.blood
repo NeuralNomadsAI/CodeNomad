@@ -54,6 +54,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                 s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, p, r, mut v) }, { page, block, mut v => cn.app.rich.code_head(mut v, t, s.doc.pages[page].blocks[block].lang, .Code { page, block }) }, { move ev => .Text { ev } })
                 v.describe_label(t.tr("contextUsage.bucket.messages"))
             }
+            draw_bar(s, t, mut v)
             // The timeline's corner has this button when it is asked to.
             if !cn.app.timeline.corner(cx, s.doc.width) && (talk.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0)) {
                 v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>

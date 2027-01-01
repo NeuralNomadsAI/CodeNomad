@@ -44,6 +44,8 @@ pub struct State {
     flow: Flow = Flow {}
     flows: bool = false
     flowing: bool = false
+    /// Where the pointer holds the thumb of the scroll bar.
+    bar: Option<f32> = .None
     /// Something here can read aloud.
     voice: bool = false
     /// The decisions on permissions, by message, read when it is on screen.
@@ -107,6 +109,8 @@ pub enum Msg {
     /// More words of the answer being written are due.
     Flow
     Text { ev: ui.InputEvent }
+    /// The pointer on the scroll bar.
+    Bar { ev: ui.InputEvent }
     /// The pointer drags a selection past an edge.
     DragOn
     Latest
@@ -270,6 +274,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 _ => ()
             }
             if ev.kind is .Down { .. } && s.doc.dragging { fx.after(DRAG_MS, .DragOn) }
+            read_on(mut s, t, mut fx)
+            report(mut s, t, mut fx)
+        }
+        .Bar { ev } => if drag_bar(mut s, ev) {
+            s.asked = .None
+            s.pinned = false
             read_on(mut s, t, mut fx)
             report(mut s, t, mut fx)
         }
