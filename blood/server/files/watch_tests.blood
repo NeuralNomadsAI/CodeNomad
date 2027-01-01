@@ -1,7 +1,7 @@
 namespace cn.server.files
 
 /// The `(workspace, key, flags)` reported until `wanted` is among them.
-fn reported(w: Watches, workspace: str, key: str) -> u8 needs { Watcher, std.sys.Clock } {
+fn reported(w: Watches, workspace: str, key: str) -> u8 needs { Watcher, std.os.Libc, std.sys.Fs, std.sys.Clock } {
     for _ in 0u64..200u64 {
         for c in w.changes() {
             if c.entry.workspace == workspace && c.entry.key == key { return c.flags }
@@ -14,7 +14,7 @@ fn reported(w: Watches, workspace: str, key: str) -> u8 needs { Watcher, std.sys
 fn count(w: Watches) -> u64 { w.state.with({ mut s => s.entries.len() }) }
 
 test "listed directories report their changes, shared and replaced ones too" {
-    provide { std.sys.Host, cn.server.fs_util.Native, cn.server.files.Watcher } {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.server.files.Watcher, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("watch")?
         defer std.r#test.TempDir.close(move temp)?
         let root = cn.server.fs_util.canonicalize(temp.path())?
@@ -54,7 +54,7 @@ test "listed directories report their changes, shared and replaced ones too" {
 }
 
 test "the oldest watch makes room" {
-    provide { std.sys.Host, cn.server.fs_util.Native, cn.server.files.Watcher } {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.server.files.Watcher, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("watch-cap")?
         defer std.r#test.TempDir.close(move temp)?
         let root = cn.server.fs_util.canonicalize(temp.path())?

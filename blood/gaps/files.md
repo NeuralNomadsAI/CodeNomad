@@ -1,2 +1,3 @@
 - Folder watches stay while no interface is connected (the Rust server releases them after 60 s): the event feed has no public subscriber check. Unblock: a `pub fn Feed.connected` in `cn.server.events`.
-- The macOS branch of `files/native/watch.c` (FSEvents) has never been compiled: only Windows runs its tests, and Linux was only checked with `gcc -fsyntax-only`. Unblock: build and run `server/files` on both.
+- The macOS branch of `server/files/watcher.blood` (FSEvents) has never been run. Unblock: run `test server/files` on an Apple Silicon Mac.
+- On Linux two tests fail: `a/.GIT/x` is accepted where `files_tests` expects a refusal, and a link to a deleted folder is not refused with 400 (`fs_util/links_tests`).

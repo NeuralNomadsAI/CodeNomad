@@ -4,23 +4,21 @@ namespace cn.server.files
 const MAX_WATCHES: u64 = 256
 const TICK_NS: u64 = 100_000_000
 const IDLE_NS: u64 = 1_000_000_000
-/// The id of a report that stands for every watch: the system lost events.
-const LOST: u64 = 65535
-
-shareable extern service Watcher {
-    fn watch_open() -> i64 = "cn_watch_open"
-    fn watch_add(watcher: i64, path: [u8]) -> i64 = "cn_watch_add"
-    fn watch_remove(watcher: i64, id: i64) = "cn_watch_remove"
-    fn watch_poll(watcher: i64, mut out: [u8]) -> i64 = "cn_watch_poll"
-    fn watch_close(watcher: i64) = "cn_watch_close"
-}
 
 /// `key` of `root`, as listed, watched as `target`. Entries on one target share a native watch.
-struct Watched { workspace: str, root: str, key: str, target: str, identity: str, native: i64 }
+/// `rules` are its `.gitignore` and `.ignore` when last looked at.
+struct Watched { workspace: str, root: str, key: str, target: str, identity: str, native: i64, rules: Vec<str> }
 
 struct Watching {
-    native: i64 = 0
+    opened: Opened = Opened {}
     entries: Vec<Watched> = Vec.new()
+}
+
+const RULES: [str; 2] = [".gitignore", ".ignore"]
+
+/// What tells two versions of each rule file apart.
+fn rules_of(target: str) -> Vec<str> needs { std.sys.Fs } {
+    [(try { let s = std.sys.Fs.stat(cn.server.fs_util.join(target, name))?; "${s.inode}:${s.len}:${s.modified.ns}:${s.changed.ns}" } catch { _ => "" }) for name in RULES]
 }
 
 /// What changed under one watch: 1 in the directory, 2 its `.gitignore`, 4 its `.ignore`.
@@ -37,8 +35,8 @@ pub fn Watches.close(move w: Watches) {
 }
 
 /// Lets go of a native watch no entry uses.
-fn release(mut s: Watching, native: i64) needs { Watcher } {
-    if !s.entries.any({ e => e.native == native }) { Watcher.watch_remove(s.native, native) }
+fn release(mut s: Watching, native: i64) needs { Watcher, std.os.Libc, std.sys.Fs } {
+    if !s.entries.any({ e => e.native == native }) { s.opened.remove(native) }
 }
 
 fn identity_at(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
@@ -47,9 +45,9 @@ fn identity_at(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
 }
 
 /// Watches `target`, the directory `key` of `root` resolved to. The oldest watch makes room.
-pub fn Watches.observe(w: Watches, workspace: str, root: str, key: str, target: str) needs { cn.server.git_exec.Machine, Watcher } {
+pub fn Watches.observe(w: Watches, workspace: str, root: str, key: str, target: str) needs { cn.server.git_exec.Machine, Watcher, std.os.Libc } {
     let .Some(identity) = identity_at(target) else { return }
-    let wanted = Watched { workspace: workspace.clone(), root: root.clone(), key: key.clone(), target: target.clone(), identity, native: 0 }
+    let wanted = Watched { workspace: workspace.clone(), root: root.clone(), key: key.clone(), target: target.clone(), identity, native: 0, rules: [] }
     w.state.with({ mut s => add(mut s, wanted.clone()) })
 }
 
@@ -60,7 +58,7 @@ fn position(entries: Vec<Watched>, wanted: Watched) -> Option<u64> {
     .None
 }
 
-fn add(mut s: Watching, wanted: Watched) needs { Watcher } {
+fn add(mut s: Watching, wanted: Watched) needs { Watcher, std.os.Libc, std.sys.Fs } {
     if position(s.entries, wanted) is .Some(at) {
         if s.entries.try_remove(at) is .Some(previous) {
             if previous.target == wanted.target && previous.identity == wanted.identity {
@@ -73,8 +71,6 @@ fn add(mut s: Watching, wanted: Watched) needs { Watcher } {
     if s.entries.len() >= MAX_WATCHES {
         if s.entries.try_remove(0u64) is .Some(oldest) { release(mut s, oldest.native) }
     }
-    if s.native == 0 { s.native = Watcher.watch_open() }
-    if s.native == 0 { return }
     let native: i64 = -1
     let replaced: i64 = -1
     for e in s.entries {
@@ -83,7 +79,7 @@ fn add(mut s: Watching, wanted: Watched) needs { Watcher } {
         }
     }
     if native < 0 {
-        native = Watcher.watch_add(s.native, std.bytes.of_str(wanted.target))
+        native = s.opened.add(wanted.root, wanted.target)
         if native < 0 { return }
         // The directory was replaced under the watches that shared its path: they follow the new one.
         if replaced >= 0 {
@@ -98,11 +94,12 @@ fn add(mut s: Watching, wanted: Watched) needs { Watcher } {
     }
     let entry = wanted.clone()
     entry.native = native
+    entry.rules = rules_of(wanted.target)
     s.entries.push(entry)
 }
 
 /// Forgets the watches of workspaces no longer in `open`.
-fn Watches.keep(w: Watches, open: Vec<str>) needs { Watcher } {
+fn Watches.keep(w: Watches, open: Vec<str>) needs { Watcher, std.os.Libc, std.sys.Fs } {
     w.state.with({ mut s =>
         let gone: Vec<i64> = Vec.new()
         for e in s.entries { if !open.contains(e.workspace) { gone.push(e.native) } }
@@ -116,27 +113,22 @@ fn Watches.keep(w: Watches, open: Vec<str>) needs { Watcher } {
 }
 
 /// What the system reports since the last call, per watch.
-fn Watches.changes(w: Watches) -> Vec<Changed> needs { Watcher } {
+fn Watches.changes(w: Watches) -> Vec<Changed> needs { Watcher, std.os.Libc, std.sys.Fs } {
     w.state.with({ mut s =>
         let found: Vec<Changed> = Vec.new()
-        if s.native != 0 {
-            let out: Vec<u8> = Vec.filled(1536u64, 0u8)
-            let n: i64 = Watcher.watch_poll(s.native, mut out)
-            let at = 0u64
-            while at + 3u64 <= n.to_u64() {
-                let id: u64 = out[at].to_u64() + out[at + 1u64].to_u64() * 256u64
-                for e in s.entries {
-                    if id == LOST || e.native.to_u64() == id { found.push(Changed { entry: e.clone(), flags: out[at + 2u64] }) }
-                }
-                at += 3u64
-            }
+        let hit = s.opened.poll(s.entries)
+        for i in 0..hit.len() {
+            if !hit[i] { continue }
+            let now = rules_of(s.entries[i].target)
+            let was = s.entries[i].rules
+            found.push(Changed { entry: s.entries[i].clone(), flags: 1u8 | (if now[0] != was[0] { 2u8 } else { 0u8 }) | (if now[1] != was[1] { 4u8 } else { 0u8 }) })
+            s.entries[i].rules = now
         }
         found
     })
 }
-
 /// Drops a watch whose listed path now leads elsewhere, once its change is reported.
-fn Watches.check(w: Watches, e: Watched) needs { cn.server.git_exec.Machine, Watcher } {
+fn Watches.check(w: Watches, e: Watched) needs { cn.server.git_exec.Machine, Watcher, std.os.Libc } {
     let path = cn.server.fs_util.join(e.root, e.key)
     let real: Option<str> = try { cn.server.fs_util.canonicalize(path)? }
     if real == .Some(e.target.clone()) && identity_at(path) == .Some(e.identity.clone()) { return }
@@ -171,7 +163,7 @@ fn changed_event(id: str, changes: Vec<Changed>) -> str {
 }
 
 /// One round: forgets closed workspaces, then publishes what changed. Returns the next pause.
-fn Watches.report(w: Watches, app: cn.server.App) -> u64 needs { cn.server.git_exec.Machine, Watcher, std.tasks.Tasks } {
+fn Watches.report(w: Watches, app: cn.server.App) -> u64 needs { cn.server.git_exec.Machine, Watcher, std.os.Libc, std.tasks.Tasks } {
     let open = open_workspaces(app)
     w.keep([o.0.clone() for o in open])
     let changes = w.changes()
@@ -184,7 +176,7 @@ fn Watches.report(w: Watches, app: cn.server.App) -> u64 needs { cn.server.git_e
             app.feed.emit(changed_event(c.entry.workspace, changes))
         }
         if c.flags & 6u8 != 0u8 {
-            for (bit, name) in [(2u8, ".gitignore"), (4u8, ".ignore")] {
+            for (bit, name) in [(2u8, RULES[0]), (4u8, RULES[1])] {
                 if c.flags & bit != 0u8 {
                     let file = cn.server.fs_util.join(c.entry.target, name)
                     app.search.file_saved(file, file)
@@ -217,8 +209,11 @@ pub fn Watches.run(w: Watches, app: cn.server.App) needs { cn.server.Machine } {
     let pause: u64 = IDLE_NS
     while app.pause(pause) { pause = w.report(app) }
     w.state.with({ mut s =>
-        if s.native != 0 { Watcher.watch_close(s.native) }
-        s.native = 0
+        let all = [e.native for e in s.entries]
         s.entries.clear()
+        all.sort()
+        all.dedup()
+        for native in all { s.opened.remove(native) }
+        s.opened.close()
     })
 }

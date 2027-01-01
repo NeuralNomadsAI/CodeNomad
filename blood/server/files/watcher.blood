@@ -1,0 +1,134 @@
+/// The system's directory watches under `Watches`: change notifications on Windows, inotify on Linux, FSEvents on macOS.
+/// Blood's `watch` package follows whole trees: on Linux and Windows a `node_modules` would cost thousands of watches or lost events.
+namespace cn.server.files
+
+shareable extern service Watcher {
+    @target(os: "windows") priv fn first(@ptr path: [u16], subtree: i32, filter: u32) -> u64 = "FindFirstChangeNotificationW"
+    @target(os: "windows") priv fn next(watch: u64) -> i32 = "FindNextChangeNotification"
+    @target(os: "windows") priv fn close(watch: u64) -> i32 = "FindCloseChangeNotification"
+    @target(os: "windows") priv fn wait(count: u32, @ptr watches: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
+}
+
+/// A tree macOS reports whole, for the watches under `root`.
+struct Stream { id: i64, root: str, records: std.sys.DarwinWatchCtx }
+
+/// What is open at the system. Windows needs nothing beside the watches.
+struct Opened {
+    linux: Option<std.sys.LinuxWatchHandles> = .None
+    macos: Option<std.Box<std.sys.DarwinWatchHandles>> = .None
+    streams: Vec<Stream> = Vec.new()
+    last: i64 = 0
+    /// Windows watches whose directory is gone: they stay ready for ever.
+    ended: Vec<i64> = Vec.new()
+}
+
+fn same_or_under(path: str, root: str) -> bool {
+    path == root || root == "/" || path.len() > root.len() && path.starts_with(root) && path[root.len()..root.len() + 1] == "/"
+}
+
+/// Starts watching the directory `target` itself, listed in `root`. Negative when the system refuses.
+fn Opened.add(mut o: Opened, root: str, target: str) -> i64 needs { Watcher, std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows {
+        // Names, attributes, sizes, writes and security.
+        let watch = Watcher.first(std.sys.to_win32_wide_path(target), 0, 0x11f)
+        return if watch == std.u64.MAX { -1 } else { watch.to_i64() }
+    }
+    if std.os.linux() {
+        if o.linux is .None { o.linux = try { .Some(std.sys.pal_watch_linux_open()?) } catch { _ => return -1 } }
+        let .Some(at) = o.linux else { return -1 }
+        // IN_MODIFY, ATTRIB, CLOSE_WRITE, MOVED_FROM, MOVED_TO, CREATE, DELETE, DELETE_SELF, MOVE_SELF and ONLYDIR.
+        return std.sys.pal_watch_linux_add_watch(at.ifd, std.bytes.of_str(target), 0x0100_0fce).to_i64()
+    }
+    if !(std.os.target() is .MacOs) { return -1 }
+    for k in 0..o.streams.len() { if same_or_under(target, o.streams[k].root) { return o.streams[k].id } }
+    if o.macos is .None { o.macos = try { .Some(std.Box.new(std.sys.pal_watch_darwin_open()?)) } catch { _ => return -1 } }
+    let top = if same_or_under(target, root) { root } else { target }
+    let .Some(records) = (if o.macos is .Some(h) { std.sys.pal_watch_darwin_stream_open(std.Box.view(h), top) } else { Option<std.sys.DarwinWatchCtx>.None }) else { return -1 }
+    o.last += 1
+    o.streams.push(Stream { id: o.last, root: top.clone(), records: move records })
+    o.last
+}
+
+fn Opened.remove(mut o: Opened, native: i64) needs { Watcher, std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows {
+        let _ = Watcher.close(native.to_u64())
+        o.ended.retain({ e => e != native })
+        return
+    }
+    if o.linux is .Some(at) { std.sys.pal_watch_linux_rm_watch(at.ifd, native.to_i32()) }
+    for i in 0..o.streams.len() {
+        if o.streams[i].id == native {
+            let .Some(gone) = o.streams.try_remove(i) else { return }
+            let Stream { records, .. } = move gone
+            if o.macos is .Some(h) {
+                std.sys.pal_watch_darwin_stream_stop(std.Box.view(h), records)
+                std.sys.pal_watch_darwin_queue_barrier(std.Box.view(h))
+            }
+            std.sys.pal_watch_darwin_ctx_free(move records)
+            return
+        }
+    }
+}
+
+/// Once every watch is removed.
+fn Opened.close(mut o: Opened) needs { std.sys.Fs, std.os.Libc } {
+    if o.linux is .Some(at) { std.sys.pal_watch_linux_close(at.ifd, at.ep) }
+    o.linux = .None
+    if std.mem.take(mut o.macos) is .Some(h) { std.sys.pal_watch_darwin_close(std.Box.into_inner(move h)) }
+}
+
+/// Which of `entries` the system reports since the last call, by position.
+fn Opened.poll(mut o: Opened, entries: [Watched]) -> Vec<bool> needs { Watcher, std.sys.Fs, std.os.Libc } {
+    let hit = Vec.filled<bool>(entries.len(), false)
+    if std.os.target() is .Windows {
+        let all = [e.native.to_u64() for e in entries if !o.ended.contains(e.native)]
+        all.sort()
+        all.dedup()
+        let from: u64 = 0
+        // A wait takes 64 handles and names the first one ready.
+        while from < all.len() {
+            let count = std.num.min(all.len() - from, 64)
+            let ready = Watcher.wait(count.to_u32(), all[from..from + count], 0, 0).to_u64()
+            if ready >= count { from += count; continue }
+            let watch = all[from + ready]
+            for i in 0..entries.len() { if entries[i].native.to_u64() == watch { hit[i] = true } }
+            if Watcher.next(watch) == 0 { o.ended.push(watch.to_i64()) }
+            from += ready + 1
+        }
+    }
+    if o.linux is .Some(at) {
+        let buffer = Vec.filled<u8>(16_384, 0)
+        for _ in 0..64 {
+            let n = std.sys.pal_watch_linux_read(at.ifd, mut buffer)
+            if n <= 0 { break }
+            let from: u64 = 0
+            // inotify_event: the watch, its mask, a cookie, then the length of the name that follows.
+            while from + 16 <= n.to_u64() {
+                let watch = std.bytes.load_u32_le(buffer, from).to_i64()
+                let mask = std.bytes.load_u32_le(buffer, from + 4)
+                from += 16 + std.bytes.load_u32_le(buffer, from + 12).to_u64()
+                // IN_Q_OVERFLOW stands for every watch, IN_IGNORED says one ended.
+                for i in 0..entries.len() { if mask & 0x4000 != 0 || mask & 0x8000 == 0 && entries[i].native == watch { hit[i] = true } }
+            }
+        }
+    }
+    if o.macos is .Some(h) {
+        if (std.sys.pal_watch_darwin_wait(std.Box.view(h), 0) ?? false) {
+            let name = std.bytes.Bytes.new()
+            for k in 0..o.streams.len() {
+                let s: view Stream = o.streams[k]
+                let lost = std.sys.pal_watch_darwin_take_overrun(s.records) != 0
+                while std.sys.pal_watch_darwin_next(s.records, mut name) is .Some(record) {
+                    let path = std.text.from_utf8_lossy(name.view_of())
+                    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+                    if record.flags & std.sys.PAL_WATCH_DARWIN_LOST != 0 { lost = true }
+                    let parent = std.path.parent(path) ?? ""
+                    // An event may stand for what changed deeper.
+                    for i in 0..entries.len() { if entries[i].native == s.id && (parent == entries[i].target || same_or_under(entries[i].target, path)) { hit[i] = true } }
+                }
+                if lost { for i in 0..entries.len() { if entries[i].native == s.id { hit[i] = true } } }
+            }
+        }
+    }
+    hit
+}
