@@ -202,6 +202,10 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
             }
             tell(.Ended { session, id, what, end: if ok { .Done } else { .Failed } })
         }
+        .Answers { session, message, next } => {
+            let found: Option<cn.client.interruption_receipts.ReceiptPage> = try cn.client.interruption_receipts.permission_receipts(b.in_session(session, .None), .Some(message.clone()), next)
+            tell(.Answers { session, message, more: next is .Some(_), found })
+        }
         .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }
         _ => ()
     }

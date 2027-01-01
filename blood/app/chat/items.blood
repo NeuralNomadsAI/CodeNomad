@@ -16,6 +16,8 @@ pub enum Shown {
     Usage { part: u64 }
     /// The line of calls that follow each other; the calls come after it while it is open.
     Group
+    /// How the permissions it asked for were decided.
+    Answers
     /// A prompt that waits its turn; `row` is its place in `queue`.
     Queued
     /// The end of a conversation taken back: offers to put back what followed.

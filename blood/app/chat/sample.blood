@@ -45,3 +45,21 @@ pub fn long(n: u64) -> cn.app.state.Reading {
     }
     cn.app.state.Reading { page: cn.client.history.Page { rows } }
 }
+
+/// `chat`: what follows an answer, a decision on a permission and a prompt that waits. `empty`: a new conversation.
+pub fn scene(mut r: cn.app.testing.Rig, what: str) {
+    let tab = r.tab().project.tab
+    r.key(.Escape, ui.Mods {})
+    if what == "empty" {
+        r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_3" } } })
+        r.tell(tab, answer(r, cn.app.state.Reading { page: cn.client.history.Page {} }))
+        return
+    }
+    let one = cn.client.interruption_receipts.Receipt {
+        request_id: "per_1", action: .Some("edit"), resources: ["src/list.blood"], request_message: .None, decision: .Once, origin: .Codenomad, reason: .None
+    }
+    r.app.tabs[0].chat.answers.insert("msg_4", cn.app.chat.Answers { list: [one], stale: false })
+    let said = std.json.Value.parse(r#"{"type":"instance.event","instanceId":"ws1","event":{"type":"session.inbox.enqueued","created":1,"data":{"sessionID":"ses_1","inboxID":"msg_5","item":{"id":"msg_5","type":"user","delivery":"queue","payload":{"text":"Then do the same for the file tree."}}}}}"#) catch { _ => std.json.Value.Null }
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    cn.app.tell(mut r.app, .Server { topic: "", workspace: "ws1", data: said }, mut cmds)
+}

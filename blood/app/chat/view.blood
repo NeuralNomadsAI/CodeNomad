@@ -43,7 +43,7 @@ pub fn room_of(i: Item, open: bool) -> ui.Insets {
     match i.show {
         .Words { .. } | .TooLarge | .Queued => if i.is_user() { ui.Insets { left: 13.0, top: 12.0 + HEAD_H + 8.0, right: 12.0, bottom: 12.0 + RULE } }
             else { ui.Insets { left: 11.4, top: 9.6 + HEAD_H + 8.0, right: 12.0, bottom: 9.6 + end } }
-        .Tool { .. } | .Group => ui.Insets { bottom: (if i.tall > 0.0 { i.tall } else { CARD_H }) + RULE }
+        .Tool { .. } | .Group | .Answers => ui.Insets { bottom: (if i.tall > 0.0 { i.tall } else { CARD_H }) + RULE }
         .Usage { .. } => ui.Insets { bottom: USAGE_H + end }
         .Redo => ui.Insets { bottom: REDO_H }
         _ => ui.Insets { left: 12.0, top: FOLD_H + (if open { 4.0 } else { 0.0 }), right: 12.0, bottom: (if open { 12.0 } else { 0.0 }) + RULE }
@@ -65,8 +65,8 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                     .Unreadable { key } => v.text("failed", t.tr(key), muted)
                     .Loading | .Stale => v.text("loading", t.tr("history.navigation.loading"), muted)
                     _ => {
-                        v.text("title", t.tr("messageSection.empty.title"), v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
-                        v.text("hint", t.tr(if p.session is .Some(_) { "messageSection.empty.description" } else { "instanceShell.empty.description" }), muted)
+                        nothing(t, p.session is .Some(_), mut v)
+
                     }
                 }
             }
@@ -94,6 +94,22 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     }
 }
 
+/// What a conversation without a message says.
+priv fn nothing(t: cn.theme.Theme, session: bool, mut v: ui.View<Msg>) {
+    let c = t.c
+    let brand = v.style(ui.Style { font: ui.Font { size_pt: 30.0, line_height: 36.0, ..cn.theme.font(.Heading) }, color: .Some(c.text_primary), pad: ui.Insets { bottom: 12.0 } })
+    let body = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), text_align: .Some(.Center) })
+    v.text_box("brand", t.tr("messageSection.empty.brandTitle"), .Hug, .Hug, brand)
+    cn.theme.label(mut v, "title", t.tr("messageSection.empty.title"), .Heading, c.text_primary)
+    v.col("about", ui.Box { w: .Hug, max_w: 384.0, pad: ui.Insets { top: 4.0, bottom: 8.0 } }) { mut v => v.text_box("text", t.tr(if session { "messageSection.empty.description" } else { "instanceShell.empty.description" }), .Hug, .Hug, body) }
+    v.text_box("palette", t.tr("messageSection.empty.tips.commandPalette"), .Hug, .Hug, body)
+    v.text_box("ask", t.tr("messageSection.empty.tips.askAboutCodebase"), .Hug, .Hug, body)
+    v.row("attach", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("text", t.tr("messageSection.empty.tips.attachFilesPrefix"), .Hug, .Hug, body)
+        v.text_box("key", "@", .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Mono), color: .Some(c.text_muted), bg: .Some(c.surface_code), pad: ui.Insets.xy(6.0, 2.0) }))
+    }
+}
+
 /// The card, the author and the fold of page `r`.
 priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.View<Msg>) {
     let .Some(i) = s.items.get_view(r) else { return }
@@ -115,7 +131,7 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: back })
     if words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 1.0, h), fill: accent }) }
     if i.last || !words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, h - RULE, w, RULE), fill: c.border_base }) }
-    if i.show is .Tool { .. } || i.show is .Group {
+    if i.show is .Tool { .. } || i.show is .Group || i.show is .Answers {
         tool(s, cx, p, i, h - RULE, mut v)
         return
     }
@@ -166,6 +182,10 @@ priv fn tool(s: State, cx: cn.app.Cx, p: cn.app.Project, i: Item, h: f32, mut v:
     let .Some(r) = row_at(p.data.talk, i) else { return }
     let m: view cn.client.Message = p.data.talk.rows[r]
     v.col("tool", ui.Box { h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if i.show is .Answers {
+            if s.answers.get_view(m.id) is .Some(a) { v.col("call", ui.Box {}) { mut v => draw_answers(a, cx.theme, m.id, mut v) } }
+            return
+        }
         v.scope("call", { move m => .Tool { msg: m } }) { mut v =>
             if i.group is .Some(g) { cn.app.chat.tools.group_head(s.cards, cx, g, m.completed, mut v) }
             else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) { cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v) }

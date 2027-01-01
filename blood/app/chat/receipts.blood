@@ -1,0 +1,107 @@
+/// How the permissions an answer asked for were decided, under that answer.
+namespace cn.app.chat
+
+/// Scrolling past an answer asks nothing.
+const REST_MS: i64 = 250
+
+pub struct Answers {
+    list: Vec<cn.client.interruption_receipts.Receipt> = []
+    next: Option<str> = .None
+    failed: bool = false
+    reading: bool = false
+    /// Something was decided since.
+    stale: bool = true
+}
+
+fn Answers.shows(a: Answers) -> bool { a.failed || a.next is .Some(_) || !a.list.is_empty() }
+
+/// Reads those of the answers on screen, once the view rests.
+priv fn rest(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.resting { return }
+    s.resting = true
+    fx.after(REST_MS, .Rested)
+}
+
+priv fn stale_answers(mut s: State, id: str) {
+    if s.answers.remove(id) is .Some(a) {
+        a.stale = true
+        s.answers.insert(id.clone(), a)
+    }
+}
+
+priv fn read_answers(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    s.resting = false
+    if cx.link != .Online || s.items.is_empty() || s.doc.view_h <= 0.0 { return }
+    let at = s.doc.list.shown()
+    let last = ""
+    for i in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        if s.items[i].role != "assistant" || s.items[i].id == last { continue }
+        last = s.items[i].id.clone()
+        if s.answers.get_view(last) is .Some(a) && (a.reading || !a.stale) { continue }
+        ask_answers(mut s, t.session, last, .None, mut fx)
+    }
+}
+
+priv fn ask_answers(mut s: State, session: str, message: str, next: Option<str>, mut fx: cn.app.Fx<Msg, Job>) {
+    let a = s.answers.remove(message) ?? Answers {}
+    a.reading = true
+    a.stale = false
+    s.answers.insert(message.clone(), a)
+    fx.run(.Answers { session: session.clone(), message: message.clone(), next: next.clone() })
+}
+
+/// The next ones, or the same again after a failure.
+priv fn more_answers(mut s: State, session: str, message: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(a) = s.answers.get_view(message) else { return }
+    if a.reading { return }
+    let next = a.next.clone()
+    ask_answers(mut s, session, message, next, mut fx)
+}
+
+priv fn take_answers(mut s: State, message: str, more: bool, move found: Option<cn.client.interruption_receipts.ReceiptPage>) {
+    let .Some(a) = s.answers.remove(message) else { return }
+    let before = a.shows()
+    a.reading = false
+    a.failed = found is .None
+    if move found is .Some(page) {
+        if !more { a.list.clear() }
+        for one in page.receipts { if !a.list.any({ x => x.request_id == one.request_id }) { a.list.push(one.clone()) } }
+        a.next = page.next.clone()
+    }
+    if before != a.shows() { s.remade = true }
+    s.answers.insert(message.clone(), a)
+}
+
+/// The items of message `r`, and the line of its decisions.
+priv fn all_of(s: State, m: cn.client.Message) -> Vec<Item> {
+    let out = items_of(m, s.filter)
+    if m.role == "assistant" && !out.is_empty() && s.answers.get_view(m.id) is .Some(a) && a.shows() {
+        out.push(Item { key: "${m.id}/r", id: m.id.clone(), role: m.role.clone(), show: .Answers, last: true })
+    }
+    out
+}
+
+priv fn draw_answers(a: Answers, t: cn.theme.Theme, message: str, mut v: ui.View<Msg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
+    v.col("answers", ui.Box { gap: 8.0, style: pad }) { mut v =>
+        cn.theme.label(mut v, "title", t.tr("permissionReceipts.title"), .SmallMedium, t.c.text_secondary)
+        for one in a.list {
+            cn.theme.card(mut v, t, one.request_id, cn.theme.CardLook { gap: 4.0 }) { mut v =>
+                v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let decision = match one.decision { .Once => "permissionReceipts.once", .Always => "permissionReceipts.always", .Reject => "permissionReceipts.reject" }
+                    let origin = match one.origin { .Codenomad => "permissionReceipts.origin.codenomad", .Yolo => "permissionReceipts.origin.automatic", .Native => "permissionReceipts.origin.native" }
+                    cn.theme.label(mut v, "decision", t.tr(decision), .Button, t.c.text_primary)
+                    cn.theme.label(mut v, "origin", t.tr(origin), .Label, t.c.text_secondary)
+                }
+                if one.action is .Some(x) { cn.theme.label(mut v, "action", x, .Body, t.c.text_primary) }
+                for i in 0..one.resources.len() { v.col_ix(i, ui.Box {}) { mut v => cn.theme.label(mut v, "path", one.resources[i], .Mono, t.c.text_primary) } }
+                if one.request_message is .Some(x) { cn.theme.label(mut v, "message", x, .Body, t.c.text_primary) }
+                if one.reason is .Some(x) { cn.theme.label(mut v, "reason", x, .Body, t.c.text_primary) }
+            }
+        }
+        if a.failed { cn.theme.label(mut v, "failed", t.tr("permissionReceipts.error"), .Body, t.c.text_secondary) }
+        if a.failed || a.next is .Some(_) {
+            cn.theme.button(mut v, t, "more", t.tr(if a.failed { "permissionReceipts.retry" } else { "permissionReceipts.more" }), cn.theme.ButtonLook { disabled: a.reading }, .MoreAnswers { message: message.clone() })
+        }
+    }
+}

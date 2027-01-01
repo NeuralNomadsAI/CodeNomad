@@ -1,0 +1,32 @@
+namespace cn.app.chat.tests
+
+fn decided(id: str) -> cn.client.interruption_receipts.ReceiptPage {
+    cn.client.interruption_receipts.ReceiptPage { next: .None, receipts: [cn.client.interruption_receipts.Receipt {
+        request_id: id.clone(), action: .Some("edit"), resources: ["src/list.blood"], request_message: .None, decision: .Once, origin: .Codenomad, reason: .None
+    }] }
+}
+
+test "decisions are read for the answers on screen only, and show under theirs without moving the page" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        r.app.cx.link = .Online
+        wheel(mut r, -2500.0)
+        r.app.work.clear()
+        tell(mut r, .Rested)
+        let asked: Vec<str> = []
+        for w in r.app.work { if w.job is .Chat { job: .Answers { message, .. } } { asked.push(message.clone()) } }
+        assert !asked.is_empty() && asked.len() < 8
+        r.app.work.clear()
+        tell(mut r, .Rested)
+        assert r.app.work.is_empty()
+
+        let (key, y) = top(r)
+        for id in asked { tell(mut r, .Answers { session: "ses_a", message: id.clone(), more: false, found: .Some(decided("per_$id")) }) }
+        let s: view cn.app.chat.State = r.tab().chat
+        assert asked.all({ id => s.items.any({ i => i.key == "$id/r" }) }) && std.f32.abs(place(r, key) - y) < 0.1
+        // None to show: no line.
+        tell(mut r, .Answers { session: "ses_a", message: asked[0].clone(), more: false, found: .Some(cn.client.interruption_receipts.ReceiptPage { receipts: [], next: .None }) })
+        let gone = "${asked[0]}/r"
+        assert !r.tab().chat.items.any({ i => i.key == gone })
+    }
+}

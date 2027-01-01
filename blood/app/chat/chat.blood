@@ -35,6 +35,11 @@ pub struct State {
     menu_y: f32 = 0.0
     menu: Option<u64> = .None
     ticking: bool = false
+    /// The decisions on permissions, by message, read when it is on screen.
+    answers: Map<str, Answers> = Map.new<str, Answers>()
+    resting: bool = false
+    /// Pages come or go though no message changed.
+    remade: bool = false
     /// Seconds between this computer's clock and UTC, by day: they change with the season.
     zones: Map<u64, i64> = Map.new<u64, i64>()
     days: Vec<u64> = []
@@ -87,6 +92,10 @@ pub enum Msg {
     /// Once a second while the agent works, for the durations.
     Tick
     Zones { found: Vec<(u64, i64)> }
+    /// The view stopped moving.
+    Rested
+    Answers { session: str, message: str, more: bool, found: Option<cn.client.interruption_receipts.ReceiptPage> }
+    MoreAnswers { message: str }
 }
 
 pub enum Job {
@@ -101,6 +110,7 @@ pub enum Job {
     /// Lets the running command go on while the conversation continues.
     Background { session: str }
     Zones { days: Vec<u64> }
+    Answers { session: str, message: str, next: Option<str> }
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -112,7 +122,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Tool { msg } => {
             // A group shows or leaves out its calls.
-            if msg is .Open { .. } { s.all = true }
+            if msg is .Open { .. } { s.remade = true }
             match move cn.app.chat.tools.update(mut s.cards, p, move msg) {
                 .Done => ()
                 .Act { act } => fx.act(move act)
@@ -135,6 +145,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             _ => fx.act(.ClosePopup)
         }
         .Zones { found } => for (day, off) in move found { s.zones.insert(day, off) }
+        .Rested => read_answers(mut s, cx, t, mut fx)
+        .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found) }
+        .MoreAnswers { message } => more_answers(mut s, t.session, message, mut fx)
         .Laid => {
             if !s.days.is_empty() { fx.run(.Zones { days: std.mem.replace(mut s.days, []) }) }
             if lost(s, t) {
@@ -196,7 +209,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
     }
 }
 
-pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Session => {
             s = State { fonts: std.mem.replace(mut s.fonts, .None), host: s.host, zones: std.mem.replace(mut s.zones, Map.new<u64, i64>()) }
@@ -209,6 +222,14 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             }
         }
         .Prefs => s.all = true
+        .Online => {
+            for id in s.answers.keys() { stale_answers(mut s, id) }
+            rest(mut s, mut fx)
+        }
+        .Server { data, .. } => if cn.client.is_at(data, "type", "permission.receiptsChanged") && cn.client.is_at(data, "sessionId", p.data.talk.session) && cn.client.str_at(data, "messageId") is .Some(id) {
+            stale_answers(mut s, id.to_owned())
+            rest(mut s, mut fx)
+        }
         _ => ()
     }
 }
@@ -244,6 +265,7 @@ priv fn tick(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
 /// elsewhere the first. The project's state keeps the place for the next visit.
 priv fn report(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
     if s.items.is_empty() || s.doc.view_h <= 0.0 || s.goal is .Some(_) { return }
+    rest(mut s, mut fx)
     let end = t.newer is .None && below(s) < 1.0
     let i = std.num.min<u64>(s.doc.hit(0.0, if end { s.doc.view_h - 4.0 } else { 4.0 }).page, s.items.len() - 1)
     let place: Option<cn.app.state.Place> = .None
@@ -409,7 +431,7 @@ priv fn measure(mut s: State, rect: |ui.Id| -> Option<ui.Rect>) -> bool {
     let at = s.doc.list.shown()
     let changed = false
     for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
-        let name: view str = match s.items[r].show { .Tool { .. } => "card", .Group => "group", _ => continue }
+        let name: view str = match s.items[r].show { .Tool { .. } => "card", .Group => "group", .Answers => "answers", _ => continue }
         let .Some(card) = rect(pages.index(r).child("tool").child("call").child(name)) else { continue }
         if card.h <= 0.0 || card.h == s.items[r].tall { continue }
 
@@ -490,15 +512,15 @@ priv fn waiting(t: cn.app.state.Talk) -> str {
 
 /// Brings `items` and the pages up to date with the messages. Says whether there was something to do.
 priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> bool {
-    if !s.all && s.rev == t.rev && s.shape == t.shape { return false }
+    if !s.all && !s.remade && s.rev == t.rev && s.shape == t.shape { return false }
     let queue = waiting(t)
     let rows: view Vec<cn.client.Message> = t.rows
     let shown = t.shown()
     let late = t.newer is .Some(_)
-    if s.all || s.shape != t.shape || s.waiting != queue || s.undo != t.undo || s.late != late {
+    if s.all || s.remade || s.shape != t.shape || s.waiting != queue || s.undo != t.undo || s.late != late {
         s.filter = Filter.of(prefs)
         let now: Vec<Item> = []
-        for r in 0..shown { now.append_move(items_of(rows[r], s.filter)) }
+        for r in 0..shown { now.append_move(all_of(s, rows[r])) }
         now = grouped(move now, rows, 0, s.cards, prefs)
         let before = now.len()
         if !late {
@@ -522,11 +544,12 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
                 while start > 0 && s.items[start - 1].row == from { start -= 1 }
             }
             let now: Vec<Item> = []
-            for k in from..shown { now.append_move(items_of(rows[k], s.filter)) }
+            for k in from..shown { now.append_move(all_of(s, rows[k])) }
             swap(mut s, t, start, end, from, grouped(move now, rows, from, s.cards, prefs))
         }
     }
     s.all = false
+    s.remade = false
     s.rev = t.rev
     s.shape = t.shape
     s.revs = t.revs.clone()
