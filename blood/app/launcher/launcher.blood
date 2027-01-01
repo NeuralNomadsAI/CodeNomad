@@ -40,6 +40,8 @@ pub enum Msg {
     Query { text: str }
     Open { path: str, name: str }
     OpenFirst
+    /// A new temporary folder of the server, opened as a project.
+    Temporary
     Opened { opened: Opened }
     OpenFailed { error: cn.client.Error }
     Browse
@@ -71,6 +73,7 @@ pub enum Msg {
 pub enum Job {
     Load { read: u64 }
     Open { path: str, name: str, claim: str }
+    Temporary { name: str, claim: str }
     Change { edit: Edit }
     List { read: u64, path: Option<str> }
     MakeFolder { read: u64, parent: str, name: str }
@@ -131,6 +134,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 let (path, name) = (s.recents[i].path.clone(), s.recents[i].name.clone())
                 open(mut s, cx, path, name, mut fx)
             }
+        }
+        .Temporary => {
+            if !s.opening.is_empty() || cx.link != .Online { return }
+            let name: str = cx.theme.fill("temporaryInstance.name", [("time", cn.app.chat.stamp((cx.now.to_i64() + cx.utc_offset * 1000).to_u64(), cx.theme.catalogue.locale))])
+            s.opening = name.clone()
+            s.error = ""
+            let claim = claim(mut s, cx)
+            fx.run(.Temporary { name, claim })
         }
         .Opened { opened: o } => opened(mut s, o, mut fx)
         .OpenFailed { error } => {
@@ -332,6 +343,19 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                     tell(.Opened { opened: o })
                     remember(b, .Open { path: saved, name }, tell)
                 }
+            }
+        }
+        // Not a recent folder; a folder which can't be opened is given up.
+        .Temporary { name, claim } => {
+            let made = try {
+                let folder = cn.client.temporary_workspaces.create(b)?
+                let opened = try create_workspace(b, folder.path, name, claim)
+                if opened is .Err(_) { let _ = try cn.client.temporary_workspaces.abandon(b, folder.path, .Some(claim)) }
+                match move opened { .Ok(o) => o, .Err(e) => fail e }
+            }
+            match move made {
+                .Ok(o) => tell(.Opened { opened: o })
+                .Err(error) => tell(.OpenFailed { error })
             }
         }
         .Change { edit } => remember(b, edit, tell)

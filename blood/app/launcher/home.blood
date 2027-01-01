@@ -18,9 +18,10 @@ pub fn home(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 if cx.link != .Online {
                     v.col("single", ui.Box { w: .Fixed(std.num.min<f32>(480.0, w)) }) { mut v => connect_card(s, cx, mut v) }
                 } else {
-                    if s.meta.has("workspace-clone") {
+                    if s.meta.has("workspace-clone") || s.meta.has("temporary-workspaces") {
                         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                            button(mut v, t, "clone", t.tr("folderSelection.clone.button"), false, s.opening.is_empty(), .CloneOpen)
+                            if s.meta.has("temporary-workspaces") { button(mut v, t, "temporary", t.tr("folderSelection.temporary.button"), false, s.opening.is_empty(), .Temporary) }
+                            if s.meta.has("workspace-clone") { button(mut v, t, "clone", t.tr("folderSelection.clone.button"), false, s.opening.is_empty(), .CloneOpen) }
                             v.spacer("gap", .Fill, .Fixed(1.0))
                         }
                     }

@@ -1,0 +1,154 @@
+/// A tab on a temporary folder of the server: closing it asks whether the folder stays, and an
+/// untouched one goes without asking. `launcher` creates them.
+namespace cn.app.status.temporary
+
+pub struct State {
+    /// The tab's folder is one of the server's temporary ones.
+    is: bool = false
+    /// Keeping or deleting is on its way.
+    busy: bool = false
+}
+
+pub enum Msg {
+    Read { temporary: bool }
+    /// The tab is asked to close.
+    Close
+    Cancel
+    /// `close`: the tab closes once the folder is kept.
+    Keep { close: bool }
+    Discard
+    Kept { close: bool, failed: Option<Failure> }
+    /// `quiet`: sent without asking, for an untouched folder.
+    Discarded { quiet: bool, failed: Option<Failure> }
+}
+
+pub enum Job {
+    Read { path: str }
+    Keep { workspace: str, close: bool }
+    Discard { workspace: str, only_empty: bool }
+}
+
+/// Why the server said no.
+pub struct Failure { code: str = "", said: str = "" }
+
+/// Closing this tab goes through `.Close`.
+pub fn State.holds(s: State) -> bool { s.is }
+
+/// Its workspace is expected to stop.
+pub fn State.leaving(s: State) -> bool { s.busy }
+
+/// Nothing was ever said or typed in it.
+priv fn untouched(p: cn.app.Project) -> bool {
+    p.session is .None && p.data.sessions.complete && p.data.sessions.rows.is_empty() && p.unsent.is_empty()
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read { temporary } => s.is = temporary
+        .Close => {
+            if s.busy { return }
+            if !s.is {
+                fx.act(.CloseTab { tab: p.tab })
+            } else if untouched(p) {
+                s.busy = true
+                fx.run(.Discard { workspace: p.workspace.clone(), only_empty: true })
+            } else {
+                fx.popup("temporary", .Dialog)
+            }
+        }
+        .Cancel => fx.act(.ClosePopup)
+        .Keep { close } => {
+            if s.busy || !s.is { return }
+            if close { fx.act(.ClosePopup) }
+            s.busy = true
+            fx.run(.Keep { workspace: p.workspace.clone(), close })
+        }
+        .Discard => {
+            if s.busy || !s.is { return }
+            fx.act(.ClosePopup)
+            s.busy = true
+            fx.run(.Discard { workspace: p.workspace.clone(), only_empty: false })
+        }
+        .Kept { close, failed } => {
+            s.busy = false
+            if failed is .Some(f) {
+                report(cx, "temporaryInstance.keep.failedTitle", f, mut fx)
+                // It is an ordinary folder already.
+                if f.code == "temporary_not_temporary" { s.is = false }
+                return
+            }
+            s.is = false
+            if close { fx.act(.CloseTab { tab: p.tab }) }
+        }
+        .Discarded { quiet, failed } => {
+            s.busy = false
+            if failed is .Some(f) {
+                if f.code == "temporary_not_temporary" || f.code == "temporary_not_found" {
+                    s.is = false
+                    fx.act(.CloseTab { tab: p.tab })
+                } else if quiet {
+                    // Something is in it after all.
+                    fx.popup("temporary", .Dialog)
+                } else {
+                    report(cx, "temporaryInstance.discard.failedTitle", f, mut fx)
+                }
+                return
+            }
+            s.is = false
+            fx.act(.CloseTab { tab: p.tab })
+        }
+    }
+}
+
+priv fn report(cx: cn.app.Cx, title: str, f: Failure, mut fx: cn.app.Fx<Msg, Job>) {
+    let why: str = match f.code {
+        "temporary_running" => cx.theme.tr("temporaryInstance.error.running").to_owned()
+        "temporary_open_elsewhere" => cx.theme.tr("temporaryInstance.error.openElsewhere").to_owned()
+        "temporary_not_temporary" | "temporary_not_found" => cx.theme.tr("temporaryInstance.error.notTemporary").to_owned()
+        _ => if f.said.is_empty() { cx.theme.tr("rune.open_error").to_owned() } else { f.said.clone() }
+    }
+    fx.act(.Notify { text: "${cx.theme.tr(title)}: $why" })
+}
+
+pub fn popup(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let label = cn.app.status.label(cx, mut v)
+    let muted = cn.app.status.muted(cx, mut v)
+    v.col("temporary", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", t.tr("temporaryInstance.close.title"), label)
+        v.text_box("message", t.tr("temporaryInstance.close.message"), .Fill, .Hug, muted)
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.status.button(cx, mut v, "cancel", t.tr("temporaryInstance.close.cancel"), true, .Cancel)
+            cn.app.status.button(cx, mut v, "keep", t.tr("temporaryInstance.close.keep"), true, .Keep { close: true })
+            cn.app.status.button(cx, mut v, "discard", t.tr("temporaryInstance.close.discard"), true, .Discard)
+        }
+    }
+}
+
+priv fn failure(e: cn.client.Error) -> Failure {
+    Failure { code: cn.client.temporary_workspaces.code(e) ?? "", said: cn.client.temporary_workspaces.message(e) ?? "" }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        // A server without temporary folders has none.
+        .Read { path } => {
+            let temporary = try { cn.client.temporary_workspaces.folders(b)?.contains(path) } catch { _ => false }
+            tell(.Read { temporary })
+        }
+        .Keep { workspace, close } => {
+            let failed: Option<Failure> = match move (try cn.client.temporary_workspaces.keep(b, workspace)) {
+                .Ok(_) => .None
+                .Err(e) => .Some(failure(e))
+            }
+            tell(.Kept { close, failed })
+        }
+        .Discard { workspace, only_empty } => {
+            let failed: Option<Failure> = match move (try cn.client.temporary_workspaces.discard(b, workspace, only_empty)) {
+                .Ok(_) => .None
+                .Err(e) => .Some(failure(e))
+            }
+            tell(.Discarded { quiet: only_empty, failed })
+        }
+    }
+}

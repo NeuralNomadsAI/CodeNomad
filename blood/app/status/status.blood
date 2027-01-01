@@ -21,6 +21,7 @@ pub struct Totals { input: u64 = 0, output: u64 = 0, reasoning: u64 = 0, cached:
 pub struct State {
     pub cleanup: cn.app.status.cleanup.State = cn.app.status.cleanup.State {}
     pub sessions: cn.app.status.sessions.State = cn.app.status.sessions.State {}
+    pub temporary: cn.app.status.temporary.State = cn.app.status.temporary.State {}
     open: Vec<str> = ["goal"]
     layout: Layout = Layout {}
     number: u64 = 0
@@ -41,6 +42,7 @@ pub enum Msg {
     Cleanup { msg: cn.app.status.cleanup.Msg }
     Sessions { msg: cn.app.status.sessions.Msg }
     Layout { msg: LayoutMsg }
+    Temporary { msg: cn.app.status.temporary.Msg }
     Toggle { id: str }
     Record { number: u64, target: Target, totals: Totals }
     Goal { number: u64, msg: cn.app.status.goal.Msg }
@@ -58,6 +60,7 @@ pub enum Job {
     Cleanup { job: cn.app.status.cleanup.Job }
     Sessions { job: cn.app.status.sessions.Job }
     Layout { job: LayoutJob }
+    Temporary { job: cn.app.status.temporary.Job }
     Record { number: u64, session: str, directory: str }
     Goal { number: u64, job: cn.app.status.goal.Job }
     Usage { number: u64, job: cn.app.status.usage.Job }
@@ -88,6 +91,12 @@ priv fn sessions(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.ap
     let f = cn.app.Fx.new<cn.app.status.sessions.Msg, cn.app.status.sessions.Job>()
     cn.app.status.sessions.update(mut s.sessions, cx, p, move msg, mut f)
     forward(mut fx, move f, { move m => .Sessions { msg: m } }, { move j => .Sessions { job: j } })
+}
+
+priv fn temporary(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.status.temporary.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let f = cn.app.Fx.new<cn.app.status.temporary.Msg, cn.app.status.temporary.Job>()
+    cn.app.status.temporary.update(mut s.temporary, cx, p, move msg, mut f)
+    forward(mut fx, move f, { move m => .Temporary { msg: m } }, { move j => .Temporary { job: j } })
 }
 
 priv fn goal(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.goal.State, Target, mut cn.app.Fx<cn.app.status.goal.Msg, cn.app.status.goal.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
@@ -207,6 +216,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Cleanup { msg } => cleanup(mut s, cx, p, move msg, mut fx)
         .Sessions { msg } => sessions(mut s, cx, p, move msg, mut fx)
         .Layout { msg } => layout_update(mut s.layout, move msg, mut fx)
+        .Temporary { msg } => temporary(mut s, cx, p, move msg, mut fx)
         .Toggle { id } => {
             if s.open.contains(id) {
                 s.open.retain { x => x != id }
@@ -286,7 +296,9 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
 /// The cleanup of empty sessions, from the palette or its shortcut.
 pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
     let off = cx.link != .Online || p.backend is .None || s.cleanup.sweeping()
-    [cn.app.Command { id: "cleanup-blank-sessions", group: .Session, label: "commands.scrubSessions.label", off, msg: .Cleanup { msg: .Open } }]
+    let out: Vec<cn.app.Command<Msg>> = [cn.app.Command { id: "cleanup-blank-sessions", group: .Session, label: "commands.scrubSessions.label", off, msg: .Cleanup { msg: .Open } }]
+    if s.temporary.holds() { out.push(cn.app.Command { id: "keep-temporary-instance", group: .Instance, label: "instanceTab.actions.keepTemporary", off: s.temporary.leaving(), msg: .Temporary { msg: .Keep { close: false } } }) }
+    out
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
@@ -296,6 +308,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             retarget(mut s, p, mut fx)
         }
         .Online | .Gap => {
+            fx.run(.Temporary { job: .Read { path: p.path.clone() } })
             if s.target is .None {
                 retarget(mut s, p, mut fx)
             } else {
@@ -426,6 +439,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.V
     let number = s.number
     match name {
         "customize" => layout_popup(s.layout, cx, mut v)
+        "temporary" => v.scope("temporary", { (move m: cn.app.status.temporary.Msg) -> Msg => .Temporary { msg: m } }) { mut v => cn.app.status.temporary.popup(s.temporary, cx, mut v) }
         "tip" => tip_popup(s.layout, cx, mut v)
         "rename-session" | "delete-session" => v.scope("sessions", { (move m: cn.app.status.sessions.Msg) -> Msg => .Sessions { msg: m } }) { mut v => cn.app.status.sessions.popup(s.sessions, cx, mut v) }
         "cleanup" => v.scope("cleanup", { (move m: cn.app.status.cleanup.Msg) -> Msg => .Cleanup { msg: m } }) { mut v => cn.app.status.cleanup.popup(s.cleanup, cx, mut v) }
@@ -456,6 +470,7 @@ priv fn read_record(b: cn.client.Backend, session: str, fallback: str) -> (Targe
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
     match move job {
         .Layout { job } => layout_work(move job, tell)
+        .Temporary { job } => cn.app.status.temporary.work(move job, b, { move m => tell(.Temporary { msg: m }) })
         .Cleanup { job } => cn.app.status.cleanup.work(move job, b, { move m => tell(.Cleanup { msg: m }) })
         .Sessions { job } => cn.app.status.sessions.work(move job, b, { move m => tell(.Sessions { msg: m }) })
         .Record { number, session, directory } => {

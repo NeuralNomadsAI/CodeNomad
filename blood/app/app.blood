@@ -392,7 +392,7 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
     // A project on screen whose workspace stopped says so.
     if event is .Server { topic, workspace, .. } && topic == "workspace.stopped" {
         for t in a.tabs {
-            if t.project.workspace != workspace || !a.wins.any({ w => w.tab == t.project.tab }) { continue }
+            if t.project.workspace != workspace || t.status.temporary.leaving() || !a.wins.any({ w => w.tab == t.project.tab }) { continue }
             cmds.send(.In { tab: 0, msg: .Launcher { msg: .Stopped { tab: t.project.tab, folder: t.project.path.clone() } } })
             break
         }
@@ -481,6 +481,11 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }
+            // A temporary folder first says whether it stays.
+            if a.cx.link == .Online && a.tabs[i].status.temporary.holds() {
+                cmds.send(.In { tab: gone, msg: .Status { msg: .Temporary { msg: .Close } } })
+                return
+            }
             // The tab's own window: whoever asks may have no tab.
             let w = a.win_at(a.tabs[i].project.win) ?? w
             let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0

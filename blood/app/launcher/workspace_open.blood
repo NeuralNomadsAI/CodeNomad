@@ -80,7 +80,7 @@ priv fn asked(workspace: str, directory: str, target: Target) -> Msg { .OpenChec
 
 /// Offered where the server is on this computer: the checkout of the open conversation, else the project's.
 pub fn commands(cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
-    let out: Vec<cn.app.Command<Msg>> = []
+    let out: Vec<cn.app.Command<Msg>> = [cn.app.Command { id: "new-temporary-instance", group: .Instance, label: "commands.newTemporaryInstance.label", off: cx.link != .Online, msg: .Temporary }]
     let .Some(b) = cx.backend else { return out }
     if cn.client.loopback_origin(b.base) is .None { return out }
     let directory: str = if p.session is .Some(id) && p.data.sessions.find(id) is .Some(s) && s.directory != p.path { s.directory.clone() } else { "" }

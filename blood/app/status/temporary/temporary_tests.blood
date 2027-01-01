@@ -1,0 +1,26 @@
+namespace cn.app.status.temporary
+
+priv fn jobs(mut s: State, p: cn.app.Project, move m: Msg) -> Vec<str> {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx, p, move m, mut fx)
+    let out: Vec<str> = []
+    for j in fx.jobs {
+        if j is .Discard { only_empty, .. } { out.push(if only_empty { "discard if empty" } else { "discard" }) }
+        if j is .Keep { .. } { out.push("keep") }
+    }
+    out
+}
+
+test "a temporary folder is deleted unasked only while the server finds it empty" {
+    let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/tmp/p" }
+    // Its conversations are not read yet: ask rather than delete.
+    let s = State { is: true }
+    assert jobs(mut s, p, .Close).is_empty()
+    p.data.sessions.complete = true
+    assert jobs(mut s, p, .Close) == ["discard if empty"]
+    // Nothing else starts while it is on its way.
+    assert jobs(mut s, p, .Discard).is_empty() && jobs(mut s, p, .Keep { close: true }).is_empty()
+    assert jobs(mut s, p, .Discarded { quiet: true, failed: .Some(Failure { code: "temporary_running" }) }).is_empty() && s.holds()
+    assert jobs(mut s, p, .Discard) == ["discard"]
+}
