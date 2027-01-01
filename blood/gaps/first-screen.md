@@ -9,6 +9,5 @@ Windows, isolated home: the application's requests recorded against `codenomad-r
 5. `POST /api/client-connections/pong`: 501.
 6. `GET /api/direct/threads`: 501.
 7. `GET /api/workspaces/:id/pending-requests?directories=`: 501.
-8. `GET /api/workspaces/:id/missions/v3/summaries`: 501.
 
 Answered: `POST /api/auth/token`, `GET /api/auth/status`, `/api/meta`, `/api/storage/config/ui`, `/api/storage/state/ui`, `/api/workspaces`. Declared but not exercised without a project: `/api/workspaces/:id/worktrees`, `/api/storage/instances/:id`.
