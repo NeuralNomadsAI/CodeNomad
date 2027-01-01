@@ -348,6 +348,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
 }
 
 priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.chat.media.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let before = s.pictures.playback()
+    let cut = false
     match move cn.app.chat.media.update(mut s.pictures, p.win, move msg) {
         .Done => ()
         .Act { act } => fx.act(move act)
@@ -359,20 +361,23 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
         .Step { by } => if cn.app.chat.media.neighbour(p.data.talk.rows, s.pictures.showing(), by) is .Some((key, item)) {
             s.pictures.show(cx.images, p.win, key, item)
         }
-        .Say { message, old } => {
+        .Say { message, text: given, old } => {
             if old is .Some(id) { fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } }) }
-            if p.data.talk.rows.find_index({ m => m.id == message }) is .Some(r) {
-                let text = cn.app.chat.media.spoken_text(p.data.talk.rows[r])
-                if !text.trim().is_empty() {
-                    let job = s.pictures.say(std.sync.next_unique_id(), message, text, cx.theme.catalogue.locale.tag())
-                    // It lasts as long as the reading: a thread of its own.
-                    fx.follow("speech", .Media { session: p.data.talk.session.clone(), job })
-                }
+            let text = given ?? if p.data.talk.rows.find_index({ m => m.id == message }) is .Some(r) { cn.app.chat.media.spoken_text(p.data.talk.rows[r]) } else { "" }
+            if !text.trim().is_empty() {
+                let job = s.pictures.say(std.sync.next_unique_id(), message, text, cx.theme.catalogue.locale.tag())
+                // It lasts as long as the reading: a thread of its own.
+                fx.follow("speech", .Media { session: p.data.talk.session.clone(), job })
             }
         }
-        .Hush { id } => fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } })
+        .Hush { id } => {
+            cut = true
+            fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } })
+        }
         .Unread => fx.act(.Notify { text: cx.theme.tr("messageItem.actions.speak.error.generate").to_owned() })
     }
+    // The conversation mode reads the next answer once this one is over.
+    if s.pictures.playback() != before { fx.act(.Tell { msg: .Composer { msg: .Aloud { msg: .Sound { on: s.pictures.playback() is .Some(_), cut } } } }) }
 }
 
 /// Whether the calls of the card or group `key`, made by `messages`, may be deleted: as in any

@@ -33,6 +33,18 @@ pub fn models(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
     r.lay()
 }
 
+/// Answers read aloud.
+pub fn aloud(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
+    let tab = r.tab().project.tab
+    r.key(.Escape, ui.Mods {})
+    r.app.cx.link = .Online
+    r.tell(tab, .Composer { msg: .Call { msg: .Toggle } })
+    let id = if r.tab().composer.call is .Some(c) { c.id } else { 0 }
+    r.tell(tab, .Composer { msg: .Call { msg: .Found { id, found: .Classic } } })
+    r.tell(tab, .Composer { msg: .Aloud { msg: .Sound { on: true, cut: false } } })
+    r.lay()
+}
+
 /// A voice call: what has to be agreed to, or the call with what was said.
 pub fn call(mut r: cn.app.testing.Rig, agreed: bool) needs { ui.WindowHost } {
     let tab = r.tab().project.tab

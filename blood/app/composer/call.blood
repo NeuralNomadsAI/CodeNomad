@@ -49,6 +49,8 @@ pub struct Call {
 
 pub enum Found {
     Ready { engine: cn.client.live_voice.Engine, agreed: bool, on_host: bool, updates: bool, consent: str }
+    /// The answers are read aloud instead.
+    Classic
     /// A message key.
     Cannot { why: str }
 }
@@ -89,11 +91,13 @@ fn State.call_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Cal
             let on = !converses(cx)
             s.hush(mut fx)
             s.hang_up(cx, mut fx)
+            s.mute_answers(mut fx)
             fx.act(voice_mode(if on { "conversation" } else { "off" }))
             return
         }
         .Toggle => {
             if s.calling() { return s.hang_up(cx, mut fx) }
+            if s.aloud is .Some(_) { return s.mute_answers(mut fx) }
             return s.ring(cx, p, mut fx)
         }
         .Close => {
@@ -115,6 +119,10 @@ fn State.call_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Cal
                     c.consent = consent
                     if agreed || s.agreed.contains(agreed_as(cx, c)) { return s.connect(cx, p, move c, mut fx) }
                     c.phase = .Consent
+                }
+                .Classic => {
+                    s.aloud = .Some(Aloud {})
+                    return
                 }
                 .Cannot { why } => {
                     s.why = cx.theme.tr(why).to_owned()
@@ -295,7 +303,7 @@ priv fn State.send_for(mut s: State, cx: cn.app.Cx, p: cn.app.Project, text: str
     s.slots[i].out = .Some(Out { n: s.n, kind: .Prompt, draft: draft.clone() })
     s.slots[i].rev += 1
     let delivery = follow_up(cx, p, false)
-    fx.run(.Send { session, n: s.n, last: s.last, draft, kind: .Prompt, delivery, fresh: .None })
+    fx.run(.Send { session, n: s.n, last: s.last, draft, kind: .Prompt, delivery, fresh: .None, rule: s.rule(p) })
     .Ok(if delivery == .Queue { "queued" } else { "submitted" })
 }
 
@@ -442,19 +450,22 @@ fn call_work(move job: CallJob, b: cn.client.Backend, tell: |move CallMsg| -> ()
 priv fn find_call(b: cn.client.Backend) -> Found needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
     let read = try { cn.client.settings.speech.read_capabilities(b)? }
     let .Ok(found) = move read else { return .Cannot { why: "voice.command.capabilitiesError" } }
-    let .Some(caps) = move found else { return .Cannot { why: "voice.command.setupGemini" } }
+    let .Some(caps) = move found else { return classic(b) }
     let chosen = cn.app.direct.chosen_engine(b, caps)
     let (gemini, openai) = caps.voice_conversation ?? (false, false)
     let engine: cn.client.live_voice.Engine = match chosen ?? .Classic {
         .GeminiLive => if gemini { .GeminiLive } else { return .Cannot { why: "voice.command.setupGemini" } }
         .OpenAiRealtime => if openai { .OpenAiRealtime } else { return .Cannot { why: "voice.command.setupOpenAI" } }
-        // Answers read aloud: the transcript does not do it yet.
-        .Classic => return .Cannot { why: "voice.command.setupGemini" }
+        .Classic => return classic(b)
     }
     if !cn.app.settings.speech.Audio.devices().microphone { return .Cannot { why: "voice.command.device" } }
     let stored = chosen ?? .Classic
     let on_host = caps.desktop_voice_conversation_engine
     .Ready { engine, on_host, updates: caps.live_voice_updates, agreed: on_host && caps.has_live_voice_consent(stored, false), consent: cn.client.settings.speech.consent_key(stored, false, false) }
+}
+
+priv fn classic(b: cn.client.Backend) -> Found needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    if cn.app.chat.media.reader(b) is .Some(_) { .Classic } else { .Cannot { why: "voice.command.setupPlayback" } }
 }
 
 // ---------------------------------------------------------------- picture

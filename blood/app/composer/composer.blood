@@ -61,6 +61,9 @@ pub struct State {
     choosing: bool = false
     ear: Ear = Ear {}
     call: Option<Call> = .None
+    aloud: Option<Aloud> = .None
+    /// The transcript is reading aloud.
+    sounds: bool = false
     calls: u64 = 0
     /// The providers and servers the user agreed to call.
     agreed: Vec<str> = []
@@ -91,6 +94,8 @@ pub enum Msg {
     Send { other: bool = false }
     Stop
     Escape
+    /// Leaves the field.
+    Blur
     /// Stops when it comes twice within a second.
     Abort
     Take { at: u64 }
@@ -142,6 +147,7 @@ pub enum Msg {
     Insert { text: str, literal: bool = false }
     Ear { msg: EarMsg }
     Call { msg: CallMsg }
+    Aloud { msg: AloudMsg }
     File { msg: FileMsg }
     OpenMore { at: ui.Id }
     More { e: cn.theme.ListEvent }
@@ -202,6 +208,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Typing { ev } => s.typed.push(ev)
         .Send { other } => s.send(cx, p, other, mut fx)
         .Escape => s.escaped(cx, p, mut fx)
+        .Blur => s.leave_field(p, mut fx)
         .Abort => s.abort(cx, p, mut fx)
         .Aside { msg } => s.aside_said(cx, p, msg, mut fx)
         .Take { at } => s.take = .Some((at, false, false))
@@ -405,6 +412,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .File { msg } => s.filed(cx, p, move msg, mut fx)
         .Call { msg } => s.call_said(cx, p, move msg, mut fx)
+        .Aloud { msg } => s.aloud_said(msg, mut fx)
         .Ear { msg } => s.hear(cx, p, move msg, mut fx)
         .OpenMore { at } => {
             s.more_at = .None
@@ -479,6 +487,8 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.escape = 0
             s.hush(mut fx)
             s.drop_call(cx, mut fx)
+            // The transcript cut it.
+            s.sounds = false
             s.menu.close()
             // What an event asks for is not in this area's name.
             fx.send(.Aside { msg: .Forget })
@@ -525,6 +535,11 @@ priv fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Jo
     fx.run(.Read { read: s.read, session: here(p), directory: p.path.clone(), known: if s.dated { "" } else { s.ctl.directory.clone() }, ids })
 }
 
+/// What OpenCode has to hold before a prompt.
+fn State.rule(s: State, p: cn.app.Project) -> cn.client.session_instructions.SessionInstructions {
+    cn.client.session_instructions.SessionInstructions { voice_mode: s.aloud is .Some(_), default_worktree_directory: p.worktree_home.clone() }
+}
+
 /// How a prompt joins an answer under way.
 fn follow_up(cx: cn.app.Cx, p: cn.app.Project, other: bool) -> cn.client.prompt.Delivery {
     if running(p) && cn.client.is_at(cx.prefs, "followUpBehavior", "queue") != other { .Queue } else { .Steer }
@@ -566,7 +581,7 @@ fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut f
     s.menu.close()
     let delivery = follow_up(cx, p, other)
     let fresh: Option<Fresh> = if session.is_empty() { .Some(Fresh { directory: p.path.clone(), agent: s.agent.clone(), model: s.model.clone() }) } else { .None }
-    fx.run(.Send { session, n: s.n, last: s.last, draft, kind, delivery, fresh })
+    fx.run(.Send { session, n: s.n, last: s.last, draft, kind, delivery, fresh, rule: s.rule(p) })
 }
 
 /// Runs `compact`, `undo`, `redo` or `background` on the open conversation, or says why it can't.
@@ -623,8 +638,13 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
     } else if s.slots[i].draft.shell && cx.chords("prompt-exit-shell").contains(ESCAPE) {
         s.slots[i].draft.shell = false
         s.slots[i].rev += 1
-    } else if cx.chords("session-abort").contains(ESCAPE) { s.abort(cx, p, mut fx) }
+    } else if running(p) {
+        if cx.chords("session-abort").contains(ESCAPE) { s.abort(cx, p, mut fx) }
+    } else if cx.chords("prompt-blur").contains(ESCAPE) { s.leave_field(p, mut fx) }
 }
+
+/// Another field over the composer, as a refusal's reason, keeps the keyboard.
+priv fn State.leave_field(s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) { if s.field.focused && !running(p) { fx.focus(ui.Id.none()) } }
 
 priv fn State.abort(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     if running(p) {
@@ -793,6 +813,7 @@ priv fn shifted(i: u64, at: Span, n: u64) -> u64 { if i >= at.z { i - at.z + at.
 
 /// Applies what was typed, brings the field up to date with the conversation on screen, and lays it out.
 pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    s.read_answers(p, mut fx)
     let typed = std.mem.replace(mut s.typed, [])
     let stale = !typed.is_empty()
     for ev in typed { s.typing(cx, p, ev, mut fx) }

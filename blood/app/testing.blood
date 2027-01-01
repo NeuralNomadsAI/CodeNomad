@@ -44,8 +44,13 @@ pub fn Rig.draw(mut r: Rig) {
 
 /// Applies what was typed and lays out the measured text, which `draw` alone leaves as it was, and draws it.
 pub fn Rig.lay(mut r: Rig) needs { ui.WindowHost } {
-    let cmds = ui.Cmds.new<cn.app.Msg>()
-    r.app.catch_up(mut cmds)
+    let win = r.shown()
+    // A message for no tab: what `catch_up` asks for is carried out as in the application.
+    ui.dispatch_with(mut r.scene, mut r.app, .In { tab: 0, msg: .Composer { msg: .Nothing } }, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
+        cn.app.update(mut a, move m, mut c)
+        a.catch_up(mut c)
+        c
+    }
     for _ in 0..4 {
         let again = r.arrange(0)
         r.draw()

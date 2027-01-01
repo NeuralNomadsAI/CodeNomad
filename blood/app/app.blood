@@ -559,9 +559,12 @@ pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } 
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab
         let own = a.aim(i)
+        let shown = a.wins.any { w => w.tab == tab }
+        a.tabs[i].project.shown = shown
         catch_up_tab(mut a.tabs[i], a.cx, mut out)
         a.cx.link = own
         a.tabs[i].project.unsent = a.tabs[i].composer.unsent()
+        a.tabs[i].project.worktree_home = if a.tabs[i].git.inventory is .Some(w) { w.default_directory.clone() } else { .None }
         settle(mut a, tab, .Composer, move out, mut cmds)
     }
 }

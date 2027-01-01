@@ -47,9 +47,11 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             for c in cx.chords(name) { if c != (cn.app.Chord { key: usual, mods: ui.Mods {} }) { v.key(c.key, c.mods, .Past { older }) } }
         }
         for c in cx.chords("prompt-exit-shell") { if c != ESCAPE { v.key(c.key, c.mods, .ExitShell) } }
+        for c in cx.chords("prompt-blur") { if c != ESCAPE { v.key(c.key, c.mods, .Blur) } }
         for c in cx.chords("session-abort") { if c != ESCAPE { v.key(c.key, c.mods, .Abort) } }
         list(s, t, mut v)
         s.draw_call(cx, p, mut v)
+        s.draw_aloud(cx, mut v)
         notice(s, slot, t, mut v)
         parts(slot.draft, t, s.field.width, mut v)
         let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if slot.draft.shell { t.c.warning } else if s.field.focused { t.c.accent } else { t.c.border_base }) })
@@ -163,9 +165,9 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             upright(t, "before-mic", mut v)
             microphone(s, cx, p, mut v)
         }
-        if converses(cx) || s.calling() {
+        if converses(cx) || s.calling() || s.aloud is .Some(_) {
             upright(t, "before-call", mut v)
-            let on = s.calling()
+            let on = s.calling() || s.aloud is .Some(_)
             plain(t, "call", t.tr(if on { "promptInput.conversationMode.disable.title" } else { "promptInput.conversationMode.enable.title" }), .Volume2, if on { .Some(t.c.accent) } else { .None }, p.session is .None, .Call { msg: .Toggle }, mut v)
         }
         upright(t, "before-more", mut v)

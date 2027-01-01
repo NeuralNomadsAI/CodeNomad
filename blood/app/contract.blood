@@ -89,6 +89,10 @@ pub struct Project {
     pub session: Option<str> = .None
     /// Sessions of this project holding work that isn't sent: the composer keeps it, cleanup spares them.
     pub unsent: Vec<str> = []
+    /// The tab is on screen, as of the last `catch_up`.
+    pub shown: bool = false
+    /// Where the project's new worktrees go by default, once the Git area has read them.
+    pub worktree_home: Option<str> = .None
     /// Sessions whose deletion is on its way: no list offers them.
     pub deleting: Vec<str> = []
     pub backend: Option<cn.client.Backend> = .None

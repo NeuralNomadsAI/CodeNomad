@@ -1,0 +1,128 @@
+/// The conversation mode of the Classic engine: the spoken summary of each new answer is read aloud. The transcript
+/// owns the sound, so its buttons show what is being read and stop it.
+namespace cn.app.composer
+
+pub struct Aloud {
+    session: str = ""
+    /// Answers read, waiting, or there before.
+    seen: Set<str> = Set.new<str>()
+    queue: Vec<(str, str)> = []
+    paused: bool = false
+    /// Older rows were being read: those which came are not news.
+    paging: bool = false
+    rev: u64 = 0
+    /// The conversation was there when last looked at: what it opens with is not news.
+    ready: bool = false
+}
+
+pub enum AloudMsg {
+    Pause
+    Stop
+    /// The transcript started or ended a reading; `cut`: the user stopped it.
+    Sound { on: bool, cut: bool }
+}
+
+fn State.aloud_said(mut s: State, msg: AloudMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    if msg is .Sound { on, .. } { s.sounds = on }
+    let quiet = false
+    let taken = std.mem.replace(mut s.aloud, .None)
+    if move taken is .Some(a) {
+        match msg {
+            .Pause => {
+                a.paused = !a.paused
+                quiet = a.paused
+            }
+            .Stop => {
+                a.queue.clear()
+                quiet = true
+            }
+            .Sound { cut, .. } => if cut && !a.paused { a.queue.clear() }
+        }
+        s.aloud = .Some(move a)
+    }
+    if quiet && s.sounds { fx.act(cut_sound()) }
+}
+
+priv fn cut_sound() -> cn.app.Act { .Tell { msg: .Chat { msg: .Media { msg: .Quiet } } } }
+
+/// Ends the mode.
+fn State.mute_answers(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.aloud is .None { return }
+    s.aloud = .None
+    if s.sounds { fx.act(cut_sound()) }
+}
+
+/// Reads the answers which ended since the last time. Those of a tab that is not on screen stay silent.
+fn State.read_answers(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let busy = s.mic_open()
+    let sounds = s.sounds
+    let next: Option<(str, str)> = .None
+    let taken = std.mem.replace(mut s.aloud, .None)
+    if move taken is .Some(a) {
+        let t: view cn.app.state.Talk = p.data.talk
+        let moved = a.session != here(p)
+        if moved {
+            a.session = here(p)
+            a.seen.clear()
+            a.queue.clear()
+            a.rev = 0
+            a.ready = false
+        }
+        if t.session == a.session && (moved || a.rev != t.rev) {
+            a.rev = t.rev
+            let child = p.data.sessions.find(a.session) is .Some(x) && x.parent is .Some(_)
+            let old = !a.ready || a.paging || t.reading_older || t.newer is .Some(_) || t.phase != .Ready || !p.shown || child
+            a.paging = t.reading_older
+            a.ready = t.phase == .Ready
+            let fresh: Vec<(str, str)> = []
+            for k in 0..t.rows.len() {
+                let m: view cn.client.Message = t.rows[t.rows.len() - 1 - k]
+                if m.role != "assistant" || !m.completed { continue }
+                // What comes before an answer already seen is older still.
+                if a.seen.contains(m.id) { if old { continue } else { break } }
+                let _ = a.seen.insert(m.id.clone())
+                if old { continue }
+                let text = summary_of(cn.app.chat.media.spoken_text(m))
+                if !text.is_empty() { fresh.push((m.id.clone(), text)) }
+            }
+            for k in 0..fresh.len() { a.queue.push(fresh[fresh.len() - 1 - k].clone()) }
+        }
+        if !busy && !sounds && !a.paused && !a.queue.is_empty() { if (try a.queue.remove(0)) is .Ok(n) { next = .Some(n) } }
+        s.aloud = .Some(move a)
+    }
+    // The microphone would hear it.
+    if busy && sounds && s.aloud is .Some(_) { fx.act(cut_sound()) }
+    if next is .Some(n) {
+        s.sounds = true
+        fx.act(.Tell { msg: .Chat { msg: .Media { msg: .Speak { message: n.0.clone(), text: .Some(n.1.clone()) } } } })
+    }
+}
+
+/// The "spoken" block which an answer starts with. Without one nothing is read: never the whole answer.
+pub fn summary_of(text: str) -> str {
+    let out: Vec<str> = []
+    let first = true
+    for line in text.trim().split("\n") {
+        if first {
+            if line.trim().lower() != "```spoken" { return "" }
+            first = false
+        } else if line.trim() == "```" || line.starts_with("``` ") {
+            return std.text.join(out, "\n").trim().clone()
+        } else { out.push(line.trim().clone()) }
+    }
+    ""
+}
+
+/// Over the field: what the mode does, and how to stop it.
+fn State.draw_aloud(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(a) = s.aloud else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let small = cn.theme.ButtonLook { size: .Small }
+    v.row("aloud", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), align: .Center, style: v.style(ui.Style { bg: .Some(t.c.surface_secondary) }) }) { mut v =>
+        let status = t.tr(if a.paused { "missions.control.run.paused" } else if s.sounds { "voice.live.status.speaking" } else { "voice.live.status.listening" })
+        v.text_box("status", "${t.tr("voice.command.conversation")} · $status", .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_secondary) }))
+        if s.sounds || !a.queue.is_empty() { cn.theme.button(mut v, t, "stop", t.tr("messageItem.actions.stopSpeech"), small, .Aloud { msg: .Stop }) }
+        cn.theme.button(mut v, t, "pause", t.tr(if a.paused { "missionsPanel.action.resume" } else { "missionsPanel.action.pause" }), small, .Aloud { msg: .Pause })
+        cn.theme.close_button(mut v, t, "close", t.tr("promptInput.conversationMode.disable.title"), .Call { msg: .Toggle })
+    }
+}

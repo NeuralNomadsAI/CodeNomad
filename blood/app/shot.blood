@@ -57,6 +57,7 @@ pub fn main() -> u8 {
         if section.starts_with("missions") { cn.app.missions.sample(mut r, section) }
         if section == "btw" { cn.app.composer.sample.btw(mut r) }
         if section == "models" { cn.app.composer.sample.models(mut r) }
+        if section == "aloud" { cn.app.composer.sample.aloud(mut r) }
         if section == "call" || section == "consent" { cn.app.composer.sample.call(mut r, section == "call") }
         if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
         if section == "status" || section == "notices" {

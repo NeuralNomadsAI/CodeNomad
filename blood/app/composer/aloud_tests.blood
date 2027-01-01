@@ -1,0 +1,111 @@
+/// Answers read aloud one after the other, each once. The transcript makes the sound.
+namespace cn.app.composer.tests
+
+priv fn reply(id: str, text: str) -> cn.client.Message {
+    cn.client.Message { id: id.clone(), role: "assistant", completed: true, body: text.clone(), usage: .None, parts: [] }
+}
+
+priv fn told(id: str, words: str) -> cn.client.Message { reply(id, "```spoken\n$words\n```\nThe long answer.") }
+
+priv fn rows(mut r: cn.app.testing.Rig, move all: Vec<cn.client.Message>) needs { ui.WindowHost } {
+    cn.app.chat.tests.put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows: all } })
+}
+
+/// The texts being read since the last time, and how many readings were cut.
+priv fn sounds(mut r: cn.app.testing.Rig) -> (Vec<str>, u64) {
+    let (out, cut): (Vec<str>, u64) = ([], 0)
+    for w in r.app.work {
+        match w.job {
+            .Chat { job: .Media { job: .Speak { text, .. }, .. } } => out.push(text.clone())
+            .Chat { job: .Media { job: .Hush { .. }, .. } } => cut += 1
+            _ => ()
+        }
+    }
+    r.app.work.retain { w => !(w.job is .Chat { job: .Media { .. } }) }
+    (out, cut)
+}
+
+/// The reading under way comes to its end.
+priv fn over(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
+    let id = r.tab().chat.pictures.playback() ?? 0
+    cn.app.chat.tests.tell(mut r, .Media { msg: .Spoken { id, failed: false } })
+}
+
+/// The mode is on over a conversation with one answer.
+priv fn reading_aloud() -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = open("ses_a")
+    rows(mut r, [told("msg_1", "Old news.")])
+    call(mut r, .Mode)
+    r.click(button("call"))
+    let id = ringing(r)
+    call(mut r, .Found { id, found: .Classic })
+    assert r.tab().composer.call is .None && r.shows(node("aloud"))
+    r
+}
+
+test "each new answer's summary is read once, one after the other" {
+    provide { ui.WindowHost } {
+        let r = reading_aloud()
+        assert sounds(mut r).0.is_empty()
+        rows(mut r, [told("msg_1", "Old news."), told("msg_2", "First."), reply("msg_3", "No summary."), told("msg_4", "Second.")])
+        assert sounds(mut r).0 == ["First."]
+        rows(mut r, [told("msg_1", "Old news."), told("msg_2", "First."), reply("msg_3", "No summary."), told("msg_4", "Second.")])
+        assert sounds(mut r).0.is_empty()
+        over(mut r)
+        assert sounds(mut r).0 == ["Second."]
+        over(mut r)
+        assert sounds(mut r).0.is_empty()
+
+        // Earlier messages which come later are not news.
+        rows(mut r, [told("msg_0", "Older."), told("msg_1", "Old news."), told("msg_4", "Second.")])
+        assert sounds(mut r).0.is_empty()
+        // Another conversation neither.
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
+        r.lay()
+        rows(mut r, [told("msg_9", "Elsewhere.")])
+        assert sounds(mut r).0.is_empty()
+    }
+}
+
+test "a pause keeps what waits, Stop drops it, and the mode is asked of OpenCode" {
+    provide { ui.WindowHost } {
+        let r = reading_aloud()
+        let all = [told("msg_2", "First."), told("msg_3", "Second."), told("msg_4", "Third.")]
+        rows(mut r, all.to_vec())
+        assert sounds(mut r).0 == ["First."]
+        r.click(node("aloud").child("pause"))
+        assert sounds(mut r) == ([], 1)
+        r.click(node("aloud").child("pause"))
+        r.lay()
+        assert sounds(mut r).0 == ["Second."]
+        r.click(node("aloud").child("stop"))
+        assert sounds(mut r) == ([], 1)
+        assert r.tab().composer.aloud is .Some(a) && a.queue.is_empty()
+
+        write(mut r, "go on")
+        press(mut r, .Enter)
+        assert r.app.work.any { w => w.job is .Composer { job: .Send { rule, .. } } && rule.voice_mode }
+        r.click(node("aloud").child("close"))
+        assert r.tab().composer.aloud is .None && !r.shows(node("aloud"))
+    }
+}
+
+test "only a summary that opens the answer is read" {
+    assert cn.app.composer.summary_of("\n```Spoken \nIt works.\nAll of it.\n```\nDetails") == "It works.\nAll of it."
+    for text in ["It works.", "Here:\n```spoken\nNo.\n```", "```rust\nfn main() {}\n```", "```spoken\nnever closed", ""] { assert cn.app.composer.summary_of(text).is_empty() }
+}
+
+test "a shortcut is shown by the names of its keys" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let keys = r.app.cx.keys("prompt-alternate-send")
+    assert keys.contains("Enter") && !keys.contains("KeyIn")
+}
+test "Escape leaves the field of a conversation at rest, and its text stays" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "my draft")
+        assert r.tab().composer.field.focused
+        press(mut r, .Escape)
+        assert !r.tab().composer.field.focused && shown(r) == "my draft"
+    }
+}

@@ -109,8 +109,10 @@ pub enum Msg {
     SaveFailed
     /// The viewer goes to the previous or the next picture of the message.
     Step { by: i64 }
-    /// Reads a reply aloud, or stops it.
-    Speak { message: str }
+    /// Reads a reply aloud, or `text` in its name, or stops it.
+    Speak { message: str, text: Option<str> = .None }
+    /// Ends the reading.
+    Quiet
     /// The sound of reading `id` started.
     Speaking { id: u64 }
     Spoken { id: u64, failed: bool }
@@ -125,8 +127,8 @@ pub enum Reply {
     Unsaved
     /// Give `neighbour(rows, s.showing(), by)` to `State.show`.
     Step { by: i64 }
-    /// Cut playback `old`, then `State.say` the text of `message`.
-    Say { message: str, old: Option<u64> }
+    /// Cut playback `old`, then `State.say` `text`, or else that of `message`.
+    Say { message: str, text: Option<str>, old: Option<u64> }
     /// Run `.Hush`.
     Hush { id: u64 }
     /// It could not be read aloud.
@@ -214,13 +216,18 @@ pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
         .Save { key } => .Find { key }
         .SaveFailed => .Unsaved
         .Step { by } => .Step { by }
-        .Speak { message } => {
+        .Speak { message, text } => {
             let old = s.playback()
             if s.speech(message) != .Idle {
                 s.speaking = .None
                 return if old is .Some(id) { .Hush { id } } else { .Done }
             }
-            .Say { message, old }
+            .Say { message, text, old }
+        }
+        .Quiet => {
+            let old = s.playback()
+            s.speaking = .None
+            if old is .Some(id) { .Hush { id } } else { .Done }
         }
         .Speaking { id } => {
             if s.speaking is .Some(x) && x.id == id { s.speaking = .Some(Speaking { id, message: x.message.clone(), playing: true }) }

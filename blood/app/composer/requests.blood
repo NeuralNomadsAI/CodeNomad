@@ -11,7 +11,7 @@ pub enum Check { Checking, Found, Running, Missing, Failed }
 pub enum Job {
     /// The conversation as it is now, the lists of `directory` unless they are `known`, and which of `ids` arrived.
     Read { read: u64, session: str, directory: str, known: str, ids: Vec<str> }
-    Send { session: str, n: u64, last: u64, draft: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, fresh: Option<Fresh> }
+    Send { session: str, n: u64, last: u64, draft: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, fresh: Option<Fresh>, rule: cn.client.session_instructions.SessionInstructions = cn.client.session_instructions.SessionInstructions {} }
     /// What `/` and `@` offer in `directory`, the files apart.
     Offers { session: str, directory: str }
     Files { session: str, read: u64, directory: str, words: str }
@@ -87,7 +87,7 @@ pub fn ask(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { 
             let seen = if ids.is_empty() { [] } else { arrived(at, ids) }
             tell(.Read { read, snap, lists, seen })
         }
-        .Send { session, n, last, draft, kind, delivery, fresh } => {
+        .Send { session, n, last, draft, kind, delivery, fresh, rule } => {
             let id = session
             if fresh is .Some(f) {
                 let project = cn.client.catalog.Project { id: b.workspace.clone(), path: f.directory.clone() }
@@ -106,7 +106,7 @@ pub fn ask(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { 
                 return
             }
             tell(.Named { session: id.clone(), n, id: name.clone(), last: ids.last })
-            let (outcome, why) = send(b.in_session(id, .None), draft, kind, delivery, name)
+            let (outcome, why) = send(b.in_session(id, .None), draft, kind, delivery, name, rule)
             if why is .Some(text) { tell(.Refused { session: id.clone(), text: text.clone() }) }
             tell(.Done { session: id.clone(), n, outcome })
         }
@@ -209,9 +209,9 @@ priv fn end_of(e: cn.client.prompt.PromptError) -> Outcome {
 }
 
 /// Sends the attempt once. A command that is refused says why.
-priv fn send(b: cn.client.Backend, d: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, id: str) -> (Outcome, Option<str>) needs { cn.client.Api } {
+priv fn send(b: cn.client.Backend, d: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, id: str, rule: cn.client.session_instructions.SessionInstructions) -> (Outcome, Option<str>) needs { cn.client.Api } {
     // OpenCode holds the project's rule first. Without it nothing leaves, and the text comes back.
-    if (try cn.client.session_instructions.sync(b, cn.client.session_instructions.SessionInstructions {})) is .Err(_) { return (.Rejected, .None) }
+    if (try cn.client.session_instructions.sync(b, rule)) is .Err(_) { return (.Rejected, .None) }
     match kind {
         .Prompt => {
             let .Some(p) = d.prompt(id, delivery) else { return (.Rejected, .None) }
