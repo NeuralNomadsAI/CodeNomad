@@ -67,7 +67,7 @@ pub(in crate::worktrees) fn trigger_background_sse_refresh(
     }
     let epoch = cache.stamp();
     let sse_gen = cache.sse_gen(w.id);
-    drop(spawn_sse_flight(app, w, endpoint, epoch, sse_gen, now, &mut cache));
+    drop(spawn_sse_flight(app, w, endpoint, epoch, sse_gen, now, true, &mut cache));
 }
 
 fn spawn_sse_flight(
@@ -77,6 +77,7 @@ fn spawn_sse_flight(
     epoch: u64,
     sse_gen: u64,
     now: Instant,
+    for_event: bool,
     cache: &mut super::InventoryCache,
 ) -> SseRead {
     if cache.sse_entries.len() >= MAX_ENTRIES {
@@ -137,6 +138,7 @@ fn spawn_sse_flight(
                         prechecked,
                         None,
                         false,
+                        for_event,
                         &mut phases,
                     )),
                 )
@@ -303,7 +305,7 @@ async fn sse_catalogue(
                     Step::WaitPrevious(flight.read.clone())
                 }
             } else {
-                let loading = spawn_sse_flight(app, w, endpoint, epoch, sse_gen, now, &mut cache);
+                let loading = spawn_sse_flight(app, w, endpoint, epoch, sse_gen, now, for_event, &mut cache);
                 if background.is_some() { Step::Hit(background) } else { Step::Join(epoch, sse_gen, loading) }
             }
         };

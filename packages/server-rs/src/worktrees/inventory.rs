@@ -80,6 +80,7 @@ pub(super) struct ScanContext {
     repo_flight: Option<cache::RepoFlightRef>,
     observed_epoch: Arc<AtomicU64>,
     blocking_reset_snapshot: Arc<AtomicU64>,
+    http_start_epoch: Option<u64>,
 }
 
 impl ScanContext {
@@ -97,6 +98,7 @@ impl ScanContext {
             repo_flight: None,
             observed_epoch: Arc::new(AtomicU64::new(0)),
             blocking_reset_snapshot: Arc::new(AtomicU64::new(0)),
+            http_start_epoch: None,
         }
     }
 
@@ -108,6 +110,15 @@ impl ScanContext {
     fn with_repo_flight(mut self, flight: cache::RepoFlightRef) -> Self {
         self.repo_flight = Some(flight);
         self
+    }
+
+    pub(super) fn with_http_start_epoch(mut self, epoch: u64) -> Self {
+        self.http_start_epoch = Some(epoch);
+        self
+    }
+
+    pub(super) fn is_fenced_by_blocking_reset(&self, cache: &cache::InventoryCache) -> bool {
+        self.http_start_epoch.is_some_and(|start| start < cache.blocking_reset())
     }
 
     fn blocking_reset_snapshot(&self) -> u64 {

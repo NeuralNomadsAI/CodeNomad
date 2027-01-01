@@ -269,11 +269,25 @@ async fn sse_backoff_clears_on_http_recovery_with_unchanged_snapshot() {
     h.native.fail_worktree.store(false, Ordering::SeqCst);
     let recovered_http = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
     assert_eq!(recovered_http.snapshot.catalogue().unwrap().trees.len(), 2);
+    assert!(h.app.linked_events.lock().unwrap().sse_entries.get(&h.id).is_none_or(|e| e.retry_at.is_none()));
     let gets_after_http = h.gets();
     let recovered_sse =
         event_catalogue_at(&h.app, &h.ws, &endpoint).await.expect("HTTP recovery must clear SSE backoff immediately");
     assert_eq!(recovered_sse.trees.len(), 2);
-    assert_eq!(h.gets(), gets_after_http + 1);
+    assert!(
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .sse_entries
+            .get(&h.id)
+            .is_some_and(|e| e.value.is_some() && e.retry_at.is_none())
+    );
+    assert_eq!(
+        h.gets(),
+        gets_after_http,
+        "SSE recovery reuses the fresh HTTP repository scan without an extra GET /api/worktree"
+    );
 
     // Case 2: SSE succeeds -> stale background refresh fails (retains `Some(old)` with `retry_at`)
     // -> entry expires while still in backoff -> HTTP discovery succeeds with the same unchanged snapshot
@@ -301,12 +315,26 @@ async fn sse_backoff_clears_on_http_recovery_with_unchanged_snapshot() {
     h.native.fail_worktree.store(false, Ordering::SeqCst);
     let recovered_http = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
     assert_eq!(recovered_http.snapshot.catalogue().unwrap().trees.len(), 2);
+    assert!(h.app.linked_events.lock().unwrap().sse_entries.get(&h.id).is_none_or(|e| e.retry_at.is_none()));
     let gets_after_http = h.gets();
     let recovered_sse = event_catalogue_at(&h.app, &h.ws, &endpoint)
         .await
         .expect("HTTP recovery with matching snapshot must still clear SSE backoff");
     assert_eq!(recovered_sse.trees.len(), 2);
-    assert_eq!(h.gets(), gets_after_http + 1);
+    assert!(
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .sse_entries
+            .get(&h.id)
+            .is_some_and(|e| e.value.is_some() && e.retry_at.is_none())
+    );
+    assert_eq!(
+        h.gets(),
+        gets_after_http,
+        "SSE recovery reuses the fresh HTTP repository scan without an extra GET /api/worktree"
+    );
 }
 
 #[tokio::test]

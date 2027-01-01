@@ -508,6 +508,7 @@ pub(super) async fn catalogue_in_at_shared(
     prechecked: Option<PrecheckedScan>,
     prefetched: Option<PrefetchedLocation>,
     force_fresh: bool,
+    event_fresh_only: bool,
     phases: &mut ScanPhases,
 ) -> Result<(Arc<Catalogue>, Option<cache::CachedRootProof>, std::time::Instant, Duration, u64), cache::RepoFlightError>
 {
@@ -549,6 +550,7 @@ pub(super) async fn catalogue_in_at_shared(
                 &config,
                 deadline,
                 force_fresh,
+                event_fresh_only,
                 phases,
             )
             .await?;

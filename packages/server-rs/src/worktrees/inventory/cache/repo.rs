@@ -49,13 +49,15 @@ pub(in crate::worktrees::inventory) fn adaptive_event_fresh(ttl: Duration) -> Du
 pub(in crate::worktrees::inventory) enum RepoScanKind {
     Discovery,
     Listed,
+    Registered,
 }
 
 impl RepoScanKind {
     pub(in crate::worktrees::inventory) fn from_read(read: CatalogueRead) -> Self {
         match read {
             CatalogueRead::Refresh => Self::Discovery,
-            CatalogueRead::Listed | CatalogueRead::Registered => Self::Listed,
+            CatalogueRead::Listed => Self::Listed,
+            CatalogueRead::Registered => Self::Registered,
         }
     }
 }
@@ -167,9 +169,15 @@ impl SharedRepoScan {
         true
     }
 
-    pub(in crate::worktrees::inventory) fn is_fresh(&self, endpoint: &Arc<Endpoint>, cache: &InventoryCache) -> bool {
+    pub(in crate::worktrees::inventory) fn is_fresh(
+        &self,
+        endpoint: &Arc<Endpoint>,
+        cache: &InventoryCache,
+        event_fresh_only: bool,
+    ) -> bool {
+        let max_age = if event_fresh_only { adaptive_event_fresh(self.ttl) } else { self.ttl };
         Arc::ptr_eq(&self.endpoint, endpoint)
-            && self.at.elapsed() < self.ttl
+            && self.at.elapsed() < max_age
             && self.env_matches()
             && cache.valid_since(self.start_epoch, self.observed_epoch, Some(&self.project))
     }
@@ -188,6 +196,13 @@ pub(in crate::worktrees::inventory) struct RepoScanFlight {
     pub(in crate::worktrees::inventory) read: RepoFlightRead,
     waiters: usize,
     abort: tokio::task::AbortHandle,
+}
+
+#[cfg(test)]
+impl RepoScanFlight {
+    pub(in crate::worktrees::inventory) fn waiters(&self) -> usize {
+        self.waiters
+    }
 }
 
 pub(in crate::worktrees::inventory) struct RepoScanEntry {
@@ -344,10 +359,12 @@ fn find_fresh_repo_scan(
     local: &Physical,
     kind: RepoScanKind,
     endpoint: &Arc<Endpoint>,
+    event_fresh_only: bool,
 ) -> Option<(RepoScanKey, Arc<SharedRepoScan>)> {
     let candidates: &[RepoScanKind] = match kind {
         RepoScanKind::Discovery => &[RepoScanKind::Discovery],
         RepoScanKind::Listed => &[RepoScanKind::Discovery, RepoScanKind::Listed],
+        RepoScanKind::Registered => &[RepoScanKind::Registered],
     };
     if !native.current(endpoint) {
         return None;
@@ -359,7 +376,7 @@ fn find_fresh_repo_scan(
             .get(&key)
             .filter(|entry| !entry.expired)
             .and_then(|entry| entry.value.as_ref())
-            .filter(|scan| scan.is_fresh(endpoint, cache))
+            .filter(|scan| scan.is_fresh(endpoint, cache, event_fresh_only))
             .map(Arc::clone);
         if let Some(cloned) = cloned {
             if let Some(entry) = cache.repo_scans.get_mut(&key) {
@@ -478,6 +495,8 @@ fn start_or_join_flight(
     let capture = crate::diagnostics::test_capture_current();
     #[cfg(test)]
     let after_native_list = super::take_after_native_list();
+    #[cfg(test)]
+    let request_trace = crate::worktrees::fence_test_trace::REQUEST.try_with(Clone::clone).ok();
     let handle = tokio::spawn(async move {
         let mut task_guard =
             RepoTaskGuard { cache: Arc::clone(&cache_clone), key: key_owned.clone(), id: flight_id, committed: false };
@@ -495,9 +514,14 @@ fn start_or_join_flight(
         );
         let fut = async move { if suppressed { crate::diagnostics::suppress(fut).await } else { fut.await } };
         #[cfg(test)]
-        let fut = {
+        let fut = async move {
             let fut = crate::diagnostics::with_test_capture(capture, fut);
-            super::with_after_native_list(after_native_list, fut)
+            let fut = super::with_after_native_list(after_native_list, fut);
+            if let Some(trace) = request_trace {
+                crate::worktrees::fence_test_trace::REQUEST.scope(trace, fut).await
+            } else {
+                fut.await
+            }
         };
         let result = fut.await;
         let scan_duration = scan_started.elapsed();
@@ -544,6 +568,7 @@ pub(in crate::worktrees::inventory) async fn acquire_repo_scan(
     config: &config::EffectiveConfig,
     deadline: tokio::time::Instant,
     force_fresh: bool,
+    event_fresh_only: bool,
     phases: &mut ScanPhases,
 ) -> Result<Arc<SharedRepoScan>, RepoFlightError> {
     let kind = RepoScanKind::from_read(read);
@@ -555,7 +580,7 @@ pub(in crate::worktrees::inventory) async fn acquire_repo_scan(
             None
         } else {
             let mut cache = ctx.cache.lock().unwrap();
-            find_fresh_repo_scan(&mut cache, ctx.native(), w.id, local, kind, endpoint)
+            find_fresh_repo_scan(&mut cache, ctx.native(), w.id, local, kind, endpoint, event_fresh_only)
         };
         if let Some((hit_key, hit)) = candidate {
             let cfg_check = hit.config.clone();
@@ -598,7 +623,6 @@ pub(in crate::worktrees::inventory) async fn acquire_repo_scan(
                 Some(act) => act,
                 None => {
                     evict_repo_scans_if_full(&mut cache, &key);
-                    let blocking_reset = cache.blocking_reset;
                     let entry = cache.repo_scans.entry(key.clone()).or_insert_with(|| RepoScanEntry::new(w.id));
                     entry.owners.insert(w.id);
                     ctx.set_blocking_reset_snapshot(blocking_reset);
@@ -640,7 +664,21 @@ pub(in crate::worktrees::inventory) async fn acquire_repo_scan(
                         return Ok(scan);
                     }
                     Some(Err(err)) => return Err(err),
-                    None => continue,
+                    None => {
+                        let fenced = {
+                            let cache = ctx.cache.lock().unwrap();
+                            ctx.is_fenced_by_blocking_reset(&cache)
+                        };
+                        if fenced {
+                            return Err((
+                                (axum::http::StatusCode::BAD_GATEWAY, serde_json::json!({}), true),
+                                Some(endpoint.clone()),
+                                ctx.observed_epoch(),
+                                started.elapsed(),
+                            ));
+                        }
+                        continue;
+                    }
                 }
             }
         }

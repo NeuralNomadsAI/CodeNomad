@@ -37,7 +37,7 @@ fn adaptive_ttl_backoff_and_event_fresh_scale_within_bounds() {
 }
 
 #[tokio::test]
-async fn shared_repo_scan_coalesces_workspaces_and_reuses_discovery_for_registered_and_sse() {
+async fn shared_repo_scan_coalesces_workspaces_and_reuses_discovery_for_sse() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("inv-repo-shared").await;
     let wt_a = h.add_linked("wt-a").await;
@@ -54,23 +54,15 @@ async fn shared_repo_scan_coalesces_workspaces_and_reuses_discovery_for_register
     let f1 = tokio::spawn(async move { http_read(&app1, &w1, ReadMode::Validated).await });
     h.native.gate.wait_entered().await;
     let f2 = tokio::spawn(async move { http_read(&app2, &w2, ReadMode::Validated).await });
-    let f3 = tokio::spawn(async move { http_read(&app3, &w3, ReadMode::Registered).await });
+    let f3 = tokio::spawn(async move { http_read(&app3, &w3, ReadMode::Validated).await });
     wait_for("repo waiters coalesced", || {
-        h.app.linked_events.lock().unwrap().repo_scans.values().any(|e| e.loading.is_some())
-            && h.app
-                .linked_events
-                .lock()
-                .unwrap()
-                .http_entries
-                .get(&(ws_a.id, HttpLane::Discovery))
-                .is_some_and(|e| e.loading.is_some())
-            && h.app
-                .linked_events
-                .lock()
-                .unwrap()
-                .http_entries
-                .get(&(ws_b.id, HttpLane::Registered))
-                .is_some_and(|e| e.loading.is_some())
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .repo_scans
+            .values()
+            .any(|e| e.loading.as_ref().is_some_and(|f| f.waiters() >= 3))
     })
     .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
@@ -92,6 +84,8 @@ async fn shared_repo_scan_coalesces_workspaces_and_reuses_discovery_for_register
     );
     let sse = event_catalogue(&h.app, &h.ws).await.expect("SSE catalogue");
     assert_eq!(sse.trees.len(), 3);
+    let sse_b = event_catalogue(&h.app, &ws_b).await.expect("SSE sibling catalogue");
+    assert_eq!(sse_b.trees.len(), 3);
     assert_eq!(h.refreshes(), 1);
     assert_eq!(h.gets(), 1);
 
@@ -103,12 +97,31 @@ async fn shared_repo_scan_coalesces_workspaces_and_reuses_discovery_for_register
     assert_eq!(h.refreshes(), 1);
     assert_eq!(h.gets(), 1);
 
-    // Registered lane on the root workspace reuses the fresh Discovery entry directly.
-    let reg = http_read(&h.app, &h.ws, ReadMode::Registered).await.unwrap();
-    assert!(reg.from_cache);
-    assert!(!reg.registered_only);
-    assert_eq!(h.refreshes(), 1);
-    assert_eq!(h.gets(), 1);
+    // Registered lane keeps its own repository scan and coalesces concurrent sibling workspaces.
+    h.native.post_get_gate.arm();
+    let (ar1, wr1) = (h.app.clone(), h.ws.clone());
+    let (ar2, wr2) = (h.app.clone(), ws_b.clone());
+    let reg1 = tokio::spawn(async move { http_read(&ar1, &wr1, ReadMode::Registered).await });
+    h.native.post_get_gate.wait_entered().await;
+    let reg2 = tokio::spawn(async move { http_read(&ar2, &wr2, ReadMode::Registered).await });
+    wait_for("registered repo waiters coalesced", || {
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .repo_scans
+            .iter()
+            .any(|(k, e)| k.kind == RepoScanKind::Registered && e.loading.as_ref().is_some_and(|f| f.waiters() >= 2))
+    })
+    .await;
+    h.native.post_get_gate.open();
+    let reg1 = reg1.await.unwrap().unwrap();
+    let reg2 = reg2.await.unwrap().unwrap();
+    assert_eq!(reg1.snapshot.catalogue().unwrap().trees.len(), 3);
+    assert_eq!(reg2.snapshot.catalogue().unwrap().trees.len(), 3);
+    assert!(reg1.registered_only && reg2.registered_only);
+    assert_eq!(h.refreshes(), 1, "Registered lane must not trigger discovery refresh");
+    assert_eq!(h.gets(), 2, "concurrent Registered reads must share one GET /api/worktree");
 
     // Cold Discovery with a warm Registered entry returns the Registered snapshot immediately
     // for Cached display reads and schedules at most one background Discovery refresh.
@@ -224,9 +237,9 @@ async fn repo_waiter_cancellation_keeps_flight_for_sibling_and_aborts_when_last_
             .linked_events
             .lock()
             .unwrap()
-            .http_entries
-            .get(&(ws_a.id, HttpLane::Discovery))
-            .is_some_and(|e| e.loading.is_some())
+            .repo_scans
+            .values()
+            .any(|e| e.loading.as_ref().is_some_and(|f| f.waiters() >= 2))
     })
     .await;
     leader.abort();

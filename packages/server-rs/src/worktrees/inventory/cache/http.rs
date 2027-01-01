@@ -4,7 +4,7 @@ use super::super::{
 use super::http_scan::{HttpScanOutcome, run_http_scan};
 use super::{
     AuthorityObservation, CachedError, CachedHttp, CachedRootProof, HttpEntry, HttpFlight, HttpFlightResult, HttpKey,
-    HttpLane, HttpRead, HttpScanSuccess, HttpSnapshot, ReadMode, RefreshFlight, adaptive_retry_backoff,
+    HttpLane, HttpRead, HttpScanSuccess, HttpSnapshot, ReadMode, RefreshFlight, RepoScanKind, adaptive_retry_backoff,
     reusable_root_proof_for_repo,
 };
 use crate::{App, Error, Shared, Workspace, error};
@@ -101,11 +101,25 @@ fn finish_http_scan(
                 latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint != fingerprint);
             let older_same_authority =
                 latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint == fingerprint);
+            let current_kind =
+                if key.1 == HttpLane::Discovery { RepoScanKind::Discovery } else { RepoScanKind::Registered };
             if !owns_flight
                 || overtaken_with_change
                 || !endpoint_current
                 || !cache.valid_since(epoch, effective_epoch, snapshot.project())
             {
+                if overtaken_with_change && let HttpSnapshot::Git(cat) = &snapshot {
+                    for (rk, entry) in cache.repo_scans.iter_mut() {
+                        if rk.kind == current_kind
+                            && entry
+                                .value
+                                .as_ref()
+                                .is_some_and(|v| v.observation == cat.observation && v.project == cat.project)
+                        {
+                            entry.expired = true;
+                        }
+                    }
+                }
                 if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                     entry.loading = None;
                     entry.pending_refreshed_on_miss = false;
@@ -123,12 +137,27 @@ fn finish_http_scan(
                     cache.invalidate_sse_for_http_change(w.id, endpoint.as_ref(), &snapshot);
                 }
                 let other_lane = if key.1 == HttpLane::Discovery { HttpLane::Registered } else { HttpLane::Discovery };
+                let mut other_lane_differed = false;
                 if let Some(entry) = cache.http_entries.get_mut(&(w.id, other_lane))
                     && entry.value.as_ref().is_some_and(|previous| !previous.same_authority(&snapshot))
                 {
                     // Retain the last display data, but do not authorize a
                     // registration the newer native list no longer contains.
                     entry.expired = true;
+                    other_lane_differed = true;
+                }
+                if (authority_changed || other_lane_differed)
+                    && let HttpSnapshot::Git(cat) = &snapshot
+                {
+                    for (rk, entry) in cache.repo_scans.iter_mut() {
+                        if rk.kind != current_kind
+                            && entry.value.as_ref().is_some_and(|v| {
+                                v.project == cat.project && v.main.root == cat.main && v.observation <= cat.observation
+                            })
+                        {
+                            entry.expired = true;
+                        }
+                    }
                 }
                 // A non-Git answer overtaken by a project event may predate the `git init` behind it.
                 let overtaken = snapshot.project().is_none() && cache.changed.values().any(|&at| at > effective_epoch);
@@ -233,11 +262,9 @@ fn spawn_background_discovery_refresh(app: &Shared, w: &Workspace, epoch: u64, c
     let capture = crate::diagnostics::test_capture_current();
     let task = crate::diagnostics::suppress(async move {
         let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
-        let ctx = ScanContext::from_app(&shared, w_owned.id).with_refresh_flight(RefreshFlight {
-            key,
-            id: flight_id,
-            start_epoch: epoch,
-        });
+        let ctx = ScanContext::from_app(&shared, w_owned.id)
+            .with_http_start_epoch(epoch)
+            .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
         let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None, cached_proof, false).await;
         guard.committed = true;
         let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, scan_ceiling, outcome);
@@ -429,33 +456,7 @@ async fn http_read_core(
             let epoch = cache.stamp();
             let now = Instant::now();
             let mut verified_hit = None;
-            let disc_key = (w.id, HttpLane::Discovery);
-            let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
-            if mode == ReadMode::Registered
-                && let Some(entry) = cache.http_entries.get(&disc_key)
-                && let Some(val) = &entry.value
-                && !entry.expired
-                && !entry.require_validation
-                && entry.at.elapsed() < entry.ttl
-                && entry.ceiling.as_ref() == Some(&scan_ceiling)
-                && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
-                && pinned_endpoint.is_none_or(|ep| entry.endpoint.as_ref().is_none_or(|cur| Arc::ptr_eq(cur, ep)))
-            {
-                let hit = CachedHttp {
-                    snapshot: val.clone(),
-                    from_cache: true,
-                    refreshed_on_miss: entry.refreshed_on_miss,
-                    generation: entry.generation,
-                    registered_only: false,
-                    git_probed: None,
-                };
-                if !matches!(hit.snapshot, HttpSnapshot::Git(_)) {
-                    return Ok(hit);
-                }
-                verified_hit = Some((hit, disc_key, false));
-            }
-            if verified_hit.is_none()
-                && let Some(entry) = cache.http_entries.get(&key)
+            if let Some(entry) = cache.http_entries.get(&key)
                 && let Some(val) = &entry.value
                 && pinned_endpoint.is_none_or(|ep| entry.endpoint.as_ref().is_none_or(|cur| Arc::ptr_eq(cur, ep)))
             {
@@ -696,7 +697,7 @@ async fn http_read_core(
             }
             Step::RunInline { flight_id, epoch, done, scan_ceiling, cached_proof } => {
                 let mut guard = HttpFlightGuard { app, key, flight_id, committed: false };
-                let mut ctx = ScanContext::from_app(app, w.id);
+                let mut ctx = ScanContext::from_app(app, w.id).with_http_start_epoch(epoch);
                 if key.1 == HttpLane::Discovery {
                     ctx = ctx.with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
                 }
