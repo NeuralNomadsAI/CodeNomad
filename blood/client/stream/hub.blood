@@ -197,6 +197,9 @@ priv fn Hub.stop_if_alone(mut h: Hub, i: u64) {
 
 pub fn Hub.should_stop(h: Hub, stream: u64) -> bool { if h.at(stream) is .Some(i) { h.streams[i].stopping } else { true } }
 
+/// Nobody listens to it any more.
+pub fn Hub.is_deserted(h: Hub, stream: u64) -> bool { if h.at(stream) is .Some(i) { h.streams[i].wires.is_empty() } else { true } }
+
 /// The server accepted the stream. `false`: nobody wants it any more.
 pub fn Hub.opened(mut h: Hub, stream: u64) -> bool {
     let .Some(i) = h.at(stream) else { return false }

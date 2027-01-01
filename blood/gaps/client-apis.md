@@ -1,2 +1,2 @@
-- `cn.client.settings.watch` gathers what to reread from stream items; opening the preferences stream, reconnecting with `backoff_ms`, the ping reply and server re-attestation wait for the stream driver.
+- `cn.client.settings.watch` gathers what to reread from stream items; opening the preferences stream, and reconnecting with `backoff_ms` wait for a loop over `stream.Live`, which answers pings and checks the server.
 - Markdown pictures: the source policy and size bounds are ported (`cn.client.images`); the credential-free fetch (15 s, 5 `http(s)` redirects, size cap), reading dimensions from encoded bytes and the Web playback and download URLs of media files are not.

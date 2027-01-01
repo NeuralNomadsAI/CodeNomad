@@ -1,0 +1,95 @@
+/// Knowing which server answers, without a network: rules in a table, then `attest` on a stub.
+namespace cn.client
+
+priv fn said(id: str, capabilities: Vec<str>) -> Option<ServerMeta> { .Some(ServerMeta { id: id.clone(), capabilities: capabilities.clone(), platform: .Some("linux") }) }
+
+/// A server checked once, its stream open.
+priv fn checked() -> Identity {
+    let i = Identity {}
+    let p = i.probe()
+    let _ = i.observe(p, said("a", ["x"]))
+    i.linked(.Open)
+    i
+}
+
+test "a check holds until the stream ends, and a late answer changes nothing" {
+    let i = checked()
+    assert i.supports_now("x") && i.platform() == .Some("linux") && !i.needs_check()
+    let before = i.probe()
+    i.linked(.Ended(false))
+    assert i.is_revoked() && i.needs_check() && !i.supports_now("x") && i.supports("x") && i.platform().is_none()
+    assert !i.observe(before, .None) && !i.observe(before, said("b", [])) && !i.mismatch && !i.observe(before, said("a", ["x"])) && i.needs_check()
+    // Answers in the wrong order: the last question wins, and an older refusal can't undo it.
+    let (old, new) = (i.probe(), i.probe())
+    assert i.observe(new, said("a", ["y"])) && i.observe(old, said("a", ["x"])) && i.supports_now("y") && !i.supports("x")
+    assert !i.observe(old, .None) && !i.observe(old, said("b", [])) && !i.mismatch && !i.needs_check()
+    // The latest refusal does, and another server for good.
+    let p = i.probe()
+    assert !i.observe(p, .None) && i.is_revoked() && i.id == .Some("a")
+    let q = i.probe()
+    assert !i.observe(q, said("b", ["y"])) && i.mismatch && !i.supports("y")
+    let r = i.probe()
+    assert !i.observe(r, said("a", ["y"])) && i.mismatch
+}
+
+test "an outage counts once, however long the server stays away" {
+    let i = checked()
+    assert i.outages == 0 && !i.is_unchecked()
+    i.linked(.Ended(true))
+    assert i.outages == 1 && i.is_unchecked()
+    i.linked(.Connecting)
+    let first = i.outages
+    for _ in 0..3 { i.linked(.Ended(true)); i.linked(.Connecting) }
+    assert i.outages == first
+    let p = i.probe()
+    assert i.observe(p, said("a", [])) && !i.is_unchecked()
+    i.linked(.Open)
+    i.linked(.Ended(true))
+    assert i.outages > first && i.is_unchecked()
+    // The first stream of an address isn't a return.
+    let fresh = Identity {}
+    let _ = fresh.probe()
+    fresh.linked(.Connecting)
+    assert fresh.outages == 0
+}
+
+test "the same server is recognised through another connection" {
+    let (a, b) = (checked(), checked())
+    a.linked(.Ended(true))
+    assert a.same_server(b) && !b.same_server(a) && !Identity {}.same_server(b)
+    let p = b.probe()
+    let _ = b.observe(p, said("other", []))
+    assert !a.same_server(b)
+}
+
+priv fn answer(id: str, more: str) -> str { "{\"apiContract\":1,\"serverId\":\"$id\",\"capabilities\":[\"integrations\"]$more}" }
+
+test "a check asks the server, and refuses another one at the same address" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?
+        // A saved server answers through the same connection: each keeps its own identity.
+        let base = "${b.base}api/backends/s/"
+        let saved = Backend { base: base.clone(), relay: .Some(Relay { base: base.clone(), proof: "p" }), ..b.clone() }
+        http.ClientStubCtrl.on_get("/api/meta", 200, answer("a", ",\"system\":{\"platform\":\"win32\"}"))
+        http.ClientStubCtrl.on_get("/api/backends/s/api/meta", 200, answer("s", ""))
+        assert attest(b)?.0 == "a" && attest(saved)?.0 == "s"
+        assert Known.identity(b).platform() == .Some("win32") && Known.identity(saved).platform().is_none()
+        assert Known.identity(b).supports("integrations") && Known.identity(saved).id == .Some("s")
+        // Busy says nothing of who answers; a refusal or nonsense does.
+        for (status, body, revoked) in [(503u16, "{}", false), (429, "{}", false), (403, "{}", true), (200, "{\"serverId\":\"a\"}", true)] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/api/meta", 200, answer("a", ""))
+            let _ = attest(b)?
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/api/meta", status, body)
+            assert (try attest(b)) is .Err(_)
+            assert Known.identity(b).is_revoked() == revoked
+        }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/api/meta", 200, answer("b", ""))
+        let _ = Known.probe(b)
+        assert (try attest(b)) is .Err(.Invalid { why: "server identity changed" }) && Known.identity(b).mismatch
+        Api.forget(b)
+        assert Known.identity(b).id.is_none()
+    }
+}

@@ -64,7 +64,7 @@ pub fn Live.connect(l: Live, id: u64, b: cn.client.Backend) -> Option<bool> {
 }
 
 /// Runs the streams until the task is cancelled or `Live.stop`. One task of the application does this.
-pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     scope {
         let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
@@ -79,7 +79,7 @@ pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.
 
 pub fn Live.stop(l: Live) { std.sync.Channel.close(l.jobs) }
 
-priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let .Some(b) = l.targets.with({ mut t => t.remove(stream) }) else { return () }
     let job = Job { stream, b }
     let seen = std.sync.Mutex.new(Stamp.now())
@@ -90,6 +90,7 @@ priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing
         l.watch(job.stream, seen),
         l.answer(job, seen, pings),
     }
+    cn.client.Known.linked(job.b, .Ended(!l.with({ mut h => h.is_deserted(job.stream) })))
     l.with { mut h => h.finish(job.stream, false) }
     l.bells.forget(job.stream)
     std.sync.Channel.release(move pings)
@@ -126,9 +127,22 @@ priv fn Live.answer(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.s
 /// The server doesn't know this client any more: starting again changes nothing.
 pub fn refuses(e: cn.client.Error) -> bool { e.is_unauthorized() || e is .PinMismatch }
 
+/// An address checked once is checked again before its stream opens: another server may answer now.
+priv fn Live.vouch(l: Live, job: Job) -> bool needs { cn.client.Api, cn.client.Known } {
+    if !cn.client.Known.identity(job.b).is_tracked() { return true }
+    cn.client.Known.linked(job.b, .Connecting)
+    let _ = cn.client.attest(job.b) catch { e => {
+        let pin = job.b.relay.is_some() && e.status() == 502 && e.message() == .Some("tls_pin_mismatch")
+        if pin || refuses(e) { l.with { mut h => h.abort(job.stream, true) } }
+        return false
+    } }
+    true
+}
+
 /// Reads the stream, in a TLS scope of its own when the server is known by its certificate.
 priv fn Live.reach(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
-    needs { cn.client.Outgoing, cn.client.Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if !l.vouch(job) { return () }
     let pin = cn.client.Pins.pin_of(job.b.conn)
     if pin.is_none() { l.read(job, seen, pings, false); return () }
     provide { cn.tls.Live(cn.client.tls_pin(pin)), std.sys.TlsRoots.Empty, http.Client.Reactor(cn.client.REACH) } {
@@ -138,7 +152,7 @@ priv fn Live.reach(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sy
 }
 
 priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>, pinned: bool)
-    needs { cn.client.Outgoing, http.Client, std.sys.Clock } {
+    needs { cn.client.Outgoing, cn.client.Known, http.Client, std.sys.Clock } {
     let r = cn.client.get("api/events").query("clientId", job.b.client_id).query("connectionId", "${job.stream}").query("userFiles", "reference-v1")
     let q = cn.client.Outgoing.prepare(job.b, r.max(std.u64.MAX)) catch { _ => return () }
     q = q.with_timeout(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 0, idle_ms: 0 })
@@ -152,6 +166,7 @@ priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.syn
     if status != 200 || !(headers.get("content-type") ?? "").starts_with("text/event-stream") { return () }
     seen.with { mut x => x = Stamp.now() }
     if !l.with({ mut h => h.opened(job.stream) }) { return () }
+    cn.client.Known.linked(job.b, .Open)
     let parser = Parser.new(FRAME_LIMIT)
     loop {
         let chunk = http.Client.read_body(mut body, 65536) catch { _ => return () }

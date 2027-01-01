@@ -29,13 +29,15 @@ priv struct Conn {
     /// `Origin` and `User-Agent`, for servers other than this computer's.
     remote: bool
     pin: Option<ServerPin> = .None
+    /// By base address: the server itself, and those it relays.
+    servers: Map<str, Identity> = Map.new<str, Identity>()
 }
 
 priv struct Conns { all: Vec<Conn> = [] }
 
 priv fn Conns.index(c: Conns, id: u64) -> Option<u64> { c.all.find_index { x => x.id == id } }
 
-pub layer Api.Live: Api, Outgoing, Pins needs { http.Client, std.sys.Clock, std.sys.Random } {
+pub layer Api.Live: Api, Outgoing, Pins, Known needs { http.Client, std.sys.Clock, std.sys.Random } {
     let conns: std.sync.Mutex<Conns> = std.sync.Mutex.new(Conns {})
     let doors: Doors = Doors.new()
     defer close_doors(move doors)
@@ -57,6 +59,10 @@ pub layer Api.Live: Api, Outgoing, Pins needs { http.Client, std.sys.Clock, std.
     fn answer(errand: u64, move answer: std.Result<http.ClientResponse, http.ClientError>) { doors.answer(errand, answer) }
     fn send(b: Backend, r: Request) -> Reply fails { Error } { send_live(conns, doors, b, r)? }
     fn prepare(b: Backend, r: Request) -> http.ClientRequest fails { Error } { wire(conns, b, r, now_secs())? }
+    fn identity(b: Backend) -> Identity { conns.with { mut c => c.known(b) } }
+    fn probe(b: Backend) -> Probe { conns.with { mut c => let i = c.known(b); let p = i.probe(); c.keep(b, i); p } }
+    fn observe(b: Backend, p: Probe, meta: Option<ServerMeta>) -> bool { conns.with { mut c => let i = c.known(b); let kept = i.observe(p, meta); c.keep(b, i); kept } }
+    fn linked(b: Backend, now: Link) { conns.with { mut c => let i = c.known(b); i.linked(now); c.keep(b, i) } }
     fn set_cookie(b: Backend, cookie: str) fails { Error } {
         let now = now_secs()
         conns.with { mut c =>
@@ -78,6 +84,12 @@ pub layer Api.Live: Api, Outgoing, Pins needs { http.Client, std.sys.Clock, std.
 }
 
 priv fn pin_in(c: Conns, conn: u64) -> Option<ServerPin> { if c.index(conn) is .Some(i) { c.all[i].pin.clone() } else { .None } }
+
+/// What is known of the server at `b.base`. On a forgotten connection, nothing, and nothing is kept.
+priv fn Conns.known(c: Conns, b: Backend) -> Identity {
+    if c.index(b.conn) is .Some(i) { c.all[i].servers.lookup(b.base) ?? Identity {} } else { Identity {} }
+}
+priv fn Conns.keep(mut c: Conns, b: Backend, i: Identity) { if c.index(b.conn) is .Some(at) { c.all[at].servers.insert(b.base.clone(), i.clone()) } }
 
 priv fn now_secs() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 

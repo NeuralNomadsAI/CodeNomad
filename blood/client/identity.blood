@@ -1,0 +1,152 @@
+/// Which server answers at an address, and whether that is still certain.
+///
+/// Another server may take the address while nothing is connected. What a check learned therefore
+/// holds until the event stream ends; the next stream checks again before it opens.
+namespace cn.client
+
+/// Where a check started: an answer older than what happened since is ignored.
+@derive(Copy, Eq)
+pub struct Probe { pub generation: u64, pub seq: u64, pub outage: u64 }
+
+/// What `api/meta` says of the server.
+pub struct ServerMeta { pub id: str, pub capabilities: Vec<str> = [], pub platform: Option<str> = .None }
+
+/// What happens to the event stream of an address. `lost`: nobody asked it to end.
+@derive(Copy, Eq)
+pub enum Link { Connecting, Open, Ended { lost: bool } }
+
+/// By address, not by connection: a saved server shares the connection of the host relaying it.
+pub shareable service Known {
+    fn identity(b: Backend) -> Identity;
+    fn probe(b: Backend) -> Probe;
+    /// The answer to a check, `.None` if the server refused it. `false`: too late, or another server.
+    fn observe(b: Backend, p: Probe, meta: Option<ServerMeta>) -> bool;
+    fn linked(b: Backend, now: Link);
+}
+
+pub struct Identity {
+    /// The first server checked at this address.
+    pub id: Option<str> = .None
+    /// Another server answered since: nothing it says concerns this one.
+    pub mismatch: bool = false
+    /// Counts the losses of contact. What was read before one may be outdated.
+    pub outages: u64 = 0
+    /// Once checked, an address always has to be.
+    priv tracked: bool = false
+    priv checked_outage: u64 = 0
+    /// What the last check learned holds for one generation.
+    priv generation: u64 = 0
+    priv seen_generation: u64 = 0
+    priv seq: u64 = 0
+    priv seen_seq: u64 = 0
+    priv capabilities: Vec<str> = []
+    priv platform: Option<str> = .None
+    priv open: bool = false
+    priv in_outage: bool = false
+    priv retried: bool = false
+}
+
+pub fn Identity.is_tracked(i: Identity) -> bool { i.tracked }
+
+/// The check doesn't hold any more.
+pub fn Identity.is_revoked(i: Identity) -> bool { i.tracked && i.seen_generation < i.generation }
+
+pub fn Identity.needs_check(i: Identity) -> bool { i.tracked && (i.id.is_none() || i.seen_generation < i.generation) }
+
+/// Contact was lost since the last check.
+pub fn Identity.is_unchecked(i: Identity) -> bool { i.checked_outage < i.outages }
+
+pub fn Identity.supports(i: Identity, capability: str) -> bool { !i.mismatch && i.capabilities.any { c => c == capability } }
+
+/// Like `supports`, for what an older server would get wrong: only while the check holds.
+pub fn Identity.supports_now(i: Identity, capability: str) -> bool { i.supports(capability) && i.seen_generation == i.generation }
+
+/// The server's system, as Node names it: `win32`, `darwin`, `linux`.
+pub fn Identity.platform(i: Identity) -> Option<str> { if i.mismatch || i.seen_generation != i.generation { .None } else { i.platform.clone() } }
+
+/// Whether `next` reaches this server again, maybe through another connection. This one is revoked
+/// as soon as its stream ends: only another server at its address disqualifies it.
+pub fn Identity.same_server(i: Identity, next: Identity) -> bool {
+    !i.mismatch && !next.mismatch && !next.is_revoked() && i.id.is_some() && i.id == next.id
+}
+
+pub fn Identity.probe(mut i: Identity) -> Probe {
+    i.tracked = true
+    i.seq += 1
+    Probe { generation: i.generation, seq: i.seq, outage: i.outages }
+}
+
+pub fn Identity.observe(mut i: Identity, p: Probe, meta: Option<ServerMeta>) -> bool {
+    if p.generation != i.generation || i.mismatch { return false }
+    let latest = p.seq >= i.seen_seq
+    let .Some(m) = meta else {
+        if latest && i.id.is_some() { i.generation += 1 }
+        return false
+    }
+    if i.id is .Some(known) && known != m.id {
+        if latest { i.mismatch = true; i.generation += 1 }
+        return false
+    }
+    i.checked_outage = std.num.max<u64>(i.checked_outage, p.outage)
+    if !latest { return true }
+    i.id = .Some(m.id.clone())
+    i.seen_generation = p.generation
+    i.seen_seq = p.seq
+    i.capabilities = m.capabilities.clone()
+    i.platform = if m.platform is .Some(os) && is_plain(os) { .Some(os.clone()) } else { .None }
+    true
+}
+
+priv fn is_plain(os: str) -> bool {
+    for i in 0..os.len() { if os.byte(i) <= 32 || os.byte(i) >= 127 { return false } }
+    !os.is_empty() && os.len() <= 64
+}
+
+pub fn Identity.linked(mut i: Identity, now: Link) {
+    match now {
+        // The first try after an end, not those which follow while the server stays away.
+        .Connecting => if !i.open && !i.retried { i.retried = true; if i.generation > 0 { i.outages += 1 } },
+        .Open => { i.open = true; i.in_outage = false; i.retried = false },
+        .Ended { lost } => {
+            let was_open = std.mem.replace(mut i.open, false)
+            if was_open { i.generation += 1 }
+            if lost && (was_open || !i.in_outage) { i.outages += 1; i.in_outage = true }
+        },
+    }
+}
+
+priv fn meta_of(v: std.json.Value) -> ServerMeta fails { Error } {
+    let capabilities: Vec<str> = []
+    if v.get_view("capabilities") is .Some(list) && list.is_array() {
+        for i in 0..list.len() { if list.at_view(i) is .Some(x) && x.as_str_view() is .Some(s) { capabilities.push(s.to_owned()) } }
+    }
+    let platform: Option<str> = if str_at(v, "system.platform") is .Some(p) { .Some(p.to_owned()) } else { .None }
+    ServerMeta { id: cn.client.catalog.server_id(v)?, capabilities, platform }
+}
+
+/// Checks which server answers and remembers it. Returns its identity and all of `api/meta`.
+/// Fails if it isn't the server checked first.
+pub fn attest(b: Backend) -> (str, std.json.Value) needs { Api, Known } fails { Error } {
+    for _ in 0..4 {
+        let p = Known.probe(b)
+        let (meta, v) = read_meta(b) catch { e => {
+            // Busy or unreachable says nothing of who it is.
+            let silent = e is .Offline { .. } || e is .NotSent { .. } || e is .Timeout || e is .Cancelled || e is .PinMismatch
+                || e.status() >= 500 || e.status() == 408 || e.status() == 429
+            if !silent { let _ = Known.observe(b, p, .None) }
+            fail e
+        } }
+        let kept = Known.observe(b, p, .Some(meta.clone()))
+        let now = Known.identity(b)
+        if now.mismatch || (now.id is .Some(id) && id != meta.id) { fail invalid("server identity changed") }
+        if kept { return (meta.id.clone(), v) }
+        // A stream which ended because nobody listened any more changes nothing: check again.
+        if now.outages != p.outage { break }
+    }
+    fail .Offline("transport changed during server attestation")
+}
+
+priv fn read_meta(b: Backend) -> (ServerMeta, std.json.Value) needs { Api } fails { Error } {
+    let v = ask_json(b, get("api/meta").header("Cache-Control", "no-store"))?
+    (meta_of(v)?, v)
+}

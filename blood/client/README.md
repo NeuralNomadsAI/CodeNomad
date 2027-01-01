@@ -43,6 +43,13 @@ for e in desk.take() { ... }                                                    
 - `Event.Ended` is followed only by the `Sent` still awaited. Keep `run` going until it returns.
 - `reader.blood` and `events.blood` decide, `talk.blood` adds the stream and the commands: none has a clock, a task or a request. Test them with `recovery/bench_tests.blood`.
 
+## Which server answers
+
+Call `attest(b)` once signed in: it returns the server's identity and all of `api/meta`. From then on, event streams of that address check again before they open, and stay closed if another server answers.
+
+- `Known.identity(b)` tells what is known without a request: `id`, `mismatch`, `supports(capability)`, `platform()`, `same_server(next)`.
+- Before a write, `is_revoked()` or `is_unchecked()` ask for a new `attest(b)`. Key what is kept between runs on `id`, not on the address.
+
 ## HTTPS and paired servers
 
 `main` provides, once for the application:

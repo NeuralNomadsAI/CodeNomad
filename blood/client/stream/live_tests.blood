@@ -8,6 +8,10 @@ priv struct Seen {
     left: u64 = 0
     pongs: Vec<str> = []
     pong_status: u16 = 200
+    /// The server's identity.
+    name: str = "a"
+    /// The client checked it before its first stream.
+    checked: bool = false
     stream_status: u16 = 200
     /// Sent on each stream once it is open, piece by piece.
     script: Vec<str> = []
@@ -65,6 +69,9 @@ priv fn answer_one(move fd: std.os.Fd, seen: std.sync.Mutex<Seen>) needs { std.s
                 seen.with { mut s => s.left += 1 }
             }
         }
+    } else if text.starts_with("GET /api/meta ") {
+        let body = "{\"apiContract\":1,\"serverId\":\"${seen.with { mut s => s.name.clone() }}\"}"
+        say(fd, "HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")
     } else if text.starts_with("POST /api/client-connections/pong ") {
         let status = seen.with { mut s => s.pongs.push(text.clone()); s.pong_status }
         say(fd, "HTTP/1.1 $status Pong\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -111,6 +118,7 @@ priv fn with_server(move first: Seen, check: |Live, cn.client.Backend, std.sync.
         let calls = std.sync.Channel.unbounded<std.os.Fd>()
         let live = Live.new()
         defer live.close()
+        let checked = seen.with { mut s => s.checked }
         let b = cn.client.Api.open("http://127.0.0.1:$port") ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
         scope {
             // One task accepts: several on one listener can't all be cancelled (blood/gaps/client-stream.md).
@@ -125,6 +133,7 @@ priv fn with_server(move first: Seen, check: |Live, cn.client.Backend, std.sync.
                 std.tasks.parallel_for(4) { _ => loop { answer_one(calls.recv() catch { _ => break }, seen) } }
             }
             let serving = fork { live.serve() }
+            if checked { let _ = try cn.client.attest(b) }
             check(live, b, seen)
             std.tasks.Task.cancel(move serving)
             std.tasks.Task.cancel(move accepting)
@@ -198,6 +207,20 @@ test "after a sleep a silent stream is dropped at once, a fresh one is kept" {
             Ahead.set(3600)
             live.probe()
             assert hear(live, id, 1) == "closed" && until(seen, 1, 1, 0)
+            live.forget(id)
+        }?
+    }
+}
+
+test "a stream opens again only on the server it knew" {
+    provide { Machine } {
+        with_server(Seen { ends: true, checked: true }) { live, b, seen =>
+            let id = live.listen(.Catalogue, .None)
+            for (name, said, streams) in [("a", "opened closed", 1u64), ("a", "opened closed", 2), ("b", "closed", 2), ("a", "closed", 2)] {
+                seen.with { mut s => s.name = name.clone() }
+                while live.connect(id, b).is_none() { live.wait(id, 50) }
+                assert hear(live, id, said.split(" ").len()) == said && seen.with({ mut s => s.streams }) == streams
+            }
             live.forget(id)
         }?
     }

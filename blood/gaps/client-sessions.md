@@ -4,4 +4,4 @@
 - Rename, archive and delete update no cached session tree (`http/session_cache.rs`, see `client-catalog.md`): the caller reads again.
 - Blank-session cleanup has no cancel handle: cancel the task running it. Not verified that this drops a request in flight.
 - Its three middle reads run one after another, so a silent server takes up to three timeouts instead of one.
-- No server attestation: instructions and goals don't refuse a server whose identity changed.
+- Instructions and goals don't refuse a server whose identity changed: they don't ask `Known.identity(b)` yet.

@@ -1,2 +1,2 @@
-- Provider accounts: `api/meta` is read at each catalog load to know the server's capabilities, because `Api` keeps no attested identity yet; an attestation in `cn.client` would remove the request.
+- Provider accounts: `api/meta` is read at each catalog load to know the server's capabilities, though `Known.identity(b).supports("integrations")` now tells it without a request once the server was attested.
 - Missions: `change_mission_profile` and `set_mission_profile_role` are not ported, nothing in CodeNomad calls them.
