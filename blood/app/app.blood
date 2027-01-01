@@ -51,6 +51,8 @@ pub struct SystemToast { pub id: u64, pub title: str, pub body: str }
 pub enum Msg {
     In { tab: u64, msg: AreaMsg }
     Event { event: Event }
+    /// The desktop changed its appearance.
+    Look { look: cn.host.look.Look }
     SelectTab { win: u64, tab: u64 }
     CloseTab { tab: u64 }
     MoveTab { tab: u64, to: u64 }
@@ -128,6 +130,10 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)
+        .Look { look } => {
+            a.cx.look = look
+            restyle(mut a)
+        }
         .SelectTab { win, tab } => if a.win_at(win) is .Some(w) {
             a.wins[w].tab = tab
             a.wins[w].popups.clear()
@@ -423,7 +429,7 @@ priv fn settle(mut a: App, tab: u64, area: Area, move out: Fx<Msg, Work>, mut cm
 }
 
 priv fn restyle(mut a: App) {
-    a.cx.theme = cn.app.settings.appearance.theme(a.cx.prefs, a.cx.appearance, a.cx.theme.touch)
+    a.cx.theme = cn.app.settings.appearance.theme(a.cx.prefs, a.cx.appearance, a.cx.look, a.cx.theme.touch)
 }
 
 priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {

@@ -61,6 +61,14 @@ test "a narrow window picks its section from a list; closing it closes the windo
     assert r.app.wins.len() == 1 && !r.app.own.settings.shown
 }
 
+test "system and auto follow the desktop, and a choice overrides it" {
+    let bright = cn.host.look.Look { dark: false, contrast: true }
+    let followed = cn.app.settings.appearance.theme(.Null, .Null, bright, false)
+    assert !followed.dark && followed.high_contrast
+    let chosen = cn.app.settings.appearance.theme(doc(r#"{"highContrast":"off"}"#), doc(r#"{"mode":"dark"}"#), bright, false)
+    assert chosen.dark && !chosen.high_contrast
+}
+
 test "the first notification choice writes the whole table, so the older flags keep applying to the rest" {
     let old = doc(r#"{"notifyOnIdle":false}"#)
     let patch = cn.app.settings.notifications.route_patch(old, .Copy, .Screen, false)

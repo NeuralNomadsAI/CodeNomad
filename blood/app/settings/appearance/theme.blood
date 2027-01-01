@@ -1,10 +1,12 @@
 /// The application's look, from what the user saved.
 namespace cn.app.settings.appearance
 
-/// `system` and `auto` have nothing to follow yet (gaps/settings.md): dark, and the normal contrast.
 pub fn mode(appearance: std.json.Value) -> str { cn.client.str_at(appearance, "mode") ?? "system" }
 
-pub fn dark(appearance: std.json.Value) -> bool { mode(appearance) != "light" }
+pub fn dark(appearance: std.json.Value, look: cn.host.look.Look) -> bool {
+    let mode = mode(appearance)
+    mode == "dark" || mode != "light" && look.dark
+}
 
 /// The slot of `appearance.{dark,light}.scheme`.
 priv fn scheme(appearance: std.json.Value, dark: bool) -> std.json.Value {
@@ -24,9 +26,10 @@ pub fn locale(settings: std.json.Value) -> cn.theme.strings.Locale {
     cn.theme.strings.Locale.find(cn.client.str_at(settings, "locale") ?? "") ?? .En
 }
 
-pub fn theme(settings: std.json.Value, appearance: std.json.Value, touch: bool) -> cn.theme.Theme {
-    let dark = dark(appearance)
-    let high = (cn.client.str_at(settings, "highContrast") ?? "auto") == "on"
+pub fn theme(settings: std.json.Value, appearance: std.json.Value, look: cn.host.look.Look, touch: bool) -> cn.theme.Theme {
+    let dark = dark(appearance, look)
+    let contrast = cn.client.str_at(settings, "highContrast") ?? "auto"
+    let high = contrast == "on" || contrast != "off" && look.contrast
     let chosen = scheme(appearance, dark)
     if chosen.get_view("colors") is .Some(v) {
         if v.is_object() && cn.theme.Inputs.from_json(v.to_owned(), false) is .Some(inputs) {

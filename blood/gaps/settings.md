@@ -2,9 +2,9 @@
 - Device tabs of paired devices are hidden and never renamed `deviceName`: there is no device registry yet.
 - `/api/config-files*` is not routed: the folder comes from OpenCode's `/api/path`, which needs the OpenCode client. `save_current` and `live_target` are ready.
 - Notifications: choosing a system notification does not ask the OS for permission (needed on macOS), and a drag does not check several boxes at once. Needs the platform's notification service.
-- Theme "system" and contrast "auto" follow nothing: the window system's preference is not reported, so they mean dark and normal contrast. The system language is not read either.
 - Appearance: custom palettes (editing colors, presets, the 1.x theme selection) and interface fonts are not ported (`ui` takes no font family from the app).
 - Advanced: the environment variables editor is not ported (the `server` document is not read here yet).
 - Behavior and Advanced always change this server's preferences: the server picker's split (permissions, keep awake, respect .gitignore on a remote) is not ported.
 - Shortcuts page: not ported (list, recorder and saved overrides over `app/keys.blood`).
 - Transcript: the preset logic is ported (`cn.app.settings.transcript`) but nothing calls it: the filters popup of the conversation header and the command palette's quick preferences are not ported.
+- Theme "system" and contrast "auto" follow Windows and macOS; on Linux they mean dark and normal contrast (needs the settings portal). The system language is not read.

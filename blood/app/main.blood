@@ -3,7 +3,7 @@
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } {
             // One window per profile, unless an address names the server.
@@ -23,6 +23,7 @@ pub fn main() -> u8 {
                 let streams = fork { bus.live.serve() }
                 let pins = fork { cn.client.serve_pins() }
                 workers.push_linear(fork { toast_clicks(bus) })
+                workers.push_linear(fork { follow_look(bus) })
                 let launches = fork { answer_launches(owner) }
                 let server = fork { if local { start_local(bus) } }
                 let writer = fork { bus.serve_ordered() }
@@ -96,6 +97,19 @@ priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
         awake: cn.app.platform.desktop.awake(local, a.cx.pref_bool("keepComputerAwake", false), working)
         waiting
         label: a.cx.theme.tr("settings.notifications.icon.count").to_owned().replace("{count}", "$waiting")
+    }
+}
+
+/// Says how the desktop looks, then again each time that changes.
+priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, std.sys.Clock } {
+    let said: Option<cn.host.look.Look> = .None
+    while !bus.closed() {
+        let look = cn.host.look.read()
+        if said != .Some(look) {
+            said = .Some(look)
+            bus.say(.Look { look })
+        }
+        std.sys.Clock.sleep(std.time.millis(500))
     }
 }
 

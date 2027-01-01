@@ -1,0 +1,15 @@
+/// The desktop's appearance, which `system` and `auto` settings follow.
+namespace cn.host.look
+
+pub shareable extern service LookSys {
+    fn look() -> u32 = "cnh_look"
+}
+
+@derive(Copy, Eq, Show)
+pub struct Look { dark: bool = true, contrast: bool = false }
+
+/// Reads it now; a caller that must follow changes asks again.
+pub fn read() -> Look needs { LookSys } {
+    let bits = LookSys.look()
+    Look { dark: bits & 1 != 0, contrast: bits & 2 != 0 }
+}

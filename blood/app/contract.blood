@@ -18,6 +18,8 @@ pub struct Cx {
     pub prefs: std.json.Value = .Null
     /// `appearancePreferences` of the server's `ui` state.
     pub appearance: std.json.Value = .Null
+    /// The desktop's own appearance, which `system` and `auto` follow.
+    pub look: cn.host.look.Look = cn.host.look.Look {}
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
     /// The open tabs, set for the notifications area only.

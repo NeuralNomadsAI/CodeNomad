@@ -93,7 +93,7 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         }
         let title = t.tr("settings.appearance.colorScheme.title")
         cn.app.settings.setting(mut v, t, "palette", title) { mut v =>
-            let is_dark = dark(cx.appearance)
+            let is_dark = dark(cx.appearance, cx.look)
             let id = palette(cx.appearance, is_dark)
             let name = label_of(id, is_dark)
             let at = v.scope_id().child("trigger")
@@ -119,7 +119,7 @@ pub fn popup(_s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     }
     if name == "palettes" {
         cn.app.settings.options(mut v, "palettes") { mut v =>
-            let is_dark = dark(cx.appearance)
+            let is_dark = dark(cx.appearance, cx.look)
             let current = palette(cx.appearance, is_dark)
             for p in cn.theme.PALETTES {
                 if p.dark != is_dark { continue }
