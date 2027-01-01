@@ -79,10 +79,10 @@ Between two launches the Mission is `idle`. Suspending its calendar makes it `pa
 ## Continuing an agent
 
 1. Read the latest `idle` message of the conversation, its background jobs, its inbox, its activity, then the latest `idle` message again. Work moves in that direction, so work that escapes one read shows in a later one. A shell command started before the opening of the pass, or marked `persistent`, does not count: a server left running would hold the Mission forever (pause and stop still cancel it). Any other command started since does, as its result continues the agent. Between the end of a job and its result, OpenCode shows neither: the turn can then arrive just before the result, and the agent receives both.
-2. `next_move` answers wait, pause or continue. It pauses when the agent was interrupted, and after five turns in a row that neither started nor settled an attempt. After a failed turn it continues 1, 4, 16 then 64 minutes later, and pauses if that fails too; a started or settled attempt starts this count again. The pass keeps the reason; only the user resumes.
+2. `next_move` answers wait, pause or continue. It pauses when the agent was interrupted, and after five turns in a row that neither started nor settled an attempt. After a failed turn it continues 1, 4, 16 then 64 minutes later, and pauses if that fails too; a started or settled attempt starts this count again. The pass keeps the reason until `resume`, called by the user or by any conversation of the project through `control`, its own coordinator included. The engine never resumes it by itself.
 3. To continue, `prepare_turn` saves the message under an ID derived from the pass and the observed stop. Send it with that ID, then call `confirm_turn`.
 4. After a restart, observe again. If the agent is still at the same stop, the saved turn is sent with the same ID, which OpenCode delivers once. If it moved on, the saved turn is obsolete and the new stop decides.
-5. Pass the stop that calls for a pause to `pause`. When the user resumes, `resume` saves the turn for that stop in the same change, so neither a crash nor a late observation pauses the Mission again.
+5. Pass the stop that calls for a pause to `pause`. `resume` saves the turn for that stop in the same change, so neither a crash nor a late observation pauses the Mission again.
 
 `GET /api/experimental/session/:id/log` returns no past events because OpenCode does not retain them by default; the `idle` messages are durable.
 
