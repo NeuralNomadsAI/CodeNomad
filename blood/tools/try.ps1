@@ -128,14 +128,15 @@ function Start-Side($side, $repository, [string[]] $titles, [string[]] $extra, $
         Get-Content "$($env:XDG_STATE_HOME)\opencode\service.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
     }
     $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$($service.password)")) }
+    # It writes its address before it can answer: on a busy machine that takes seconds.
+    Wait-For 'OpenCode to answer' {
+        try { Invoke-RestMethod "$($service.url.TrimEnd('/'))/api/session" -Headers $auth -TimeoutSec 60 | Out-Null; $true }
+        catch { if ("$($_.ErrorDetails.Message)" -notmatch 'service_starting') { throw } }
+    } | Out-Null
     if ($Fill -and !$suffix) { Fill-Profile @{ TRY_REPO = $repo; TRY_OPENCODE = $service.url.TrimEnd('/'); TRY_AUTH = $auth.Authorization } }
     foreach ($title in $titles) {
         $body = @{ location = @{ directory = $repo }; title = $title } | ConvertTo-Json -Compress
-        # On a busy machine OpenCode can still be starting.
-        Wait-For 'a test session' {
-            try { Invoke-RestMethod "$($service.url.TrimEnd('/'))/api/session" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null; $true }
-            catch { if ("$($_.ErrorDetails.Message)" -notmatch 'service_starting') { throw } }
-        } | Out-Null
+        Invoke-RestMethod "$($service.url.TrimEnd('/'))/api/session" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null
     }
 
     if ($Log -and !$suffix) {
