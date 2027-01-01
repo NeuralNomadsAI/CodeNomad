@@ -227,16 +227,27 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                             // one acquisition is about to use.
                             match revive_login_unit(&lifecycle, &environment, deadline).await {
                                 Some(found) => found,
-                                None => match lifecycle.start_with_env(&environment, deadline).await {
-                                    Ok(found) => found,
-                                    Err(err) => {
-                                        return if is_active_flight(inner, flight_id) {
-                                            Err(Refusal::Failed(err))
-                                        } else {
-                                            Ok(None)
-                                        };
+                                None => {
+                                    // The revival can spend tens of seconds in systemctl and sleeps; a flight
+                                    // superseded or a binary switched during that window must not spawn the
+                                    // old binary.
+                                    if !is_active_flight(inner, flight_id) {
+                                        return Ok(None);
                                     }
-                                },
+                                    if inner.generation.load(Ordering::SeqCst) != generation {
+                                        continue;
+                                    }
+                                    match lifecycle.start_with_env(&environment, deadline).await {
+                                        Ok(found) => found,
+                                        Err(err) => {
+                                            return if is_active_flight(inner, flight_id) {
+                                                Err(Refusal::Failed(err))
+                                            } else {
+                                                Ok(None)
+                                            };
+                                        }
+                                    }
+                                }
                             }
                         }
                         Err(err) => {
@@ -300,30 +311,33 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
 /// The lazy spawn is the moment the server would start OpenCode itself; just before
 /// it, revive a failed login unit (a systemd start-limit lock-out) and adopt the
 /// daemon systemd started — a unit this call started (`Started`) or one already
-/// active but possibly not yet registered (`Registering`). `None` keeps acquisition
-/// on the lazy-spawn path.
+/// active but possibly not yet registered (`Registering`). The whole revival — the
+/// systemctl calls, the settling wait and the discoveries — is bounded by `deadline`;
+/// on timeout it is `None` (a dropped `systemctl` child dies via `kill_on_drop`).
 async fn revive_login_unit(
     lifecycle: &daemon::Lifecycle,
     environment: &[(String, String)],
     deadline: Instant,
 ) -> Option<Endpoint> {
-    match super::login_start::revive_opencode_login(lifecycle, environment).await {
-        super::login_start::LoginUnitRevival::Idle => return None,
-        // A started unit forks before its daemon registers, and a boot-revived
-        // legacy unit is already active; both need the same bounded wait before
-        // a lazy spawn would start a second daemon.
-        _ => {}
-    }
-    // `systemctl start` returns when systemd forks the unit's daemon, before it
-    // registers; give it a bounded head start so acquisition adopts it instead of
-    // racing a lazy spawn that would start a second daemon.
-    for attempt in 0..3 {
-        if attempt > 0 {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::timeout_at(deadline, async {
+        match super::login_start::revive_opencode_login(lifecycle, environment).await {
+            super::login_start::LoginUnitRevival::Idle => return None,
+            // `systemctl start` returns when systemd forks the unit's daemon, before it
+            // registers; give it a bounded head start so acquisition adopts it instead of
+            // racing a lazy spawn that would start a second daemon.
+            _ => {
+                for attempt in 0..3 {
+                    if attempt > 0 {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    if let Some(found) = lifecycle.discover(deadline).await.ok().flatten() {
+                        return Some(found);
+                    }
+                }
+                None
+            }
         }
-        if let Some(found) = lifecycle.discover(deadline).await.ok().flatten() {
-            return Some(found);
-        }
-    }
-    None
+    })
+    .await
+    .unwrap_or(None)
 }
