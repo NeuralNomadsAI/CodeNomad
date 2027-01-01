@@ -75,6 +75,31 @@ uint64_t cnh_files_pick(void) {
     return (uint64_t)(uintptr_t)list;
 }
 
+// Where to save, proposing `name`. The system asks before a file is replaced.
+uint64_t cnh_files_save(const uint8_t *name, size_t len) {
+    wchar_t path[4096] = {0}, ending[32] = {0};
+    if (len && !MultiByteToWideChar(CP_UTF8, 0, (const char *)name, (int)len, path, 4095)) return 0;
+    const wchar_t *dot = wcsrchr(path, L'.');
+    if (dot) wcsncpy(ending, dot + 1, 31);
+    bool com = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+    OPENFILENAMEW o = {.lStructSize = sizeof o, .hwndOwner = (HWND)(intptr_t)cnh_foreground_window(), .lpstrFile = path, .nMaxFile = 4096};
+    o.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    // "*.png\0*.png\0\0": the type box would be empty without it.
+    wchar_t types[72] = {0};
+    if (*ending) {
+        o.lpstrDefExt = ending;
+        wcscpy(types, L"*.");
+        wcscat(types, ending);
+        size_t n = wcslen(types);
+        wcscpy(types + n + 1, types);
+        o.lpstrFilter = types;
+    }
+    Bytes *list = NULL;
+    if (GetSaveFileNameW(&o)) add(&list, path, L"");
+    if (com) CoUninitialize();
+    return (uint64_t)(uintptr_t)list;
+}
+
 // Another program may hold the clipboard for a moment.
 static bool clipboard(void) {
     for (int i = 0; i < 10; i++) {
@@ -153,6 +178,7 @@ uint64_t cnh_clip_png(void) {
 }
 #else
 uint64_t cnh_files_pick(void) { return 0; }
+uint64_t cnh_files_save(const uint8_t *name, size_t len) { return (void)name, (void)len, 0; }
 uint64_t cnh_clip_files(void) { return 0; }
 uint64_t cnh_clip_png(void) { return 0; }
 #endif

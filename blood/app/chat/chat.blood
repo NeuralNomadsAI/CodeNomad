@@ -352,9 +352,13 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
         .Done => ()
         .Act { act } => fx.act(move act)
         .Find { key } => if cn.app.chat.media.find(p.data.talk.rows, key) is .Some(item) {
-            fx.run(.Media { session: p.data.talk.session.clone(), job: .Save { item } })
+            // The dialog stays open as long as the user likes: a thread of its own.
+            fx.follow("save", .Media { session: p.data.talk.session.clone(), job: .Save { item } })
         }
-        .Saved { path } => fx.act(.Notify { text: if path is .Some(at) { at.clone() } else { cx.theme.tr("rune.save_error").to_owned() } })
+        .Unsaved => fx.act(.Notify { text: cx.theme.tr("rune.save_error").to_owned() })
+        .Step { by } => if cn.app.chat.media.neighbour(p.data.talk.rows, s.pictures.showing(), by) is .Some((key, item)) {
+            s.pictures.show(cx.images, p.win, key, item)
+        }
         .Say { message, old } => {
             if old is .Some(id) { fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } }) }
             if p.data.talk.rows.find_index({ m => m.id == message }) is .Some(r) {
@@ -403,7 +407,7 @@ priv fn delete(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, key: str, call
 }
 
 /// Runs on a worker.
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.host.files.FilesSys, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if job is .Delete { session, key, targets } {
         let ok = try { cn.client.message_actions.prune_selected_parts(b.in_session(session, b.directory), targets, { => true })?; true } catch { _ => false }
         tell(.Deleted { session: session.clone(), key: key.clone(), ok })

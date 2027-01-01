@@ -1,11 +1,9 @@
-/// The files of a message: their lines under the text, the viewer, and saving one to Downloads.
+/// The files of a message: their lines under the text, the viewer, and saving one.
 namespace cn.app.chat.media
 
 /// The height of the line of one file. Fixed, so that a picture that arrives moves nothing.
 pub const FILE_H: f32 = 28.0
 const THUMB: f32 = 20.0
-/// Numbered names tried before a save gives up.
-const COPIES: u64 = 100
 
 /// A file of a conversation, as the viewer and a save need it.
 pub struct Item {
@@ -39,6 +37,28 @@ pub fn find(rows: Vec<cn.client.Message>, key: str) -> Option<Item> {
                 _ => ()
             }
         }
+    }
+    .None
+}
+
+/// The picture `by` steps from `key` among those of its message, with its key; none past either end.
+pub fn neighbour(rows: Vec<cn.client.Message>, key: str, by: i64) -> Option<(str, Item)> {
+    for m in rows {
+        if !key.starts_with("${m.id}/") { continue }
+        let all: Vec<str> = []
+        for part in m.parts {
+            match part {
+                .Tool(t) => for i in 0..t.pictures.len() { if t.pictures[i].is_image() { all.push(call_key(m.id, t.id, i)) } }
+                .File(f) => if is_picture(f) { all.push(file_key(m.id, f.id)) }
+                _ => ()
+            }
+        }
+        let .Some(at) = all.find_index({ k => k == key }) else { return .None }
+        let to = at.to_i64() + by
+        if to < 0 || to >= all.len().to_i64() { return .None }
+        let next = all[to.to_u64()].clone()
+        let item = find(rows, next)?
+        return .Some((next, item))
     }
     .None
 }
@@ -105,7 +125,10 @@ pub fn viewer(s: State, images: Images, t: cn.theme.Theme, win: u64, key: str, n
     let stage = if found is .Some(u) && !u.id.is_none() { fit(u.w, u.h, room.w, room.h) } else { ui.Size { w: 240.0, h: 48.0 } }
     // Room for the buttons of the title bar around a small picture.
     let width = std.f32.min(std.f32.max(stage.w + 24.0, 360.0), vp.w - 48.0)
+    let back: i64 = if t.rtl() { 1 } else { -1 }
     v.col("viewer", ui.Box { w: .Fixed(width) }) { mut v =>
+        v.key(.Left, ui.Mods {}, .Step { by: back })
+        v.key(.Right, ui.Mods {}, .Step { by: 0 - back })
         cn.theme.window_header(mut v, t, "header", title, .Close, { mut v =>
             let look = cn.theme.IconButtonLook { side: t.target(26.0) }
             cn.theme.icon_button(mut v, t, "out", t.tr("window.menu.native.zoomOut"), .Minus, cn.theme.IconButtonLook { disabled: zoom <= STEPS[0], ..look }, .Zoom { by: -1 })
@@ -168,41 +191,14 @@ fn is_device(name: str) -> bool {
 
 /// `name` starts with the three letters of `word`.
 fn named(name: str, word: str) -> bool { name.is_char_boundary(3) && std.text.eq_ignore_ascii_case(name[0..3], word) }
-/// `name`, then `name (2)` and so on, before the extension.
-fn numbered(name: str, n: u64) -> str {
-    if n == 1 { return name.clone() }
-    let dot = after(name, 46).len()
-    if dot < name.len() && dot + 1 < name.len() {
-        let at = name.len() - dot - 1
-        "${name[0..at]} ($n)${name[at..name.len()]}"
-    } else { "$name ($n)" }
-}
-/// Writes `bytes` under `dir` as a new file, never over one that is there. Returns its path.
-pub fn write_new(dir: str, name: str, bytes: [u8]) -> Option<str> needs { std.sys.Fs } {
-    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => return .None }
-    for n in 1..COPIES + 1 {
-        let path = cn.app.platform.join(dir, numbered(name, n))
-        let fd: std.os.Fd = try { std.sys.Fs.open(path, .CreateNew)? } catch {
-            std.sys.IoError { kind: .Exists, .. } => continue
-            _ => return .None
-        }
-        let written = try { std.sys.Fs.write_all(fd, bytes)?; true } catch { _ => false }
-        std.sys.Fs.close_quiet(move fd)
-        if written { return .Some(path) }
-        try { std.sys.Fs.remove(path)? } catch { _ => () }
-        return .None
-    }
-    .None
-}
-
-/// Fetches `item` and writes it to the Downloads folder.
-fn save(b: Option<cn.client.Backend>, item: Item) -> Option<str> needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+/// Fetches `item` and writes it where the user says. False when it could not be; giving up is not a failure.
+fn save(b: Option<cn.client.Backend>, item: Item) -> bool needs { cn.client.Api, cn.host.files.FilesSys, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let .Some(path) = cn.host.files.choose_save(safe_name(item.name, item.mime)) else { return true }
     let bytes: Vec<u8> = try {
         if item.reference is .Some(reference) {
-            let .Some(b) = b else { return .None }
+            let .Some(b) = b else { return false }
             cn.client.attachments.bytes(b, reference)?
-        } else if item.source is .Some(source) { source.bytes(b, item.mime)? } else { return .None }
-    } catch { _ => return .None }
-    let home = cn.app.platform.data_profiles.home_directory() ?? return .None
-    write_new(cn.app.platform.join(home, "Downloads"), safe_name(item.name, item.mime), bytes)
+        } else if item.source is .Some(source) { source.bytes(b, item.mime)? } else { return false }
+    } catch { _ => return false }
+    try { std.sys.Fs.write(path, bytes)?; true } catch { _ => false }
 }

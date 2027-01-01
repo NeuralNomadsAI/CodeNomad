@@ -36,21 +36,8 @@ test "a file name from a server stays inside the folder" {
     assert safe_name("com7", "text/plain") == "_com7"
     assert safe_name("notes. . ", "text/plain") == "notes"
     assert safe_name("", "text/plain") == "attachment"
-    assert numbered("a.tar.gz", 2) == "a.tar (2).gz" && numbered(".env", 3) == ".env (3)"
 }
 
-test "saving never replaces a file that is there" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("cn-save")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let folder: str = dir.path().clone()
-        let first = write_new(folder, "a.txt", std.bytes.of_str("one")) ?? ""
-        let second = write_new(folder, "a.txt", std.bytes.of_str("two")) ?? ""
-        assert first != second && second.ends_with("a (2).txt")
-        let kept: str = std.sys.Fs.read_text(first) catch { _ => "" }
-        assert kept == "one"
-    }
-}
 test "a decoded picture is scaled down to the longest side kept" {
     let wide = image.Image { w: 3200, h: 4, pixels: Vec.filled(3200 * 4 * 4, 255u8) }
     let bytes = image.png_encode(wide) catch { _ => [] }

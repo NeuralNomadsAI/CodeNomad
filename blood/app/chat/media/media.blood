@@ -70,6 +70,8 @@ pub struct State {
     asked: Set<str> = Set.new()
     /// Opened in the viewer: if its load failed, it is tried once more.
     again: Set<str> = Set.new()
+    /// Pictures without a source, asked once of the stored message.
+    sought: Set<str> = Set.new()
     /// Loads to start: pictures are noticed while laying out, where no job can be run.
     pending: Vec<Job> = []
     /// How the viewer shows the picture `shown`: magnified, and moved by `x`, `y` points.
@@ -104,8 +106,9 @@ pub enum Msg {
     /// Drags a magnified picture, inside a stage `w` by `h`.
     Pan { dx: f32, dy: f32, w: f32, h: f32 }
     Save { key: str }
-    /// Where the file went; none when it could not be written.
-    Saved { path: Option<str> }
+    SaveFailed
+    /// The viewer goes to the previous or the next picture of the message.
+    Step { by: i64 }
     /// Reads a reply aloud, or stops it.
     Speak { message: str }
     /// The sound of reading `id` started.
@@ -119,7 +122,9 @@ pub enum Reply {
     Act { act: cn.app.Act }
     /// Give `find(rows, key)` to `State.save`.
     Find { key: str }
-    Saved { path: Option<str> }
+    Unsaved
+    /// Give `neighbour(rows, s.showing(), by)` to `State.show`.
+    Step { by: i64 }
     /// Cut playback `old`, then `State.say` the text of `message`.
     Say { message: str, old: Option<u64> }
     /// Run `.Hush`.
@@ -137,11 +142,27 @@ pub fn State.need_file(mut s: State, images: Images, win: u64, key: str, directo
 
 /// Asks for a picture unless it is there or on its way.
 pub fn State.need(mut s: State, images: Images, win: u64, key: str, mime: str, source: cn.client.content.PictureSource) {
-    // A large picture of a live message has no source until the message is read again.
-    if source is .Unavailable || images.waiting(win, key) || s.asked.contains(key) { return }
+    if images.waiting(win, key) || s.asked.contains(key) { return }
     if images.get(win, key) is .Some(u) && !(u.id.is_none() && s.again.remove(key)) { return }
-    let _ = s.asked.insert(key.clone())
+    // A large picture of a live message has no source: the stored message has it. Not in `asked`,
+    // so that a later reading, which gives the source, still loads it.
+    if source is .Unavailable {
+        if !key.contains("/file/") || !s.sought.insert(key.clone()) { return }
+    } else { let _ = s.asked.insert(key.clone()) }
     s.pending.push(.Load { key: key.clone(), mime: mime.clone(), source: source.clone() })
+}
+
+/// The picture on screen in the viewer.
+pub fn State.showing(s: State) -> str { s.shown.clone() }
+
+/// Shows `item`, the picture `key`, in the open viewer.
+pub fn State.show(mut s: State, images: Images, win: u64, key: str, item: Item) {
+    let _ = s.again.insert(key.clone())
+    s.shown = key.clone()
+    s.zoom = 1.0
+    s.x = 0.0
+    s.y = 0.0
+    if item.source is .Some(source) { s.need(images, win, key, item.mime, source) }
 }
 
 pub fn State.wanted(s: State) -> bool { !s.pending.is_empty() }
@@ -191,7 +212,8 @@ pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
             .Done
         }
         .Save { key } => .Find { key }
-        .Saved { path } => .Saved { path }
+        .SaveFailed => .Unsaved
+        .Step { by } => .Step { by }
         .Speak { message } => {
             let old = s.playback()
             if s.speech(message) != .Idle {
@@ -214,9 +236,15 @@ pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
 
 priv fn within(v: f32, most: f32) -> f32 { std.f32.max(std.f32.min(v, most), 0.0 - most) }
 
-pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.host.files.FilesSys, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     match move job {
         .Load { key, mime, source } => {
+            if source is .Unavailable {
+                // It can fail while the message is still queued: nothing is recorded then.
+                let found = try { loaded(key, stored(b, key, mime)?) }
+                if move found is .Ok(answer) { tell(move answer) }
+                return
+            }
             let answer: Msg = try { loaded(key, source.bytes(b, mime)?) } catch { _ => .Failed { key: key.clone() } }
             tell(move answer)
         }
@@ -224,10 +252,21 @@ pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ())
             let answer: Msg = try { loaded(key, file_bytes(b, directory, path)?) } catch { _ => .Failed { key: key.clone() } }
             tell(move answer)
         }
-        .Save { item } => tell(.Saved { path: save(b, item) })
+        .Save { item } => if !save(b, item) { tell(.SaveFailed) }
         .Speak { id, text, language } => read_aloud(b, id, text, language, tell)
         .Hush { id } => cn.app.settings.speech.Audio.halt(id)
     }
+}
+
+/// A file picture of a stored user message; `key` is its `file_key`, whose end is its rank.
+priv fn stored(b: Option<cn.client.Backend>, key: str, mime: str) -> Vec<u8> needs { cn.client.Api, http.Client, std.sys.Clock } fails { cn.client.Error } {
+    let .Some(b) = b else { fail cn.client.invalid("attachment connection unavailable") }
+    let .Ok(end) = try key.find("/file/") else { fail cn.client.invalid("not a file of a message") }
+    let .Ok(rank) = try key.rfind("-file-") else { fail cn.client.invalid("not a file of a message") }
+    let n = std.num.parse_u64(key[rank + 6..key.len()].clone()) catch { _ => fail cn.client.invalid("not a file of a message") }
+    let found = cn.client.attachments.pictures(b, key[0..end].clone())?
+    if n >= found.len() { fail cn.client.invalid("no such file") }
+    found[n].source.bytes(.Some(b.clone()), mime)?
 }
 
 priv fn loaded(key: str, bytes: Vec<u8>) -> Msg {
