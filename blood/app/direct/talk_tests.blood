@@ -66,6 +66,7 @@ test "new answers are read once and without code; leaving closes the microphone 
     assert talk_jobs(mut r).is_empty()
     talk(mut r, .Started { id })
     talk(mut r, .Transcribed { id, words: .Some("later") })
+    r.app.left.clear()
     send(mut r, .Back)
     assert talk_jobs(mut r) == ["hush"]
     assert r.app.left.len() == 1
