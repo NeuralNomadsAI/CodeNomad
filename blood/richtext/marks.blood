@@ -1,0 +1,45 @@
+/// The words a search found, painted behind the text.
+namespace cn.richtext
+
+/// No more in a block: a one-letter search would mark it all.
+const MOST: u64 = 500
+
+/// Marks `terms` in the page, whatever their case, and takes the other marks away. Returns where the first one is:
+/// its block, and its byte in it.
+pub fn Page.mark(mut p: Page, terms: [str]) -> Option<(u64, u64)> {
+    let first: Option<(u64, u64)> = .None
+    for i in 0..p.blocks.len() {
+        if terms.is_empty() && p.blocks[i].found.is_empty() { continue }
+        p.blocks[i].found = found_in(p.blocks[i].text, terms)
+        if first is .None && !p.blocks[i].found.is_empty() { first = .Some((i, p.blocks[i].found[0].0)) }
+    }
+    first
+}
+
+/// Where the line that holds a byte of a block starts, from the top of the page. Right once it is laid out.
+pub fn Page.line_top(p: Page, block: u64, byte: u64) -> f32 {
+    let .Some(b) = p.blocks.get_view(block) else { return p.pad.top }
+    let y: f32 = 0.0
+    for l in b.lines { if l.start.to_u64() <= byte { y = l.y } }
+    p.pad.top + b.y + y
+}
+
+fn found_in(text: str, terms: [str]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for term in terms {
+        let want: Vec<std.text.Char> = []
+        for c in term.chars() { want.push(std.text.lower_char(c)) }
+        if want.is_empty() { continue }
+        let at: u64 = 0
+        while at < text.len() && out.len() < MOST {
+            let (k, z): (u64, u64) = (0, at)
+            while k < want.len() && z < text.len() && std.text.lower_char(std.text.Char(std.text.scalar_at(text, z))) == want[k] {
+                z += std.text.scalar_len(text.byte(z))
+                k += 1
+            }
+            if k == want.len() { out.push((at, z)); at = z } else { at += std.text.scalar_len(text.byte(at)) }
+        }
+    }
+    out.sort_by_key { x => x.0 }
+    out
+}

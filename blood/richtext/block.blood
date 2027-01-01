@@ -147,6 +147,8 @@ pub struct Block {
     numbered: bool = false
     /// Drawn instead of the text, which stays what is copied.
     scene: Option<mermaid.Scene> = .None
+    /// What a search found in it: see `Page.mark`.
+    found: Vec<(u64, u64)> = []
 
     // Set by layout, in page points.
     x: f32 = 0.0

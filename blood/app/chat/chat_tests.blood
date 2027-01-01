@@ -259,3 +259,23 @@ test "the header names who wrote and when, as the language writes it" {
     assert cn.app.chat.stamp(at, .De) == "28.11.2026, 17:37"
     assert cn.app.chat.stamp(0, .En) == ""
 }
+
+fn lit_pages(r: cn.app.testing.Rig) -> u64 { r.tab().chat.doc.pages.count({ p => p.blocks.any({ b => !b.found.is_empty() }) }) }
+
+test "what a search found is marked where it is, whatever its case, until something else is shown" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        tell(mut r, .Show { target: cn.app.Target { message: "msg_21", block: .Assistant, part: .Some(0), terms: ["ANSWER 21"] } })
+        assert lit_pages(r) == 1
+        tell(mut r, .Show { target: cn.app.Target { message: "msg_41", block: .User } })
+        assert lit_pages(r) == 0
+    }
+}
+
+test "a code block leaves room for its header in a conversation opened after another" {
+    provide { ui.WindowHost } {
+        let r = open(0, 2)
+        put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows: [cn.client.Message { id: "m", role: "user", completed: true, body: "```rust\nfn main() {}\n```", usage: .None, parts: [] }] } })
+        assert r.tab().chat.doc.pages[0].blocks.any({ b => b.panel && b.above >= cn.app.rich.CODE_HEAD })
+    }
+}

@@ -11,6 +11,8 @@ pub struct Inks {
     quote: ui.Color
     marker: ui.Color
     select: ui.Color
+    /// Behind what a search found.
+    found: ui.Color = ui.Color.clear()
     inline_back: ui.Color
     panel_back: ui.Color
     panel_line: ui.Color
@@ -93,6 +95,18 @@ fn Block.paint<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, ox: f32, o
         let zero = b.stops[start]
         let x0 = ox + b.lead(l) - zero
         let y = oy + l.y
+        let (k0, at0) = (b.run_at(start), start)
+        while at0 < end && k0 < b.runs.len() {
+            let stop = std.num.min(b.runs[k0].end.to_u64(), end)
+            b.paint_back(mut v, f, k, b.runs[k0], at0, stop, x0, y, l)
+            at0 = stop
+            k0 += 1u64
+        }
+        for hit in b.found {
+            let a = std.num.max(hit.0, start)
+            let z = std.num.min(hit.1, end)
+            if a < z { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.stops[a], y, b.stops[z] - b.stops[a], l.h), fill: k.found, radius: 2.0 }) }
+        }
         if sel is .Some(part) && part.0 <= end && part.1 > start {
             let a = std.num.max(part.0, start)
             let z = std.num.min(part.1, end)
@@ -141,11 +155,6 @@ fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: R
     while ink_to > from && is_space(b.text.byte(ink_to - 1u64)) { ink_to -= 1u64 }
     let right = x0 + b.stops[ink_to]
     let size = cut.font.effective_pt()
-    if run.back != 0u32 {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y, x0 + b.stops[to] - left, l.h), fill: k.tint(run.back, k.inline_back) })
-    } else if run.flags & INLINE_CODE != 0u8 && !(b.role is .Code) {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 2.0, y + l.base - size * 1.05, right - left + 4.0, size * 1.4), fill: k.inline_back, radius: 3.0 })
-    }
     let h = l.h
     let top = y + l.base - cut.rise - h / 2.0
     let at = from
@@ -165,6 +174,19 @@ fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: R
     }
     if run.flags & STRIKE != 0u8 {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base - size * 0.3, right - left, 1.0), fill: color })
+    }
+}
+
+/// What is behind a run. It goes under the selection.
+fn Block.paint_back<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, x0: f32, y: f32, l: Line) {
+    let left = x0 + b.stops[from]
+    if run.back != 0u32 {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y, x0 + b.stops[to] - left, l.h), fill: k.tint(run.back, k.inline_back) })
+    } else if run.flags & INLINE_CODE != 0u8 && !(b.role is .Code) {
+        let ink_to = to
+        while ink_to > from && is_space(b.text.byte(ink_to - 1u64)) { ink_to -= 1u64 }
+        let size = f.cut(b.role, run.flags).font.effective_pt()
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 2.0, y + l.base - size * 1.05, x0 + b.stops[ink_to] - left + 4.0, size * 1.4), fill: k.inline_back, radius: 3.0 })
     }
 }
 

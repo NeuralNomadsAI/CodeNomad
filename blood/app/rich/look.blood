@@ -36,6 +36,7 @@ pub fn inks(t: cn.theme.Theme, place: Place = .Prose) -> cn.richtext.Inks {
     cn.richtext.Inks {
         text: c.text_primary, strong: c.message_assistant_border, heading: c.text_primary, code: c.text_primary, link: c.accent
         quote: c.text_secondary, marker: c.text_primary, select: cn.theme.glass(c.surface_canvas, c.accent, 0.30)
+        found: cn.theme.glass(c.surface_canvas, c.warning, 0.35)
         inline_back: c.surface_muted, panel_back: back, panel_line: c.border_base
         quote_back: c.surface_muted, quote_bar: c.border_base, rule: c.border_base
         table_line: c.border_divider, table_head: c.surface_secondary

@@ -58,8 +58,11 @@ pub struct State {
     /// What to bring on screen once its page is there, and how far from the top.
     goal: Option<cn.app.Target> = .None
     goal_y: f32 = 0.0
+    /// What a search found, marked in its page until something else is shown.
+    lit: Option<cn.app.Target> = .None
     /// It may be inside something folded.
     veiled: bool = false
+    relit: bool = false
     /// It was asked from the server.
     sought: bool = false
     /// The end was asked for while older messages are on screen.
@@ -216,6 +219,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.veiled = true
             s.goal_y = 0.0
             s.goal = .Some(target.clone())
+            s.lit = if target.terms.is_empty() { .None } else { .Some(target.clone()) }
+            s.relit = true
             s.pinned = true
             s.told = .None
             fx.act(.Tell { msg: .Timeline { msg: .Reading { target } } })
@@ -391,7 +396,6 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     if s.fonts is .None || s.host != host {
         s.host = host
         s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
-        s.doc.space = cn.app.rich.space()
         s.doc.refont()
         size = true
     }
@@ -400,7 +404,14 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
         s.to_end = false
         s.doc.follow = true
     }
+    // A conversation that opens starts a document of its own.
+    s.doc.space = cn.app.rich.space()
     let goal = if s.goal is .Some(g) { page_of(s, t, g) } else { Option<u64>.None }
+    let line: Option<(u64, u64)> = .None
+    if s.relit || (size && s.lit is .Some(_)) {
+        s.relit = false
+        line = light(mut s, t)
+    }
     let match_there = s.goal is .Some(g) && g.part is .Some(_)
     if s.fonts is .Some(f) {
         // Twice: the pages under the goal turn out taller or shorter than guessed.
@@ -414,7 +425,8 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
             }
             for _ in 0..2 {
                 // A search match is centred.
-                let y = if match_there { std.f32.max((room.h - s.doc.pages[i].height()) / 2.0, 0.0) } else { s.goal_y }
+                let y = if line is .Some((block, byte)) && s.doc.pages[i].height() > room.h { room.h / 2.0 - s.doc.pages[i].line_top(block, byte) }
+                    else if match_there { std.f32.max((room.h - s.doc.pages[i].height()) / 2.0, 0.0) } else { s.goal_y }
                 let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i) - ui.engine.units(y))
                 let _ = s.doc.layout(f, room.w, room.h)
             }
@@ -449,6 +461,18 @@ priv fn fit_cards(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, host: u64, 
         if m.parts[part] is .Tool(tool) && s.cards.fit(cx.prefs, m.id, tool, cn.app.chat.tools.Delivery {}, t.revs[row], host, room.w - 26.0, room.h) { changed = true }
     }
     changed
+}
+
+/// Marks what was searched in the page that shows it, and nowhere else. Returns where the first one is.
+priv fn light(mut s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
+    let at = if s.lit is .Some(g) { page_of(s, t, g) } else { Option<u64>.None }
+    let terms: Vec<str> = if s.lit is .Some(g) { g.terms.clone() } else { [] }
+    let none: Vec<str> = []
+    let first: Option<(u64, u64)> = .None
+    for i in 0..s.doc.pages.len() {
+        if at == .Some(i) { first = s.doc.pages[i].mark(terms) } else { let _ = s.doc.pages[i].mark(none) }
+    }
+    first
 }
 
 /// The message to show is not in what was read.
