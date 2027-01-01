@@ -1,28 +1,23 @@
 # The Blood server against the Rust one
 
-Measured with `client/live` (254 ok against the Rust server) and `tools/compare-servers.ps1`, on `feat/blood` plus the
-server commits then waiting to land (open a project and proxy, Git history, project files, HTTPS relays, push,
-plugin activation). Those answer here only once landed. Opening a project, listing sessions, messages, agents,
-models and the OpenCode proxy reads are identical to Rust's.
+Measured with `client/live` (254 ok against Rust; 240 ok, 13 failed against Blood) and `tools/compare-servers.ps1`, on
+`feat/blood` at `0cf3dbd233`. The reads the comparison makes and that are not named below answer as Rust's: among them
+opening a project, sessions, messages, agents, models, files, Git and the OpenCode proxy.
 
 ## The application against Blood (`tools/journey.ps1 -Server`)
 
-On `feat/blood` at `a503b8abf6`: sign-in passes, then the session list says "Route not implemented" and nothing else
-can run. server-opencode's commits that open a project and relay OpenCode are not landed.
+On the same head, 14 of 17 steps pass. Three fail, all passing against Rust:
 
-With those commits applied on an earlier head, sign-in, opening the repository, prompting, a tool call, stopping,
-switching and Settings passed. Four steps failed, all passing against Rust:
+- A prompt that calls a tool: `Allow Once` shows "Control failed", and the conversation stays blocked · server-opencode · the relay answers 501 to `once` and `always`, only `reject` works (gaps/opencode.md)
+- A saved server in a tab of its own: "Server unreachable" · server-previews · `POST api/remote-servers/probe` is not written
+- Reopening on the last conversation: the application comes back on New tab · cause not looked for; the step follows the two above
 
-- Reopening a conversation showed the prompts but no answer or tool card, and "Could not load permission decisions" · server-sessions · `session-history` and `permission-receipts` are on `feat/blood` since, not re-run
-- Files and Git · server-git
-- Missions · server-missions
-
-The list below and the speeds are from that earlier head. Wired on `feat/blood` since, not re-measured: plugin
-controls, web search and image settings, `publish` to the event stream, and the folder picker.
+Refused on purpose until ported, and not met by the journey: a new conversation while the settings say Supervised, and a
+message relayed to a conversation whose rules CodeNomad wrote · server-opencode · status 503.
 
 ## Speed
 
-Default Blood build against a debug Rust build (no release one here), 50 rounds, other builds running (CPU 69 %):
+Measured on an earlier head: every 501 of this table answers since, not timed again. Default Blood build against a debug Rust build (no release one here), 50 rounds, other builds running (CPU 69 %):
 only large differences mean something. The twenty reads a journey makes most, median/worst in ms.
 
 | Read (`…` = `workspaces/{id}/instance/api`, `w` = `api/workspaces/{id}`) | Rust | Blood |
@@ -53,94 +48,29 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 
 ## Differences in answers that succeed
 
-- `GET api/meta` · each area · `capabilities` leaves out the areas whose routes are still missing: `workspace-files`, `history-prefetch`, `service-usage`, `provider-usage`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `missions`, `server-self-update`, `desktop-update`. Each adds its name to `capabilities` in `server/areas.blood`.
+- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `service-usage`, `provider-usage`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `server-self-update`, `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
 
-## Calls that fail (77)
+The comparison also shows 503 for the reads of Missions: only one server may run the Missions of an OpenCode, and there the
+Rust one does. Alone, Blood answers them.
 
-- `settings.config_files.list` · GET api/config-files · server-settings (logic ported, no route) · status 501
-- `settings.images.save` · PUT api/workspaces/{id}/image-settings · server-settings (logic ported, no route) · status 501
+## Calls that fail (13)
+
 - `settings.read_subagent_depth` · GET api/workspaces/{id}/subagent-depth · server-settings (logic ported, no route) · status 501
 - `settings.stats.owner` · GET api/workspaces/{id}/service-usage/owner · server-usage (logic ported, no route) · status 501
 - `settings.stats.cached` · GET api/workspaces/{id}/service-usage/cache · server-usage (logic ported, no route) · status 501
 - `settings.stats.fresh` · GET api/workspaces/{id}/service-usage · server-usage (logic ported, no route) · status 501
-- `settings.integrations.load` · GET api/workspaces/{id}/integrations · server-settings (logic ported, no route) · status 501
-- `settings.websearch.save_default` · PUT api/workspaces/{id}/websearch-settings · server-settings (logic ported, no route) · status 501
 - `settings.server_admin.check_update` · GET api/server/update · server-core (not ported by decision (gaps/server-core.md)) · status 501
-- `settings.opencode_actions.login_start` · GET api/opencode/login-start · server-opencode (written in its worktree, not landed (does not compile yet)) · status 501
 - `settings.servers.probe_with_pin` · POST api/remote-servers/probe · server-previews (not written) · status 501
 - `settings.servers.forget` · POST api/remote-servers/trial-none/forget · server-previews (not written) · status 501
-- `agent_api.saved_permissions` · GET api/workspaces/{id}/permission/saved · server-sessions (not routed yet in its worktree) · status 501
-- `files.list` · GET api/workspaces/{id}/files · server-git (written in its worktree, not landed) · status 501
-- `files.preview_of` · GET api/workspaces/{id}/files/preview · server-git (written in its worktree, not landed) · status 501
-- `files.preview_path` · GET api/workspaces/{id}/files/preview · server-git (written in its worktree, not landed) · status 501
-- `files.preview_host_file` · GET api/filesystem/files/content · unassigned (server/files) (not written) · status 501
-- `files.write` · GET api/workspaces/{id}/files/preview · server-git (written in its worktree, not landed) · status 501
-- `files.write stale` · PUT api/workspaces/{id}/files/content · server-git (written in its worktree, not landed) · follows the missing read above
-- `files.search_contents` · GET api/workspaces/{id}/files/content-search · server-git (not written) · status 501
-- `files.open_media` · GET api/workspaces/{id}/files/media · server-git (not written) · status 501
-- `files.download_url` · GET api/workspaces/{id}/files/media · server-git (not written) · status 501
-- `folders.list home` · GET api/filesystem · unassigned (server/files) (not written) · status 501
-- `folders.list` · GET api/filesystem · unassigned (server/files) (not written) · status 501
-- `folders.create` · POST api/filesystem/folders · unassigned (server/files) (not written) · status 501
-- `git.status_of` · GET api/workspaces/{id}/worktrees/root/git-status · server-git (written in its worktree, not landed) · status 501
-- `git.local_diff_of` · GET api/workspaces/{id}/worktrees/root/git-diff · server-git (written in its worktree, not landed) · status 501
-- `git.move_paths stage` · POST api/workspaces/{id}/worktrees/root/git-stage · server-git (written in its worktree, not landed) · status 501
-- `git.move_paths unstage` · POST api/workspaces/{id}/worktrees/root/git-unstage · server-git (written in its worktree, not landed) · status 501
-- `git.commit` · POST api/workspaces/{id}/worktrees/root/git-commit · server-git (written in its worktree, not landed) · status 501
-- `git.history_of` · GET api/workspaces/{id}/worktrees/root/git-history · server-git (written in its worktree, not landed) · status 501
-- `worktrees.discard` · POST api/workspaces/{id}/worktrees/{slug}/git-discard/confirmed · server-git (written in its worktree, not landed) · status 501
-- `worktrees.amend` · GET api/workspaces/{id}/worktrees/{slug}/git-history · server-git (written in its worktree, not landed) · status 501
-- `git.init` · POST api/workspaces/{id}/git-init · server-git (not written) · status 501
-- `workspaces_clone.clone_repository` · POST api/workspaces/clone · server-worktrees (written in its worktree, not landed) · status 405
 - `provider_usage.fetch` · GET api/usage/none · server-usage (logic ported, no route) · status 501
 - `native_developer.answer unknown` · POST api/native-developer/channel/{id}/reply · unassigned (server/automation) (logic ported, no route) · status 501
 - `native_developer.report_download unknown` · POST api/native-developer/channel/{id}/reply · unassigned (server/automation) (logic ported, no route) · status 501
 - `native_developer.detach` · DELETE api/native-developer/channel · unassigned (server/automation) (logic ported, no route) · status 501
-- `sidecars.create` · POST api/sidecars · server-previews + settings (edit logic ported, no route (gaps/sidecars.md)) · status 405
-- `panel_scripts.integrations` · GET api/panel-scripts/integrations · server-settings (logic ported, no route) · status 405
-- `live_voice.run unconfigured` · WS api/speech/conversation/live · server-speech (written in its worktree, not landed) · no live voice socket
-- `direct.list_threads` · GET api/direct/threads · server-speech (written in its worktree, not landed) · status 501
-- `direct.get_thread unknown` · GET api/direct/threads/dth_trialnone · server-speech (written in its worktree, not landed) · status 501
-- `direct.send_reply unknown` · POST api/direct/threads/dth_trialnone/replies · server-speech (written in its worktree, not landed) · status 501
-- `direct.settle_form unknown` · DELETE api/direct/threads/dth_trialnone/forms/frm_trialnone · server-speech (written in its worktree, not landed) · status 501
-- `direct.mark_read unknown` · POST api/direct/threads/dth_trialnone/read · server-speech (written in its worktree, not landed) · status 501
-- `telegram.status` · GET api/telegram/status · server-bridges (logic ported, being wired in its worktree) · status 501
-- `telegram.update_config` · PUT api/telegram/config · server-bridges (logic ported, being wired in its worktree) · status 501
-- `telegram.create_pairing without token` · POST api/telegram/pairing · server-bridges (logic ported, being wired in its worktree) · status 501
-- `telegram.cancel_pairing` · DELETE api/telegram/pairing · server-bridges (logic ported, being wired in its worktree) · status 501
-- `telegram.unpair_chat unknown` · DELETE api/telegram/chats/1 · server-bridges (logic ported, being wired in its worktree) · status 501
-- `telegram.remove_binding unknown` · DELETE api/telegram/bindings/dth_trialnone · server-bridges (logic ported, being wired in its worktree) · status 501
-- `telegram.delete_config` · DELETE api/telegram/config · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.status` · GET api/slack/status · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.update_config` · PUT api/slack/config · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.create_pairing without token` · POST api/slack/pairing · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.cancel_pairing` · DELETE api/slack/pairing · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.unpair_channel unknown` · DELETE api/slack/channels/D0TRIAL · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.remove_binding unknown` · DELETE api/slack/bindings/dth_trialnone · server-bridges (logic ported, being wired in its worktree) · status 501
-- `slack.delete_config` · DELETE api/slack/config · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.status` · GET api/discord/status · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.update_config` · PUT api/discord/config · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.create_pairing without token` · POST api/discord/pairing · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.cancel_pairing` · DELETE api/discord/pairing · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.unpair_channel unknown` · DELETE api/discord/channels/1 · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.remove_binding unknown` · DELETE api/discord/bindings/dth_trialnone · server-bridges (logic ported, being wired in its worktree) · status 501
-- `discord.delete_config` · DELETE api/discord/config · server-bridges (logic ported, being wired in its worktree) · status 501
 - `settings.stats.fresh_filtered` · GET api/workspaces/{id}/service-usage · server-usage (logic ported, no route) · status 501
 - `native_developer.next_request` · GET api/native-developer/channel · unassigned (server/automation) (logic ported, no route) · status 501
-- `automations.list` · GET api/workspaces/{id}/sessions/{session}/automations · server-sessions (written in its worktree, not landed) · status 501
-- `automations.mutate unknown` · POST api/workspaces/{id}/sessions/{session}/automations/aut_trialnone/pause · server-sessions (written in its worktree, not landed) · status 501
-- `automations.delete_done` · DELETE api/workspaces/{id}/sessions/{session}/automations/done · server-sessions (written in its worktree, not landed) · status 501
-- `plugins.add_source` · POST api/workspaces/{id}/plugin-sources · server-settings (written and committed, not mounted in areas.blood) · status 501
-- `plugins.remove_source` · GET api/workspaces/{id}/plugin-controls · server-settings (written and committed, not mounted in areas.blood) · status 501
-- `plugins.set_activation unknown` · PATCH api/workspaces/{id}/plugin-controls · server-settings (written and committed, not mounted in areas.blood) · status 501
 
 ## Routes the program does not call, also missing
 
-- `GET api/workspaces/{id}/files/search`, `files/media` (project media), `GET api/filesystem/files/media` · server-git folder (not written)
-- `GET api/workspaces/{id}/git-branches`, `repository-source` · server-git (branches written in its worktree, not landed; source not written)
-- `GET api/workspaces/{id}/sessions/{session}/goal|context/usage|jobs|export`, `permission-mode`, `permission-receipts` · server-sessions
-- `GET api/workspaces/{id}/session-media/…`, `session-attachment/…`, `POST …/sessions/import`, `session-pruning/…`, `session-history/…` · server-sessions
 - `GET|PUT api/workspaces/{id}/provider-accounts/{x}`, `DELETE api/quota-waits/{x}` · server-usage (logic ported, no route)
 - `GET|POST api/desktop/update`, `POST api/server/update` · server-core (not ported by decision)
-- `PUT|DELETE api/sidecars/{id}` · server-previews + settings (logic ported, no route)
 - `GET api/remote-servers/ssh-hosts`, `POST api/remote-servers/{id}/connect|browse` · server-previews (not written)
