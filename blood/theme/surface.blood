@@ -118,6 +118,30 @@ pub fn row_actions<Msg>(mut v: ui.View<Msg>, t: Theme, always: bool, body: |mut 
     v.row("actions", ui.Box { style: st, w: .Hug, gap: 2.0, align: .Center }) { mut v => body(mut v) }
 }
 
+/// The title of a row, which takes the free width, and the buttons that come over its end under the pointer.
+/// `under` is the row's colour there, painted behind them; `.None` keeps them in sight, beside the title.
+pub fn row_title<Msg>(mut v: ui.View<Msg>, t: Theme, title: str, ink: ui.Color, under: Option<ui.Color>, body: |mut ui.View<Msg>| -> ()) {
+    if under is .Some(bg) && !t.touch {
+        v.stack("over", ui.Box {}) { mut v =>
+            v.row("line", ui.Box { h: .Fill, align: .Center }) { mut v => bare_title(mut v, title, ink) }
+            let st = v.style(ui.Style { bg: .Some(bg), opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true })
+            v.row("end", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+                v.row("actions", ui.Box { style: st, w: .Hug, gap: 2.0, align: .Center }) { mut v => body(mut v) }
+            }
+        }
+        return
+    }
+    bare_title(mut v, title, ink)
+    row_actions(mut v, t, true, body)
+}
+
+priv fn bare_title<Msg>(mut v: ui.View<Msg>, title: str, ink: ui.Color) {
+    v.col("title", ui.Box {}) { mut v =>
+        v.decorative()
+        cut_label(mut v, "text", title, .Label, ink)
+    }
+}
+
 /// The row that folds or shows what follows it. Draw the content after it while `open`.
 pub fn disclosure<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, open: bool, move toggle: Msg, trailing: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover_overlay), pad: ui.Insets.xy(SPACE_XS, 0.0) })
