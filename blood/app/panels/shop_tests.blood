@@ -1,0 +1,61 @@
+namespace cn.app.panels.shop_tests
+
+priv fn package(id: str, digest: str) -> cn.client.panel_scripts.Package {
+    cn.client.panel_scripts.Package { id: id.clone(), name: id.clone(), version: "1", permissions: ["session.context", "panel.links"], digest: digest.clone() }
+}
+
+priv fn jobs(w: cn.app.panels.Wants) -> u64 { w.jobs.len() }
+
+test "nothing is installed before its review is open and its author trusted" {
+    let s = cn.app.panels.Shop {}
+    assert jobs(s.update([], true, .Install)) == 0
+    assert jobs(s.update([], true, .Review { package: package("p", "d") })) == 0
+    assert jobs(s.update([], true, .Install)) == 0
+    let _ = s.update([], true, .Trust)
+    // The installed packages are being read again: what would be replaced is not known.
+    assert jobs(s.update([], false, .Install)) == 0
+    let w = s.update([], true, .Install)
+    assert jobs(w) == 1 && w.jobs[0] is .Install { review } && review.package.digest == "d" && review.replaces is .None
+    assert jobs(s.update([], true, .Install)) == 0
+}
+
+test "a review forgets the trust given to another package, and closing the popup forgets both" {
+    let s = cn.app.panels.Shop {}
+    let _ = s.update([], true, .Review { package: package("p", "d") })
+    let _ = s.update([], true, .Trust)
+    let _ = s.update([], true, .Review { package: package("q", "e") })
+    assert s.review is .Some(r) && !r.trusted
+    let _ = s.update([], true, .Trust)
+    let _ = s.update([], true, .Closed)
+    assert s.review is .None && jobs(s.update([], true, .Install)) == 0
+}
+
+test "a ZIP inspected for a popup closed since is dropped" {
+    let s = cn.app.panels.Shop {}
+    assert s.update([], true, .PickZip).pick
+    let _ = s.update([], true, .Closed)
+    let _ = s.update([], true, .Picked { path: .Some("x.zip") })
+    let _ = s.update([], true, .Inspected { ask: 1, package: .Some(package("p", "d")), bytes: [1], error: "" })
+    assert s.review is .None
+    assert s.update([], true, .PickZip).pick
+    let w = s.update([], true, .Picked { path: .Some("x.zip") })
+    assert jobs(w) == 1
+    let _ = s.update([package("p", "old")], true, .Inspected { ask: 2, package: .Some(package("p", "d")), bytes: [1], error: "" })
+    assert s.review is .Some(r) && r.source is .Zip { .. } && r.replaces is .Some(old) && old.digest == "old"
+}
+
+test "removing takes a second press on the same version" {
+    let s = cn.app.panels.Shop {}
+    let held = [package("p", "d")]
+    assert jobs(s.update(held, true, .Remove)) == 0
+    assert jobs(s.update(held, true, .AskRemoval { id: "p" })) == 0
+    let w = s.update(held, true, .Remove)
+    assert jobs(w) == 1 && w.jobs[0] is .Change { digest, on, .. } && digest == "d" && on is .None
+}
+
+test "the list shows the installed packages first, each once, and searches descriptions" {
+    let offer = cn.client.panel_scripts.Package { description: "Keeps notes", ..package("p", "new") }
+    let found = cn.app.panels.rows([package("p", "d")], [offer.clone(), package("q", "e")], "")
+    assert found.len() == 2 && found[0].installed && found[0].package.digest == "d" && found[0].offer is .Some(_) && !found[1].installed
+    assert cn.app.panels.rows([package("p", "d")], [offer, package("q", "e")], "NOTES").len() == 1
+}

@@ -324,7 +324,7 @@ priv fn heard(kind: str, key: str) -> std.json.ObjectBuilder {
 
 priv fn faces() -> cn.richtext.Faces {
     let body = ui.Font { line_height: LINE_H, ..cn.theme.font(.Label) }
-    cn.richtext.Faces { body, strong: body, em: body, strong_em: body, inline: body, small: body, code: body, code_strong: body, h1: body, h2: body, h3: body, h4: body, h5: body, h6: body }
+    cn.richtext.Faces { body, strong: body, em: body, strong_em: body, inline: body, small: body, code: body, code_strong: body, head: body, h1: body, h2: body, h3: body, h4: body, h5: body, h6: body }
 }
 
 fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {

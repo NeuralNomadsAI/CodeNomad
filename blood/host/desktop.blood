@@ -7,6 +7,7 @@ pub shareable extern service DesktopSys {
     fn wake_release(handle: u64) = "cnh_wake_release"
     fn foreground_window() -> i64 = "cnh_foreground_window"
     fn voice_typing() -> i32 = "cnh_voice_typing"
+    fn pick_file(title: [u8], extension: [u8], mut out: [u8]) -> u64 = "cnh_pick_file"
 }
 
 /// Holds sleep off until `release`.
@@ -68,4 +69,13 @@ pub fn open_voice_typing() -> Option<bool> needs { DesktopSys } {
     if !(std.os.target() is .Windows) { return .Some(false) }
     let sent = DesktopSys.voice_typing()
     if sent < 0 { .None } else { .Some(sent == 1) }
+}
+
+/// Asks the user for a file of this extension, over the window in front; returns once the dialog closes. Windows only:
+/// `ui.desktop`, which has such a dialog, does not link there on Blood 0.0.28.
+pub fn pick_file(title: str, extension: str) -> Option<str> needs { DesktopSys } {
+    let out: Vec<u8> = Vec.filled(16384, 0)
+    let n = DesktopSys.pick_file(title, extension, mut out)
+    if n == 0 { return .None }
+    .Some(std.text.from_utf8_lossy(out.view_of()[0..n]))
 }

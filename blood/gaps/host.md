@@ -6,3 +6,4 @@
 - Microphone on Linux: `parec`, `pw-record` or `arecord` only; the Rust host's native worker is not ported.
 - Desktop notifications on Linux (D-Bus, with click actions) and macOS, and the Windows taskbar badge: not in `cn.host` and not covered by `ui.desktop`. Credentials and tray: the Rust app uses neither, so nothing to port.
 - System voice on macOS (`AVSpeechSynthesizer`): not ported; Windows voices and `espeak-ng` are.
+- File dialog on Linux and macOS: `desktop.pick_file` answers nothing there.

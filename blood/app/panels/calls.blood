@@ -1,0 +1,217 @@
+/// What a running script asks of the application. The runtime has already checked each call against the manifest;
+/// here the window does its part, and the server answers the rest.
+namespace cn.app.panels
+
+const MAX_CLIPBOARD: u64 = 65536
+
+/// A worktree a panel asked for: nothing is created before the user agrees.
+pub struct Confirm { id: str, digest: str, call: u64, session: str, target: std.json.Value, plan: std.json.Value }
+
+/// The name the server knows a call by. A worktree is only prepared: `State.decide` has it made.
+pub fn method_name(m: cn.panels.Method) -> str {
+    if m == .WorktreesOpen { return "worktrees.prepare" }
+    for (_, space, name, known) in cn.panels.METHODS { if known == m { return "$space.$name" } }
+    ""
+}
+
+/// An `http` or `https` address with a host and no credentials.
+pub fn web_address(raw: str) -> Option<str> {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 8192 { return .None }
+    let .Ok(u) = try std.url.parse(text) else { return .None }
+    if (u.scheme != "http" && u.scheme != "https") || u.host.is_empty() || !u.userinfo.is_empty() { return .None }
+    .Some(u.href())
+}
+
+priv fn State.links(mut s: State, cx: cn.app.Cx, id: str, call: u64, input: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    let named: u64 = 0
+    for key in ["url", "file", "preview", "sidecar"] { if input.get_view(key) is .Some(v) && !(v is .Null) { named += 1 } }
+    if named != 1 { return s.answer(id, call, "invalid") }
+    if cn.client.str_at(input, "url") is .Some(raw) {
+        let .Some(url) = web_address(raw) else { return s.answer(id, call, "invalid") }
+        if s.last_link_ms != 0 && cx.now < s.last_link_ms + LINK_COOLDOWN_MS { return s.answer(id, call, "rate-limited") }
+        s.last_link_ms = cx.now
+        fx.act(.OpenUrl { url })
+        s.answer(id, call, "opened")
+    } else if cn.client.str_at(input, "preview") is .Some(raw) {
+        let .Some(url) = web_address(raw) else { return s.answer(id, call, "invalid") }
+        fx.act(.Tell { msg: .Preview { msg: .Open { url } } })
+        s.answer(id, call, "opened")
+    } else {
+        s.answer(id, call, "unavailable")
+    }
+}
+
+/// Adds to the prompt of the conversation that was shown when the panel asked, never to another's.
+fn State.prefill(mut s: State, p: cn.app.Project, id: str, call: u64, session: Option<str>, text: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if session != p.session || !cn.app.Area.Composer.ready() { return s.answer(id, call, "cancelled") }
+    fx.act(.Prefill { text: text.clone() })
+    s.answer(id, call, "added")
+}
+
+/// Runs one call of a script.
+fn State.call(mut s: State, cx: cn.app.Cx, p: cn.app.Project, id: str, digest: str, c: cn.panels.Call, mut fx: cn.app.Fx<Msg, Job>) {
+    let session = p.session.clone()
+    match c.method {
+        .ClipboardWriteText => {
+            let text: Option<str> = if c.input.as_str() is .Some(t) { .Some(t) } else if cn.client.str_at(c.input, "text") is .Some(t) { .Some(t.to_owned()) } else { .None }
+            let .Some(text) = text else { return s.answer(id, c.id, "invalid") }
+            if text.len() > MAX_CLIPBOARD { return s.answer(id, c.id, "too-large") }
+            fx.act(.CopyText { text })
+            s.answer(id, c.id, "copied")
+        }
+        .LinksOpen => s.links(cx, id, c.id, c.input, mut fx)
+        .ComposerPrefill => {
+            let text: str = if cn.client.str_at(c.input, "text") is .Some(t) { t.to_owned() } else { "" }
+            if c.input.get_view("refs") is .Some(refs) && refs.len() > 0 {
+                fx.run(.References { id: id.clone(), digest: digest.clone(), call: c.id, session, text, refs: refs.to_owned() })
+            } else {
+                s.prefill(p, id, c.id, session, text, mut fx)
+            }
+        }
+        .WorktreesOpen => if session is .None || session == .Some("info") { s.answer(id, c.id, "no-session") } else {
+            fx.run(.Call { id: id.clone(), digest: digest.clone(), call: c.id, method: c.method, session, input: c.input.clone() })
+        }
+        .ViewportFrame => if s.find(id) is .Some(i) {
+            s.extensions[i].frame += 1
+            let key: str = if cn.client.str_at(c.input, "integration") is .Some(k) { k.to_owned() } else { "default" }
+            fx.run(.Frame { id: id.clone(), digest: digest.clone(), call: c.id, ask: s.extensions[i].frame, key, session, input: c.input.clone() })
+        }
+        _ => fx.run(.Call { id: id.clone(), digest: digest.clone(), call: c.id, method: c.method, session, input: c.input.clone() })
+    }
+}
+
+/// The server answered. What only the window can do follows from the call that was made, never from the answer alone.
+fn State.answered(mut s: State, p: cn.app.Project, id: str, digest: str, call: u64, method: cn.panels.Method, session: Option<str>, move answer: Option<std.json.Value>, mut fx: cn.app.Fx<Msg, Job>) {
+    // A refused or unreachable call resolves to null, as the script expects.
+    let v = answer ?? .Null
+    let status: str = (cn.client.str_at(v, "status") ?? "").to_owned()
+    match method {
+        .ConversationOpen | .ConversationStartNew | .NotesOpen => if cn.client.str_at(v, "sessionID") is .Some(open) {
+            fx.act(.OpenSession { tab: p.tab, session: .Some(open.to_owned()) })
+        }
+        .WorkItemsOpen => if status == "ok" && cn.client.str_at(v, "url") is .Some(url) && url.starts_with("https://") {
+            fx.act(.OpenUrl { url: url.to_owned() })
+            return s.answer(id, call, "opened")
+        }
+        .WorktreesOpen => {
+            if status != "confirm" { return s.answer(id, call, if status.is_empty() { "unavailable" } else { status }) }
+            if session != p.session { return s.answer(id, call, "changed") }
+            if s.confirm is .Some(_) { return s.answer(id, call, "busy") }
+            let asked: str = if session is .Some(x) { x.clone() } else { "" }
+            s.confirm = .Some(Confirm { id: id.clone(), digest: digest.clone(), call, session: asked, target: part(v, "target"), plan: part(v, "plan") })
+            return fx.popup("worktree", .Dialog)
+        }
+        _ => ()
+    }
+    s.answers.push((id.clone(), call, .Ok(v)))
+}
+
+/// The user answered the worktree dialog, or closed it.
+fn State.decide(mut s: State, p: cn.app.Project, yes: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(ask) = std.mem.take(mut s.confirm) else { return }
+    let holds = s.holds(p, ask)
+    if !yes || !holds { s.answer(ask.id, ask.call, if yes { "changed" } else { "cancelled" }) } else { fx.run(.Worktree { ask }) }
+}
+
+priv fn part(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }
+
+priv fn State.holds(s: State, p: cn.app.Project, ask: Confirm) -> bool {
+    p.session == .Some(ask.session.clone()) && s.extensions.any({ e => e.package.id == ask.id && e.package.digest == ask.digest })
+}
+
+/// Withdraws a question about a conversation or a package that is no longer there.
+fn State.revoke(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(ask) = std.mem.take(mut s.confirm) else { return }
+    if s.holds(p, ask) { s.confirm = .Some(ask); return }
+    s.answer(ask.id, ask.call, "changed")
+    fx.act(.ClosePopup)
+}
+
+// ---------------------------------------------------------------- requests
+
+/// Whether the server runs on this computer: it can then send frames as they are.
+priv fn is_local(base: str) -> bool {
+    let .Ok(u) = try std.url.parse(base) else { return false }
+    u.scheme == "http" && (u.host == "localhost" || u.host == "::1" || u.host == "[::1]" || u.host.starts_with("127."))
+}
+
+/// Without the addresses of streams on the server's computer, which this application does not open.
+priv fn without_streams(v: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = v else { return v.clone() }
+    let o = std.json.object()
+    for i in 0..keys.len() { if keys[i] != "direct_stream" && keys[i] != "local_rgba" { o.push(keys[i], values[i].clone()) } }
+    o.finish()
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs } {
+    match move job {
+        .List => {
+            // Only what the user installed runs. A panel an OpenCode integration brings goes through a review first.
+            let found = try cn.client.panel_scripts.installed(b)
+            let again = if found is .Err(e) { cn.client.panel_scripts.transient_inventory_error(e) } else { false }
+            tell(.Listed { packages: found.ok(), again })
+        }
+        .Sources { id, digest } => {
+            let modules = (try cn.client.panel_scripts.sources(b, id, digest)).ok()
+            tell(.Sources { id, digest, modules })
+        }
+        .Call { id, digest, call, method, session, input } => {
+            let answer = (try cn.client.panel_scripts.call(b, id, digest, method_name(method), session, input)).ok()
+            if method == .ViewportState || method == .ViewportInput { if answer is .Some(v) { answer = .Some(without_streams(v)) } }
+            if method == .ViewportState && answer is .Some(v) && cn.client.str_at(v, "status") == .Some("unavailable") {
+                tell(.Unhosted { id: id.clone(), key: (cn.client.str_at(input, "integration") ?? "default").to_owned() })
+            }
+            tell(.Answered { id, digest, call, method, session, answer })
+        }
+        .References { id, digest, call, session, text, refs } => {
+            let written = references(b, id, digest, session, text, refs)
+            tell(.Prompted { id, call, session, text: written })
+        }
+        .Picture { id, digest, key, session, target } => {
+            let input = std.json.object()
+            input.push("target", target)
+            let answer = (try cn.client.panel_scripts.call(b, id, digest, "images.read", session, input.finish())).ok()
+            let read: Option<Pixels> = .None
+            if answer is .Some(v) && cn.client.str_at(v, "uri") is .Some(uri) && (try uri.find(",")) is .Ok(at) {
+                let bytes = try std.enc.base64_decode_vec(uri[at + 1..uri.len()], .Standard)
+                if bytes is .Ok(file) { read = pixels(file) }
+            }
+            tell(.Pictured { id, digest, key, pixels: read })
+        }
+        .Frame { id, digest, call, ask, key, session, input } => {
+            let got = (try cn.client.panel_scripts.viewport_frame(b, id, digest, session, input, is_local(b.base))).ok()
+            let (seq, raw, shown): (u64, bool, Option<Pixels>) = match move got {
+                .Some(.Rgba { width, height, seq, bytes }) => (seq, true, if bytes.len() == width.to_u64() * height.to_u64() * 4 { .Some(Pixels { rgba: bytes, w: width.to_u64(), h: height.to_u64() }) } else { .None })
+                .Some(.Encoded { seq, bytes, .. }) => (seq, false, pixels(bytes))
+                _ => (0, false, .None)
+            }
+            tell(.Framed { id, digest, call, ask, key, session, seq, raw, pixels: shown })
+        }
+        .Worktree { ask } => {
+            let answer = (try cn.client.panel_scripts.confirm_worktree(b, ask.id, ask.digest, ask.session, ask.target, ask.plan)).ok()
+            // As for a preparation: only its status goes back to the script.
+            let o = std.json.object()
+            let status: str = if answer is .Some(v) && cn.client.str_at(v, "status") is .Some(x) { x.to_owned() } else { "unavailable" }
+            o.push("status", .Str { value: status })
+            tell(.Answered { id: ask.id.clone(), digest: ask.digest.clone(), call: ask.call, method: .WorktreesOpen, session: .None, answer: .Some(o.finish()) })
+        }
+        .Shop { job } => tell(.Shop { msg: shop_work(move job, b) })
+    }
+}
+
+/// The text with each `{{n}}` replaced by the path of the nth image, or nothing.
+priv fn references(b: cn.client.Backend, id: str, digest: str, session: Option<str>, text: str, refs: std.json.Value) -> Option<str> needs { cn.client.Api } {
+    let reply = try cn.client.panel_scripts.call(b, id, digest, "composer.references", session.clone(), refs)
+    let .Ok(answer) = move reply else { return .None }
+    let .Some(paths) = answer.get_view("paths") else { return .None }
+    if paths.len() != refs.len() { return .None }
+    let out = text.clone()
+    for i in 0..paths.len() {
+        let .Some(value) = paths.at_view(i) else { return .None }
+        let .Some(path) = value.as_str() else { return .None }
+        if path.contains("`") || path.contains("\r") || path.contains("\n") { return .None }
+        out = out.replace("{{${i + 1}}}", "`$path`")
+    }
+    .Some(out)
+}

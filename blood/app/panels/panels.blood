@@ -4,8 +4,10 @@ namespace cn.app.panels
 
 pub const READY: bool = true
 
-const MAX_CLIPBOARD: u64 = 65536
 const LINK_COOLDOWN_MS: u64 = 1000
+const RETRY_MS: i64 = 4000
+/// A panel this wide is told so.
+pub const WIDE: f32 = 560.0
 
 /// One enabled package as the tab shows it.
 pub struct Extension {
@@ -13,35 +15,68 @@ pub struct Extension {
     /// Its modules, for the runtime to take once.
     pub modules: Option<Vec<(str, str)>> = .None
     pub tree: Vec<cn.panels.Node> = []
+    pub live: cn.panels.Live
+    pub pictures: Pictures = Pictures {}
+    pub badge: str = ""
     pub drawn: bool = false
+    /// Its modules could not be read, or its script does not start.
     pub failed: bool = false
+    /// It has its own window.
+    pub floating: bool = false
+    /// Viewport frames asked for, and the last one shown: an older answer than that is dropped.
+    pub frame: u64 = 0
+    pub framed: u64 = 0
 }
 
 pub struct State {
+    /// Every installed package, on or off.
+    pub installed: Vec<cn.client.panel_scripts.Package> = []
     pub extensions: Vec<Extension> = []
     pub listed: bool = false
+    pub listing: bool = false
     pub failed: bool = false
-    /// The id shown.
+    retries: u64 = 0
+    /// The id shown in the right panel.
     pub active: str = ""
-    /// What the user did in the shown panel, and the answers to calls; the runtime takes both.
+    pub shop: Shop = Shop {}
+    pub confirm: Option<Confirm> = .None
+    /// For the runtime to take: handlers to run, answers to calls, rows to build, changes to tell.
     pub fired: Vec<(str, cn.panels.Fire)> = []
     pub answers: Vec<(str, u64, Result<std.json.Value, str>)> = []
+    pub rows: Vec<(str, std.json.Value)> = []
+    pub signals: Vec<(str, str, Vec<std.json.Value>)> = []
     pub last_link_ms: u64 = 0
 }
 
 pub fn State.find(s: State, id: str) -> Option<u64> { s.extensions.find_index { e => e.package.id == id } }
+/// The extension the right panel shows.
+pub fn State.docked(s: State) -> Option<u64> { s.extensions.find_index { e => e.package.id == s.active && !e.floating } }
 
 pub enum Msg {
-    Listed { packages: Option<Vec<cn.client.panel_scripts.Package>> }
+    List
+    Listed { packages: Option<Vec<cn.client.panel_scripts.Package>>, again: bool }
     Sources { id: str, digest: str, modules: Option<Vec<(str, str)>> }
     Choose { id: str }
-    Retry
-    Fired { fire: cn.panels.Fire }
+    Detach { id: str }
+    Dock { id: str }
+    Did { id: str, did: cn.panels.Did }
+    /// What a picture just drawn left to do.
+    Settled { id: str, left: cn.panels.Settled }
     Calls { id: str, digest: str, calls: Vec<cn.panels.Call> }
-    Answered { id: str, call: u64, answer: Result<std.json.Value, str> }
-    Drawn { id: str, tree: Vec<cn.panels.Node> }
+    Answered { id: str, digest: str, call: u64, method: cn.panels.Method, session: Option<str>, answer: Option<std.json.Value> }
+    /// The text of a prompt whose images are named by their paths, or none.
+    Prompted { id: str, call: u64, session: Option<str>, text: Option<str> }
+    Pictured { id: str, digest: str, key: str, pixels: Option<Pixels> }
+    Framed { id: str, digest: str, call: u64, ask: u64, key: str, session: Option<str>, seq: u64, raw: bool, pixels: Option<Pixels> }
+    /// Nothing holds this viewport any more: its last picture goes.
+    Unhosted { id: str, key: str }
+    Drawn { id: str, tree: Vec<cn.panels.Node>, badge: str }
     Broken { id: str }
-    Prefilled { text: str }
+    Confirm { yes: bool }
+    Shop { msg: ShopMsg }
+    OpenShop { at: ui.Id }
+    /// A popup of this area went away.
+    Dismissed { name: str }
     /// A script's next timer is due in that long.
     Sleep { ms: i64 }
     Tick
@@ -50,167 +85,205 @@ pub enum Msg {
 pub enum Job {
     List
     Sources { id: str, digest: str }
-    Call { id: str, digest: str, call: u64, method: str, session: Option<str>, input: std.json.Value }
+    Call { id: str, digest: str, call: u64, method: cn.panels.Method, session: Option<str>, input: std.json.Value }
     /// A prompt that cites images: each is written as its path in the project.
     References { id: str, digest: str, call: u64, session: Option<str>, text: str, refs: std.json.Value }
+    Picture { id: str, digest: str, key: str, session: Option<str>, target: std.json.Value }
+    Frame { id: str, digest: str, call: u64, ask: u64, key: str, session: Option<str>, input: std.json.Value }
+    Worktree { ask: Confirm }
+    Shop { job: ShopJob }
 }
 
-priv fn said(text: str) -> Result<std.json.Value, str> { .Ok(.Str { value: text.clone() }) }
+fn said(text: str) -> Result<std.json.Value, str> { .Ok(.Str { value: text.clone() }) }
+fn State.answer(mut s: State, id: str, call: u64, text: str) { s.answers.push((id.clone(), call, said(text))) }
 
-priv fn State.answer(mut s: State, id: str, call: u64, text: str) { s.answers.push((id.clone(), call, said(text))) }
-
-/// An `http` or `https` address with a host and no credentials.
-pub fn web_address(raw: str) -> Option<str> {
-    let text = raw.trim()
-    if text.is_empty() || text.len() > 8192 { return .None }
-    let .Ok(u) = try std.url.parse(text) else { return .None }
-    if (u.scheme != "http" && u.scheme != "https") || u.host.is_empty() || u.href().contains("@") && !u.userinfo.is_empty() { return .None }
-    .Some(u.href())
+priv fn State.list(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.listing { return }
+    s.listing = true
+    fx.run(.List)
 }
 
-priv fn State.links(mut s: State, cx: cn.app.Cx, id: str, call: u64, input: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
-    let named: u64 = 0
-    for key in ["url", "file", "preview", "sidecar"] { if input.get_view(key) is .Some(v) && !(v is .Null) { named += 1 } }
-    if named != 1 { return s.answer(id, call, "invalid") }
-    if cn.client.str_at(input, "url") is .Some(raw) {
-        let .Some(url) = web_address(raw) else { return s.answer(id, call, "invalid") }
-        if s.last_link_ms != 0 && cx.now < s.last_link_ms + LINK_COOLDOWN_MS { return s.answer(id, call, "rate-limited") }
-        s.last_link_ms = cx.now
-        fx.act(.OpenUrl { url })
-        s.answer(id, call, "opened")
-    } else if cn.client.str_at(input, "preview") is .Some(raw) {
-        let .Some(url) = web_address(raw) else { return s.answer(id, call, "invalid") }
-        fx.act(.Tell { msg: .Preview { msg: .Open { url } } })
-        s.answer(id, call, "opened")
-    } else {
-        s.answer(id, call, "unavailable")
+/// Follows the installed packages: starts those turned on, stops the others. A package that changed starts afresh.
+priv fn State.follow(mut s: State, p: cn.app.Project, move packages: Vec<cn.client.panel_scripts.Package>, mut fx: cn.app.Fx<Msg, Job>) {
+    let old = std.mem.take(mut s.extensions)
+    for x in packages {
+        if !x.enabled || s.find(x.id) is .Some(_) { continue }
+        if old.find_index({ e => e.package.id == x.id && e.package.digest == x.digest }) is .Some(i) {
+            let .Ok(kept) = try old.remove(i) else { continue }
+            if kept.failed && kept.modules is .None && !kept.drawn { fx.run(.Sources { id: x.id.clone(), digest: x.digest.clone() }) }
+            s.extensions.push(kept)
+            continue
+        }
+        fx.run(.Sources { id: x.id.clone(), digest: x.digest.clone() })
+        s.extensions.push(Extension { package: x.clone(), live: cn.panels.Live.new() })
     }
-}
-
-/// Runs one call of a script: here what the window does, on the server the rest.
-priv fn State.call(mut s: State, cx: cn.app.Cx, p: cn.app.Project, id: str, digest: str, c: cn.panels.Call, mut fx: cn.app.Fx<Msg, Job>) {
-    let session = p.session.clone()
-    match c.method {
-        .ClipboardWriteText => {
-            let text: Option<str> = if c.input.as_str() is .Some(t) { .Some(t) } else if cn.client.str_at(c.input, "text") is .Some(t) { .Some(t.to_owned()) } else { .None }
-            let .Some(text) = text else { return s.answer(id, c.id, "invalid") }
-            if text.len() > MAX_CLIPBOARD { return s.answer(id, c.id, "too-large") }
-            fx.act(.CopyText { text })
-            s.answer(id, c.id, "copied")
-        }
-        .LinksOpen => s.links(cx, id, c.id, c.input, mut fx)
-        .ComposerPrefill => {
-            let text: str = if cn.client.str_at(c.input, "text") is .Some(t) { t.to_owned() } else { "" }
-            if c.input.get_view("refs") is .Some(refs) && refs.len() > 0 {
-                fx.run(.References { id: id.clone(), digest: digest.clone(), call: c.id, session, text, refs: refs.to_owned() })
-            } else {
-                fx.act(.Prefill { text })
-                s.answer(id, c.id, "added")
-            }
-        }
-        // Confirming a new worktree has no dialog yet.
-        .WorktreesOpen => s.answer(id, c.id, if session is .None { "no-session" } else { "unavailable" })
-        // Live frames are not drawn yet.
-        .ViewportFrame => s.answers.push((id.clone(), c.id, .Ok(.Null))),
-        _ => fx.run(.Call { id: id.clone(), digest: digest.clone(), call: c.id, method: method_name(c.method), session, input: c.input.clone() })
-    }
-}
-
-pub fn method_name(m: cn.panels.Method) -> str {
-    for (_, space, name, known) in cn.panels.METHODS { if known == m { return "$space.$name" } }
-    ""
-}
-
-/// The server answers a call; what it asks of the window happens here.
-priv fn State.answered(mut s: State, p: cn.app.Project, id: str, call: u64, move answer: Result<std.json.Value, str>, mut fx: cn.app.Fx<Msg, Job>) {
-    if answer is .Ok(v) {
-        if cn.client.str_at(v, "sessionID") is .Some(session) && cn.client.str_at(v, "status") == .Some("ok") {
-            fx.act(.OpenSession { tab: p.tab, session: .Some(session.to_owned()) })
-        }
-        if cn.client.str_at(v, "status") == .Some("ok") && cn.client.str_at(v, "url") is .Some(url) && url.starts_with("https://") {
-            fx.act(.OpenUrl { url: url.to_owned() })
-            return s.answer(id, call, "opened")
-        }
-    }
-    s.answers.push((id.clone(), call, move answer))
-}
-
-priv fn State.listed_packages(mut s: State, packages: Vec<cn.client.panel_scripts.Package>, mut fx: cn.app.Fx<Msg, Job>) {
-    let kept: Vec<Extension> = []
-    for package in packages {
-        if !package.enabled || (kept.find_index { e => e.package.id == package.id }) is .Some(_) { continue }
-        if s.find(package.id) is .Some(i) && s.extensions[i].package.digest == package.digest {
-            kept.push(s.extensions[i].clone())
-        } else {
-            fx.run(.Sources { id: package.id.clone(), digest: package.digest.clone() })
-            kept.push(Extension { package: package.clone() })
-        }
-    }
-    s.extensions = move kept
-    if s.find(s.active) is .None { s.active = if s.extensions.is_empty() { "" } else { s.extensions[0].package.id.clone() } }
+    for e in old { if e.floating { fx.act(.DockPanel { id: e.package.id.clone() }) } }
+    s.installed = packages
+    if !s.active.is_empty() && s.docked() is .None { s.active = "" }
+    let ids = [e.package.id.clone() for e in s.extensions]
+    s.fired.retain { x => ids.contains(x.0) }
+    s.answers.retain { x => ids.contains(x.0) }
+    s.signals.retain { x => ids.contains(x.0) }
+    s.revoke(p, mut fx)
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Listed { packages } => {
-            s.listed = true
+        .List => s.list(mut fx)
+        .Listed { packages, again } => {
+            s.listing = false
             s.failed = packages is .None
-            if packages is .Some(found) { s.listed_packages(found.clone(), mut fx) }
+            if move packages is .Some(found) {
+                s.listed = true
+                s.retries = 0
+                s.follow(p, found, mut fx)
+            } else if again {
+                fx.after(std.num.min<i64>(RETRY_MS << std.num.min<u64>(s.retries, 4).to_i64(), 60000), .List)
+                s.retries += 1
+            }
         }
         .Sources { id, digest, modules } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
+            // A refusal can race with a change of the package: the list is read once more.
+            if modules is .None && !s.extensions[i].failed { fx.after(RETRY_MS, .List) }
             s.extensions[i].failed = modules is .None
-            s.extensions[i].modules = modules.clone()
+            s.extensions[i].modules = modules
         }
-        .Choose { id } => s.active = id.clone()
-        .Retry => fx.run(.List)
-        .Fired { fire } => if !s.active.is_empty() { s.fired.push((s.active.clone(), fire.clone())) }
+        .Choose { id } => if s.find(id) is .Some(i) && !s.extensions[i].floating {
+            s.active = id
+            fx.act(.ShowPanel { area: .Panels })
+        }
+        .Detach { id } => if s.find(id) is .Some(i) && !s.extensions[i].floating {
+            s.extensions[i].floating = true
+            // Images belong to a window: they are read again for the new one.
+            s.extensions[i].pictures.clear()
+            s.ask_pictures(i, p, mut fx)
+            if s.active == id { s.active = "" }
+            fx.act(.FloatPanel { id })
+        }
+        .Dock { id } => if s.find(id) is .Some(i) && s.extensions[i].floating {
+            s.extensions[i].floating = false
+            s.extensions[i].pictures.clear()
+            s.ask_pictures(i, p, mut fx)
+            s.active = id.clone()
+            fx.act(.DockPanel { id })
+            fx.act(.ShowPanel { area: .Panels })
+        }
+        .Did { id, did } => if s.find(id) is .Some(i) {
+            for f in move s.extensions[i].live.hear(move did) { s.fired.push((id.clone(), f)) }
+        }
+        .Settled { id, left } => {
+            let cn.panels.Settled { fires, rows, scroll, copy, .. } = move left
+            for f in move fires { s.fired.push((id.clone(), f)) }
+            if move rows is .Some(r) { s.rows.push((id.clone(), r)) }
+            for (key, y) in scroll { fx.cmds.animate(key, .Scroll, y, motion.SETTLE) }
+            if move copy is .Some(text) { fx.act(.CopyText { text }) }
+        }
         .Calls { id, digest, calls } => for c in calls { s.call(cx, p, id, digest, c, mut fx) }
-        .Answered { id, call, answer } => s.answered(p, id, call, move answer, mut fx)
-        .Drawn { id, tree } => if s.find(id) is .Some(i) {
-            s.extensions[i].tree = tree.clone()
-            s.extensions[i].drawn = true
+        .Answered { id, digest, call, method, session, answer } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
+            s.answered(p, id, digest, call, method, session, move answer, mut fx)
         }
+        .Prompted { id, call, session, text } => if move text is .Some(t) { s.prefill(p, id, call, session, t, mut fx) } else { s.answer(id, call, "invalid") }
+        .Pictured { id, digest, key, pixels } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest && move pixels is .Some(x) { s.extensions[i].pictures.push(key, x) }
+        .Framed { id, digest, call, ask, key, session, seq, raw, pixels } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
+            let fresh = ask > s.extensions[i].framed && session == p.session
+            let o = std.json.object()
+            if fresh && move pixels is .Some(x) {
+                o.push("status", .Str { value: "ok" })
+                o.push("format", .Str { value: if raw { "rgba8" } else { "encoded" } })
+                o.push("width", std.json.Value.from_u64(x.w))
+                o.push("height", std.json.Value.from_u64(x.h))
+                o.push("frame_seq", std.json.Value.from_u64(seq))
+                s.extensions[i].framed = ask
+                s.extensions[i].pictures.push(key, x)
+            } else { o.push("status", .Str { value: "unavailable" }) }
+            s.answers.push((id, call, .Ok(o.finish())))
+        }
+        .Drawn { id, tree, badge } => if s.find(id) is .Some(i) {
+            let wide = s.extensions[i].live.wide
+            s.extensions[i].live.show(tree, if wide > 0.0 { wide } else { 340.0 })
+            s.extensions[i].tree = tree
+            s.extensions[i].badge = badge
+            s.extensions[i].drawn = true
+            s.ask_pictures(i, p, mut fx)
+        }
+        .Unhosted { id, key } => if s.find(id) is .Some(i) { s.extensions[i].pictures.drop(key) }
         .Broken { id } => if s.find(id) is .Some(i) { s.extensions[i].failed = true }
-        .Prefilled { text } => fx.act(.Prefill { text: text.clone() })
+        .Confirm { yes } => {
+            s.decide(p, yes, mut fx)
+            fx.act(.ClosePopup)
+        }
+        .Shop { msg } => s.trade(msg, mut fx)
+        .OpenShop { at } => {
+            fx.popup("shop", .At { id: at })
+            s.trade(.Opened, mut fx)
+        }
+        .Dismissed { name } => if name == "worktree" { s.decide(p, false, mut fx) } else if name == "shop" { s.trade(.Closed, mut fx) }
         .Sleep { ms } => fx.after(ms, .Tick)
         .Tick => ()
     }
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
-    if e is .Online { fx.run(.List) }
+priv fn State.trade(mut s: State, move msg: ShopMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    let Wants { jobs, pick, list } = s.shop.update(s.installed, s.listed && !s.failed && !s.listing, move msg)
+    for j in move jobs { fx.run(.Shop { job: j }) }
+    if pick { fx.act(.PickExtension) }
+    if list { s.listing = false; s.list(mut fx) }
 }
 
-pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
-    let t: view cn.theme.Theme = cx.theme
-    v.col("panels", ui.Box { h: .Fill, gap: cn.theme.SPACE_SM, pad: ui.Insets.all(cn.theme.SPACE_SM) }) { mut v =>
-        if s.failed {
-            cn.theme.note(mut v, t, "error", t.tr("panelExtensions.error").to_owned(), .Danger, .Box) { mut v =>
-                cn.theme.button(mut v, t, "retry", t.tr("rune.retry").to_owned(), cn.theme.ButtonLook {}, .Retry)
+/// Asks once for each image the panel shows, when its manifest lets it read them.
+priv fn State.ask_pictures(mut s: State, i: u64, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !permissions(s.extensions[i].package).contains(.SessionImagesRead) { return }
+    let found: Vec<(str, std.json.Value)> = []
+    targets(s.extensions[i].tree, mut found)
+    let (id, digest) = (s.extensions[i].package.id.clone(), s.extensions[i].package.digest.clone())
+    for (key, target) in found {
+        if s.extensions[i].pictures.want(key) { fx.run(.Picture { id: id.clone(), digest: digest.clone(), key: key.clone(), session: p.session.clone(), target: target.clone() }) }
+    }
+}
+
+priv fn State.signal(mut s: State, id: str, space: str, args: [std.json.Value]) { s.signals.push((id.clone(), space.clone(), args.to_vec())) }
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => { s.listing = false; s.list(mut fx) }
+        .Session => {
+            // Pictures and viewports belong to the conversation that was shown.
+            for i in 0..s.extensions.len() { s.extensions[i].pictures.clear(); s.extensions[i].framed = s.extensions[i].frame }
+            s.revoke(p, mut fx)
+        }
+        .Server { topic, data, .. } => {
+            if topic == "workspace.worktreesChanged" || topic == "vcs.branch.updated" || topic == "worktree.updated" {
+                for i in 0..s.extensions.len() { let id = s.extensions[i].package.id.clone(); s.signal(id, "worktrees", []) }
+                return
+            }
+            if topic != "storage.stateChanged" { return }
+            match cn.client.str_at(data, "owner") ?? "" {
+                "panelScripts" | "panelExtensions" => { s.listing = false; s.list(mut fx) }
+                "panelScriptNotes" => if cn.client.str_at(data, "value.id") is .Some(id) { s.signal(id.to_owned(), "notes", []) }
+                "panelPluginData" => s.plugin_changed(p, data)
+                _ => ()
             }
         }
-        if !s.listed { return cn.theme.loading(mut v, t, "loading", t.tr("rune.loading").to_owned()) }
-        let .Some(i) = s.find(s.active) else { return }
-        if s.extensions.len() > 1 {
-            v.row("which", ui.Box { gap: cn.theme.SPACE_XS }) { mut v =>
-                for k in 0..s.extensions.len() {
-                    let package: view cn.client.panel_scripts.Package = s.extensions[k].package
-                    let look = cn.theme.ButtonLook { kind: .Ghost, size: .Small, on: .Some(k == i) }
-                    cn.theme.button(mut v, t, package.id, package.name.clone(), look, .Choose { id: package.id.clone() })
-                }
-            }
-        }
-        let e: view Extension = s.extensions[i]
-        if e.failed {
-            cn.theme.note(mut v, t, "broken", t.tr("panelExtensions.error").to_owned(), .Danger, .Box, { mut _v => })
-        } else if !e.drawn {
-            cn.theme.loading(mut v, t, "starting", t.tr("rune.loading").to_owned())
-        } else {
-            let painter: cn.panels.Painter<Msg> = cn.panels.Painter {
-                theme: cx.theme.clone(), permissions: permissions(e.package), send: { move f => .Fired { fire: f } }
-            }
-            v.scroll("body", ui.Box { h: .Fill }) { mut v => painter.draw(e.tree, mut v) }
-        }
+        _ => ()
+    }
+}
+
+/// An OpenCode plugin published data. Panels hear of the conversation on screen only.
+priv fn State.plugin_changed(mut s: State, p: cn.app.Project, data: std.json.Value) {
+    let .Some(plugin) = cn.client.str_at(data, "value.pluginId") else { return }
+    let global = cn.client.str_at(data, "value.scope") == .Some("global")
+    if !global {
+        let .Some(session) = p.session else { return }
+        if cn.client.str_at(data, "value.sessionID") is .Some(other) && other != session { return }
+    }
+    let o = std.json.object()
+    o.push("scope", .Str { value: if global { "global" } else { "session" } })
+    o.push("sessionId", if !global && p.session is .Some(id) { .Str { value: id.clone() } } else { .Null })
+    let args = [o.finish()]
+    for i in 0..s.extensions.len() {
+        let id = s.extensions[i].package.id.clone()
+        let named: str = if s.extensions[i].package.plugin_id is .Some(x) { x.clone() } else { id.clone() }
+        if named == plugin || cn.client.str_at(data, "value.id") == .Some(id) { s.signal(id, "plugin", args) }
     }
 }
 
@@ -220,53 +293,16 @@ pub fn permissions(p: cn.client.panel_scripts.Package) -> Vec<cn.panels.Permissi
     out
 }
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
-
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match move job {
-        .List => {
-            let found: Option<Vec<cn.client.panel_scripts.Package>> = match try cn.client.panel_scripts.installed(b) {
-                .Ok(installed) => {
-                    let all = installed
-                    // An OpenCode integration without panels is not a failure.
-                    let bundled = try cn.client.panel_scripts.integrations(b)
-                    if move bundled is .Ok(more) { all.append_move(move more) }
-                    .Some(all)
-                }
-                .Err(_) => .None
-            }
-            tell(.Listed { packages: move found })
-        }
-        .Sources { id, digest } => {
-            let modules = (try cn.client.panel_scripts.sources(b, id, digest)).ok()
-            tell(.Sources { id: id.clone(), digest: digest.clone(), modules })
-        }
-        .Call { id, digest, call, method, session, input } => {
-            // A refused or unreachable call resolves to null, as the script expects.
-            let reply = try cn.client.panel_scripts.call(b, id, digest, method, session.clone(), input)
-            let answer: std.json.Value = match move reply { .Ok(v) => v, .Err(_) => .Null }
-            tell(.Answered { id: id.clone(), call, answer: .Ok(move answer) })
-        }
-        .References { id, digest, call, session, text, refs } => {
-            let written = references(b, id, digest, session, text, refs)
-            if written is .Some(out) { tell(.Prefilled { text: out.clone() }) }
-            tell(.Answered { id: id.clone(), call, answer: said(if written is .Some(_) { "added" } else { "invalid" }) })
-        }
+/// Lays an extension out for the picture just drawn, `room` being the node it fills.
+pub fn arrange(mut s: State, id: str, room: ui.Id, scene: ui.Scene<cn.app.Msg>, host: u64) -> Option<Msg> needs { ui.WindowHost } {
+    let i = s.find(id) ?? return .None
+    let .Some(r) = scene.rect_of(room) else { return .None }
+    let again = false
+    if s.extensions[i].drawn && s.extensions[i].live.wide != r.w {
+        let tree = s.extensions[i].tree.clone()
+        s.extensions[i].live.show(tree, r.w)
+        again = true
     }
-}
-
-/// The text with each `{{n}}` replaced by the path of the nth image, or nothing.
-priv fn references(b: cn.client.Backend, id: str, digest: str, session: Option<str>, text: str, refs: std.json.Value) -> Option<str> needs { cn.client.Api } {
-    let reply = try cn.client.panel_scripts.call(b, id, digest, "composer.references", session.clone(), refs)
-    let .Ok(answer) = move reply else { return .None }
-    let .Some(paths) = answer.get_view("paths") else { return .None }
-    if paths.len() != refs.len() { return .None }
-    let out = text.clone()
-    for i in 0..paths.len() {
-        let .Some(value) = paths.at_view(i) else { return .None }
-        let .Some(path) = value.as_str() else { return .None }
-        if path.contains("`") || path.contains("\r") || path.contains("\n") { return .None }
-        out = out.replace("{{${i + 1}}}", "`$path`")
-    }
-    .Some(out)
+    let left = s.extensions[i].live.arrange(room.child(id), scene, host)
+    if again || left.again || !left.fires.is_empty() || left.rows is .Some(_) || !left.scroll.is_empty() || left.copy is .Some(_) { .Some(.Settled { id: id.clone(), left }) } else { .None }
 }

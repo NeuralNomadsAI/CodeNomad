@@ -1,0 +1,80 @@
+/// Samples of the panels' area for `cn.app.shot`: `panel:FOLDER` and `float:FOLDER` run a panel's folder with the answers
+/// of its `preview.json`; `shop`, `shop.review` and `worktree` draw what the area opens.
+namespace cn.app.panels
+
+priv fn tell(mut r: cn.app.testing.Rig, tab: u64, move m: Msg) { r.tell(tab, .Panels { msg: m }) }
+
+pub fn sample(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) needs { std.sys.Fs, cn.panels.QuickJs } {
+    let tab = r.tab().project.tab
+    r.send(.ClosePopup { win: r.app.wins[0].id })
+    if (try screen.find(":")) is .Ok(at) {
+        let folder: str = screen[at + 1..screen.len()].clone()
+        let .Some(manifest) = json("$folder/manifest.json") else { return }
+        let p = cn.client.panel_scripts.Package { id: "sample", name: (cn.client.str_at(manifest, "name") ?? "Panel").to_owned(), version: "1", digest: "d", enabled: true }
+        if manifest.get_view("permissions") is .Some(names) { for i in 0..names.len() { if names.at_view(i) is .Some(n) { p.permissions.push(n.as_str() ?? "") } } }
+        let files = modules(folder)
+        tell(mut r, tab, .Listed { packages: .Some([p]), again: false })
+        tell(mut r, tab, .Sources { id: "sample", digest: "d", modules: .Some(files) })
+        tell(mut r, tab, .Choose { id: "sample" })
+        if screen.starts_with("float") {
+            tell(mut r, tab, .Detach { id: "sample" })
+            r.front = r.app.wins.len() - 1
+        }
+        turns(mut r, mut scripts, screen)
+        return
+    }
+    let offers: Vec<cn.client.panel_scripts.Package> = [
+        cn.client.panel_scripts.Package { id: "design", name: "Design", version: "0.3.0", author: "CodeNomad", license: "MIT", api_version: 4, repository: "https://github.com/example/design", description: "Browse and compare the design proposals of a conversation.", digest: "a1", permissions: ["session.context", "session.images.read", "composer.prefill", "panel.links"] }
+        cn.client.panel_scripts.Package { id: "notes", name: "Notes", version: "2.1.0", author: "CodeNomad", license: "MIT", api_version: 4, description: "Notes kept with each conversation.", digest: "b2", permissions: ["session.context", "panel.notes"] }
+    ]
+    let held = cn.client.panel_scripts.Package { version: "2.0.0", digest: "b1", ..offers[1].clone() }
+    if screen == "worktree" {
+        r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+        held.enabled = true
+        tell(mut r, tab, .Listed { packages: .Some([held]), again: false })
+        let .Ok(plan) = try std.json.Value.parse(r#"{"status":"confirm","target":{"kind":"issue","repository":"example/app","number":42},"plan":{"branch":"issue-42"}}"#) else { return }
+        tell(mut r, tab, .Answered { id: "notes", digest: "b1", call: 1, method: .WorktreesOpen, session: r.tab().project.session.clone(), answer: .Some(plan) })
+        return
+    }
+    tell(mut r, tab, .Listed { packages: .Some([held]), again: false })
+    r.click(ui.key("window").child("frame").child("body").child("right").child("tabs").child("extend").child("shop"))
+    tell(mut r, tab, .Shop { msg: .Offers { offers: .Some(offers.clone()) } })
+    if screen == "shop.review" { tell(mut r, tab, .Shop { msg: .Review { package: offers[1].clone() } }) }
+}
+
+/// Turns the scripts, and answers what they ask with the folder's answers.
+pub fn turns(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) needs { std.sys.Fs, cn.panels.QuickJs } {
+    let .Ok(at) = try screen.find(":") else { return }
+    let answers = json("${screen[at + 1..screen.len()]}/preview.json") ?? .Null
+    let tab = r.tab().project.tab
+    for _ in 0..8 {
+        for m in move scripts.turn(mut r.app, 0) { r.send(m) }
+        for w in move std.mem.replace(mut r.app.work, []) {
+            if move w.job is .Panels { job } && move job is .Call { id, digest, call, method, session, .. } {
+                r.tell(tab, .Panels { msg: .Answered { id, digest, call, method, session, answer: answer(answers, method) } })
+            }
+        }
+    }
+}
+
+priv fn json(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    (try std.json.Value.parse(text)).ok()
+}
+
+priv fn modules(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    let .Ok(files) = try std.sys.Fs.list(folder) else { return out }
+    for f in files {
+        if f.name == "manifest.json" || f.name == "preview.json" { continue }
+        let source = std.sys.Fs.read_text("$folder/${f.name}") catch { _ => continue }
+        out.push((f.name.clone(), source))
+    }
+    out
+}
+
+priv fn answer(answers: std.json.Value, m: cn.panels.Method) -> Option<std.json.Value> {
+    let calls = answers.get_view("calls") ?? return .None
+    let found = calls.get_view(method_name(m)) ?? return .None
+    .Some(found.to_owned())
+}

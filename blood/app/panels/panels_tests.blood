@@ -31,12 +31,12 @@ test "a script draws, its call is run by the window and answered back" {
     provide { cn.panels.QuickJs } {
         let r = cn.app.testing.Rig.new(1200.0, 800.0)
         let scripts = cn.app.panels.Scripts.new()
-        send(mut r, .Listed { packages: .Some([package("p", ["panel.clipboard"])]) })
+        send(mut r, .Listed { packages: .Some([package("p", ["panel.clipboard"])]), again: false })
         send(mut r, .Sources { id: "p", digest: "d", modules: .Some([("init.tsx", SCRIPT)]) })
         turn(mut r, mut scripts)
         let e: view cn.app.panels.Extension = r.tab().panels.extensions[0]
         assert e.drawn && !e.failed && e.tree.len() == 1
-        send(mut r, .Listed { packages: .Some([]) })
+        send(mut r, .Listed { packages: .Some([]), again: false })
         turn(mut r, mut scripts)
         scripts.close()
     }
@@ -46,4 +46,86 @@ test "links and the clipboard are checked before the window acts" {
     assert cn.app.panels.web_address(" https://example.org/a ") == .Some("https://example.org/a")
     for bad in ["file:///c", "https://u:p@example.org/", "javascript:alert(1)", ""] { assert cn.app.panels.web_address(bad) is .None }
     assert cn.app.panels.method_name(.WorktreesList) == "worktrees.list"
+}
+
+/// The jobs of the panels' area asked for since the last time.
+priv fn jobs(mut r: cn.app.testing.Rig) -> Vec<cn.app.panels.Job> {
+    let out: Vec<cn.app.panels.Job> = []
+    for w in move std.mem.replace(mut r.app.work, []) { if move w.job is .Panels { job } { out.push(job) } }
+    out
+}
+
+priv fn json(text: str) -> std.json.Value { (try std.json.Value.parse(text)).ok() ?? .Null }
+
+/// One panel listed, in the conversation `ses_1`.
+priv fn listed() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    send(mut r, .Listed { packages: .Some([package("p", [])]), again: false })
+    let _ = jobs(mut r)
+    r
+}
+
+priv fn ask(mut r: cn.app.testing.Rig) {
+    send(mut r, .Answered { id: "p", digest: "d", call: 7, method: .WorktreesOpen, session: .Some("ses_1"), answer: .Some(json(r#"{"status":"confirm","target":{"kind":"issue","number":4},"plan":{"branch":"b"}}"#)) })
+}
+
+test "a worktree is made only once the user agrees, and for the conversation that asked" {
+    let r = listed()
+    assert r.tab().project.session == .Some("ses_1")
+    ask(mut r)
+    assert r.tab().panels.confirm is .Some(_) && jobs(mut r).is_empty()
+    send(mut r, .Confirm { yes: false })
+    assert r.tab().panels.confirm is .None && jobs(mut r).is_empty()
+    ask(mut r)
+    send(mut r, .Confirm { yes: true })
+    let made = jobs(mut r)
+    assert made.len() == 1 && made[0] is .Worktree { ask } && ask.session == "ses_1"
+    // Closing the dialog, a package that goes and another conversation withdraw the question.
+    ask(mut r)
+    r.send(.ClosePopup { win: r.app.wins[0].id })
+    assert r.tab().panels.confirm is .None
+    ask(mut r)
+    let tab = r.tab().project.tab
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_2" } } })
+    assert r.tab().panels.confirm is .None
+    ask(mut r)
+    assert r.tab().panels.confirm is .None
+    send(mut r, .Confirm { yes: true })
+    for j in jobs(mut r) { assert !(j is .Worktree { .. }) }
+}
+
+test "an answer meant for the version replaced since is dropped" {
+    let r = listed()
+    let n = r.tab().panels.answers.len()
+    send(mut r, .Answered { id: "p", digest: "old", call: 7, method: .WorktreesList, session: .None, answer: .None })
+    assert r.tab().panels.answers.len() == n
+}
+
+test "a panel has its own window until it is docked, that window is closed, or it is turned off" {
+    let r = listed()
+    send(mut r, .Choose { id: "p" })
+    assert r.tab().panels.docked() == .Some(0)
+    send(mut r, .Detach { id: "p" })
+    assert r.app.wins.len() == 2 && r.tab().panels.docked() is .None
+    r.send(.CloseWindow { win: r.app.wins[1].id })
+    assert r.app.wins.len() == 1 && r.tab().panels.docked() == .Some(0)
+    send(mut r, .Detach { id: "p" })
+    send(mut r, .Listed { packages: .Some([]), again: false })
+    assert r.app.wins.len() == 1 && r.tab().panels.extensions.is_empty()
+}
+
+test "a panel's text goes into the prompt of the conversation it was asked from" {
+    provide { ui.WindowHost } {
+        let r = listed()
+        r.lay()
+        let n = r.tab().panels.answers.len()
+        send(mut r, .Prompted { id: "p", call: 3, session: .Some("ses_2"), text: .Some("elsewhere") })
+        assert r.tab().panels.answers[n].2 == .Ok(.Str { value: "cancelled" })
+        send(mut r, .Prompted { id: "p", call: 4, session: .Some("ses_1"), text: .Some("hello") })
+        assert r.tab().panels.answers[n + 1].2 == .Ok(.Str { value: "added" })
+        r.lay()
+        assert r.tab().composer.field.text() == "hello"
+    }
 }

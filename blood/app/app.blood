@@ -13,6 +13,8 @@ pub struct Win {
     pub panels: Panels = Panels {}
     /// What the right panel shows.
     pub panel: Area = .Status
+    /// A panel extension in a window of its own: its tab and its id.
+    pub float: Option<(u64, str)> = .None
     /// The Settings window: it shows that area alone.
     pub settings: bool = false
     pub popups: Vec<Popup> = []
@@ -41,6 +43,8 @@ pub struct App {
     pub clip: Option<str> = .None
     /// Sent once `clip` is on the clipboard.
     pub copied: Option<Msg> = .None
+    /// The tab waiting for the user to choose the ZIP of a panel extension.
+    pub pick: Option<u64> = .None
     /// A page the loop opens in the system browser.
     pub url: Option<str> = .None
     /// The tab Settings was last opened from, which `Cx.front` is about.
@@ -207,10 +211,12 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseWindow { win } => if a.win_at(win) is .Some(w) && a.wins[w].settings {
             // Settings decides: a draft may need its owner's word first.
             cmds.send(.In { tab: 0, msg: .Settings { msg: .Close } })
+        } else if a.win_at(win) is .Some(w) && a.wins[w].float is .Some(f) {
+            cmds.send(.In { tab: f.0, msg: .Panels { msg: .Dock { id: f.1.clone() } } })
         } else {
             while a.tabs.find_index({ t => t.project.win == win }) is .Some(i) { part(mut a, i) }
-            a.wins.retain { w => w.id != win }
-            if a.wins.find_index({ w => !w.settings }) is .None { cmds.quit() }
+            a.wins.retain { w => w.id != win && (w.float is .None || a.tabs.any({ t => w.float is .Some(f) && f.0 == t.project.tab })) }
+            if a.wins.find_index({ w => !w.settings && w.float is .None }) is .None { cmds.quit() }
         }
         .TogglePreferences { win } => toggle_preferences(mut a, win, mut cmds)
     }
@@ -255,6 +261,7 @@ priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     if a.wins[w].popups[n - 1].place is .At { id } { cmds.focus(id) }
     let p: view Popup = a.wins[w].popups[n - 1]
     if p.area == .Timeline && a.tab_at(p.tab) is .Some(i) { cn.app.timeline.closed(mut a.tabs[i].timeline, p.name) }
+    if p.area == .Panels { cmds.send(.In { tab: p.tab, msg: .Panels { msg: .Dismissed { name: p.name.clone() } } }) }
     a.wins[w].popups.truncate(n - 1)
 }
 
@@ -297,6 +304,23 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     moved
 }
 
+/// The tab and the id of the panel extension a window shows.
+pub fn App.panel_in(a: App, win: u64) -> Option<(u64, str)> {
+    let w = a.win_at(win) ?? return .None
+    if a.wins[w].float is .Some(f) { return .Some((f.0, f.1.clone())) }
+    let i = a.tab_at(a.wins[w].tab) ?? return .None
+    if a.wins[w].panel != .Panels || !a.wins[w].panels.is_shown(.Right) { return .None }
+    let at = a.tabs[i].panels.docked() ?? return .None
+    .Some((a.tabs[i].project.tab, a.tabs[i].panels.extensions[at].package.id.clone()))
+}
+
+/// The node an extension fills.
+priv fn panel_room(w: Win) -> ui.Id {
+    let window = ui.key("window")
+    let side = if w.float is .Some(_) { window.child("frame") } else if w.panels.over == .Some(.Right) { window.child("over").child("right") } else { window.child("frame").child("body").child("right") }
+    side.child("panels").child("body")
+}
+
 /// Lays out the measured text of the tab a window shows, between two pictures. `host` is the window's
 /// text host. Messages back ask for another picture.
 pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
@@ -307,6 +331,10 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
         return out
     }
     if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
+    if a.panel_in(win) is .Some((t, id)) {
+        let i = a.tab_at(t) ?? return out
+        if cn.app.panels.arrange(mut a.tabs[i].panels, id, panel_room(a.wins[w]), scene, host) is .Some(m) { out.push(.In { tab: t, msg: .Panels { msg: m } }) }
+    }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
@@ -511,6 +539,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0
             part(mut a, i)
             a.wins[w].popups.retain { p => p.tab != gone }
+            a.wins.retain { w => !(w.float is .Some(f) && f.0 == gone) }
             if a.wins[w].tab == gone {
                 // The one that takes its place, or the last one.
                 let rest = a.tabs_in(a.wins[w].id)
@@ -566,6 +595,12 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             if session is .Some(_) { perform(mut a, target, area, .OpenSession { tab: target, session: session.clone() }, mut cmds) }
         }
         .Admit { generation } => a.cx.generation = generation
+        .PickExtension => a.pick = .Some(tab)
+        .FloatPanel { id } => {
+            let win = a.fresh()
+            a.wins.push(Win { id: win, float: .Some((tab, id)) })
+        }
+        .DockPanel { id } => a.wins.retain { w => !(w.float is .Some(f) && f.0 == tab && f.1 == id) }
         .OpenConversation { directory, session } => {
             // ponytail: the folder itself or one above it; a worktree elsewhere needs the server's ownership.
             let .Some(i) = a.tabs.find_index { t => directory == t.project.path || directory.starts_with("${t.project.path}/") || directory.starts_with("${t.project.path}\\") } else { return }

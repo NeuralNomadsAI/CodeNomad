@@ -4,9 +4,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <commdlg.h>
 
 #define MAX_PATH_UNITS 4096
 
@@ -84,6 +86,23 @@ int64_t cnh_foreground_window(void) {
     return owner == GetCurrentProcessId() ? (int64_t)(intptr_t)front : 0;
 }
 
+// Shows the open dialog over this process's window for files of one extension; 0 when cancelled.
+size_t cnh_pick_file(const uint8_t *title, size_t title_len, const uint8_t *ext, size_t ext_len, uint8_t *out, size_t cap) {
+    wchar_t heading[256] = {0}, kind[32] = {0}, filter[80] = {0}, path[MAX_PATH_UNITS] = {0};
+    if (title_len) MultiByteToWideChar(CP_UTF8, 0, (const char *)title, (int)(title_len < 80 ? title_len : 80), heading, 255);
+    if (!ext_len || ext_len > 16 || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)ext, (int)ext_len, kind, 31))
+        return 0;
+    // A name, a NUL, a pattern, and two NUL.
+    int name = swprintf(filter, 32, L"*.%ls", kind);
+    swprintf(filter + name + 1, 32, L"*.%ls", kind);
+    OPENFILENAMEW ask = {.lStructSize = sizeof ask, .hwndOwner = (HWND)(intptr_t)cnh_foreground_window(), .lpstrFilter = filter,
+                         .lpstrFile = path, .nMaxFile = MAX_PATH_UNITS, .lpstrTitle = heading,
+                         .Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT};
+    if (!GetOpenFileNameW(&ask)) return 0;
+    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, (char *)out, (int)cap, NULL, NULL);
+    return n > 1 ? (size_t)n - 1 : 0;
+}
+
 // Sends Win+H. -1: nothing sent, try again (a modifier is held or another application is in
 // front); 0: Windows refused the input; 1: sent.
 int32_t cnh_voice_typing(void) {
@@ -140,4 +159,7 @@ uint64_t cnh_wake_acquire(const uint8_t *reason, size_t len, bool display) { ret
 void cnh_wake_release(uint64_t handle) { (void)handle; }
 int64_t cnh_foreground_window(void) { return 0; }
 int32_t cnh_voice_typing(void) { return -1; }
+size_t cnh_pick_file(const uint8_t *title, size_t title_len, const uint8_t *ext, size_t ext_len, uint8_t *out, size_t cap) {
+    return (void)title, (void)title_len, (void)ext, (void)ext_len, (void)out, (void)cap, 0;
+}
 #endif

@@ -1,0 +1,83 @@
+/// The pictures a panel shows: decoded on a worker, uploaded by the loop to the window that shows the panel.
+namespace cn.app.panels
+
+/// The bytes one panel's pictures may hold in the window; the oldest go first.
+const BUDGET: u64 = 96 * 1024 * 1024
+
+/// Straight RGBA.
+pub struct Pixels { rgba: Vec<u8>, w: u64, h: u64 }
+priv struct Held { key: str, win: u64, image: ui.ImageId, w: u64, h: u64 }
+
+pub struct Pictures {
+    priv held: Vec<Held> = []
+    priv queue: Vec<(str, Pixels)> = []
+    /// Asked for since the panel last changed conversation: one that cannot be read is not asked again.
+    priv asked: Vec<str> = []
+    /// Images of a window to give back to it.
+    priv gone: Vec<(u64, ui.ImageId)> = []
+}
+
+pub fn Pictures.want(mut p: Pictures, key: str) -> bool {
+    if p.asked.contains(key) { return false }
+    p.asked.push(key.clone())
+    true
+}
+
+/// The picture replaces the one of the same name.
+pub fn Pictures.push(mut p: Pictures, key: str, move pixels: Pixels) {
+    p.queue.retain { q => q.0 != key }
+    p.queue.push((key.clone(), pixels))
+}
+
+pub fn Pictures.drop(mut p: Pictures, key: str) {
+    p.queue.retain { q => q.0 != key }
+    for h in p.held { if h.key == key { p.gone.push((h.win, h.image)) } }
+    p.held.retain { h => h.key != key }
+}
+
+pub fn Pictures.clear(mut p: Pictures) {
+    for h in p.held { p.gone.push((h.win, h.image)) }
+    p.held = []
+    p.queue = []
+    p.asked = []
+}
+
+/// Brings window `win` up to date. Says whether it has to draw again.
+pub fn Pictures.upload(mut p: Pictures, win: u64, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    for (from, image) in p.gone { if from == win { sh.release_image(image) } }
+    p.gone.retain { g => g.0 != win }
+    if p.queue.is_empty() { return false }
+    for q in move std.mem.take(mut p.queue) {
+        let (key, pixels) = move q
+        let at = p.held.find_index { h => h.key == key && h.win == win }
+        let old = if at is .Some(i) { p.held[i].image } else { ui.ImageId.none() }
+        let image = sh.replace_image(old, pixels.rgba, pixels.w, pixels.h)
+        if at is .Some(i) { let _ = try p.held.remove(i) }
+        if !image.is_none() { p.held.push(Held { key, win, image, w: pixels.w, h: pixels.h }) }
+    }
+    let bytes: u64 = 0
+    for h in p.held { bytes += h.w * h.h * 4 }
+    while bytes > BUDGET && p.held.len() > 1 {
+        let .Ok(old) = try p.held.remove(0) else { break }
+        bytes -= old.w * old.h * 4
+        p.asked.retain { a => a != old.key }
+        sh.release_image(old.image)
+    }
+    true
+}
+
+pub fn Pictures.shown(p: Pictures) -> Vec<cn.panels.Picture> {
+    [cn.panels.Picture { key: h.key.clone(), image: h.image, w: h.w.to_f32(), h: h.h.to_f32() } for h in p.held]
+}
+
+pub fn pixels(bytes: [u8]) -> Option<Pixels> {
+    if cn.app.chat.media.decode(bytes) is .Some(x) { .Some(Pixels { rgba: x.0.clone(), w: x.1, h: x.2 }) } else { .None }
+}
+
+/// The digest and target of every image of a tree.
+pub fn targets(nodes: [cn.panels.Node], mut out: Vec<(str, std.json.Value)>) {
+    for n in nodes {
+        if n.k == "image" && n.p.get_view("target") is .Some(t) && cn.client.str_at(t, "digest") is .Some(d) { out.push((d.to_owned(), t.to_owned())) }
+        targets(n.c, mut out)
+    }
+}

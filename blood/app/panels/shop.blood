@@ -1,0 +1,323 @@
+/// The Extensions popup: the installed packages and the online catalogue's, and the review that comes before anything is
+/// installed. Nothing is sent to install until the user has seen the permissions and ticked that they trust the author.
+namespace cn.app.panels
+
+pub enum Source {
+    Catalogue
+    Integration { id: str }
+    /// The very bytes the server inspected.
+    Zip { bytes: Vec<u8> }
+}
+
+pub struct Review {
+    package: cn.client.panel_scripts.Package
+    source: Source
+    /// What was installed under this id when the review opened.
+    replaces: Option<cn.client.panel_scripts.Package> = .None
+    trusted: bool = false
+    /// The repository and digest are shown.
+    details: bool = false
+}
+
+/// What closes once a change has succeeded.
+@derive(Copy, Eq, Show)
+pub enum After { Nothing, Review, Removal }
+
+pub struct Shop {
+    offers: Vec<cn.client.panel_scripts.Package> = []
+    /// The catalogue was read since the popup opened.
+    read: bool = false
+    reading: bool = false
+    unreachable: bool = false
+    query: str = ""
+    review: Option<Review> = .None
+    /// The installed package, by id and digest, whose removal waits for a second press.
+    removal: Option<(str, str)> = .None
+    /// One change at a time.
+    changing: bool = false
+    /// A ZIP is being chosen or inspected. Its number tells a late answer from the one awaited.
+    zip: Option<u64> = .None
+    asked: u64 = 0
+    /// The message of the last failure.
+    error: str = ""
+}
+
+pub enum ShopMsg {
+    Opened
+    Closed
+    Refresh
+    Offers { offers: Option<Vec<cn.client.panel_scripts.Package>> }
+    Query { text: str }
+    Review { package: cn.client.panel_scripts.Package }
+    Details
+    Trust
+    Install
+    Cancel
+    Enable { id: str, on: bool }
+    AskRemoval { id: str }
+    Remove
+    Changed { after: After, error: str }
+    PickZip
+    /// The file chosen, or none.
+    Picked { path: Option<str> }
+    Inspected { ask: u64, package: Option<cn.client.panel_scripts.Package>, bytes: Vec<u8>, error: str }
+}
+
+pub enum ShopJob {
+    Offers
+    Install { review: Review }
+    Change { id: str, digest: str, on: Option<bool> }
+    Inspect { ask: u64, path: str }
+}
+
+pub fn Shop.busy(s: Shop) -> bool { s.changing || s.zip is .Some(_) }
+
+/// Forgets what was being decided: a review or a removal does not outlive the popup.
+priv fn Shop.forget(mut s: Shop) {
+    s.review = .None
+    s.removal = .None
+    s.zip = .None
+}
+
+priv fn Shop.open(mut s: Shop, installed: [cn.client.panel_scripts.Package], move package: cn.client.panel_scripts.Package, move source: Source) {
+    s.forget()
+    s.error = ""
+    let replaces: Option<cn.client.panel_scripts.Package> = .None
+    for p in installed { if p.id == package.id { replaces = .Some(p.clone()) } }
+    s.review = .Some(Review { package, source, replaces })
+}
+
+/// What the popup asks of the area around it.
+pub struct Wants { jobs: Vec<ShopJob> = [], pick: bool = false, list: bool = false }
+
+/// `ready` says that the installed packages are known: until then nothing may change.
+pub fn Shop.update(mut s: Shop, installed: [cn.client.panel_scripts.Package], ready: bool, move msg: ShopMsg) -> Wants {
+    let out = Wants {}
+    let free = ready && !s.busy()
+    match move msg {
+        .Opened => if !s.read && !s.reading { s.reading = true; out.jobs.push(.Offers) }
+        .Closed => s.forget()
+        .Refresh => if !s.reading && !s.changing {
+            s.error = ""
+            s.reading = true
+            out.list = true
+            out.jobs.push(.Offers)
+        }
+        .Offers { offers } => {
+            s.reading = false
+            s.unreachable = offers is .None
+            if move offers is .Some(found) { s.read = true; s.offers = found }
+        }
+        .Query { text } => s.query = text
+        .Review { package } => if free {
+            let source: Source = if package.integration_id is .Some(id) { .Integration { id: id.clone() } } else { .Catalogue }
+            s.open(installed, package, source)
+        }
+        .Details => if s.review is .Some(r) { s.review = .Some(Review { details: !r.details, ..r.clone() }) }
+        .Trust => if s.review is .Some(r) { s.review = .Some(Review { trusted: !r.trusted, ..r.clone() }) }
+        .Install => if free && s.review is .Some(r) && r.trusted {
+            s.changing = true
+            s.error = ""
+            out.jobs.push(.Install { review: r.clone() })
+        }
+        .Cancel => { s.review = .None; s.removal = .None }
+        .Enable { id, on } => if free && installed.find_index({ p => p.id == id }) is .Some(i) {
+            s.changing = true
+            s.error = ""
+            out.jobs.push(.Change { id, digest: installed[i].digest.clone(), on: .Some(on) })
+        }
+        .AskRemoval { id } => if free && installed.find_index({ p => p.id == id }) is .Some(i) { s.removal = .Some((id, installed[i].digest.clone())) }
+        .Remove => if free && s.removal is .Some(r) {
+            s.changing = true
+            s.error = ""
+            out.jobs.push(.Change { id: r.0.clone(), digest: r.1.clone(), on: .None })
+        }
+        .Changed { after, error } => {
+            s.changing = false
+            // The package changed since it was reviewed: what was read no longer holds.
+            let stale = error == "panelExtensions.zip.conflict" || error == "panelExtensions.activationFailed"
+            if after == .Review && (error.is_empty() || stale) { s.review = .None }
+            if after == .Review && error.is_empty() { s.query = "" }
+            if after == .Removal && error.is_empty() { s.removal = .None }
+            s.error = error
+            out.list = true
+        }
+        .PickZip => if free {
+            s.forget()
+            s.error = ""
+            s.asked += 1
+            s.zip = .Some(s.asked)
+            out.pick = true
+        }
+        .Picked { path } => if s.zip is .Some(ask) {
+            if move path is .Some(file) { out.jobs.push(.Inspect { ask, path: file }) } else { s.zip = .None }
+        }
+        .Inspected { ask, package, bytes, error } => if s.zip == .Some(ask) {
+            s.zip = .None
+            s.error = error
+            if move package is .Some(p) { s.open(installed, p, .Zip { bytes }) }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- requests
+
+priv fn zip_error(e: cn.client.panel_scripts.ZipError) -> str {
+    match e {
+        .Invalid => "panelExtensions.zip.invalid"
+        .Manifest => "panelExtensions.zip.manifest"
+        .TooLarge => "panelExtensions.zip.tooLarge"
+        .Conflict => "panelExtensions.zip.conflict"
+        .Unavailable => "panelExtensions.error"
+    }
+}
+
+/// Installs what was reviewed and turns it on, unless it replaces a package that was off. The message of a failure, or "".
+priv fn install(b: cn.client.Backend, r: Review) -> str needs { cn.client.Api } {
+    let installed: Option<str> = if r.replaces is .Some(old) { .Some(old.digest.clone()) } else { .None }
+    let done: Result<cn.client.panel_scripts.Installation, str> = match r.source {
+        .Catalogue => match try cn.client.panel_scripts.install(b, r.package, installed) { .Ok(x) => .Ok(x), .Err(_) => .Err("panelExtensions.error") }
+        .Integration { id } => match try cn.client.panel_scripts.install_integration(b, id, r.package, installed) { .Ok(x) => .Ok(x), .Err(_) => .Err("panelExtensions.error") }
+        .Zip { bytes } => match try cn.client.panel_scripts.install_zip(b, bytes, r.package, installed) {
+            .Ok(x) => .Ok(x)
+            .Err(e) => .Err(if e == .TooLarge { "panelExtensions.error" } else { zip_error(e) })
+        }
+    }
+    let enable = if r.replaces is .Some(old) { old.enabled && old.digest != r.package.digest } else { true }
+    match move done {
+        .Err(why) => why.clone()
+        .Ok(.Complete) => ""
+        .Ok(.SeparateActivation) => {
+            if !enable { return "" }
+            let turned = try cn.client.panel_scripts.change(b, r.package.id, r.package.digest, .Some(true))
+            let why: str = if turned is .Err(_) { "panelExtensions.activationFailed" } else { "" }
+            why
+        }
+    }
+}
+
+priv fn refused(ask: u64, why: str) -> ShopMsg { .Inspected { ask, package: .None, bytes: [], error: why.clone() } }
+
+priv fn inspect(b: cn.client.Backend, ask: u64, path: str) -> ShopMsg needs { cn.client.Api, std.sys.Fs } {
+    let size = std.sys.Fs.stat(path) catch { _ => return refused(ask, "panelExtensions.zip.readFailed") }
+    if size.len > cn.client.panel_scripts.ZIP_BYTES { return refused(ask, "panelExtensions.zip.tooLarge") }
+    let bytes = std.sys.Fs.read(path) catch { _ => return refused(ask, "panelExtensions.zip.readFailed") }
+    match try cn.client.panel_scripts.inspect_zip(b, bytes) {
+        .Ok(p) => .Inspected { ask, package: .Some(p), bytes, error: "" }
+        .Err(e) => refused(ask, zip_error(e))
+    }
+}
+
+pub fn shop_work(move job: ShopJob, b: cn.client.Backend) -> ShopMsg needs { cn.client.Api, std.sys.Fs } {
+    match move job {
+        .Offers => .Offers { offers: (try cn.client.panel_scripts.catalog(b)).ok() }
+        .Install { review } => .Changed { after: .Review, error: install(b, review) }
+        .Change { id, digest, on } => {
+            let done = try cn.client.panel_scripts.change(b, id, digest, on)
+            .Changed { after: if on is .None { .Removal } else { .Nothing }, error: if done is .Err(_) { "panelExtensions.error" } else { "" } }
+        }
+        .Inspect { ask, path } => inspect(b, ask, path)
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+
+/// A package of the list: installed, offered, or both.
+pub struct Row { package: cn.client.panel_scripts.Package, offer: Option<cn.client.panel_scripts.Package> = .None, installed: bool = false }
+
+/// The installed packages, then the catalogue's others, that hold `query` in their name, id or description.
+pub fn rows(installed: [cn.client.panel_scripts.Package], offers: [cn.client.panel_scripts.Package], query: str) -> Vec<Row> {
+    let all: Vec<Row> = []
+    for p in installed {
+        let i = offers.find_index { o => o.id == p.id }
+        all.push(Row { package: p.clone(), offer: if i is .Some(at) { .Some(offers[at].clone()) } else { .None }, installed: true })
+    }
+    for o in offers { if installed.find_index({ p => p.id == o.id }) is .None { all.push(Row { package: o.clone(), offer: .Some(o.clone()) }) } }
+    let wanted = query.trim().lower()
+    all.retain { r =>
+        let about: str = if r.offer is .Some(o) { o.description.clone() } else { "" }
+        wanted.is_empty() || "${r.package.name} ${r.package.id} $about".lower().contains(wanted)
+    }
+    all
+}
+
+priv fn words(t: cn.theme.Theme, key: str) -> str { t.tr(key).to_owned() }
+
+/// `installed` holds every installed package, on or off.
+pub fn Shop.draw(s: Shop, t: cn.theme.Theme, installed: [cn.client.panel_scripts.Package], ready: bool, failed: bool, mut v: ui.View<ShopMsg>) {
+    let quiet = v.style(ui.Style { pad: ui.Insets.all(cn.theme.SPACE_MD) })
+    let locked = !ready || s.busy()
+    v.scroll("shop", ui.Box { w: .Fixed { pt: std.f32.min(400.0, v.vp().w - 32.0) }, h: .Hug, max_h: v.vp().h - 80.0, gap: cn.theme.SPACE_SM, style: quiet }) { mut v =>
+        cn.theme.label(mut v, "title", words(t, "panelExtensions.section"), .Heading, t.c.text_primary)
+        v.describe_heading()
+        let error: str = if !s.error.is_empty() { s.error.clone() } else if failed { "panelExtensions.error" } else { "" }
+        if !error.is_empty() { cn.theme.note(mut v, t, "error", words(t, error), .Danger, .Box, { mut _v => }) }
+        if s.review is .Some(r) { review(r, t, locked, mut v); return }
+        v.row("tools", ui.Box { gap: cn.theme.SPACE_XS, align: .Center }) { mut v =>
+            cn.theme.search_field(mut v, t, "search", words(t, "panelExtensions.catalog.search"), s.query, "", cn.theme.SearchLook { size: .Small }, { move q => .Query { text: q } })
+            cn.theme.icon_button(mut v, t, "refresh", words(t, "instanceShell.rightPanel.actions.refresh"), .RefreshCw, cn.theme.IconButtonLook { disabled: s.reading || s.changing }, .Refresh)
+        }
+        cn.theme.button(mut v, t, "zip", words(t, "panelExtensions.install"), cn.theme.ButtonLook { size: .Small, disabled: locked }, .PickZip)
+        if s.unreachable { cn.theme.note(mut v, t, "offline", words(t, "panelExtensions.catalog.error"), .Danger, .Inline, { mut _v => }) }
+        let listed = rows(installed, s.offers, s.query)
+        if s.reading { cn.theme.loading(mut v, t, "reading", words(t, "rune.loading")) }
+        else if listed.is_empty() { cn.theme.note(mut v, t, "empty", words(t, "panelExtensions.catalog.empty"), .Neutral, .Inline, { mut _v => }) }
+        for r in listed { s.package(r, t, locked, mut v) }
+    }
+}
+
+priv fn Shop.package(s: Shop, r: Row, t: cn.theme.Theme, locked: bool, mut v: ui.View<ShopMsg>) {
+    let p: view cn.client.panel_scripts.Package = r.package
+    cn.theme.card(mut v, t, p.id, cn.theme.CardLook { fill: .Some(t.c.surface_inset), pad: cn.theme.SPACE_SM, gap: cn.theme.SPACE_XS }) { mut v =>
+        v.row("head", ui.Box { gap: cn.theme.SPACE_SM, align: .Center }) { mut v =>
+            v.col("name", ui.Box {}) { mut v => cn.theme.cut_label(mut v, "text", "${p.name} ${p.version}", .Button, t.c.text_primary) }
+            if r.installed { cn.theme.switch(mut v, t, "on", p.name, p.enabled, cn.theme.ChoiceLook { text: false, compact: true, disabled: locked }, .Enable { id: p.id.clone(), on: !p.enabled }) }
+        }
+        if r.offer is .Some(o) && !o.description.is_empty() { cn.theme.label(mut v, "about", o.description, .Small, t.c.text_secondary) }
+        cn.theme.cut_label(mut v, "id", "${p.id} · ${p.author}", .Small, t.c.text_muted)
+        v.row("acts", ui.Box { gap: cn.theme.SPACE_XS }) { mut v =>
+            if r.offer is .Some(o) && (!r.installed || o.digest != p.digest) {
+                cn.theme.button(mut v, t, "install", words(t, if r.installed { "panelExtensions.catalog.replace" } else { "panelExtensions.catalog.install" }), cn.theme.ButtonLook { size: .Small, disabled: locked }, .Review { package: o.clone() })
+            }
+            if r.installed { cn.theme.button(mut v, t, "remove", words(t, "panelExtensions.remove"), cn.theme.ButtonLook { kind: .Ghost, size: .Small, disabled: locked }, .AskRemoval { id: p.id.clone() }) }
+        }
+        if r.installed && s.removal is .Some(gone) && gone.0 == p.id && gone.1 == p.digest {
+            cn.theme.label(mut v, "warning", words(t, "panelExtensions.removeWarning"), .Small, t.c.warning)
+            v.row("sure", ui.Box { gap: cn.theme.SPACE_XS }) { mut v =>
+                cn.theme.button(mut v, t, "yes", words(t, "panelExtensions.removeConfirm"), cn.theme.ButtonLook { kind: .Danger, size: .Small, disabled: locked }, .Remove)
+                cn.theme.button(mut v, t, "no", words(t, "panelExtensions.cancel"), cn.theme.ButtonLook { size: .Small }, .Cancel)
+            }
+        }
+    }
+}
+
+/// What the user reads before installing: who made it, what it may do, and what it replaces.
+priv fn review(r: Review, t: cn.theme.Theme, locked: bool, mut v: ui.View<ShopMsg>) {
+    let p: view cn.client.panel_scripts.Package = r.package
+    cn.theme.label(mut v, "name", "${p.name} ${p.version} · ${p.id}", .Button, t.c.text_primary)
+    cn.theme.label(mut v, "author", "${p.author} · ${p.license} · API ${p.api_version}", .Small, t.c.text_secondary)
+    cn.theme.disclosure(mut v, t, "details", "SHA-256", r.details, .Details, { mut _v => })
+    if r.details {
+        cn.theme.label(mut v, "repository", p.repository, .Small, t.c.text_secondary)
+        cn.theme.label(mut v, "digest", p.digest, .Small, t.c.text_secondary)
+    }
+    if r.replaces is .Some(old) {
+        cn.theme.label(mut v, "replaces", t.fill("panelExtensions.review.replaces", [("name", old.name.clone()), ("version", old.version.clone())]), .Small, t.c.warning)
+    }
+    cn.theme.label(mut v, "permissions", words(t, "panelExtensions.api4.permissions"), .Small, t.c.text_primary)
+    v.col("allowed", ui.Box { gap: cn.theme.SPACE_XS, pad: ui.Insets { left: cn.theme.SPACE_SM, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        for name in p.permissions {
+            if name == "session.context" { continue }
+            // One this version has no words for is still named: it is never left out.
+            let text = if cn.panels.Permission.parse(name) is .Some(_) { words(t, "panelExtensions.api4.$name") } else { name.clone() }
+            cn.theme.label(mut v, name, "• $text", .Small, t.c.text_secondary)
+        }
+    }
+    cn.theme.label(mut v, "warning", words(t, "panelExtensions.warning"), .Small, t.c.text_secondary)
+    cn.theme.checkbox(mut v, t, "trust", words(t, "panelExtensions.trust"), r.trusted, cn.theme.ChoiceLook {}, .Trust)
+    v.row("end", ui.Box { gap: cn.theme.SPACE_XS, justify: .End }) { mut v =>
+        cn.theme.button(mut v, t, "cancel", words(t, "panelExtensions.cancel"), cn.theme.ButtonLook {}, .Cancel)
+        cn.theme.button(mut v, t, "install", words(t, "panelExtensions.confirm"), cn.theme.ButtonLook { kind: .Primary, disabled: locked || !r.trusted }, .Install)
+    }
+}

@@ -1,10 +1,10 @@
 /// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN [LOOK]]]`: draws a sample of the application, of a Settings section, of Direct or a
-/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `file`, `markdown`, `missions`) or of a conversation (`chat`, `empty`), to a picture, without a window.
+/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `file`, `markdown`, `missions`, or those of `app/panels/sample.blood`) or of a conversation (`chat`, `empty`), to a picture, without a window.
 /// `shot_looks.blood` lists the looks and more screens.
 namespace cn.app.shot
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, cn.panels.QuickJs } {
         let out = std.sys.Env.arg(0) ?? "shot.png"
         let w = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 1280
         let h = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 800
@@ -52,6 +52,9 @@ pub fn main() -> u8 {
             r.key(.Escape, ui.Mods {})
             if section == "status" { cn.app.status.sample(mut r) } else { cn.app.notifications.sample(mut r) }
         }
+        let scripts = cn.app.panels.Scripts.new()
+        let panels = section.contains(":") || section.starts_with("shop") || section == "worktree"
+        if panels { cn.app.panels.sample(mut r, mut scripts, section) }
         let win = if section.starts_with("direct") { cn.app.direct.WINDOW } else { r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id }
         // The host's fonts are measured after a first pass.
         for _ in 0..4 {
@@ -62,7 +65,9 @@ pub fn main() -> u8 {
             let _ = sh.present_offscreen(mut r.scene, kind, false)
             let _ = r.app.anchor(win, r.scene)
             let _ = r.arrange(sh.host_text().handle)
+            if panels { cn.app.panels.turns(mut r, mut scripts, section) }
         }
+        scripts.close()
         if sh.screenshot(out) { 0 } else { 3 }
     }
 }

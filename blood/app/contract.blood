@@ -197,6 +197,11 @@ pub enum Act {
     ClosePreferences
     /// A merge patch of `ui.settings`: `Cx.prefs` shows it at once and it is saved on the server.
     PatchPrefs { patch: std.json.Value }
+    /// Asks the user for the ZIP of a panel extension; the panels' area hears `Picked`.
+    PickExtension
+    /// Shows a panel extension in a window of its own, or closes that window.
+    FloatPanel { id: str }
+    DockPanel { id: str }
     /// Shows a web page in the system browser.
     OpenUrl { url: str }
     /// Shows the conversation of a folder, when its project is open.

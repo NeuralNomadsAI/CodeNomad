@@ -1,0 +1,88 @@
+namespace cn.app.panels
+
+/// The tabs of the running panels, under the application's own.
+pub fn tabs(s: State, cx: cn.app.Cx, here: bool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if !s.extensions.any({ e => !e.floating }) { return }
+    v.row("extensions", ui.Box { h: .Fixed { pt: t.target(28.0) }, align: .Center, gap: cn.theme.SPACE_XS, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        for e in s.extensions {
+            if e.floating { continue }
+            let on = here && s.active == e.package.id
+            // They share the width: a name too long is cut, and its tooltip says it.
+            let st = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover), bg: if on { .Some(t.c.surface_hover) } else { .None }, pad: ui.Insets.xy(cn.theme.SPACE_SM, 0.0) })
+            v.row(e.package.id, ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, gap: cn.theme.SPACE_XS }) { mut v =>
+                v.on_click(.Choose { id: e.package.id.clone() })
+                v.describe_label(e.package.name)
+                if on { v.describe(ui.SELECTED, "") }
+                v.col("name", ui.Box {}) { mut v => cn.theme.cut_label(mut v, "text", e.package.name, .Button, if on { t.c.text_primary } else { t.c.text_muted }) }
+                if !e.badge.is_empty() { cn.theme.chip(mut v, t, "badge", e.badge, .Metadata) }
+            }
+        }
+    }
+}
+
+/// The buttons at the end of the tabs: a window for the panel shown, and the Extensions popup.
+pub fn trigger(s: State, cx: cn.app.Cx, here: bool, mut v: ui.View<Msg>) {
+    if here && s.docked() is .Some(i) { cn.theme.icon_button(mut v, cx.theme, "detach", cx.theme.tr("panelExtensions.detach").to_owned(), .DetachWindow, cn.theme.IconButtonLook {}, .Detach { id: s.extensions[i].package.id.clone() }) }
+    let at = v.scope_id().child("shop")
+    cn.theme.icon_button(mut v, cx.theme, "shop", cx.theme.tr("panelExtensions.title").to_owned(), .Puzzle, cn.theme.IconButtonLook {}, .OpenShop { at })
+}
+
+/// The panel the right panel shows.
+pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if s.failed {
+        cn.theme.note(mut v, t, "error", t.tr("panelExtensions.error").to_owned(), .Danger, .Banner) { mut v =>
+            cn.theme.button(mut v, t, "retry", t.tr("rune.retry").to_owned(), cn.theme.ButtonLook { size: .Small }, .List)
+        }
+    }
+    if s.docked() is .Some(i) { shown(s.extensions[i], cx, mut v) }
+}
+
+/// One extension, filling the room it is given.
+pub fn shown(e: Extension, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let id = e.package.id.clone()
+    if e.floating {
+        v.row("head", ui.Box { h: .Fixed { pt: t.target(28.0) }, align: .Center, pad: ui.Insets.xy(cn.theme.SPACE_SM, 0.0) }) { mut v =>
+            v.col("name", ui.Box {}) { mut v => cn.theme.cut_label(mut v, "text", e.package.name, .Button, t.c.text_primary) }
+            cn.theme.icon_button(mut v, t, "move", t.tr("panelExtensions.reattach").to_owned(), .DockBack, cn.theme.IconButtonLook {}, .Dock { id: id.clone() })
+        }
+    }
+    if e.failed { return cn.theme.note(mut v, t, "broken", t.tr("panelExtensions.error").to_owned(), .Danger, .Box, { mut _v => }) }
+    if !e.drawn { return cn.theme.loading(mut v, t, "starting", t.tr("rune.loading").to_owned()) }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("body", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.scope(id, { (move d: cn.panels.Did) -> Msg => .Did { id: id.clone(), did: d } }) { mut v =>
+            let painter = cn.panels.Painter<cn.panels.Did> { theme: cx.theme.clone(), permissions: permissions(e.package), pictures: e.pictures.shown(), send: { move d => d } }
+            painter.draw(e.live, mut v)
+        }
+    }
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> str { (cn.client.str_at(v, key) ?? "").to_owned() }
+
+pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name == "shop" {
+        v.scope("shop", { (move m: ShopMsg) -> Msg => .Shop { msg: m } }) { mut v => s.shop.draw(t, s.installed, s.listed && !s.failed && !s.listing, s.failed || s.extensions.any({ e => e.failed }), mut v) }
+        return
+    }
+    let .Some(ask) = s.confirm else { return }
+    let number: str = if ask.target.get_view("number") is .Some(n) { "${n.as_u64() ?? 0}" } else { "" }
+    let item = t.fill(if text_of(ask.target, "kind") == "issue" { "panelExtensions.worktrees.issue" } else { "panelExtensions.worktrees.pullRequest" }, [("number", number)])
+    let worktree: str = (cn.client.str_at(ask.plan, "worktree") ?? "").to_owned()
+    let moves = !worktree.is_empty()
+    let act: str = t.tr(if moves { "panelExtensions.worktrees.move" } else { "panelExtensions.worktrees.create" }).to_owned()
+    let what = t.fill(if moves { "panelExtensions.worktrees.confirmMove" } else { "panelExtensions.worktrees.confirmCreate" }, [("item", item), ("worktree", worktree)])
+    v.col("ask", ui.Box { w: .Fixed { pt: std.f32.min(440.0, v.vp().w - 48.0) }, gap: cn.theme.SPACE_MD, pad: ui.Insets.all(cn.theme.SPACE_LG) }) { mut v =>
+        cn.theme.label(mut v, "title", act, .Heading, t.c.text_primary)
+        v.describe_heading()
+        cn.theme.label(mut v, "where", "${text_of(ask.target, "repository")} · ${cn.client.str_at(ask.plan, "branch") ?? ""}", .Label, t.c.text_secondary)
+        cn.theme.label(mut v, "what", what, .Body, t.c.text_primary)
+        v.row("end", ui.Box { gap: cn.theme.SPACE_SM, justify: .End }) { mut v =>
+            cn.theme.button(mut v, t, "cancel", t.tr("panelExtensions.cancel").to_owned(), cn.theme.ButtonLook {}, .Confirm { yes: false })
+            cn.theme.button(mut v, t, "act", act, cn.theme.ButtonLook { kind: .Primary }, .Confirm { yes: true })
+        }
+    }
+}

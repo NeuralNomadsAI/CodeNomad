@@ -7,10 +7,15 @@ let p = Panel.open(modules, permissions, context, words)?   // needs { QuickJs }
 let wait = p.poll()                                          // timers; milliseconds until the next one
 for c in p.take_calls() { ... p.settle(c.id, .Ok(answer)) }  // now or later, any order
 if p.render() { ... }                                        // p.tree changed
-painter.draw(p.tree, mut v)                                  // in a view; what the user does comes back as a Fire
-p.fire(fire)
+live.show(p.tree, width)                                     // again when the tree or the width changes
+painter.draw(live, mut v)                                    // in a view; what the user does comes back as a Did
+for f in live.hear(did) { p.fire(f) }
+let left = live.arrange(at, scene, host)                     // after each picture: fields, scrolling, rows on screen
+if left.rows is .Some(r) { p.show_rows(r) }
 p.close()
 ```
+
+`Live` keeps what the script does not: typed text, scroll positions, a press being held.
 
 `preview/` draws a panel folder to a picture, with the answers of its `preview.json`: `bl.ps1 build cn.panels.preview.main -o preview.exe`, then `preview.exe FOLDER OUT.png [WIDTH HEIGHT] [light]`.
 

@@ -377,6 +377,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.slots.retain { x => !x.is_free() || x.out is .Some(_) || x.rev != x.kept }
             s.refresh(p, mut fx)
         }
+        // Not typed by the user: it names no file.
+        .Prefill { text } => s.inserts.push((text.clone(), true))
         .Server { data, .. } => {
             s.prove(p)
             // Another window chose.
