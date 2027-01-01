@@ -137,37 +137,36 @@ pub fn store_refusal(error: PushError) -> cn.server.fs_util.Refusal needs { std.
 }
 
 /// Sends one prepared alert, unless its subscription or pairing ended since. The caller first
-/// checks that the event still deserves it.
-pub fn PushState.send(mut state: PushState, item: Dispatch, kind: AlertKind, tag: str, now_ms: u64)
+/// checks that the event still deserves it. The state stays free while the push service answers.
+pub fn send(state: std.sync.Mutex<PushState>, item: Dispatch, kind: AlertKind, tag: str, now_ms: u64)
     needs { Crypto, PairedDevices, http.Client, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
 {
     let subscription = item.subscription.clone()
-    if !state.still_subscribed(subscription.owner_key, subscription.endpoint_hash) { return }
-    if subscription.device_id is .Some(id) && !PairedDevices.paired(id) {
-        state.revoke(.Device { id: id.clone() })
-        return
-    }
+    let wanted = state.with({ mut s =>
+        if !s.still_subscribed(subscription.owner_key, subscription.endpoint_hash) { return false }
+        if subscription.device_id is .Some(id) && !PairedDevices.paired(id) {
+            s.revoke(.Device { id: id.clone() })
+            return false
+        }
+        true
+    })
+    if !wanted { return }
     match deliver(item, kind, tag, now_ms) {
         .Delivered => {}
-        .Gone => state.revoke(.Endpoint { hash: subscription.endpoint_hash.clone() }),
+        .Gone => state.with({ mut s => s.revoke(.Endpoint { hash: subscription.endpoint_hash.clone() }) }),
         .Transient { reason } => std.sys.Stdio.eprintln("web push delivery transient failure: $reason"),
     }
 }
 
 /// Prepares and sends one notice while `still` holds.
-// ponytail: sends one after another (the Rust server runs four at once); fan out when the server's
-// worker exists and a slow push service is seen delaying the others.
-pub fn PushState.ring(mut state: PushState, notice: Notice, now_ms: u64)
+pub fn ring(state: std.sync.Mutex<PushState>, notice: Notice, now_ms: u64)
     needs { Crypto, PairedDevices, Relevance, http.Client, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
 {
-    let dispatches = try {
-        state.prepare(notice.kind, notice.event, notice.target.clone(), now_ms)?
-    } catch {
-        _ => return
-    }
+    let prepared = state.with({ mut s => try s.prepare(notice.kind, notice.event, notice.target.clone(), now_ms) })
+    let .Ok(dispatches) = move prepared else { return }
     for item in move dispatches {
         if !Relevance.still(notice.event) { return }
-        state.send(item, notice.kind, notice.tag, now_ms)
+        send(state, item, notice.kind, notice.tag, now_ms)
     }
 }
 

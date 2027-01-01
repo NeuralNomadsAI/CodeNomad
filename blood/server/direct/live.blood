@@ -151,8 +151,8 @@ pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     fn permissions_stale(record: std.json.Value) -> bool { supervised(json_at(record, "permissions")) }
     // Fails closed until the permission refresh is ported: gaps/direct.md.
     fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "failed to refresh session permissions" }
-    // Web Push and the messaging bridges are not mounted yet: gaps/direct.md.
-    fn push(thread_id: str, session_id: str, message_id: str) {}
+    fn push(thread_id: str, session_id: str, message_id: str) { cn.server.push.direct_message(app, thread_id, session_id, message_id) }
+    // The messaging bridges are not mounted yet: gaps/direct.md.
     fn mirror(thread_id: str, message_id: str) {}
     fn text(key: str) -> str { translated(json_text(ui_settings(app), "locale"), key) }
     fn queue_follow_ups() -> bool { json_is(ui_settings(app), "followUpBehavior", "queue") }

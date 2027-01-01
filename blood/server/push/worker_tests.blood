@@ -1,0 +1,56 @@
+namespace cn.server.push
+
+fn told(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+
+/// The requests the push service received for what was due.
+fn rang(app: cn.server.App, move due: Vec<Pending>) -> u64 needs { cn.server.Machine } {
+    let config = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post, .Any, 201, ""))
+    provide { FakeCrypto, NoDevicePaired, Daemon(app), http.Client.Stub(move config) } {
+        for pending in move due { attend(app, pending) }
+        http.ClientStubCtrl.requests().len()
+    }
+}
+
+test "a permission OpenCode asks rings the subscribed browser" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("alerts")
+        let quoted = cn.server.opencode_wire.json.quoted(dir)
+        let stream = "data: {\"id\":\"evt_1\",\"type\":\"server.connected\",\"data\":{}}\n\ndata: {\"id\":\"evt_2\",\"type\":\"permission.asked\",\"data\":{\"id\":\"per_1\",\"sessionID\":\"ses_1\"}}\n\n"
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", told("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}"))
+            ("/openapi.json", told(cn.server.opencode.declared("", "")))
+            ("/api/event", cn.server.opencode_wire.Told { kind: "text/event-stream", body: stream, hold_ms: 30_000 })
+            ("/api/session/ses_1", told("{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":$quoted}}}"))
+            ("/api/session/ses_1/permission", told("{\"data\":[{\"id\":\"per_1\"}]}"))
+        ])
+        let vars = std.sys.Env.vars()
+        let sent = fake.run({ e =>
+            cn.server.opencode.stopped_cli(dir, e.url)
+            std.sys.Fs.write(cn.server.settings.host_join(dir, "status.txt"), std.bytes.of_str("${e.url}\n")) ?? ()
+            let app = cn.server.App.new(.{
+                port: 9898, data: dir.clone(), env: vars.clone(), opencode: cn.server.opencode.fake_cli(dir).binary, opencode_on_boot: true,
+            })
+            provide { FakeCrypto } {
+                app.push.state.with({ mut s => subscribe(mut s, local_caller("me", "http://localhost:9898"), "https://fcm.googleapis.com/fcm/send/local", default_preferences(), 1) })
+            }
+            let count: u64 = 0
+            scope {
+                let feed = fork { app.feed.run(app) }
+                let due: Vec<Pending> = []
+                // Without waiting for the grace.
+                let _ = cn.server.opencode.becomes({ =>
+                    due = app.push.waiting.with({ mut w => w.due(1 << 62) })
+                    !due.is_empty()
+                })
+                count = rang(app, move due)
+                app.stop()
+                feed.join_ok()
+            }
+            app.close()
+            ["$count"]
+        })
+        std.test.assert_eq_str("alerts", std.text.join(sent, "|"), "1")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

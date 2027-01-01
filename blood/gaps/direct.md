@@ -1,7 +1,7 @@
 - A Supervised session refuses Direct delivery: the pre-send permission refresh (`sessions/permission_mode`) is not ported, so `Host.refresh_permissions` fails closed.
 - No memory instruction entry is written before a Direct turn: `session_instructions` has no live `Host` yet.
 - No wait for the tool link before a turn (`Host.await_tools`).
-- A new agent message raises no Web Push and reaches no messaging bridge: neither area is mounted with Direct.
+- A new agent message reaches no messaging bridge: that area is not mounted with Direct.
 - The blank-session cleanup guard is not taken (session cleanup is not ported).
 - The agent tools (`direct-publish`, `direct-read`, `call_tool`) are not wired to the tool dispatch.
 - The macOS Keychain side of `SystemVault`: its C (`direct/native/vault.c`) is tried on macOS 15.8, its Blood side has never been built there.

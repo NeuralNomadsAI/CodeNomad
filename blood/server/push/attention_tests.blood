@@ -139,6 +139,10 @@ test "only a secure origin subscribes, and each device as itself" {
     }
 }
 
+layer Wanted: Relevance {
+    fn still(_event: str) -> bool { true }
+}
+
 layer NoDevicePaired: PairedDevices {
     fn server_device(_device_id: str) -> bool { false }
     fn paired(_device_id: str) -> bool { false }
@@ -155,10 +159,9 @@ test "a dead subscription and an unpaired device are forgotten" {
         let device = device_caller("a", "https://remote.example")
         subscribe(mut state, local, "https://fcm.googleapis.com/fcm/send/local", default_preferences(), 1)
         subscribe(mut state, device, "https://fcm.googleapis.com/fcm/send/a", default_preferences(), 2)
-        let notice = direct_notice("dth_1", "ses_1", "msg_1")
-        for item in state.prepare(notice.kind, notice.event, notice.target.clone(), 10)? {
-            state.send(item, notice.kind, notice.tag, 10)
-        }
+        let shared = std.sync.Mutex.new(state)
+        provide { Wanted } { ring(shared, direct_notice("dth_1", "ses_1", "msg_1"), 10) }
+        let state = shared.into_inner()
         assert !state.status(local)?.subscribed && !state.status(device)?.subscribed
         // Nothing left for the unpaired device's endpoint.
         assert http.ClientStubCtrl.requests().len() == 1

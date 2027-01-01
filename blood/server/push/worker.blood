@@ -1,0 +1,87 @@
+/// Rings the phones: what OpenCode and Direct announced, read back and sent off their own paths.
+namespace cn.server.push
+
+const TICK_NS: u64 = 250_000_000
+const READ_MS: u64 = 10_000
+const MAX_READ_BYTES: u64 = 2 * 1024 * 1024
+
+pub struct Announced { thread: str, session: str, message: str }
+
+fn monotonic_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// Takes one event of OpenCode, from the event bridge: memory only.
+pub fn observe(app: cn.server.App, event: std.json.Value) needs { std.sys.Clock } {
+    let now = monotonic_ms()
+    app.push.waiting.with({ mut w => w.observe(event, now) })
+}
+
+/// A Direct message was published; returns at once.
+pub fn direct_message(app: cn.server.App, thread_id: str, session_id: str, message_id: str) {
+    app.push.announced.with({ mut all => all.push(Announced { thread: thread_id.clone(), session: session_id.clone(), message: message_id.clone() }) })
+}
+
+layer Daemon(app: cn.server.App): Conversations needs { cn.server.Machine } {
+    fn data(path: str) -> Option<std.json.Value> {
+        let .Some(link) = app.opencode.link() else { return .None }
+        let reply = link.e.fetch(cn.server.opencode_wire.call(path).within(READ_MS), MAX_READ_BYTES) ?? return .None
+        if reply.status != 200 { return .None }
+        let body = std.json.Value.parse(reply.text()) ?? return .None
+        .Some(body.get("data") ?? return .None)
+    }
+    fn place(directory: str) -> Option<Place> {
+        let open = app.open.state.with({ mut tabs => [(w.id.clone(), w.path.clone()) for w in tabs.store.workspaces] })
+        let attached: Option<cn.server.opencode_wire.Endpoint> = match app.opencode.link() { .Some(link) => .Some(link.e.clone()), .None => .None }
+        for one in open {
+            let found = provide { cn.server.worktrees.Attached(attached.clone()) } { try cn.server.worktrees.resolve(app, one.0, directory, false) }
+            if found is .Ok(.Some(_)) { return .Some(Place { workspace_id: .Some(one.0.clone()), directory: one.1.clone() }) }
+        }
+        let scope = app.launch.root.clone()
+        if !scope.is_empty() {
+            let real = cn.server.fs_util.canonicalize(directory) ?? return .None
+            if !cn.server.fs_util.under(scope, real) { return .None }
+        }
+        .Some(Place { workspace_id: .None, directory: directory.clone() })
+    }
+}
+
+layer StillWaits(app: cn.server.App, pending: Pending): Relevance {
+    fn still(_event: str) -> bool { app.push.waiting.with({ mut w => w.waits(pending.clone()) }) }
+}
+
+layer StillUnread(app: cn.server.App, one: Announced): Relevance needs { cn.server.Machine } {
+    fn still(_event: str) -> bool { app.direct.direct.store.with({ mut s => s.has_unhandled_message(one.thread, one.message) }) }
+}
+
+/// One request or finished turn whose grace elapsed.
+pub fn attend(app: cn.server.App, pending: Pending)
+    needs { Conversations, PairedDevices, Crypto, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
+{
+    // Nothing is read for an alert no phone wants.
+    if app.push.state.with({ mut s => s.wants(pending.kind) }) {
+        if notice(pending.clone()) is .Some(found) {
+            provide { StillWaits(app, pending.clone()) } { ring(app.push.state, found, now_ms()) }
+        }
+    }
+    app.push.waiting.with({ mut w => w.release(pending.clone()) })
+}
+
+/// Until the server stops.
+// ponytail: one alert after another, so a slow push service delays the next; fan out when that is seen.
+pub fn watch(app: cn.server.App) needs { cn.server.Machine } {
+    while app.pause(TICK_NS) {
+        let now = monotonic_ms()
+        let due = app.push.waiting.with({ mut w => w.due(now) })
+        let messages = app.push.announced.with({ mut all => std.mem.replace(mut all, []) })
+        if due.is_empty() && messages.is_empty() { continue }
+        provide { PublicLookup } {
+            provide { AwsLc, Registry(app), Daemon(app), http.Client.Live } {
+                for pending in move due { attend(app, pending) }
+                for one in move messages {
+                    provide { StillUnread(app, one.clone()) } {
+                        if Relevance.still("") { ring(app.push.state, direct_notice(one.thread, one.session, one.message), now_ms()) }
+                    }
+                }
+            }
+        }
+    }
+}

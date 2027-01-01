@@ -1,7 +1,7 @@
 # Gaps: OpenCode connection and events
 
 - An event reaches a workspace only for its own folder: linked worktrees need the ownership reads of `worktrees` (`own` in `server/events/feed.blood`). Permission receipts wait for the same.
-- Nothing else observes OpenCode's events yet (Forms, Web Push, wake lock, usage accounts, tool link, session instructions, browser control): each belongs in `Feed.hear`.
+- Nothing else observes OpenCode's events yet (Forms, wake lock, usage accounts, tool link, session instructions, browser control): each belongs in `Feed.hear`.
 - The event stream is read uncompressed: OpenCode offers gzip, which costs both sides more than it saves on loopback.
 - Starting OpenCode at login (`opencode/login_start*.rs`, `GET`/`POST /api/opencode/login-start`) is not ported, nor its refresh after an upgrade.
 - The `opencode install|rollback|status` command and its rollback are not ported, nor the positional command of Rust's command line (`--opencode` replaces it).

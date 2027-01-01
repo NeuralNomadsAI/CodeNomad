@@ -214,11 +214,14 @@ priv fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, pa
     let got = f.both.with({ mut b => b.router.receive(mut b.hub, event.clone(), now) })
     f.settle()
     app.direct.hear(link.id, kind, heard)
-    // What the voice watcher reads; it is not given the other events, some of which are large.
+    // What the voice watcher and the phone alerts read; not the other events, some of which are large.
     if kind == "server.connected" || kind == "session.deleted" || kind == "session.step.started" || kind == "session.retry.scheduled"
         || kind.starts_with("session.execution.") || kind.starts_with("session.compaction.") || kind.starts_with("permission.")
         || kind.starts_with("form.") {
-        if (try std.json.Value.parse(heard)) is .Ok(value) { app.speech.observe(value) }
+        if (try std.json.Value.parse(heard)) is .Ok(value) {
+            cn.server.push.observe(app, value.clone())
+            app.speech.observe(value)
+        }
     }
     match got {
         .Queued => .None

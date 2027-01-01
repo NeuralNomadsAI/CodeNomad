@@ -2,13 +2,22 @@
 namespace cn.server.push
 
 /// The area's field in `App`.
-pub struct Service { pub state: std.sync.Mutex<PushState> }
+pub struct Service {
+    pub state: std.sync.Mutex<PushState>
+    /// What OpenCode's events may ring, and the Direct messages to ring.
+    pub waiting: std.sync.Mutex<Waiting>
+    pub announced: std.sync.Mutex<Vec<Announced>>
+}
 
-pub fn Service.new(data_dir: str) -> Service { Service { state: std.sync.Mutex.new(PushState.new(data_dir)) } }
+pub fn Service.new(data_dir: str) -> Service {
+    Service { state: std.sync.Mutex.new(PushState.new(data_dir)), waiting: std.sync.Mutex.new(Waiting.new()), announced: std.sync.Mutex.new([]) }
+}
 
 pub fn Service.close(move s: Service) {
-    let Service { state } = move s
+    let Service { state, waiting, announced } = move s
     let _ = state.into_inner()
+    let _ = waiting.into_inner()
+    let _ = announced.into_inner()
 }
 
 /// What the device registry says of a device.
@@ -38,7 +47,7 @@ priv fn all(ex: cn.server.Ex, name: str) -> Vec<str> {
     found
 }
 
-priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000 }
+fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000 }
 
 priv fn identify(app: cn.server.App, ex: cn.server.Ex, host_fallback: bool) -> Caller
     needs { Crypto, PairedDevices }

@@ -1,4 +1,3 @@
 # push
 
-- No alert is sent: nothing feeds `Waiting` or direct messages to the area. Unblocked by the OpenCode event bridge, which provides `Conversations` and `Relevance`.
-- Alerts are sent one after another, not four at once. Unblocked by the worker that runs them.
+- Alerts are sent one after another, not four at once: a slow push service delays the next. Fan out in `push/worker.blood` when that is seen.
