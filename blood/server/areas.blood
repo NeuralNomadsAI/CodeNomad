@@ -202,7 +202,7 @@ fn device_removed(_app: App, _id: str) needs { Machine } {}
 fn device_renamed(_app: App, _id: str) needs { Machine } {}
 
 /// Sends an event to every open interface.
-fn publish(_app: App, _event: str) needs { Machine } {}
+fn publish(app: App, event: str) needs { Machine } { app.feed.emit(event.clone()) }
 
 /// Runs without HTTPS until `App.stop`.
 pub fn run(app: App, listener: std.os.Fd) needs { Machine } {

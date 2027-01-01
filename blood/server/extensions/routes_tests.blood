@@ -114,3 +114,42 @@ test "a developer folder inside the server's root is installed and reloaded, one
         assert cn.server.call(app, "POST", path, json, "{\"path\":\" \"}").status == 400
     }
 }
+
+/// What arrives on `fd` until it holds `wanted`, for 10 seconds at most.
+priv fn read_until(fd: std.os.Fd, mut got: std.bytes.Bytes, wanted: str) -> bool needs { std.sys.Net, std.sys.Clock } {
+    for _ in 0..1000u64 {
+        if std.text.from_utf8_lossy(got.view_of()).contains(wanted) { return true }
+        if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+    false
+}
+
+test "a reader of the event stream hears that the installed panels changed" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-changed")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let app = cn.server.App.new(.{ port, data: base.clone(), root: base.clone(), auth: .{ skip: true } })
+        defer app.close()
+        // Connected before the server runs: the listener already queues it.
+        let reader: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move reader)
+        std.sys.Net.send(reader, "GET /api/events?clientId=a&connectionId=b HTTP/1.1\r\nhost: 127.0.0.1:$port\r\n\r\n")?
+        std.sys.Net.set_nonblocking(reader, true)?
+        let pack = zipped([("manifest.json", SCRIPT_META), ("init.js", "export default 1")])?
+        scope {
+            let served = fork { cn.server.run(app, door) }
+            let got = std.bytes.Bytes.new()
+            assert read_until(reader, mut got, "text/event-stream")
+            let installed = cn.server.call(app, "POST", "/api/panel-scripts", [("content-type", "application/json")], install_text(pack, ""))
+            assert installed.status == 200
+            assert read_until(reader, mut got, "\"owner\":\"panelScripts\"")
+            assert std.text.from_utf8_lossy(got.view_of()).contains("storage.stateChanged")
+            app.stop()
+            served.join_ok()
+        }
+    }
+}
