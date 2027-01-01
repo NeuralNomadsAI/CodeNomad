@@ -1,3 +1,4 @@
 - Rail glyphs are stroked approximations; tools other than shell, read, edit, search, web, subagent and question share the grid.
-- The index is read whole on each refresh and never cached: `cn.client.timeline` reuses it only with the server's identity, which the app does not keep.
+- A preview is cut at 320 points and cannot be scrolled.
+- A mark's spoken name keeps its excerpt's Markdown signs.
 - Search: a hit of another conversation previews its message text only; hits of conversations being deleted stay listed.
