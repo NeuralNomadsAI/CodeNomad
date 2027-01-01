@@ -1,0 +1,127 @@
+/// What the cleanup asks of the host: an older CodeNomad is seen through the automation bridge
+/// registry, and rules leave `opencode.json(c)` through the configuration editor. Missions are not
+/// provided by whoever runs it: nothing does yet, and a start-up never does.
+namespace cn.server.older_install
+
+priv const MAX_REGISTRATION: u64 = 4096
+priv const MAX_REGISTRATIONS: u64 = 64
+priv const BRIDGE_PATH: str = "/api/opencode-plugin/automation"
+/// .NET ticks of 100 ns at the Unix epoch.
+priv const EPOCH_TICKS: u64 = 621_355_968_000_000_000
+
+/// `bridges` is the folder where running servers register.
+pub layer Older.Native(move bridges: str): Older needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native, cn.server.memory.Native } {
+    fn older_runs() -> bool { another_runs(bridges) }
+    fn remove_exact_rules(file: str, rules: Vec<str>) { drop_rules(file, rules) }
+}
+
+/// The publisher's start time and ID from `<startedAt>-<pid>-<token>.json`.
+priv fn registration_name(file: str) -> Option<u64> {
+    if !file.ends_with(".json") { return .None }
+    let stem = file[0..file.len() - 5].clone()
+    let parts = stem.split("-")
+    if parts.len() < 3 { return .None }
+    let started = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let _ = std.num.parse_u64(parts[1]) catch { _ => return .None }
+    .Some(started)
+}
+
+priv fn number(value: std.json.Value, key: str) -> u64 {
+    let .Some(found) = value.get_view(key) else { return 0 }
+    found.as_u64() ?? 0
+}
+
+priv fn text_of(value: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = value.get_view(key) else { return .None }
+    found.as_str()
+}
+
+/// The publisher's ID and port of a registration that works through a plugin in OpenCode.
+fn older_registration(text: str) -> Option<(u64, u16)> {
+    let value = std.json.Value.parse(text) catch { _ => return .None }
+    if number(value, "version") != 1 || text_of(value, "token") is .None { return .None }
+    if value.get_view("plugins") is .Some(plugins) && plugins.as_bool() == .Some(false) { return .None }
+    let pid = number(value, "pid")
+    if pid == 0 || number(value, "startedAt") == 0 { return .None }
+    let .Some(address) = text_of(value, "url") else { return .None }
+    let url = std.url.parse(address) catch { std.Malformed { .. } => return .None }
+    if url.scheme != "http" || url.host != "127.0.0.1" || url.path != BRIDGE_PATH { return .None }
+    .Some((pid, url.port ?? 80))
+}
+
+/// Whether `pid` still is the process that registered at `since`: a younger one was given its ID.
+priv fn still_serving(pid: u64, since: u64) -> bool needs { std.sys.Fs, cn.server.memory.Native } {
+    if pid > 0x7fff_ffff { return false }
+    match cn.server.memory.lookup(pid.to_i64()) {
+        .Dead => false
+        .Unknown => true
+        .Live(identity) => {
+            // Only Windows tells a start time here; elsewhere the answering port decides.
+            if !identity.starts_with("win32:") { return true }
+            let ticks = std.num.parse_u64(identity[6..identity.len()]) catch { _ => return true }
+            ticks < EPOCH_TICKS || (ticks - EPOCH_TICKS) / 10_000 <= since + 60_000
+        }
+    }
+}
+
+priv fn answers(port: u16) -> bool needs { std.sys.Net } {
+    let address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port)
+    try {
+        let fd: std.os.Fd = std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 0, nsec: 500_000_000 }))?
+        std.sys.Net.close_quiet(move fd)
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Whether a running server that works through a plugin in OpenCode advertises a bridge: CodeNomad
+/// 2.0.x or 1.x. An unreadable or overfull registry counts as one.
+fn another_runs(bridges: str) -> bool needs { std.sys.Fs, std.sys.Net, cn.server.memory.Native } {
+    if bridges.is_empty() { return false }
+    let entries = match move try std.sys.Fs.list(bridges) {
+        .Ok(found) => found,
+        .Err(e) => return !(e.kind is .NotFound),
+    }
+    let seen = 0u64
+    for entry in entries {
+        let .Some(since) = registration_name(entry.name) else { continue }
+        seen += 1
+        if seen > MAX_REGISTRATIONS { return true }
+        let path = std.path.join(bridges, entry.name)
+        let text = try {
+            if std.sys.Fs.lstat(path)?.len > MAX_REGISTRATION { continue }
+            std.sys.Fs.read_text(path)?
+        } catch {
+            // It is there and says nothing.
+            std.sys.IoError { kind, .. } => if kind is .NotFound { continue } else { return true },
+            std.Malformed { .. } => continue,
+        }
+        let .Some((pid, port)) = older_registration(text) else { continue }
+        if pid != std.os.current_pid().to_u64() && still_serving(pid, since) && answers(port) { return true }
+    }
+    false
+}
+
+/// Removes these exact entries from `plugins`, everything else of the file kept. A file that cannot
+/// be edited safely stays as it is.
+fn drop_rules(file: str, rules: [str]) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native } {
+    try {
+        let found = cn.server.subagent_depth.fs.load(file)?
+        if !found.exists { return }
+        let .Some(list) = cn.server.subagent_depth.document.read(found, ["plugins"])? else { return }
+        let current = found.clone()
+        let changed = false
+        let i = list.len()
+        while i > 0 {
+            i -= 1
+            let .Some(entry) = list.at_view(i) else { continue }
+            let .Some(rule) = entry.as_str() else { continue }
+            if !rules.to_vec().contains(rule) { continue }
+            let .Some(text) = cn.server.subagent_depth.document.remove_list_element(current, ["plugins"], i)? else { return }
+            current = cn.server.subagent_depth.document.with_text(current, text)
+            changed = true
+        }
+        if changed { cn.server.subagent_depth.fs.replace(found, cn.server.subagent_depth.document.full(current))? }
+    } catch {
+        e => std.sys.Stdio.eprintln("Residual plugin rule cleanup skipped for $file: $e")
+    }
+}

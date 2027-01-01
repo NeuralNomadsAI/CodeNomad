@@ -7,9 +7,9 @@ fn text_of(value: std.json.Value) -> str {
 
 test "internal errors reach the inspection after the host's last 32 logs, bounded" {
     let recent = Recent.new()
-    recent.error(502, "upstream failed", "a.blood:3")
-    recent.error(501, "skipped", "a.blood:4")
-    recent.error(400, "skipped", "a.blood:5")
+    assert recent.error(502, "upstream failed", "a.blood:3")
+    assert !recent.error(501, "skipped", "a.blood:4")
+    assert !recent.error(400, "skipped", "a.blood:5")
     let host: Vec<std.json.Value> = []
     for i in 0..40u64 { host.push(std.json.Value.parse("{\"text\":\"host $i\"}") ?? .Null) }
     let inspection: Vec<std.json.Value> = []

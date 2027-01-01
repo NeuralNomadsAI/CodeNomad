@@ -30,6 +30,7 @@ pub struct App {
     pub pair: cn.server.pair.Desk
     pub speech: cn.server.speech.Gateway
     pub sessions: cn.server.sessions.State
+    pub diagnostics: std.sync.Mutex<diagnostics.Recent>
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
@@ -60,6 +61,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         pair: cn.server.pair.Desk.new(),
         speech: cn.server.speech.Gateway.new(),
         sessions: cn.server.sessions.State.new(),
+        diagnostics: std.sync.Mutex.new(diagnostics.Recent.new()),
     }
 }
 
@@ -89,11 +91,13 @@ pub fn App.close(move app: App) {
         extensions,
         speech,
         sessions,
+        diagnostics,
     } = move app
     cn.server.speech.Gateway.close(move speech)
     cn.server.git_exec.Git.close(move git)
     cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
+    let _ = diagnostics.into_inner()
     cn.server.workspaces.Open.close(move open)
     cn.server.opencode.Connection.close(move opencode)
     cn.server.events.Feed.close(move feed)

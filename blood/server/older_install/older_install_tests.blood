@@ -106,3 +106,57 @@ test "the health record answers 2.0.7 and keeps naming the folder" {
         std.sys.Fs.remove_tree(root)?
     }
 }
+
+fn register(bridges: str, pid: u32, port: u16, plugins: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = "{\"version\":1,\"url\":\"http://127.0.0.1:$port/api/opencode-plugin/automation\",\"token\":\"t\",\"pid\":$pid,\"startedAt\":4102444800000$plugins}"
+    std.sys.write_text(std.path.join(bridges, "4102444800000-$pid-t.json"), text)?
+}
+
+// Taking its plugin out of OpenCode while a 2.0.7 server runs would cut its conversations off.
+test "only a running CodeNomad that works through a plugin holds the cleanup back" {
+    provide { std.sys.Host, cn.server.memory.Native } {
+        let bridges = std.r#test.TempDir.new()?.keep()
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let command = std.sys.command(if std.os.target() is .Windows { "ping" } else { "sleep" })
+        for a in if std.os.target() is .Windows { ["-n", "30", "127.0.0.1"].to_vec() } else { ["30"].to_vec() } { command.args.push(a.clone()) }
+        let other = std.sys.spawn_io(command, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })?
+        defer std.sys.IoChild.abort(move other)
+        let pid = std.sys.IoChild.pid(other)
+        assert !another_runs(bridges)
+        register(bridges, pid, port, "")?
+        assert another_runs(bridges)
+        // A server without a plugin, and one that no longer answers.
+        register(bridges, pid, port, ",\"plugins\":false")?
+        assert !another_runs(bridges)
+        register(bridges, pid, port, "")?
+        let gone = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        let asked = try std.sys.Net.local_port(gone)
+        std.sys.Net.close_quiet(move gone)
+        let silent = asked?
+        register(bridges, pid, silent, "")?
+        assert !another_runs(bridges)
+        // A process younger than its registration was given the ID of a server that is gone.
+        assert !still_serving(pid.to_u64(), 1)
+        std.sys.Fs.remove_tree(bridges)?
+    }
+}
+
+test "only CodeNomad's retired rules leave the configuration" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let file = std.path.join(root, "opencode.jsonc")
+        std.sys.write_text(file, "{\n  // Keep this comment\n  \"plugins\": [\"mine\", \"codenomad.memory\", \"-codenomad.memory\"],\n  \"keep\": true\n}\n")?
+        drop_rules(file, ["codenomad.memory", "-codenomad.memory"])
+        let after = std.sys.Fs.read_text(file)?
+        assert after.contains("// Keep this comment") && after.contains("\"mine\"") && after.contains("\"keep\": true")
+        assert !after.contains("codenomad.memory")
+        std.sys.write_text(file, "{ invalid")?
+        drop_rules(file, ["codenomad.memory"])
+        assert std.sys.Fs.read_text(file)? == "{ invalid"
+        drop_rules(std.path.join(root, "opencode.json"), ["codenomad.memory"])
+        assert !std.sys.Fs.exists(std.path.join(root, "opencode.json"))?
+        std.sys.Fs.remove_tree(root)?
+    }
+}

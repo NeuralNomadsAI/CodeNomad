@@ -28,10 +28,12 @@ pub fn Recent.record(mut r: Recent, text: str) {
     r.entries.push(bounded(text))
 }
 
-/// A 5xx refusal other than "not implemented", at its call site. A caller that turns an internal
-/// failure into another outcome does not report it.
-pub fn Recent.error(mut r: Recent, status: u16, message: str, at: str) {
-    if status >= 500 && status != 501 { r.record("Server error $status at $at: $message") }
+/// A 5xx refusal other than "not implemented", where it happened; says whether it was kept. A caller
+/// that turns an internal failure into another outcome does not report it.
+pub fn Recent.error(mut r: Recent, status: u16, message: str, at: str) -> bool {
+    let kept = status >= 500 && status != 501
+    if kept { r.record("Server error $status at $at: $message") }
+    kept
 }
 
 /// `inspect` results: the host's last 32 logs, then this server's diagnostics.

@@ -126,6 +126,13 @@ fn Ex.untie(ex: Ex, app: App) {
     app.claim(ex.peer, if shared || ex.holder.is_empty() { "" } else { "device:${ex.holder}" })
 }
 
+/// An internal failure is logged and kept for `codenomad.inspect`.
+fn App.failed(app: App, status: u16, message: str, at: str) needs { std.sys.Stdio } {
+    if app.diagnostics.with({ mut recent => recent.error(status, message, at) }) {
+        std.sys.Stdio.eprintln("Server error $status at $at: $message")
+    }
+}
+
 fn answer(app: App, mut ex: Ex) needs { Machine } {
     defer ex.untie(app)
     try {
@@ -137,7 +144,10 @@ fn answer(app: App, mut ex: Ex) needs { Machine } {
             }
         }
     } catch {
-        r => ex.refuse(r)
+        r => {
+            app.failed(r.status, r.message, ex.path)
+            ex.refuse(r)
+        }
     }
 }
 
