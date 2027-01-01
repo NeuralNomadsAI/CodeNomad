@@ -11,6 +11,8 @@ priv layer Fake(here: str, rows: str): Native {
         let parsed: Option<std.json.Value> = try std.json.Value.parse(rows)
         parsed
     }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> { .None }
+    fn delete(project: str, directory: str, force: bool) -> Deletion { .Refused }
 }
 
 priv fn quoted(s: str) -> str { std.json.Value.Str { value: s.clone() }.encode() }

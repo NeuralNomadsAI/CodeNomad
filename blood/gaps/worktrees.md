@@ -1,4 +1,4 @@
-- `GET /api/workspaces/{id}/worktrees` answers 502 for a repository: `App` has no OpenCode client yet (`NoNative` in `worktrees/routes.blood`; needs `/api/location`, `POST /api/worktree/refresh`, `GET /api/worktree`).
+- `GET` and `POST /api/workspaces/{id}/worktrees` answer 502 for a repository: `App` has no OpenCode client yet (`NoNative` in `worktrees/routes.blood`; needs `/api/location`, `POST /api/worktree/refresh`, `GET`, `POST` and `DELETE /api/worktree`).
 - Nothing calls `Inventory.invalidate` on OpenCode's project events yet, and `workspace.worktreesChanged` is not broadcast. An invalidation covers every project.
 - Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), event ownership, the filesystem-only read placement, the batch and exact-root proofs.
-- Missing: creation, subfolder settling of request locations, session placement, removal with evacuation and their routes.
+- Missing: subfolder settling of request locations, session placement, removal with evacuation and their routes.

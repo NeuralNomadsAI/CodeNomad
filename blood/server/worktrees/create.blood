@@ -1,0 +1,229 @@
+// `linked/create.rs`: a new linked worktree on a branch, made by OpenCode from a verified
+// checkout, then attached and read back before it is announced.
+namespace cn.server.worktrees
+
+pub struct Creation {
+    pub branch: str
+    /// The checkout it starts from; `root` when absent.
+    pub from_slug: Option<str> = .None
+    /// The commit an existing branch must still be at.
+    pub expected_revision: Option<str> = .None
+}
+
+priv fn invalid(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, message) }
+priv fn changed(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, message) }
+
+/// The branch a request names: its `slug`, which `branch` may only repeat.
+pub fn branch_name(slug: str, branch: Option<str>) -> str fails { cn.server.fs_util.Refusal } {
+    let name: str = slug.trim().clone()
+    let plain = true
+    for c in name.chars() {
+        let u: u32 = c
+        if u >= 128 || !std.text.is_ascii_alnum(u.to_u8()) && u != '-' && u != '_' && u != '.' && u != '/' { plain = false }
+    }
+    let repeated = match branch { .Some(b) => b.trim() == name, .None => true }
+    if name == "root" || name.starts_with("-") || name.len() > 120
+        || !cn.server.opencode_wire.valid_id(name) && !plain || name.is_empty() || !repeated {
+        fail invalid("Invalid worktree branch")
+    }
+    name
+}
+
+priv fn text(git: cn.server.git_exec.Git, dir: str, args: [str]) -> Option<str> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let found = cn.server.git_exec.run(git, dir, args, 131_072)?
+    if found.code != 0 { .None } else { .Some(found.text()) }
+}
+
+priv fn args(list: [str]) -> Vec<str> { [a.clone() for a in list] }
+
+/// Creating and removing both start from a fresh catalogue of a repository.
+priv fn repository(app: cn.server.App, id: str, opened: Opened) -> Catalogue
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    match app.worktrees.read(app.git, app.launch.root, id, opened)? {
+        .Git(catalogue) => catalogue,
+        .NotGit => fail invalid("Workspace is not a Git repository"),
+        .MissingGit => fail cn.server.git_exec.missing_git(app.git),
+        .Unreadable => fail native_error(),
+    }
+}
+
+/// Still this repository and this opened checkout, read after a change of our own.
+priv fn settled(app: cn.server.App, id: str, opened: Opened, before: Catalogue) -> Catalogue
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    app.worktrees.invalidate(true)
+    let read = try repository(app, id, opened)
+    let current = match read {
+        .Ok(catalogue) => catalogue,
+        // A configuration written while OpenCode created the worktree: read once more.
+        .Err(e) => if e.message == CONFIG_CHANGED { repository(app, id, opened)? } else { fail e },
+    }
+    let same_root = match current.index("root") {
+        .Some(at) => match before.index("root") {
+            .Some(was) => current.trees[at].same(before.trees[was]),
+            .None => false,
+        },
+        .None => false,
+    }
+    if current.project != before.project || current.main != before.main || !same_root { fail changed("Workspace changed") }
+    current
+}
+
+/// The registered checkout at `service`, its layout still live.
+priv fn registered(catalogue: Catalogue, service: str) -> Option<Tree> needs { cn.server.git_exec.Machine } {
+    let .Some(path) = physical_dir("", catalogue.main, service) else { return .None }
+    for tree in catalogue.trees {
+        if tree.layout.root == path && tree.layout.live() { return .Some(tree.clone()) }
+    }
+    .None
+}
+
+/// `.codenomad/worktrees` under the main checkout, through no link, listed out of Git.
+priv fn prepare_parent(app: cn.server.App, opened: Opened, catalogue: Catalogue)
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.os.Libc } fails { cn.server.fs_util.Refusal } {
+    for folder in [join(catalogue.main, ".codenomad"), catalogue.parent.clone()] {
+        if absent(folder) {
+            let made = try std.sys.Fs.create_dir(folder)
+            if made is .Err(e) && !(e.kind is .Exists) { fail changed("Unable to create worktree directory") }
+        }
+        let real = try { cn.server.fs_util.canonicalize(folder)? } catch {
+            std.sys.IoError { .. } => fail changed("Worktree parent was replaced")
+        }
+        if real != folder || !cn.server.fs_util.is_dir(folder) { fail changed("Worktree parent was replaced") }
+    }
+    // A repository Git cannot name or read is left as it is; only a failed append stops the creation.
+    let listed = try exclude(app.git, catalogue.main, opened.path, ".codenomad/worktrees/", app.open)
+    if listed is .Err(_) { fail cn.server.fs_util.refusal(500, "Unable to ignore worktree directory") }
+}
+
+/// The new checkout as the worktree list shows it. The source is admitted to the deletion fence,
+/// so no removal runs under it meanwhile.
+pub fn create(app: cn.server.App, id: str, creation: Creation) -> Tree
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, std.os.Libc, Native }
+    fails { cn.server.fs_util.Refusal } {
+    let opened = workspace_folder(app, id)?
+    let from_slug: str = creation.from_slug.clone() ?? "root".clone()
+    let catalogue = repository(app, id, opened)?
+    let .Some(at) = catalogue.index(from_slug) else { fail cn.server.fs_util.refusal(404, "Worktree not found") }
+    let from = catalogue.trees[at].clone()
+    if from.nested_missing || from.identity.is_none() && from.projected.is_none() {
+        fail invalid("Source worktree not found")
+    }
+    let paths: Vec<str> = [worktree_identity(t.layout.root) for t in catalogue.trees]
+    paths.push(worktree_identity(catalogue.parent))
+    let admitted = app.open.state.with({ mut tabs => tabs.fence.enter(paths.clone()) })
+    let .Ok(admitted) = admitted else { fail changed("A worktree is being removed") }
+    let made = try create_admitted(app, id, opened, catalogue, from, creation)
+    app.open.state.with({ mut tabs => tabs.fence.leave(move admitted) })
+    made?
+}
+
+priv fn create_admitted(app: cn.server.App, id: str, opened: Opened, catalogue: Catalogue, from: Tree, creation: Creation)
+    -> Tree needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, std.os.Libc, Native }
+    fails { cn.server.fs_util.Refusal } {
+    let branch = creation.branch.clone()
+    app.worktrees.invalidate(true)
+    let confirmed = repository(app, id, opened)?
+    let held = match confirmed.index(from.slug) { .Some(i) => confirmed.trees[i].same(from), .None => false }
+    let source_live = match from.projected {
+        .Some(link) => from.contains_media(link.target),
+        .None => from.contains(from.path),
+    }
+    if !held || !source_live { fail changed("Source worktree changed") }
+
+    let check: Vec<str> = args(["check-ref-format", "--branch", branch.clone()])
+    if text(app.git, opened.path, check.view_of())?.is_none() { fail invalid("Invalid worktree branch") }
+    let branch_ref = "refs/heads/$branch"
+    let list: Vec<str> = args(["worktree", "list", "--porcelain", "-z"])
+    let .Some(listing) = text(app.git, opened.path, list.view_of())? else { fail invalid("Git read failed") }
+    let used = "branch $branch_ref"
+    if listing.split("\0").any({ line => line == used }) { fail invalid("Branch is already checked out") }
+    let verify: Vec<str> = args(["rev-parse", "--verify", "--quiet", "$branch_ref^{commit}"])
+    let existing = text(app.git, opened.path, verify.view_of())?
+    if creation.expected_revision is .Some(expected) {
+        let same = match existing { .Some(at) => at.trim() == expected, .None => false }
+        if !same { fail changed("The work item branch changed") }
+    }
+    let revision: str = match existing {
+        .Some(at) => at.trim().clone(),
+        .None => match from.head {
+            .Some(head) => head.clone(),
+            .None => fail invalid("Source worktree has no commit"),
+        },
+    }
+    if !cn.server.git_exec.sha(revision) { fail native_error() }
+
+    // The workspace folder, relative to its checkout, must exist in the starting commit.
+    let .Some(root_at) = catalogue.index("root") else { fail native_error() }
+    let (base, folder) = match from.projected {
+        .Some(link) => (link.layout.root.clone(), link.target.clone()),
+        .None => (catalogue.trees[root_at].layout.root.clone(), opened.path.clone()),
+    }
+    if !inside(base, folder) { fail native_error() }
+    if folder != base {
+        let below: str = folder[base.len() + 1..].clone()
+        let relative = below.replace("\\", "/")
+        let kind: Vec<str> = args(["cat-file", "-t", "$revision:$relative"])
+        let found = try text(app.git, from.layout.root, kind.view_of())
+        let tree = match found { .Ok(.Some(k)) => k.trim() == "tree", _ => false }
+        if !tree {
+            fail cn.server.fs_util.Refusal {
+                status: 409, code: "nested_folder_unavailable",
+                message: "The starting commit does not track the workspace folder",
+            }
+        }
+    }
+    prepare_parent(app, opened, catalogue)?
+    let _ = workspace_folder(app, id)?
+
+    let answer = Native.create(catalogue.project, from.service_root, revision, catalogue.parent, branch.replace("/", "-"))
+    app.worktrees.invalidate(true)
+    let .Some(answer) = answer else { fail native_error() }
+    let service: str = cn.server.settings.text_of(answer, "directory") ?? "".clone()
+    let .Some(created) = physical_dir(app.launch.root, catalogue.parent, service) else { fail native_error() }
+    if created == catalogue.parent || !inside(catalogue.parent, created)
+        || catalogue.trees.any({ t => t.layout.root == created }) {
+        fail native_error()
+    }
+    let .Some(created_id) = identity(created) else { fail native_error() }
+    let after = settled(app, id, opened, catalogue)?
+    let .Some(checkout) = registered(after, service) else { fail native_error() }
+    if checkout.slug == "root" || checkout.layout.root != created || identity(created) != .Some(created_id.clone())
+        || checkout.head != .Some(revision.clone()) {
+        fail native_error()
+    }
+
+    // A start command can attach HEAD after Git listed it as detached.
+    let symbolic: Vec<str> = args(["symbolic-ref", "--quiet", "HEAD"])
+    let head = cn.server.git_exec.run(app.git, checkout.layout.root, symbolic.view_of(), 4096)?
+    let named = match checkout.branch { .Some(b) => b == branch, .None => true }
+    let detached = if head.code == 1 && checkout.branch.is_none() {
+        true
+    } else {
+        if head.code != 0 || head.text().trim() != branch_ref || !named { fail changed("Unable to attach the branch") }
+        false
+    }
+    if detached {
+        let attach: Vec<str> = if existing.is_some() { args(["switch", "--", branch.clone()]) } else { args(["switch", "-c", branch.clone()]) }
+        if text(app.git, checkout.layout.root, attach.view_of())?.is_none() {
+            // Only the checkout just made, untouched, is taken back.
+            let current = settled(app, id, opened, catalogue)?
+            let untouched = match registered(current, service) {
+                .Some(t) => t.removable && t.same_checkout(checkout) && t.head == checkout.head && t.branch.is_none(),
+                .None => false,
+            }
+            if untouched {
+                let gone = Native.delete(catalogue.project, service, false)
+                app.worktrees.invalidate(true)
+                if !(gone is .Done) { fail native_error() }
+            }
+            fail changed("Unable to attach the branch")
+        }
+    }
+    let updated = settled(app, id, opened, catalogue)?
+    let .Some(row) = registered(updated, service) else { fail native_error() }
+    if !row.same_checkout(checkout) || row.branch != .Some(branch.clone()) || row.head != checkout.head {
+        fail native_error()
+    }
+    row.clone()
+}

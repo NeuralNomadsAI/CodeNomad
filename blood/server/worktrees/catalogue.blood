@@ -80,6 +80,20 @@ pub fn Tree.contains_media(t: Tree, dir: str) -> bool needs { cn.server.git_exec
     if missing { absent(t.path) } else { t.same_folder() }
 }
 
+pub fn Tree.same_checkout(t: Tree, other: Tree) -> bool {
+    t.layout.root == other.layout.root && t.layout.root_id == other.layout.root_id && t.layout.admin == other.layout.admin
+        && t.layout.admin_id == other.layout.admin_id && t.layout.common == other.layout.common
+        && t.layout.common_id == other.layout.common_id
+}
+
+/// Nothing a confirmation showed has moved.
+pub fn Tree.same(t: Tree, other: Tree) -> bool {
+    t.same_checkout(other) && t.path == other.path && t.service == other.service && t.service_root == other.service_root
+        && t.slug == other.slug && t.branch == other.branch && t.head == other.head && t.identity == other.identity
+        && t.nested_missing == other.nested_missing && t.removable == other.removable
+        && t.projected.is_some() == other.projected.is_some()
+}
+
 pub fn Catalogue.index(c: Catalogue, slug: str) -> Option<u64> {
     for i in 0..c.trees.len() {
         if c.trees[i].slug == slug { return .Some(i) }
@@ -138,6 +152,13 @@ priv fn row(mut w: std.json.Writer, t: Tree) {
         if t.head is .Some(head) { w.field_str("head", head) }
         if t.nested_missing { w.field_bool("nestedFolderMissing", true) }
     }
+}
+
+/// The row of one checkout, as the list and a creation answer it.
+pub fn Tree.json(t: Tree) -> str {
+    let w = std.json.Writer.new()
+    row(mut w, t)
+    w.finish()
 }
 
 /// The body of `GET /api/workspaces/{id}/worktrees` for a repository.

@@ -14,6 +14,19 @@ pub service Native {
     fn refresh(project: str) -> bool;
     /// `GET /api/worktree?projectID=…`, same contract as `location`.
     fn registered(project: str) -> Option<std.json.Value>;
+    /// `POST /api/worktree`: a detached checkout of `revision` named `name` below `parent`.
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value>;
+    /// `DELETE /api/worktree`.
+    fn delete(project: str, directory: str, force: bool) -> Deletion;
+}
+
+@derive(Copy, Eq)
+pub enum Deletion {
+    Done
+    /// Not sent, or refused by OpenCode: nothing was deleted.
+    Refused
+    /// Sent without a clear answer: it may still be running.
+    Uncertain
 }
 
 /// No OpenCode connection: a repository cannot be listed.
@@ -21,6 +34,8 @@ pub layer NoNative: Native {
     fn location(directory: str) -> Option<std.json.Value> { .None }
     fn refresh(project: str) -> bool { false }
     fn registered(project: str) -> Option<std.json.Value> { .None }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> { .None }
+    fn delete(project: str, directory: str, force: bool) -> Deletion { .Refused }
 }
 
 pub struct Opened {

@@ -48,8 +48,41 @@ priv fn folder_only(opened: Opened, missing_git: bool) -> str {
     w.finish()
 }
 
+/// `{slug, branch?, fromSlug?}` and nothing else.
+priv fn creation_body(mut ex: cn.server.Ex) -> Creation needs { cn.ws.Io }
+    fails { cn.server.fs_util.Refusal } {
+    let body = ex.json_body(cn.server.BODY)?
+    let invalid = cn.server.fs_util.refusal(422, "Invalid worktree request")
+    let std.json.Value.Object { keys, values: _ } = body.clone() else { fail invalid }
+    for i in 0..keys.len() { if keys[i] != "slug" && keys[i] != "branch" && keys[i] != "fromSlug" { fail invalid } }
+    let .Some(slug) = cn.server.settings.text_of(body, "slug") else { fail invalid }
+    let branch: Option<str> = .None
+    let from_slug: Option<str> = .None
+    if cn.server.settings.field(body, "branch") is .Some(value) {
+        if !value.is_null() {
+            let .Some(text) = value.as_str() else { fail invalid }
+            branch = .Some(text.clone())
+        }
+    }
+    if cn.server.settings.field(body, "fromSlug") is .Some(value) {
+        if !value.is_null() {
+            let .Some(text) = value.as_str() else { fail invalid }
+            from_slug = .Some(text.clone())
+        }
+    }
+    Creation { branch: branch_name(slug, branch)?, from_slug }
+}
+
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
     fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Post, "/api/workspaces/:id/worktrees") {
+        let creation = creation_body(mut ex)?
+        provide { NoNative } {
+            let made = create(app, ex.params[0], creation)?
+            ex.json(201, made.json())
+        }
+        return true
+    }
     if !ex.on(.Get, "/api/workspaces/:id/worktrees") { return false }
     let fresh = wants_fresh(mut ex)?
     let id = ex.params[0].clone()

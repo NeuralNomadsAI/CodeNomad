@@ -1,0 +1,75 @@
+namespace cn.server.worktrees
+
+/// An OpenCode which answers from the repository itself and runs Git for its worktrees.
+priv layer Daemon(main: str, base: str): Native needs { std.sys.Process, std.sys.Env } {
+    fn location(directory: str) -> Option<std.json.Value> {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(here_json(directory, main, main))
+        parsed
+    }
+    fn refresh(project: str) -> bool { true }
+    fn registered(project: str) -> Option<std.json.Value> {
+        let listed: Option<str> = try cn.server.git_exec.fixture_git(main, ["worktree", "list", "--porcelain"])
+        let .Some(listed) = listed else { return .None }
+        let folders: Vec<str> = []
+        for line in listed.lines() {
+            if line.starts_with("worktree ") { folders.push(line[9..].clone()) }
+        }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(rows_json(folders.view_of()))
+        parsed
+    }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> {
+        let folder = join(parent, name)
+        let added: Option<str> = try cn.server.git_exec.fixture_git(main, ["worktree", "add", "-q", "--detach", folder.clone(), revision.clone()])
+        if added.is_none() { return .None }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse("{\"directory\":${quoted(folder)}}")
+        parsed
+    }
+    fn delete(project: str, directory: str, force: bool) -> Deletion {
+        let removed: Option<str> = try cn.server.git_exec.fixture_git(main, ["worktree", "remove", directory.clone()])
+        if removed.is_some() { .Done } else { .Refused }
+    }
+}
+
+priv fn made(app: cn.server.App, main: str, base: str, slug: str, from: Option<str>) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Env, std.sys.Clock, std.tasks.Tasks, std.os.Libc } {
+    provide { Daemon(main, base) } {
+        let asked = try branch_name(slug, .None)
+        let .Ok(branch) = asked else { return "invalid name".clone() }
+        match try create(app, "w", Creation { branch: branch.clone(), from_slug: from.clone() }) {
+            .Ok(tree) => "${tree.branch ?? "-"} ${tree.removable} ${tree.path.replace(base, "").replace("\\", "/")[1..]}",
+            .Err(e) => "${e.status} ${e.message}",
+        }
+    }
+}
+
+test "a worktree is made on a new or an existing branch, attached and kept out of Git" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-make")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let s = scene(base)?
+        let main = s.main.clone()
+        open_workspace(app, "w", main)
+        std.test.assert_eq("new", made(app, main, base, "topic/one", .None), "topic/one true repo/.codenomad/worktrees/topic-one")
+        std.test.assert_eq("checked out", made(app, main, base, "topic/one", .None), "400 Branch is already checked out")
+        let _ = cn.server.git_exec.fixture_git(main, ["branch", "old"])?
+        std.test.assert_eq("existing", made(app, main, base, "old", .None), "old true repo/.codenomad/worktrees/old")
+        std.test.assert_eq("unknown source", made(app, main, base, "two", .Some("worktree-none")), "404 Worktree not found")
+        std.test.assert_eq("bad ref", made(app, main, base, "a..b", .None), "400 Invalid worktree branch")
+        std.test.assert_eq("option", made(app, main, base, "-x", .None), "invalid name")
+        std.test.assert_eq("root", made(app, main, base, "root", .None), "invalid name")
+        let status = cn.server.git_exec.fixture_git(main, ["status", "--porcelain"])?
+        std.test.assert_eq("ignored", status.trim(), "")
+
+        // The workspace folder must be tracked by the starting commit.
+        let untracked = join(main, "loose")
+        std.sys.Fs.make_dir_all(untracked)?
+        open_workspace(app, "sub", untracked)
+        let refused = provide { Daemon(main, base) } {
+            try create(app, "sub", Creation { branch: "three".clone() })
+        }
+        std.test.assert_eq("untracked folder", match refused { .Ok(_) => "made".clone(), .Err(e) => e.code.clone() }, "nested_folder_unavailable")
+    }
+}
