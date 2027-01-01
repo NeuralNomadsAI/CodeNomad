@@ -33,6 +33,9 @@ impl Reader {
         let fail = || Event::OlderBackfillFailed(cancel.clone());
         let target = self.older.clone().filter(|_| {
             self.active_reader
+                && !self.parked
+                && !self.unreadable
+                && self.anchored.is_none()
                 && opened
                 && !self.resident.is_empty()
                 && self.resident.len() < history::MAX_ROWS

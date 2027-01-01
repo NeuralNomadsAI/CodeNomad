@@ -40,13 +40,11 @@ impl OlderBackfill {
     }
 
     pub(crate) fn rearm_on_growth(&mut self) {
-        if self.flight.is_some() {
-            self.pages = 0;
-            self.stopped = false;
-            self.pending_check = true;
-            self.needs_render.set(true);
-        } else {
-            self.arm(true);
+        self.pages = 0;
+        self.stopped = false;
+        self.pending_check = true;
+        if self.flight.is_none() {
+            self.read_armed = false;
         }
     }
 

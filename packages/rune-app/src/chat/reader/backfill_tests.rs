@@ -117,7 +117,10 @@ fn collapsed_read_group_backfills_viewport_restores_scrollbar_and_caps_at_four_p
     let mut page1: Vec<_> = (0..50).map(|i| read_row(&format!("p1-{i:02}"))).collect();
     page1.extend(rt.state.messages.iter().cloned());
     rt.update(|s, _| {
-        assert!(admit_backfill(s, &cancel_1, || true));
+        assert!(admit_backfill(s, &cancel_1, || {
+            assert!(!cancel_1.is_closed(), "flight must stay live during admit");
+            true
+        }));
         install_backfill_older(s, page_of(page1, true, false));
     });
     settle(&mut rt, 6);
@@ -133,7 +136,10 @@ fn collapsed_read_group_backfills_viewport_restores_scrollbar_and_caps_at_four_p
         .collect();
     page2.extend(rt.state.messages.iter().cloned());
     rt.update(|s, _| {
-        assert!(admit_backfill(s, &cancel_2, || true));
+        assert!(admit_backfill(s, &cancel_2, || {
+            assert!(!cancel_2.is_closed(), "flight must stay live during admit");
+            true
+        }));
         install_backfill_older(s, page_of(page2, true, false));
     });
     settle(&mut rt, 10);
@@ -178,7 +184,13 @@ fn collapsed_read_group_backfills_viewport_restores_scrollbar_and_caps_at_four_p
         let mut next = vec![read_row(&format!("extra-{page_idx}"))];
         next.extend(cap_rt.state.messages.iter().cloned());
         cap_rt.update(|s, _| {
-            assert!(admit_backfill(s, &cancel, || true));
+            assert!(admit_backfill(s, &cancel, || {
+                assert!(
+                    !cancel.is_closed(),
+                    "cap flight #{page_idx} must stay live during admit"
+                );
+                true
+            }));
             install_backfill_older(s, page_of(next, true, false));
         });
     }
@@ -462,4 +474,195 @@ fn backfill_cancels_on_user_input_fails_silently_and_rearms_on_fold_and_resize()
         panic!("growing viewport height to max <= 0.5 must re-arm backfill");
     };
     assert!(!res_cancel.is_closed(), "res_cancel must still be live");
+}
+
+#[test]
+fn resize_without_edge_flip_lifecycle_cancel_and_detached_filtered_page() {
+    // 1. Growing viewport while max stays > 0.5 clears pending_check without spinning or fetching.
+    let overflow_rows: Vec<_> = (0..12).map(|i| tall_row(&format!("ov-{i}"), 2)).collect();
+    let (mut ov_rt, _ov_lane, ov_rx) = setup_runtime(overflow_rows, (960.0, 260.0), false);
+    settle(&mut ov_rt, 6);
+    assert!(
+        ov_rt
+            .state
+            .transcript_display
+            .timeline
+            .history_viewport_scroll()
+            .max[1]
+            > 0.5
+    );
+    drain(&ov_rx);
+    ov_rt.set_viewport((960.0, 340.0), 1.0);
+    settle(&mut ov_rt, 8);
+    assert!(
+        ov_rt
+            .state
+            .transcript_display
+            .timeline
+            .history_viewport_scroll()
+            .max[1]
+            > 0.5,
+        "viewport should still overflow after partial growth"
+    );
+    assert!(
+        !ov_rt
+            .state
+            .transcript_display
+            .timeline
+            .backfill
+            .needs_render()
+            && !ov_rt
+                .state
+                .transcript_display
+                .timeline
+                .backfill
+                .pending_check(),
+        "partial resize must not spin on needs_render or leave pending_check stuck"
+    );
+    assert!(
+        ov_rx.try_recv().is_err(),
+        "partial resize keeping max > 0.5 must not request backfill"
+    );
+
+    // 2. Growing viewport while already max <= 0.5 after stop() re-arms without spinning.
+    let short_rows: Vec<_> = (0..10).map(|i| read_row(&format!("sh-{i:02}"))).collect();
+    let (mut sh_rt, _sh_lane, sh_rx) = setup_runtime(short_rows, (960.0, 900.0), false);
+    settle(&mut sh_rt, 6);
+    drain(&sh_rx);
+    sh_rt.update(|s, _| cancel_backfill(s, true));
+    assert!(
+        sh_rt
+            .state
+            .transcript_display
+            .timeline
+            .history_viewport_scroll()
+            .max[1]
+            <= 0.5
+    );
+    sh_rt.set_viewport((960.0, 1050.0), 1.0);
+    settle(&mut sh_rt, 8);
+    assert!(
+        !sh_rt
+            .state
+            .transcript_display
+            .timeline
+            .backfill
+            .needs_render(),
+        "short resize must not spin on needs_render"
+    );
+    let Ok(Command::BackfillOlder(sh_cancel)) = sh_rx.try_recv() else {
+        panic!("growing an already-short stopped viewport must re-arm backfill");
+    };
+    assert!(!sh_cancel.is_closed(), "sh_cancel must still be live");
+
+    // 3. Lifecycle cancels (go_offline, suspend) close flight without setting stopped; cancel_jump sets stopped.
+    let lc_rows: Vec<_> = (0..10).map(|i| read_row(&format!("lc-{i:02}"))).collect();
+    let (mut off_rt, _off_lane, off_rx) = setup_runtime(lc_rows.clone(), (960.0, 900.0), false);
+    settle(&mut off_rt, 6);
+    drain(&off_rx);
+    off_rt.update(|s, _| arm_backfill(s, true));
+    settle(&mut off_rt, 5);
+    let Ok(Command::BackfillOlder(off_cancel)) = off_rx.try_recv() else {
+        panic!("expected BackfillOlder before go_offline");
+    };
+    assert!(!off_cancel.is_closed());
+    off_rt.update(|s, _| crate::timeline::go_offline(s));
+    assert!(off_cancel.is_closed(), "go_offline must cancel flight");
+    assert!(
+        !off_rt.state.transcript_display.timeline.backfill.stopped(),
+        "go_offline must not set stopped"
+    );
+
+    let (mut sus_rt, _sus_lane, sus_rx) = setup_runtime(lc_rows.clone(), (960.0, 900.0), false);
+    settle(&mut sus_rt, 6);
+    drain(&sus_rx);
+    sus_rt.update(|s, _| arm_backfill(s, true));
+    settle(&mut sus_rt, 5);
+    let Ok(Command::BackfillOlder(sus_cancel)) = sus_rx.try_recv() else {
+        panic!("expected BackfillOlder before suspend");
+    };
+    assert!(!sus_cancel.is_closed());
+    sus_rt.update(|s, _| crate::timeline::suspend(s));
+    assert!(sus_cancel.is_closed(), "suspend must cancel flight");
+    assert!(
+        !sus_rt.state.transcript_display.timeline.backfill.stopped(),
+        "suspend must not set stopped"
+    );
+
+    let (mut usr_rt, _usr_lane, usr_rx) = setup_runtime(lc_rows, (960.0, 900.0), false);
+    settle(&mut usr_rt, 6);
+    drain(&usr_rx);
+    usr_rt.update(|s, _| arm_backfill(s, true));
+    settle(&mut usr_rt, 5);
+    let Ok(Command::BackfillOlder(usr_cancel)) = usr_rx.try_recv() else {
+        panic!("expected BackfillOlder before cancel_jump");
+    };
+    assert!(!usr_cancel.is_closed());
+    usr_rt.update(|s, _| crate::timeline::cancel_jump(s));
+    assert!(usr_cancel.is_closed(), "cancel_jump must cancel flight");
+    assert!(
+        usr_rt.state.transcript_display.timeline.backfill.stopped(),
+        "user cancel_jump must set stopped"
+    );
+
+    // 4. Detached underfilled window prepending all-filtered rows still requests page 2.
+    let mut det_rows: Vec<_> = (0..199).map(|i| read_row(&format!("df-{i:03}"))).collect();
+    det_rows.push(tall_row("m-anchor", 2));
+    let (mut det_rt, _det_lane, det_rx) = setup_runtime(det_rows, (960.0, 900.0), true);
+    det_rt.update(|s, _| {
+        crate::settings::fixture_transcript(
+            s,
+            json!({ "toolGroupVisibility": "collapsed", "showThinkingBlocks": false }),
+        );
+    });
+    settle(&mut det_rt, 6);
+    drain(&det_rx);
+    det_rt.update(|s, _| arm_backfill(s, true));
+    settle(&mut det_rt, 5);
+    let Ok(Command::BackfillOlder(p1_cancel)) = det_rx.try_recv() else {
+        panic!("expected page 1 BackfillOlder on detached underfilled window");
+    };
+    assert!(!p1_cancel.is_closed());
+    let mut hidden_page: Vec<crate::history::Row> = (0..10)
+        .map(|i| {
+            crate::history::decode_message(&json!({
+                "id": format!("hid-{i:02}"),
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{ "type": "reasoning", "text": "hidden thought" }]
+            }))
+            .unwrap()
+            .into()
+        })
+        .collect();
+    assert!(
+        !crate::chat::transcript::row_has_visible_content(&det_rt.state, &hidden_page[0]),
+        "precondition: reasoning-only row must be hidden under showThinkingBlocks=false"
+    );
+    hidden_page.extend(det_rt.state.messages.iter().cloned());
+    det_rt.update(|s, _| {
+        assert!(admit_backfill(s, &p1_cancel, || {
+            assert!(
+                !p1_cancel.is_closed(),
+                "p1 flight must stay live during admit"
+            );
+            true
+        }));
+        install_backfill_older(s, page_of(hidden_page, true, true));
+    });
+    settle(&mut det_rt, 8);
+    assert!(det_rt.state.history_detached);
+    assert!(
+        det_rt
+            .state
+            .transcript_display
+            .timeline
+            .history_viewport_scroll()
+            .max[1]
+            <= 0.5
+    );
+    let Ok(Command::BackfillOlder(p2_cancel)) = det_rx.try_recv() else {
+        panic!("detached all-filtered page 1 must not wedge page 2 backfill");
+    };
+    assert!(!p2_cancel.is_closed(), "p2_cancel must still be live");
 }

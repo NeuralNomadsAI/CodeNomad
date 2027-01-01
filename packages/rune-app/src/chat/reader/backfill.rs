@@ -25,7 +25,8 @@ fn eligible(s: &State) -> bool {
         })
         && !s.transcript_display.timeline.has_pending_jump()
         && !s.transcript_display.reading().has_pending_user_jump()
-        && !s.transcript_display.reading().restore_settling()
+        && (!s.transcript_display.reading().restore_settling()
+            || s.transcript_display.timeline.backfill.pages() > 0)
         && !s.transcript_display.reading().awaiting_wheel_replay()
 }
 
@@ -121,15 +122,19 @@ pub(crate) fn poll_backfill(s: &mut State, tx: &mut Tx) {
             return;
         };
         let b = &mut s.transcript_display.timeline.backfill;
-        if at.viewport[1].is_finite() && at.viewport[1] > 0.0 {
-            b.set_last_viewport_h(at.viewport[1]);
+        if b.needs_render() {
+            tx.wake_after(std::time::Duration::ZERO);
+            tx.live_only();
+            return;
         }
+        if !(at.viewport[1].is_finite() && at.viewport[1] > 0.0) {
+            tx.live_only();
+            return;
+        }
+        b.set_last_viewport_h(at.viewport[1]);
         b.clear_pending_check();
-        let should_request = at.viewport[1] > 0.0
-            && at.max[1] <= 0.5
-            && !b.stopped()
-            && !b.in_flight()
-            && b.pages() < MAX_BACKFILL_PAGES;
+        let should_request =
+            at.max[1] <= 0.5 && !b.stopped() && !b.in_flight() && b.pages() < MAX_BACKFILL_PAGES;
         if should_request {
             request_backfill_older(s);
         }
@@ -145,14 +150,9 @@ pub(crate) fn admit_backfill(
     if cancelled.is_closed() {
         return false;
     }
-    if s.transcript_display
-        .timeline
-        .backfill
-        .take_flight()
-        .is_none()
-    {
+    let Some(_flight) = s.transcript_display.timeline.backfill.take_flight() else {
         return false;
-    }
+    };
     let pos = s.transcript_display.timeline.history_viewport_scroll();
     let still_short = pos.viewport[1] > 0.0 && pos.max[1] <= 0.5;
     if !eligible(s) || !still_short {
@@ -179,6 +179,13 @@ pub(crate) fn fail_backfill(s: &mut State, cancelled: &Receiver<()>) {
 }
 
 pub(crate) fn install_backfill_older(s: &mut State, mut page: crate::history::Page) {
+    let previous_ids: std::collections::HashSet<&str> =
+        s.messages.iter().map(|row| row.id.as_str()).collect();
+    let added_visible = page.rows.iter().any(|row| {
+        !previous_ids.contains(row.id.as_str())
+            && crate::chat::transcript::row_has_visible_content(s, row)
+    });
+    drop(previous_ids);
     let previous_rows = std::mem::take(&mut s.messages);
     for row in &previous_rows {
         if s.composer.is_optimistic(&row.id) && !page.rows.iter().any(|next| next.id == row.id) {
@@ -186,7 +193,7 @@ pub(crate) fn install_backfill_older(s: &mut State, mut page: crate::history::Pa
         }
     }
     let unchanged = crate::chat::events::reuse_unchanged_rows(&previous_rows, &mut page.rows);
-    if !previous_rows.is_empty() && !unchanged {
+    if !previous_rows.is_empty() && !unchanged && added_visible {
         let history_bounds = s.tool_diff_preferences.history_bounds.get();
         let cached_gap = s.history_detached || s.reader.as_ref().is_some_and(Reader::has_gap);
         let bookmark = s
