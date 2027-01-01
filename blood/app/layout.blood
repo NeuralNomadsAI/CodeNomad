@@ -30,6 +30,7 @@ pub struct SavedWin {
 @derive(Eq)
 pub struct Layout { pub server: str = "", pub wins: Vec<SavedWin> = [] }
 
+// ponytail: a saved server's tabs are not kept; keeping them needs its sign-in before they can be put back.
 pub fn App.layout(a: App) -> Layout {
     let out = Layout { server: a.server.clone() }
     for w in a.wins {
@@ -37,7 +38,7 @@ pub fn App.layout(a: App) -> Layout {
         let s = SavedWin { size: w.size, stands: w.stands, wanted: w.panels.wanted, panel: w.panel, at: a.tabs.len() }
         for t in a.tabs {
             let p: view Project = t.project
-            if p.win != w.id { continue }
+            if p.win != w.id || !p.server.is_empty() { continue }
             if p.tab == w.tab { s.at = s.tabs.len() }
             s.tabs.push(SavedTab { key: p.key.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone() ?? p.data.wanted.clone() ?? "" })
         }
@@ -97,6 +98,9 @@ fn App.meet(mut a: App, who: Option<str>, projects: Vec<cn.app.link.Found>, mut 
             a.layouts = merge_layouts(a.layouts, a.layout())
             while !a.tabs.is_empty() { part(mut a, 0) }
             for w in mut a.wins { w.tab = 0; w.popups.clear() }
+            // The saved servers were reached through the server left behind.
+            a.away = []
+            cmds.send(.In { tab: 0, msg: .Launcher { msg: .Computer { id: "" } } })
         }
         a.server = server.clone()
         if a.tabs.is_empty() && a.layouts.find_index({ l => l.server == server }) is .Some(i) { a.show(a.layouts[i].clone(), false) }
@@ -110,6 +114,8 @@ fn App.meet(mut a: App, who: Option<str>, projects: Vec<cn.app.link.Found>, mut 
         return
     }
     for i in 0..a.tabs.len() {
+        // A saved server's folder is none of this server's.
+        if !a.tabs[i].project.server.is_empty() { continue }
         let (workspace, path) = (a.tabs[i].project.workspace.clone(), a.tabs[i].project.path.clone())
         let same = projects.find_index { p => p.workspace == workspace }
         if same is .None { same = projects.find_index { p => cn.client.server_path.same(p.path, path) } }

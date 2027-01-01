@@ -1,0 +1,139 @@
+/// Which computer the start screen is about: this window's server, or a saved one through it (Rust
+/// `saved_server`). What is opened from the screen is a tab of that server.
+namespace cn.app.launcher
+
+pub struct At {
+    pub profile: cn.client.settings.servers.RemoteServerProfile
+    /// None until the server let this window in.
+    pub backend: Option<cn.client.Backend> = .None
+    /// It asks for a password.
+    pub locked: bool = false
+    pub username: str = ""
+    /// Why it can't be used, as a catalogue key.
+    pub error: str = ""
+    /// Tells the answer to this pick from an older one.
+    pub turn: u64 = 0
+}
+
+pub enum Admission { Open { backend: cn.client.Backend }, Locked, Failed { key: str } }
+
+/// The saved server on screen; empty for the window's own.
+pub fn State.server(s: State) -> str {
+    if s.at is .Some(at) && at.backend is .Some(_) { at.profile.id.clone() } else { "" }
+}
+
+/// A saved server is picked and has not let this window in.
+fn State.waiting(s: State) -> bool { s.at is .Some(at) && at.backend is .None }
+
+/// The server a job of the start screen goes to, when it is not the window's.
+pub fn State.aimed(s: State, job: Job) -> Option<cn.client.Backend> {
+    let on: str = match job {
+        .Open { on, .. } | .Temporary { on, .. } | .CloneRepository { on, .. } | .Change { on, .. } => on.clone()
+        .Load { .. } | .List { .. } | .MakeFolder { .. } | .SaveCloneParent { .. } => s.server()
+        _ => ""
+    }
+    let i = s.known.find_index({ k => k.0 == on }) ?? return .None
+    .Some(s.known[i].1.clone())
+}
+
+fn pick(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    // Nothing of the other computer stays on screen.
+    s.recents = []
+    s.browser = Browser { read: s.browser.read + 1 }
+    s.clone = Clone {}
+    s.query = ""
+    s.error = ""
+    s.password = ""
+    s.signing = false
+    s.read += 1
+    s.turns += 1
+    s.at = .None
+    if id.is_empty() {
+        fx.send(.Refresh)
+        return
+    }
+    let i = s.servers.find_index({ p => p.id == id }) ?? return
+    let .Some(host) = cx.backend else { return }
+    s.at = .Some(At { profile: s.servers[i].clone(), turn: s.turns })
+    fx.run(.Admit { host: host.clone(), profile: s.servers[i].clone(), login: .None, turn: s.turns })
+}
+
+fn unlock(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(host) = cx.backend else { return }
+    let .Some(at) = s.at else { return }
+    if !at.locked || s.signing || s.password.is_empty() { return }
+    let name: str = if at.username.trim().is_empty() { "codenomad" } else { at.username.trim().clone() }
+    s.signing = true
+    fx.run(.Admit { host: host.clone(), profile: at.profile.clone(), login: .Some((name, s.password.clone())), turn: at.turn })
+}
+
+fn admitted(mut s: State, turn: u64, move result: Admission, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(at) = std.mem.replace(mut s.at, .None) else { return }
+    if at.turn != turn {
+        s.at = .Some(at)
+        return
+    }
+    s.signing = false
+    let next = at
+    match move result {
+        .Open { backend } => {
+            let id = next.profile.id.clone()
+            s.known.retain { k => k.0 != id }
+            s.known.push((id.clone(), backend.clone()))
+            s.password = ""
+            next.backend = .Some(backend.clone())
+            next.locked = false
+            next.error = ""
+            fx.act(.Tell { msg: .Link { msg: .Watch { server: id, backend } } })
+            fx.send(.Refresh)
+        }
+        .Locked => next.locked = true
+        .Failed { key } => next.error = key
+    }
+    s.at = .Some(next)
+}
+
+fn admit(host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>) -> Admission
+    needs { cn.client.Api, std.sys.Random }
+{
+    let first = login is .None
+    let opened = try cn.client.settings.servers.open_profile(host, profile, login, .None, .None)
+    match move opened {
+        .Ok(backend) => .Open { backend }
+        .Err(e) => match e {
+            .Auth | .Required | .Credentials if first => .Locked
+            _ => .Failed { key: e.error_key().clone() }
+        }
+    }
+}
+
+/// The saved servers under this computer's row, and what the picked one still needs.
+fn computers(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    for p in s.servers {
+        let on = s.at is .Some(at) && at.profile.id == p.id
+        let name: str = if p.name.is_empty() { p.base_url.clone() } else { p.name.clone() }
+        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
+        v.row(p.id, ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
+            v.on_click(if on { Msg.Browse } else { Msg.Computer { id: p.id.clone() } })
+            v.describe_click_label(name)
+            words(mut v, "name", t, name, .Label, c.text_primary)
+        }
+    }
+    let .Some(at) = s.at else { return }
+    if at.backend is .Some(_) { return }
+    v.col("admission", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        if at.locked {
+            input(mut v, t, "username", t.tr("authRecovery.username"), "codenomad", at.username, false, .Unlock) { move text => .Username { text } }
+            input(mut v, t, "password", t.tr("authRecovery.password"), "", s.password, true, .Unlock) { move text => .Password { text } }
+            button(mut v, t, "unlock", t.tr("folderSelection.servers.dialog.connect"), true, !s.signing && !s.password.is_empty(), .Unlock)
+        }
+        if !at.error.is_empty() {
+            words(mut v, "why", t, t.tr(at.error), .Small, c.error)
+            button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), false, true, .Computer { id: at.profile.id.clone() })
+        } else if !at.locked {
+            words(mut v, "busy", t, t.tr("instanceShell.connection.connecting"), .Small, c.text_muted)
+        }
+    }
+}

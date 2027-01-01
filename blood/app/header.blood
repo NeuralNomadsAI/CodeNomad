@@ -24,12 +24,17 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
             }
             let open = a.cx.with_keys(t.tr("instanceShell.commandPalette.openAriaLabel").to_owned(), "open-command-palette")
             cn.theme.icon_button(mut v, t, "palette", open, .Command, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .Palette { win: w.id })
+            let (color, connection) = cn.app.link.state_of(a.cx, a.link_of(p.server))
             if room >= WORDS_W {
-                cn.theme.label(mut v, "link", t.tr(cn.app.link.state_of(a.cx).1), .Small, t.c.text_muted)
+                cn.theme.label(mut v, "link", t.tr(connection), .Small, t.c.text_muted)
                 // The dot says it to a screen reader.
                 v.decorative()
             }
-            draw_area(a, 0, .Link, mut v)
+            // A saved server's tab shows that server's connection.
+            if p.server.is_empty() { draw_area(a, 0, .Link, mut v) } else {
+                cn.theme.status_dot(mut v, "saved-link", color)
+                v.describe_label(t.tr(connection))
+            }
         }
         // The list names the open session; without it, the header does.
         if docked[0] is .None {

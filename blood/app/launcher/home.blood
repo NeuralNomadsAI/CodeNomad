@@ -56,7 +56,8 @@ priv fn footer(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         let language: str = if tag == "pt-BR" { "en" } else { tag }
         let sponsor = t.tr("newTab.sponsor")
         quiet(mut v, t, "sponsor", sponsor, sponsor, .Visit { url: "https://codenomad.neuralnomadsai.org/$language/sponsor.html" })
-        quiet(mut v, t, "github", "GitHub", t.tr("folderSelection.links.github"), .Visit { url: "https://github.com/NeuralNomadsAI/CodeNomad" })
+        let github: str = if s.stars == 0 { "GitHub" } else { "GitHub ★ ${cn.app.chat.compact(s.stars)}" }
+        quiet(mut v, t, "github", github, t.tr("folderSelection.links.github"), .Visit { url: "https://github.com/NeuralNomadsAI/CodeNomad" })
         quiet(mut v, t, "discord", "Discord", t.tr("folderSelection.links.discord"), .Visit { url: "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945" })
     }
     if !line.is_empty() { v.text("version", line, muted) }
@@ -81,15 +82,17 @@ priv fn computer(cx: cn.app.Cx) -> str {
 priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let count = t.count("newTab.items", 1)
+    let count = t.count("newTab.items", 1 + s.servers.len())
     card(mut v, t, "browse", t.tr("folderSelection.browseMenu.title"), count, box) { mut v =>
-        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: .Some(c.session_active) })
+        let here = s.at is .None
+        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if here { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
         v.row("computer", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
-            v.on_click(.Browse)
+            v.on_click(if here { Msg.Browse } else { Msg.Computer { id: "" } })
             v.describe_click_label(computer(cx))
             words(mut v, "name", t, computer(cx), .Label, c.text_primary)
-            quiet(mut v, t, "folders", t.tr("hotkeys.action.browse-folder"), t.tr("hotkeys.action.browse-folder"), .Browse)
         }
+        computers(s, cx, mut v)
+        quiet(mut v, t, "folders", t.tr("hotkeys.action.browse-folder"), t.tr("hotkeys.action.browse-folder"), .Browse)
         divider(mut v, t, "end")
     }
 }

@@ -11,6 +11,19 @@ pub struct Meta {
 
 pub struct Offer { pub version: str, pub url: str }
 
+/// The repository's stars; none when GitHub does not answer.
+pub fn read_stars() -> Option<u64> needs { http.Client } {
+    let request = http.ClientRequest.get("https://api.github.com/repos/NeuralNomadsAI/CodeNomad").with_max_response_bytes(65536)
+        .with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 })
+    let named = try request.with_header("User-Agent", "CodeNomad")
+    let .Ok(request) = move named else { return .None }
+    let sent = try http.Client.execute(request)
+    let .Ok(reply) = move sent else { return .None }
+    if reply.status != 200 { return .None }
+    let .Ok(v) = try std.json.decode<std.json.Value>(std.text.from_utf8_lossy(reply.body)) else { return .None }
+    cn.client.u64_at(v, "stargazers_count")
+}
+
 pub fn meta_of(v: std.json.Value) -> Meta {
     let caps: Vec<str> = []
     for i in 0..cn.client.len_at(v, "capabilities") {

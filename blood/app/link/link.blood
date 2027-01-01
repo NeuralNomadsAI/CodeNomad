@@ -28,9 +28,11 @@ pub enum Msg {
     Unusable { attempt: u64, key: str }
     /// The server is at `address` now.
     Moved { address: str }
-    /// The server's events arrive, or stopped arriving.
-    Stream { up: bool }
-    Heard { event: cn.app.Event }
+    /// A saved server was admitted: its events are followed too, for its tabs alone.
+    Watch { server: str, backend: cn.client.Backend }
+    /// The server's events arrive, or stopped arriving. `server` is empty for the window's own.
+    Stream { up: bool, server: str = "" }
+    Heard { event: cn.app.Event, server: str = "" }
     /// Opens again the folder of a tab that the server has no workspace for.
     Reopen { tab: u64, path: str, name: str }
     Reopened { tab: u64, opened: cn.app.launcher.Opened }
@@ -39,7 +41,7 @@ pub enum Msg {
 
 pub enum Job {
     Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
-    Listen { backend: cn.client.Backend }
+    Listen { backend: cn.client.Backend, server: str = "" }
     Reopen { backend: cn.client.Backend, tab: u64, path: str, name: str, claim: str }
 }
 
@@ -98,8 +100,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 fx.after(RETRY_MS, .Retry)
             }
         }
-        .Stream { up } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: s.backend.clone() })
-        .Heard { event } => fx.act(.Announce { event })
+        .Watch { server, backend } => {
+            fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()), server: server.clone() })
+            fx.follow("events/$server", .Listen { backend, server })
+        }
+        .Stream { up, server } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: if server.is_empty() { s.backend.clone() } else { .None }, server })
+        .Heard { event, server } => fx.act(.Announce { event, server })
         .Reopen { tab, path, name } => {
             let backend = s.backend.clone() ?? return
             s.claims += 1
@@ -127,9 +133,9 @@ priv fn open(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
 
 pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
 
-/// The colour and the name of the connection's state.
-pub fn state_of(cx: cn.app.Cx) -> (ui.Color, str) {
-    match cx.link {
+/// The colour and the name of a connection's state.
+pub fn state_of(cx: cn.app.Cx, link: cn.app.Link) -> (ui.Color, str) {
+    match link {
         .Online => (cx.theme.c.success, "instanceShell.connection.connected")
         .Connecting => (cx.theme.c.warning, "instanceShell.connection.connecting")
         .Offline | .Failed { .. } => (cx.theme.c.error, "instanceShell.connection.disconnected")
@@ -138,7 +144,7 @@ pub fn state_of(cx: cn.app.Cx) -> (ui.Color, str) {
 
 /// The dot of the title bar, with its state in words for a screen reader.
 pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    let (color, key) = state_of(cx)
+    let (color, key) = state_of(cx, cx.link.clone())
     if cx.link is .Failed { why } {
         v.text_box("why", why, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.text_muted) }))
     }
@@ -151,7 +157,7 @@ pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .Open { address, attempt, store } => reach(address, attempt, store, tell)
-        .Listen { backend } => listen(backend, live, tell)
+        .Listen { backend, server } => listen(backend, server, live, tell)
         .Reopen { backend, tab, path, name, claim } => tell(try { .Reopened { tab, opened: cn.app.launcher.create_workspace(backend, path, name, claim)? } } catch { error => .NotReopened { tab, error } })
     }
 }
@@ -165,7 +171,7 @@ pub fn read_event(move f: cn.client.stream.Frame) -> cn.app.Event {
 }
 
 /// Passes the server's events on until the job is cancelled, starting again when they stop.
-priv fn listen(b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) {
+priv fn listen(b: cn.client.Backend, server: str, live: cn.client.stream.Live, tell: |move Msg| -> ()) {
     let id = live.listen(.All, .None)
     let _ = live.connect(id, b)
     while !std.tasks.scope_cancelled() {
@@ -175,12 +181,13 @@ priv fn listen(b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Ms
             continue
         }
         match move item {
-            .Opened => tell(.Stream { up: true })
-            .Frame { frame } => tell(.Heard { event: read_event(move frame) })
-            .Skipped => tell(.Heard { event: .Gap })
+            .Opened => tell(.Stream { up: true, server: server.clone() })
+            .Frame { frame } => tell(.Heard { event: read_event(move frame), server: server.clone() })
+            .Skipped => tell(.Heard { event: .Gap, server: server.clone() })
             .Closed { auth_expired } => {
-                if auth_expired { tell(.Down { why: "unauthorized" }); break }
-                tell(.Stream { up: false })
+                // A saved server signed out goes offline alone; the window's own signs in again.
+                if auth_expired { tell(if server.is_empty() { .Down { why: "unauthorized" } } else { .Stream { up: false, server: server.clone() } }); break }
+                tell(.Stream { up: false, server: server.clone() })
                 live.wait(id, 1000)
                 while !std.tasks.scope_cancelled() && live.connect(id, b) is .None { live.wait(id, 1000) }
             }

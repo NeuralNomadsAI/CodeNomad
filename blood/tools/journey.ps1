@@ -59,14 +59,14 @@ function Step([string] $name, [scriptblock] $do, [switch] $Needed) {
     }
 }
 
-# OpenCode's own record.
-function Api([string] $path) {
-    $service = Get-Content "$root\home\.local\state\opencode\service.json" -Raw | ConvertFrom-Json
+# OpenCode's own record: the first server's, or the one whose state folder is given.
+function Api([string] $path, [string] $state = "$root\home\.local\state") {
+    $service = Get-Content "$state\opencode\service.json" -Raw | ConvertFrom-Json
     $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$($service.password)")) }
     (Invoke-RestMethod "$($service.url.TrimEnd('/'))$path" -Headers $auth -TimeoutSec 20).data
 }
-function Session([string] $title) { Api '/api/session' | Where-Object title -eq $title }
-function Messages([string] $title) { @(Api "/api/session/$((Session $title).id)/message?limit=50") }
+function Session([string] $title, [string] $state = "$root\home\.local\state") { Api '/api/session' $state | Where-Object title -eq $title }
+function Messages([string] $title, [string] $state = "$root\home\.local\state") { @(Api "/api/session/$((Session $title $state).id)/message?limit=50" $state) }
 # Types a prompt and waits until OpenCode has it.
 function Send([string] $title, [string] $prompt) {
     Press 'Message'
@@ -98,7 +98,7 @@ function App-Process {
 $first = 'First trial session'
 $second = 'Second trial session'
 # try.ps1's inner process owns a Job Object: stopping it stops the server, OpenCode and the application.
-$arguments = '-NoProfile', '-File', "`"$PSScriptRoot\try.ps1`"", '-Inner', '-Root', "`"$root`"", '-App', "`"$App`"", '-Desktop', $desktop
+$arguments = '-NoProfile', '-File', "`"$PSScriptRoot\try.ps1`"", '-Inner', '-Root', "`"$root`"", '-App', "`"$App`"", '-Desktop', $desktop, '-Second'
 if ($Server) { $arguments += '-Server', "`"$Server`"" }
 $runner = Start-Process $pwsh -PassThru -WindowStyle Hidden -RedirectStandardOutput "$Pictures\try.log" -RedirectStandardError "$Pictures\try.err" -ArgumentList $arguments
 try {
@@ -184,6 +184,27 @@ try {
         Wait-Until 'Settings closed' { (Drive 'list') -notmatch ' Settings ' } | Out-Null
         Wait-Until 'the conversation' { Has 'shell Read the history' } | Out-Null
     }
+    Step 'a saved server in a tab of its own' {
+        $other = $script:trial.second
+        Press 'New tab (Ctrl+N)'
+        Press 'Second server'
+        Wait-Until 'its sign-in' { Has 'Username' } | Out-Null
+        Press 'Password' 1
+        Drive 'window:CodeNomad', "type:$($other.password)" | Out-Null
+        Press 'Connect'
+        Wait-Until 'admission' { !(Has 'Username') } | Out-Null
+        Press 'Browse for a folder'
+        Press 'other-repository'
+        Press 'Open'
+        Press 'Other server session'
+        Press 'Message'
+        Drive 'window:CodeNomad', 'type:hello other server', 'key:13' | Out-Null
+        Wait-Until 'the prompt in the other OpenCode' { Messages 'Other server session' $other.state | Where-Object { $_.type -eq 'user' -and $_.text -eq 'hello other server' } } | Out-Null
+        if ((Messages $first) + (Messages $second) | Where-Object text -eq 'hello other server') { throw 'the prompt also reached the first server' }
+        Shot 'other-server'
+        Press 'trial-repository'
+        Wait-Until 'this server''s conversations' { $t = Tree; (Has $first $t) -and !(Has 'Other server session' $t) } | Out-Null
+    }
     Step 'idle' {
         Start-Sleep 3
         $app_ = App-Process
@@ -212,7 +233,7 @@ try {
     if ($_.Exception.Message -ne 'stop') { $script:failed++; "FAIL  journey: $($_.Exception.Message)" }
 } finally {
     if (!$runner.HasExited) { $runner.Kill(); [void]$runner.WaitForExit(10000) }
-    foreach ($log in 'app.log', 'server.log', 'opencode.err') { Copy-Item "$root\$log" $Pictures -ErrorAction SilentlyContinue }
+    foreach ($log in 'app.log', 'server*.log', 'opencode*.err') { Copy-Item "$root\$log" $Pictures -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 20 -and (Test-Path $root); $i++) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
 }
 "$(if ($script:failed) { "$script:failed failed" } else { 'all passed' }); pictures in $Pictures"

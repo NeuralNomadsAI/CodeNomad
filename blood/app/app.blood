@@ -80,7 +80,11 @@ pub struct App {
     pub install: Option<cn.updater.Prepared> = .None
     /// What a caption button of a window asks, for the loop to do.
     pub caption: Option<(u64, cn.host.window.Command)> = .None
+    /// The saved servers this window is connected to, besides its own (`Cx.backend`, `Cx.link`).
+    pub away: Vec<Away> = []
 }
+
+pub struct Away { pub server: str, pub backend: cn.client.Backend, pub link: Link = .Connecting }
 
 pub struct SystemToast { pub id: u64, pub title: str, pub body: str }
 
@@ -169,9 +173,29 @@ priv fn App.open_tabs(a: App) -> Vec<OpenTab> {
     let out: Vec<OpenTab> = []
     for t in a.tabs {
         let p: view Project = t.project
+        // The shell's areas hear the window's server alone, so a saved server's tab is none of theirs.
+        if !p.server.is_empty() { continue }
         out.push(OpenTab { tab: p.tab, workspace: p.workspace.clone(), path: p.path.clone(), name: p.name.clone(), session: p.session.clone(), shown: a.wins.any({ w => w.tab == p.tab }) })
     }
     out
+}
+
+fn App.link_of(a: App, server: str) -> Link {
+    if server.is_empty() { return a.cx.link.clone() }
+    if a.away.find_index({ s => s.server == server }) is .Some(i) { a.away[i].link.clone() } else { .Offline }
+}
+
+/// A workspace as its own server, and no other, sees it.
+fn App.backend_of(a: App, server: str, workspace: str) -> Option<cn.client.Backend> {
+    if server.is_empty() { return a.cx.backend_in(workspace) }
+    let i = a.away.find_index({ s => s.server == server }) ?? return .None
+    .Some(a.away[i].backend.in_workspace(workspace))
+}
+
+/// Puts the link of a tab's server in `cx` for its areas; returns the window's, to put back.
+priv fn App.aim(mut a: App, i: u64) -> Link {
+    let link = a.link_of(a.tabs[i].project.server)
+    std.mem.replace(mut a.cx.link, link)
 }
 
 /// The window an area's requests are about: its tab's, or the first one.
@@ -231,7 +255,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ShellPopup { win, name, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab: 0, area: .Shell, name, place: .At { id: at } }) }
         .RenameTab { tab } => if a.tab_at(tab) is .Some(i) {
             if a.win_at(a.tabs[i].project.win) is .Some(w) { if !a.wins[w].popups.is_empty() { close_popup(mut a, w, mut cmds) } }
-            cmds.send(.In { tab: 0, msg: .Launcher { msg: .RenameProject { path: a.tabs[i].project.path.clone(), name: a.tabs[i].project.name.clone() } } })
+            cmds.send(.In { tab: 0, msg: .Launcher { msg: .RenameProject { path: a.tabs[i].project.path.clone(), name: a.tabs[i].project.name.clone(), server: a.tabs[i].project.server.clone() } } })
         }
         .Bar { win, area } => if a.win_at(win) is .Some(w) {
             close_popup(mut a, w, mut cmds)
@@ -306,7 +330,8 @@ priv fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
     }
     // Settings is about the project of the tab it is opened from.
     a.opener = if a.win_at(win) is .Some(w) { a.wins[w].tab } else { 0 }
-    a.cx.front = if a.tab_at(a.opener) is .Some(i) {
+    // A saved server's project means nothing to the window's server, whose settings these are.
+    a.cx.front = if a.tab_at(a.opener) is .Some(i) && a.tabs[i].project.server.is_empty() {
         .Some(Front { workspace: a.tabs[i].project.workspace.clone(), session: a.tabs[i].project.session.clone() })
     } else {
         .None
@@ -478,7 +503,9 @@ pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } 
     for i in 0..a.tabs.len() {
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab
+        let own = a.aim(i)
         catch_up_tab(mut a.tabs[i], a.cx, mut out)
+        a.cx.link = own
         a.tabs[i].project.unsent = a.tabs[i].composer.unsent()
         settle(mut a, tab, .Composer, move out, mut cmds)
     }
@@ -518,15 +545,20 @@ pub fn App.stop(mut a: App) {
 }
 
 /// Tells an event to every area, or to those of the project it is about.
-pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
-    let out = Fx.new<Msg, Work>()
-    a.cx.open = a.open_tabs()
-    tell_own(mut a.own, a.cx, event, mut out)
-    settle(mut a, 0, .Shell, move out, mut cmds)
+pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) { tell_on(mut a, .None, event, mut cmds) }
+
+/// The same for what one server said: only its tabs hear it, and the areas of the shell when it is the window's own.
+priv fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds<Msg>) {
+    if server is .None || server is .Some(s) && s.is_empty() {
+        let out = Fx.new<Msg, Work>()
+        a.cx.open = a.open_tabs()
+        tell_own(mut a.own, a.cx, event, mut out)
+        settle(mut a, 0, .Shell, move out, mut cmds)
+    }
     // A project on screen whose workspace stopped says so.
     if event is .Server { topic, workspace, .. } && topic == "workspace.stopped" {
         for t in a.tabs {
-            if t.project.workspace != workspace || t.status.temporary.leaving() || !a.wins.any({ w => w.tab == t.project.tab }) { continue }
+            if server is .Some(s) && s != t.project.server || t.project.workspace != workspace || t.status.temporary.leaving() || !a.wins.any({ w => w.tab == t.project.tab }) { continue }
             cmds.send(.In { tab: 0, msg: .Launcher { msg: .Stopped { tab: t.project.tab, folder: t.project.path.clone() } } })
             break
         }
@@ -534,6 +566,7 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
     for i in 0..a.tabs.len() {
         // It hears of it once it has a workspace.
         if event is .Online && a.tabs[i].project.away { continue }
+        if server is .Some(s) && s != a.tabs[i].project.server { continue }
         if event is .Server { workspace, .. } && !workspace.is_empty() && workspace != a.tabs[i].project.workspace { continue }
         tell_one(mut a, i, event, mut cmds)
     }
@@ -545,9 +578,11 @@ priv fn mark_rail(mut t: Tab, cx: Cx) { cn.app.timeline.sync(mut t.timeline, cx,
 fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
     let tab = a.tabs[i].project.tab
+    let own = a.aim(i)
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
     a.tabs[i].sidebar.follow(a.tabs[i].project)
     mark_rail(mut a.tabs[i], a.cx)
+    a.cx.link = own
     settle(mut a, tab, .Shell, move out, mut cmds)
 }
 
@@ -563,9 +598,11 @@ priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
             return
         }
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
+        let own = a.aim(i)
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
         a.tabs[i].sidebar.follow(a.tabs[i].project)
         mark_rail(mut a.tabs[i], a.cx)
+        a.cx.link = own
         if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden() }
     }
     settle(mut a, tab, area, move out, mut cmds)
@@ -606,25 +643,28 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
                 cmds.after(std.time.millis(0), .Focus { id })
             }
         }
-        .OpenProject { workspace, name, path } => {
+        .OpenProject { workspace, name, path, server } => {
             let win = a.wins[w].id
-            let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.win == win }
-            if found is .None { found = a.tabs.find_index { t => t.project.away && t.project.win == win && cn.client.server_path.same(t.project.path, path) } }
+            let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.server == server && t.project.win == win }
+            if found is .None { found = a.tabs.find_index { t => t.project.away && t.project.server == server && t.project.win == win && cn.client.server_path.same(t.project.path, path) } }
             if found is .Some(i) {
                 if a.tabs[i].project.away { a.attach(i, workspace, name, path, mut cmds) }
                 a.wins[w].tab = a.tabs[i].project.tab
                 return
             }
             let id = a.fresh()
-            let backend = a.cx.backend_in(workspace)
-            a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace, name, path, backend } })
+            let backend = a.backend_of(server, workspace)
+            let online = a.link_of(server) == .Online
+            a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace, name, path, backend, server } })
             a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
             a.wins[w].tab = id
-            if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
+            if online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
         }
-        .NameProject { path, name } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path { a.tabs[i].project.name = name.clone() } }
+        .NameProject { path, name, server } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path && a.tabs[i].project.server == server { a.tabs[i].project.name = name.clone() } }
         .OpenSideCar { car } => {
             let i = a.tab_at(a.opener) ?? return
+            // The SideCar is of the window's server: a saved server's tab can't show it.
+            if !a.tabs[i].project.server.is_empty() { return }
             let target = a.tabs[i].project.tab
             let k = a.win_of(target)
             a.wins[k].tab = target
@@ -634,7 +674,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }
             // A temporary folder first says whether it stays.
-            if a.cx.link == .Online && a.tabs[i].status.temporary.holds() {
+            if a.link_of(a.tabs[i].project.server) == .Online && a.tabs[i].status.temporary.holds() {
                 cmds.send(.In { tab: gone, msg: .Status { msg: .Temporary { msg: .Close } } })
                 return
             }
@@ -707,29 +747,41 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .DockPanel { id } => a.wins.retain { w => !(w.float is .Some(f) && f.0 == tab && f.1 == id) }
         .OpenConversation { directory, session } => {
             // ponytail: the folder itself or one above it; a worktree elsewhere needs the server's ownership.
-            let .Some(i) = a.tabs.find_index { t => directory == t.project.path || directory.starts_with("${t.project.path}/") || directory.starts_with("${t.project.path}\\") } else { return }
+            // The same folder on another server is another project.
+            let server: str = if a.tab_at(tab) is .Some(i) { a.tabs[i].project.server.clone() } else { "" }
+            let .Some(i) = a.tabs.find_index { t => t.project.server == server && (directory == t.project.path || directory.starts_with("${t.project.path}/") || directory.starts_with("${t.project.path}\\")) } else { return }
             let target = a.tabs[i].project.tab
             if a.win_at(a.tabs[i].project.win) is .Some(k) { a.wins[k].tab = target }
             cmds.send(.In { tab: 0, msg: .Direct { msg: .Close } })
             perform(mut a, target, area, .OpenSession { tab: target, session: .Some(session) }, mut cmds)
         }
         .Prefill { text } => if a.tab_at(tab) is .Some(i) { tell_one(mut a, i, .Prefill { text }, mut cmds) }
-        .SetLink { link, backend } => {
-            let was = a.cx.link == .Online
-            a.cx.link = link
-            a.cx.backend = backend
-            for i in 0..a.tabs.len() {
-                a.tabs[i].project.backend = if a.tabs[i].project.away { .None } else { a.cx.backend_in(a.tabs[i].project.workspace) }
+        .SetLink { link, backend, server } => {
+            let was = a.link_of(server) == .Online
+            if server.is_empty() {
+                a.cx.link = link
+                a.cx.backend = backend
+            } else if a.away.find_index({ s => s.server == server }) is .Some(i) {
+                a.away[i].link = link
+                if backend is .Some(b) { a.away[i].backend = b }
+            } else {
+                let .Some(b) = backend else { return }
+                a.away.push(Away { server: server.clone(), backend: b, link })
             }
-            let is = a.cx.link == .Online
-            if was != is { tell(mut a, if is { .Online } else { .Offline }, mut cmds) }
+            for i in 0..a.tabs.len() {
+                if a.tabs[i].project.server != server { continue }
+                let backend: Option<cn.client.Backend> = if a.tabs[i].project.away { .None } else { a.backend_of(server, a.tabs[i].project.workspace) }
+                a.tabs[i].project.backend = backend
+            }
+            let is = a.link_of(server) == .Online
+            if was != is { tell_on(mut a, .Some(server), if is { .Online } else { .Offline }, mut cmds) }
         }
         .Meet { server, projects } => a.meet(server, projects, mut cmds)
         .Attach { tab: target, opened, why } => if a.tab_at(target) is .Some(i) {
             if opened is .Some(o) { a.attach(i, o.workspace, o.name, o.path, mut cmds) } else { a.tabs[i].project.opening = false; a.tabs[i].project.why = why.clone() }
         }
         .Trim => trim(mut a)
-        .Announce { event } => tell(mut a, event, mut cmds)
+        .Announce { event, server } => tell_on(mut a, .Some(server), event, mut cmds)
         .PatchAppearance { patch } => {
             let body = std.json.object()
             body.push("appearancePreferences", patch)

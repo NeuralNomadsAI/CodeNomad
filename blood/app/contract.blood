@@ -24,7 +24,7 @@ pub struct Cx {
     pub look: cn.host.look.Look = cn.host.look.Look {}
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
-    /// The open tabs, set for the notifications and link areas only.
+    /// The open tabs of the window's server, set for the notifications and link areas only.
     pub open: Vec<OpenTab> = []
     /// One of the application's windows has the keyboard.
     pub focused: bool = false
@@ -94,6 +94,8 @@ pub struct Project {
     pub away: bool = false
     pub opening: bool = false
     pub why: str = ""
+    /// The saved server it is on; empty for the window's own. Its events and `backend` are that server's alone.
+    pub server: str = ""
     /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
     pub data: cn.app.state.Data = cn.app.state.Data {}
 }
@@ -181,9 +183,9 @@ pub enum Act {
     Dismiss { name: str }
     /// Focuses the node at `path` inside this area's popup `name`.
     FocusPopup { name: str, path: Vec<str> }
-    OpenProject { workspace: str, name: str, path: str }
+    OpenProject { workspace: str, name: str, path: str, server: str = "" }
     /// The user named a folder: its tabs show it.
-    NameProject { path: str, name: str }
+    NameProject { path: str, name: str, server: str = "" }
     CloseTab { tab: u64 }
     /// Shows a SideCar in the preview of the tab Settings was opened from.
     OpenSideCar { car: cn.client.sidecars.SideCar }
@@ -231,7 +233,8 @@ pub enum Act {
     Meet { server: Option<str>, projects: Vec<cn.app.link.Found> }
     /// What became of a tab's folder: its workspace, or why it didn't open.
     Attach { tab: u64, opened: Option<cn.app.launcher.Opened>, why: str }
-    SetLink { link: Link, backend: Option<cn.client.Backend> }
+    /// The state of one server, and its connection; a saved server keeps its last one when `backend` is none.
+    SetLink { link: Link, backend: Option<cn.client.Backend>, server: str = "" }
     SetPrefs { prefs: std.json.Value }
     SetAppearance { appearance: std.json.Value }
     SetState { state: std.json.Value }
@@ -239,8 +242,8 @@ pub enum Act {
     Admit { generation: u64 }
     /// A tab keeps one more conversation: the oldest leave when there are too many.
     Trim
-    /// Tells every area.
-    Announce { event: Event }
+    /// Tells what a server said: its tabs, and the areas of the shell when it is the window's own.
+    Announce { event: Event, server: str = "" }
     /// From the `updates` area only.
     SetRelease { release: cn.app.updates.Release }
     /// Closes the application and hands over to the prepared update.

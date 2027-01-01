@@ -38,7 +38,8 @@ A conversation that must check what it reads against the events keeps a listener
 ## Shared values
 
 - `Cx`: `theme` (colours, sizes, fonts, `tr` for messages, right-to-left), `link`, `prefs` with `pref_bool`.
-- `Project`: tab, window, workspace, path, open `session`, `backend` for its requests.
+- `Project`: tab, window, workspace, path, open `session`, `backend` for its requests, `server`.
+- A tab belongs to one server (`Project.server`, empty for the window's own; a saved one is reached through it). Its areas get that server's `backend`, `cx.link` and events. The areas of the shell hear, and list in `cx.open`, the window's server alone.
 - What two areas both show belongs in `Project` or `Cx`, not in one area's state. Add the field there.
 
 ## Sessions, messages, activity, requests: `p.data`
@@ -76,6 +77,7 @@ A conversation that must check what it reads against the events keeps a listener
 ## Tests and pictures
 
 - `cn.app.testing.Rig` is the whole application without a window or a server: `tell`, `click`, `key`, `input`, `shows`, and `r.app.work` for the jobs asked for. `testing.at(.Sidebar)` gives the id your nodes are under. Test `work` with the `http` stub, as `client/README.md` shows.
+- A node with `on_drag` never gets its pointer click, even without movement: treat an `.End` that did not move as the click. `Rig.click` does not show this; send `ui.Input.Move`, `Down` and `Up`.
 - `pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT]` draws the sample application to a picture, without a window. Put your sample state in `sample` of `shot.blood`. Look at it before landing, and compare it with `docs/screenshots`.
 - `pwsh -NoProfile -File blood\tools\try.ps1` runs the real application on an invisible desktop, against a server and an OpenCode of its own. `tools\drive.ps1 cn-try shot:FILE.png` takes its picture. Never use the server the user works with.
 

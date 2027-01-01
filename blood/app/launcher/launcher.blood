@@ -30,29 +30,45 @@ pub struct State {
     stopped: Option<(u64, str)> = .None
     browser: Browser = Browser {}
     clone: Clone = Clone {}
+    /// The saved servers of this window's server, and the one the screen is about.
+    servers: Vec<cn.client.settings.servers.RemoteServerProfile> = []
+    at: Option<At> = .None
+    turns: u64 = 0
+    /// The connection to each saved server that let this window in.
+    known: Vec<(str, cn.client.Backend)> = []
+    /// The server of the project being renamed.
+    renaming_on: str = ""
+    /// The repository's stars on GitHub; 0 until GitHub says.
+    stars: u64 = 0
 }
 
 pub enum Msg {
     Refresh
-    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64 }
+    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64, servers: Vec<cn.client.settings.servers.RemoteServerProfile> = [] }
     LoadFailed { read: u64 }
-    Recents { recents: Vec<Recent>, now: u64 }
+    Recents { recents: Vec<Recent>, now: u64, on: str = "" }
+    /// Picks the computer the screen is about; empty for the window's server.
+    Computer { id: str }
+    Username { text: str }
+    Unlock
+    Stars { count: u64 }
+    Admitted { turn: u64, result: Admission }
     Query { text: str }
     Open { path: str, name: str }
     OpenFirst
     /// A new temporary folder of the server, opened as a project.
     Temporary
-    Opened { opened: Opened }
+    Opened { opened: Opened, on: str = "" }
     OpenFailed { error: cn.client.Error }
     Browse
     Browser { msg: BrowserMsg }
     CloneOpen
-    Clone { msg: CloneMsg }
+    Clone { msg: CloneMsg, on: str = "" }
     CloseDialog
     Menu { path: str, at: ui.Id }
     Rename
     /// From the tab of an open project.
-    RenameProject { path: str, name: str }
+    RenameProject { path: str, name: str, server: str = "" }
     Name { text: str }
     SaveName
     Remove
@@ -75,15 +91,18 @@ pub enum Msg {
 
 pub enum Job {
     Load { read: u64 }
-    Open { path: str, name: str, claim: str }
-    Temporary { name: str, claim: str }
-    Change { edit: Edit }
+    // `on` is the saved server it was started on, whatever the screen is about when it answers.
+    Open { path: str, name: str, claim: str, on: str = "" }
+    Temporary { name: str, claim: str, on: str = "" }
+    Change { edit: Edit, on: str = "" }
     List { read: u64, path: Option<str> }
     MakeFolder { read: u64, parent: str, name: str }
-    CloneRepository { url: str, destination: str, cleanup: bool, claim: str, open_error: str, fallback: str }
+    CloneRepository { url: str, destination: str, cleanup: bool, claim: str, open_error: str, fallback: str, on: str = "" }
     SaveCloneParent { parent: str }
     SignIn { address: str, password: str }
     OpenCheckout { workspace: str, directory: str, target: Target }
+    Admit { host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, turn: u64 }
+    Stars
 }
 
 priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
@@ -93,17 +112,18 @@ priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
 }
 
 priv fn open(mut s: State, cx: cn.app.Cx, path: str, name: str, mut fx: cn.app.Fx<Msg, Job>) {
-    if !s.opening.is_empty() || cx.link != .Online || path.trim().is_empty() { return }
+    if !s.opening.is_empty() || s.waiting() || cx.link != .Online || path.trim().is_empty() { return }
     s.opening = path.clone()
     s.error = ""
     let claim = claim(mut s, cx)
-    fx.run(.Open { path: path.clone(), name: name.clone(), claim })
+    let on = s.server()
+    fx.run(.Open { path: path.clone(), name: name.clone(), claim, on })
 }
 
-priv fn opened(mut s: State, o: Opened, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn opened(mut s: State, o: Opened, on: str, mut fx: cn.app.Fx<Msg, Job>) {
     s.opening = ""
     s.query = ""
-    fx.act(.OpenProject { workspace: o.workspace.clone(), name: o.name.clone(), path: o.path.clone() })
+    fx.act(.OpenProject { workspace: o.workspace.clone(), name: o.name.clone(), path: o.path.clone(), server: on.clone() })
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -113,19 +133,33 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.loading = true
             s.failed = false
             fx.run(.Load { read: s.read })
+            if s.stars == 0 { fx.run(.Stars) }
         }
-        .Loaded { read, recents, meta, last_clone_parent, now } => if read == s.read {
+        .Stars { count } => s.stars = count
+        .Loaded { read, recents, meta, last_clone_parent, now, servers } => if read == s.read {
             s.recents = recents
             s.meta = meta
             s.clone.last_parent = last_clone_parent
             s.now = now
             s.loading = false
+            // Only this window's server lists the computers offered here.
+            if s.at is .None { s.servers = servers }
         }
+        .Computer { id } => pick(mut s, cx, id, mut fx)
+        .Username { text } => {
+            let at = std.mem.replace(mut s.at, .None)
+            if move at is .Some(next) {
+                next.username = text
+                s.at = .Some(next)
+            }
+        }
+        .Unlock => unlock(mut s, cx, mut fx)
+        .Admitted { turn, result } => admitted(mut s, turn, move result, mut fx)
         .LoadFailed { read } => if read == s.read {
             s.loading = false
             s.failed = true
         }
-        .Recents { recents, now } => {
+        .Recents { recents, now, on } => if on == s.server() {
             s.recents = recents
             s.now = now
         }
@@ -139,20 +173,21 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
         }
         .Temporary => {
-            if !s.opening.is_empty() || cx.link != .Online { return }
+            if !s.opening.is_empty() || s.waiting() || cx.link != .Online { return }
             let name: str = cx.theme.fill("temporaryInstance.name", [("time", cn.app.chat.stamp((cx.now.to_i64() + cx.utc_offset * 1000).to_u64(), cx.theme.catalogue.locale))])
             s.opening = name.clone()
             s.error = ""
             let claim = claim(mut s, cx)
-            fx.run(.Temporary { name, claim })
+            let on = s.server()
+            fx.run(.Temporary { name, claim, on })
         }
-        .Opened { opened: o } => opened(mut s, o, mut fx)
+        .Opened { opened: o, on } => opened(mut s, o, on, mut fx)
         .OpenFailed { error } => {
             s.opening = ""
             s.error = open_failure(cx.theme, error)
         }
         .Browse => {
-            if cx.link != .Online { return }
+            if s.waiting() || cx.link != .Online { return }
             s.browser = Browser { read: s.browser.read }
             s.browser.list(.None, mut fx)
             fx.popup("folders", .Dialog)
@@ -172,10 +207,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Browser { msg } => s.browser.update(cx.theme, msg, mut fx)
         .CloneOpen => {
+            if s.waiting() { return }
             if !s.clone.busy { s.clone = Clone { last_parent: s.clone.last_parent.clone() } }
             fx.popup("clone", .Dialog)
         }
-        .Clone { msg } => clone_update(mut s, cx, msg, mut fx)
+        .Clone { msg, on } => clone_update(mut s, cx, msg, on, mut fx)
         .CloseDialog => fx.act(.ClosePopup)
         .Menu { path, at } => {
             s.chosen = path
@@ -185,24 +221,27 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             let found = s.recents.find_index { r => r.path == s.chosen }
             let .Some(i) = found else { return }
             s.renaming = s.recents[i].title().to_owned()
+            s.renaming_on = s.server()
             fx.act(.ClosePopup)
             fx.popup("rename", .Dialog)
         }
-        .RenameProject { path, name } => {
+        .RenameProject { path, name, server } => {
             s.chosen = path
             s.renaming = name
+            s.renaming_on = server
             fx.popup("rename", .Dialog)
         }
         .Name { text } => s.renaming = text
         .SaveName => {
             fx.act(.ClosePopup)
             let name = s.renaming.trim().clone()
-            fx.act(.NameProject { path: s.chosen.clone(), name: if name.is_empty() { cn.client.server_path.basename(s.chosen) } else { name.clone() } })
-            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name } })
+            fx.act(.NameProject { path: s.chosen.clone(), name: if name.is_empty() { cn.client.server_path.basename(s.chosen) } else { name.clone() }, server: s.renaming_on.clone() })
+            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name }, on: s.renaming_on.clone() })
         }
         .Remove => {
             fx.act(.ClosePopup)
-            fx.run(.Change { edit: .Remove { path: s.chosen.clone() } })
+            let on = s.server()
+            fx.run(.Change { edit: .Remove { path: s.chosen.clone() }, on })
         }
         .Visit { url } => fx.act(.OpenUrl { url })
         // Only a server on this computer has its folders here.
@@ -248,7 +287,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
     }
 }
 
-priv fn clone_update(mut s: State, cx: cn.app.Cx, move msg: CloneMsg, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn clone_update(mut s: State, cx: cn.app.Cx, move msg: CloneMsg, from: str, mut fx: cn.app.Fx<Msg, Job>) {
     let t: view cn.theme.Theme = cx.theme
     match move msg {
         .Url { text } => {
@@ -281,17 +320,18 @@ priv fn clone_update(mut s: State, cx: cn.app.Cx, move msg: CloneMsg, mut fx: cn
             s.clone.busy = true
             s.clone.error = ""
             let claim = claim(mut s, cx)
+            let on = s.server()
             fx.run(.CloneRepository {
                 url, destination: s.clone.destination.clone(), cleanup: s.clone.cleanup, claim
-                open_error: t.tr("rune.open_error").to_owned(), fallback: t.tr("alertDialog.fallbackTitle.error").to_owned()
+                open_error: t.tr("rune.open_error").to_owned(), fallback: t.tr("alertDialog.fallbackTitle.error").to_owned(), on
             })
         }
         .Cloned { opened: o, parent } => {
             s.clone = Clone { last_parent: parent.clone() }
             fx.act(.ClosePopup)
             // Only this computer's folder is worth suggesting again.
-            if cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) { fx.run(.SaveCloneParent { parent }) }
-            opened(mut s, o, mut fx)
+            if from.is_empty() && cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) { fx.run(.SaveCloneParent { parent }) }
+            opened(mut s, o, from, mut fx)
         }
         .Failed { why } => {
             s.clone.busy = false
@@ -339,25 +379,27 @@ priv fn load(b: cn.client.Backend, read: u64) -> Msg needs { cn.client.Api, std.
         read, recents, now: now_ms()
         meta: if meta is .Ok(m) { meta_of(m) } else { Meta {} }
         last_clone_parent: if state is .Ok(d) { (cn.client.str_at(d, "lastCloneParent") ?? "").to_owned() } else { "" }
+        servers: if state is .Ok(d) { cn.client.settings.servers.parse_profiles(d) } else { [] }
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Process } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } {
     match move job {
+        .Stars => if read_stars() is .Some(count) { tell(.Stars { count }) }
         .Load { read } => tell(load(b, read))
-        .Open { path, name, claim } => {
+        .Open { path, name, claim, on } => {
             let made = try create_workspace(b, path, name, claim)
             match move made {
                 .Err(error) => tell(.OpenFailed { error })
                 .Ok(o) => {
                     let saved = o.path.clone()
-                    tell(.Opened { opened: o })
-                    remember(b, .Open { path: saved, name }, tell)
+                    tell(.Opened { opened: o, on: on.clone() })
+                    remember(b, .Open { path: saved, name }, on, tell)
                 }
             }
         }
         // Not a recent folder; a folder which can't be opened is given up.
-        .Temporary { name, claim } => {
+        .Temporary { name, claim, on } => {
             let made = try {
                 let folder = cn.client.temporary_workspaces.create(b)?
                 let opened = try create_workspace(b, folder.path, name, claim)
@@ -365,18 +407,18 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 match move opened { .Ok(o) => o, .Err(e) => fail e }
             }
             match move made {
-                .Ok(o) => tell(.Opened { opened: o })
+                .Ok(o) => tell(.Opened { opened: o, on })
                 .Err(error) => tell(.OpenFailed { error })
             }
         }
-        .Change { edit } => remember(b, edit, tell)
+        .Change { edit, on } => remember(b, edit, on, tell)
         .List { read, path } => tell(.Browser { msg: list_folders(b, read, path) })
         .MakeFolder { read, parent, name } => tell(.Browser { msg: make_folder(b, read, parent, name) })
-        .CloneRepository { url, destination, cleanup, claim, open_error, fallback } => {
+        .CloneRepository { url, destination, cleanup, claim, open_error, fallback, on } => {
             let done = clone_and_open(b, url, destination, cleanup, claim, open_error, fallback)
             let saved = if done is .Cloned { opened, .. } { opened.path.clone() } else { "" }
-            tell(.Clone { msg: done })
-            if !saved.is_empty() { remember(b, .Open { path: saved, name: "" }, tell) }
+            tell(.Clone { msg: done, on: on.clone() })
+            if !saved.is_empty() { remember(b, .Open { path: saved, name: "" }, on, tell) }
         }
         .SaveCloneParent { parent } => {
             let body = std.json.object()
@@ -386,11 +428,12 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         }
         .SignIn { address, password } => tell(sign_in(address, password))
         .OpenCheckout { workspace, directory, target } => tell(open_checkout(b.in_workspace(workspace), directory, target))
+        .Admit { host, profile, login, turn } => tell(.Admitted { turn, result: admit(host, profile, login) })
     }
 }
 
 /// History is a convenience: a list that could not be saved says nothing and stays as it was.
-priv fn remember(b: cn.client.Backend, edit: Edit, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+priv fn remember(b: cn.client.Backend, edit: Edit, on: str, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
     let saved = try change_recents(b, edit)
-    if saved is .Ok(recents) { tell(.Recents { recents: recents.clone(), now: now_ms() }) }
+    if saved is .Ok(recents) { tell(.Recents { recents: recents.clone(), now: now_ms(), on: on.clone() }) }
 }

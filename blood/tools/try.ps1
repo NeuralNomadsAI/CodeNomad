@@ -4,13 +4,15 @@
 # the profile. All children are in one Job Object, so nothing outlives this script.
 # OpenCode asks before every shell command and file edit. A file "restart" in the profile, holding "server" or
 # "opencode", restarts that one.
-# Usage: pwsh -NoProfile -File blood\tools\try.ps1 [-Visible] [-Build] [-Keep] [-Desktop name]
+# Usage: pwsh -NoProfile -File blood\tools\try.ps1 [-Visible] [-Build] [-Keep] [-Desktop name] [-Second] [-Pair]
 #   -Visible  the window opens on the user's desktop instead of the hidden one (only with their consent)
 #   -Build    rebuilds the application (it is built once when missing)
 #   -Keep     keeps the profile and the logs
 #   -Desktop  the hidden desktop: one per trial, for trials at the same time
+#   -Second   adds a second server, with its own OpenCode, to the first one's saved servers
+#   -Pair     the first server also listens over HTTPS on the Hyper-V switch and prints a pairing link
 param(
-    [switch] $Visible, [switch] $Build, [switch] $Keep,
+    [switch] $Visible, [switch] $Build, [switch] $Keep, [switch] $Second, [switch] $Pair,
     [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
     [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
     [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
@@ -29,6 +31,8 @@ if (!$Inner) {
     New-Item -ItemType Directory $Root -Force | Out-Null
     $pass = @('-NoProfile', '-File', $PSCommandPath, '-Inner', '-Root', $Root, '-App', $App, '-Server', $Server, '-OpenCode', $OpenCode, '-Desktop', $Desktop)
     if ($Visible) { $pass += '-Visible' }
+    if ($Second) { $pass += '-Second' }
+    if ($Pair) { $pass += '-Pair' }
     try { & (Get-Process -Id $PID).Path @pass; $code = $LASTEXITCODE }
     finally {
         if (!$Keep) {
@@ -94,53 +98,111 @@ $env:OPENCODE_DISABLE_PROJECT_CONFIG = '1'; $env:OPENCODE_CONFIG_PROJECT_DISABLE
 $model = Start-Quiet $node "`"$PSScriptRoot\try-model.mjs`"", "`"$Root\model.port`"" 'model'
 $modelPort = Wait-For 'the trial model' { if ($model.HasExited) { throw (Get-Content "$Root\model.err" -Raw) }; Get-Content "$Root\model.port" -Raw -ErrorAction SilentlyContinue }
 $env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"permissions":[{"action":"shell","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"}],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{}}}}}'
-$env:CODENOMAD_REMOTE_CONTROL = 'disabled'
+# Disabling it refuses direct pairing too; no tunnel opens without `--remote-control`.
+if (!$Pair) { $env:CODENOMAD_REMOTE_CONTROL = 'disabled' }
 # A debug build of the server runs Missions only when asked; everything it writes for them stays in this profile.
 $env:CODENOMAD_MISSIONS_ENGINE = 'server'
 
-$repo = "$Root\trial-repository"
-New-Item -ItemType Directory $repo | Out-Null
-Set-Content "$repo\README.md" '# Trial repository'
-git -C $repo init -q
-git -C $repo add README.md
-git -C $repo -c user.name=Trial -c user.email=trial@example.invalid commit -q -m 'first commit'
-
 function Start-Daemon($log) { Start-Quiet $OpenCode 'serve', '--service', '--hostname', '127.0.0.1', '--port', '0', '--print-logs' $log }
-$daemon = Start-Daemon 'opencode'
-$service = Wait-For 'OpenCode' {
-    if ($daemon.HasExited) { throw "OpenCode stopped: $(Get-Content "$Root\opencode.err" -Tail 20)" }
-    Get-Content "$($env:XDG_STATE_HOME)\opencode\service.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
-}
-$auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$($service.password)")) }
-foreach ($title in 'First trial session', 'Second trial session') {
-    $body = @{ location = @{ directory = $repo }; title = $title } | ConvertTo-Json -Compress
-    Invoke-RestMethod "$($service.url.TrimEnd('/'))/api/session" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null
-}
-
-$port = Free-Port
-$password = Secret
-function Start-Web($log) {
+function Start-Web($side, $port, $password, [string[]] $extra, $log) {
     $env:CODENOMAD_SERVER_PASSWORD = $password
-    Start-Quiet $Server 'serve', '--config', "`"$Root\server\config.json`"", '--https=false', '--http=true', '--http-port', "$port", '--workspace-root', "`"$Root`"" $log
+    Start-Quiet $Server (@('serve', '--config', "`"$side\server\config.json`"", '--http=true', '--http-port', "$port", '--workspace-root', "`"$side`"") + $extra) $log
     Remove-Item env:CODENOMAD_SERVER_PASSWORD
 }
-$web = Start-Web 'server'
-$url = "http://127.0.0.1:$port"
-Wait-For 'the server' {
-    if ($web.HasExited) { throw "The server stopped: $(Get-Content "$Root\server.err" -Tail 20)" }
-    try { Invoke-WebRequest "$url/api/meta" -SkipHttpErrorCheck -TimeoutSec 2 } catch {}
-} | Out-Null
 
-$command = "cmd.exe /s /c `"`"$App`" $url >> `"$Root\app.log`" 2>&1`""
+# One server with its OpenCode, whose folder and test repository with its sessions are under $side.
+function Start-Side($side, $repository, [string[]] $titles, [string[]] $extra, $suffix) {
+    $repo = "$side\$repository"
+    New-Item -ItemType Directory $repo -Force | Out-Null
+    Set-Content "$repo\README.md" '# Trial repository'
+    git -C $repo init -q
+    git -C $repo add README.md
+    git -C $repo -c user.name=Trial -c user.email=trial@example.invalid commit -q -m 'first commit'
+
+    $daemon = Start-Daemon "opencode$suffix"
+    $service = Wait-For 'OpenCode' {
+        if ($daemon.HasExited) { throw "OpenCode stopped: $(Get-Content "$Root\opencode$suffix.err" -Tail 20)" }
+        Get-Content "$($env:XDG_STATE_HOME)\opencode\service.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+    }
+    $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$($service.password)")) }
+    foreach ($title in $titles) {
+        $body = @{ location = @{ directory = $repo }; title = $title } | ConvertTo-Json -Compress
+        # On a busy machine OpenCode can still be starting.
+        Wait-For 'a test session' {
+            try { Invoke-RestMethod "$($service.url.TrimEnd('/'))/api/session" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null; $true }
+            catch { if ("$($_.ErrorDetails.Message)" -notmatch 'service_starting') { throw } }
+        } | Out-Null
+    }
+
+    $port = Free-Port
+    $password = Secret
+    $web = Start-Web $side $port $password $extra "server$suffix"
+    $url = "http://127.0.0.1:$port"
+    Wait-For 'the server' {
+        if ($web.HasExited) { throw "The server stopped: $(Get-Content "$Root\server$suffix.err" -Tail 20)" }
+        try { Invoke-WebRequest "$url/api/meta" -SkipHttpErrorCheck -TimeoutSec 2 } catch {}
+    } | Out-Null
+    @{ url = $url; port = $port; password = $password; repository = $repo; state = $env:XDG_STATE_HOME; daemon = $daemon; web = $web }
+}
+
+# `pair` prints a link to a terminal only: it runs in a hidden console whose screen is then read.
+function Pairing-Link($config, $address) {
+    Set-Content "$Root\pair.ps1" @"
+`$ui = `$Host.UI.RawUI
+`$ui.BufferSize = [Management.Automation.Host.Size]::new(400, 3000)
+Clear-Host
+& '$Server' pair --address $address --config '$config'
+`$cells = `$ui.GetBufferContents([Management.Automation.Host.Rectangle]::new(0, 0, 399, `$ui.CursorPosition.Y))
+Set-Content '$Root\pair.txt' @(for (`$y = 0; `$y -lt `$cells.GetLength(0); `$y++) { (-join `$(for (`$x = 0; `$x -lt 400; `$x++) { `$cells[`$y, `$x].Character })).TrimEnd() })
+"@
+    Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-File', "`"$Root\pair.ps1`"" -WindowStyle Hidden -Wait
+    $link = @(Get-Content "$Root\pair.txt") -match '^https://' | Select-Object -First 1
+    if (!$link) { throw "No pairing link: $(Get-Content "$Root\pair.txt" -Raw)" }
+    $link
+}
+
+$extra = @('--https=false')
+if ($Pair) {
+    # The Hyper-V switch address: pairing needs one that is not loopback, and only this PC and its VMs reach it.
+    $address = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object InterfaceAlias -match 'Default Switch').IPAddress
+    if (!$address) { throw '-Pair needs the Hyper-V Default Switch.' }
+    $extra = '--https=true', '--host', $address, '--https-port', "$(Free-Port)"
+}
+$first = Start-Side $Root 'trial-repository' 'First trial session', 'Second trial session' $extra ''
+$url, $password, $repo, $daemon, $web = $first.url, $first.password, $first.repository, $first.daemon, $first.web
+$pairing = if ($Pair) { Pairing-Link "$Root\server\config.json" $address }
+$other = $null
+if ($Second) {
+    # Another computer's server: its own OpenCode, saved in the first server's list.
+    $kept = @{}
+    foreach ($name in 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB') {
+        $kept[$name] = (Get-Item "env:$name").Value
+        Set-Item "env:$name" "$Root\second\$($name.ToLower())"
+    }
+    New-Item -ItemType Directory "$Root\second" -Force | Out-Null
+    $side = Start-Side "$Root\second" 'other-repository' 'Other server session' '--https=false' '-second'
+    $other = @{ url = $side.url; password = $side.password; repository = $side.repository; state = $side.state }
+    foreach ($e in $kept.GetEnumerator()) { Set-Item "env:$($e.Key)" $e.Value }
+    Invoke-RestMethod "$url/api/auth/login" -Method Post -ContentType 'application/json' -SessionVariable login `
+        -Body (@{ username = 'codenomad'; password = $password } | ConvertTo-Json) | Out-Null
+    Invoke-RestMethod "$url/api/storage/state/ui" -Method Patch -WebSession $login -ContentType 'application/json' `
+        -Body (@{ remoteServers = @(@{ id = 'second'; name = 'Second server'; baseUrl = $other.url; skipTlsVerify = $false }) } | ConvertTo-Json -Depth 4) | Out-Null
+    "Second     $($other.url), password $($other.password)"
+}
+
 "Server     $url"
 "Password   $password"
 "Repository $repo"
+if ($pairing) { "Pairing    $pairing" }
 "Close the application window to stop everything."
-# Creating $Root\again before closing the window opens it once more on the same server and profile.
+# Creating $Root\again before closing the window opens it once more on the same server and profile; an address
+# written in it is the one it is opened on.
 do {
+    $given = "$(Get-Content "$Root\again" -Raw -ErrorAction SilentlyContinue)".Trim()
+    $command = "cmd.exe /s /c `"`"$App`" $($given ? $given : $url) >> `"$Root\app.log`" 2>&1`""
     Remove-Item "$Root\again" -ErrorAction SilentlyContinue
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
-    @{ root = $Root; url = $url; password = $password; repository = $repo; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid } |
+    @{ root = $Root; url = $url; password = $password; repository = $repo; second = $other; pairing = $pairing; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid } |
         ConvertTo-Json | Set-Content "$Root\try.json"
     $restarts = 0
     while (Get-Process -Id $appPid -ErrorAction SilentlyContinue) {
@@ -150,7 +212,7 @@ do {
             $restarts++
             # Each is one process that this script started; neither is ever stopped by its tree.
             if ($which -eq 'opencode') { Stop-Process -Id $daemon.Id -Force; [void]$daemon.WaitForExit(5000); $daemon = Start-Daemon "opencode$restarts" }
-            else { Stop-Process -Id $web.Id -Force; [void]$web.WaitForExit(5000); $web = Start-Web "server$restarts" }
+            else { Stop-Process -Id $web.Id -Force; [void]$web.WaitForExit(5000); $web = Start-Web $Root $first.port $password $extra "server$restarts" }
             "Restarted $which."
         }
         Start-Sleep -Milliseconds 200
