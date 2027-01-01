@@ -4,7 +4,8 @@ use super::super::{
 use super::http_scan::{HttpScanOutcome, run_http_scan};
 use super::{
     AuthorityObservation, CachedError, CachedHttp, CachedRootProof, HttpEntry, HttpFlight, HttpFlightResult, HttpKey,
-    HttpLane, HttpRead, HttpScanSuccess, HttpSnapshot, MAX_AGE, ReadMode, RefreshFlight,
+    HttpLane, HttpRead, HttpScanSuccess, HttpSnapshot, ReadMode, RefreshFlight, adaptive_retry_backoff,
+    reusable_root_proof_for_repo,
 };
 use crate::{App, Error, Shared, Workspace, error};
 use axum::{Json, http::StatusCode as Status};
@@ -19,8 +20,13 @@ fn from_error(err: Error, recorded: bool) -> CachedError {
     (err.0, err.1.0, recorded)
 }
 
-fn to_error((status, value, _): CachedError) -> Error {
-    (status, Json(value))
+#[track_caller]
+fn to_error((status, value, recorded): CachedError) -> Error {
+    let error = (status, Json(value));
+    if !recorded && error.1.0["reason"] != ROOT_REGISTRATION_MISSING {
+        crate::diagnostics::record_response_error(&error, std::panic::Location::caller());
+    }
+    error
 }
 
 /// Drop guard that clears an in-flight HTTP scan if its caller is cancelled before completion.
@@ -85,7 +91,7 @@ fn finish_http_scan(
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
     let (result, emit_changed, notify_authority) = match outcome {
         Ok((
-            HttpScanSuccess { snapshot, endpoint, observation, observed_epoch, git_probed, root_proof },
+            HttpScanSuccess { snapshot, endpoint, observation, observed_epoch, git_probed, root_proof, at, ttl },
             fingerprint,
         )) => {
             let effective_epoch = observed_epoch.max(epoch);
@@ -138,7 +144,8 @@ fn finish_http_scan(
                     refreshed_on_miss = entry.pending_refreshed_on_miss;
                     entry.pending_refreshed_on_miss = false;
                     entry.generation = generation;
-                    entry.at = Instant::now();
+                    entry.at = at;
+                    entry.ttl = ttl;
                     entry.expired = overtaken;
                     entry.retry_at = None;
                     entry.require_validation = false;
@@ -164,7 +171,7 @@ fn finish_http_scan(
                 )
             }
         }
-        Err((err, endpoint, observed_epoch)) => {
+        Err((err, recorded, endpoint, observed_epoch, scan_duration)) => {
             let effective_epoch = observed_epoch.max(epoch);
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
             let valid = endpoint_current && cache.valid_since(epoch, effective_epoch, None);
@@ -174,17 +181,22 @@ fn finish_http_scan(
                 .get(&key)
                 .and_then(|e| e.value.as_ref()?.project())
                 .is_some_and(|project| !cache.valid(effective_epoch, Some(project)));
+            let keep_cold_backoff = key.1 == HttpLane::Discovery
+                && cache.http_entries.get(&(w.id, HttpLane::Registered)).is_some_and(|r| r.value.is_some());
             if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                 entry.loading = None;
                 entry.pending_refreshed_on_miss = false;
                 if valid && !raced {
-                    entry.retry_at = Some(Instant::now() + MAX_AGE);
+                    entry.retry_at = Some(Instant::now() + adaptive_retry_backoff(scan_duration));
                 }
                 if entry.value.is_none() {
-                    cache.http_entries.remove(&key);
+                    if keep_cold_backoff && entry.retry_at.is_some() {
+                        entry.endpoint = endpoint.clone();
+                    } else {
+                        cache.http_entries.remove(&key);
+                    }
                 }
             }
-            let recorded = !crate::diagnostics::is_suppressed();
             if !valid {
                 (None, false, false)
             } else {
@@ -201,6 +213,45 @@ fn finish_http_scan(
         app.linked_authority_changed.notify_waiters();
     }
     result
+}
+
+fn spawn_background_discovery_refresh(app: &Shared, w: &Workspace, epoch: u64, cache: &mut super::InventoryCache) {
+    let key = (w.id, HttpLane::Discovery);
+    let (done, receive) = tokio::sync::oneshot::channel();
+    let read = async move { receive.await.ok().flatten() }.boxed().shared();
+    let flight_id = Uuid::new_v4();
+    let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
+    let cached_proof = cache
+        .reusable_root_proof(key, &scan_ceiling)
+        .or_else(|| reusable_root_proof_for_repo(cache, &w.path, &scan_ceiling));
+    cache.evict_http_if_full(key);
+    let e = cache.http_entries.entry(key).or_insert_with(|| HttpEntry::empty(Instant::now()));
+    e.pending_refreshed_on_miss = false;
+    e.loading = Some(HttpFlight { id: flight_id, epoch, read });
+    let (shared, w_owned) = (app.clone(), w.clone());
+    #[cfg(test)]
+    let capture = crate::diagnostics::test_capture_current();
+    let task = crate::diagnostics::suppress(async move {
+        let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
+        let ctx = ScanContext::from_app(&shared, w_owned.id).with_refresh_flight(RefreshFlight {
+            key,
+            id: flight_id,
+            start_epoch: epoch,
+        });
+        let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None, cached_proof, false).await;
+        guard.committed = true;
+        let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, scan_ceiling, outcome);
+        let retry = res.is_none();
+        let _ = done.send(res);
+        if retry {
+            // An invalidation or endpoint rotation overtook the passive refresh: follow up
+            // immediately without waiting for another display request.
+            let _ = Box::pin(http_read_core(&shared, &w_owned, ReadMode::Validated, None, None, usize::MAX)).await;
+        }
+    });
+    #[cfg(test)]
+    let task = crate::diagnostics::with_test_capture(capture, task);
+    tokio::spawn(task);
 }
 
 pub(in crate::worktrees) async fn http_list(
@@ -230,54 +281,27 @@ pub(in crate::worktrees) async fn http_list(
                 && let Some(val) = &entry.value
                 && !entry.require_validation
             {
-                let fresh = !entry.expired && entry.at.elapsed() < MAX_AGE;
+                let fresh = !entry.expired && entry.at.elapsed() < entry.ttl;
                 let display = val.clone();
-                if !fresh {
-                    let can_retry = entry.retry_at.is_none_or(|t| t <= now);
-                    if entry.loading.is_none() && can_retry {
-                        let (done, receive) = tokio::sync::oneshot::channel();
-                        let read = async move { receive.await.ok().flatten() }.boxed().shared();
-                        let flight_id = Uuid::new_v4();
-                        if let Some(e) = cache.http_entries.get_mut(&key) {
-                            e.pending_refreshed_on_miss = false;
-                            e.loading = Some(HttpFlight { id: flight_id, epoch, read });
-                        }
-                        let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
-                        let cached_proof = cache.reusable_root_proof(key, &scan_ceiling);
-                        let (shared, w_owned) = (app.clone(), w.clone());
-                        #[cfg(test)]
-                        let capture = crate::diagnostics::test_capture_current();
-                        let task =
-                            crate::diagnostics::suppress(async move {
-                                let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
-                                let ctx = ScanContext::from_app(&shared, w_owned.id)
-                                    .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
-                                let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None, cached_proof).await;
-                                guard.committed = true;
-                                let res =
-                                    finish_http_scan(&shared, &w_owned, key, flight_id, epoch, scan_ceiling, outcome);
-                                let retry = res.is_none();
-                                let _ = done.send(res);
-                                if retry {
-                                    // An invalidation or endpoint rotation overtook the passive
-                                    // refresh: follow up immediately without waiting for another
-                                    // display request; passive follow-ups are not capped by the
-                                    // strict-read restart budget (TS `worktree-inventory.ts:61-78`).
-                                    let _ = Box::pin(http_read_core(
-                                        &shared,
-                                        &w_owned,
-                                        ReadMode::Validated,
-                                        None,
-                                        None,
-                                        usize::MAX,
-                                    ))
-                                    .await;
-                                }
-                            });
-                        #[cfg(test)]
-                        let task = crate::diagnostics::with_test_capture(capture, task);
-                        tokio::spawn(task);
-                    }
+                if !fresh && entry.loading.is_none() && entry.retry_at.is_none_or(|t| t <= now) {
+                    spawn_background_discovery_refresh(app, w, epoch, &mut cache);
+                }
+                Some(display)
+            } else if cache.http_entries.get(&key).is_none_or(|e| !e.require_validation)
+                && let Some(reg) = cache.http_entries.get(&(w.id, HttpLane::Registered))
+                && let Some(val) = &reg.value
+                && !reg.require_validation
+                && !reg.expired
+                && reg.at.elapsed() < reg.ttl
+                && reg.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+            {
+                let display = val.clone();
+                let can_spawn = cache
+                    .http_entries
+                    .get(&key)
+                    .is_none_or(|e| e.loading.is_none() && e.retry_at.is_none_or(|t| t <= now));
+                if can_spawn {
+                    spawn_background_discovery_refresh(app, w, epoch, &mut cache);
                 }
                 Some(display)
             } else {
@@ -299,7 +323,7 @@ pub(crate) fn warm_http_snapshot(app: &App, w: &Workspace) -> Option<HttpSnapsho
             && let Some(val) = &entry.value
             && !entry.expired
             && !entry.require_validation
-            && entry.at.elapsed() < MAX_AGE
+            && entry.at.elapsed() < entry.ttl
             && entry.ceiling.as_ref() == Some(&ceiling)
             && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
         {
@@ -371,7 +395,7 @@ async fn http_read_core(
     let max_wait_turns = max_restarts.saturating_mul(2).saturating_add(2);
     loop {
         enum Step {
-            VerifyRoot(CachedHttp),
+            VerifyRoot(CachedHttp, HttpKey, bool),
             WaitPrevious(HttpRead),
             Join(u64, HttpRead),
             RunInline {
@@ -405,11 +429,37 @@ async fn http_read_core(
             let epoch = cache.stamp();
             let now = Instant::now();
             let mut verified_hit = None;
-            if let Some(entry) = cache.http_entries.get(&key)
+            let disc_key = (w.id, HttpLane::Discovery);
+            let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
+            if mode == ReadMode::Registered
+                && let Some(entry) = cache.http_entries.get(&disc_key)
+                && let Some(val) = &entry.value
+                && !entry.expired
+                && !entry.require_validation
+                && entry.at.elapsed() < entry.ttl
+                && entry.ceiling.as_ref() == Some(&scan_ceiling)
+                && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+                && pinned_endpoint.is_none_or(|ep| entry.endpoint.as_ref().is_none_or(|cur| Arc::ptr_eq(cur, ep)))
+            {
+                let hit = CachedHttp {
+                    snapshot: val.clone(),
+                    from_cache: true,
+                    refreshed_on_miss: entry.refreshed_on_miss,
+                    generation: entry.generation,
+                    registered_only: false,
+                    git_probed: None,
+                };
+                if !matches!(hit.snapshot, HttpSnapshot::Git(_)) {
+                    return Ok(hit);
+                }
+                verified_hit = Some((hit, disc_key, false));
+            }
+            if verified_hit.is_none()
+                && let Some(entry) = cache.http_entries.get(&key)
                 && let Some(val) = &entry.value
                 && pinned_endpoint.is_none_or(|ep| entry.endpoint.as_ref().is_none_or(|cur| Arc::ptr_eq(cur, ep)))
             {
-                let fresh = !entry.expired && !entry.require_validation && entry.at.elapsed() < MAX_AGE;
+                let fresh = !entry.expired && !entry.require_validation && entry.at.elapsed() < entry.ttl;
                 let return_fresh = match mode {
                     ReadMode::Cached | ReadMode::Validated | ReadMode::Registered => fresh,
                     ReadMode::Fresh => false,
@@ -429,7 +479,9 @@ async fn http_read_core(
                     if mode == ReadMode::Cached || !matches!(hit.snapshot, HttpSnapshot::Git(_)) {
                         return Ok(hit);
                     }
-                    verified_hit = Some(hit);
+                    let check_admin =
+                        matches!(mode, ReadMode::RefreshOnMiss(g) if entry.generation == g && entry.refreshed_on_miss);
+                    verified_hit = Some((hit, key, check_admin));
                 } else if mode == ReadMode::Cached && !entry.require_validation {
                     return Ok(CachedHttp {
                         snapshot: val.clone(),
@@ -441,8 +493,8 @@ async fn http_read_core(
                     });
                 }
             }
-            if let Some(hit) = verified_hit {
-                Step::VerifyRoot(hit)
+            if let Some((hit, verify_key, check_admin)) = verified_hit {
+                Step::VerifyRoot(hit, verify_key, check_admin)
             } else if let Some(entry) = cache.http_entries.get_mut(&key)
                 && let Some(flight) = entry.loading.as_ref()
             {
@@ -471,8 +523,14 @@ async fn http_read_core(
                 let read = async move { receive.await.ok().flatten() }.boxed().shared();
                 let flight_id = Uuid::new_v4();
                 let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
-                let cached_proof =
-                    prechecked_local.is_none().then(|| cache.reusable_root_proof(key, &scan_ceiling)).flatten();
+                let cached_proof = prechecked_local
+                    .is_none()
+                    .then(|| {
+                        cache
+                            .reusable_root_proof(key, &scan_ceiling)
+                            .or_else(|| reusable_root_proof_for_repo(&cache, &w.path, &scan_ceiling))
+                    })
+                    .flatten();
                 let entry = cache.http_entries.entry(key).or_insert_with(|| HttpEntry::empty(now));
                 entry.pending_refreshed_on_miss = matches!(mode, ReadMode::RefreshOnMiss(_));
                 entry.loading = Some(HttpFlight { id: flight_id, epoch, read });
@@ -480,13 +538,12 @@ async fn http_read_core(
             }
         };
         match step {
-            Step::VerifyRoot(candidate) => {
-                let root_live = if let HttpSnapshot::Git(cat) = &candidate.snapshot {
-                    let cat = Arc::clone(cat);
-                    let opened = w.path.clone();
-                    inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
+            Step::VerifyRoot(candidate, verify_key, check_admin) => {
+                let (root_live, admin_changed) = if let HttpSnapshot::Git(cat) = &candidate.snapshot {
+                    let (cat, opened) = (Arc::clone(cat), w.path.clone());
+                    inventory_read(move || cat.cached_hit_valid(&opened, check_admin)).await.unwrap_or((false, false))
                 } else {
-                    true
+                    (true, false)
                 };
                 // Re-acquire locks in canonical order (`app.inner` -> `app.linked_events`) after
                 // the disk check so a concurrent forget, invalidation, newer publication or
@@ -499,22 +556,22 @@ async fn http_read_core(
                 if pinned_endpoint.is_some_and(|ep| !app.native.current(ep)) {
                     return Err(crate::opencode_wire::upstream_error());
                 }
-                let still_current = cache.http_entries.get(&key).is_some_and(|entry| {
+                let still_current = cache.http_entries.get(&verify_key).is_some_and(|entry| {
                     entry.generation == candidate.generation
                         && !entry.expired
                         && !entry.require_validation
-                        && entry.at.elapsed() < MAX_AGE
+                        && entry.at.elapsed() < entry.ttl
                         && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
                 });
-                if root_live && still_current {
+                if root_live && !admin_changed && still_current {
                     return Ok(candidate);
                 }
-                if !root_live
-                    && let Some(entry) = cache.http_entries.get_mut(&key)
+                if (!root_live || admin_changed)
+                    && let Some(entry) = cache.http_entries.get_mut(&verify_key)
                     && entry.generation == candidate.generation
                 {
                     entry.expired = true;
-                    entry.require_validation = true;
+                    entry.require_validation |= !root_live;
                 }
                 drop(cache);
                 drop(workspaces);
@@ -624,12 +681,7 @@ async fn http_read_core(
                         if ep.as_ref().is_none_or(|e| app.native.current(e))
                             && cache.valid_since(epoch, published_epoch, None) =>
                     {
-                        let recorded = err.2;
-                        let error = to_error(err);
-                        if !recorded && error.1.0["reason"] != ROOT_REGISTRATION_MISSING {
-                            crate::diagnostics::record_response_error(&error, std::panic::Location::caller());
-                        }
-                        return Err(error);
+                        return Err(to_error(err));
                     }
                     _ => {
                         drop(cache);
@@ -658,6 +710,7 @@ async fn http_read_core(
                 let after_native_list = super::take_after_native_list();
                 #[cfg(test)]
                 let request_trace = crate::worktrees::fence_test_trace::REQUEST.try_with(Clone::clone).ok();
+                let force_fresh = matches!(mode, ReadMode::Fresh | ReadMode::RefreshOnMiss(_));
                 let scan = async move {
                     let fut = run_http_scan(
                         &ctx,
@@ -666,6 +719,7 @@ async fn http_read_core(
                         key.1,
                         prechecked_owned.as_ref(),
                         cached_proof,
+                        force_fresh,
                     );
                     if suppressed { crate::diagnostics::suppress(fut).await } else { fut.await }
                 };
@@ -684,7 +738,13 @@ async fn http_read_core(
                 let mut task = AbortOnDrop(tokio::spawn(scan));
                 let outcome = match (&mut task.0).await {
                     Ok(outcome) => outcome,
-                    Err(_) => Err((crate::opencode_wire::upstream_error(), pinned_endpoint.cloned(), 0)),
+                    Err(_) => Err((
+                        crate::opencode_wire::upstream_error(),
+                        !crate::diagnostics::is_suppressed(),
+                        pinned_endpoint.cloned(),
+                        0,
+                        std::time::Duration::ZERO,
+                    )),
                 };
                 guard.committed = true;
                 let res = finish_http_scan(app, w, key, flight_id, epoch, scan_ceiling, outcome);
@@ -700,7 +760,9 @@ async fn http_read_core(
                             git_probed,
                         });
                     }
-                    Some(Err((err, _, _))) => return Err(to_error(err)),
+                    Some(Err((err, _, _))) => {
+                        return Err(to_error(err));
+                    }
                     None => {
                         restarts += 1;
                         if restarts > max_restarts {

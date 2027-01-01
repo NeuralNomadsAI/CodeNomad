@@ -106,8 +106,30 @@ attachment retries once on `CONFIG_CHANGED_ERROR`. Only the read repeats
 (`packages/server-rs/src/worktrees/linked/create.rs`).
 
 After lazy invalidation, the display inventory can serve the last good
-snapshot while revalidating. Create, remove, place and Git initialization
+snapshot while revalidating. If discovery is empty without a blocking
+invalidation and the registered-only lane holds a fresh snapshot, a cached
+display read returns that snapshot immediately and starts one background
+discovery refresh. Create, remove, place and Git initialization
 require validation: even a cached display read waits for a new scan.
+Repository scans (`POST /api/worktree/refresh`, `GET /api/worktree`,
+`git worktree list`, sibling verification) are coalesced and cached per
+`(common, common_id, kind)` across open workspaces on the same repository and
+across HTTP and SSE lanes, while keeping `sse_entries` separate and honoring
+immediate invalidation (`worktree.updated`, blocking resets, and `?fresh=true`).
+Freshness TTL scales with scan duration (`12×`, clamped `10 s` to `180 s`),
+failure backoff scales with scan duration (`4×`, clamped `10 s` to `60 s`), and
+SSE event freshness keeps a `4 s` floor (`2/5` of TTL). On a warm cache miss
+even after `refreshed_on_miss`, the server compares `<common>/worktrees` against
+the scan snapshot so terminal `git worktree add`/`remove` triggers one refresh
+without rescanning repeated foreign misses. On cold inventory:
+`native_project_with_git_status` checks `scope_root`; single-directory probes
+(session listing, background shells, and location admission) and small
+`verify_session_list_batch` calls (up to `16` linked paths) verify registered
+directories with `config_keeps_worktree` and physical Git proofs before
+falling back to a full scan; and `GET /api/project` filters distinct non-root
+`sandboxes` with `config_keeps_worktree` plus physical same-repository proof
+(falling back to registered/validated inventory when config is ambiguous or any
+sandbox is indeterminate).
 Conversation reads (session GET, message list, `session-history/*`) never wait
 for Git when the filesystem can answer. They use the last known catalogue, expired
 or invalidated included, after checking the checkout on disk; a folder it does

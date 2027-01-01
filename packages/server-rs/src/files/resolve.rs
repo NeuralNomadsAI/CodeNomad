@@ -148,31 +148,34 @@ pub(super) async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Work
         .await
         .map_err(|_| not_owned())?;
         let cat = hit.snapshot.catalogue().ok_or_else(not_owned)?;
-        let (found, root_live) = {
+        let (found, root_live, stale, admin_changed) = {
             let cat_clone = std::sync::Arc::clone(&cat);
             let opened = w.path.clone();
             let slug_owned = slug.map(str::to_owned);
             let dir_owned = q.directory.clone();
             let check_live = hit.from_cache;
+            let check_admin = hit.from_cache && hit.refreshed_on_miss;
             tokio::task::spawn_blocking(move || {
                 let root_live = !check_live || cat_clone.root_live_for(&opened);
-                let tree = if root_live {
-                    pick_tree(&cat_clone, slug_owned.as_deref(), dir_owned.as_deref())
-                        .filter(|t| !check_live || t.contains_live(&t.path))
-                        .cloned()
+                let (tree, stale) = if root_live {
+                    let chosen = pick_tree(&cat_clone, slug_owned.as_deref(), dir_owned.as_deref());
+                    let live_tree = chosen.filter(|t| !check_live || t.contains_live(&t.path)).cloned();
+                    (live_tree.clone(), chosen.is_some() && live_tree.is_none())
                 } else {
-                    None
+                    (None, false)
                 };
-                (tree, root_live)
+                let admin_changed =
+                    check_admin && root_live && tree.is_none() && !stale && cat_clone.worktrees_admin_changed();
+                (tree, root_live, stale, admin_changed)
             })
             .await
-            .unwrap_or((None, false))
+            .unwrap_or((None, false, false, false))
         };
         if let Some(tree) = found {
             return Ok(crate::worktrees::linked::scope(w, &tree));
         }
-        if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
-            let retry_mode = if root_live {
+        if hit.from_cache && (!root_live || stale || !hit.refreshed_on_miss || admin_changed) {
+            let retry_mode = if root_live && !stale {
                 crate::worktrees::linked::ReadMode::RefreshOnMiss(hit.generation)
             } else {
                 crate::worktrees::linked::ReadMode::Fresh

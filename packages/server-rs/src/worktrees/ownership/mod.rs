@@ -22,7 +22,9 @@ pub(crate) use git_discovery::{
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
-pub(in crate::worktrees) use media_path::{FastPlacement, fs_event_owner, plain_subfolder, resolve_read_placement};
+pub(in crate::worktrees) use media_path::{
+    FastPlacement, FsGitCheck, fs_event_owner, fs_git_pair_proof, plain_subfolder, resolve_read_placement,
+};
 pub(crate) use media_path::{
     awaited_media_directory, catalogue_owns_event, catalogue_owns_event_if_root_live, media_directory,
     media_directory_with_slot, refresh_after_read, resolve_media_path, resolve_media_path_checked,
@@ -315,7 +317,7 @@ async fn capture_directory_in(
     if external && !shares_common_directory(&workspace.path, physical).await.map_err(|_| native_error())? {
         return Ok(None);
     }
-    let prove = |catalogue: std::sync::Arc<super::inventory::Catalogue>| {
+    let prove = |catalogue: std::sync::Arc<super::inventory::Catalogue>, check_admin: bool| {
         let phys = physical.to_path_buf();
         let opened = workspace.path.clone();
         super::inventory::inventory_read(move || {
@@ -323,7 +325,8 @@ async fn capture_directory_in(
             let proof = root_live
                 .then(|| catalogue_proof(&catalogue, &phys, external, ProofMode::Live).filter(|p| p.live(&phys)))
                 .flatten();
-            (proof, root_live)
+            let admin_changed = check_admin && root_live && proof.is_none() && catalogue.worktrees_admin_changed();
+            (proof, root_live, admin_changed)
         })
     };
     let modes =
@@ -331,16 +334,17 @@ async fn capture_directory_in(
     for &mode in modes {
         let hit = super::inventory::http_read(app, workspace, mode).await?;
         let Some(catalogue) = hit.snapshot.catalogue() else { return Ok(None) };
-        let (proof, root_live) = prove(catalogue).await.map_err(|_| native_error())?;
+        let check_admin = !hit.registered_only && hit.from_cache && refresh_on_miss && hit.refreshed_on_miss;
+        let (proof, root_live, admin_changed) = prove(catalogue, check_admin).await.map_err(|_| native_error())?;
         if proof.is_some() {
             return Ok(proof);
         }
         if !hit.registered_only {
-            if hit.from_cache && (!root_live || (refresh_on_miss && !hit.refreshed_on_miss)) {
+            if hit.from_cache && (!root_live || (refresh_on_miss && (!hit.refreshed_on_miss || admin_changed))) {
                 let retry = if root_live { ReadMode::RefreshOnMiss(hit.generation) } else { ReadMode::Fresh };
                 let refreshed = super::inventory::http_read(app, workspace, retry).await?;
                 let Some(catalogue) = refreshed.snapshot.catalogue() else { return Ok(None) };
-                return prove(catalogue).await.map(|(proof, _)| proof).map_err(|_| native_error());
+                return prove(catalogue, false).await.map(|(proof, _, _)| proof).map_err(|_| native_error());
             }
             return Ok(None);
         }
@@ -712,11 +716,12 @@ async fn resolve_checked_in(
             return admit_non_git(root, &resolved, target.is_some(), strict).await;
         }
     };
-    let (owner, root_live) = {
+    let (owner, root_live, admin_changed) = {
         let cat = std::sync::Arc::clone(&catalogue);
         let opened = root.clone();
         let res_owned = resolved.clone();
         let check_root = hit.from_cache;
+        let check_admin = hit.from_cache && hit.refreshed_on_miss;
         super::inventory::inventory_read(move || {
             let live = !check_root || cat.root_live_for(&opened);
             let owner = if live {
@@ -725,15 +730,16 @@ async fn resolve_checked_in(
             } else {
                 None
             };
-            (owner, live)
+            let admin_changed = check_admin && live && owner.is_none() && cat.worktrees_admin_changed();
+            (owner, live, admin_changed)
         })
         .await
-        .unwrap_or((None, false))
+        .unwrap_or((None, false, false))
     };
     if let Some(checkout) = owner {
         return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout }));
     }
-    if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
+    if hit.from_cache && (!root_live || !hit.refreshed_on_miss || admin_changed) {
         let retry_mode = if root_live {
             crate::worktrees::linked::ReadMode::RefreshOnMiss(hit.generation)
         } else {

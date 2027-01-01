@@ -267,28 +267,35 @@ async fn owns_physical_inner(app: &App, workspace: &Workspace, target: &Path) ->
     }
     let read =
         |mode| async move { http_read(app, workspace, mode).await.map_err(|_| super::pre_dispatch_unavailable()) };
-    let prove = |catalogue: std::sync::Arc<crate::worktrees::linked::Catalogue>| {
+    let prove = |catalogue: std::sync::Arc<crate::worktrees::linked::Catalogue>, check_admin: bool| {
         let opened = workspace.path.clone();
         let target = target.to_path_buf();
         tokio::task::spawn_blocking(move || {
             let root_live = catalogue.root_live_for(&opened);
-            (root_live && catalogue.trees.iter().any(|tree| tree.contains_live(&target)), root_live)
+            let owned = root_live && catalogue.trees.iter().any(|tree| tree.contains_live(&target));
+            let admin_changed = check_admin && root_live && !owned && catalogue.worktrees_admin_changed();
+            (owned, root_live, admin_changed)
         })
     };
     for mode in [ReadMode::Registered, ReadMode::Validated] {
         let hit = read(mode).await?;
         let Some(catalogue) = hit.snapshot.catalogue() else { return Ok(false) };
-        let (owned, root_live) = prove(catalogue).await.map_err(|_| super::pre_dispatch_unavailable())?;
+        let check_admin = !hit.registered_only && hit.from_cache && hit.refreshed_on_miss;
+        let (owned, root_live, admin_changed) =
+            prove(catalogue, check_admin).await.map_err(|_| super::pre_dispatch_unavailable())?;
         if owned {
             return Ok(true);
         }
         if !hit.registered_only {
-            if !hit.from_cache || (root_live && hit.refreshed_on_miss) {
+            if !hit.from_cache || (root_live && hit.refreshed_on_miss && !admin_changed) {
                 return Ok(false);
             }
             let retry = if root_live { ReadMode::RefreshOnMiss(hit.generation) } else { ReadMode::Fresh };
             if let Some(catalogue) = read(retry).await?.snapshot.catalogue() {
-                return prove(catalogue).await.map(|(owned, _)| owned).map_err(|_| super::pre_dispatch_unavailable());
+                return prove(catalogue, false)
+                    .await
+                    .map(|(owned, _, _)| owned)
+                    .map_err(|_| super::pre_dispatch_unavailable());
             }
         }
     }

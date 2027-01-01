@@ -24,14 +24,14 @@ pub(super) use cache::{
     workspace_revision,
 };
 pub(super) use config::config_keeps_worktree;
-use discovery::{catalogue_in_at_timed, catalogue_in_at_timed_with_prefetch};
+use discovery::{catalogue_in_at_shared, catalogue_in_at_timed};
 use futures_util::future::BoxFuture;
 pub use layout::readable_checkout;
 pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read, physical_checkout};
 pub(crate) use layout::{Physical, RootCheckout, probe_root_checkout};
 use layout::{precheck_root, probe_root_checkout_with_pre};
 use root::start_prefetched_location;
-pub(crate) use root::{ScopeRoot, root_supported_with, scope_root};
+pub(crate) use root::{ScopeRoot, list_registered_directories, root_supported_with, scope_root};
 pub(super) use scan::default_owner;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -77,7 +77,9 @@ pub(super) struct ScanContext {
     cache: cache::EventCache,
     list_gate: Arc<tokio::sync::Mutex<()>>,
     refresh_flight: Option<cache::RefreshFlight>,
+    repo_flight: Option<cache::RepoFlightRef>,
     observed_epoch: Arc<AtomicU64>,
+    blocking_reset_snapshot: Arc<AtomicU64>,
 }
 
 impl ScanContext {
@@ -92,13 +94,28 @@ impl ScanContext {
             cache: Arc::clone(&app.linked_events),
             list_gate: cache::native_list_gate(app, workspace_id),
             refresh_flight: None,
+            repo_flight: None,
             observed_epoch: Arc::new(AtomicU64::new(0)),
+            blocking_reset_snapshot: Arc::new(AtomicU64::new(0)),
         }
     }
 
     fn with_refresh_flight(mut self, flight: cache::RefreshFlight) -> Self {
         self.refresh_flight = Some(flight);
         self
+    }
+
+    fn with_repo_flight(mut self, flight: cache::RepoFlightRef) -> Self {
+        self.repo_flight = Some(flight);
+        self
+    }
+
+    fn blocking_reset_snapshot(&self) -> u64 {
+        self.blocking_reset_snapshot.load(Ordering::Relaxed)
+    }
+
+    fn set_blocking_reset_snapshot(&self, epoch: u64) {
+        self.blocking_reset_snapshot.store(epoch, Ordering::Relaxed);
     }
 
     fn observed_epoch(&self) -> u64 {

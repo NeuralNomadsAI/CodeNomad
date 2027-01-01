@@ -373,6 +373,68 @@ impl Tree {
     }
 }
 
+#[cfg(unix)]
+type AdminDirId = (u64, u64);
+#[cfg(windows)]
+type AdminDirId = u64;
+#[cfg(not(any(unix, windows)))]
+type AdminDirId = ();
+
+fn admin_dir_id(meta: &std::fs::Metadata) -> AdminDirId {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.creation_time()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = meta;
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::worktrees::inventory) struct WorktreesAdminSnapshot {
+    dir: PathBuf,
+    entries: Option<Vec<(std::ffi::OsString, Option<AdminDirId>)>>,
+}
+
+impl WorktreesAdminSnapshot {
+    fn read_entries(dir: &Path) -> Option<Vec<(std::ffi::OsString, Option<AdminDirId>)>> {
+        let iter = match std::fs::read_dir(dir) {
+            Ok(iter) => iter,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        let mut out = Vec::new();
+        for entry in iter {
+            let entry = entry.ok()?;
+            let id = entry.metadata().ok().map(|meta| admin_dir_id(&meta));
+            out.push((entry.file_name(), id));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(out)
+    }
+
+    pub(in crate::worktrees::inventory) fn capture(common: &Path) -> Self {
+        let dir = common.join("worktrees");
+        let entries = Self::read_entries(&dir);
+        Self { dir, entries }
+    }
+
+    pub(in crate::worktrees::inventory) fn empty(common: &Path) -> Self {
+        Self { dir: common.join("worktrees"), entries: None }
+    }
+
+    fn changed(&self) -> bool {
+        self.entries.as_ref().is_some_and(|expected| Self::read_entries(&self.dir).is_some_and(|cur| &cur != expected))
+    }
+}
+
 #[derive(Clone)]
 pub struct Catalogue {
     pub project: String,
@@ -384,6 +446,7 @@ pub struct Catalogue {
     by_registered: HashMap<PathBuf, usize>,
     by_slug: HashMap<String, usize>,
     has_projected_link: bool,
+    worktrees_admin: Option<WorktreesAdminSnapshot>,
 }
 
 impl Catalogue {
@@ -406,7 +469,32 @@ impl Catalogue {
                 has_projected_link = true;
             }
         }
-        Self { project, trees, parent, main, observation, by_path, by_registered, by_slug, has_projected_link }
+        Self {
+            project,
+            trees,
+            parent,
+            main,
+            observation,
+            by_path,
+            by_registered,
+            by_slug,
+            has_projected_link,
+            worktrees_admin: None,
+        }
+    }
+
+    pub(in crate::worktrees::inventory) fn with_worktrees_admin(mut self, snapshot: WorktreesAdminSnapshot) -> Self {
+        self.worktrees_admin = Some(snapshot);
+        self
+    }
+
+    pub(crate) fn worktrees_admin_changed(&self) -> bool {
+        self.worktrees_admin.as_ref().is_some_and(WorktreesAdminSnapshot::changed)
+    }
+
+    pub(in crate::worktrees::inventory) fn cached_hit_valid(&self, opened: &Path, check_admin: bool) -> (bool, bool) {
+        let live = self.root_live_for(opened);
+        (live, live && check_admin && self.worktrees_admin_changed())
     }
 
     pub fn get(&self, slug: &str) -> Result<&Tree, Error> {
