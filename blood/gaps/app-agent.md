@@ -1,6 +1,7 @@
 # app/agent gaps
 
-- Window-wide y/a/n/d, Escape, digits and Enter: the dock's keys act only while one of its controls has the keyboard, because `ui` cannot tell a view which field has focus and `View.key` would fire while the composer is typed in.
+- `ui` reports no repeat for typed characters: the key which last answered answers again only after 1.1 s without it, where Rune takes a second press at once.
+- The dock's keys step aside while `ui` sees a field focused. A composer drawn as anything else has to take its own keys, Ctrl+Enter included.
 - The app does not emit server events yet, so the queues are read on connect, on a session change and after a reply.
 - A patch is approved after its last page was shown; copying the whole patch does not count.
 - A `pattern` outside the constructs both engines read alike, or on non-ASCII text, is left to the server; an invalid one is not detected here.

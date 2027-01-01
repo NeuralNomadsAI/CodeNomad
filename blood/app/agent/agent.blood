@@ -9,6 +9,8 @@ pub const READY: bool = true
 
 /// How long a Question that just appeared ignores submit keys.
 pub const ARRIVAL_MS: i64 = 800
+/// How long a key must stay still before it answers again: longer than a keyboard waits to repeat.
+pub const HELD_MS: i64 = 1100
 
 /// A reply in flight, or unconfirmed until a read numbered `failed` or later says where it stands.
 @derive(Eq, Show)
@@ -19,6 +21,14 @@ pub struct Sent {
 
 @derive(Copy, Eq, Show)
 pub enum Decision { Once, Always, Reject }
+
+/// What a window shortcut asks for.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    Decide { decision: Decision }
+    Submit
+    Cancel
+}
 
 pub fn Decision.wire(d: Decision) -> str {
     match d { .Once => "once", .Always => "always", .Reject => "reject" }
@@ -53,6 +63,11 @@ pub struct State {
     identity: str = ""
     /// A Question takes submit keys: it was on screen for `ARRIVAL_MS` or has been used.
     armed: bool = false
+    /// A text field has the keyboard: the window's keys belong to it.
+    pub typing: bool = false
+    /// The answering key last pressed, until it has been still for `HELD_MS`.
+    held: str = ""
+    presses: u64 = 0
     /// What is typed to explain a denial, by permission.
     reasons: Map<str, str> = Map.new<str, str>()
     /// By `<form>\n<field>`.
@@ -88,8 +103,13 @@ pub enum Msg {
     Reason { id: str, text: str }
     LoadDetail { serial: u64 }
     Choose { serial: u64, field: str, value: str }
-    /// A digit key: an option of the question being answered.
-    Digit { serial: u64, n: u64 }
+    /// A window shortcut that answers.
+    Pressed { serial: u64, key: str, act: Act }
+    Quiet { presses: u64 }
+    /// A digit key: the `n`th choice, from 1, of the field `at`. `content` is the node the fields are under.
+    Digit { serial: u64, content: ui.Id, at: u64, n: u64 }
+    /// Enter on a choice card.
+    Card { serial: u64, content: ui.Id, at: u64, value: str }
     Text { serial: u64, field: str, text: str }
     Acknowledge { serial: u64, field: str }
     Clear { serial: u64, field: str }
@@ -141,7 +161,16 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Reason { id, text } => s.reasons.insert(id, text)
         .LoadDetail { serial } => if serial == s.serial { s.load_detail(mut fx) }
         .Choose { serial, field, value } => if serial == s.serial { s.choose(field, value) }
-        .Digit { serial, n } => if serial == s.serial { s.digit(n, mut fx) }
+        .Pressed { serial, key, act } => if s.fresh_key(key, mut fx) && serial == s.serial {
+            match act {
+                .Decide { decision } => s.decide(decision, mut fx)
+                .Submit => s.submit(true, mut fx)
+                .Cancel => s.cancel(mut fx)
+            }
+        }
+        .Quiet { presses } => if presses == s.presses { s.held = "" }
+        .Digit { serial, content, at, n } => if serial == s.serial { s.digit(content, at, n, mut fx) }
+        .Card { serial, content, at, value } => if serial == s.serial { s.card(content, at, value, mut fx) }
         .Text { serial, field, text } => if serial == s.serial { s.edit(field, text) }
         .Acknowledge { serial, field } => if serial == s.serial { s.acknowledge(field) }
         .Clear { serial, field } => if serial == s.serial { s.clear(field) }

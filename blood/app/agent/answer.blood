@@ -138,32 +138,96 @@ fn State.clear(mut s: State, field: str) {
     })
 }
 
-/// `n` from 1: the option of the first field still unanswered.
-fn State.digit(mut s: State, n: u64, mut fx: cn.app.Fx<Msg, Job>) {
-    let .Some(i) = s.editable() else { return }
-    if !is_question(s.forms[i]) { return }
-    let checked = s.check(s.forms[i])
-    let at = s.asking(s.forms[i], checked)
+/// Whether this is a new press of `key`. A held key repeats and `ui` tells a window shortcut nothing
+/// of it, so the same key answers again only after `HELD_MS` without it.
+fn State.fresh_key(mut s: State, key: str, mut fx: cn.app.Fx<Msg, Job>) -> bool {
+    let fresh = s.held != key
+    s.held = key.clone()
+    s.presses += 1
+    fx.after(HELD_MS, .Quiet { presses: s.presses })
+    fresh
+}
+
+/// The first control of a field's card: the option already picked, else the first one, else its text.
+priv fn State.first_control(s: State, f: cn.client.agent_api.Form, content: ui.Id, at: u64) -> ui.Id {
+    let field: view std.json.Value = f.fields[at]
+    let card = content.child("field").index(at)
+    let offered = choices(field)
+    if offered.is_empty() { return card.child("input") }
+    let picked = 0u64
+    if s.drafts.get_view(draft_key(f.id, text_at(field, "key"))) is .Some(d) {
+        for n in 0..offered.len() { if d.choice == .Some(offered[n].value.clone()) { picked = n } }
+    }
+    card.child("option").index(picked).child("pick")
+}
+
+/// The Question on screen, if its `at`th field takes an answer now.
+priv fn State.question_at(s: State, at: u64) -> Option<u64> {
+    let i = s.editable()?
+    if is_question(s.forms[i]) && at < s.forms[i].fields.len() { .Some(i) } else { .None }
+}
+
+fn State.digit(mut s: State, content: ui.Id, at: u64, n: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.question_at(at) else { return }
     let field: view std.json.Value = s.forms[i].fields[at]
     let offered = choices(field)
+    let many = kind_of(field) == "multiselect"
+    let count = s.forms[i].fields.len()
+    // The digit after the last choice goes to the free text.
+    if n == offered.len() + 1 && flag(field, "custom") {
+        s.armed = true
+        fx.focus(content.child("field").index(at).child("input"))
+        return
+    }
     if n == 0 || n > offered.len() { return }
-    let single = s.forms[i].fields.len() == 1 && kind_of(field) == "string"
-    // Sending with one key is a submit key: it waits like Enter.
-    if single && !s.armed { return }
+    // The only question's one choice: the digit sends it, so it waits like any submit key.
+    let sends = count == 1 && !many
+    if sends && (!s.fresh_key("$n", mut fx) || !s.armed) { return }
     let key = text_at(field, "key")
     s.choose(key, offered[n - 1].value.clone())
-    if single { s.submit(true, mut fx) }
-}
-
-/// The field a digit answers: the first one still unanswered, else the last.
-pub fn State.asking(s: State, f: cn.client.agent_api.Form, checked: Checked) -> u64 {
-    for k in 0..checked.active.len() {
-        let at = checked.active[k]
-        if checked.problems[k].is_some() || !s.filled(f, at) { return at }
+    let card = content.child("field").index(at).child("option").index(n - 1).child("pick")
+    if sends {
+        s.submit(true, mut fx)
+        if s.form_sent.is_none() { fx.focus(card) }
+    } else if !many && at + 1 < count {
+        let next = s.first_control(s.forms[i], content, at + 1)
+        fx.focus(next)
+    } else {
+        fx.focus(card)
     }
-    f.fields.len() - 1
 }
 
+/// Enter on a choice card: picks it and moves to the next question; on the last one, sends or goes
+/// back to the first one left blank.
+fn State.card(mut s: State, content: ui.Id, at: u64, value: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.question_at(at) else { return }
+    if !s.armed { return }
+    let field: view std.json.Value = s.forms[i].fields[at]
+    // Enter does not tick a box: Shift+Enter and Space do.
+    if kind_of(field) != "multiselect" {
+        let key = text_at(field, "key")
+        s.choose(key, value)
+    }
+    if at + 1 < s.forms[i].fields.len() {
+        let next = s.first_control(s.forms[i], content, at + 1)
+        fx.focus(next)
+        return
+    }
+    let checked = s.check(s.forms[i])
+    if checked.answer.is_some() && s.all_filled(s.forms[i], checked) {
+        s.submit(true, mut fx)
+        return
+    }
+    for k in 0..checked.active.len() {
+        let missing = checked.active[k]
+        if s.filled(s.forms[i], missing) { continue }
+        if missing != at {
+            let next = s.first_control(s.forms[i], content, missing)
+            fx.focus(next)
+        }
+        return
+    }
+}
 /// Whether a choice field of a Question has something in it.
 fn State.filled(s: State, f: cn.client.agent_api.Form, at: u64) -> bool {
     let key = draft_key(f.id, text_at(f.fields[at], "key"))

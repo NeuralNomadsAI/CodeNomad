@@ -1,7 +1,7 @@
 /// The dock above the composer: one pending request at a time.
 ///
-/// Its shortcuts belong to the dock's own controls: they act only while one of them has the keyboard,
-/// and those controls are new for every `serial`, so a new request never inherits the focus.
+/// As in Rune, its shortcuts act anywhere in the window except while a field has the keyboard. Their
+/// messages carry the `serial` of what was on screen, and a key held down answers once.
 namespace cn.app.agent
 
 const DOCK_H: f32 = 360.0
@@ -66,46 +66,69 @@ priv fn code(mut v: ui.View<Msg>, look: Looks, key: str, text: str) {
 /// A button of the dock; without a message it is shown but takes no input.
 priv fn control(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: str, st: cn.theme.ButtonLook, move msg: Option<Msg>) {
     match move msg {
-        .Some(m) => {
-            cn.theme.button(mut v, cx.theme, key, label, st, move m)
-            shortcuts(s, mut v)
-        }
+        .Some(m) => cn.theme.button(mut v, cx.theme, key, label, st, move m)
         .None => cn.theme.button(mut v, cx.theme, key, label, cn.theme.ButtonLook { disabled: true, ..st }, .Cancel { serial: s.serial })
     }
 }
 
-/// The dock's keys, on the control just declared.
-priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
+/// The dock's window-wide keys. `content` is the node the fields are under.
+priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) {
     let serial = s.serial
     let none = ui.Mods {}
-    v.on_key(.Char { ch: '[' }, none, .Step { serial, forward: false })
-    v.on_key(.Char { ch: ']' }, none, .Step { serial, forward: true })
-    v.on_key(.Left, ui.Mods { opt: true }, .Step { serial, forward: false })
-    v.on_key(.Right, ui.Mods { opt: true }, .Step { serial, forward: true })
-    if s.collapsed { return }
-    if s.permission_at().is_some() {
-        v.on_key(.Char { ch: 'y' }, none, .Decide { serial, decision: .Once })
-        v.on_key(.Char { ch: 'a' }, none, .Decide { serial, decision: .Once })
-        v.on_key(.Char { ch: 'a' }, ui.Mods { shift: true }, .Decide { serial, decision: .Always })
-        v.on_key(.Char { ch: 'n' }, none, .Decide { serial, decision: .Reject })
-        v.on_key(.Char { ch: 'd' }, none, .Decide { serial, decision: .Reject })
-        v.on_key(.Escape, none, .Decide { serial, decision: .Reject })
-        v.on_key(.Enter, ui.Mods { cmd: true }, .Decide { serial, decision: .Once })
-        return
+    let cmd = ui.Mods { cmd: true }
+    if requests > 1 {
+        v.key(.Left, ui.Mods { opt: true }, .Step { serial, forward: false })
+        v.key(.Right, ui.Mods { opt: true }, .Step { serial, forward: true })
     }
-    v.on_key(.Escape, none, .Cancel { serial })
-    v.on_key(.Enter, ui.Mods { cmd: true }, .Submit { serial, key: true })
-    for n in 1..10 {
-        v.on_key(.Char { ch: '0' + n.to_u32() }, none, .Digit { serial, n: n })
+    // Enter and Escape in a field are the field's, and so is all that is typed.
+    if s.typing { return }
+    v.key(.Char { ch: '[' }, none, .Step { serial, forward: false })
+    v.key(.Char { ch: ']' }, none, .Step { serial, forward: true })
+    if s.collapsed { return }
+    if s.permission_at() is .Some(_) {
+        v.key(.Char { ch: 'y' }, none, .Pressed { serial, key: "y", act: .Decide { decision: .Once } })
+        v.key(.Char { ch: 'a' }, none, .Pressed { serial, key: "a", act: .Decide { decision: .Once } })
+        v.key(.Char { ch: 'a' }, ui.Mods { shift: true }, .Pressed { serial, key: "A", act: .Decide { decision: .Always } })
+        v.key(.Char { ch: 'n' }, none, .Pressed { serial, key: "n", act: .Decide { decision: .Reject } })
+        v.key(.Char { ch: 'd' }, none, .Pressed { serial, key: "d", act: .Decide { decision: .Reject } })
+        v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Decide { decision: .Reject } })
+        v.key(.Enter, cmd, .Pressed { serial, key: "send", act: .Decide { decision: .Once } })
+    } else if s.form_at() is .Some(i) {
+        v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Cancel })
+        v.key(.Enter, cmd, .Pressed { serial, key: "send", act: .Submit })
+        // With several questions a digit answers the card which has the keyboard.
+        if is_question(s.forms[i]) && s.forms[i].fields.len() == 1 {
+            for n in 1..10 { v.key(.Char { ch: '0' + n.to_u32() }, none, .Digit { serial, content, at: 0, n: n }) }
+        }
     }
 }
 
+/// The keys of a Question's choice card, the control just declared.
+priv fn card_keys(s: State, content: ui.Id, at: u64, key: str, value: str, mut v: ui.View<Msg>) {
+    let serial = s.serial
+    for n in 1..10 { v.on_key(.Char { ch: '0' + n.to_u32() }, ui.Mods {}, .Digit { serial, content, at, n: n }) }
+    let field = key.clone()
+    let picked = value.clone()
+    // `on_input` and not `on_key`, which does not tell a held Enter apart.
+    v.on_input({ move e =>
+        match e.kind {
+            .Key { key: .Enter, repeat } => {
+                if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+                if repeat { return .Take }
+                if e.mods.shift { return .Send(.Choose { serial, field: field.clone(), value: picked.clone() }) }
+                .Send(.Card { serial, content, at, value: picked.clone() })
+            }
+            _ => .Pass
+        }
+    })
+}
 pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
 
 pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let keys = s.keys()
     if keys.is_empty() || s.selected.is_empty() { return }
     let look = looks(cx, mut v)
+    shortcuts(s, v.scope_id().child("req").index(s.serial).child("body").child("content"), keys.len(), mut v)
     let c = cx.theme.c
     let panel = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.all(8.0) })
     v.col_at("req", s.serial, ui.Box { gap: 8.0, style: panel }) { mut v =>
@@ -236,6 +259,7 @@ priv fn decisions(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.P
 
 priv fn form(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
+    let content = v.scope_id()
     if !f.title.is_empty() { v.text("title", f.title, look.title) }
     let checked = s.check(f)
     for k in 0..checked.active.len() {
@@ -243,12 +267,12 @@ priv fn form(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, 
         let field: view std.json.Value = f.fields[at]
         if flag(field, "hidden") { continue }
         let problem = checked.problems[k].clone()
-        v.col_at("field", at, ui.Box { gap: 4.0 }) { mut v => one(s, cx, look, f, field, problem, mut v) }
+        v.col_at("field", at, ui.Box { gap: 4.0 }) { mut v => one(s, cx, look, f, content, at, field, problem, mut v) }
     }
     if !supported(f) { v.text("unsupported", t.tr("formRequest.errors.validation"), look.error) }
 }
 
-priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, field: std.json.Value, problem: Option<Problem>, mut v: ui.View<Msg>) {
+priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, content: ui.Id, at: u64, field: std.json.Value, problem: Option<Problem>, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let serial = s.serial
     let key = text_at(field, "key")
@@ -288,6 +312,7 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, f
                 let line = if offered[n].hint.is_empty() { "${n + 1}. $name" } else { "${n + 1}. $name - ${offered[n].hint}" }
                 v.col_at("option", n, ui.Box {}) { mut v =>
                     control(s, cx, mut v, "pick", line, if picked { look.chosen } else { look.option }, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
+                    if is_question(f) { card_keys(s, content, at, key, value, mut v) }
                 }
             }
             if multiple && custom {

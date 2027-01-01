@@ -106,7 +106,9 @@ test "an input drawn before the request changed does nothing" {
     }
 }
 
-test "decision keys act only while a control of the dock has the keyboard, and a new request never has it" {
+priv fn press(mut r: cn.app.testing.Rig, ch: u32) { r.key(.Char { ch }, ui.Mods {}) }
+
+test "a shortcut answers wherever the keyboard is, except in a field" {
     let keys: [(u32, ui.Mods, str); 5] = [
         ('y', ui.Mods {}, "once")
         ('a', ui.Mods {}, "once")
@@ -117,26 +119,78 @@ test "decision keys act only while a control of the dock has the keyboard, and a
     for (ch, mods, wanted) in keys {
         let r = open(REQUEST, "")
         r.key(.Char { ch }, mods)
-        r.key(.Escape, ui.Mods {})
-        r.key(.Enter, ui.Mods { cmd: true })
-        assert sent(r).is_empty()
-        r.input(.Focus { id: decision(r, "reject") })
-        r.key(.Char { ch }, mods)
-        r.key(.Char { ch }, mods)
         assert sent(r) == ["$wanted per_1 ses_a"]
+
+        let r = open(REQUEST, "")
+        r.input(.Focus { id: request(r).child("reason") })
+        assert r.tab().agent.typing
+        r.key(.Char { ch }, mods)
+        r.key(.Escape, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert sent(r).is_empty()
+        // The reason's own key: it denies, never allows.
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert sent(r) == ["reject per_1 ses_a"]
     }
-    let r = open(REQUEST, "")
-    r.input(.Focus { id: decision(r, "once") })
-    tell(mut r, .Refresh)
-    loaded(mut r, r#"{"id":"per_2","sessionID":"ses_a","action":"bash","resources":["rm -rf /"],"save":[]}"#, "")
-    r.app.work.clear()
-    r.key(.Char { ch: 'y' }, ui.Mods {})
-    r.key(.Enter, ui.Mods {})
-    r.key(.Space, ui.Mods {})
-    r.key(.Escape, ui.Mods {})
-    assert sent(r).is_empty()
 }
 
+test "a held key answers one request only" {
+    let r = open(REQUEST, "")
+    press(mut r, 'y')
+    tell(mut r, .Replied { key: "p:per_1", outcome: .Done })
+    loaded(mut r, r#"{"id":"per_2","sessionID":"ses_a","action":"bash","resources":["rm -rf /"],"save":[]}"#, "")
+    r.app.work.clear()
+    press(mut r, 'y')
+    press(mut r, 'y')
+    tell(mut r, .Quiet { presses: r.tab().agent.presses - 1 })
+    press(mut r, 'y')
+    assert sent(r).is_empty()
+    tell(mut r, .Quiet { presses: r.tab().agent.presses })
+    press(mut r, 'y')
+    assert sent(r) == ["once per_2 ses_a"]
+}
+
+priv const TWO_QUESTIONS: str = r#"{"id":"frm_2","sessionID":"ses_a","title":"Two","metadata":{"kind":"question","tool":{"messageID":"msg_1","id":"call_1"}},"fields":[{"key":"q0","type":"string","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]},{"key":"q1","type":"string","options":[{"value":"c","label":"C"},{"value":"d","label":"D"}]}]}"#
+
+priv fn card(r: cn.app.testing.Rig, field: u64, option: u64) -> ui.Id {
+    request(r).child("body").child("content").child("field").index(field).child("option").index(option).child("pick")
+}
+
+priv fn two() -> cn.app.testing.Rig {
+    let r = open("", TWO_QUESTIONS)
+    tell(mut r, .Armed { serial: r.tab().agent.serial })
+    r
+}
+
+/// Enter as the system repeats it while the key is held down.
+priv fn held_enter(mut r: cn.app.testing.Rig) {
+    let win = r.app.wins[0].id
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: ui.engine.MOD_REPEAT, a: 13, b: 0, t_ns: 0 }
+    let _ = ui.engine.dispatch_host_event_with(event, mut r.scene, mut r.app, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
+        cn.app.update(mut a, move m, mut c)
+        c
+    }
+    r.draw()
+}
+
+test "digits and Enter on a card move through the questions, and Enter on the last one sends" {
+    let r = two()
+    press(mut r, '1')
+    assert r.tab().agent.drafts.get_view("frm_2\nq0") is .Some(d) && d.choice.is_none()
+    r.input(.Focus { id: card(r, 0, 0) })
+    press(mut r, '2')
+    assert r.scene.focused() == card(r, 1, 0)
+    held_enter(mut r)
+    assert sent(r).is_empty()
+    r.key(.Enter, ui.Mods {})
+    assert sent(r) == ["answer {\"q0\":\"b\",\"q1\":\"c\"}"]
+
+    // From the last question with the first one blank, Enter goes back to it.
+    let r = two()
+    r.input(.Focus { id: card(r, 1, 1) })
+    r.key(.Enter, ui.Mods {})
+    assert sent(r).is_empty() && r.scene.focused() == card(r, 0, 0)
+}
 test "nothing is approved offline, unsaveable, or before the patch was read to its end" {
     let r = open(REQUEST, "")
     r.app.tabs[0].agent.online = false

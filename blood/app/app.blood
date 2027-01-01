@@ -240,6 +240,12 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         }
     }
     if a.wins[w].hint.follow(scene) { moved = true }
+    // The dock's shortcuts step aside while a field has the keyboard.
+    let typing = scene.field_route(scene.focused()) is .Some
+    if a.tab_at(a.wins[w].tab) is .Some(i) && a.tabs[i].agent.typing != typing {
+        a.tabs[i].agent.typing = typing
+        moved = true
+    }
     moved
 }
 
