@@ -102,12 +102,21 @@ test "only an admitted view takes a lease" {
     provide { cn.server.Machine } {
         let app = cn.server.App.new(.{})
         defer app.close()
+        let hold = "/api/native-browser/holds/$ID_A"
+        let channel = ("x-codenomad-preview-channel", "1")
+        let json = ("content-type", "application/json")
+        let body = "{\"workspaceId\":\"w\",\"sessionId\":\"s\"}"
         for method in ["PUT", "DELETE"] {
-            let refused = cn.server.call(app, method, "/api/native-browser/holds/$ID_A", [("x-codenomad-preview-channel", "1")], "{}")
-            assert refused.status == 403
-            assert refused.body == r#"{"error":"Local views only"}"#
+            // Signed in, yet through a proxy, a saved server or a paired device's cookie.
+            for relayed in [("via", "1.1 proxy"), ("x-codenomad-server-request", "1"), ("cookie", "${cn.server.auth.DEVICE_COOKIE}=x")] {
+                let refused = cn.server.call(app, method, hold, [channel.clone(), json.clone(), relayed.clone()], body)
+                assert refused.status == 403
+                assert refused.body == r#"{"error":"Local views only"}"#
+            }
+            assert cn.server.ask(app, method, hold, [channel.clone(), json.clone()], body).status == 401
         }
-        assert cn.server.call(app, "GET", "/api/native-browser/holds/$ID_A/channel", [], "").status == 403
+        assert cn.server.call(app, "PUT", hold, [channel, json], body).status == 204
+        assert cn.server.call(app, "GET", "$hold/channel", [("via", "1.1 proxy")], "").status == 403
     }
 }
 
