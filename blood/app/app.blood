@@ -296,8 +296,6 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
-    // After the transcript: the rail folds what it folds.
-    if arrange_rail(mut a.tabs[i], a.cx) is .Some(m) { out.push(.In { tab, msg: .Timeline { msg: m } }) }
     if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
@@ -309,8 +307,6 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     }
     out
 }
-
-priv fn arrange_rail(mut t: Tab, cx: Cx) -> Option<cn.app.timeline.Msg> { cn.app.timeline.arrange(mut t.timeline, cx, t.project, t.chat) }
 
 priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
     cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, rect)
@@ -404,11 +400,15 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+/// The rail shows what the conversation and the transcript hold after what just happened.
+priv fn mark_rail(mut t: Tab, cx: Cx) { cn.app.timeline.sync(mut t.timeline, cx, t.project, t.chat) }
+
 priv fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
     let tab = a.tabs[i].project.tab
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
     a.tabs[i].sidebar.follow(a.tabs[i].project)
+    mark_rail(mut a.tabs[i], a.cx)
     settle(mut a, tab, .Shell, move out, mut cmds)
 }
 
@@ -426,6 +426,7 @@ priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
         a.tabs[i].sidebar.follow(a.tabs[i].project)
+        mark_rail(mut a.tabs[i], a.cx)
         if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden() }
     }
     settle(mut a, tab, area, move out, mut cmds)

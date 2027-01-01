@@ -54,8 +54,6 @@ pub enum Msg {
     Peek { seq: u64 }
     Excerpts { read: u64, asked: Vec<str>, rows: Vec<cn.client.timeline.Excerpt> }
     Search { msg: SearchMsg }
-    /// `arrange` changed the marks: another picture.
-    Relaid
 }
 
 pub enum Job {
@@ -95,32 +93,28 @@ priv fn locate(mut s: State) {
     s.current = s.marks.find(entry, t.block, t.ordinal)
 }
 
-/// Lays the resident messages over the index where they changed. The preview goes when its mark does.
-priv fn relay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
-    let was: Option<(Mark, str)> = .None
-    if s.hover is .Some(i) && i < s.marks.len() { was = .Some((s.marks.at(i), s.message(s.marks.at(i)).to_owned())) }
-    if !s.overlay(cx, p) { return false }
-    if was is .Some((mark, id)) && s.hover is .Some(i) {
-        if i >= s.marks.len() || s.marks.at(i).block != mark.block || s.marks.at(i).ordinal != mark.ordinal || s.message(s.marks.at(i)) != id {
-            s.hover = .None
-            s.peek_seq += 1
-        }
-    }
-    locate(mut s)
-    true
-}
+/// Lays the resident messages over the index where they changed.
+priv fn relay(mut s: State, cx: cn.app.Cx, p: cn.app.Project) { if s.overlay(cx, p) { locate(mut s) } }
 
-/// Between two pictures: the messages of the conversation, or what the transcript folds, may have changed.
-pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, chat: cn.app.chat.State) -> Option<Msg> {
-    let closed: Vec<(str, u64)> = []
+/// After each message of the tab: the conversation, or what the transcript folds, may have changed.
+/// Comparisons alone when neither did.
+pub fn sync(mut s: State, cx: cn.app.Cx, p: cn.app.Project, chat: cn.app.chat.State) {
+    let n: u64 = 0
+    let same = true
     for i in chat.items {
-        if i.group is .Some(g) && !cn.app.chat.tools.group_open(chat.cards, cx.prefs, g) { closed.push((g.key.clone(), g.count)) }
+        let .Some(g) = i.group else { continue }
+        if cn.app.chat.tools.group_open(chat.cards, cx.prefs, g) { continue }
+        same = same && n < s.live.closed.len() && s.live.closed[n].0 == g.key && s.live.closed[n].1 == g.count
+        n += 1
     }
-    if closed != s.live.closed {
-        s.live.closed = closed
+    if !same || n != s.live.closed.len() {
+        s.live.closed.clear()
+        for i in chat.items {
+            if i.group is .Some(g) && !cn.app.chat.tools.group_open(chat.cards, cx.prefs, g) { s.live.closed.push((g.key.clone(), g.count)) }
+        }
         s.live.stale = true
     }
-    if relay(mut s, cx, p) { .Some(.Relaid) } else { .None }
+    relay(mut s, cx, p)
 }
 
 /// Projects the index again from its `from`th entry.
@@ -134,7 +128,7 @@ priv fn reproject(mut s: State, cx: cn.app.Cx, p: cn.app.Project, from: u64, mut
         s.failed = true
     } }
     s.live.stale = true
-    let _ = relay(mut s, cx, p)
+    relay(mut s, cx, p)
     locate(mut s)
 }
 
@@ -271,10 +265,6 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             peek(mut s, p, mut fx)
         }
         .Search { msg } => update_search(mut s.search, cx, p, move msg, mut fx)
-        .Relaid => if s.hover is .None && s.peeking {
-            s.peeking = false
-            fx.act(.ClosePreview)
-        }
     }
 }
 
@@ -334,6 +324,9 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         draw_rail(s, cx, p, 0.0, mut v)
     } else if s.failed {
         cn.theme.icon_button(mut v, cx.theme, "retry", cx.theme.tr("history.navigation.outlineUnavailable"), .RefreshCw, cn.theme.IconButtonLook { side: WIDTH, ink: .Some(cx.theme.c.warning) }, .Refresh)
+    } else if !(p.data.talk.phase is .Ready && p.data.talk.rows.is_empty()) {
+        // The marks are on their way: their room is kept, or the transcript would move as they come.
+        v.rect("room", ui.Box { w: .Fixed(WIDTH + 1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(cx.theme.c.surface_secondary) }) })
     }
 }
 

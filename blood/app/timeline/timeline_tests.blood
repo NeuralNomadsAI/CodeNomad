@@ -149,6 +149,8 @@ priv fn current(r: cn.app.testing.Rig) -> u64 {
     if s.current is .Some(i) { s.marks.at(i).entry.to_u64() } else { u64.MAX }
 }
 
+priv fn synced(mut t: cn.app.Tab, cx: cn.app.Cx) { cn.app.timeline.sync(mut t.timeline, cx, t.project, t.chat) }
+
 /// The rail as `msg_1:T msg_1:X:read`, `!` on a mark which waits for the user.
 priv fn railed(r: cn.app.testing.Rig) -> str {
     let s: view cn.app.timeline.State = r.tab().timeline
@@ -190,8 +192,7 @@ test "the messages the conversation holds stand in for the index, and new ones f
             tool: .Some(cn.client.agent_api.ToolSource { message: "msg_3", call: "call_3" }), diff: .None, detail: .None, review_v2: false
         })
         r.app.tabs[0].project.data.pending.rev += 1
-        r.draw()
-        r.lay()
+        synced(mut r.app.tabs[0], r.app.cx)
         assert railed(r).starts_with("msg_0:U msg_1:T msg_2:U msg_3:T msg_3:X:read! msg_3:T msg_4:U")
     }
 }
@@ -398,13 +399,13 @@ pub fn bench_word_10k(mut b: std.perf.Bencher) -> u64 {
         revs.push(1)
     }
     r.app.tabs[0].project.data.talk = cn.app.state.Talk { session: "ses_1", phase: .Ready, rows, revs, rev: 1 }
-    let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project, r.app.tabs[0].chat)
+    synced(mut r.app.tabs[0], r.app.cx)
     let n: u64 = 1
     while b.step() {
         n += 1
         r.app.tabs[0].project.data.talk.revs[99] = n
         r.app.tabs[0].project.data.talk.rev = n
-        let _ = cn.app.timeline.arrange(mut r.app.tabs[0].timeline, r.app.cx, r.app.tabs[0].project, r.app.tabs[0].chat)
+        synced(mut r.app.tabs[0], r.app.cx)
     }
     r.tab().timeline.marks.len()
 }

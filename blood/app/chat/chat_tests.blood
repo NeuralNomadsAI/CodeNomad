@@ -176,7 +176,7 @@ test "older messages are read before the top is reached and never move what is r
     provide { ui.WindowHost } {
         let r = open(200, 300)
         let from: u64 = 200
-        for _ in 0..400 {
+        for _ in 0..500 {
             let (key, y) = top(r)
             wheel(mut r, -260.0)
             assert std.f32.abs(place(r, key) - y - 260.0) < 0.1
