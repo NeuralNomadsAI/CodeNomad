@@ -81,7 +81,7 @@ static HICON disc(uint32_t count) {
     HICON icon = NULL;
     if (dc && color && mask) {
         HGDIOBJ old = SelectObject(dc, color);
-        HFONT font = CreateFontW(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+        HFONT font = CreateFontW(count > 9 ? -18 : -22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
         HGDIOBJ previous = SelectObject(dc, font);
         for (int y = 0; y < SIDE; y++)
             for (int x = 0; x < SIDE; x++) {
