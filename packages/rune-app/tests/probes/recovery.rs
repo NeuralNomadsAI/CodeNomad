@@ -418,9 +418,13 @@ pub fn run() {
     assert!(rt.state.history_error, "the cut request stays on offer");
     rt.update(request_older);
     wait(&mut rt, "oldest page", |s| {
-        s.messages.len() == 152 && !s.paging
+        s.messages
+            .first()
+            .is_some_and(|row| row.id == "message-00000")
+            && s.messages.len() == 200
+            && !s.paging
     });
-    canonical(&rt, 0, 152);
+    canonical(&rt, 0, 200);
     assert!(!rt.state.can_older, "the history starts here");
     assert_eq!(
         control("stats")["latestReads"],
