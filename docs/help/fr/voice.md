@@ -1,6 +1,6 @@
 # Dictée, lecture et conversation vocale
 
-Parlez au lieu de taper, faites lire les réponses à voix haute, ou conversez avec un assistant vocal. Sous Windows et Android, la dictée et la lecture peuvent utiliser la voix de l’appareil, sans clé API. Pour parler avec un agent dans un fil ou par un appel, comme au téléphone, voir [Fil direct](direct.md#talk).
+Dictez un message, écoutez les réponses ou parlez avec un assistant vocal. Sur ordinateur et sur téléphone, la voix de l’appareil peut lire les réponses sans clé API. Windows, Android et certains navigateurs proposent aussi la dictée du système. Pour parler avec un agent dans un fil ou par un appel, comme au téléphone, voir [Fil direct](direct.md#talk).
 
 ## Configurer la voix {#configure}
 
@@ -34,18 +34,18 @@ Le fournisseur peut facturer ces essais.
 2. Touchez-le pour démarrer et de nouveau pour arrêter, ou maintenez-le pendant que vous parlez. `Ctrl+Shift+D` (`Cmd+Shift+D` sur macOS) fait la même chose.
 3. Vérifiez le texte, puis envoyez-le. La dictée ne l’envoie pas pour vous, sauf si vous appuyez sur votre touche d’envoi pendant qu’elle écoute encore.
 
-Appuyez sur **Échap** pour annuler. Changer de conversation ou quitter la fenêtre annule aussi. Dans un navigateur, le micro demande le [HTTPS](mobile.md#secure-context).
+Appuyez sur **Échap** pour annuler. Changer de conversation ou quitter la fenêtre annule aussi l’enregistrement, tandis que le **Mode dictée** reste sélectionné entre les conversations, les onglets et les redémarrages jusqu’à ce que vous le désactiviez. Dans un navigateur, le micro demande le [HTTPS](mobile.md#secure-context).
 
 ### Détails et limites {#dictate-details}
 
 - **Saisie vocale du prompt** dans **Paramètres → Voix** (activé par défaut) détermine si la dictée est proposée.
 - Si vous modifiez le brouillon pendant que les paroles sont transcrites, choisissez **Insérer la transcription** ou **Ignorer la transcription**.
-- Avec Hex ou la reconnaissance vocale d’un téléphone, les derniers mots apparaissent au-dessus du champ de message pendant que vous parlez.
+- Avec Hex, ou la reconnaissance vocale d’un téléphone ou d’un navigateur, les derniers mots apparaissent au-dessus du champ de message pendant que vous parlez.
 - Un enregistrement s’arrête après 120 secondes, ou environ 49 secondes quand un fournisseur vocal est utilisé dans les applications de bureau ou mobiles.
 
 ### Choisir un moteur sur cet appareil {#desktop-dictation}
 
-Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, choisissez qui transcrit vos paroles. Tant que vous n’avez pas choisi, le fournisseur du serveur est utilisé, ou la dictée propre à l’appareil s’il n’y en a pas.
+Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, ou d’un navigateur avec reconnaissance vocale, choisissez qui transcrit vos paroles. Tant que vous n’avez pas choisi, le fournisseur du serveur est utilisé, ou la dictée propre à l’appareil ou au navigateur s’il n’y en a pas.
 
 | Moteur | Où va votre voix |
 | --- | --- |
@@ -53,10 +53,11 @@ Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Androi
 | **Hex (local)**, sur ordinateur | Elle reste sur cet ordinateur. |
 | **Saisie vocale Windows** | À la [reconnaissance vocale en ligne de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **Système**, sur Android 12 ou plus récent avec reconnaissance sur l’appareil | Elle reste sur le téléphone. |
+| **Système**, dans un navigateur avec reconnaissance vocale | Au service vocal du navigateur ou du système. |
 
 Dans les applications de bureau et mobiles, OpenAI peut afficher vos mots pendant que vous parlez : dans **Paramètres → Fournisseurs**, saisissez `gpt-live-transcribe` comme **Modèle de transcription**. La minute coûte plus cher qu’avec `gpt-transcribe`, et votre voix est envoyée pendant que vous parlez, même si vous annulez ensuite.
 
-Un navigateur utilise le fournisseur du serveur.
+**Système** demande un navigateur avec reconnaissance vocale (`SpeechRecognition`), comme Chrome, Edge ou Safari. Firefox n’en a pas : il utilise le fournisseur du serveur.
 
 Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la taille du téléchargement affichée. Vous pouvez annuler et reprendre l’activation.
 
@@ -64,14 +65,14 @@ Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la t
 
 - Hex demande Windows (x64 ou arm64), macOS 15 ou plus récent sur puce Apple, ou Linux (x64 ou arm64) avec glibc 2.36 ou plus récent, comme Ubuntu 24.04. Il détecte [la langue que vous parlez](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), quelle que soit la langue de l’application, et reste chargé trois minutes.
 - **Saisie vocale Windows** : cliquez une fois sur le micro. Windows affiche sa propre barre et gère l’arrêt et la langue.
-- **Système** écoute dans la langue de l’application, ou celle du téléphone. Si la langue manque, Android 13 ou plus récent propose de la télécharger ; réessayez une fois qu’elle est installée.
+- **Système** écoute dans la langue de l’application, ou celle du téléphone ou du navigateur. Si la langue manque sur un téléphone, Android 13 ou plus récent propose de la télécharger ; réessayez une fois qu’elle est installée.
 - Si le moteur que vous avez enregistré est indisponible, choisissez-en un autre.
 
 ## Faire lire les messages {#playback}
 
 Choisissez **Lire le message** sur une réponse d’agent, et **Arrêter la lecture** pour terminer.
 
-C’est le fournisseur du serveur qui lit, quand il le peut. Sinon, Windows et Android utilisent la voix de l’appareil. Pour toujours utiliser la voix de l’appareil, choisissez **Système** sous **Paramètres → Voix → Lecture**.
+C’est le fournisseur du serveur qui lit, quand il le peut. Sinon, les applications de bureau et mobiles utilisent la voix de l’appareil. Pour toujours utiliser la voix de l’appareil, choisissez **Système** sous **Paramètres → Voix → Lecture**. Sous Linux, cette voix est [espeak-ng](https://github.com/espeak-ng/espeak-ng) : installez-le d’abord, par exemple avec `sudo apt install espeak-ng`.
 
 Pour un fournisseur, vous pouvez aussi régler la **Voix**, le **Mode de lecture** (**Flux continu**, par défaut, démarre à l’arrivée de l’audio ; **Mis en mémoire tampon** attend le tout) et le **Format de sortie** (MP3, par défaut, WAV, Opus ou AAC).
 
@@ -84,7 +85,7 @@ Parlez de la conversation dans laquelle vous êtes. Choisissez un mode dans **Pa
 
 Ensuite, dans la conversation :
 
-1. Ouvrez **Plus d’actions** et cochez **Mode conversation**.
+1. Ouvrez **Plus d’actions** et cochez **Mode conversation**. Il reste sélectionné entre les conversations, les onglets et les redémarrages jusqu’à ce que vous le désactiviez.
 2. Utilisez le bouton qui apparaît à côté de **Plus d’actions** pour démarrer.
 3. Pour un assistant en direct, choisissez **Accepter et démarrer** et autorisez le micro.
 
@@ -92,7 +93,8 @@ L’assistant en direct connaît l’état de la conversation, la dernière rép
 
 ### Détails et limites {#conversation-details}
 
-- Une conversation en direct se termine après deux minutes sans parole, quand vous changez de conversation ou d’onglet, ou quand vous fermez la fenêtre. Après une coupure réseau, elle se reconnecte toute seule.
+- Une conversation en direct annonce quand l’agent termine, échoue ou attend une permission ou une réponse à une question. Elle se termine après deux minutes sans parole (suspendu tant que l’agent travaille, jusqu’à 15 minutes sans parole), quand vous changez de conversation ou d’onglet, ou quand vous fermez la fenêtre. Après une coupure réseau ou une erreur passagère du fournisseur, elle se reconnecte toute seule.
+- L’application garde en mémoire un court résumé de l’appel précédent pendant 45 minutes au plus dans la même conversation (jamais enregistré sur le disque, effacé au changement de conversation ou à la fermeture).
 - Une seule conversation en direct à la fois par utilisateur ou appareil appairé. En démarrer une met fin à l’autre.
 - **Interrompre la réponse** (OpenAI) annule la réponse. **Arrêter la lecture** (Gemini) la rend seulement muette ici : Gemini peut continuer et envoyer encore des demandes.
 - Sur un serveur distant enregistré, ce sont les fournisseurs du serveur qui sont utilisés, et chaque serveur demande votre accord.

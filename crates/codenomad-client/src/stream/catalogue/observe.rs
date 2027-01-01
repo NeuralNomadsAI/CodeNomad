@@ -130,7 +130,12 @@ impl Signals {
                 drop(stats);
                 if !state.0 || prev.is_some_and(|(was_connected, g)| !was_connected || g != state.1)
                 {
-                    self.push_session_activity(id, "", SessionActivityKind::Reconnect, None);
+                    self.push_session_activity(
+                        id,
+                        "",
+                        SessionActivityKind::Reconnect { connected: state.0 },
+                        None,
+                    );
                 }
                 changed
             }

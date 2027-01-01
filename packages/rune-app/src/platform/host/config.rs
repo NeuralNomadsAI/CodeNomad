@@ -302,18 +302,6 @@ impl LaunchConfig {
             .env("CODENOMAD_UPDATE_CHANNEL", &self.profile)
             .env("CODENOMAD_PROFILE_CONFIG_IDENTITY", &self.config_identity)
             .env("CODENOMAD_NATIVE_PARENT", "1")
-            .env(
-                "CODENOMAD_NATIVE_BROWSER_AUTOMATION",
-                if cfg!(any(
-                    target_os = "windows",
-                    target_os = "macos",
-                    target_os = "linux"
-                )) {
-                    "1"
-                } else {
-                    "0"
-                },
-            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -453,7 +441,6 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
                         | "CODENOMAD_UPDATE_CHANNEL"
                         | "CODENOMAD_PROFILE_CONFIG_IDENTITY"
                         | "CODENOMAD_NATIVE_PARENT"
-                        | "CODENOMAD_NATIVE_BROWSER_AUTOMATION"
                         | "CODENOMAD_AUTOMATION_RELAUNCH"
                         | "CODENOMAD_SERVER_PASSWORD"
                         | "CODENOMAD_SKIP_AUTH"

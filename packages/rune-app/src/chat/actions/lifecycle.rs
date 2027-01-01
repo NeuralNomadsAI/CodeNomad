@@ -227,7 +227,9 @@ impl Display {
     pub(crate) fn bind_reopened(&mut self, server: &str, workspace: &str, session: &str) {
         let view = std::mem::take(&mut self.active);
         let mut former = std::mem::take(&mut self.timeline);
+        let selected = std::mem::take(&mut self.selection_scope);
         self.bind(server, workspace, session);
+        self.selection_scope = selected;
         self.active = view;
         self.timeline.carry_search(&mut former);
     }

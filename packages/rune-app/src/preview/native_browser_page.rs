@@ -60,11 +60,19 @@ pub(super) fn is_page_action(action: &str) -> bool {
 }
 
 fn page_moved(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("changed")
-        || lower.contains("stale")
-        || lower.contains("no longer current")
-        || lower.contains("navigation")
+    let bytes = message.as_bytes();
+    [
+        b"changed".as_slice(),
+        b"stale",
+        b"no longer current",
+        b"navigation",
+    ]
+    .into_iter()
+    .any(|needle| {
+        bytes
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+    })
 }
 
 fn gone(reference: &str) -> String {
@@ -75,7 +83,7 @@ fn unconfirmed_target(reference: &str) -> String {
     format!("Cannot confirm the pointer target for {reference}; inspect again")
 }
 
-fn is_mutation(function: &str) -> Option<&'static str> {
+pub(super) fn is_mutation(function: &str) -> Option<&'static str> {
     Some(match function {
         "programmatic-click" => "click",
         "option-click" => "option selection",
@@ -115,6 +123,7 @@ fn page_error(reference: &str, description: &str) -> String {
             "single" => format!("{reference} takes exactly one value"),
             "disabled" => format!("{reference} is disabled"),
             "readonly" => format!("{reference} is read-only"),
+            "insert-refused" => format!("The page refused text input in {reference}"),
             "delete-refused" => format!("The page refused to delete the selection in {reference}"),
             "not-editable" => format!("{reference} is not a text field"),
             "not-text" => format!("{reference} is not a text field; use click"),

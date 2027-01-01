@@ -40,6 +40,7 @@ impl Editor {
             let current_label = self.active.and_then(|i| file_refs.get(i).copied());
             let labels_for_choose = file_labels.clone();
             let picker_open = self.picker_open && !(waiting || !readable);
+            let shared_choose = shared.clone();
             let file_picker = chrome::build_picker(
                 chrome::full_picker(
                     "config-files-selector",
@@ -62,7 +63,7 @@ impl Editor {
                     if let Some(index) = labels_for_choose.iter().position(|lbl| lbl == chosen)
                         && editor.active != Some(index)
                     {
-                        editor.choose(index);
+                        editor.choose_with_prefs(index, &mut shared_choose.borrow_mut());
                     }
                 }),
                 layers,
@@ -153,6 +154,7 @@ impl Editor {
                     },
                 ))
             } else if key == "settings.configFiles.errors.loadList" || self.active.is_none() {
+                let shared_retry = shared.clone();
                 Some(layout::button(
                     t("sessionList.loadError.retry"),
                     waiting,
@@ -162,7 +164,7 @@ impl Editor {
                         editor.goal = editor
                             .files
                             .as_ref()
-                            .and_then(|list| (!list.is_empty()).then_some(0));
+                            .and_then(|list| editor.default_index(list, &shared_retry.borrow()));
                     },
                 ))
             } else {
@@ -181,9 +183,11 @@ impl Editor {
             );
         }
         if let Some(index) = self.confirm {
+            let shared_confirm = shared.clone();
             layers.push(confirm_discard(move |s, accept, _| {
                 let editor = edit(s);
                 if editor.confirm.take() == Some(index) && accept {
+                    editor.remember_selection(index, &mut shared_confirm.borrow_mut());
                     editor.reload(index);
                 }
             }));

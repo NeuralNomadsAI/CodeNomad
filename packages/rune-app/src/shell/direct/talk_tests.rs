@@ -5,11 +5,12 @@ use codenomad_client::{
     bounded,
     direct::MessageKind,
     live_voice::{LiveVoiceClientMessage, LiveVoiceEngine, LiveVoiceSocket},
+    speech::SpeechApiError,
 };
 use rune::Runtime;
 
 use super::{
-    read::{Piece, Source},
+    read::{Piece, Source, Synthesis},
     talk::{self, Talk},
     tests::{agent_msg, desktop_runtime, make_thread},
     *,
@@ -163,6 +164,7 @@ fn piece(message: &str) -> Piece {
     Piece {
         message: message.into(),
         pcm: vec![0; 96_000],
+        synthesis: None,
         sent: 0,
     }
 }
@@ -171,7 +173,43 @@ fn piece(message: &str) -> Piece {
 fn head(rt: &Runtime<State>) -> Option<(&str, bool)> {
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     let current = talk.reading.current.as_ref();
-    current.map(|piece| (piece.message.as_str(), piece.sent > 0))
+    current.map(|piece| {
+        (
+            piece.message.as_str(),
+            !talk.reading.paused && piece.sent > 0,
+        )
+    })
+}
+
+#[test]
+fn a_message_is_heard_while_the_rest_of_it_is_synthesized() {
+    let (mut rt, _guard, _mock) = talking();
+    let (cancel, _cancelled) = bounded(1);
+    let (tx, audio) = bounded(4);
+    rt.update(|s, _| {
+        let reading = &mut s.shell.direct.talk.as_mut().unwrap().reading;
+        reading.queue.push_back(("first".into(), "the end".into()));
+        reading.current = Some(Piece {
+            pcm: Vec::new(),
+            synthesis: Some(Synthesis {
+                _cancel: cancel,
+                audio,
+            }),
+            ..piece("first")
+        });
+    });
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", false)));
+    tx.try_send(Ok(vec![0; 24_000])).unwrap();
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", true)));
+
+    // The rest is lost: what arrived is heard, and the message stops there.
+    tx.try_send(Err(SpeechApiError::Failed)).unwrap();
+    rt.update_if(poll);
+    let reading = &rt.state.shell.direct.talk.as_ref().unwrap().reading;
+    assert!(reading.queue.is_empty());
+    assert_eq!(head(&rt), Some(("first", true)));
 }
 
 #[test]
@@ -215,6 +253,77 @@ fn a_noise_resumes_the_reading_and_words_drop_only_the_message_heard() {
         }
         assert_eq!(head(&rt), Some((resumed, true)));
     }
+}
+
+#[test]
+fn a_pause_mid_piece_resumes_without_restarting_from_zero() {
+    let (mut rt, _guard, mock) = talking();
+    rt.update(|s, _| {
+        let talk = s.shell.direct.talk.as_mut().unwrap();
+        talk.reading.current = Some(piece("first"));
+    });
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", true)));
+
+    // Pretend 600 ms of the first queued second have already played out of the speaker.
+    rt.update(|s, _| {
+        let reading = &mut s.shell.direct.talk.as_mut().unwrap().reading;
+        reading.ends =
+            Some(codenomad_client::runtime::Instant::now() + std::time::Duration::from_millis(400));
+    });
+    for _ in 0..20 {
+        let chunk = LiveAudioEvent::InputPcm {
+            pcm_base64: STANDARD.encode([0; 640]),
+            rms: 0.5,
+        };
+        mock.event_tx.try_send(chunk).unwrap();
+    }
+    rt.update_if(poll);
+    assert_eq!(mock.flush_count.load(Ordering::Acquire), 1);
+    assert_eq!(head(&rt), Some(("first", false)));
+    let paused_sent = rt
+        .state
+        .shell
+        .direct
+        .talk
+        .as_ref()
+        .unwrap()
+        .reading
+        .current
+        .as_ref()
+        .unwrap()
+        .sent;
+    assert!(
+        (24_000..=36_000).contains(&paused_sent),
+        "paused_sent={paused_sent}"
+    );
+
+    let (cancel, _) = bounded(1);
+    let (done, replies) = bounded(1);
+    done.try_send(Ok("...".to_owned())).unwrap();
+    rt.update(|s, _| {
+        let talk = s.shell.direct.talk.as_mut().unwrap();
+        talk.detector.discard();
+        talk.transcription = Some((cancel, replies));
+    });
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", true)));
+    let resumed_sent = rt
+        .state
+        .shell
+        .direct
+        .talk
+        .as_ref()
+        .unwrap()
+        .reading
+        .current
+        .as_ref()
+        .unwrap()
+        .sent;
+    assert!(
+        resumed_sent >= paused_sent,
+        "resumed_sent={resumed_sent} < paused_sent={paused_sent}"
+    );
 }
 
 #[test]
@@ -423,10 +532,95 @@ fn the_call_and_the_thread_voice_never_run_together() {
             LiveVoiceEngine::GeminiLive,
             LiveVoiceSocket::from_test_channels(incoming, outgoing),
             audio,
-            LiveVoiceClientMessage::StartDirect { conversation: None },
+            LiveVoiceClientMessage::StartDirect {
+                conversation: None,
+                memory: None,
+            },
         );
     });
     click(&mut rt, "direct-talk");
     assert_eq!(rt.state.direct_call.phase(), LivePhase::Closed);
     assert!(rt.state.shell.direct.talk.is_some());
+}
+
+#[test]
+fn settled_thread_and_reply_start_voice_typing_reading_on_the_same_poll() {
+    let _speaker = mock_playback(true);
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, _| {
+        s.shell.direct.opened = true;
+        s.shell.direct.view = View::Thread(THREAD.into());
+        s.shell
+            .direct
+            .details
+            .insert(THREAD.into(), thread(&["before"]));
+        let mut talk = Talk::new(THREAD.into());
+        talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
+        s.shell.direct.talk = Some(Box::new(talk));
+    });
+    // First poll records `seen = {"before"}`.
+    rt.update_if(poll);
+
+    let (thread_tx, thread_rx) = bounded(1);
+    thread_tx
+        .try_send(Ok(thread(&["before", "after"])))
+        .unwrap();
+    rt.update(|s, _| {
+        let generation = s.shell.direct.generation;
+        let (cancel_tx, _cr) = bounded(1);
+        s.shell.direct.thread_in_flight = Some(super::InFlightThread {
+            generation,
+            thread_id: THREAD.into(),
+            rx: thread_rx,
+            _cancel: cancel_tx,
+        });
+    });
+    rt.update_if(poll);
+    let talk = rt.state.shell.direct.talk.as_ref().unwrap();
+    assert_eq!(
+        talk.reading.queue,
+        [("after".to_owned(), "after".to_owned())],
+        "new message from thread_in_flight must be queued on the same poll"
+    );
+
+    // When a ready PCM piece waits behind an in-flight reply, settlement clears hold immediately.
+    let (send_tx2, send_rx2) = bounded(1);
+    send_tx2
+        .try_send(Ok(ReplyResponse {
+            thread: thread(&["before", "after"]),
+            message: agent_msg(THREAD, "reply2", MessageKind::Reply, "ok", vec![], None),
+            deduplicated: false,
+        }))
+        .unwrap();
+    rt.update(|s, _| {
+        let talk = s.shell.direct.talk.as_mut().unwrap();
+        talk.reading.voice = Some(Source::Device);
+        talk.reading.queue.clear();
+        talk.reading.current = Some(piece("after"));
+        let generation = s.shell.direct.generation;
+        s.shell.direct.send_in_flight.insert(
+            THREAD.into(),
+            super::InFlightSend {
+                generation,
+                client_message_id: "cid-2".into(),
+                draft_text: None,
+                choice_key: None,
+                spoken: None,
+                rx: send_rx2,
+            },
+        );
+    });
+    rt.update_if(poll);
+    assert!(
+        rt.state
+            .shell
+            .direct
+            .talk
+            .as_ref()
+            .unwrap()
+            .reading
+            .playing
+            .is_some(),
+        "playback must start on the same poll that drained send_in_flight"
+    );
 }

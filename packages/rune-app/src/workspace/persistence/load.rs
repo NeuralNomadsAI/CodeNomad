@@ -1,5 +1,3 @@
-#[cfg(target_arch = "wasm32")]
-use super::super::decode;
 use super::super::{Snapshot, panel_layout};
 use super::Persistence;
 use crate::{
@@ -9,17 +7,6 @@ use crate::{
 use codenomad_client::TryRecvError;
 use codenomad_client::bounded;
 use std::path::PathBuf;
-
-async fn load_snapshot(store: &Store) -> Result<Option<Snapshot>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    return store.load_draft_snapshot::<Snapshot>().await;
-    #[cfg(target_arch = "wasm32")]
-    store.load().await.and_then(|bytes| {
-        bytes
-            .map(|bytes| decode(&bytes).map_err(|_| "invalid saved workspace".into()))
-            .transpose()
-    })
-}
 
 impl Persistence {
     pub fn start(&mut self, directory: Option<PathBuf>, documents: &Documents, wake: rune::Waker) {
@@ -91,7 +78,7 @@ impl Persistence {
                                 }
                             };
                             #[cfg(any(test, mobile))]
-                            let snapshot = load_snapshot(&store).await;
+                            let snapshot = store.load_draft_snapshot::<Snapshot>().await;
                             let preview_history = store
                                 .load_preview_history_with(crate::preview::persistence::decode)
                                 .await
@@ -106,7 +93,7 @@ impl Persistence {
                         }
                         #[cfg(target_arch = "wasm32")]
                         {
-                            let snapshot = load_snapshot(&store).await;
+                            let snapshot = store.load_draft_snapshot::<Snapshot>().await;
                             let drafts = store.load_file_drafts().await;
                             let preview_history = store
                                 .load_preview_history_with(crate::preview::persistence::decode)
@@ -236,7 +223,7 @@ impl Persistence {
                                     async move { drafts_store.load_file_drafts().await },
                                 )
                             });
-                            let snapshot = load_snapshot(&store).await;
+                            let snapshot = store.load_draft_snapshot::<Snapshot>().await;
                             let preview_history = store
                                 .load_preview_history_with(crate::preview::persistence::decode)
                                 .await
@@ -254,7 +241,7 @@ impl Persistence {
                         }
                         #[cfg(target_arch = "wasm32")]
                         {
-                            let snapshot = load_snapshot(&store).await;
+                            let snapshot = store.load_draft_snapshot::<Snapshot>().await;
                             let drafts = if reload_drafts {
                                 store.load_file_drafts().await
                             } else {

@@ -186,6 +186,11 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
     evidence.recoveredAfterRustRestart=true
     evidence.ordinaryCatalogueAfterClosingSearch=true
     const historyUrl=`${url.origin}/api/workspaces/${fresh[0]}/session-history/window`
+    const revokeDevice=()=>{
+      // Losing the device cookie can interrupt the worktree read just like a server restart.
+      policy.restarting.add(fresh[0])
+      return command('revoke')
+    }
     const reread=()=>page.waitForResponse(res=>{
       if(res.url()!==historyUrl||res.request().method()!=='POST'||!res.ok())return false
       const input=res.request().postDataJSON()
@@ -205,6 +210,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
       assert.equal(await (await focus()).inputValue(),draft)
       assert.equal(eventSources(),before+1,'Re-pairing must open one real EventSource')
       assert.equal(page.url(),url.href,'Original document stays on its conversation')
+      policy.restarting.delete(fresh[0])
     }
     const dialog=pairingDialog(page,messages)
     // Prepare the pairing link and second tab and restore front focus BEFORE revoking the device,
@@ -344,7 +350,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
                 delete globalThis.__runeReturnSignal
               }
             })
-            await command('revoke')
+            await revokeDevice()
             await withBudget(now()+10_000,'first pre-pairing auth status capture',()=>staleCaptured.promise)
             assert.equal(await dialog.count(),0,'#pairing-recovery must not be open yet while the first /api/auth/status is held')
             // Re-pair in the prepared tab and return focus BEFORE the first status probe delivers pairingRequired=true.
@@ -415,7 +421,7 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
     assert.equal(later.pathname,'/remote-pair')
     later.searchParams.set('locale','he')
     const beforeWait=eventSources()
-    await command('revoke')
+    await revokeDevice()
     await dialog.waitFor()
     const attempts=[]
     const observe=req=>{

@@ -258,3 +258,11 @@ fn rows_are_held_per_database_and_only_where_it_can_prove_them() {
     outline_cache::with_held(first.clone(), "s", LayoutMode::Tools, |held| db.walk(held, None));
     assert_eq!(held_rows(&first), 0);
 }
+
+#[test]
+fn pruning_receipt_bounds_match_utf16_hex_plugin_key() {
+    let plugin: String = "codenomad".chars().map(|c| format!("{:04x}", c as u32)).collect();
+    let prefix = format!("plugin:{plugin}:pruning/receipt");
+    assert_eq!(outline_cache::PRUNING_RECEIPT_START, format!("{prefix}/"));
+    assert_eq!(outline_cache::PRUNING_RECEIPT_END, format!("{prefix}0"));
+}

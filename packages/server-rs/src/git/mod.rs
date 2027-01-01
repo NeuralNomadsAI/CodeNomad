@@ -178,7 +178,13 @@ pub(super) async fn repo_target(
         // does not already cover it (subfolder root or linked sibling).
         let missing_slug = cat.get(slug).is_err();
         let tree_ok = !missing_slug && target_tree_live(&cat, slug).await;
-        if !tree_ok && (!missing_slug || !hit.refreshed_on_miss) {
+        let admin_changed = if missing_slug && hit.refreshed_on_miss {
+            let c = std::sync::Arc::clone(&cat);
+            tokio::task::spawn_blocking(move || c.worktrees_admin_changed()).await.unwrap_or(false)
+        } else {
+            false
+        };
+        if !tree_ok && (!missing_slug || !hit.refreshed_on_miss || admin_changed) {
             let retry_mode = if missing_slug {
                 crate::worktrees::linked::ReadMode::RefreshOnMiss(hit.generation)
             } else {

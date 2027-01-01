@@ -403,23 +403,29 @@ pub fn run() {
     let connections = before_cut["transportConnections"].as_u64().unwrap();
     control("stale-older");
     rt.update(request_older);
+    let reading = anchor(&rt);
+    // The late page is refused, and what is shown is read again around the message being read.
     wait(&mut rt, "late page fenced after disconnect", |s| {
-        s.history_error
+        s.messages
+            .first()
+            .is_some_and(|row| row.id == "message-00136")
             && !s.paging
             && s.agent.as_ref().is_some_and(|agent| agent.online)
             && control("stats")["transportConnections"].as_u64().unwrap() > connections
     });
-    assert_eq!(
-        rt.state.messages.len(),
-        200,
-        "stale older response is rejected"
-    );
-    assert_eq!(rt.state.messages[0].id, "message-00032");
+    canonical(&rt, 136, 200);
+    check_anchor(&rt, &reading);
+    assert!(rt.state.history_error, "the cut request stays on offer");
     rt.update(request_older);
     wait(&mut rt, "oldest page", |s| {
-        s.messages.len() == 48 && !s.paging
+        s.messages
+            .first()
+            .is_some_and(|row| row.id == "message-00000")
+            && s.messages.len() == 200
+            && !s.paging
     });
-    canonical(&rt, 0, 48);
+    canonical(&rt, 0, 200);
+    assert!(!rt.state.can_older, "the history starts here");
     assert_eq!(
         control("stats")["latestReads"],
         before_cut["latestReads"],

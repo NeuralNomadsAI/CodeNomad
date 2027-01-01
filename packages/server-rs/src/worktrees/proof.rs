@@ -12,8 +12,8 @@ pub(crate) enum OwnedProof {
     Linked {
         directory: String,
         root: std::path::PathBuf,
-        tree: linked::Tree,
-        root_tree: Option<linked::Tree>,
+        tree: Box<linked::Tree>,
+        root_tree: Option<Box<linked::Tree>>,
         stamp: u64,
         project: String,
         authority: ownership::DirectoryAuthority,
@@ -146,7 +146,7 @@ pub(crate) async fn confirmed_non_git_root(root: &std::path::Path) -> bool {
     live && matches!(ownership::strict_common_directory(root).await, Ok(None))
 }
 
-fn classify_scoped_directory<'a>(
+pub(super) fn classify_scoped_directory<'a>(
     scope: &std::path::Path,
     cat: &'a linked::Catalogue,
     verified_common: Option<&inventory::Physical>,
@@ -236,16 +236,17 @@ async fn lookup_owned_tree_proof(
             inventory::HttpSnapshot::MissingGit => return Err(()),
         };
         let project = cat.project.clone();
-        let (found, root_live) = {
+        let (found, root_live, admin_changed) = {
             let cat = std::sync::Arc::clone(&cat);
             let dir = directory.to_owned();
             let scope = app.scope.clone();
             let opened = w.path.clone();
             let check_root = hit.from_cache;
+            let check_admin = hit.from_cache && hit.refreshed_on_miss;
             tokio::task::spawn_blocking(move || {
                 let live = !check_root || cat.root_live_for(&opened);
                 if !live {
-                    return (Err(()), false);
+                    return (Err(()), false, false);
                 }
                 let verified_common = if check_root { cat.root_layout() } else { cat.root_common_live() };
                 let classified = classify_scoped_directory(&scope, &cat, verified_common, &dir).map(|opt| {
@@ -254,10 +255,11 @@ async fn lookup_owned_tree_proof(
                         (tree, root_tree)
                     })
                 });
-                (classified, true)
+                let admin_changed = check_admin && matches!(classified, Ok(None)) && cat.worktrees_admin_changed();
+                (classified, true, admin_changed)
             })
             .await
-            .unwrap_or((Err(()), false))
+            .unwrap_or((Err(()), false, false))
         };
         if let Ok(Some((tree, root_tree))) = found {
             if !authority.current(app) {
@@ -265,7 +267,7 @@ async fn lookup_owned_tree_proof(
             }
             return Ok(Some((tree, root_tree, stamp, project, authority)));
         }
-        let needs_refresh = hit.from_cache && (!root_live || !hit.refreshed_on_miss || found.is_err());
+        let needs_refresh = hit.from_cache && (!root_live || !hit.refreshed_on_miss || admin_changed || found.is_err());
         if needs_refresh {
             let retry_authority = ownership::DirectoryAuthority::capture(app, w);
             let retry_stamp = app.linked_events.lock().unwrap().stamp();
@@ -391,8 +393,8 @@ async fn owns_proof_in(
         |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),
-            tree,
-            root_tree,
+            tree: Box::new(tree),
+            root_tree: root_tree.map(Box::new),
             stamp,
             project,
             authority,

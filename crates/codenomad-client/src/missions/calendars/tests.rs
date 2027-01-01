@@ -49,6 +49,7 @@ fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
         notes: None,
         template: Some(Template::Custom),
         profiles: Some(custom_profiles()),
+        profile_choices: None,
         task_mode: Some(TaskMode::Native),
         coordinator_session_id: None,
         parent_id: None,

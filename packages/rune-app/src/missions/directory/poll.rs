@@ -3,6 +3,36 @@ use crate::missions::{one_time, reader::ReaderTarget};
 use codenomad_client::missions::{DirectoryChanged, Held, ServerOutdated};
 
 impl Panel {
+    pub(in crate::missions) fn sync_workflow_now(&mut self) {
+        if !self.reader.is_graph_open() {
+            return;
+        }
+        let Some(snapshot) = self.detail.snapshot.as_ref() else {
+            return;
+        };
+        if self.reader.target().and_then(ReaderTarget::mission_id)
+            != Some(snapshot.header.root.id.as_str())
+        {
+            return;
+        }
+        let root = &snapshot.header.root;
+        let status = crate::missions::view::mission_status_and_tone(
+            self,
+            &root.id,
+            root.status,
+            root.run_state,
+        );
+        let asked: std::collections::HashSet<String> =
+            self.questions().by_task.into_keys().collect();
+        self.reader.workflow.sync_scene(
+            snapshot,
+            &self.summaries,
+            &asked,
+            crate::strings::locale(),
+            (status.0.to_owned(), status.1),
+        );
+    }
+
     fn select_created_mission(&mut self, id: String, parent_id: Option<String>) {
         // A pre-creation directory cannot prove the new selection is absent.
         self.cancel_summary_read();
@@ -96,6 +126,40 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
+        changed |= self.reader.poll_workflow(
+            &self.backend,
+            reader_project,
+            &self.summaries,
+            &self.reads,
+            &self.wake,
+        );
+        let (actions_changed, step_effect, ask_sent) = self.reader.poll_workflow_actions();
+        changed |= actions_changed;
+        match step_effect {
+            crate::missions::reader::workflow::step_edit::StepEditEffect::None => {}
+            crate::missions::reader::workflow::step_edit::StepEditEffect::Saved { mission_id } => {
+                self.reader.evict_mission_bodies(&mission_id);
+                self.reader.invalidate();
+                self.reader.workflow.invalidate_sub_mission(&mission_id);
+                self.detail.refresh();
+                self.refresh();
+                changed = true;
+            }
+            crate::missions::reader::workflow::step_edit::StepEditEffect::Refresh {
+                mission_id,
+            } => {
+                self.reader.workflow.invalidate_sub_mission(&mission_id);
+                self.detail.refresh();
+                self.refresh();
+                changed = true;
+            }
+        }
+        if ask_sent {
+            self.detail.refresh();
+            self.refresh();
+            changed = true;
+        }
+        self.sync_workflow_now();
         let prev_cal_missions: Vec<(String, Option<String>)> = if self.calendars.has_incoming() {
             self.calendars
                 .entries
@@ -147,7 +211,7 @@ impl Panel {
         {
             self.reread();
         }
-        let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);
+        let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend, &self.wake);
         changed |= one_time_changed;
         changed |= self.briefs.poll();
         match one_time_effect {

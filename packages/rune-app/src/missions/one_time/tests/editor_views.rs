@@ -94,10 +94,14 @@ fn playbook_reader_fetches_and_renders_steps_roles_and_instructions() {
         poll_until(&mut panel, |p| p.reader.playbook_details().is_some()).await;
 
         let mut rt = Runtime::new(
-            panel,
+            (panel, TextEdit::new("")),
             |s, _| {
                 crate::strings::with_locale("en", || {
-                    reader_view(s, |s: &mut Panel| Some(s), |_, _| {})
+                    reader_view(
+                        &s.0,
+                        |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1),
+                        |_, _| {},
+                    )
                 })
             },
             (640.0, 720.0),
@@ -266,6 +270,8 @@ fn create_model_picker_searches_stars_and_chooses_by_keyboard() {
         directory: "/repo".into(),
         agents: vec![ProfileAgent {
             id: "build".into(),
+            name: "Build".into(),
+            description: String::new(),
             mode: "primary".into(),
             hidden: false,
         }],

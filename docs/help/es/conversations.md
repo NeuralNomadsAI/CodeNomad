@@ -5,15 +5,17 @@ Una conversación es donde pides algo a un agente y sigues su trabajo. Pertenece
 ## Empezar o reabrir una conversación {#navigate-conversations}
 
 - Para empezar una, elige **Nueva sesión**. Empieza con tu agente y tus permisos predeterminados.
-- Para reabrir una, selecciónala en **Sesiones**. Si la lista es larga, usa **Buscar sesiones…**.
+- Para reabrir una, selecciónala en **Sesiones**. Si la lista es larga, usa **Buscar sesiones…**. Cuando vuelves a una conversación, retomas la lectura donde la dejaste.
 
-Una conversación que no ves puede pertenecer a otra carpeta o worktree, o estar [archivada](#archive).
+Si una Misión inicia una conversación en esta carpeta o la inicias desde otro dispositivo, aparece automáticamente en la lista. Una conversación que no ves puede pertenecer a otra carpeta o worktree, o estar [archivada](#archive).
+
+Con **Restaurar el estado anterior** activado, la aplicación de escritorio y la móvil vuelven a abrir la conversación donde dejaste de leer. Si el mensaje ya no está, verás los últimos mensajes.
 
 ## Escribir y adjuntar {#drafts-attachments}
 
 Escribe en el campo de mensaje y pulsa Intro para enviar. Usa Mayús+Intro para una línea nueva. Tu borrador se queda con su conversación cuando cambias a otra.
 
-- **Archivos e imágenes de este dispositivo**: pégalos, arrástralos o elige **Más acciones → Adjuntar archivo…**. Hasta 10 archivos y 20 MiB en total.
+- **Archivos e imágenes de este dispositivo**: pégalos, arrástralos al campo del mensaje (también en un navegador) o elige **Más acciones → Adjuntar archivo…**. Hasta 10 archivos y 20 MiB en total.
 - **Archivos del proyecto**: escribe `@` y parte del nombre. Añade `#10-25` para adjuntar solo esas líneas.
 - **Un agente o una skill**: escribe `@` y su nombre.
 - **Parte de un mensaje**: selecciona el texto, haz clic derecho y elige **Añadir como cita** o **Añadir como código**.
@@ -22,7 +24,7 @@ Comprueba los adjuntos sobre tu texto antes de enviar. Si un archivo se rechaza,
 
 ### Detalles sobre borradores y archivos {#draft-details}
 
-- Los borradores se quedan en este dispositivo. Con **Restaurar el estado anterior** activado, la aplicación de escritorio también recupera sus archivos e imágenes tras reiniciarse.
+- Los borradores se quedan en este dispositivo. Con **Restaurar el estado anterior** activado, sus archivos e imágenes también vuelven tras reiniciar la aplicación o recargar la pestaña del navegador.
 - `@` también encuentra las imágenes, el audio y el vídeo ya adjuntos al borrador e inserta un marcador como `[Image #1]`, para que puedas decir a cuál te refieres.
 - Después de `@file#10-25`, **Tab** completa solo el nombre y **Mayús+Intro** inserta la ruta sin el texto. De un archivo se pueden leer hasta 5 MiB.
 - Haz clic en **Ampliar imagen** para ampliar una imagen. Las flechas muestran la siguiente y **Esc** la cierra.
@@ -30,7 +32,7 @@ Comprueba los adjuntos sobre tu texto antes de enviar. Si un archivo se rechaza,
 
 ## Cambiar el agente, el modelo o el razonamiento {#agent-model-thinking}
 
-Usa los selectores que hay bajo el campo de mensaje. Puedes cambiarlos en cualquier momento: la elección se aplica desde tu siguiente mensaje y la conversación continúa con su historial.
+Usa los selectores que hay bajo el campo de mensaje, incluso en una carpeta sin conversaciones todavía. Puedes cambiarlos en cualquier momento: antes del primer mensaje se aplican a la nueva conversación y, en una conversación existente, desde tu siguiente mensaje manteniendo su historial.
 
 - **Agente**: cómo trabaja. Plan y Build, por ejemplo, son agentes.
 - **Modelo**: solo aparecen los modelos que has dejado visibles en [Proveedores](providers.md#models).
@@ -44,7 +46,7 @@ Para que lo atienda después del trabajo actual, elige **Más acciones → Poner
 
 Mientras un mensaje espera, puedes copiarlo, editarlo o eliminarlo, o cambiarlo de un modo al otro.
 
-Para detener al agente, pulsa Esc dos veces o elige **Detener sesión**. Lo que ya ha hecho queda hecho.
+Para detener al agente, pulsa Esc dos veces o elige **Detener sesión**. Lo que ya ha hecho queda hecho. Si un mensaje aún muestra **Intervención en curso**, el agente pasa a atenderlo.
 
 ## Deshacer, rehacer o bifurcar {#fork-errors}
 
@@ -112,7 +114,9 @@ Para liberar a un agente que está esperando un comando largo, pulsa Ctrl+B (Cmd
 
 ## Abrir los archivos que menciona un agente {#open-files-from-replies}
 
-Haz clic en un nombre de archivo de una respuesta para leerlo junto a la conversación. En la aplicación de escritorio, Ctrl+clic (Cmd+clic en macOS) lo abre con tu sistema, si el proyecto está en este equipo. Lo mismo ocurre con las carpetas y los archivos que CodeNomad no puede mostrar. En un proyecto de otro servidor, o en un navegador, un archivo fuera del proyecto también se lee ahí, en solo lectura.
+Haz clic en un archivo de una respuesta para leerlo en CodeNomad. Los archivos fuera del proyecto son de solo lectura. En el escritorio, el sistema abre las carpetas locales y los archivos que CodeNomad no puede mostrar.
+
+[Abrir fuera de CodeNomad](browser-sidecars.md#links) usa el original si es local. Solo al abrir un archivo remoto fuera se crea una copia: en **Descargas/CodeNomad** en el ordenador, mediante el menú de compartir en el teléfono o, en un navegador, con **Descargar una copia** en el menú del enlace. Los cambios en la copia no afectan al original.
 
 ## Organizar tus conversaciones {#organize}
 
@@ -127,7 +131,7 @@ Un agente puede pasar parte de su trabajo a un subagente, que tiene su propia co
 
 Para quitar muchas insignias, arrastra sobre ellas con el ratón, o haz clic derecho en un chevrón y elige **Marcar como leído**.
 
-Puedes filtrar por worktree o por **Sesiones principales** y **Subsesiones**, y ordenar por **Actividad**, **Nombre** o **Worktree**. En los resultados de búsqueda, arrastra sobre las casillas para seleccionar varias conversaciones. **Atrás** y **Adelante** vuelven a las que has visitado.
+Puedes filtrar por worktree o por **Sesiones principales** y **Subsesiones**, y ordenar por **Actividad**, **Creación**, **Nombre** o **Worktree**. El orden elegido sigue activo al cerrar la barra de filtros. En los resultados de búsqueda, arrastra sobre las casillas para seleccionar varias conversaciones. **Atrás** y **Adelante** vuelven a las que has visitado.
 
 Las subsesiones se abren en la lista cuando empiezan a trabajar. Para mantenerlas cerradas, desactiva **Expandir subsesiones automáticamente** en **Configuración → General**.
 
@@ -150,6 +154,8 @@ Elige **Importar una conversación…** en la paleta de comandos y después el a
 ## Lo que muestran los mensajes {#message-display}
 
 Las respuestas muestran texto con formato, código, diffs, imágenes y fórmulas matemáticas. El razonamiento y las herramientas muestran cuánto tardaron. Para ver más o menos detalle, usa **Contenido de los mensajes**: oculta, nunca borra. Su preajuste **Todo** añade los tokens y el coste de cada respuesta.
+
+Selecciona una fila de razonamiento o herramienta para desplegarla; las filas de razonamiento agrupadas muestran la duración total y el número de pasos. En escritorio, al pasar el cursor o enfocar una fila de herramienta, sus botones de acción sustituyen el estado y la duración (las herramientas en ejecución mantienen visible la acción de segundo plano). En pantallas táctiles, estrechas o cuando un panel flota, toca **⋯** al final de la fila para ver las acciones manteniendo visibles el estado y la duración. En pantallas compactas, las filas completadas y en ejecución muestran solo su icono y duración; las de error y pendientes conservan su etiqueta.
 
 ### Diagramas {#mermaid}
 

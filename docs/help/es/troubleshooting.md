@@ -26,7 +26,7 @@ En Windows, CodeNomad no puede ejecutar un OpenCode instalado en WSL: [ejecuta C
 
 ## Falta Git {#git-and-workspaces}
 
-**Git no está disponible para CodeNomad.** [Instala Git](install.md#requirements) en el equipo que tiene tus carpetas, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad. En Windows, un Git instalado solo en WSL no cuenta.
+**Git no está disponible para CodeNomad.** [Instala Git](install.md#requirements) en el equipo que tiene tus carpetas. En Windows, elige después **Configuración → Info → Solución de problemas → Reiniciar servidor**. En Windows, un Git instalado solo en WSL no cuenta.
 
 **Esta carpeta no es un repositorio Git.** Elige [**Inicializar Git**](files.md#initialize-git) si quieres worktrees, cambios y commits. Las conversaciones funcionan sin él.
 
@@ -37,6 +37,7 @@ Si un worktree no se puede abrir, abre directamente su carpeta. No fuerces su el
 | Qué ves | Qué hacer |
 | --- | --- |
 | **Error de conexión · Revisa dirección y contraseña** | Comprueba la dirección y la contraseña del servidor, y que el servidor está en marcha. |
+| **No se puede conectar con el servidor de este equipo** | Elige **Reintentar**. El siguiente arranque puede tardar hasta un minuto. Si el mensaje vuelve, reinicia el equipo. |
 | **Volver a iniciar sesión en CodeNomad** | Escribe el usuario y la contraseña y pulsa **Iniciar sesión**. Deja la página abierta para conservar tus borradores. |
 | **Vincular de nuevo este dispositivo** | Consulta [emparejamiento](#pairing). |
 | **Instancia desconectada** | Elige **Cerrar pestaña**, comprueba el servidor y vuelve a abrir la carpeta. |
@@ -80,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Inicia la AppImage desde un terminal para leer los errores. Comprueba que el archivo corresponde a tu procesador. Consulta [Instalar en Linux](install.md#linux-install).
+
+## CodeNomad dejó de funcionar en el navegador {#web-crash}
+
+**CodeNomad dejó de funcionar** significa que la interfaz web ha fallado. Elige **Recargar**: el trabajo en curso continúa en el servidor. Si vuelve a ocurrir, comunícalo con el error que aparece debajo del mensaje. Consulta [Registros y diagnóstico](#diagnostics).
 
 ## Falta un plugin, una extensión o la línea de tiempo {#providers-and-addons}
 

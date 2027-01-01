@@ -12,6 +12,8 @@ use codenomad_client::settings::info::metadata;
 mod check;
 mod handoff;
 mod install;
+#[cfg(not(mobile))]
+pub(crate) mod remote;
 
 pub use check::check_async;
 pub(crate) use check::known_offer;
@@ -25,7 +27,7 @@ pub use install::install_and_restart_async;
 pub use codenomad_desktop_updater::{
     DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, PreparedInstall, PreviewOrdering,
     UpdateCheckOutcome, UpdateError, UpdateFeed, UpdateInfo, UpdateLease, UpdaterConfig,
-    acquire_update_lease, check_for_update, cleanup_staged, download_and_verify,
+    acquire_update_lease, check_for_update, cleanup_staged, download_with_progress,
     execute_prepared_install, fetch_release_candidate, parse_public_key,
 };
 #[cfg(not(mobile))]

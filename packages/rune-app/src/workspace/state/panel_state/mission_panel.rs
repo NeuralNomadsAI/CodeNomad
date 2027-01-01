@@ -95,7 +95,7 @@ pub(crate) fn restore_mission_reader_focus(s: &State, back: Option<String>, tx: 
     }
 }
 
-pub(crate) fn mission_reader(s: &State) -> El {
+pub(crate) fn mission_reader(s: &State, viewport: [f32; 2]) -> El {
     if !mission_has_reader(s) {
         return rune::el();
     }
@@ -105,6 +105,8 @@ pub(crate) fn mission_reader(s: &State) -> El {
     missions::reader_view_with_open(
         panel,
         mission_reader_owner,
+        mission_workflow_graph,
+        viewport,
         Some(std::rc::Rc::new(open_mission_conversation)),
         |s: &mut State, tx| {
             let back = close_mission_reader(s);
@@ -118,16 +120,36 @@ pub(crate) fn mission_reader(s: &State) -> El {
     )
 }
 
+fn mission_workflow_graph<'a>(
+    s: &'a mut State,
+    scope: &std::rc::Rc<()>,
+) -> &'a mut rune_theme_codenomad::missions::workflow::WorkflowGraphState {
+    let matches = !crate::workspace::hooks::launcher_replaces_project(s)
+        && s.workspace
+            .as_ref()
+            .and_then(|ui| ui.entries[ui.active].missions.as_ref())
+            .is_some_and(|panel| std::rc::Rc::ptr_eq(&panel.scope, scope));
+    if matches
+        && let Some(ui) = s.workspace.as_mut()
+        && let Some(panel) = ui.entries[ui.active].missions.as_mut()
+    {
+        return panel.reader.workflow_graph_mut();
+    }
+    s.rejected_workflow_graph
+        .get_or_insert_with(Box::default)
+        .as_mut()
+}
+
 fn open_mission_providers(s: &mut State, _: &mut rune::Tx) {
     crate::settings::open_providers(s);
 }
 
-fn mission_reader_owner(s: &mut State) -> Option<&mut missions::Panel> {
-    if crate::workspace::hooks::launcher_replaces_project(s) {
-        return None;
-    }
-    let ui = s.workspace.as_mut()?;
-    ui.entries[ui.active].missions.as_mut()
+fn mission_reader_owner(s: &mut State) -> (Option<&mut missions::Panel>, &mut TextEdit) {
+    let panel = (!crate::workspace::hooks::launcher_replaces_project(s))
+        .then_some(s.workspace.as_mut())
+        .flatten()
+        .and_then(|ui| ui.entries[ui.active].missions.as_mut());
+    (panel, &mut s.rejected_edit)
 }
 
 fn on_mission_reader_open(s: &mut State, tx: &mut rune::Tx) {

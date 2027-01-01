@@ -25,16 +25,20 @@ fn retry_is_quota(error: &Value, message: &str) -> bool {
         return false;
     }
     let quota = |text: &str| {
-        let lower = text.to_ascii_lowercase();
+        let haystack = text.as_bytes();
         [
-            "quota",
-            "usage limit",
-            "usage_limit",
-            "out of credits",
-            "credit balance",
+            &b"quota"[..],
+            b"usage limit",
+            b"usage_limit",
+            b"out of credits",
+            b"credit balance",
         ]
-        .iter()
-        .any(|word| lower.contains(word))
+        .into_iter()
+        .any(|needle| {
+            haystack
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle))
+        })
     };
     quota(message)
         || error["response"]["body"]
@@ -50,6 +54,15 @@ fn recognizes_usage_limits_without_treating_every_throttle_as_quota() {
         &json!({"status":429,"response":{"body":"insufficient_quota"}}),
         "Too many requests"
     ));
+    assert!(retry_is_quota(
+        &json!({"status":429}),
+        "Usage Limit reached"
+    ));
+    assert!(retry_is_quota(
+        &json!({"status":429,"response":{"body":"CREDIT BALANCE exhausted"}}),
+        ""
+    ));
+    assert!(!retry_is_quota(&json!({"status":429}), "ok"));
     assert!(!retry_is_quota(
         &json!({"status":429}),
         "Rate limit reached"
@@ -173,39 +186,51 @@ impl Signals {
                 };
                 (owner, SessionActivityKind::FormResolved(id.to_owned()))
             }
-            // A fork's event parentID identifies its source, not a session-tree parent.
-            Some("session.created") => {
+            Some("session.created" | "session.forked") => {
                 if event["location"].get("workspaceID").is_some() {
                     return false;
                 }
-                let Some(parent_id) = data["parentID"]
+                let Some(sid) = data["sessionID"]
                     .as_str()
-                    .filter(|pid| valid_id(pid) && !pid.starts_with("ses_cn_schedule_"))
+                    .filter(|id| valid_id(id) && !id.starts_with("ses_cn_schedule_"))
                 else {
-                    return false;
-                };
-                let Some(sid) = data["sessionID"].as_str().filter(|sid| {
-                    valid_id(sid) && !sid.starts_with("ses_cn_schedule_") && *sid != parent_id
-                }) else {
                     return false;
                 };
                 let title = data["title"]
                     .as_str()
                     .map(|s| s.chars().take(512).collect())
                     .unwrap_or_default();
-                let updated = data["time"]["updated"]
+                let created = data["time"]["created"]
                     .as_u64()
-                    .or_else(|| data["time"]["created"].as_u64())
                     .or_else(|| event["created"].as_u64())
                     .unwrap_or(0);
-                (
-                    Some(sid),
+                let updated = data["time"]["updated"]
+                    .as_u64()
+                    .or_else(|| (created > 0).then_some(created))
+                    .unwrap_or(0);
+                // A fork names its source, but need not describe the copy.
+                let kind = if event["type"] == "session.forked" {
+                    SessionActivityKind::Forked
+                } else if data["parentID"].is_null() {
+                    SessionActivityKind::RootCreated {
+                        title,
+                        updated,
+                        created,
+                    }
+                } else {
+                    let Some(parent_id) = data["parentID"].as_str().filter(|id| {
+                        valid_id(id) && !id.starts_with("ses_cn_schedule_") && *id != sid
+                    }) else {
+                        return false;
+                    };
                     SessionActivityKind::ChildCreated {
                         parent_id: parent_id.to_owned(),
                         title,
                         updated,
-                    },
-                )
+                        created,
+                    }
+                };
+                (Some(sid), kind)
             }
             Some("session.renamed") => {
                 if event["location"].get("workspaceID").is_some() {
@@ -227,9 +252,14 @@ impl Signals {
             }
             _ => return false,
         };
-        let directory = event["location"]["directory"]
+        let location = if kind == SessionActivityKind::Moved {
+            &data["location"]
+        } else {
+            &event["location"]
+        };
+        let directory = location["directory"]
             .as_str()
-            .filter(|_| event["location"].get("workspaceID").is_none())
+            .filter(|_| location.get("workspaceID").is_none())
             .filter(|dir| crate::server_path::absolute(dir))
             .map(str::to_owned);
         let session = match (session, &kind) {

@@ -19,6 +19,36 @@ pub(crate) async fn until_cancelled<T>(
     .await
 }
 
+async fn offer_event(
+    cancelled: &Receiver<()>,
+    wire: &Arc<stream::State>,
+    revision: u64,
+    live_stamp: Option<u64>,
+    build: impl FnOnce(Admission, Receiver<()>) -> Event,
+    send: impl AsyncFnOnce(Event) -> bool,
+) -> bool {
+    let (admit, verdict) = bounded(1);
+    if cancelled.is_closed()
+        || !send(build(
+            Admission {
+                wire: wire.clone(),
+                revision,
+                live_stamp,
+                admit,
+            },
+            cancelled.clone(),
+        ))
+        .await
+    {
+        return false;
+    }
+    futures_lite::future::or(async { verdict.recv().await.is_ok() }, async {
+        cancelled.recv().await.ok();
+        verdict.try_recv().is_ok()
+    })
+    .await
+}
+
 pub(crate) async fn page_offer(
     cancelled: Option<&Receiver<()>>,
     page: &crate::history::Page,
@@ -30,26 +60,40 @@ pub(crate) async fn page_offer(
     let Some(cancelled) = cancelled else {
         return true;
     };
-    let (admit, verdict) = bounded(1);
-    if cancelled.is_closed()
-        || !send(Event::PageOffered {
+    offer_event(
+        cancelled,
+        wire,
+        revision,
+        live_stamp,
+        |admit, cancelled| Event::PageOffered {
             page: page.clone(),
-            admit: Admission {
-                wire: wire.clone(),
-                revision,
-                live_stamp,
-                admit,
-            },
-            cancelled: cancelled.clone(),
-        })
-        .await
-    {
-        return false;
-    }
-    futures_lite::future::or(async { verdict.recv().await.is_ok() }, async {
-        cancelled.recv().await.ok();
-        verdict.try_recv().is_ok()
-    })
+            admit,
+            cancelled,
+        },
+        send,
+    )
+    .await
+}
+
+pub(crate) async fn backfill_offer(
+    cancelled: &Receiver<()>,
+    page: &crate::history::Page,
+    wire: &Arc<stream::State>,
+    revision: u64,
+    send: impl AsyncFnOnce(Event) -> bool,
+) -> bool {
+    offer_event(
+        cancelled,
+        wire,
+        revision,
+        None,
+        |admit, cancelled| Event::OlderBackfillOffered {
+            page: page.clone(),
+            admit,
+            cancelled,
+        },
+        send,
+    )
     .await
 }
 

@@ -112,17 +112,13 @@ impl ChipTone {
                 t.color("status-starting-fg"),
                 None,
             ),
-            Self::Danger => (t.color("status-error-bg"), t.color("status-error-fg"), None),
-            Self::Permission => (
-                t.color("session-status-permission-bg"),
-                t.color("session-status-permission-fg"),
-                None,
-            ),
-            Self::Stopped => (
-                t.color("status-stopped-bg"),
-                t.color("status-stopped-fg"),
-                None,
-            ),
+            Self::Danger | Self::Permission => {
+                (t.color("status-error-bg"), t.color("status-error-fg"), None)
+            }
+            Self::Stopped => {
+                let muted = t.color("text-muted");
+                (muted.alpha(0.16), muted, None)
+            }
             Self::Custom { bg, fg, border } => (bg, fg, border),
         }
     }

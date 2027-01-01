@@ -34,6 +34,21 @@ pub async fn metadata(backend: &Backend) -> Result<Value> {
     Ok(meta)
 }
 
+/// `metadata` while the server restarts. A password session ends with the server that held it:
+/// reloading the page leads to the sign-in page, and leaving it saves the drafts.
+pub async fn metadata_across_restart(backend: &Backend) -> Result<Value> {
+    let answer = metadata(backend).await;
+    #[cfg(target_arch = "wasm32")]
+    if answer.as_ref().is_err_and(crate::http::is_unauthorized)
+        && let Some(window) = web_sys::window()
+    {
+        let _ = window.location().reload();
+        // The page is leaving: another request would start the reload again.
+        std::future::pending::<()>().await;
+    }
+    answer
+}
+
 /// The updater publishes a GitHub release page, not an executable to run.
 pub fn release_link(text: &str) -> Option<String> {
     let url = public_https(text)?;

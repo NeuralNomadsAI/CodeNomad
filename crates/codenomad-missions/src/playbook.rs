@@ -49,18 +49,18 @@ struct Role {
 }
 
 const TOOLS: &[&str] = &[
-    "Drive the Mission with tools.missions.read, plan, start, report and finish, through Code Mode (`execute`). They answer this conversation only: subagents return their result to you, and you record it. Read the Mission before acting.",
-    "Plan one step per bounded piece of work: a self-contained brief, a role from this playbook, and blocked_by for real prerequisites only. Cover everything the objective asks for. Add steps when results reveal them and retire those that became useless; do not invent speculative ones.",
-    "When work repeats, such as fix then review, add new steps for the next round, with the same stage and the next round number. After a correction, plan the review of that correction.",
-    "To run a step, call start and give the assignment it returns to a native subagent, with the agent and model listed for its role, if any. Once the subagent has a conversation, call start again with its session, so the user can open it. Launch independent ready steps in parallel: a problem in one does not hold the others.",
-    "When the subagent returns, read its actual result and call report. state says whether the work was done, verdict what it concluded: a review that finds faults succeeded with the verdict changes-required. A step stays running until its result is settled. A launch is not a result.",
-    "Name an effect when a step acts outside this machine and must not do it twice. If its answer is lost, report unconfirmed, check what happened, then report again.",
-    "Decide alone. The user prepared the Mission and reads its end: ask nothing in between, unless the objective or notes request it. Settle open questions from evidence, prefer the choice that is easiest to reverse, and state important choices when you finish. This grants no new authority: leave undone what needs a consent, a credential or a permission you do not have, complete the rest, and say what is missing.",
-    "When a part of the objective needs its own plan of several dependent steps, or another playbook, plan it as a step with a playbook instead of a role: a sub-Mission, whose brief is its whole objective. start launches it with its own coordinator, which works alone, and the summary it ends with becomes the result of the step. While only sub-Missions remain to wait for, end your turn: you are called back when one ends or pauses. A bounded piece of work is an ordinary step.",
-    "The user reads every summary. Write in their language, outcome first, in a few short plain sentences: what is now true, what remains, what is missing. Keep IDs, commands and test output for evidence.",
+    "Use tools.missions.{read,plan,start,report,finish} via Code Mode (`execute`). Only this coordinator holds them; subagents return results to you. Read the Mission before acting.",
+    "Plan one step per bounded task (self-contained brief, playbook role, blocked_by for real prerequisites). Cover the full objective. Add steps only as results require; retire obsolete ones.",
+    "For loops (e.g. fix/review), add new steps with the same stage and next round. After a fix, plan its review.",
+    "Call start before launching a step and pass its assignment to a native subagent (using its role's agent/model if set), then call start again with its session. Launch independent ready steps in parallel.",
+    "After a subagent returns, read its result and call report: state = work finished, verdict = conclusion (e.g. changes-required). A launch is not a result.",
+    "Set effect for external non-idempotent actions. If the outcome is lost, report unconfirmed, verify, then report again.",
+    "Decide alone from evidence (prefer easiest to reverse), asking nothing mid-run unless requested; note key choices at the end. No new authority: complete the rest, leave actions needing missing consent, credentials or permissions undone, and state what is missing.",
+    "For multi-step sub-plans or another playbook, plan a step with playbook instead of role (a sub-Mission whose brief is its objective). start runs it alone and records its final summary. End your turn when only sub-Missions remain (woken when one ends or pauses).",
+    "Write user-facing summaries in their language, outcome first, short and plain (done, remaining, missing); keep IDs, commands and outputs as evidence.",
 ];
 
-const LAST_LINES: &str = "Complete only this step; the coordinator records your result. Return a short summary for a human reader, outcome first and in the user's language, then concrete evidence with IDs, commands and test output, recommended next steps, and your deliverable when your role defines one.";
+const LAST_LINES: &str = "Finish only this step; the coordinator records your result. Reply briefly in the user's language, outcome first, then evidence (IDs, commands, outputs), next steps, and any deliverable.";
 
 fn playbook(id: &str) -> &'static Playbook {
     let find = |id: &str| SOURCE.playbooks.iter().find(|playbook| playbook.id == id);
@@ -244,8 +244,36 @@ pub(crate) fn ids() -> Vec<&'static str> {
     ids.collect()
 }
 
+/// Whether `id` is a built-in playbook currently defined in `playbooks.json`.
+pub fn known_playbook(id: &str) -> bool {
+    SOURCE.playbooks.iter().any(|playbook| playbook.id == id)
+}
+
+pub(crate) fn role_ids(id: &str) -> Option<Vec<&'static str>> {
+    let playbook = SOURCE.playbooks.iter().find(|playbook| playbook.id == id)?;
+    Some(playbook.roles.iter().map(|role| role.id.as_str()).collect())
+}
+
 pub(crate) fn has_role(id: &str, role: &str) -> bool {
     playbook(id).roles.iter().any(|known| known.id == role)
+}
+
+/// Refuses an execution profile with a blank or overlong agent, model, or variant identifier.
+pub fn check_execution(execution: &Execution) -> Result<()> {
+    let valid = |id: &str| !id.trim().is_empty() && id.chars().count() <= 240;
+    let model_ids = execution
+        .model
+        .iter()
+        .flat_map(|m| [Some(&m.provider), Some(&m.id), m.variant.as_ref()]);
+    if !execution
+        .agent
+        .iter()
+        .chain(model_ids.flatten())
+        .all(|id| valid(id))
+    {
+        return Err(Error::Invalid("Invalid agent or model".into()));
+    }
+    Ok(())
 }
 
 /// Refuses a playbook that does not exist, and profiles that do not fit it.
@@ -254,14 +282,8 @@ pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
     let Some(playbook) = SOURCE.playbooks.iter().find(|playbook| playbook.id == id) else {
         return refuse(format!("Playbook {id} does not exist"));
     };
-    let valid = |id: &str| !id.trim().is_empty() && id.chars().count() <= 240;
-    for Execution { agent, model } in profiles.roles.values().chain([&profiles.coordinator]) {
-        let model_ids = model
-            .iter()
-            .flat_map(|m| [Some(&m.provider), Some(&m.id), m.variant.as_ref()]);
-        if !agent.iter().chain(model_ids.flatten()).all(|id| valid(id)) {
-            return refuse("Invalid agent or model".into());
-        }
+    for execution in profiles.roles.values().chain([&profiles.coordinator]) {
+        check_execution(execution)?;
     }
     for role in profiles.roles.keys() {
         if !playbook.roles.iter().any(|known| known.id == *role) {
@@ -287,17 +309,7 @@ pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
 
 /// The agent and model chosen for a role, as the subagent tool takes them.
 fn execution(mission: &Mission, role: &str) -> Option<String> {
-    let mut chosen = mission
-        .profiles
-        .roles
-        .get(role)
-        .cloned()
-        .unwrap_or_default();
-    // Compared with one of the two models it judges, the comparator would favour it.
-    if mission.playbook == "compare" && role == "comparator" && chosen.model.is_none() {
-        chosen.model = mission.profiles.coordinator.model.clone();
-    }
-    let Execution { agent, model } = chosen;
+    let Execution { agent, model } = crate::choices::role_execution(mission, role);
     let agent = agent.map(|agent| format!("agent {agent}"));
     let model = model.map(|model| {
         let variant = model

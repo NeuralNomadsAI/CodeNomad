@@ -1,7 +1,11 @@
 mod calendar;
 mod old;
 mod parts;
+mod profiles;
+mod reattach;
+mod stuck_jobs;
 mod takeover;
+mod workflow;
 
 use crate::*;
 use serde_json::json;
@@ -855,6 +859,12 @@ fn only_a_scheduled_pass_starts_the_plan_again() {
         let mission = store.mission(&mission.id).unwrap();
         let read = document(store, &mission, "/project").unwrap();
         let nodes = read["nodes"].as_array().unwrap();
+        let mut row = listed(store, &mission, "/project").unwrap();
+        assert_eq!(row["taskCount"].take(), nodes.len());
+        assert_eq!(row["scheduled"].take(), false);
+        for (field, value) in row.as_object().unwrap() {
+            assert_eq!(*value, read[field], "{field}");
+        }
         nodes
             .iter()
             .map(|node| node["status"].as_str().unwrap().to_owned())
@@ -915,6 +925,41 @@ fn every_visible_change_moves_the_revision() {
     moved(&store, "resume");
     store.stop(&mission.id, 10).unwrap();
     moved(&store, "stop");
+}
+
+#[test]
+fn read_exposes_pause_reason_only_while_paused_and_refuses_start() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 3)
+        .unwrap();
+
+    let running = try_call(&mut store, "ses_1", "read", json!({}), 4).unwrap();
+    assert_eq!(running["status"], "running");
+    assert!(running.get("paused").is_none());
+
+    store
+        .pause(&pass.id, PauseReason::Interrupted, Some("s1"), 5)
+        .unwrap();
+    let paused = try_call(&mut store, "ses_1", "read", json!({}), 6).unwrap();
+    assert_eq!(paused["status"], "paused");
+    assert_eq!(paused["paused"], "interrupted");
+    let refused = try_call(&mut store, "ses_1", "start", json!({ "step": "a" }), 7).unwrap_err();
+    assert!(refused.contains("tools.missions.control"), "{refused}");
+
+    store
+        .resume(&pass.id, Some(&owed("s1", "Continue")), 8)
+        .unwrap();
+    let resumed = try_call(&mut store, "ses_1", "read", json!({}), 9).unwrap();
+    assert_eq!(resumed["status"], "running");
+    assert!(resumed.get("paused").is_none());
+    assert!(try_call(&mut store, "ses_1", "start", json!({ "step": "a" }), 10).is_ok());
 }
 
 fn run(stalled: i64) -> Running {

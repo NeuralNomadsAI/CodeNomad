@@ -8,15 +8,15 @@ Ein Gerät, das sich direkt verbindet, verwendet HTTPS und muss gekoppelt sein. 
 
 1. Öffnen Sie auf dem Computer, auf dem CodeNomad läuft, **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Aktivieren Sie unter **Lauschmodus (Listening mode)** die Option **Verbindungen von anderen IPs zulassen** und wählen Sie **Bestätigen**.
-3. Wählen Sie **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut.
+3. Wählen Sie direkt darunter **Server neu starten**.
 4. [Koppeln Sie Ihr Gerät](remote-control.md#direct-https) mit einer der **Erreichbare Adressen**.
 
 Ein gekoppelter Browser verbindet sich erneut, indem er dieselbe HTTPS-Adresse öffnet. **QR anzeigen** zeigt diese Adresse, ohne Kopplungscode.
 
 ### Details und Grenzen {#direct-access-details}
 
-- Um den Zugriff zu beenden, schalten Sie den Schalter aus, beenden CodeNomad vollständig und öffnen es erneut: Bis dahin lauscht der Server weiter. Wenn Sie einen Reverse-Proxy verwenden, entfernen Sie auch dessen Route.
-- Um den HTTPS-Port zu ändern, geben Sie ihn unter **Port** ein (1024 bis 65535, leer für 9898), wählen **Speichern**, beenden CodeNomad vollständig und öffnen es erneut. Über direktes HTTPS gekoppelte Geräte müssen erneut gekoppelt werden.
+- Um den Zugriff zu beenden, schalten Sie den Schalter aus und wählen **Server neu starten**: Bis dahin lauscht der Server weiter. Wenn Sie einen Reverse-Proxy verwenden, entfernen Sie auch dessen Route.
+- Um den HTTPS-Port zu ändern, geben Sie ihn unter **Port** ein (1024 bis 65535, leer für 9898), wählen **Speichern** und dann **Server neu starten**. Über direktes HTTPS gekoppelte Geräte müssen erneut gekoppelt werden.
 - Ist der Port beim Start belegt, verwendet CodeNomad einen freien und zeigt ihn unter **Erreichbare Adressen** an.
 - CodeNomad richtet weder Ihre Firewall noch Portweiterleitung, DNS oder VPN ein. Lassen Sie nur die vorgesehenen Geräte den Port erreichen.
 
@@ -49,7 +49,7 @@ Zu den Ports siehe [Adressen und Ports](server.md#addresses).
 
 ## Vorgabe des Administrators {#administrator-policy}
 
-Um die Lauschadresse festzulegen, setzen Sie `CODENOMAD_LOCKED_HOST` für den ganzen Rechner und starten CodeNomad neu (auf dem Desktop zuerst **Datei → Vollständig beenden**). Das hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie eine Intranet-Adresse oder `127.0.0.1`, um nur diesen Computer zuzulassen.
+Um die Lauschadresse festzulegen, setzen Sie `CODENOMAD_LOCKED_HOST` für den ganzen Rechner und starten CodeNomad neu (auf dem Desktop **Einstellungen → Info → Fehlerbehebung → Server stoppen** wählen, beenden, dann erneut öffnen). Das hat Vorrang vor `--host`, `CLI_HOST` und **Verbindungen von anderen IPs zulassen**. Verwenden Sie eine Intranet-Adresse oder `127.0.0.1`, um nur diesen Computer zuzulassen.
 
 Um Fernsteuerung und Kopplung zu verbieten, siehe [Vorgabe zur Fernsteuerung](remote-control.md#administrator-policy).
 
@@ -107,6 +107,8 @@ Wenn ein Schlüssel abgeflossen sein könnte, löschen Sie `tls/server-key.pem` 
 
 Behalten Sie andere CodeNomad-Server griffbereit und öffnen Sie deren Projekte. Fügen Sie unter **Einstellungen → Server** eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein. Gekoppelte Geräte teilen sich diese Liste mit dem Computer.
 
+Um Remote-Zugriff oder Chat-Apps eines gespeicherten Servers zu verwalten, wählen Sie ihn unter **Server** in **Einstellungen → Remote-Zugriff** oder **Einstellungen → Chat**.
+
 **Server bearbeiten** ändert **URL** oder **Name**. **Entfernen** schließt nach Ihrer Bestätigung dessen Tabs in diesem Fenster; bei temporären Projekten löscht **Verwerfen** deren Dateien und Unterhaltungen, **Behalten** lässt sie bestehen.
 
 Für einen per SSH erreichbaren Server:
@@ -130,7 +132,7 @@ In der Tab-Leiste kennzeichnet ein Serversymbol ein entferntes Projekt.
 
 ### Details und Grenzen {#remote-tabs-details}
 
-- **Zuletzt verwendete Tabs** führt für jedes Gerät einen eigenen Verlauf. Wählen Sie ein gekoppeltes Smartphone, um seine zuletzt verwendeten und offenen Tabs zu sehen; wenn Sie einen öffnen, bleibt er auf dem Smartphone offen.
+- Auf einem gekoppelten Gerät zeigt **Durchsuchen** das verwendete Gerät zuerst und wählt es standardmäßig aus, auch wenn es leer ist. Wählen Sie ein anderes gekoppeltes Gerät unter seinem Computer oder Server. **Zuletzt verwendete Tabs** zeigt seine zuletzt verwendeten und offenen Tabs. Wenn Sie einen hier öffnen, bleibt er auf diesem Gerät offen.
 - Lokale Ordner verwenden auf Computern die Ordnerauswahl Ihres Systems.
 - Um Tabs nach einem Neustart zurückzubekommen, siehe [Entfernte Tabs wiederherstellen](projects.md#restore-remote-tabs).
 

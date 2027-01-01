@@ -88,6 +88,13 @@ async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     Ok(Json(&*PLAYBOOKS).into_response())
 }
 
+// Older forms echo the applied profiles on a text edit and omit empty roles.
+fn mark_legacy_profiles(form: &serde_json::Map<String, Value>, input: &mut serde_json::Map<String, Value>) {
+    if input.contains_key("profiles") && !form.contains_key("profileChoices") {
+        input.insert("preserveUnchangedProfiles".into(), json!(true));
+    }
+}
+
 fn ensure_owned(opened: &OpenedWorkspace, doc: &Value) -> Result<(), Error> {
     if !opened.owns_doc(doc) {
         return Err(error(Status::NOT_FOUND, "Mission not found"));
@@ -195,13 +202,6 @@ pub(super) async fn read_document(
         return Err(error(Status::BAD_GATEWAY, "Mission identity mismatch"));
     }
     Ok((opened, doc))
-}
-
-fn ensure_affected(out: &Value, id: &str) -> Result<(), Error> {
-    if !out["affectedIDs"].as_array().is_some_and(|ids| ids.iter().any(|v| v == id)) {
-        return Err(error(Status::BAD_GATEWAY, "Mission operation unconfirmed"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

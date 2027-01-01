@@ -33,6 +33,15 @@ pub(super) async fn pump_until(
 
 /// The conversation is read from the server, at its place, and that place is recorded.
 async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
+    // The fixture's first conversation is bound outside the launcher: it records nothing until
+    // another one was opened, with a step back to it.
+    let unrecorded = |s: &State| {
+        id == "ses-a"
+            && !super::super::can_visit(s, true)
+            && s.reader
+                .as_ref()
+                .is_some_and(|reader| reader.snapshot_scope.is_none())
+    };
     pump_until(rt, start, "did not settle", |s| {
         crate::workspace::active_session(s) == Some(id)
             && s.reader.as_ref().is_some_and(|reader| {
@@ -43,12 +52,9 @@ async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
             })
     })
     .await;
-    pump_until(
-        rt,
-        start,
-        "did not record",
-        crate::chat::session_cache::place_recorded,
-    )
+    pump_until(rt, start, "did not record", |s| {
+        unrecorded(s) || crate::chat::session_cache::place_recorded(s)
+    })
     .await;
 }
 
@@ -91,6 +97,23 @@ pub(super) fn place(rt: &Runtime<State>) -> (String, f32) {
         Bookmark::Message { id, offset } => (id, offset),
         Bookmark::Latest => panic!("expected an older message, the view is at the end"),
     }
+}
+
+/// What the last frame painted, for a failure only seen on a loaded CI machine.
+pub(super) fn painted(rt: &Runtime<State>) -> String {
+    let rows: Vec<_> = rt
+        .state
+        .messages
+        .iter()
+        .filter_map(|row| Some((row.id.as_str(), rt.presented(&row.id)?.0)))
+        .collect();
+    let reading = rt.state.transcript_display.reading();
+    format!(
+        "history {:?}, scroll {:?}, settling {}, rows {rows:?}",
+        rt.presented("history").map(|shown| shown.0),
+        reading.scroll_snapshot(),
+        reading.restore_settling(),
+    )
 }
 
 pub(super) fn assert_same_place(rt: &Runtime<State>, saved: &(String, f32)) {
@@ -531,19 +554,30 @@ fn a_place_read_again_comes_back_to_the_pixel() {
             run(&mut rt, start, 1200, 0.0).await;
             let left = place(&rt);
             assert!(left.1 < 0.0, "inside a row: {left:?}");
+            let was = painted(&rt);
 
             choose(&mut rt, start, "ses-a").await;
             rt.state.session_snapshots.drop_rows("owned", session, None);
             let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
             choose(&mut rt, start, session).await;
-            assert_eq!(place(&rt), left, "in the same visit");
+            assert_eq!(
+                place(&rt),
+                left,
+                "in the same visit: {was}, then {}",
+                painted(&rt)
+            );
             drop(rt);
 
             let mut rt = open(&backend, Some(&disk));
             let start = Instant::now();
             choose(&mut rt, start, "ses-a").await;
             choose(&mut rt, start, session).await;
-            assert_eq!(place(&rt), left, "after a restart");
+            assert_eq!(
+                place(&rt),
+                left,
+                "after a restart: {was}, then {}",
+                painted(&rt)
+            );
         });
     }
 }

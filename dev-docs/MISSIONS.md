@@ -10,14 +10,27 @@ Never modify OpenCode for Missions autonomy: use and qualify existing native ser
 - `GET /api/missions/playbooks` gives the Playbook view what the same functions write (`playbook::playbooks`), with placeholders for what belongs to one Mission. `GET /api/missions/v3/playbooks` gives the summaries.
 - Every Mission coordinator conversation, sub-Missions included, is a root OpenCode session: a child session would count as a subagent and, at OpenCode's default depth, could not delegate. The tree lives in the documents (`parentID`).
 
+### Which profile does Save apply?
+
+The [form](../packages/rune-app/src/missions/one_time/drafts.rs) resolves **Agent**, **Model** and **Thinking** separately. **Inherit** omits the field from `profileChoices`. The [resolver](../crates/codenomad-client/src/settings/missions/profiles.rs) checks the Mission, then the playbook, then **Global** (**Coordinator** or **Tasks**). In the Mission's **Thinking** picker, **Default** writes `null` and stops that lookup.
+
+**Freeze choices** fills only inherited fields. It copies each resolved value, using `null` for an empty field or an inherited thinking level the cataloged model lacks.
+
+In **Compare two models**, the model lookup for A and B stops at the playbook. Their agent and thinking level can come from **Tasks** (`specialist`). After the playbook, the judge takes its model and thinking level from the coordinator and its agent from **Tasks**. Keep the [engine's resolution](../crates/codenomad-missions/src/choices.rs) in step with the form.
+
+Changing **Global** or playbook defaults leaves the [saved profiles](MISSIONS_ENGINE.md#for-the-application) in place. On edit, [Agents and models](../packages/rune-app/src/missions/one_time_view/profiles.rs) compares those profiles with the draft once the defaults load. For a dedicated coordinator it uses the live conversation selection once available.
+
+An edit that sends `profileChoices` can get either of two coordinator conflicts. The [panel](../packages/rune-app/src/missions/one_time/poll.rs) reloads preferences for `profiles-stale` and the conversation for `session-selection-stale`. It keeps the draft and prepares a fresh request ID for the next Save. In the [conflict test](../packages/rune-app/src/missions/one_time/tests/profiles_inherit.rs), poll the panel after each 409 to start that read.
+
 ## Server routes
 `packages/server-rs/src/missions/` validates workspace ownership, physical host identity, and display fences (`v3_rpc.rs`) before asking the engine (`engine/rpc.rs`):
 - `GET /api/missions/v3/playbooks`
 - `GET|POST /api/workspaces/{id}/missions/v3`
 - `GET /api/workspaces/{id}/missions/v3/summaries`: every Mission of the project in one answer, the newest first, without steps or long texts.
 - `GET|PATCH|DELETE /api/workspaces/{id}/missions/v3/{mission}`
-- `GET /api/workspaces/{id}/missions/v3/{mission}/map`: one Mission with its plan and the results of its steps, without long texts. `texts` names those that exist, with their length in UTF-16 units. `launch.when` is the schedule as the form edits it, null when the form cannot show it. `control` is the last action while it is what gave this revision.
-- `GET /api/workspaces/{id}/missions/v3/{mission}/text?field=`: one whole text, of the Mission, of a `step` (its key) or of a `result` (its ID).
+- `PATCH /api/workspaces/{id}/missions/v3/{mission}/steps/{step}`: edits an upcoming task step (`title`, `brief`, `role`) with optional `expectedRevision`, opening a new plan revision and noting the change for the coordinator's next turn when a pass is open. An unknown step answers `404`; a sub-Mission, or a step attempted since the last fresh pass or left open before it, answers `409`.
+- `GET /api/workspaces/{id}/missions/v3/{mission}/map`: one Mission with its plan (including retired steps attempted since the last fresh pass or left open before it, marked `retired: true`, without counting them in `steps`), optional `planNote`, per-step/per-result attempt metadata (`attemptID`, `attemptNumber`, `attemptState`, `attemptPlan`, `verdict`, `effect`, `profile`, `profileFrozen`, `assignmentState`), and `texts` lengths in UTF-16 units without long texts. `launch.when` is the schedule as the form edits it, null when the form cannot show it. `control` is the last action while it is what gave this revision.
+- `GET /api/workspaces/{id}/missions/v3/{mission}/text?field=`: one whole text, of the Mission, of a `step` (`brief` or `assignment`) or of a `result` (`summary`, `evidence`, `next`, `artifact`, historical `brief`, or frozen `assignment`). Evidence, next steps and artifacts keep their JSON form.
 - `POST /api/workspaces/{id}/missions/v3/{mission}/control`
 
 The panel lists Missions newest first. It reads the list whole from `v3/summaries`: each answer replaces the rows. It reads the open Mission, with every step, from `v3/{mission}/map`, keeping the shown one while it refreshes. `panel-page` serves older applications, re-slicing inventory windows of 50 rows by cursor under 64 KiB.

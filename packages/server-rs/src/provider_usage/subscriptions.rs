@@ -12,7 +12,7 @@ pub async fn copilot(p: &Provider, auth: &Value, http: &Http) -> Quota {
     let mut url = "https://api.github.com/copilot_internal/user".to_owned();
     if let Some(enterprise) = entry.get("enterpriseUrl") {
         let w = enterprise.as_str().ok_or(reason("invalid-base-url"))?;
-        let w = if w.to_ascii_lowercase().starts_with("https://") { &w[8..] } else { w };
+        let w = if w.as_bytes().get(..8).is_some_and(|p| p.eq_ignore_ascii_case(b"https://")) { &w[8..] } else { w };
         let host = w.strip_suffix('/').unwrap_or(w);
         if !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-')) {
             return Err(reason("invalid-base-url"));

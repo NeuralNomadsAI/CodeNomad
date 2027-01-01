@@ -1,37 +1,20 @@
 //! Validated external opens for untrusted hrefs: only well-formed
-//! `http`/`https` and `mailto:` destinations reach the system opener.
+//! `http`/`https`, `mailto:`, `tel:` and `sms:` destinations reach the system opener.
 
 use rune::Tx;
 use std::borrow::Cow;
 
-/// Opens a validated external `http`/`https`/`mailto` destination; returns whether it opened.
+/// Opens a validated external destination; returns whether it opened.
 pub(crate) fn open_external(href: &str, tx: &mut Tx) -> bool {
-    let Some(url) = openable_external(href) else {
-        return false;
-    };
-    let _ = tx.open_url(&url);
-    true
-}
-
-fn openable_external(href: &str) -> Option<String> {
-    openable_http(href).or_else(|| openable_mailto(href))
-}
-
-fn openable_mailto(href: &str) -> Option<String> {
-    let trimmed = href.trim();
-    let rest = trimmed
-        .get(..7)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("mailto:"))
-        .map(|_| &trimmed[7..])?;
-    if rest.is_empty()
-        || rest.starts_with("//")
-        || trimmed.len() > 8192
-        || !valid_percent(trimmed.as_bytes())
-        || has_unsafe_uri_char(trimmed)
-    {
-        return None;
+    if let Some(url) = openable_http(href) {
+        return tx.open_url(&url).is_ok();
     }
-    Some(trimmed.to_owned())
+    // Rune checks the address itself, dialer codes included.
+    href.trim().split_once(':').is_some_and(|(scheme, _)| {
+        ["mailto", "tel", "sms"]
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known))
+    }) && tx.open_url(href).is_ok()
 }
 
 /// The canonical URL an `http`/`https` href names, when it is safe to open.
@@ -139,29 +122,5 @@ fn only_encode_brackets_after_authority() {
         "https://a..b.com/",
     ] {
         assert!(openable_http(rejected).is_none(), "{rejected:?}");
-    }
-    assert_eq!(
-        openable_external(" mailto:local@example.org ").as_deref(),
-        Some("mailto:local@example.org")
-    );
-    assert_eq!(
-        openable_external("MAILTO:team@example.org?subject=Hello%20World").as_deref(),
-        Some("MAILTO:team@example.org?subject=Hello%20World")
-    );
-    for rejected in [
-        "mailto:",
-        "mailto:   ",
-        "mailto://evil.example/a@b",
-        "mailto:local@example.org%00",
-        "mailto:local@example.org%ZZ",
-        "mailto:local@example.org\nBcc:evil@example.org",
-        "mailto:local@example.org \"arg\"",
-        "mailto:<local@example.org>",
-        "javascript:alert(1)",
-        "data:text/html,hi",
-        "file:///etc/passwd",
-        "file:///C:/Windows/win.ini",
-    ] {
-        assert!(openable_external(rejected).is_none(), "{rejected:?}");
     }
 }

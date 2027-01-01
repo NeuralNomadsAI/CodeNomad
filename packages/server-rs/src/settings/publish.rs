@@ -33,9 +33,7 @@ pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value
         && let Some(map) = value.as_object()
     {
         app.releases.record_feed(crate::config::update_feed(map), &app.settings.location.config);
-        if map.get("memoryEnabled") == Some(&Value::Bool(true)) {
-            app.instructions.invalidate();
-        }
+        app.instructions.memory_enabled(map.get("memoryEnabled") == Some(&Value::Bool(true)));
     }
     let (event_type, value) = match kind {
         Kind::Config => {

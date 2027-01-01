@@ -18,7 +18,7 @@
 | Android 8.0（API 26）或更高版本 | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
 | iPhone 和 iPad | [最新版本](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 未签名的 `CodeNomad-ios-<version>-unsigned.ipa`；参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
 
-桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。在所有系统上，智能体都能在预览中打开和读取网页；[点击、输入和截图](browser-sidecars.md#signins-automation)需要 Windows。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。[各平台详情](install.md#desktop-downloads)。
+桌面版包含原生应用、`codenomad-rs` 服务器和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。在 Linux 上，嵌入式预览需要 X11 或 XWayland 窗口。请参阅[智能体在预览中可以执行的操作](browser-sidecars.md#signins-automation)和[各平台详情](install.md#desktop-downloads)。
 
 ## 独立 Rust 服务器 {#standalone-server}
 

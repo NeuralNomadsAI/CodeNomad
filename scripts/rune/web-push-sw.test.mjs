@@ -11,6 +11,7 @@ assert.equal(source.split('__RUNE_WEB_PUSH_MESSAGES__').length, 2)
 const MESSAGES = {
   en: {title: 'CodeNomad', directMessage: 'New Direct message', needsInput: 'Input needed', sessionDone: 'Session completed'},
   fr: {title: 'CodeNomad', directMessage: 'Nouveau message Fil direct', needsInput: 'Réponse attendue', sessionDone: 'Session terminée'},
+  'pt-BR': {title: 'CodeNomad', needsInput: 'Aguardando resposta'},
 }
 
 function loadSw({languages = ['en'], scope = 'https://host.example/', matchedClients = []} = {}) {
@@ -100,6 +101,12 @@ test('push event shows static localized banner without leaking server body text 
   await sw.dispatch('push', {data: {json: () => ({v: 1, kind: 'unknown'})}})
   await sw.dispatch('push', {data: {json: () => { throw new Error('bad json') }}})
   assert.equal(sw.shown.length, 1)
+})
+
+test('a Portuguese browser gets Brazilian Portuguese notifications', async () => {
+  const sw = loadSw({languages: ['pt', 'en']})
+  await sw.dispatch('push', {data: {json: () => ({v: 1, kind: 'needs_input'})}})
+  assert.equal(sw.shown[0].options.body, 'Aguardando resposta')
 })
 
 test('notificationclick focuses existing same-scope client and posts routeToken without opening a new window', async () => {

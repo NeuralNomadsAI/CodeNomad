@@ -1,13 +1,18 @@
 //! Sub-Missions. A step of the parent launches one, and how it ends is the result of that step.
 use super::plan::{check_links, read_plan, revise};
 use super::{
-    AT_WORK, Error, Result, Store, begin, calendar, close, insert, launch, manage, read_mission,
-    read_pass, set_plan, set_status, tag,
+    AT_WORK, Error, Result, Store, begin, calendar, close, insert, launch, manage, profiles,
+    read_mission, read_pass, set_plan, set_status, tag,
 };
 use crate::agent::{latest, waiting};
+use crate::choices::{
+    ProfileDefaults, merge_child_profiles, merge_partial_coordinator, merge_partial_profiles,
+    partial_touches_roles,
+};
 use crate::model::*;
-use crate::playbook::check;
+use crate::playbook::{check, check_execution};
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 /// Kind of the passes a parent launches. Their cause is the ID of its attempt.
 const PARENT: &str = "parent";
@@ -106,7 +111,7 @@ impl Store {
         Ok(held)
     }
 
-    /// Passes that stopped with another Mission, and the conversation that still has to be interrupted.
+    /// Passes whose conversation still has to be interrupted.
     pub fn halts(&self) -> Result<Vec<(String, String)>> {
         let mut statement = self.db.prepare(
             "SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
@@ -208,16 +213,17 @@ pub(super) fn pause(db: &Connection, pass: &str, graceful: bool, now: i64) -> Re
     Ok(())
 }
 
-/// Creates the sub-Mission a new step describes. What the step does not say comes from the parent.
-pub(super) fn add(db: &Connection, parent: &Mission, step: &Edit, now: i64) -> Result<String> {
+/// Creates the sub-Mission a new step describes, merging child scenario defaults, parent profiles, and step overrides.
+pub(super) fn add(
+    db: &Connection,
+    parent: &Mission,
+    step: &Edit,
+    raw_profiles: Option<&Value>,
+    defaults: &ProfileDefaults,
+    now: i64,
+) -> Result<String> {
     let playbook = step.playbook.clone().unwrap_or_else(|| "custom".into());
-    let profiles = step.profiles.clone().unwrap_or_else(|| Profiles {
-        coordinator: parent.profiles.coordinator.clone(),
-        roles: match playbook == parent.playbook {
-            true => parent.profiles.roles.clone(),
-            false => Default::default(),
-        },
-    });
+    let (profiles, choices) = merge_child_profiles(parent, &playbook, raw_profiles, defaults)?;
     check(&playbook, &profiles)?;
     let new = NewMission {
         project: parent.project.clone(),
@@ -226,19 +232,90 @@ pub(super) fn add(db: &Connection, parent: &Mission, step: &Edit, now: i64) -> R
         objective: step.objective.clone().unwrap_or_default(),
         playbook,
         profiles,
+        profile_choices: Some(choices),
         directory: parent.directory.clone(),
         ..Default::default()
     };
     insert(db, &new, now)
 }
 
-pub(super) fn change(db: &Connection, id: &str, edit: &Edit, now: i64) -> Result<()> {
+pub(super) fn change(
+    db: &Connection,
+    id: &str,
+    edit: &Edit,
+    raw_profiles: Option<&Value>,
+    now: i64,
+) -> Result<()> {
     let mission = read_mission(db, id)?;
-    check(
-        edit.playbook.as_ref().unwrap_or(&mission.playbook),
-        edit.profiles.as_ref().unwrap_or(&mission.profiles),
-    )?;
-    manage::apply(db, id, edit, now)
+    let unknown = edit.playbook.is_none() && !crate::playbook::known_playbook(&mission.playbook);
+    let named_unknown = unknown && !mission.playbook.trim().is_empty();
+    let playbook = match edit.playbook.as_deref() {
+        Some(playbook) => playbook,
+        None if unknown => "custom",
+        None => mission.playbook.as_str(),
+    };
+    let current_choices = profiles::read_choices(db, id)?;
+    let (merged_profiles, merged_choices, keep_unknown) = match raw_profiles {
+        Some(raw) if named_unknown && !partial_touches_roles(raw) => {
+            let (profiles, choices) =
+                merge_partial_coordinator(&mission.profiles, raw, current_choices.as_ref())?;
+            (profiles, choices, true)
+        }
+        Some(raw) => {
+            let (profiles, choices) =
+                merge_partial_profiles(playbook, &mission.profiles, raw, current_choices.as_ref())?;
+            (profiles, choices, false)
+        }
+        None => {
+            let keep = named_unknown
+                && edit
+                    .profiles
+                    .as_ref()
+                    .is_some_and(|p| p.roles == mission.profiles.roles);
+            let mut choices = current_choices;
+            if (edit.playbook.is_some() || (unknown && !keep && edit.profiles.is_some()))
+                && let Some(allowed) = crate::playbook::role_ids(playbook)
+                && let Some(saved) = choices.as_mut()
+            {
+                saved
+                    .roles
+                    .retain(|role, _| allowed.contains(&role.as_str()));
+            }
+            (
+                edit.profiles
+                    .clone()
+                    .unwrap_or_else(|| mission.profiles.clone()),
+                choices,
+                keep,
+            )
+        }
+    };
+    let profiles_touched = raw_profiles.is_some() || edit.profiles.is_some();
+    if edit.playbook.is_some() || profiles_touched {
+        if keep_unknown {
+            check_execution(&merged_profiles.coordinator)?;
+        } else {
+            check(playbook, &merged_profiles)?;
+        }
+    }
+    let next = Edit {
+        playbook: edit
+            .playbook
+            .clone()
+            .or_else(|| (profiles_touched && unknown && !keep_unknown).then(|| "custom".into())),
+        profiles: Some(merged_profiles.clone()),
+        ..edit.clone()
+    };
+    manage::apply(db, id, &next, now)?;
+    if raw_profiles.is_some() || next.playbook.is_some() {
+        profiles::save_choices(db, id, merged_choices.as_ref())?;
+    }
+    if merged_profiles.coordinator != mission.profiles.coordinator {
+        profiles::queue_coordinator_sync(db, id)?;
+    } else if raw_profiles.is_none() && edit.profiles.is_some() {
+        profiles::clear_sync(db, id, None)?;
+    }
+    Ok(())
 }
 
 /// Adds the step that stands for a Mission in the plan of its parent.

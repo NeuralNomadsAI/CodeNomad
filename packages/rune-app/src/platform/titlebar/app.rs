@@ -44,6 +44,7 @@ pub fn run(
     closing: fn(&mut State, &mut Tx),
     on_rest: fn(&mut State, &mut Tx) -> bool,
     on_memory_warning: fn(&mut State, &mut Tx) -> bool,
+    #[cfg(target_arch = "wasm32")] on_page_hide: fn(&mut State, &mut Tx),
 ) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
@@ -151,6 +152,10 @@ pub fn run(
             s.notifications.background = Some(handle);
             s
         })
+        // A cached page stays live. Save the last scroll without closing the workspace.
+        .on_quit(on_page_hide)
     };
+    #[cfg(mobile)]
+    crate::platform::notifications_desktop::prepare_mobile();
     app.run();
 }

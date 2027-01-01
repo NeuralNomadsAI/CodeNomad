@@ -5,15 +5,17 @@ Konuşma, bir ajandan bir şey istediğiniz ve çalışmasını takip ettiğiniz
 ## Konuşma başlatın veya yeniden açın {#navigate-conversations}
 
 - Yeni bir konuşma için **Yeni Oturum** seçeneğini seçin. Varsayılan ajanınız ve izinlerinizle başlar.
-- Bir konuşmayı yeniden açmak için **Oturumlar** altından seçin. Liste uzunsa **Oturum ara…** alanını kullanın.
+- Bir konuşmayı yeniden açmak için **Oturumlar** altından seçin. Liste uzunsa **Oturum ara…** alanını kullanın. Bir konuşmaya döndüğünüzde okumaya kaldığınız yerden devam edersiniz.
 
-Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
+Bu klasörde bir görevin başlattığı veya başka bir cihazdan başlattığınız konuşmalar listede otomatik olarak görünür. Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
+
+**Önceki durumu geri yükle** açıkken masaüstü ve mobil uygulamalar konuşmayı kaldığınız yerden açar. O mesaj artık yoksa son mesajları görürsünüz.
 
 ## Yazın ve ekleyin {#drafts-attachments}
 
 Mesaj alanına yazın ve göndermek için Enter'a basın. Yeni satır için Shift+Enter kullanın. Konuşma değiştirdiğinizde taslağınız kendi konuşmasında kalır.
 
-- **Bu cihazdaki dosya ve görseller**: yapıştırın, sürükleyip bırakın veya **Diğer eylemler → Dosya ekle…** seçeneğini seçin. En fazla 10 dosya ve toplam 20 MiB.
+- **Bu cihazdaki dosya ve görseller**: yapıştırın, mesaj alanına sürükleyip bırakın (tarayıcıda da) veya **Diğer eylemler → Dosya ekle…** seçeneğini seçin. En fazla 10 dosya ve toplam 20 MiB.
 - **Projenin dosyaları**: `@` ve adın bir kısmını yazın. Yalnızca belirli satırları eklemek için `#10-25` ekleyin.
 - **Ajan veya beceri**: `@` ve adını yazın.
 - **Bir mesajın parçası**: metni seçin, sağ tıklayın ve **Alıntı olarak ekle** ya da **Kod olarak ekle** seçeneğini seçin.
@@ -22,7 +24,7 @@ Göndermeden önce metnin üstündeki ekleri kontrol edin. Bir dosya reddedilirs
 
 ### Taslaklar ve dosyalar hakkında ayrıntılar {#draft-details}
 
-- Taslaklar bu cihazda kalır. **Önceki durumu geri yükle** açıkken masaüstü uygulaması yeniden başlatmadan sonra dosyalarını ve görsellerini de geri getirir.
+- Taslaklar bu cihazda kalır. **Önceki durumu geri yükle** açıkken uygulamayı yeniden başlattığınızda veya tarayıcı sekmesini yeniden yüklediğinizde dosyaları ve görselleri de geri gelir.
 - `@`, taslağa zaten eklenmiş görsel, ses ve videoları da bulur ve `[Image #1]` gibi bir işaret ekler; böylece hangisini kastettiğinizi söyleyebilirsiniz.
 - `@file#10-25` sonrasında **Tab** yalnızca adı tamamlar, **Shift+Enter** ise metni eklemeden yolu yazar. Bir dosya en fazla 5 MiB okunabilir.
 - Bir görseli yakınlaştırmak için **Görseli büyüt** seçeneğine tıklayın. Ok tuşları sonrakini gösterir, **Esc** kapatır.
@@ -30,7 +32,7 @@ Göndermeden önce metnin üstündeki ekleri kontrol edin. Bir dosya reddedilirs
 
 ## Ajanı, modeli veya düşünme düzeyini değiştirin {#agent-model-thinking}
 
-Mesaj alanının altındaki seçicileri kullanın. İstediğiniz zaman değiştirebilirsiniz: seçim bir sonraki mesajınızdan itibaren geçerli olur ve konuşma geçmişiyle birlikte devam eder.
+Henüz hiç konuşma olmayan bir klasörde bile mesaj alanının altındaki seçicileri kullanın. İstediğiniz zaman değiştirebilirsiniz: ilk mesajınızdan önce seçim yeni konuşmaya uygulanır, mevcut bir konuşmada ise geçmişini koruyarak bir sonraki mesajınızdan itibaren geçerli olur.
 
 - **Ajan**: nasıl çalışacağı. Örneğin Plan ve Build birer ajandır.
 - **Model**: yalnızca [Sağlayıcılar](providers.md#models) bölümünde görünür bıraktığınız modeller listelenir.
@@ -44,7 +46,7 @@ Bunun yerine mevcut iş bittikten sonra ele alınması için **Diğer eylemler �
 
 Bir mesaj beklerken onu kopyalayabilir, düzenleyebilir veya kaldırabilir ya da yönlendirme ile kuyruk arasında değiştirebilirsiniz.
 
-Ajanı durdurmak için Esc'ye iki kez basın veya **Oturumu durdur** seçeneğini seçin. Yaptıkları olduğu gibi kalır.
+Ajanı durdurmak için Esc'ye iki kez basın veya **Oturumu durdur** seçeneğini seçin. Yaptıkları olduğu gibi kalır. Bir mesajda hâlâ **Yönlendiriliyor** görünüyorsa ajan ardından ona geçer.
 
 ## Geri alın, yineleyin veya fork'layın {#fork-errors}
 
@@ -112,7 +114,9 @@ Uzun bir komutu bekleyen ajanı serbest bırakmak için Ctrl+B'ye basın (macOS'
 
 ## Ajanın andığı dosyaları açın {#open-files-from-replies}
 
-Bir yanıttaki dosya adına tıklayarak onu konuşmanın yanında okuyun. Masaüstü uygulamasında, bu bilgisayardaki bir proje için Ctrl+tıklama (macOS'ta Cmd+tıklama) dosyayı sisteminizle açar. Klasörler ve CodeNomad'ın gösteremediği dosyalar da böyle açılır. Başka bir sunucudaki projede veya tarayıcıda, proje dışındaki bir dosya da orada salt okunur olarak okunur.
+Yanıttaki dosyaya tıklayarak CodeNomad'da okuyun. Proje dışındaki dosyalar salt okunurdur. Masaüstünde yerel klasörleri ve CodeNomad'ın gösteremediği dosyaları sistem açar.
+
+[Dışarıda açma](browser-sidecars.md#links) yerel dosyanın aslını kullanır. Uzak dosyanın yalnızca dışarıda açıldığında kopyası oluşturulur. Bilgisayarda **İndirilenler/CodeNomad** klasörüne kaydedilir, telefonda paylaşım menüsü açılır, tarayıcıda bağlantı menüsündeki **Bir kopyasını indir** ile indirilir. Kopyada yapılan değişiklikler aslını etkilemez.
 
 ## Konuşmalarınızı düzenleyin {#organize}
 
@@ -127,7 +131,7 @@ Ajan işinin bir kısmını alt ajana verebilir; alt ajan, ilk konuşmanın alt�
 
 Birçok rozeti temizlemek için fareyle üzerlerinden sürükleyin veya bir ok simgesine sağ tıklayıp **Okundu olarak işaretle** seçeneğini seçin.
 
-Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
+Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Oluşturulma**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Seçilen sıralama filtre çubuğu kapatıldıktan sonra da etkin kalır. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
 
 Alt oturumlar çalışmaya başladığında listede açılır. Kapalı kalmaları için **Ayarlar → Genel** bölümünde **Alt oturumları otomatik genişlet** seçeneğini kapatın.
 
@@ -150,6 +154,8 @@ Komut paletinde **Konuşmayı içe aktar…** seçeneğini, ardından dışa akt
 ## Mesajların gösterdikleri {#message-display}
 
 Yanıtlar biçimlendirilmiş metin, kod, diff, görsel ve matematik gösterir. Akıl yürütme ve araçlar ne kadar sürdüklerini gösterir. Daha çok veya daha az ayrıntı görmek için **Mesaj içeriği** seçeneğini kullanın: gizler, asla silmez. **Her şey** hazır ayarı her yanıtın token sayısını ve maliyetini de ekler.
+
+Genişletmek için bir düşünce veya araç satırı seçin; gruplanmış düşünce satırları toplam süreyi ve adım sayısını gösterir. Masaüstünde bir araç satırının üzerine gelmek veya odaklanmak, durum ve süreyi işlem düğmeleriyle değiştirir (çalışan bir araç arka plan işlemini görünür tutar). Dokunmatik veya dar ekranlarda ya da bir panel yüzer durumdayken durum ve süreyi görünür tutarak işlemler için satır sonundaki **⋯** simgesine dokunun. Kompakt ekranlarda tamamlanan ve çalışan araç satırları yalnızca simge ve süreyi gösterir; hata ve bekleyen satırlar etiketlerini korur.
 
 ### Diyagramlar {#mermaid}
 

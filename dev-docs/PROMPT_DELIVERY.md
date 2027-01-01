@@ -10,7 +10,7 @@ session and attempted message ID together throughout the trace. The same text ca
 belong to two independent drafts. For commands, see
 [slash command selection](#which-compact-command-runs),
 [side questions](#asking-a-side-question), [Shell delivery](#did-the-shell-command-run) and
-[saved command receipts](SESSION_RECOVERY.md#unconfirmed-sends).
+[saved command receipts](SESSION_DRAFTS_RECOVERY.md#unconfirmed-sends).
 
 ## First Send in a project without a selected conversation
 
@@ -46,8 +46,10 @@ launcher keeps “Keep this draft” and displays the send error.
 
 If the log contains two creation POSTs, compare the status and the bodies.
 `create_untitled_session_with_model` can retry once without `model` after
-an HTTP 400 on a request carrying that field. A lost response calls for a
-different check: the [root creation fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs)
+an HTTP 400 on a request carrying that field. An agent or model chosen before
+the conversation exists is never dropped that way (`strict_selection` of
+`create_untitled_session_with_selection`).
+A lost response calls for a different check: the [root creation fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs)
 shows that passive listings can update the sidebar while `creation_uncertain`
 still blocks another creation. An explicit directory refresh clears that hold.
 
@@ -61,7 +63,7 @@ still blocks another creation. An explicit directory refresh clears that hold.
    before submitting `Command::Prompt`. Once `enqueue_input` accepts it, `PendingSend`
    keeps the original edit and attachments while the editor becomes available for
    another draft. `Steer` adds an optimistic user row. `Queue` waits for
-   the service to publish the row. Both [return the reader to the end](SESSION_HISTORY_NAVIGATION.md#where-does-the-reader-land-after-send)
+   the service to publish the row. Both [return the reader to the end](SESSION_HISTORY_SCROLL.md#where-does-the-reader-land-after-send)
    on local acceptance.
 3. **Can the transport still send?** The [command consumer](../crates/codenomad-client/src/recovery/transport/commands.rs)
    passes the attempt to [`send_prompt`](../crates/codenomad-client/src/recovery/receipts.rs).
@@ -205,7 +207,7 @@ order, follow `confirmed_prompt_ignores_late_rejection` in the
 To isolate the boundary, compare [refusal and loss after upload](../crates/codenomad-client/src/prompt_transport_tests.rs),
 [marked and unmarked HTTP errors](../crates/codenomad-client/src/transport_tests/prompt_http_errors.rs)
 and [revocation before the POST](../crates/codenomad-client/src/transport_tests/queued_prompt_revocation.rs).
-If confirmation never arrives, follow [Keep as draft](SESSION_RECOVERY.md#unconfirmed-sends)
+If confirmation never arrives, follow [Keep as draft](SESSION_DRAFTS_RECOVERY.md#unconfirmed-sends)
 for the exact absence and activity checks. Never automatically replay the prompt.
 
 ## Recalling a rejected prompt
@@ -234,7 +236,7 @@ input kind. In the fixture, a custom command with a 40 KiB argument becomes
 with `/btw`, recall puts the entire text in a paste attachment. The composer sees only
 `[pasted #1]` when choosing the route. [Prompt preparation](../packages/rune-app/src/composer/draft/submission.rs)
 then expands the marker back to the original text.
-For entries read from storage, follow [project history](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
+For entries read from storage, follow [project history](SESSION_DRAFTS_RECOVERY.md#which-project-receives-a-recalled-command).
 
 ## Adding a slash command before an existing draft
 
@@ -321,7 +323,7 @@ checks the composer again. Compare these [command cases](../packages/rune-app/sr
   or a busy device picker. Each prevents the prefill.
 
 For a changed session or revert boundary, see
-[Undo and redo on a message](SESSION_RECOVERY.md#undo-and-redo-on-a-message).
+[Undo and redo on a message](SESSION_DRAFTS_RECOVERY.md#undo-and-redo-on-a-message).
 
 ## Did the Shell command run?
 

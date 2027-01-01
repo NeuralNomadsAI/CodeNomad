@@ -35,10 +35,17 @@ impl Backend {
         if let Some(filter) = filter {
             request = request.header("x-codenomad-window-filter", filter);
         }
-        if prefetch {
+        let awaited = self.client.read_proof().and_then(|proof| proof.awaited());
+        if prefetch || awaited.is_some() {
             request = request.header(HISTORY_PLACEMENT_HEADER, "1");
         }
-        Ok(request.send().await?.error_for_status()?)
+        let response = request.send().await?.error_for_status()?;
+        if let Some(awaited) = awaited
+            && let Some(stamp) = history_stamp_header(&response)
+        {
+            let _ = awaited.set(stamp.to_owned());
+        }
+        Ok(response)
     }
 
     async fn read_latest_window(&self) -> Result<(Option<String>, Page, WindowMetadata)> {
@@ -336,13 +343,14 @@ impl Backend {
     }
 
     pub async fn restore(&self, first: Option<&str>) -> Result<Page> {
+        self.restore_floor(first, 0).await
+    }
+
+    pub(crate) async fn restore_floor(&self, first: Option<&str>, min_rows: usize) -> Result<Page> {
         let mut result = if let Some(first) = first {
             match self.page(json!({"kind":"around","messageID":first})).await {
                 Ok(mut page) => {
-                    if let Some(index) = page.rows.iter().position(|row| row.id == first) {
-                        let has_older = index > 0 || page.older.is_some();
-                        page.rows.drain(..index);
-                        page.older = has_older.then(|| json!({"kind":"before","messageID":first}));
+                    if trim_restored_prefix(&mut page, first, min_rows) {
                         page
                     } else {
                         self.page(json!({"kind":"latest"})).await?
@@ -470,5 +478,118 @@ impl Backend {
             return Err(ColdPlacementChanged.into());
         }
         Ok(native)
+    }
+}
+
+fn trim_restored_prefix(page: &mut Page, first: &str, min_rows: usize) -> bool {
+    let Some(index) = page.rows.iter().position(|row| row.id == first) else {
+        return false;
+    };
+    let keep_from = if page.newer.is_none() && page.rows.len() - index < min_rows {
+        page.rows.len().saturating_sub(min_rows)
+    } else {
+        index
+    };
+    page.rows.drain(..keep_from);
+    if keep_from > 0 {
+        let head = page.rows[0].id.clone();
+        page.older = Some(json!({"kind":"before","messageID":head}));
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(ids: &[&str], older: Option<Value>, newer: Option<Value>) -> Page {
+        let rows = ids
+            .iter()
+            .map(|id| {
+                history::decode_message(&json!({"id": id, "type": "user", "text": id}))
+                    .unwrap()
+                    .into()
+            })
+            .collect();
+        Page {
+            rows,
+            older,
+            newer,
+            running: false,
+            user_file_references: true,
+        }
+    }
+
+    fn ids(page: &Page) -> Vec<&str> {
+        page.rows.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    #[test]
+    fn trim_restored_prefix_handles_newer_steady_and_undo_shrink_cases() {
+        // 1. newer.is_some() still drains ..index and sets older to before(first).
+        let mut p1 = page(
+            &["m0", "m1", "m2", "m3"],
+            Some(json!({"kind":"before","messageID":"m0"})),
+            Some(json!({"kind":"after","messageID":"m3"})),
+        );
+        assert!(trim_restored_prefix(&mut p1, "m2", 10));
+        assert_eq!(ids(&p1), ["m2", "m3"]);
+        assert_eq!(p1.older, Some(json!({"kind":"before","messageID":"m2"})));
+
+        // 2. newer.is_none() without shrink still drains ..index.
+        let mut p2 = page(
+            &["m0", "m1", "m2", "m3", "m4"],
+            Some(json!({"kind":"before","messageID":"m0"})),
+            None,
+        );
+        assert!(trim_restored_prefix(&mut p2, "m2", 3));
+        assert_eq!(ids(&p2), ["m2", "m3", "m4"]);
+        assert_eq!(p2.older, Some(json!({"kind":"before","messageID":"m2"})));
+
+        // 3. newer.is_none() after undo with total <= min_rows keeps full prefix and server older.
+        let server_older = Some(json!({"kind":"before","messageID":"m0"}));
+        let mut p3 = page(&["m0", "m1", "m2", "m3", "m4"], server_older.clone(), None);
+        assert!(trim_restored_prefix(&mut p3, "m3", 6));
+        assert_eq!(ids(&p3), ["m0", "m1", "m2", "m3", "m4"]);
+        assert_eq!(p3.older, server_older);
+
+        // 4. newer.is_none() after undo with total > min_rows trims only down to min_rows.
+        let mut p4 = page(
+            &["m0", "m1", "m2", "m3", "m4", "m5"],
+            Some(json!({"kind":"before","messageID":"m0"})),
+            None,
+        );
+        assert!(trim_restored_prefix(&mut p4, "m4", 4));
+        assert_eq!(ids(&p4), ["m2", "m3", "m4", "m5"]);
+        assert_eq!(p4.older, Some(json!({"kind":"before","messageID":"m2"})));
+
+        // 5. first missing returns false and leaves the page untouched.
+        let mut p5 = page(&["m0", "m1"], server_older.clone(), None);
+        assert!(!trim_restored_prefix(&mut p5, "missing", 2));
+        assert_eq!(ids(&p5), ["m0", "m1"]);
+        assert_eq!(p5.older, server_older);
+
+        // 6. min_rows == 0 matches public restore() and always drains ..index.
+        let mut p6 = page(&["m0", "m1", "m2"], server_older.clone(), None);
+        assert!(trim_restored_prefix(&mut p6, "m2", 0));
+        assert_eq!(ids(&p6), ["m2"]);
+        assert_eq!(p6.older, Some(json!({"kind":"before","messageID":"m2"})));
+
+        // 7. keep_from == 0 with index > 0 and older == None keeps older == None.
+        let mut p7 = page(&["m0", "m1", "m2"], None, None);
+        assert!(trim_restored_prefix(&mut p7, "m2", 3));
+        assert_eq!(ids(&p7), ["m0", "m1", "m2"]);
+        assert_eq!(p7.older, None);
+
+        // 8. index == 0 preserves older verbatim for both None and Some.
+        let mut p8_none = page(&["m0", "m1"], None, None);
+        assert!(trim_restored_prefix(&mut p8_none, "m0", 5));
+        assert_eq!(ids(&p8_none), ["m0", "m1"]);
+        assert_eq!(p8_none.older, None);
+
+        let mut p8_some = page(&["m0", "m1"], server_older.clone(), None);
+        assert!(trim_restored_prefix(&mut p8_some, "m0", 5));
+        assert_eq!(ids(&p8_some), ["m0", "m1"]);
+        assert_eq!(p8_some.older, server_older);
     }
 }

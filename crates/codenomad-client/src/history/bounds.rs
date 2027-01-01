@@ -20,11 +20,12 @@ pub(super) fn trim_window(
     // A continuation retains its overlap anchor and makes progress.
     start -= usize::from(kind == "before" && start > 0);
     end += usize::from(kind == "after" && end < rows.len());
-    let mut left_resident = MAX_BYTES.saturating_sub(resident_bytes(&rows[start..end]));
-    let mut left_reasoning = MAX_BYTES.saturating_sub(reasoning_bytes(&rows[start..end]));
-    let mut left_attachments = WINDOW_BYTES.saturating_sub(attachment_bytes(&rows[start..end]));
-    let mut left_media = WINDOW_BYTES.saturating_sub(media_bytes(&rows[start..end]));
-    let mut left_tool_text = MAX_TOOL_TEXT_BYTES.saturating_sub(tool_text_bytes(&rows[start..end]));
+    let initial = RowTotals::of_rows(&rows[start..end]);
+    let mut left_resident = MAX_BYTES.saturating_sub(initial.resident);
+    let mut left_reasoning = MAX_BYTES.saturating_sub(initial.reasoning);
+    let mut left_attachments = WINDOW_BYTES.saturating_sub(initial.attachments);
+    let mut left_media = WINDOW_BYTES.saturating_sub(initial.media);
+    let mut left_tool_text = MAX_TOOL_TEXT_BYTES.saturating_sub(initial.tool_text);
     loop {
         let previous = (start, end);
         for take_older in [bias_older, !bias_older] {
@@ -37,23 +38,18 @@ pub(super) fn trim_window(
                 (end < rows.len()).then_some(end)
             };
             if let Some(index) = index {
-                let row = &rows[index];
-                let resident = row_resident_bytes(row);
-                let reasoning = crate::content::reasoning_bytes(&row.parts);
-                let attachments = crate::content::attachment_bytes(&row.parts);
-                let media = crate::content::media_bytes(&row.parts);
-                let tool_text = crate::content::tool_text_bytes(&row.parts);
-                if resident <= left_resident
-                    && reasoning <= left_reasoning
-                    && attachments <= left_attachments
-                    && media <= left_media
-                    && tool_text <= left_tool_text
+                let totals = RowTotals::of_row(&rows[index]);
+                if totals.resident <= left_resident
+                    && totals.reasoning <= left_reasoning
+                    && totals.attachments <= left_attachments
+                    && totals.media <= left_media
+                    && totals.tool_text <= left_tool_text
                 {
-                    left_resident -= resident;
-                    left_reasoning -= reasoning;
-                    left_attachments -= attachments;
-                    left_media -= media;
-                    left_tool_text -= tool_text;
+                    left_resident -= totals.resident;
+                    left_reasoning -= totals.reasoning;
+                    left_attachments -= totals.attachments;
+                    left_media -= totals.media;
+                    left_tool_text -= totals.tool_text;
                     if take_older {
                         start -= 1;
                     } else {
@@ -208,27 +204,10 @@ fn resident_bytes(rows: &[Row]) -> usize {
     rows.iter().map(|row| row_resident_bytes(row)).sum()
 }
 
+#[cfg(test)]
 pub(super) fn reasoning_bytes(rows: &[Row]) -> usize {
     rows.iter()
         .map(|row| crate::content::reasoning_bytes(&row.parts))
-        .sum()
-}
-
-fn attachment_bytes(rows: &[Row]) -> usize {
-    rows.iter()
-        .map(|row| crate::content::attachment_bytes(&row.parts))
-        .sum()
-}
-
-fn media_bytes(rows: &[Row]) -> usize {
-    rows.iter()
-        .map(|row| crate::content::media_bytes(&row.parts))
-        .sum()
-}
-
-fn tool_text_bytes(rows: &[Row]) -> usize {
-    rows.iter()
-        .map(|row| crate::content::tool_text_bytes(&row.parts))
         .sum()
 }
 

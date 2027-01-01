@@ -16,9 +16,9 @@ use std::{cell::RefCell, rc::Rc};
 type Route = (Category, Destination);
 pub(super) type RoutingSweep = Sweep<Route>;
 
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(not(target_arch = "wasm32"))]
 mod native;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) use native::NativePermission;
 
 #[cfg(target_arch = "wasm32")]
@@ -105,8 +105,7 @@ pub(super) fn view<S: 'static>(
                 Destination::ALL.map(|destination| {
                     let system = destination == Destination::System;
                     let route = (category, destination);
-                    let checked = !(system && cfg!(mobile))
-                        && prefs.notification_route(category, destination);
+                    let checked = prefs.notification_route(category, destination);
                     let displayed = sweep
                         .and_then(|sweep| sweep.preview(&route))
                         .unwrap_or(checked);
@@ -180,7 +179,7 @@ pub(super) fn view<S: 'static>(
             )
         }))
         .child(chrome::card(table))
-        // Mobile apps publish no icon badge.
+        // Only desktop apps offer the icon status option.
         .children((!cfg!(mobile)).then(|| {
             chrome::card(
                 col()
@@ -204,29 +203,22 @@ pub(super) fn view<S: 'static>(
                 }))
                 .child(chrome::setting_row(
                     title,
-                    rune_theme_codenomad::selection_controls::Checkbox::cell(
-                        title,
-                        focused && !cfg!(mobile),
-                    )
-                    .disabled(!supported || !prefs.notification_ready())
-                    .on_toggle(move |_: &mut S| {
-                        let mut prefs = owner.borrow_mut();
-                        let enabled = !prefs.notifications_focused();
-                        prefs.set_notifications_focused(enabled);
-                    })
-                    .build()
-                    .key("notifications-allow-focused"),
+                    rune_theme_codenomad::selection_controls::Checkbox::cell(title, focused)
+                        .disabled(!supported || !prefs.notification_ready())
+                        .on_toggle(move |_: &mut S| {
+                            let mut prefs = owner.borrow_mut();
+                            let enabled = !prefs.notifications_focused();
+                            prefs.set_notifications_focused(enabled);
+                        })
+                        .build()
+                        .key("notifications-allow-focused"),
                 ))
                 .children(match permission {
                     Permission::Unsupported => Some(
-                        text(t(if cfg!(target_os = "android") {
-                            "settings.notifications.android.unavailable"
-                        } else {
-                            "settings.notifications.unsupportedNote"
-                        }))
-                        .text_role(TextRole::Small)
-                        .role("status")
-                        .wrap(),
+                        text(t("settings.notifications.unsupportedNote"))
+                            .text_role(TextRole::Small)
+                            .role("status")
+                            .wrap(),
                     ),
                     Permission::Denied => Some(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.notifications.messages.permissionRequestDenied",
@@ -282,11 +274,11 @@ fn a_system_check_requests_permission_in_its_click_but_a_history_check_does_not(
         // Mobile hides the app icon option.
         assert_eq!(
             tree.matches("\"role\":\"check-box\"").count(),
-            if cfg!(mobile) { 28 } else { 29 }
+            if cfg!(mobile) { 31 } else { 32 }
         );
         assert_eq!(tree.matches("\"role\":\"column-header\"").count(), 4);
-        assert_eq!(tree.matches("\"role\":\"row-header\"").count(), 9);
-        assert_eq!(tree.matches("\"role\":\"cell\"").count(), 27);
+        assert_eq!(tree.matches("\"role\":\"row-header\"").count(), 10);
+        assert_eq!(tree.matches("\"role\":\"cell\"").count(), 30);
         assert_eq!(tree.contains("\"disabled\""), blocked);
         if permission != Permission::Ask {
             continue;

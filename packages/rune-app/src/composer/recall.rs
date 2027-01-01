@@ -32,6 +32,20 @@ pub(super) enum Project {
     Unbound,
 }
 
+pub(super) fn project_scope(s: &State) -> Option<Project> {
+    if let Some((project, _, _)) = scope(s) {
+        return Some(project);
+    }
+    if let Some((_, saved)) = s.workspace.as_ref().and_then(|ui| ui.active_workspace()) {
+        return Some(Project::Workspace(
+            saved.backend_id.clone(),
+            saved.server_id.clone(),
+            saved.folder.clone(),
+        ));
+    }
+    None
+}
+
 fn scope(s: &State) -> Option<(Project, String, String)> {
     if let Some((tab, saved)) = s.workspace.as_ref().and_then(|ui| ui.active_workspace()) {
         let session = saved.active_session_id.clone()?;

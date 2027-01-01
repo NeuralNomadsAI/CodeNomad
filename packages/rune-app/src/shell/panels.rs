@@ -6,7 +6,7 @@ use super::{panel_keys, right_panel, sidebar};
 use crate::{State, strings};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    layout::Layout,
+    layout::{self, Layout},
     shell::{
         self, CENTER_MIN, PANEL_DEFAULT, PANEL_MIN,
         icons::{LEFT, RIGHT},
@@ -42,6 +42,7 @@ pub struct Panels {
     resizing: Option<ActivePanelResize>,
     pub(crate) header_menu_open: bool,
     pub(crate) tab_strip_menu_open: bool,
+    pub(crate) project_picker_open: bool,
     pub(crate) pending_header_palette: bool,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) direct: Box<super::direct::Host>,
@@ -79,6 +80,7 @@ impl Default for Panels {
             resizing: None,
             header_menu_open: false,
             tab_strip_menu_open: false,
+            project_picker_open: false,
             pending_header_palette: false,
             directory_browser: Box::default(),
             direct: Box::default(),
@@ -103,6 +105,10 @@ impl Panels {
         self.width
     }
 
+    pub(crate) fn is_portrait(&self) -> bool {
+        self.portrait
+    }
+
     pub(crate) fn panel_width(&self, index: usize) -> f32 {
         if self.floating == Some(index) {
             self.floating_width(index)
@@ -119,6 +125,7 @@ impl Panels {
         }
     }
 
+    /// Whether a finger drives the window; views take the size of their controls as `touch`.
     pub(crate) fn touch(&self) -> bool {
         self.touch
     }
@@ -284,18 +291,6 @@ impl Panels {
         (tab_scroll_changed, None)
     }
 
-    #[cfg(test)]
-    pub(super) fn measure_with_screen(
-        &mut self,
-        width: f32,
-        height: f32,
-        touch: bool,
-        screen_portrait: Option<bool>,
-        tx: &mut Tx,
-    ) -> Option<usize> {
-        self.measure_with_screen_and_overlay(width, height, touch, screen_portrait, false, tx)
-    }
-
     fn measure_with_screen_and_overlay(
         &mut self,
         width: f32,
@@ -316,6 +311,7 @@ impl Panels {
             self.tab_strip_menu_open = false;
         }
         self.touch = touch;
+        let touch = layout::touch_sizes(touch);
         let portrait = self.resolve_portrait(width, height, touch, screen_portrait);
         if touch && width > 0.0 && height > 0.0 && !self.touch_initialized {
             self.touch_initialized = true;
@@ -341,6 +337,9 @@ impl Panels {
         if !touch {
             self.portrait_width = None;
             self.screen_portrait = None;
+        }
+        if !crate::breakpoints::compact_project_tabs(width, touch, self.portrait) {
+            self.project_picker_open = false;
         }
         self.dock_floating();
         if sessions_were_visible
@@ -371,12 +370,13 @@ impl Panels {
     }
 
     pub(crate) fn has_menu_open(&self) -> bool {
-        self.header_menu_open || self.tab_strip_menu_open
+        self.header_menu_open || self.tab_strip_menu_open || self.project_picker_open
     }
 
     fn toggle(&mut self, index: usize, tx: &mut Tx) {
         self.header_menu_open = false;
         self.tab_strip_menu_open = false;
+        self.project_picker_open = false;
         self.pending_header_palette = false;
         if self.floating == Some(index) {
             self.close_floating(tx);
@@ -426,6 +426,7 @@ impl Panels {
         self.resizing = None;
         self.header_menu_open = false;
         self.tab_strip_menu_open = false;
+        self.project_picker_open = false;
         self.pending_header_palette = false;
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
@@ -441,6 +442,9 @@ impl Panels {
         if std::mem::take(&mut s.shell.tab_strip_menu_open) {
             changed = true;
         }
+        if std::mem::take(&mut s.shell.project_picker_open) {
+            changed = true;
+        }
         if s.titlebar_menu.dismiss() {
             changed = true;
         }
@@ -452,12 +456,7 @@ impl Panels {
             changed = true;
         }
         s.composer.model_picker_active = None;
-        if let Some(agent) = s.agent.as_mut()
-            && agent.picker
-        {
-            agent.close_picker();
-            changed = true;
-        }
+        changed |= crate::composer::view::close_model_selector(s);
         changed |= crate::git::dismiss_placement_picker(s);
         if changed {
             tx.instant();
@@ -785,7 +784,7 @@ impl Panels {
             center_width,
             reserve_left,
             reserve_right,
-            self.touch,
+            layout::touch_sizes(self.touch),
         ) {
             header_menu::TRIGGER
         } else {

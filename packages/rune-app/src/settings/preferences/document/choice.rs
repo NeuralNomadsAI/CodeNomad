@@ -18,6 +18,7 @@ pub(in crate::settings::preferences) enum Choice {
     NewConversationPermissions,
     TranscriptPreset,
     TranscriptRow(Row),
+    Timeline(&'static str),
     LogLevel,
     SidecarsOverDirectHttps,
     OpenCodeBinary,
@@ -35,6 +36,9 @@ pub(in crate::settings::preferences) enum Choice {
     ModelFavoritesOnly,
     ModelRecents,
     LastCloneParent,
+    LastConfigFileId,
+    SessionSort,
+    ComposerVoiceMode,
 }
 
 fn env_key_eq(a: &str, b: &str) -> bool {
@@ -111,6 +115,12 @@ impl Choice {
         if self == Self::LastCloneParent {
             if let ChoiceValue::OwnedText(path) = value {
                 patch["lastCloneParent"] = Value::String(path.clone());
+            }
+            return;
+        }
+        if self == Self::LastConfigFileId {
+            if let ChoiceValue::OwnedText(id) = value {
+                patch["lastConfigFileId"] = Value::String(id.clone());
             }
             return;
         }
@@ -198,9 +208,14 @@ impl Choice {
             Self::NewConversationPermissions => {
                 patch["settings"]["newConversationPermissions"] = json!(value)
             }
+            Self::SessionSort => patch["settings"]["sessionSort"] = json!(value),
+            Self::ComposerVoiceMode => patch["composerVoiceMode"] = json!(value),
             Self::TranscriptPreset => (),
             Self::TranscriptRow(row) => {
                 row.put(&mut patch["settings"], &snapshot["settings"], value, atomic)
+            }
+            Self::Timeline(key) => {
+                patch["settings"]["timelineVisibility"][key] = json!(value == "true")
             }
             Self::Mode => patch["appearancePreferences"]["mode"] = json!(value),
             Self::Shortcut(_)
@@ -213,6 +228,7 @@ impl Choice {
             | Self::ModelFavoritesOnly
             | Self::ModelRecents
             | Self::LastCloneParent
+            | Self::LastConfigFileId
             | Self::UiFontFamily
             | Self::MonoFontFamily => (),
             Self::Palette(dark) => {
@@ -252,6 +268,16 @@ impl Choice {
         if self == Self::LastCloneParent {
             let actual = snapshot
                 .get("lastCloneParent")
+                .and_then(Value::as_str)
+                .filter(|v| !v.trim().is_empty());
+            return matches!(
+                value,
+                ChoiceValue::OwnedText(expected) if actual == Some(expected.as_str())
+            );
+        }
+        if self == Self::LastConfigFileId {
+            let actual = snapshot
+                .get("lastConfigFileId")
                 .and_then(Value::as_str)
                 .filter(|v| !v.trim().is_empty());
             return matches!(
@@ -365,11 +391,16 @@ impl Choice {
             Self::NewConversationPermissions => {
                 snapshot["settings"]["newConversationPermissions"] == value
             }
+            Self::SessionSort => snapshot["settings"]["sessionSort"] == value,
+            Self::ComposerVoiceMode => snapshot["composerVoiceMode"] == value,
             Self::TranscriptPreset => transcript_preset::confirmed(
                 &transcript_preset::patch(value),
                 &snapshot["settings"],
             ),
             Self::TranscriptRow(row) => row.confirmed(value, &snapshot["settings"]),
+            Self::Timeline(key) => {
+                snapshot["settings"]["timelineVisibility"][key] == (value == "true")
+            }
             Self::Mode => appearance["mode"] == value,
             Self::Shortcut(_)
             | Self::ShortcutReset
@@ -381,6 +412,7 @@ impl Choice {
             | Self::ModelFavoritesOnly
             | Self::ModelRecents
             | Self::LastCloneParent
+            | Self::LastConfigFileId
             | Self::UiFontFamily
             | Self::MonoFontFamily => false,
             Self::Palette(dark) => {
@@ -645,5 +677,8 @@ impl ChoiceValue {
 pub(super) type Choices = BTreeMap<Choice, ChoiceValue>;
 
 pub(super) fn is_transcript(choice: Choice) -> bool {
-    matches!(choice, Choice::TranscriptPreset | Choice::TranscriptRow(_))
+    matches!(
+        choice,
+        Choice::TranscriptPreset | Choice::TranscriptRow(_) | Choice::Timeline(_)
+    )
 }

@@ -25,7 +25,7 @@ La plupart des changements s’appliquent aussitôt. Les couleurs personnalisée
 | **SideCars** | Vos propres outils web, ouverts dans un onglet | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Fichiers de configuration** | Les fichiers de configuration globaux d’OpenCode | [Fichiers de configuration](opencode.md#configuration-files) |
 | **Avancé** | Options moins courantes et variables d’environnement | [Avancé](#advanced) |
-| **Info** | Version, mises à jour, diagnostics et support | [Mises à jour](updates.md), [signaler un bug](support.md#report-a-bug) |
+| **Info** | Version, mises à jour, diagnostics, redémarrage du serveur et support | [Mises à jour](updates.md), [signaler un bug](support.md#report-a-bug) |
 
 ### Détails et limites {#settings-scope}
 
@@ -37,7 +37,7 @@ La plupart des changements s’appliquent aussitôt. Les couleurs personnalisée
 
 Dans **Général** :
 
-- **Langue** : anglais, espagnol, français, russe, japonais, chinois simplifié, hébreu, allemand, népalais ou turc. Cela change l’interface, pas les messages ni les agents.
+- **Langue** : anglais, espagnol, français, russe, japonais, chinois simplifié, hébreu, allemand, népalais, turc ou portugais du Brésil. Seule l’interface change. Les messages et les réponses des agents gardent leur langue. Avec le portugais du Brésil, l’aide s’ouvre en anglais.
 - **Palette de couleurs** : avec **Auto**, **Mode** suit votre système. **Contraste** le fait aussi par défaut ; choisissez **Activé** si les couleurs sont difficiles à lire. Le clair et le sombre gardent chacun leur palette.
 - Les couleurs personnalisées et les **Polices** (noms séparés par des virgules) demandent **Enregistrer**. **Réinitialiser** les rétablit.
 
@@ -47,7 +47,7 @@ L’application web suit la langue du navigateur tant que vous n’en choisissez
 
 **Général → Garder l’ordinateur éveillé tant que CodeNomad tourne** existe dans l’application de bureau et est désactivé par défaut.
 
-- Activé : l’ordinateur ne se met pas en veille tant que son serveur CodeNomad tourne, même toutes fenêtres fermées, jusqu’à ce que vous quittiez complètement.
+- Activé : l’ordinateur ne se met pas en veille tant que son serveur CodeNomad tourne, même toutes fenêtres fermées.
 - Désactivé : il ne reste éveillé que pendant qu’une conversation, une Mission ou un shell en arrière-plan travaille.
 
 L’écran peut quand même s’éteindre.
@@ -82,7 +82,7 @@ La mémoire permet aux agents de garder d’une conversation à l’autre des in
 
 Affichez ou masquez les panneaux latéraux avec **Volet gauche** et **Volet droit** aux coins de l’en-tête, et faites glisser le bord intérieur d’un panneau pour le redimensionner. Dans une fenêtre étroite, un panneau s’ouvre par-dessus la conversation.
 
-**Personnaliser le panneau droit** choisit les onglets et les sections de **Statut**. Faites glisser les onglets pour les réordonner, faites glisser une section par sa poignée pour la déplacer, et utilisez **Réinitialiser** pour rétablir la disposition d’origine.
+**Personnaliser le panneau droit** choisit les onglets et les sections de **Statut**. Faites glisser les onglets pour les réordonner (sur un écran tactile, maintenez d’abord l’onglet appuyé s’ils ne tiennent pas tous), faites glisser une section par sa poignée pour la déplacer, et utilisez **Réinitialiser** pour rétablir la disposition d’origine. Les nouveaux onglets de projet s’ouvrent sur le premier onglet visible (**Statut** par défaut).
 
 - Masquer une section n’arrête pas son service et ne retire aucune permission.
 - La case **Missions** [désactive aussi les Missions](missions.md#activation), et la case d’une extension [exécute son code](extensions.md#activate-scope) pour tous les projets.
@@ -107,14 +107,14 @@ Dans **Notifications**, choisissez pour chaque type d’événement où il appar
 
 | Par défaut | Apparaît |
 | --- | --- |
-| **Une session attend votre réponse**, **Une session est terminée** | Système |
+| **Une session attend votre réponse**, **Une session est terminée**, **Messages Fil direct** | Système |
 | **Mises à jour** | À l’écran, Historique et Système |
 | **Git et fichiers**, **Projets et onglets**, **Messages d’OpenCode et des plugins** | À l’écran et Historique |
 | Les autres | À l’écran |
 
 - Les deux premiers événements concernent les conversations principales, pas les sous-agents. Une conversation que vous arrêtez vous-même n’est pas annoncée.
 - Les notifications système ont besoin de votre autorisation ; **Demander l’autorisation** la redemande. Elles apparaissent quand CodeNomad n’a pas le focus, ou toujours avec **Notifier lorsque l’application est au premier plan**.
-- L’application Android n’a pas de notifications système.
+- Les applications Android et iOS affichent des notifications système tant qu'elles sont connectées ; toucher une alerte du Fil direct ouvre ce fil sur son serveur. Quand l'application est suspendue, seules les [**Notifications push**](#notification-details) d'un navigateur ou de l'application web de l'écran d'accueil arrivent.
 
 ### Alertes sur le téléphone et icône de l’application {#notification-details}
 

@@ -82,10 +82,10 @@ pub fn submatch_highlights(
     text_slice: &str,
     submatches: &[Range<usize>],
 ) -> Vec<TextHighlight> {
-    let bg = tokens(dark).color("transcript-search-mark");
+    let found = crate::kit(dark).find_highlight_colors();
     submatch_ranges(text_slice, submatches)
         .into_iter()
-        .map(|range| TextHighlight::new(range, bg).radius(0.0))
+        .map(|range| found.match_highlight(range))
         .collect()
 }
 

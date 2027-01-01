@@ -90,8 +90,12 @@ struct State {
     web_composer_input_epoch: u64,
     rejected_edit: Box<TextEdit>,
     rejected_zoom: Option<Box<StageZoom>>,
+    rejected_workflow_graph:
+        Option<Box<rune_theme_codenomad::missions::workflow::WorkflowGraphState>>,
     workspace: Option<workspace::Ui>,
     workspace_hooks: &'static workspace::ShellHooks,
+    #[cfg(not(target_arch = "wasm32"))]
+    preview_automation: platform::automation::PreviewHooks,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
     tab_rename: Box<shell::tab_rename::Rename>,
@@ -294,8 +298,11 @@ fn init() -> State {
         web_composer_input_epoch: 0,
         rejected_edit: Box::new(TextEdit::new("")),
         rejected_zoom: None,
+        rejected_workflow_graph: None,
         workspace: None,
         workspace_hooks: shell::workspace_hooks(),
+        #[cfg(not(target_arch = "wasm32"))]
+        preview_automation: preview::native_browser_hold::automation_hooks(),
         shell: Default::default(),
         command_palette: Default::default(),
         tab_rename: Default::default(),
@@ -458,6 +465,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     } else {
         chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock())
     };
+    s.transcript_display.receipts.release_pending(tx);
     let chat = chat_poll.changed;
     if chat
         && (loading_or_provisional
@@ -528,7 +536,6 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if conversation_visible && s.pending_selection().is_none() {
         chat::session_cache::record_place(s, now, tx);
     }
-    #[cfg(not(target_arch = "wasm32"))]
     chat::session_cache::poll(s, now, tx);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
     platform::web_form_cap::sync(agent::focused_form_editor_utf16(s));
@@ -546,6 +553,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
     // After the agent and `@` replies above.
     changed |= composer::agents_refresh::poll(s, now, tx);
+    changed |= composer::pre_session::poll(s, now, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);
@@ -561,7 +569,12 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     let transcript_revision = s.revision;
-    changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
+    let timeline_mask = settings::timeline_mask(s);
+    let timeline_demanded = timeline::demanded(s);
+    changed |= settings::poll(s, tx)
+        | settings::limit_blank(s, now, tx)
+        | settings::poll_window_actions(s, tx);
+    changed |= composer::speech::sync_persisted_mode(s);
     shell::notifications::publish_icon_status(s);
     // After Settings drained the host's SideCar events, so a queued update counts.
     changed |= workspace::close_unlisted_sidecar_tabs(s, tx);
@@ -585,6 +598,11 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.revision != transcript_revision {
         timeline::filters_changed(s);
     }
+    if settings::timeline_mask(s) != timeline_mask || (!timeline_demanded && timeline::demanded(s))
+    {
+        changed |= timeline::sync_rail_filters(s);
+    }
+    chat::reader::poll_backfill(s, tx);
     changed |= timeline::search::settle_destination_with(s, tx, launcher::bind_search);
     #[cfg(any(target_arch = "wasm32", mobile))]
     {
@@ -637,13 +655,14 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= preview::poll(s, tx);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    {
-        preview::native_browser_hold::sync(s);
-        platform::automation::http_channel::sync(s);
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    preview::native_browser_hold::sync(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    platform::automation::http_channel::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
     sync_wake_lock(s);
+    let on_call = s.on_voice_call();
+    s.wake_lock.sync_call_display(on_call, tx);
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     {
         let focus = should_focus_existing(s);

@@ -1,12 +1,14 @@
 //! Once the history changed under the reader, only where it reads is kept until the conversation
 //! is opened again.
-use super::reading_position::{assert_same_place, choose, open, place, pump_until, run};
+use super::reading_position::{
+    assert_same_place, choose, open, open_result, place, pump_until, run,
+};
 use super::{Gates, bounded, ux_fixture};
 use crate::State;
 use codenomad_client::Sender;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{sync::atomic::Ordering::SeqCst, time::Instant};
 
 const TEXTS: [&str; 2] = ["cold user turn", "cold assistant reply"];
 
@@ -19,7 +21,7 @@ enum Change {
     Cleanup,
 }
 
-fn native(kind: &str, data: Value) -> Value {
+pub(super) fn native(kind: &str, data: Value) -> Value {
     json!({"type": "instance.event", "instanceId": "owned",
         "event": {"type": kind, "created": 1_700_000_100_000u64, "data": data}})
 }
@@ -39,6 +41,20 @@ async fn undo(gates: &Gates, frames: &Sender<Value>, boundary: Option<&str>) {
         }
     };
     frames.send(event).await.unwrap();
+}
+
+/// Waits until the application has handled a change: sending it proves nothing, and the
+/// conversation read before it already looks settled.
+async fn noted(rt: &mut Runtime<State>, start: Instant) {
+    pump_until(rt, start, "change not handled", |s| {
+        s.reader.as_ref().is_some_and(|r| r.history_changed)
+    })
+    .await;
+}
+
+fn shows(s: &State, id: &str) -> bool {
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    rows.iter().any(|row| row.id == id)
 }
 
 async fn read_again(rt: &mut Runtime<State>, start: Instant) {
@@ -101,8 +117,9 @@ fn a_place_read_after_the_history_changed_is_kept_without_any_row() {
                 UndoElsewhere => undo(&gates, &frames, Some("cold-34")).await,
                 Redo => {
                     undo(&gates, &frames, Some("cold-34")).await;
-                    run(&mut rt, start, 1500, 0.0).await;
+                    pump_until(&mut rt, start, "not undone", |s| !shows(s, "cold-35")).await;
                     undo(&gates, &frames, None).await;
+                    pump_until(&mut rt, start, "not redone", |s| shows(s, "cold-35")).await;
                 }
                 Committed => {
                     let data = json!({"sessionID": "ses-cold", "to": "cold-34"});
@@ -115,6 +132,7 @@ fn a_place_read_after_the_history_changed_is_kept_without_any_row() {
                     frames.send(pruned).await.unwrap();
                 }
             }
+            noted(&mut rt, start).await;
             read_again(&mut rt, start).await;
             let left = read_higher(&mut rt, start).await;
             // Closed while reading: nothing but what was recorded on the way.
@@ -162,6 +180,7 @@ fn a_change_during_the_read_after_an_undo_writes_no_row() {
             *gates.window.lock().unwrap() = Some(held);
             for boundary in [Some("cold-34"), second] {
                 undo(&gates, &frames, boundary).await;
+                noted(&mut rt, start).await;
                 run(&mut rt, start, 800, 0.0).await;
                 file_without_messages(&rt);
             }
@@ -195,6 +214,7 @@ fn a_place_on_a_message_undone_since_opens_at_the_end() {
         let (_release, held) = bounded::<()>(1);
         *gates.window.lock().unwrap() = Some(held);
         undo(&gates, &frames, Some("cold-10")).await;
+        noted(&mut rt, start).await;
         run(&mut rt, start, 800, 0.0).await;
         let disk = file_without_messages(&rt);
         assert!(String::from_utf8_lossy(&disk).contains(&left.0));
@@ -229,6 +249,7 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
         let start = Instant::now();
         choose(&mut rt, start, "ses-cold").await;
         undo(&gates, &frames, Some("cold-34")).await;
+        noted(&mut rt, start).await;
         read_again(&mut rt, start).await;
         for status in ["connecting", "connected"] {
             let frame = json!({"type": "instance.eventStatus", "instanceId": "owned",
@@ -244,5 +265,189 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
         let (mut rt, start) = restart(&backend, &disk).await;
         choose(&mut rt, start, "ses-cold").await;
         assert_same_place(&rt, &left);
+    });
+}
+
+/// The server loses OpenCode: what happens until `find_opencode` is never announced.
+pub(super) async fn lose_opencode(rt: &mut Runtime<State>, start: Instant, frames: &Sender<Value>) {
+    frames.send(status("disconnected")).await.unwrap();
+    pump_until(rt, start, "not disconnected", |s| {
+        !s.conversation_stream_connected
+    })
+    .await;
+}
+
+async fn find_opencode(frames: &Sender<Value>) {
+    frames.send(status("connected")).await.unwrap();
+    let connected = native("server.connected", json!({}));
+    frames.send(connected).await.unwrap();
+}
+
+pub(super) fn status(status: &str) -> Value {
+    json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status})
+}
+
+/// Another window undoes while the server has lost OpenCode: the event is never received, and the
+/// read which follows the reconnection stands for it.
+fn undo_missed_while_disconnected(older_page: bool, boundary: &str) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-a").await;
+        // The file holds the last messages, `cold-24` on.
+        choose(&mut rt, start, "ses-cold").await;
+        if older_page {
+            choose(&mut rt, start, "ses-a").await;
+            open_result(&mut rt, start, &backend).await;
+        }
+        let undone = |disk: &[u8]| {
+            let saved = String::from_utf8_lossy(disk);
+            let from: usize = boundary[5..].parse().unwrap();
+            (from..36).any(|i| TEXTS.iter().any(|t| saved.contains(&format!("{t} {i:02}"))))
+        };
+        let written = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        let changes = rt.state.session_snapshots.disk_changes();
+        assert!(undone(&written));
+
+        lose_opencode(&mut rt, start, &frames).await;
+        let reverted = ("ses-cold".into(), boundary.into());
+        gates.reverted.lock().unwrap().extend([reverted]);
+        // On the older page, which nothing else reads again, the read also fails at first.
+        let refused = if older_page { usize::MAX } else { 0 };
+        gates.refused_records.store(refused, SeqCst);
+        find_opencode(&frames).await;
+        run(&mut rt, start, 1000, 0.0).await;
+        gates.refused_records.store(0, SeqCst);
+        pump_until(&mut rt, start, "the undo was not read", |s| {
+            s.transcript_display.messages.confirmed_revert() == Some(boundary)
+        })
+        .await;
+
+        let rows = rt
+            .state
+            .transcript_display
+            .messages
+            .visible(&rt.state.messages);
+        assert!(rows.iter().all(|row| row.id.as_str() < boundary));
+        // The file changes only if a write is owed.
+        assert!(
+            rt.state.session_snapshots.disk_changes() > changes,
+            "the file was not rewritten"
+        );
+        assert!(!undone(
+            &rt.state.session_snapshots.encode_disk_bytes_for_test()
+        ));
+    });
+}
+
+#[test]
+fn an_undo_missed_while_disconnected_leaves_no_row_in_the_file() {
+    undo_missed_while_disconnected(false, "cold-30");
+}
+
+#[test]
+fn an_undo_missed_while_disconnected_leaves_an_older_page_once_read_again() {
+    undo_missed_while_disconnected(true, "cold-10");
+}
+
+/// An undo committed while disconnected leaves the boundary as it was: only reading again shows it.
+/// The current page is read on every reconnection, an older one once too, and stays if it cannot be.
+/// `connected` and OpenCode's hello announce one connection: one read, however slow the server is.
+#[test]
+fn an_undo_committed_while_disconnected_is_read_again_once() {
+    for (older_page, unreadable, slow, from, last) in [
+        (true, false, false, "cold-10", "cold-09"),
+        (true, false, true, "cold-10", "cold-09"),
+        (true, true, false, "cold-10", "cold-15"),
+        (false, false, false, "cold-30", "cold-29"),
+        (false, false, true, "cold-30", "cold-29"),
+    ] {
+        crate::platform::block_on(async {
+            let gates = Gates::default();
+            gates.paged.store(true, SeqCst);
+            let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+            backend.attest_server().await.unwrap();
+            let mut rt = open(&backend, None);
+            let start = Instant::now();
+            choose(&mut rt, start, "ses-a").await;
+            choose(&mut rt, start, "ses-cold").await;
+            if older_page {
+                choose(&mut rt, start, "ses-a").await;
+                open_result(&mut rt, start, &backend).await;
+            }
+            run(&mut rt, start, 1500, 0.0).await;
+            let left = older_page.then(|| place(&rt));
+
+            lose_opencode(&mut rt, start, &frames).await;
+            *gates.committed.lock().unwrap() = Some(from.into());
+            gates.unreadable_around.store(unreadable, SeqCst);
+            let (release, held) = bounded::<()>(1);
+            if slow {
+                *gates.window.lock().unwrap() = Some(held);
+            }
+            let mut release = Some(release);
+            let since = Instant::now();
+            find_opencode(&frames).await;
+            // Long enough, before and after a slow answer, to see a read too many.
+            while since.elapsed().as_secs() < 5 {
+                if since.elapsed().as_secs() >= 2 && release.take().is_some() {
+                    *gates.window.lock().unwrap() = None;
+                }
+                run(&mut rt, start, 1, 0.0).await;
+                let rows = rt
+                    .state
+                    .transcript_display
+                    .messages
+                    .visible(&rt.state.messages);
+                assert!(rows.len() >= 6, "the page blinked");
+                if let Some(left) = &left {
+                    assert_same_place(&rt, left);
+                }
+            }
+            assert_eq!(gates.count_after("window", since), 1);
+            let rows = rt
+                .state
+                .transcript_display
+                .messages
+                .visible(&rt.state.messages);
+            assert_eq!(rows.last().map(|row| row.id.as_str()), Some(last));
+        });
+    }
+}
+
+/// The hello may come after the read which did not wait for it any longer: it still has the page
+/// read again, so a change made in between, which nothing else announces, is shown.
+#[test]
+fn a_change_made_between_connected_and_the_hello_is_shown() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-cold").await;
+        run(&mut rt, start, 1500, 0.0).await;
+
+        lose_opencode(&mut rt, start, &frames).await;
+        let since = Instant::now();
+        frames.send(status("connected")).await.unwrap();
+        run(&mut rt, start, 1500, 0.0).await;
+        // With no hello in sight, the read leaves by itself.
+        assert!(gates.count_after("window", since) > 0);
+        assert!(shows(&rt.state, "cold-30"), "read before the change");
+
+        *gates.committed.lock().unwrap() = Some("cold-30".into());
+        let hello = native("server.connected", json!({}));
+        frames.send(hello).await.unwrap();
+        pump_until(&mut rt, start, "the change was not shown", |s| {
+            !shows(s, "cold-30")
+        })
+        .await;
+        assert!(shows(&rt.state, "cold-29"));
     });
 }

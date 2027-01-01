@@ -92,19 +92,23 @@ impl Client {
             let mobile = hint_source()
                 .is_some_and(|data| property(&data, "mobile").as_bool() == Some(true))
                 || browser.as_ref().is_some_and(|ua| {
-                    let ua = ua.to_ascii_lowercase();
+                    let bytes = ua.as_bytes();
                     [
-                        "android",
-                        "iphone",
-                        "ipad",
-                        "ipod",
-                        "blackberry",
-                        "mini",
-                        "mobile",
-                        "silk",
+                        b"android".as_slice(),
+                        b"iphone",
+                        b"ipad",
+                        b"ipod",
+                        b"blackberry",
+                        b"mini",
+                        b"mobile",
+                        b"silk",
                     ]
-                    .iter()
-                    .any(|name| ua.contains(name))
+                    .into_iter()
+                    .any(|needle| {
+                        bytes
+                            .windows(needle.len())
+                            .any(|window| window.eq_ignore_ascii_case(needle))
+                    })
                 });
             Self {
                 os: browser_os(browser.as_deref().unwrap_or_default(), None),

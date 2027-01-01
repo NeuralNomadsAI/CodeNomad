@@ -20,7 +20,7 @@ pub(crate) use gesture::{
     awaits_words, send_after_words, shortcut_held, shortcut_pressed, shortcut_released,
 };
 pub(crate) use partial::heard_line;
-pub(crate) use poll::poll;
+pub(crate) use poll::{poll, sync_persisted_mode};
 pub(crate) use recovery::{
     discard_recovered_transcript_for, insert_recovered_transcript_for, recovered_transcript,
 };
@@ -119,6 +119,25 @@ pub(crate) enum Mode {
 impl Default for Mode {
     fn default() -> Self {
         Self::Off
+    }
+}
+
+impl Mode {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Dictation => "dictation",
+            Self::Conversation => "conversation",
+        }
+    }
+
+    pub(super) fn from_str(raw: &str) -> Option<Self> {
+        match raw {
+            "off" => Some(Self::Off),
+            "dictation" => Some(Self::Dictation),
+            "conversation" => Some(Self::Conversation),
+            _ => None,
+        }
     }
 }
 
@@ -310,6 +329,11 @@ pub(crate) fn age_hold_for_test(s: &mut State) {
     s.composer.voice.pressed_at = at.and_then(|at| at.checked_sub(gesture::TAP));
 }
 
+pub(super) fn set_mode(s: &mut State, mode: Mode) {
+    s.composer.voice.mode = mode;
+    crate::settings::set_composer_voice_mode(s, mode.as_str());
+}
+
 pub(super) fn select_mode(s: &mut State, requested: Mode) {
     let current = s.composer.voice.mode;
     match current {
@@ -328,9 +352,10 @@ pub(super) fn select_mode(s: &mut State, requested: Mode) {
         }
         Mode::Off => {}
     }
-    s.composer.voice.mode = if current == requested {
+    let next = if current == requested {
         Mode::Off
     } else {
         requested
     };
+    set_mode(s, next);
 }

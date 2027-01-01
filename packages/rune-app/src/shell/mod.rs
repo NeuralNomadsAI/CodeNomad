@@ -127,6 +127,7 @@ pub(crate) fn handle_unauthorized(s: &mut State, backend: &crate::backend::Backe
 
 pub(crate) use panels::{Panels, toggle as toggle_panel};
 pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
+pub(crate) use right_panel::resolve_active_tab as right_panel_resolve_tab;
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
     let backend = s
@@ -179,7 +180,8 @@ pub fn view(
     cx: &mut Cx<State>,
     conversation: impl FnOnce(&State, &mut Cx<State>) -> El,
 ) -> El {
-    let touch = touch_controls(s, cx);
+    let finger = touch_controls(s, cx);
+    let touch = layout::touch_sizes(finger);
     let skip_tab = s.shell.has_floating();
     let mut root = col()
         .key("application-shell")
@@ -187,10 +189,10 @@ pub fn view(
         .full_height()
         .reading_surface()
         .child(rune_theme_codenomad::shell::viewport_probe(
-            touch,
+            finger,
             move |s: &mut State, [_, _, width, height], tx| {
                 let overlay = crate::git::panel_overlay_open(s);
-                if s.shell.measure(width, height, touch, overlay, tx) == Some(1) {
+                if s.shell.measure(width, height, finger, overlay, tx) == Some(1) {
                     crate::git::dismiss_panel_overlays(s, tx);
                 }
             },
@@ -246,6 +248,30 @@ fn file_reader(s: &State) -> El {
     )
 }
 
+fn mission_reader_viewport(s: &State, cx: &Cx<State>) -> [f32; 2] {
+    let valid = |size: [f32; 2]| {
+        size[0].is_finite() && size[0] > 0.0 && size[1].is_finite() && size[1] > 0.0
+    };
+    let raw = cx
+        .layout_size("mission-workflow-shell")
+        .filter(|&size| valid(size))
+        .or_else(|| cx.layout_size("mission-reader").filter(|&size| valid(size)))
+        .or_else(|| cx.layout_size("session-stack").filter(|&size| valid(size)))
+        .unwrap_or(s.window_size);
+    [
+        if raw[0].is_finite() {
+            raw[0].max(320.0)
+        } else {
+            320.0
+        },
+        if raw[1].is_finite() {
+            raw[1].max(240.0)
+        } else {
+            240.0
+        },
+    ]
+}
+
 fn body(
     s: &State,
     cx: &mut Cx<State>,
@@ -269,11 +295,14 @@ fn body(
             crate::git::reader(s, crate::workspace::draft_changed)
         }
         Screen::Launcher(_) if crate::files::has_preview(s) => file_reader(s),
-        Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
+        Screen::Launcher(_) if workspace::mission_has_reader(s) => {
+            workspace::mission_reader(s, mission_reader_viewport(s, cx))
+        }
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
     };
-    panels::view(s, touch_controls(s, cx), has_project, body)
+    let touch = layout::touch_sizes(touch_controls(s, cx));
+    panels::view(s, touch, has_project, body)
 }
 
 pub(crate) fn panel_reads_deferred(s: &State) -> bool {
@@ -318,6 +347,7 @@ impl Panels {
     pub(crate) fn reader(
         &self,
         s: &State,
+        cx: &Cx<State>,
         layout: rune_theme_codenomad::interruption::SessionLayout,
         compact_preview: bool,
         history: impl FnOnce() -> El,
@@ -333,7 +363,7 @@ impl Panels {
         } else if crate::files::has_preview(s) {
             file_reader(s)
         } else if workspace::mission_has_reader(s) {
-            workspace::mission_reader(s).remaining()
+            workspace::mission_reader(s, mission_reader_viewport(s, cx)).remaining()
         } else {
             history()
         }
@@ -341,9 +371,10 @@ impl Panels {
 }
 
 pub fn sync(s: &mut State) {
+    right_panel::sync_default_script(s);
     let git_panel_mounted = right_panel_visible(s)
         && !crate::preview::is_active_sidecar(s)
-        && s.panel_scripts.active.is_none()
+        && !s.panel_scripts.covers_status()
         && right_panel::effective_active_tab(s) == workspace::RightPanelTab::Files;
     crate::git::show(s, git_panel_mounted);
 }
@@ -352,6 +383,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let overlay = crate::git::panel_overlay_open(s);
     let wake = s.wake.clone();
     let (mut changed, dismissed) = s.shell.poll(&wake, overlay, tx);
+    changed |= s.status_services.customize.tab_strip.poll_scroll(tx);
     if dismissed == Some(1) {
         crate::git::dismiss_panel_overlays(s, tx);
     }
@@ -498,11 +530,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if !tx.key_repeat()
         && event.mods == Mods::default()
         && event.key == Key::Escape
-        && s.agent.as_ref().is_some_and(|a| a.picker)
+        && crate::composer::view::model_selector_open(s)
     {
-        if let Some(agent) = s.agent.as_mut() {
-            agent.close_picker();
-        }
+        crate::composer::view::close_model_selector(s);
         s.composer.model_picker_active = None;
         tx.focus("composer-model-selector", true);
         tx.instant();

@@ -6,7 +6,7 @@ const MS: usize = 32;
 const PRE_ROLL: usize = 600 * MS;
 const ONSET: usize = 200 * MS;
 /// Longer while a message is read, so what echo cancellation leaves of it starts nothing.
-const ONSET_OVER_READING: usize = 300 * MS;
+const ONSET_OVER_READING: usize = 220 * MS;
 const QUIET: usize = 1_400 * MS;
 /// A longer utterance is handed over in parts.
 const MAX_UTTERANCE: usize = 45_000 * MS;
@@ -136,7 +136,7 @@ mod tests {
     fn speech_must_be_louder_while_a_message_is_read() {
         let mut detector = Detector::default();
         assert_eq!(feed(&mut detector, 1_000, 0.06, true).0, 0);
-        assert_eq!(feed(&mut detector, 280, 0.2, true).0, 0);
+        assert_eq!(feed(&mut detector, 200, 0.2, true).0, 0);
         assert_eq!(feed(&mut detector, 20, 0.2, true).0, 1);
     }
 }

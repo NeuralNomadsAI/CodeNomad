@@ -286,16 +286,29 @@ impl Tree {
         self.owns_path(dir)
     }
 
+    fn layout_live_with(&self, source: Option<&Tree>) -> bool {
+        if source.is_some_and(|s| self.layout.shares_common(&s.layout)) {
+            self.layout.live_with_verified_common()
+        } else {
+            self.layout.live()
+        }
+    }
+
     /// `dir` (physical, possibly not yet existing) lies in this live checkout's project folder.
     /// Only `subagent-depth` (`ownership`) admits such subfolders, as the reference does.
     pub fn contains_live(&self, dir: &Path) -> bool {
+        self.contains_live_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_live_with_source(&self, dir: &Path, source: Option<&Tree>) -> bool {
         dir.starts_with(&self.path)
             && !self.nested_missing
             && self.projected_link.is_none()
             && self.identity.is_some()
-            && self.layout.live()
+            && self.layout_live_with(source)
             && self.link_live()
-            && crate::fs_util::directory_identity(&self.path).ok() == self.identity
+            && (self.identity_verified_by_root_layout()
+                || crate::fs_util::directory_identity(&self.path).ok() == self.identity)
     }
 
     /// History search provenance (`query`/`ranked`): admits a sibling worktree whose projected
@@ -303,15 +316,27 @@ impl Tree {
     /// yet under its verified checkout, while keeping `contains_live`/`owns_path`/`direct_folder`
     /// strict for Git staging and mutations.
     pub(in crate::worktrees) fn contains_history(&self, dir: &Path) -> bool {
-        self.contains_media(dir)
+        self.contains_history_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_history_with_source(&self, dir: &Path, source: Option<&Tree>) -> bool {
+        self.contains_media_with_source(dir, source)
     }
 
     pub(in crate::worktrees) fn contains_media(&self, dir: &Path) -> bool {
+        self.contains_media_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_media_with_source(&self, dir: &Path, source: Option<&Tree>) -> bool {
         if let Some(link) = &self.projected_link {
             let (link_path, target, target_layout, target_id) = link.as_ref();
             return dir.starts_with(target)
-                && self.layout.live()
-                && target_layout.live()
+                && self.layout_live_with(source)
+                && if target_layout.shares_common(&self.layout) {
+                    target_layout.live_with_verified_common()
+                } else {
+                    target_layout.live()
+                }
                 && crate::fs_util::paths::canonicalize(link_path).ok().as_ref() == Some(target)
                 && crate::fs_util::directory_identity(target).ok().as_deref() == Some(target_id.as_str());
         }
@@ -321,21 +346,92 @@ impl Tree {
         // projected `Projet` is absent while a distinct sibling `projet` exists.
         let within = dir.starts_with(&self.path) && (!project_missing || dir.starts_with(self.registered()));
         within
-            && self.layout.live()
+            && self.layout_live_with(source)
             && self.link_live()
             && if project_missing {
                 std::fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             } else {
-                self.identity.is_some() && crate::fs_util::directory_identity(&self.path).ok() == self.identity
+                self.identity_verified_by_root_layout()
+                    || (self.identity.is_some() && crate::fs_util::directory_identity(&self.path).ok() == self.identity)
             }
     }
 
     pub(in crate::worktrees) fn contains_receipt_location(&self, dir: &Path) -> bool {
+        self.contains_receipt_location_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_receipt_location_with_source(
+        &self,
+        dir: &Path,
+        source: Option<&Tree>,
+    ) -> bool {
         crate::worktrees::ownership::within(&self.path, dir)
-            && self.layout.live()
+            && self.layout_live_with(source)
             && self.path.to_str().and_then(crate::worktrees::ownership::resolve_directory).as_deref()
                 == Some(&self.path)
             && crate::worktrees::ownership::existing_directory(&self.path).is_some()
+    }
+}
+
+#[cfg(unix)]
+type AdminDirId = (u64, u64);
+#[cfg(windows)]
+type AdminDirId = u64;
+#[cfg(not(any(unix, windows)))]
+type AdminDirId = ();
+
+fn admin_dir_id(meta: &std::fs::Metadata) -> AdminDirId {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.creation_time()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = meta;
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::worktrees::inventory) struct WorktreesAdminSnapshot {
+    dir: PathBuf,
+    entries: Option<Vec<(std::ffi::OsString, Option<AdminDirId>)>>,
+}
+
+impl WorktreesAdminSnapshot {
+    fn read_entries(dir: &Path) -> Option<Vec<(std::ffi::OsString, Option<AdminDirId>)>> {
+        let iter = match std::fs::read_dir(dir) {
+            Ok(iter) => iter,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        let mut out = Vec::new();
+        for entry in iter {
+            let entry = entry.ok()?;
+            let id = entry.metadata().ok().map(|meta| admin_dir_id(&meta));
+            out.push((entry.file_name(), id));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(out)
+    }
+
+    pub(in crate::worktrees::inventory) fn capture(common: &Path) -> Self {
+        let dir = common.join("worktrees");
+        let entries = Self::read_entries(&dir);
+        Self { dir, entries }
+    }
+
+    pub(in crate::worktrees::inventory) fn empty(common: &Path) -> Self {
+        Self { dir: common.join("worktrees"), entries: None }
+    }
+
+    fn changed(&self) -> bool {
+        self.entries.as_ref().is_some_and(|expected| Self::read_entries(&self.dir).is_some_and(|cur| &cur != expected))
     }
 }
 
@@ -350,6 +446,7 @@ pub struct Catalogue {
     by_registered: HashMap<PathBuf, usize>,
     by_slug: HashMap<String, usize>,
     has_projected_link: bool,
+    worktrees_admin: Option<WorktreesAdminSnapshot>,
 }
 
 impl Catalogue {
@@ -372,7 +469,32 @@ impl Catalogue {
                 has_projected_link = true;
             }
         }
-        Self { project, trees, parent, main, observation, by_path, by_registered, by_slug, has_projected_link }
+        Self {
+            project,
+            trees,
+            parent,
+            main,
+            observation,
+            by_path,
+            by_registered,
+            by_slug,
+            has_projected_link,
+            worktrees_admin: None,
+        }
+    }
+
+    pub(in crate::worktrees::inventory) fn with_worktrees_admin(mut self, snapshot: WorktreesAdminSnapshot) -> Self {
+        self.worktrees_admin = Some(snapshot);
+        self
+    }
+
+    pub(crate) fn worktrees_admin_changed(&self) -> bool {
+        self.worktrees_admin.as_ref().is_some_and(WorktreesAdminSnapshot::changed)
+    }
+
+    pub(in crate::worktrees::inventory) fn cached_hit_valid(&self, opened: &Path, check_admin: bool) -> (bool, bool) {
+        let live = self.root_live_for(opened);
+        (live, live && check_admin && self.worktrees_admin_changed())
     }
 
     pub fn get(&self, slug: &str) -> Result<&Tree, Error> {
@@ -413,6 +535,7 @@ impl Catalogue {
 
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
     /// from a registered tree whose live physical/identity/Git-layout check failed (`Err(())`).
+    #[cfg(test)]
     pub(crate) fn classify_directory(&self, dir: &str) -> Result<Option<&Tree>, ()> {
         let dir = crate::fs_util::paths::normalize_git_output(dir);
         if !crate::fs_util::paths::admits_for(Path::new(""), &self.main, dir.as_ref()) {

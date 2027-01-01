@@ -197,7 +197,7 @@ fn is_per_user_appimage_copy(target: &Path, xdg_data_home: Option<&OsStr>, home:
     canonical_target == legacy_bin || dunce::canonicalize(&legacy_bin).is_ok_and(|c| c == canonical_target)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn needs_stage_lock(exe: &Path, appdir: Option<&OsStr>, xdg: Option<&OsStr>, home: Option<&OsStr>) -> bool {
     is_appimage_exe(exe, appdir)
         || is_staged_exe(exe, xdg, home)

@@ -29,17 +29,26 @@ async fn new_file(dir: &Path, filter_flags: &[String], p: &str) -> Result<Counts
 }
 
 pub fn mime(p: &str) -> Option<&'static str> {
-    Some(match p.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "bmp" => "image/bmp",
-        "ico" => "image/x-icon",
-        "svg" => "image/svg+xml",
-        _ => return None,
-    })
+    let ext = p.rsplit('.').next()?;
+    if ext.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        Some("image/jpeg")
+    } else if ext.eq_ignore_ascii_case("gif") {
+        Some("image/gif")
+    } else if ext.eq_ignore_ascii_case("webp") {
+        Some("image/webp")
+    } else if ext.eq_ignore_ascii_case("avif") {
+        Some("image/avif")
+    } else if ext.eq_ignore_ascii_case("bmp") {
+        Some("image/bmp")
+    } else if ext.eq_ignore_ascii_case("ico") {
+        Some("image/x-icon")
+    } else if ext.eq_ignore_ascii_case("svg") {
+        Some("image/svg+xml")
+    } else {
+        None
+    }
 }
 
 async fn blob(dir: &Path, revision: &str, max: usize) -> Result<Option<Side>, Error> {

@@ -41,7 +41,7 @@ impl Http {
         reader.online(true);
         reader
     }
-    pub async fn body(&self, path: &str, contents: &str) -> Body {
+    async fn request(&self, route: &str, path: &str) -> (TcpStream, String) {
         let (socket, _) = wait(self.listener.accept()).await.unwrap();
         let mut request = Vec::new();
         while !request.ends_with(b"\r\n\r\n") {
@@ -56,9 +56,36 @@ impl Http {
             assert!(request.len() <= 8192);
         }
         let request = String::from_utf8(request).unwrap();
-        assert!(request.starts_with("GET /api/workspaces/owned/files/preview?"));
+        assert!(request.starts_with(&format!("GET /api/workspaces/owned/files/{route}?")));
         assert!(request.contains(&format!("path={path}")));
         assert!(request.contains("directory=%2Fprivate"));
+        (socket, request)
+    }
+    pub async fn respond_media(&self, version: &str) {
+        self.media(version, false).await;
+    }
+    pub async fn media(&self, version: &str, conditional: bool) -> bool {
+        let (socket, request) = self.request("media", "clip.mp4").await;
+        if conditional
+            && request
+                .to_ascii_lowercase()
+                .contains(&format!("\r\nif-none-match: \"{version}\"\r\n"))
+        {
+            write(
+                &socket,
+                b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+            return false;
+        }
+        let reply = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/4\r\nETag: \"{version}\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nclip"
+        );
+        write(&socket, reply.as_bytes()).await;
+        true
+    }
+    pub async fn body(&self, path: &str, contents: &str) -> Body {
+        let (socket, _) = self.request("preview", path).await;
         let body = serde_json::to_vec(
             &serde_json::json!({"workspaceId":"owned","relativePath":path,
             "encoding":"base64","contents":contents,"version":"v1"}),

@@ -1,12 +1,15 @@
 import { computeAccessibleName, computeAccessibleDescription, getRole, isSubtreeInaccessible } from "dom-accessibility-api"
 import { readCalls } from "./calls.generated"
+import { NOT_TEXT, VALUE_TYPES } from "../field-types"
 import type { SemanticNode, PageOperation } from "../protocol"
 import { shadowRoot } from "./shadow"
 import { geometry, scrollIntoView, hitTest, activeElement, GeometryUnsupportedError } from "./geometry"
+import { pointer, wheel, type Pointing } from "./pointer"
 
 type State = {
   document: Document; token: string; next: number; ids: WeakMap<Node,number>; nodes: Map<number,WeakRef<Node>>
-  handles: Map<number,WeakRef<Node>>
+  handles: Map<number,WeakRef<Node>>; pointing: Pointing
+  prepared?: { handle: string; clear: boolean }
   observers: Set<{observer: MutationObserver; root: WeakRef<Node>}>; observed: WeakSet<Node>
   roots: WeakMap<Element,WeakRef<ShadowRoot>>
   hides: WeakMap<Document,()=>void>
@@ -16,7 +19,7 @@ const TREE_BYTES = 8 * 1024 * 1024
 const KEY = "__codenomadWebkitReadV1"
 const token = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 const globalState = globalThis as typeof globalThis & { [KEY]?: State }
-function makeState(): State { return {document,token:token(),next:0,ids:new WeakMap(),nodes:new Map(),handles:new Map(),observers:new Set(),observed:new WeakSet(),roots:new WeakMap(),hides:new WeakMap()} }
+function makeState(): State { return {document,token:token(),next:0,ids:new WeakMap(),nodes:new Map(),handles:new Map(),pointing:{over:[]},observers:new Set(),observed:new WeakSet(),roots:new WeakMap(),hides:new WeakMap()} }
 function parent(node: Node): Node | null {
   if (node.nodeType === 9) { try { return (node as Document).defaultView?.frameElement ?? null } catch { return null } }
   return (node as Element).assignedSlot ?? node.parentNode ?? (node.nodeType === 11 ? (node as ShadowRoot).host : null)
@@ -274,14 +277,75 @@ function semanticTree(state: State,index: State["nodes"]): SemanticNode[] {
   return nodes
 }
 
+function editableRange(field: HTMLElement) {
+  const doc = field.ownerDocument, selection = doc.getSelection(), root = field.getRootNode()
+  if (!selection?.rangeCount) return
+  // WebKit can report a shadow selection on the host in the outer document.
+  if (root instanceof doc.defaultView!.ShadowRoot && selection.getComposedRanges)
+    return selection.getComposedRanges({ shadowRoots: [root] })[0]
+  return selection.getRangeAt(0)
+}
+
+// A blur, field replacement or frame swap can move input elsewhere after `prepare`.
+function editText(state: State, prepared: State["prepared"], handle: string | undefined, text?: string) {
+  const node = handle && fromHandle(state, handle)
+  if (!node || node.nodeType !== 1) return { exception: "codenomad:gone" }
+  const field = node as HTMLElement
+  const doc = field.ownerDocument
+  const active = activeElement(state.roots)
+  if (field.matches(":disabled")) return { exception: "codenomad:disabled" }
+  if (field instanceof doc.defaultView!.HTMLInputElement && (NOT_TEXT.includes(field.type) || VALUE_TYPES.includes(field.type)))
+    return { exception: "codenomad:not-text" }
+  if (field.matches("input[readonly],textarea[readonly]")) return { exception: "codenomad:readonly" }
+  const control = field instanceof doc.defaultView!.HTMLInputElement || field instanceof doc.defaultView!.HTMLTextAreaElement
+  if (control ? active !== field : !field.isContentEditable || !(active instanceof doc.defaultView!.HTMLElement)
+      || !active.isContentEditable || !active.contains(field))
+    return { exception: "codenomad:unfocusable" }
+
+  // AppKit can discard the selection while returning the keyboard to the composer.
+  // Repair only the range of the field that still owns DOM focus.
+  const command = text === undefined ? "delete" : "insertText"
+  let range = control ? undefined : editableRange(field)
+  const inside = () => range && field.contains(range.startContainer) && field.contains(range.endContainer)
+  if (range && !inside()) return { exception: "codenomad:unfocusable" }
+  if (prepared && prepared.handle === handle) {
+    const end = control ? field.value.length : field.childNodes.length
+    const start = prepared.clear ? 0 : end
+    // Email and number fields expose null offsets, so select again before replacing.
+    const lost = control
+      ? field.selectionStart !== start || field.selectionEnd !== end
+      : range?.startContainer !== field || range.endContainer !== field || range.startOffset !== start || range.endOffset !== end
+    if (lost || !doc.queryCommandEnabled(command)) {
+      try {
+        if (readCalls.prepare.call(field, prepared.clear) !== "insert") return { exception: "codenomad:not-text" }
+      } catch (error) { return { exception: String(error) } }
+      if (!live(field) || activeElement(state.roots) !== active) return { exception: "codenomad:unfocusable" }
+      if (!control) range = editableRange(field)
+    }
+  }
+  if (!control && !inside()) return { exception: "codenomad:unfocusable" }
+  // Use the editing command so WebKit applies the selection and updates undo and input events.
+  if (text === undefined)
+    return doc.execCommand("delete") ? { value: null } : { exception: "codenomad:delete-refused" }
+  return doc.execCommand("insertText", false, text) ? {} : { exception: "codenomad:insert-refused" }
+}
+
 export function read(operation: PageOperation & {expectedDocument?: string}): {document: string; result: Record<string,unknown>} {
   if (globalState[KEY]?.document !== document) {
     globalState[KEY]=makeState()
   }
   const state=globalState[KEY]!
   watch(state,document); flush(state)
-  if (("node" in operation || operation.expectedDocument !== undefined) && operation.expectedDocument !== state.token)
-    return {document:state.token,result:{}}
+  const prepared = state.prepared
+  state.prepared = undefined
+  // Input acts like a node operation: it needs its document's proof, and says when nothing was dispatched.
+  const input = operation.op === "pointer" || operation.op === "wheel"
+  if (("node" in operation || input || operation.expectedDocument !== undefined) && operation.expectedDocument !== state.token)
+    return {document:state.token,result:input ? {refused:true} : {}}
+  if (operation.op === "call" && operation.function === "input-acceptance") {
+    state.prepared = prepared
+    return { document: state.token, result: { value: { inputDelayMs: 0 } } }
+  }
   let result: Record<string,unknown>
   try { switch (operation.op) {
     case "tree": {
@@ -296,18 +360,21 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       break
     }
     case "checkpoint": result={}; break
+    case "insert-text": result=editText(state, prepared, operation.handle, operation.text); break
     case "release-handles": state.handles.clear(); result={}; break
     case "resolve": { const node=lookup(state,operation.node); result=node ? {handle:handle(state,node)} : {}; break }
     case "viewport": result={width:innerWidth,height:innerHeight}; break
     case "geometry": {const node=lookup(state,operation.node);result=node ? {quads:geometry(node)} : {};break}
     case "scroll-into-view": {const node=lookup(state,operation.node);if(node)scrollIntoView(node);result={};break}
-    case "hit-test": {const node=hitTest(operation.x,operation.y,state.roots);result=node ? {node:id(state,node)} : {};break}
+    case "hit-test": {const hit=hitTest(operation.x,operation.y,state.roots);result=hit ? {node:id(state,hit.target)} : {};break}
+    case "pointer": pointer(state.pointing,operation.event,state.roots); result={}; break
+    case "wheel": wheel(operation.event,state.roots); result={}; break
     case "call": {
+      if (operation.function === "delete-selection") { result=editText(state, prepared, operation.handle); break }
       if (operation.function === "document-root" || operation.function === "active-element") {
         const node=operation.function === "document-root" ? document.documentElement : activeElement(state.roots)
         result=node ? {handle:handle(state,node)} : {}; break
       }
-      if (operation.function === "input-acceptance") { result={value:{inputDelayMs:0}}; break }
       if (!Object.hasOwn(readCalls,operation.function)) { result={error:{code:"unsupported",driver:"webkit",operation:`call:${operation.function}`}}; break }
       const node=operation.handle ? fromHandle(state,operation.handle) : undefined
       if (!node) { result={exception:"codenomad:gone"}; break }
@@ -327,6 +394,8 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       try {
         const args=operation.args.map(arg=>arg && typeof arg === "object" && Object.hasOwn(arg,"handle") ? fromHandle(state,(arg as {handle:string}).handle) : arg)
         const value=readCalls[operation.function as keyof typeof readCalls].call(node,...args)
+        if (operation.function === "prepare" && value === "insert" && operation.handle)
+          state.prepared = { handle: operation.handle, clear: args[0] === true }
         result=operation.function === "field" ? {handle:handle(state,value as Node)} : {value}
       } catch (error) { result={exception:String(error)} }
       break

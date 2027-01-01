@@ -415,7 +415,7 @@ pub fn field_unanswerable_budgeted(
                 let options = normalized_options(field);
                 let valid_count = options
                     .iter()
-                    .filter(|opt| opt.value.encode_utf16().count() <= 20_000)
+                    .filter(|opt| codenomad_client::within_utf16_units(opt.value, 20_000))
                     .count() as u64;
                 if min_needed <= valid_count.min(max_allowed) {
                     return false;
@@ -428,7 +428,7 @@ pub fn field_unanswerable_budgeted(
                         && count <= max_allowed
                         && arr.iter().all(|entry| {
                             entry.as_str().is_some_and(|s| {
-                                s.encode_utf16().count() <= 20_000
+                                codenomad_client::within_utf16_units(s, 20_000)
                                     && options.iter().any(|opt| opt.value == s)
                             })
                         })

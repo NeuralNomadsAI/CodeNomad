@@ -29,22 +29,23 @@ struct Stamp {
     receipts: i64,
 }
 
+// `storageKey("pruning/receipt/")` of the bundled `codenomad` plugin. The rest of a key is
+// a hash, so a prune of any conversation counts here.
+pub(super) const PRUNING_RECEIPT_START: &str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/";
+pub(super) const PRUNING_RECEIPT_END: &str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt0";
+
 impl Stamp {
     /// `None` when this database cannot prove anything, so nothing may be kept.
     fn read(conn: &Connection, session: &str) -> Option<Self> {
         let number = |sql: &str, args: &[&str]| {
             conn.prepare(sql).ok()?.query_row(rusqlite::params_from_iter(args), |r| r.get::<_, i64>(0)).ok()
         };
-        // `storageKey("pruning/receipt/")` of the bundled `codenomad` plugin. The rest of a key is
-        // a hash, so a prune of any conversation counts here.
-        let plugin: String = "codenomad".chars().map(|c| format!("{:04x}", c as u32)).collect();
-        let receipts = format!("plugin:{plugin}:pruning/receipt");
         Some(Self {
             events: number("SELECT seq FROM event_sequence WHERE aggregate_id=?", &[session])?,
             newest: number("SELECT coalesce(max(seq),-1) FROM session_message WHERE session_id=?", &[session])?,
             receipts: number(
                 "SELECT count(*) FROM kv WHERE key>=? AND key<?",
-                &[&format!("{receipts}/"), &format!("{receipts}0")],
+                &[PRUNING_RECEIPT_START, PRUNING_RECEIPT_END],
             )?,
         })
     }

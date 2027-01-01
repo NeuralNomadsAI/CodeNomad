@@ -58,16 +58,14 @@ fn native_flush_drains_more_than_eight_queued_missions_defaults_edits() {
         tick(&mut rt);
 
         // Start 1st Role edit and hold its PATCH open, then queue 9 more toggles (10 total = 20 ops).
-        let role_exec = |agent: &str| {
-            Some(codenomad_client::settings::missions::MissionExecution {
-                agent: Some(agent.into()),
-                model: None,
-            })
+        let role_exec = |agent: &str| codenomad_client::settings::missions::ExecutionChoice {
+            agent: codenomad_client::settings::missions::FieldChoice::Value(agent.into()),
+            ..Default::default()
         };
         shared.borrow_mut().missions.queue_role_edit(
             codenomad_client::settings::missions::MissionDefaultScope::All,
             "coordinator",
-            None,
+            codenomad_client::settings::missions::ExecutionChoice::default(),
             role_exec("agent-0"),
         );
         let first_patch = next_request(&listener, &mut rt).await;
@@ -177,11 +175,11 @@ fn reset_profiles_works_without_project_and_succeeds_after_inflight_role_patch()
         shared.borrow_mut().missions.queue_role_edit(
             codenomad_client::settings::missions::MissionDefaultScope::All,
             "specialist",
-            None,
-            Some(codenomad_client::settings::missions::MissionExecution {
-                agent: Some("worker".into()),
-                model: None,
-            }),
+            codenomad_client::settings::missions::ExecutionChoice::default(),
+            codenomad_client::settings::missions::ExecutionChoice {
+                agent: codenomad_client::settings::missions::FieldChoice::Value("worker".into()),
+                ..Default::default()
+            },
         );
         let role_patch = next_request(&listener, &mut rt).await;
         assert_eq!(

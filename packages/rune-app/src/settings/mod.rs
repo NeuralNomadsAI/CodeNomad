@@ -79,21 +79,24 @@ pub(crate) use accessors::{
     icon_session_status, invalidate_device_requests, invalidate_discord_status,
     invalidate_project_visibility, invalidate_slack_status, invalidate_telegram_status,
     is_model_visible, keep_unseen_subagent_idle_status, match_shortcut, message_usage_visibility,
-    multi_backend, queues_follow_ups, recent_models, remote_servers_snapshot,
-    scroll_controls_in_timeline_corner, show_prompt_voice_input,
+    mission_preferences_snapshot, multi_backend, queues_follow_ups, recent_models,
+    remote_servers_snapshot, scroll_controls_in_timeline_corner, session_sort,
+    set_composer_voice_mode, set_session_sort, show_prompt_voice_input,
     show_provider_usage_credit_balance, show_timeline, speech_playback_mode, speech_tts_format,
-    state_loaded, stop_confirming_mission_delete, transcript_mode, transcript_visibility_mask,
-    window_filter_header,
+    state_loaded, stop_confirming_mission_delete, take_saved_composer_voice_mode_change,
+    timeline_mask, transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(test)]
-pub(crate) use accessors::{set_model_favorites_only, toggle_favorite_model};
+pub(crate) use accessors::{composer_voice_mode, set_model_favorites_only, toggle_favorite_model};
 #[cfg(mobile)]
 use android_unconfirmed::sync_android_unconfirmed;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use appearance::effective_contrast;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use appearance::render_with;
-pub(crate) use appearance::{app_dark, app_locale, render, selected_locale};
+pub(crate) use appearance::{
+    app_dark, app_locale, limit_blank, render, render_with_toasts, selected_locale,
+};
 #[cfg(test)]
 pub(crate) use connection::connection_event;
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,7 +109,8 @@ pub(crate) use connection::{
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use connection::{provider_changed, provider_stopped};
 pub(crate) use delivery::{
-    ConfirmedRoute, Delivery, NotificationTarget, notification_route, system_notification,
+    ConfirmedRoute, Delivery, NotificationTarget, direct_notification_route, notification_route,
+    system_notification,
 };
 #[cfg(test)]
 pub(crate) use delivery::{
@@ -124,8 +128,8 @@ pub(crate) use fixtures::preferences_requested;
 #[cfg(test)]
 pub(crate) use fixtures::{
     fixture_appearance, fixture_backend, fixture_config_doc, fixture_message_usage,
-    fixture_model_preferences, fixture_refreshing, fixture_settings, fixture_shortcuts,
-    fixture_state, has_window,
+    fixture_model_preferences, fixture_refreshing, fixture_set_timeline_visibility,
+    fixture_settings, fixture_shortcuts, fixture_state, has_window,
 };
 pub(crate) use opencode::{Restart, Restarted, Service, read_service};
 pub(crate) use poll::poll;
@@ -160,7 +164,11 @@ pub(crate) use speech::{
     engine_change_epoch as voice_engine_change_epoch, has_local_live_voice_consent,
     read_local_conversation_engine, remember_local_live_voice_consent,
 };
-pub(crate) use transcript_preset::Row as TranscriptRow;
+#[cfg(test)]
+pub(crate) use transcript_preset::timeline_mask as timeline_mask_of;
+pub(crate) use transcript_preset::{
+    Row as TranscriptRow, TIMELINE_ALL_VISIBLE_MASK, timeline_mask_visible,
+};
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use view::automation_window_fixture;
 #[cfg(all(feature = "test-support", not(any(target_arch = "wasm32", mobile))))]
@@ -195,6 +203,47 @@ pub(crate) fn invalidate_direct_thread(
         .shared
         .borrow_mut()
         .invalidate_direct_thread(source, thread_id);
+}
+
+/// The person may be back from the system's permission dialog or settings.
+#[cfg(mobile)]
+pub(crate) fn invalidate_mobile_notification_permission(s: &mut State) {
+    s.settings.web.invalidate_mobile_notification_permission();
+}
+
+/// Whether Web Push already alerts this browser about Direct messages.
+/// Returns `None` while the browser's initial Web Push status is still loading.
+pub(crate) fn web_push_direct_status(s: &State, backend: &crate::backend::Backend) -> Option<bool> {
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
+    {
+        if s.screen
+            .launcher()
+            .and_then(|l| l.host())
+            .is_some_and(|host| !host.client.same_connection(&backend.client))
+        {
+            return Some(false);
+        }
+        s.settings.web.push_direct_status(backend)
+    }
+    #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
+    {
+        let _ = (s, backend);
+        Some(false)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn set_web_push_direct_probe_for_test(
+    s: &mut State,
+    bound: Option<crate::backend::Backend>,
+    status: Option<codenomad_client::push::PushStatus>,
+    browser_subscribed: bool,
+    dirty: bool,
+    error: Option<&'static str>,
+) {
+    s.settings
+        .web
+        .set_push_direct_probe_for_test(bound, status, browser_subscribed, dirty, error);
 }
 
 #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -232,7 +281,6 @@ pub(crate) struct Hooks {
     pub(crate) refresh_chat_for_filter_change: fn(&mut State),
     pub(crate) unbind_pictures_for_connection:
         fn(&mut State, &codenomad_client::http::Http) -> bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) forget_saved_transcripts: fn(&mut State, bool),
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) expire_direct_authentication:
@@ -273,10 +321,14 @@ pub(crate) struct Host {
     #[cfg(target_arch = "wasm32")]
     last_contrast: bool,
     last_display: Option<([&'static str; 3], String, String, bool, bool, bool)>,
+    /// See `appearance::limit_blank`.
+    blank: appearance::Blank,
     last_fonts: Option<(String, String)>,
     last_revision: u64,
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
+    last_timeline_mask: Option<u32>,
     last_window_filter: Option<Option<String>>,
+    last_composer_voice_mode: Option<&'static str>,
     transcript_filters: transcript_filters::Filters,
     memory_cleanup: Option<memory::cleanup::Run>,
     workspace_suspended: u8,
@@ -305,10 +357,13 @@ impl Host {
             #[cfg(target_arch = "wasm32")]
             last_contrast: false,
             last_display: None,
+            blank: Default::default(),
             last_fonts: None,
             last_revision: 0,
             last_transcript: None,
+            last_timeline_mask: None,
             last_window_filter: None,
+            last_composer_voice_mode: None,
             transcript_filters: Default::default(),
             memory_cleanup: None,
             workspace_suspended: 0,

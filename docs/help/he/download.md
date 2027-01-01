@@ -18,7 +18,7 @@
 | Android 8.0 ‏(API 26) ואילך | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [אפליקציית Android](mobile.md#android-app). |
 | iPhone ו־iPad | [הגרסה העדכנית](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | קובץ לא חתום `CodeNomad-ios-<version>-unsigned.ipa`; ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
 
-גרסאות שולחן העבודה כוללות את האפליקציה המקורית, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך האפליקציה וללא צורך ב־Node.js או ב־npm. סוכנים יכולים לפתוח ולקרוא עמודי ווב בתצוגות המקדימות בכל מערכת; [לחיצה, הקלדה וצילומי מסך](browser-sidecars.md#signins-automation) דורשים Windows. ב־Linux, תצוגות מקדימות מוטמעות דורשות חלון X11; חלונות Wayland מקוריים אינם נתמכים. [פרטי פלטפורמות](install.md#desktop-downloads).
+גרסאות שולחן העבודה כוללות את האפליקציה המקורית, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך האפליקציה וללא צורך ב־Node.js או ב־npm. ב־Linux התצוגה המקדימה המוטמעת דורשת חלון X11 או XWayland. ראו [מה הסוכנים יכולים לעשות בתצוגה המקדימה](browser-sidecars.md#signins-automation) ו[פרטים לפי פלטפורמה](install.md#desktop-downloads).
 
 ## שרת Rust עצמאי {#standalone-server}
 

@@ -45,7 +45,7 @@ fn assert_shown(rt: &mut Runtime<State>, higher_up: bool, step: &str) {
         rt.find("history-loading-skeleton").is_none(),
         "{step}: the copy was replaced by the loading state"
     );
-    let screen = rt.accessibility_json().to_string();
+    let screen = super::texts(rt);
     assert!(
         screen.contains("warm user turn") || screen.contains("warm assistant reply"),
         "{step}: the screen lost the conversation"
@@ -235,7 +235,7 @@ fn copy_older_than_the_undo(from_disk: bool) {
         for _ in 0..20 {
             frame(&mut rt, start).await;
         }
-        let screen = rt.accessibility_json().to_string();
+        let screen = super::texts(&rt);
         assert!(
             !screen.contains("warm user turn") && !screen.contains("warm assistant reply"),
             "undone messages are shown"
@@ -402,7 +402,7 @@ fn saved_copy_and_a_listed_undo(copy: Copy, saved_under_it: bool) {
         *gates.window.lock().unwrap() = Some(window_gate);
         *gates.fast_tail.lock().unwrap() = Some(tail_gate);
         let assert_cut = |rt: &mut Runtime<State>, painted: bool| {
-            let screen = rt.accessibility_json().to_string();
+            let screen = super::texts(rt);
             assert_eq!(screen.contains("reply 19"), painted, "the copy on screen");
             assert!(
                 ["user turn 20", "reply 21", "user turn 22", "reply 23"]
@@ -464,7 +464,7 @@ fn last_messages_painted_before_the_session_read_are_cut_at_the_listed_undo() {
             frame(&mut rt, start).await;
         }
         rt.frame(1.0 / 60.0);
-        let screen = rt.accessibility_json().to_string();
+        let screen = super::texts(&rt);
         assert!(
             screen.contains("reply 29"),
             "the last messages are not shown"

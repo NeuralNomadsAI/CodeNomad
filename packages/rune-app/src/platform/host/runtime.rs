@@ -13,8 +13,11 @@ use std::{
 
 pub(crate) const RUNTIME_FILE: &str = "runtime.json";
 pub(crate) const LOCK_FILE: &str = "server.lock";
+pub(crate) const STOP_FILE: &str = "stop-request";
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
+/// Servers up to 2.1.2 put the release notes of the offered update in `/api/meta`.
+const MAX_META_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const EXPECTED_SERVER_HEADER: &str = "X-CodeNomad-Expected-Server-Id";
 
@@ -241,7 +244,7 @@ pub(crate) fn probe_meta_server_id(port: u16, cookie_pair: &str) -> Option<Optio
          Cookie: {cookie_pair}\r\n\
          Connection: close\r\n\r\n"
     );
-    let response = loopback_http_exchange_capped(port, req.as_bytes(), 64 * 1024)?;
+    let response = loopback_http_exchange_capped(port, req.as_bytes(), MAX_META_RESPONSE_BYTES)?;
     if !http_status_ok(&response) {
         return None;
     }
@@ -298,35 +301,27 @@ pub(crate) fn exchange_attach_token(
 }
 
 /// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
-/// `POST /api/host/shutdown`, with `session_cookie` or else a session opened by its `attachToken`, and
-/// waits up to `grace` for exit.
-pub(crate) fn request_graceful_shutdown_with_cookie(
-    data_dir: &Path,
-    session_cookie: Option<&str>,
-    grace: Duration,
-) -> bool {
+/// `POST /api/host/shutdown` and waits up to `grace` for `runtime.json` removal and `server.lock`
+/// release. Returns `true` when no daemon remains active for `data_dir`.
+pub(crate) fn request_graceful_shutdown(data_dir: &Path, grace: Duration) -> bool {
     let Some(record) = read_verified(data_dir) else {
         return !is_server_lock_held(data_dir);
     };
     let expected_id = record.server_id.as_deref();
-    let sent = session_cookie
-        .filter(|c| !c.is_empty())
-        .is_some_and(|cookie| post_host_shutdown(record.port, cookie, expected_id))
-        || record
-            .attach_token
-            .as_deref()
-            .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
-    if !sent {
-        return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
+    let sent = record
+        .attach_token
+        .as_deref()
+        .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
+    let stopped = if sent {
+        wait_for_daemon_exit(data_dir, grace)
+    } else {
+        !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir)
+    };
+    if !stopped {
+        // A server too hung to answer reads this on a thread of its own (server-rs `host/daemon.rs`).
+        let _ = fs::write(data_dir.join(STOP_FILE), &record.start_id);
     }
-    wait_for_daemon_exit(data_dir, grace)
-}
-
-/// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
-/// `POST /api/host/shutdown` and waits up to `grace` for `runtime.json` removal and `server.lock`
-/// release. Returns `true` when no daemon remains active for `data_dir`.
-pub(crate) fn request_graceful_shutdown(data_dir: &Path, grace: Duration) -> bool {
-    request_graceful_shutdown_with_cookie(data_dir, None, grace)
+    stopped
 }
 
 fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {
@@ -378,7 +373,10 @@ fn decode_http_body(response: &str) -> Option<String> {
     let chunked = headers.lines().skip(1).any(|line| {
         line.split_once(':').is_some_and(|(name, value)| {
             name.trim().eq_ignore_ascii_case("transfer-encoding")
-                && value.to_ascii_lowercase().contains("chunked")
+                && value
+                    .as_bytes()
+                    .windows(7)
+                    .any(|w| w.eq_ignore_ascii_case(b"chunked"))
         })
     });
     if !chunked {
@@ -568,6 +566,31 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_answers_nothing_finds_the_stop_in_a_file() {
+        let dir = temp_dir("stop-file");
+        // Connections are queued and never answered, as by a hung server.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": "start-hung",
+            "url": format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
+            "serverId": "srv",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": "tok"
+        });
+        fs::write(dir.join(RUNTIME_FILE), serde_json::to_vec(&record).unwrap()).unwrap();
+
+        assert!(!request_graceful_shutdown(&dir, Duration::ZERO));
+        assert_eq!(
+            fs::read_to_string(dir.join(STOP_FILE)).unwrap(),
+            "start-hung"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn probe_auth_status_verifies_expected_server_id_and_chunked_body() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -623,6 +646,31 @@ mod tests {
             Some(Some("srv-99".to_owned()))
         );
         assert_eq!(probe_meta_server_id(port, "codenomad_session=bad"), None);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn probe_meta_server_id_accepts_long_release_notes() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).unwrap();
+            let body = serde_json::json!({
+                "serverId": "srv-notes",
+                "update": { "notes": "n".repeat(512 * 1024) }
+            })
+            .to_string();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body.as_bytes()).unwrap();
+        });
+
+        assert_eq!(
+            probe_meta_server_id(port, "codenomad_session=tok"),
+            Some(Some("srv-notes".to_owned()))
+        );
         server.join().unwrap();
     }
 

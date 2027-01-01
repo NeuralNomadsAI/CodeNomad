@@ -102,6 +102,10 @@ pub(crate) fn show_timeline(s: &State) -> bool {
     s.settings.shared.borrow().show_timeline()
 }
 
+pub(crate) fn timeline_mask(s: &State) -> u32 {
+    s.settings.shared.borrow().timeline_mask()
+}
+
 pub(crate) fn scroll_controls_in_timeline_corner(s: &State) -> bool {
     s.settings
         .shared
@@ -118,6 +122,15 @@ pub(crate) fn toggle_message_timeline(s: &State) -> bool {
     };
     prefs.set_general_toggle(GeneralToggle::MessageTimeline, !current);
     true
+}
+
+/// Current `missionDeleteSessions` and `missionProfileDefaults` snapshot from `Owner::Config`.
+pub(crate) fn mission_preferences_snapshot(
+    s: &State,
+) -> Option<codenomad_client::missions::MissionPreferencesSnapshot> {
+    let prefs = s.settings.shared.borrow();
+    let doc = prefs.saved(codenomad_client::settings::Owner::Config)?;
+    Some(codenomad_client::missions::MissionPreferencesSnapshot::from_ui_config(doc))
 }
 
 /// Whether deleting a Mission asks first (`confirmMissionDelete`, on until confirmed off).
@@ -327,6 +340,40 @@ pub(crate) fn refresh(s: &State) {
 
 pub(crate) fn queues_follow_ups(s: &State) -> bool {
     s.settings.shared.borrow().queues_follow_ups()
+}
+
+pub(crate) fn session_sort(s: &State) -> &'static str {
+    match s.settings.shared.borrow().session_sort() {
+        Some("created") => "created",
+        Some("name") => "name",
+        Some("worktree") => "worktree",
+        _ => "activity",
+    }
+}
+
+pub(crate) fn set_session_sort(s: &mut State, sort: &'static str) {
+    s.settings.shared.borrow_mut().set_session_sort(sort);
+}
+
+#[cfg(test)]
+pub(crate) fn composer_voice_mode(s: &State) -> Option<&'static str> {
+    s.settings.shared.borrow().composer_voice_mode()
+}
+
+pub(crate) fn take_saved_composer_voice_mode_change(s: &mut State) -> Option<&'static str> {
+    let prefs = s.settings.shared.borrow();
+    let saved = prefs.saved_composer_voice_mode();
+    if saved == s.settings.last_composer_voice_mode {
+        return None;
+    }
+    let pending = prefs.composer_voice_mode_pending();
+    drop(prefs);
+    s.settings.last_composer_voice_mode = saved;
+    (!pending).then_some(saved).flatten()
+}
+
+pub(crate) fn set_composer_voice_mode(s: &mut State, mode: &'static str) {
+    s.settings.shared.borrow_mut().set_composer_voice_mode(mode);
 }
 
 pub(crate) fn auto_expand_active_subsessions(s: &State) -> bool {

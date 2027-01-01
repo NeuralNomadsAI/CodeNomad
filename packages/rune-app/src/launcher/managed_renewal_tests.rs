@@ -54,6 +54,10 @@ async fn spawn_renewal_server(
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let first_line = req.lines().next().unwrap_or("");
                 let path = first_line.split_whitespace().nth(1).unwrap_or("");
+                // Answered at once, an opening could end before the test sees it pending.
+                if first_line.starts_with("POST /api/workspaces") {
+                    std::future::pending::<()>().await;
+                }
                 let authorized = req.lines().any(|line| {
                     line.to_ascii_lowercase()
                         .contains(&format!("cookie: {valid_cookie}"))

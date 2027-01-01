@@ -48,22 +48,23 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         super::talk::end(s);
-        let local = s.screen.launcher().is_some_and(|l| l.local_connection());
-        let former = s.shell.direct.bound.as_ref();
-        if local
-            && former
-                .zip(current.as_ref())
-                .is_some_and(|(a, b)| a.same_server(b))
-        {
+        let same_server = s
+            .shell
+            .direct
+            .bound
+            .as_ref()
+            .zip(current.as_ref())
+            .is_some_and(|(a, b)| a.same_server(b));
+        if same_server {
             s.shell.direct.renew_backend(current.clone());
         } else {
             s.shell.direct.reset_for_backend(current.clone());
+            s.direct_call.clear_memory();
         }
         s.direct_call.dismiss();
         changed = true;
     }
 
-    changed |= super::talk::poll(s, tx);
     changed |= super::call::poll(s);
     changed |= super::files::poll(s);
     changed |= super::images::poll(s);
@@ -88,6 +89,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.prune_to_live_threads();
                 s.shell.direct.list_loaded = true;
                 s.shell.direct.list_error = false;
+                s.shell.direct.alerts.listed = Some(generation);
                 changed = true;
             }
             Ok(Err(err)) if flight.generation == generation => {
@@ -249,6 +251,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    changed |= super::talk::poll(s, tx);
     changed |= super::forms::poll(s, current.as_ref());
 
     // 5. Drain completed mark_read mutation (fenced so an older response never clobbers newer messages).
@@ -361,6 +364,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if push_ready {
         changed |= super::push_conversation::follow(s, tx);
     }
+    changed |= super::alerts::poll_taps(s, current.as_ref().filter(|_| push_ready), tx);
 
     // 6. Start coalesced list fetch when dirty and idle, routed through `platform::reads`.
     if s.shell.direct.list_dirty
@@ -508,6 +512,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             wake();
         });
     }
+
+    super::alerts::follow(s, changed);
 
     if changed {
         tx.instant();

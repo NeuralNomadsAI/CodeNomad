@@ -339,8 +339,8 @@ async fn admit_inner(
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
-    // A paired server relays the Rune window that serves the hold.
-    if paired_server && path.starts_with(crate::native_browser::PREFIX) {
+    // A paired device's Rune window serves the hold: a phone's own, or one a paired server relays.
+    if path.starts_with(crate::native_browser::PREFIX) {
         req.extensions_mut().insert(crate::auth::BrowserHoldCaller { local: false });
     }
     if !has_server_header && !paired_server {

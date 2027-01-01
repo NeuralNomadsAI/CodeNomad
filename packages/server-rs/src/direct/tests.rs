@@ -17,7 +17,7 @@ use std::{
     fs,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -30,9 +30,19 @@ pub(super) struct PromptCall {
     pub(super) body: Value,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct BackgroundCall {
+    pub(super) session_id: String,
+    pub(super) directory: Option<String>,
+    pub(super) had_content_type: bool,
+    pub(super) body_empty: bool,
+}
+
 #[derive(Default)]
 pub(super) struct FakeOpenCodeState {
     pub(super) prompts: Mutex<Vec<PromptCall>>,
+    pub(super) backgrounds: Mutex<Vec<BackgroundCall>>,
+    pub(super) background_status: AtomicU16,
     pub(super) env_puts: Mutex<Vec<String>>,
     pub(super) recorded_ids: Mutex<Vec<(String, String)>>,
     pub(super) override_session_dir: Mutex<Option<String>>,
@@ -64,6 +74,7 @@ pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::Pat
     let fake_get = fake.clone();
     let fake_env = fake.clone();
     let fake_post = fake.clone();
+    let fake_bg = fake.clone();
     let (fake_form, fake_reply, fake_cancel) = (fake.clone(), fake.clone(), fake.clone());
     let oc_routes = Router::new()
         .route(
@@ -224,6 +235,27 @@ pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::Pat
                 }
             })
             .layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/session/{id}/background",
+            post(move |Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes| {
+                let fake_bg = fake_bg.clone();
+                async move {
+                    let directory = headers
+                        .get("x-opencode-directory")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| percent_encoding::percent_decode_str(v).decode_utf8().ok())
+                        .map(|s| s.into_owned());
+                    fake_bg.backgrounds.lock().unwrap().push(BackgroundCall {
+                        session_id: id,
+                        directory,
+                        had_content_type: headers.contains_key(header::CONTENT_TYPE),
+                        body_empty: body.is_empty(),
+                    });
+                    let code = fake_bg.background_status.load(Ordering::SeqCst);
+                    Status::from_u16(if code == 0 { 204 } else { code }).unwrap_or(Status::NO_CONTENT)
+                }
+            }),
         );
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -401,11 +433,20 @@ async fn round_trip_publish_reply_and_idempotent_concurrent_retries_deliver_once
     assert_eq!(prompts[0].directory.as_deref(), Some(opened.to_str().unwrap()));
     assert_eq!(prompts[0].body["delivery"], "steer");
     let text = prompts[0].body["text"].as_str().unwrap();
-    assert!(text.contains(&thread_id));
-    assert!(text.contains("[Selected choice: Valider (approve)]"));
-    assert!(text.contains("[Source: workflow_visa:ORI_010_020@v3]"));
-    assert!(text.contains("does not grant permission approval"));
-    assert!(text.ends_with("OK pour moi sur la v3."));
+    assert_eq!(
+        text,
+        format!(
+            "[Direct {thread_id} · reply to {agent_msg_id} · choice: Valider (approve) \
+             · source: workflow_visa:ORI_010_020@v3 · reply in Direct first, before continuing]\n\n\
+             OK pour moi sur la v3."
+        )
+    );
+    let backgrounds = fake.backgrounds.lock().unwrap().clone();
+    assert_eq!(backgrounds.len(), 1, "fresh reply must trigger one /background call across retries");
+    assert_eq!(backgrounds[0].session_id, "ses_orion_a");
+    assert_eq!(backgrounds[0].directory.as_deref(), Some(opened.to_str().unwrap()));
+    assert!(!backgrounds[0].had_content_type);
+    assert!(backgrounds[0].body_empty);
 
     // SSE event emitted.
     let ev = app.events.pop(&sub);
@@ -448,6 +489,7 @@ async fn reconnect_retry_reconciles_recorded_message_without_double_delivery() {
     assert_eq!(b2["deduplicated"], true, "reconciled delivery must report deduplicated=true");
     assert_eq!(b2["thread"]["needsReply"], false, "reconciled delivery clears needsReply");
     assert_eq!(fake.prompts.lock().unwrap().len(), 1, "reconciled message must not be re-posted");
+    assert_eq!(fake.backgrounds.lock().unwrap().len(), 0, "failed or reconciled prompt must not call /background");
 
     // Case 2: upstream fails BEFORE recording -> structured MessageNotFoundError allows one retry with same ID.
     fake.fail_next_prompt_before_record.store(true, Ordering::SeqCst);
@@ -487,6 +529,7 @@ async fn reconnect_retry_reconciles_recorded_message_without_double_delivery() {
     assert_eq!(b4["deduplicated"], false, "fresh retry after confirmed absence is not deduplicated");
     assert_eq!(b4["message"]["delivery"]["opencodeMessageId"], first_oc_id);
     assert_eq!(fake.prompts.lock().unwrap().len(), 3);
+    assert_eq!(fake.backgrounds.lock().unwrap().len(), 1, "only fresh successful POST /prompt calls /background");
     assert_eq!(fake.prompts.lock().unwrap()[1].body["id"], first_oc_id);
     assert_eq!(fake.prompts.lock().unwrap()[2].body["id"], first_oc_id);
 

@@ -167,7 +167,7 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
             }
             Ok(("Input.dispatchKeyEvent", params))
         }
-        PageOp::InsertText { text } => Ok(("Input.insertText", json!({ "text": text }))),
+        PageOp::InsertText { text, .. } => Ok(("Input.insertText", json!({ "text": text }))),
         PageOp::Screenshot => Ok((
             "Page.captureScreenshot",
             json!({ "format": "png", "fromSurface": true }),

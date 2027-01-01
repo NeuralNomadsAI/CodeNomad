@@ -9,7 +9,7 @@ fn canonical_round_trip_keeps_occurrences_and_text_separate() {
     first.workspace_id = Some("workspace-one".into());
     first.active_session_id = Some("ses_same".into());
     first.view = ViewState {
-        right_panel: RightPanelTab::Files,
+        right_panel: Some(RightPanelTab::Files),
         files_mode: Some("changes"),
         selected_mission: None,
         ..ViewState::default()
@@ -25,7 +25,7 @@ fn canonical_round_trip_keeps_occurrences_and_text_separate() {
     let mut second = first.clone();
     second.occurrence = 1;
     second.view = ViewState {
-        right_panel: RightPanelTab::Missions,
+        right_panel: Some(RightPanelTab::Missions),
         files_mode: Some("history"),
         selected_mission: Some("mission-second".into()),
         ..ViewState::default()
@@ -72,13 +72,13 @@ fn canonical_round_trip_keeps_occurrences_and_text_separate() {
 }
 
 #[test]
-fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
-    assert_eq!(RightPanelTab::default(), RightPanelTab::Files);
+fn right_panel_defaults_to_status_workspace_and_honors_explicit_tabs() {
+    assert_eq!(RightPanelTab::default(), RightPanelTab::Status);
     assert_eq!(
         ViewState::default(),
         ViewState {
             restore_parent_session: None,
-            right_panel: RightPanelTab::Files,
+            right_panel: None,
             files_mode: Some("workspace"),
             selected_mission: None,
             preview_open: false,
@@ -93,7 +93,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
         }
     );
 
-    // Default ViewState omits viewState on disk and decodes back to Files/workspace.
+    // Default ViewState omits viewState on disk and decodes back to unset tab / workspace mode.
     let default_tab = workspace();
     let encoded = value(&snapshot(default_tab.clone()));
     assert!(encoded["session"]["tabs"][0].get("viewState").is_none());
@@ -104,7 +104,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
     );
     assert_eq!(from_value(&encoded).unwrap(), snapshot(default_tab.clone()));
 
-    // Empty object and version-1 object without rightPanelTab both decode to Files/workspace.
+    // Empty object and version-1 object without rightPanelTab both decode to unset tab / workspace mode.
     for view_json in [json!({}), json!({"version": 1})] {
         let mut raw = encoded.clone();
         raw["session"]["tabs"][0]["viewState"] = view_json;
@@ -114,7 +114,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
     // Explicit "status", "files", and "missions" are honored and round-trip cleanly.
     let mut status_tab = workspace();
     status_tab.view = ViewState {
-        right_panel: RightPanelTab::Status,
+        right_panel: Some(RightPanelTab::Status),
         files_mode: Some("workspace"),
         selected_mission: None,
         ..ViewState::default()
@@ -128,7 +128,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
 
     let mut files_tab = workspace();
     files_tab.view = ViewState {
-        right_panel: RightPanelTab::Files,
+        right_panel: Some(RightPanelTab::Files),
         files_mode: Some("changes"),
         selected_mission: None,
         ..ViewState::default()
@@ -140,17 +140,23 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
     );
     assert_eq!(from_value(&files_json).unwrap(), snapshot(files_tab));
 
+    let mut files_workspace_tab = workspace();
+    files_workspace_tab.view = ViewState {
+        right_panel: Some(RightPanelTab::Files),
+        files_mode: Some("workspace"),
+        ..ViewState::default()
+    };
     let mut files_null_mode = encoded.clone();
     files_null_mode["session"]["tabs"][0]["viewState"] =
         json!({"version": 1, "rightPanelTab": "files", "filesMode": null});
     assert_eq!(
         from_value(&files_null_mode).unwrap(),
-        snapshot(default_tab.clone())
+        snapshot(files_workspace_tab)
     );
 
     let mut missions_tab = workspace();
     missions_tab.view = ViewState {
-        right_panel: RightPanelTab::Missions,
+        right_panel: Some(RightPanelTab::Missions),
         files_mode: Some("history"),
         selected_mission: Some("mission-alpha".into()),
         ..ViewState::default()
@@ -399,7 +405,6 @@ fn preview_open_and_open_file_round_trip_and_validate() {
         preview_json["session"]["tabs"][0]["viewState"],
         json!({
             "version": 1,
-            "rightPanelTab": "files",
             "filesMode": "workspace",
             "previewOpen": true
         })
@@ -438,7 +443,6 @@ fn preview_open_and_open_file_round_trip_and_validate() {
         full_json["session"]["tabs"][0]["viewState"],
         json!({
             "version": 1,
-            "rightPanelTab": "files",
             "filesMode": "workspace",
             "previewOpen": true,
             "openFile": {

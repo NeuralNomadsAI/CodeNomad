@@ -25,6 +25,9 @@ struct Side {
     rows: Vec<(SelectedRow, bool)>,
     has_more: bool,
     last: Option<SelectedRow>,
+    scanned: usize,
+    /// First kept row past `limit`, set only when stopped by row `limit` (not `max_scan` or EOF).
+    resume_seq: Option<i64>,
 }
 
 pub(super) struct FilterScan<'a> {
@@ -61,6 +64,7 @@ impl FilterScan<'_> {
         ascending: bool,
         limit: usize,
         must: Option<i64>,
+        max_scan: usize,
     ) -> Result<Side, ReadError> {
         let op = match (ascending, inclusive) {
             (true, true) => ">=",
@@ -81,15 +85,15 @@ impl FilterScan<'_> {
         params.extend(self.boundary.map(|b| b.to_owned().into()));
         params.extend(seq.map(Into::into));
         // One row past the cap tells whether the walk stopped short.
-        params.push((FILTER_MAX_SCAN as i64 + 1).into());
+        params.push((max_scan as i64 + 1).into());
         let mut rows = stmt.query(rusqlite::params_from_iter(params)).map_err(|_| self.error("window_filter_query"))?;
-        let mut side = Side { rows: Vec::new(), has_more: false, last: None };
+        let mut side = Side { rows: Vec::new(), has_more: false, last: None, scanned: 0, resume_seq: None };
         let mut scanned = 0;
         while let Some(row) = rows.next().map_err(|_| self.error("window_filter_step"))? {
             if (self.cancelled)() {
                 return Err(ReadError::Cancelled);
             }
-            if scanned == FILTER_MAX_SCAN {
+            if scanned == max_scan {
                 side.has_more = true;
                 break;
             }
@@ -105,18 +109,56 @@ impl FilterScan<'_> {
                 _ => return Err(ReadError::Fallback("window_bytes_col")),
             };
             let keep: i64 = row.get(4).map_err(col)?;
-            let selected = SelectedRow { id: row.get(0).map_err(col)?, kind: row.get(1).map_err(col)?, seq, bytes };
+            let text_col = |idx: usize| match row.get_ref(idx).map_err(col)? {
+                ValueRef::Text(bytes) => {
+                    std::str::from_utf8(bytes).map_err(|_| ReadError::Fallback("window_filter_col"))
+                }
+                _ => Err(ReadError::Fallback("window_filter_col")),
+            };
+            let id = text_col(0)?;
+            let kind = text_col(1)?;
             if keep == 1 || must == Some(seq) {
                 if side.rows.len() >= limit {
                     side.has_more = true;
-                    side.last = Some(selected);
+                    side.resume_seq = Some(seq);
+                    if side.rows.is_empty() {
+                        side.last = Some(SelectedRow { id: id.to_owned(), kind: kind.to_owned(), seq, bytes });
+                    }
                     break;
                 }
-                side.rows.push((selected.clone(), keep == 1));
+                side.rows.push((SelectedRow { id: id.to_owned(), kind: kind.to_owned(), seq, bytes }, keep == 1));
+                side.last = None;
+            } else if side.rows.is_empty() {
+                if let Some(last) = &mut side.last {
+                    last.id.clear();
+                    last.id.push_str(id);
+                    last.kind.clear();
+                    last.kind.push_str(kind);
+                    last.seq = seq;
+                    last.bytes = bytes;
+                } else {
+                    side.last = Some(SelectedRow { id: id.to_owned(), kind: kind.to_owned(), seq, bytes });
+                }
             }
-            side.last = Some(selected);
         }
+        side.scanned = scanned;
         Ok(side)
+    }
+
+    fn extend_side(&self, side: &mut Side, ascending: bool, extra: usize) -> Result<(), ReadError> {
+        let Some(resume_seq) = side.resume_seq else {
+            return Ok(());
+        };
+        let rem_scan = FILTER_MAX_SCAN.saturating_sub(side.scanned.saturating_sub(1));
+        if extra == 0 || rem_scan == 0 {
+            return Ok(());
+        }
+        let more = self.side(Some(resume_seq), true, ascending, extra, None, rem_scan)?;
+        side.rows.extend(more.rows);
+        side.has_more = more.has_more;
+        side.resume_seq = more.resume_seq;
+        side.scanned = side.scanned.saturating_sub(1) + more.scanned;
+        Ok(())
     }
 
     /// The session's first or last row, used when the filter shows nothing.
@@ -151,7 +193,7 @@ impl FilterScan<'_> {
         let (mut rows, older, newer) = match target {
             NavigationTarget::Latest | NavigationTarget::Oldest => {
                 let ascending = matches!(target, NavigationTarget::Oldest);
-                let side = self.side(None, false, ascending, PAGE_SIZE as usize, None)?;
+                let side = self.side(None, false, ascending, PAGE_SIZE as usize, None, FILTER_MAX_SCAN)?;
                 let more = side.has_more;
                 let mut rows = shown(side.rows);
                 if !ascending {
@@ -169,16 +211,26 @@ impl FilterScan<'_> {
                 (rows, !ascending && more, ascending && more)
             }
             NavigationTarget::Around { .. } => {
-                let prev = self.side(sequence, false, false, 80, None)?;
-                let next = self.side(sequence, true, true, 120, sequence)?;
+                let mut next = self.side(sequence, true, true, 120, sequence, FILTER_MAX_SCAN)?;
+                let prev_limit = if !next.has_more { (PAGE_SIZE as usize).saturating_sub(next.rows.len()) } else { 80 };
+                let prev = self.side(sequence, false, false, prev_limit, None, FILTER_MAX_SCAN)?;
+                if !prev.has_more {
+                    let extra = (PAGE_SIZE as usize).saturating_sub(prev.rows.len() + next.rows.len());
+                    self.extend_side(&mut next, true, extra)?;
+                }
                 let mut rows = shown(prev.rows);
                 rows.reverse();
                 rows.extend(shown(next.rows));
                 (rows, prev.has_more, next.has_more)
             }
             NavigationTarget::Before { .. } => {
-                let prev = self.side(sequence, false, false, 184, None)?;
-                let next = self.side(sequence, true, true, 16, sequence)?;
+                let mut prev = self.side(sequence, false, false, 184, None, FILTER_MAX_SCAN)?;
+                let next_limit = if !prev.has_more { (PAGE_SIZE as usize).saturating_sub(prev.rows.len()) } else { 16 };
+                let next = self.side(sequence, true, true, next_limit, sequence, FILTER_MAX_SCAN)?;
+                if !next.has_more {
+                    let extra = (PAGE_SIZE as usize).saturating_sub(prev.rows.len() + next.rows.len());
+                    self.extend_side(&mut prev, false, extra)?;
+                }
                 let mut rows = shown(prev.rows);
                 if rows.is_empty()
                     && prev.has_more
@@ -194,8 +246,13 @@ impl FilterScan<'_> {
                 (rows, prev.has_more, next.has_more)
             }
             NavigationTarget::After { .. } => {
-                let prev = self.side(sequence, true, false, 16, sequence)?;
-                let next = self.side(sequence, false, true, 184, None)?;
+                let mut next = self.side(sequence, false, true, 184, None, FILTER_MAX_SCAN)?;
+                let prev_limit = if !next.has_more { (PAGE_SIZE as usize).saturating_sub(next.rows.len()) } else { 16 };
+                let prev = self.side(sequence, true, false, prev_limit, sequence, FILTER_MAX_SCAN)?;
+                if !prev.has_more {
+                    let extra = (PAGE_SIZE as usize).saturating_sub(prev.rows.len() + next.rows.len());
+                    self.extend_side(&mut next, true, extra)?;
+                }
                 boundary
                     .extend(prev.rows.iter().find(|(r, keep)| Some(r.seq) == sequence && !keep).map(|(r, _)| r.seq));
                 let mut rows = shown(prev.rows);

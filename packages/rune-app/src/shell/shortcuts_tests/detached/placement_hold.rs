@@ -25,7 +25,6 @@ fn session_new_resolves_authoritative_directory_and_honors_placement_hold() {
         crate::git::connected_placed(&mut s, &bound, "wt-a");
         let hold = crate::git::PlacementHold {
             members: std::collections::HashSet::from(["s-linked".into()]),
-            answered: true,
         };
         crate::git::hold_placement(&mut s, hold.clone());
         let mut rt = project_runtime(s);

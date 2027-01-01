@@ -245,6 +245,11 @@ impl Host {
         self.active_panel().is_some()
     }
 
+    /// Whether `id` is running and docked (not detached) so it can serve as the default first tab.
+    pub(crate) fn can_activate_default(&self, id: &str) -> bool {
+        self.panels.contains_key(id) && !self.is_detached_panel(id)
+    }
+
     /// Whether a panel runs in its own floating window.
     pub(crate) fn has_floating(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]

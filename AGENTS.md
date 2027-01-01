@@ -3,6 +3,7 @@
 These rules apply everywhere. Read the rest only when you need it:
 
 - **Before changing code:** find its area in `dev-docs/AREAS.md` and read that area's document. Its rules bind like this file.
+- **Before changing a user or agent action:** compare the outcome on Windows, macOS, Linux, Android, iOS and Web (`dev-docs/QUALITY.md#platform-parity`).
 - **Before changing what users see:** `dev-docs/UI_RULES.md`.
 - **Before changing documentation, or this file:** `dev-docs/QUALITY.md#what-belongs-in-a-guide`.
 - **Before committing, opening a pull request or cleaning up after a merge:** `CONTRIBUTING.md`, steps 3 to 5.
@@ -19,7 +20,7 @@ These rules apply everywhere. Read the rest only when you need it:
 
 - Write the shortest code that does the whole job. Reuse what exists, keep modules narrow, and keep platform integrations (HTTP/SSE, IPC, native APIs) in thin adapters. For a long file, see `dev-docs/QUALITY.md#file-length`.
 - Modify existing files with the `edit` tool; use `write` only to create new files.
-- Keep user-visible text terse and add it to all ten locales. A change users can see updates `docs/help/` in the same pull request.
+- Keep user-visible text terse and add it to every app locale. A change users can see updates `docs/help/` in the same pull request.
 - Documentation describes the current state only, without history.
 - Check a change with the tools that do not compile (`dev-docs/QUALITY.md#check-a-change-without-compiling`). Subagents do not compile, and nobody runs the Rust tests locally to validate a pull request: CI does it on `dev`. The person who merges compiles the ready pull requests once, together, when a change could fail to compile. Any other build needs a reason: reproduce a bug, measure a cost or try the application.
 - Commit messages: a concise conventional subject, then why the change exists, what users see, the approach, edge cases and how it was verified.

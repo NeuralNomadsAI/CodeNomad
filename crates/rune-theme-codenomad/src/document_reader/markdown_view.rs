@@ -31,12 +31,14 @@ pub fn markdown<S: 'static>(
     details_label: &str,
     details_state: DetailsState,
     open: impl Fn(&mut S, &str, &mut rune::Tx) + 'static,
+    menu: impl Fn(&mut S, &str, (f32, f32), &mut rune::Tx) + 'static,
     wrap: impl Fn((usize, usize), &str) -> bool + 'static,
     code_header: impl Fn(usize, &CodeFrame<'_>) -> El + 'static,
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
 ) -> El {
     let dark = crate::layout::dark();
     let open = std::rc::Rc::new(open);
+    let menu = std::rc::Rc::new(menu);
     let wrap = std::rc::Rc::new(wrap);
     let code_header = std::rc::Rc::new(code_header);
     let image = std::rc::Rc::new(image);
@@ -64,6 +66,7 @@ pub fn markdown<S: 'static>(
                 *style,
                 diagram_label,
                 open,
+                menu.clone(),
                 std::rc::Rc::new(move |index: usize, src: &str| wrap((section, index), src)),
                 std::rc::Rc::new(move |code: &CodeFrame<'_>| code_header(section, code)),
                 image,
@@ -126,7 +129,7 @@ pub fn code_wrap<S: 'static>(
     let dark = crate::layout::dark();
     crate::icon_button::IconButton::toggle(&crate::icons::WRAP_TEXT, label, active)
         .profile(crate::icon_button::IconButtonProfile::RowInline)
-        .activate_on_space(false)
+        .activate_on_space(true)
         .on_press_tx(press)
         .build_for(dark)
 }

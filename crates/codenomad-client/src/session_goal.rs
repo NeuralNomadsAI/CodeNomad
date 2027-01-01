@@ -116,12 +116,12 @@ pub(crate) fn goal_snapshot(raw: Option<&Value>) -> Snapshot {
                 return Snapshot::Unavailable;
             };
             if goal.id.is_empty()
-                || goal.id.encode_utf16().nth(256).is_some()
-                || goal.objective.encode_utf16().nth(64 * 1024).is_some()
+                || !crate::within_utf16_units(&goal.id, 256)
+                || !crate::within_utf16_units(&goal.objective, 64 * 1024)
                 || goal
                     .reason
                     .as_ref()
-                    .is_some_and(|s| s.encode_utf16().nth(16 * 1024).is_some())
+                    .is_some_and(|s| !crate::within_utf16_units(s, 16 * 1024))
                 || [goal.rounds, goal.max_rounds]
                     .iter()
                     .any(|n| !(0.0..=9_007_199_254_740_991.0).contains(n) || n.fract() != 0.0)

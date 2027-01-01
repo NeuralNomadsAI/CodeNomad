@@ -509,6 +509,16 @@ fn download_and_verify_end_to_end_succeeds_for_prehashed_and_legacy_signatures()
             assert!(!staged.stage_directory.join("payload.part").exists());
             cleanup_staged(&staged).expect("cleanup staged dir");
             assert!(!staged.stage_directory.exists());
+            let cancelled = super::download_with_progress(&cfg, &info, &staging_root, || {
+                Err(UpdateError::Http {
+                    reason: "cancelled".into(),
+                })
+            })
+            .await;
+            assert!(
+                matches!(cancelled, Err(UpdateError::Http { reason }) if reason == "cancelled")
+            );
+            assert_eq!(fs::read_dir(&staging_root).unwrap().count(), 0);
         }
 
         let _ = fs::remove_dir_all(&staging_root);
@@ -744,10 +754,6 @@ fn relaunch_env_propagates_to_macos_open_args_windows_command_and_rejects_bad_ke
         ),
         (OsString::from("CODENOMAD_PROFILE"), OsString::from("work")),
     ];
-    let remove = vec![
-        OsString::from("RUNE_RESTORE_PROFILE"),
-        OsString::from("RUNE_AUTOMATION_PROFILE"),
-    ];
 
     let open_args =
         super::stage::build_macos_open_args(Path::new("/Applications/CodeNomad.app"), &env);
@@ -765,6 +771,10 @@ fn relaunch_env_propagates_to_macos_open_args_windows_command_and_rejects_bad_ke
 
     #[cfg(target_os = "windows")]
     {
+        let remove = vec![
+            OsString::from("RUNE_RESTORE_PROFILE"),
+            OsString::from("RUNE_AUTOMATION_PROFILE"),
+        ];
         let cmd = super::stage::build_windows_installer_command(
             Path::new(r"C:\Temp\stage\setup.exe"),
             Path::new(r"C:\Temp\stage"),

@@ -1,5 +1,5 @@
 use super::super::{
-    Preferences, notification_settings, opencode,
+    Preferences, notification_settings,
     providers::{self, Target},
     responsive::Section,
     tab_server::Slot,
@@ -23,13 +23,19 @@ fn may_enter_websearch_key(s: &State) -> bool {
             .websearch_key_allowed(&s.settings.shared.borrow())
 }
 
-fn notification_permission() -> notification_settings::Permission {
+fn notification_permission(panel: &Panel) -> notification_settings::Permission {
+    #[cfg(mobile)]
+    {
+        panel.notification_permission.value
+    }
     #[cfg(target_arch = "wasm32")]
     {
+        let _ = panel;
         notification_settings::web_permission()
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     {
+        let _ = panel;
         notification_settings::Permission::Unsupported
     }
 }
@@ -72,7 +78,12 @@ fn request_notification_permission(s: &mut State) {
             wake();
         });
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(mobile)]
+    s.settings
+        .web
+        .notification_permission
+        .request(Some(&s.wake));
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let _ = s;
 }
 
@@ -104,7 +115,7 @@ pub(super) fn body(
             let actions_width = cx
                 .window_layout_with("palette-actions", |rect| rect[2])
                 .unwrap_or(0.0);
-            let coarse = cx.touch_controls();
+            let coarse = layout::touch_sizes(cx.touch_controls());
             panel
                 .general
                 .close_palette_on_slot_change(prefs.dark(system_dark));
@@ -206,8 +217,7 @@ pub(super) fn body(
         ),
         Section::Conversation => panel.remote.bridges_view(
             &s.settings.shared,
-            // The inline panel offers no server picker: these are its own server's bridges.
-            opencode::ServersSupport::Unsupported,
+            panel.servers_support(prefs),
             layers,
             host_sections::bridges_access,
             |s: &mut State| &mut s.settings.web.remote,
@@ -263,26 +273,30 @@ pub(super) fn body(
         }
         Section::Voice => {
             let server = server_slot(s, prefs, layers);
+            let (shared, status) = match server.prefs {
+                Ok(owner) => (Some(owner), None),
+                Err(status) => (None, Some(status)),
+            };
             col()
                 .full_width()
                 .separate(Space::Md)
-                .children(server.page(|owner| {
-                    panel.speech.view(
-                        owner,
-                        &s.settings.shared,
-                        panel.shown && panel.section == Section::Voice,
-                        layers,
-                        |s: &mut State| &mut s.settings.web.speech,
-                        |s: &mut State, _| crate::settings::open_providers(s),
-                    )
-                }))
+                .children(server.selector)
+                .child(panel.speech.view(
+                    shared.as_ref(),
+                    status,
+                    &s.settings.shared,
+                    panel.shown && panel.section == Section::Voice,
+                    layers,
+                    |s: &mut State| &mut s.settings.web.speech,
+                    |s: &mut State, _| crate::settings::open_providers(s),
+                ))
         }
         Section::Notifications => col()
             .full_width()
             .separate(Space::Sm)
             .child(notification_settings::view(
                 &s.settings.shared,
-                notification_permission(),
+                notification_permission(panel),
                 panel.notification_info,
                 (!touch).then_some(&panel.notification_sweep),
                 |s: &mut State, dest| {
@@ -296,9 +310,9 @@ pub(super) fn body(
                     "settings.notifications.messages.permissionNotGranted",
                 ))
             }))
-            .children(panel.push.view(notification_permission())),
+            .children(panel.push.view(notification_permission(panel))),
         Section::OpenCode => host_sections::opencode_view(s, prefs, layers),
-        Section::Remote => host_sections::remote_view(s, layers),
+        Section::Remote => host_sections::remote_view(s, prefs, layers),
         Section::ConfigFiles => host_sections::config_files_view(s, prefs, layers),
         Section::Advanced => {
             let server = server_slot(s, prefs, layers);
@@ -320,14 +334,16 @@ pub(super) fn body(
                 },
             ))
         }
-        Section::Info => panel.info.view(
+        Section::Info => panel.info.view_with_servers(
             &s.settings.shared,
+            panel.servers_support(prefs),
             layers,
             |s: &mut State| {
                 let paired = !pairing_required(s);
                 let panel = &mut s.settings.web;
                 (paired && panel.shown && panel.section == Section::Info).then_some(&mut panel.info)
             },
+            |s: &mut State| &mut s.settings.web.info,
             Some(open_remote_from_info),
         ),
     }

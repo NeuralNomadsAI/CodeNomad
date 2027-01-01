@@ -1,4 +1,6 @@
 //! Preview viewport measurement, geometry clipping, and platform host synchronization.
+#[cfg(not(target_arch = "wasm32"))]
+use super::SessionPreview;
 #[cfg(any(
     target_arch = "wasm32",
     target_os = "windows",
@@ -6,12 +8,12 @@
     target_os = "linux"
 ))]
 use super::comment;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use super::detached;
 use super::{
     PreviewHost, PreviewKey, ViewKind, active_page, is_active_sidecar, is_occluded,
-    is_showing_for_active_session, viewport_picker,
+    is_showing_for_active_session, native_browser_views, viewport_picker,
 };
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use super::{SessionPreview, detached, native_browser_views};
 use crate::State;
 use rune::Tx;
 
@@ -119,15 +121,12 @@ pub(crate) fn sync(s: &mut State) {
     } else {
         viewport_picker::Preset::default()
     };
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    let _ = preset;
     let session_error = kind == ViewKind::WebPreview
         && s.preview
             .sessions
             .get(&key)
             .is_some_and(|entry| entry.error.is_some());
     if !occluded {
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         native_browser_views::select(s, kind, &key);
         let auth_ref = sidecar_auth
             .as_ref()
@@ -144,7 +143,7 @@ pub(crate) fn sync(s: &mut State) {
                 entry.native_restore = Some(entry.history.clone());
             }
         }
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        #[cfg(not(target_arch = "wasm32"))]
         let site = s.preview.sessions.get(&key).and_then(SessionPreview::site);
         s.preview.platform.ensure(
             s.preview.window.as_ref(),
@@ -152,11 +151,11 @@ pub(crate) fn sync(s: &mut State) {
             &url,
             restricted,
             auth_ref,
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            #[cfg(not(target_arch = "wasm32"))]
             preset,
             s.wake.clone(),
         );
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        #[cfg(not(target_arch = "wasm32"))]
         s.preview
             .platform
             .set_site(site.filter(|_| kind == ViewKind::WebPreview));

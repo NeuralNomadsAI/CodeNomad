@@ -225,9 +225,7 @@ fn diff_labels_localize_fold_and_comment_controls_in_french_and_english() {
 
     // Every supported locale produces distinct, non-empty directional labels, and unknown
     // locales fall back cleanly to English.
-    for locale in [
-        "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-    ] {
+    for &locale in crate::catalogue::SUPPORTED_LOCALES {
         let loc = diff_labels(locale);
         let above = loc(DiffLabel::ShowMoreLinesAbove(20)).expect("above label");
         let below = loc(DiffLabel::ShowMoreLinesBelow(20)).expect("below label");

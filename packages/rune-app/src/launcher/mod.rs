@@ -275,6 +275,8 @@ pub struct Launcher {
     detached_reconcile_trailing: bool,
     failed_detached_workspaces: HashSet<String>,
     pub(crate) rebind_after_send: Option<String>,
+    pub(crate) moved_session: Option<String>,
+    pub(crate) move_destination: Option<codenomad_client::stream::SessionActivityHint>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
     /// Folders a restarted server dropped, by workspace ID: true until opened again.
@@ -515,7 +517,6 @@ impl Launcher {
     pub fn has_owned_server(&self) -> bool {
         self.host.is_some()
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn booting(&self) -> bool {
         self.boot.is_some()
     }
@@ -580,7 +581,7 @@ impl Launcher {
     pub fn new(wake: rune::Waker) -> Self {
         let has_explicit_backend = crate::platform::setting("RUNE_BACKEND").is_some();
         let boot = if !has_explicit_backend {
-            crate::platform::start_local(wake.clone())
+            crate::platform::start_local(wake.clone(), false)
         } else {
             None
         };
@@ -592,7 +593,7 @@ impl Launcher {
         launcher.github_stars = github_stars::GithubStars::start(wake);
         launcher
     }
-    fn with_boot(
+    pub(crate) fn with_boot(
         wake: rune::Waker,
         boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
     ) -> Self {
@@ -683,6 +684,8 @@ impl Launcher {
             detached_reconcile_trailing: false,
             failed_detached_workspaces: HashSet::new(),
             rebind_after_send: None,
+            moved_session: None,
+            move_destination: None,
             adopt_recovered_for: None,
             resume_after_job: false,
             lost_projects: Default::default(),

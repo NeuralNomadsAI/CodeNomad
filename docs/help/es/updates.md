@@ -12,11 +12,22 @@ En Android, la primera vez, permite que CodeNomad instale aplicaciones en la pá
 
 Una actualización de escritorio cierra todas las ventanas y reinicia el servidor CodeNomad. OpenCode sigue funcionando.
 
+### Actualizar otro ordenador {#remote-update}
+
+Deja CodeNomad abierto en ese ordenador. En el dispositivo emparejado, abre **Configuración → Info**. Si aparece **Servidor**, selecciona el ordenador. Comprueba su nombre y la versión ofrecida y elige **Actualizar CodeNomad**. La conexión se interrumpe brevemente mientras se reinicia la aplicación en el ordenador.
+
+Si la conexión es lenta, deja que el equipo termine la descarga. Si se corta, comprueba la versión instalada antes de volver a intentarlo.
+
 ### Detalles y límites {#update-details}
 
 - CodeNomad comprueba la firma de lo que instala.
 - Si no puede instalar la actualización por sí mismo, **Descargar actualización** abre la página de la versión; en Android es **Descargar APK**.
+- En iPhone y iPad, la aplicación comprueba en el canal elegido las versiones con el IPA sin firmar y abre la página de la versión para reinstalarlo manualmente.
 - En Linux, la AppImage y su carpeta deben permitir escritura y no ser enlaces simbólicos.
+
+### Qué envía la búsqueda de actualizaciones {#update-privacy}
+
+Al iniciarse, y después como máximo una vez al día, CodeNomad busca una versión nueva a través de `updates.neuralnomadsai.org`, un servicio de NeuralNomadsAI alojado en Cloudflare. Envía la versión de CodeNomad, el canal de actualizaciones, el sistema operativo y si pregunta la aplicación o el servidor. Solo sirven para contar las versiones en uso: no se envía ningún identificador, cookie, proyecto ni conversación, y el servicio no guarda tu dirección IP, que Cloudflare ve como en cualquier sitio web. Las demás búsquedas, y esta si el servicio no responde, van directamente a GitHub.
 
 ## Elegir el canal de versiones {#feed}
 

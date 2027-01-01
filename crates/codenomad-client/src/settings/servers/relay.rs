@@ -64,7 +64,7 @@ pub async fn admit_profile(
         return Err(RemoteAdmissionError::Unreachable);
     }
     let proof = valid_relay_proof(response.headers()).ok_or(RemoteAdmissionError::Refused)?;
-    let meta = crate::backend::read_json_limited(response, 65536)
+    let meta = crate::backend::read_json(response)
         .await
         .map_err(|_| RemoteAdmissionError::Refused)?;
     let server_id = meta["serverId"]
@@ -72,7 +72,7 @@ pub async fn admit_profile(
         .filter(|id| {
             meta["apiContract"].as_u64() == Some(1)
                 && !id.trim().is_empty()
-                && id.encode_utf16().count() <= 512
+                && crate::within_utf16_units(id, 512)
                 && !id.chars().any(char::is_control)
         })
         .map(str::to_owned)

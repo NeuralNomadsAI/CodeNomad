@@ -163,6 +163,7 @@ pub(super) fn view(
                         expanded,
                         status_kind,
                         t(status),
+                        super::compact_tool_status(s),
                         screen::action(&s.input_scope, move |s| {
                             if search_match {
                                 super::Display::set_execute_search_expanded(

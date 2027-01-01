@@ -12,18 +12,17 @@ pub(in crate::stream) async fn relay(
     epoch: u64,
     out: &Sender<Input>,
     state: &State,
-    value: &Value,
+    mut value: Value,
     inbox_mark: u64,
 ) -> Result<()> {
     let own = value["instanceId"] == b.workspace;
+    let is_instance_event = own && value["type"] == "instance.event";
     let native = &value["event"];
-    let own_session_event = own
-        && value["type"] == "instance.event"
+    let own_session_event = is_instance_event
         && (native["data"]["sessionID"] == b.session
             || native["data"]["form"]["sessionID"] == b.session);
-    let moved_away = own && value["type"] == "instance.event" && session_moved_away(b, native);
-    let moved_into_bound = own
-        && value["type"] == "instance.event"
+    let moved_away = is_instance_event && session_moved_away(b, native);
+    let moved_into_bound = is_instance_event
         && native["type"] == "session.moved"
         && native["data"]["sessionID"] == b.session
         && !moved_away;
@@ -51,7 +50,7 @@ pub(in crate::stream) async fn relay(
         // Bump history_revision before awaiting any channel send so boundary events fence concurrent offers immediately.
         state.bump_history_revision();
     }
-    if own && value["type"] == "instance.event" {
+    if is_instance_event {
         if native["type"] == "session.deleted" && native["data"]["sessionID"] == b.session {
             state.notify_session_deleted();
         }
@@ -94,18 +93,18 @@ pub(in crate::stream) async fn relay(
     }
     // A conversation move revokes its reader before any send and relays SessionMoved itself.
     if !moved_away
-        && let Some(event) = mission_events::decode(&b.workspace, b.session.is_empty(), value)
+        && let Some(event) = mission_events::decode(&b.workspace, b.session.is_empty(), &value)
     {
         out.send(Input::Workspace(epoch, event)).await?;
     }
-    if own
-        && value["type"] == "instance.event"
+    if is_instance_event
         && native["data"]["sessionID"] != b.session
         && crate::content::FamilyChange::tracks(native)
     {
-        return Ok(out.send(Input::Native(epoch, 0, 0, native.clone())).await?);
+        let native = value["event"].take();
+        return Ok(out.send(Input::Native(epoch, 0, 0, native)).await?);
     }
-    let catalogues = (own && value["type"] == "instance.event")
+    let catalogues = is_instance_event
         .then(|| match native["type"].as_str() {
             Some("command.updated") => Some(WorkspaceEvent::CommandsChanged),
             Some("agent.updated") => Some(WorkspaceEvent::AgentsChanged),
@@ -119,7 +118,7 @@ pub(in crate::stream) async fn relay(
     if let Some(event) = catalogues {
         out.send(Input::Workspace(epoch, event)).await?;
     }
-    if own && value["type"] == "instance.event" {
+    if is_instance_event {
         match native["type"].as_str() {
             Some(crate::session_goal::CHANGED_EVENT)
                 if b.client.supports(crate::session_goal::CAPABILITY) =>
@@ -229,8 +228,7 @@ pub(in crate::stream) async fn relay(
             _ => {}
         }
     }
-    if own
-        && value["type"] == "instance.event"
+    if is_instance_event
         && matches!(
             native["type"].as_str(),
             Some("vcs.branch.updated" | "worktree.updated")
@@ -243,7 +241,7 @@ pub(in crate::stream) async fn relay(
             },
         ))
         .await?;
-    } else if own && value["type"] == "instance.event" && native["type"] == "filesystem.changed" {
+    } else if is_instance_event && native["type"] == "filesystem.changed" {
         out.send(Input::Workspace(
             epoch,
             WorkspaceEvent::NativeFilesystemChanged {
@@ -266,6 +264,9 @@ pub(in crate::stream) async fn relay(
         if (ready && apply_ready != was_ready) || (!ready && was_ready) {
             state.bump_history_revision();
         }
+        if !ready || apply_ready {
+            state.opencode_status(ready);
+        }
         if apply_ready && !was_ready {
             out.send(Input::Workspace(
                 epoch,
@@ -287,8 +288,7 @@ pub(in crate::stream) async fn relay(
             Input::Unavailable(epoch, inbox_mark)
         })
         .await?;
-    } else if own
-        && value["type"] == "instance.event"
+    } else if is_instance_event
         && native["type"] == "session.synthetic"
         && native["data"]["sessionID"] == b.session
     {
@@ -297,13 +297,12 @@ pub(in crate::stream) async fn relay(
             .as_str()
             .is_some_and(|t| t.len() <= 256 * 1024)
         {
-            out.send(Input::Native(epoch, version, 0, native.clone()))
-                .await?;
+            let native = value["event"].take();
+            out.send(Input::Native(epoch, version, 0, native)).await?;
         } else {
             out.send(Input::Hint(epoch, version, 0)).await?;
         }
-    } else if own
-        && value["type"] == "instance.event"
+    } else if is_instance_event
         && !matches!(
             native["type"].as_str(),
             Some(
@@ -312,6 +311,7 @@ pub(in crate::stream) async fn relay(
                     | "session.renamed"
                     | "session.archived"
                     | "session.unarchived"
+                    | "session.permissions"
                     | "worktree.updated"
             )
         )
@@ -325,9 +325,10 @@ pub(in crate::stream) async fn relay(
             ) && native["data"]["sessionID"] == "global")
             || native["type"] == "server.connected")
     {
-        if crate::history::valid_id(&b.session)
-            && let Some(event) = session_attention(native, &b.session)
-        {
+        let attention = crate::history::valid_id(&b.session)
+            .then(|| session_attention(&value["event"], &b.session))
+            .flatten();
+        if let Some(event) = attention {
             if matches!(event, WorkspaceEvent::SessionRequest { .. }) {
                 state.bump_interruption_revision();
             }
@@ -338,22 +339,25 @@ pub(in crate::stream) async fn relay(
             return Ok(());
         }
         let version = state.bump_version();
-        if native["type"]
-            .as_str()
-            .is_some_and(|kind| kind.starts_with("session.execution."))
-        {
+        let native_kind = value["event"]["type"].as_str();
+        if native_kind.is_some_and(|kind| kind.starts_with("session.execution.")) {
             state.execution_revision.fetch_add(1, SeqCst);
         }
         if matches!(
-            native["type"].as_str(),
+            native_kind,
             Some("session.moved" | "session.deleted" | "session.revert.committed")
         ) {
             state.bump_history_revision();
         }
-        out.send(Input::Native(epoch, version, inbox_mark, native.clone()))
+        // Before queuing it, or the reader could take it and still sit out the wait. A read which
+        // starts in between is stamped with this version: it is not sent again if it caught up.
+        if native_kind == Some("server.connected") {
+            state.greeted();
+        }
+        let native = value["event"].take();
+        out.send(Input::Native(epoch, version, inbox_mark, native))
             .await?;
-    } else if own
-        && value["type"] == "instance.event"
+    } else if is_instance_event
         && native["data"]["sessionID"]
             .as_str()
             .or_else(|| native["data"]["form"]["sessionID"].as_str())
@@ -370,7 +374,8 @@ pub(in crate::stream) async fn relay(
                 )
             ))
     {
-        out.send(Input::Native(epoch, 0, 0, native.clone())).await?;
+        let native = value["event"].take();
+        out.send(Input::Native(epoch, 0, 0, native)).await?;
     }
     Ok(())
 }

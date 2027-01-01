@@ -117,6 +117,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
                 coordinator: Some(debug_profile),
                 roles: Some(debug_roles),
             }),
+            profile_choices: None,
             task_mode: None,
             coordinator_session_id: None,
             parent_id: None,

@@ -46,6 +46,8 @@ android {
         kotlin.directories.add(if (playStore) "src/play/kotlin" else "src/direct/kotlin")
         jniLibs.directories.add(appLibraries)
         res.directories.add(appResources)
+        // Page scripts shared with the desktop and iOS hosts.
+        assets.directories.add("../../../crates/codenomad-desktop-webview/src/page_js")
     }
     if (!playStore) {
         for (variant in listOf("debug", "release")) {

@@ -134,7 +134,6 @@ pub(super) enum MainExit {
     Close,
     #[cfg(any(windows, target_os = "linux"))]
     Quit,
-    QuitCompletely,
 }
 
 impl Window {
@@ -158,6 +157,11 @@ impl Window {
             let wake = prefs.window_wake.clone();
             self.opencode.start(&mut prefs, wake);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn missions_catalog_loaded(&self) -> bool {
+        self.missions.catalog_loaded()
     }
 
     pub(super) fn new(shared: Rc<RefCell<Preferences>>, token: Rc<Cell<bool>>) -> Self {

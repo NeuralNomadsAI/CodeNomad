@@ -26,7 +26,7 @@ Unter Windows kann CodeNomad kein in WSL installiertes OpenCode ausführen: [Fü
 
 ## Git fehlt {#git-and-workspaces}
 
-**Git ist für CodeNomad nicht verfügbar.** [Installieren Sie Git](install.md#requirements) auf dem Computer, auf dem Ihre Ordner liegen, wählen Sie dann **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut. Ein nur in WSL installiertes Git zählt unter Windows nicht.
+**Git ist für CodeNomad nicht verfügbar.** [Installieren Sie Git](install.md#requirements) auf dem Computer, auf dem Ihre Ordner liegen. Unter Windows wählen Sie danach **Einstellungen → Info → Fehlerbehebung → Server neu starten**. Ein nur in WSL installiertes Git zählt unter Windows nicht.
 
 **Dieser Ordner ist kein Git-Repository.** Wählen Sie [**Git initialisieren**](files.md#initialize-git), wenn Sie Worktrees, Änderungen und Commits möchten. Unterhaltungen funktionieren auch ohne.
 
@@ -37,6 +37,7 @@ Lässt sich ein Worktree nicht öffnen, öffnen Sie seinen Ordner direkt. Lösch
 | Was Sie sehen | Was zu tun ist |
 | --- | --- |
 | **Verbindung fehlgeschlagen · Adresse und Passwort prüfen** | Prüfen Sie Adresse und Passwort des Servers und ob der Server läuft. |
+| **Keine Verbindung zum Server auf diesem Computer** | Wählen Sie **Erneut versuchen**. Der nächste Start kann bis zu einer Minute dauern. Erscheint die Meldung wieder, starten Sie den Computer neu. |
 | **Erneut bei CodeNomad anmelden** | Geben Sie Benutzername und Passwort ein und wählen Sie **Anmelden**. Lassen Sie die Seite offen, um Ihre Entwürfe zu behalten. |
 | **Dieses Gerät erneut koppeln** | Siehe [Kopplung](#pairing). |
 | **Instanz getrennt** | Wählen Sie **Tab schließen**, prüfen Sie den Server und öffnen Sie dann den Ordner erneut. |
@@ -80,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Starten Sie das AppImage aus einem Terminal, um Fehler zu lesen. Prüfen Sie, ob die Datei zu Ihrem Prozessor passt. Siehe [Unter Linux installieren](install.md#linux-install).
+
+## CodeNomad wurde im Browser unerwartet beendet {#web-crash}
+
+**CodeNomad wurde unerwartet beendet** bedeutet, dass die Weboberfläche abgestürzt ist. Wählen Sie **Neu laden**: Laufende Arbeit geht auf dem Server weiter. Wenn es erneut passiert, melden Sie es mit dem Fehler unter der Meldung. Siehe [Protokolle und Diagnose](#diagnostics).
 
 ## Ein Plugin, eine Erweiterung oder die Zeitleiste fehlt {#providers-and-addons}
 

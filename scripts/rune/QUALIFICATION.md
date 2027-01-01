@@ -15,6 +15,67 @@ Le scénario `headless-interaction.json` utilise la scène synthétique de 10 00
 
 Le lanceur retire les variables `RUNE_*` héritées et impose la scène synthétique ; les essais utilisent `trial-rune-headless`. Les interactions restent internes au runtime, y compris le collage simulé. Le script reçoit un chemin absolu de binaire compilé et effectue uniquement des lancements avec `--tree` et `--snap`.
 
+Sous Windows, comparer la sélection automatique à un passage avec `WGPU_ADAPTER_NAME=Microsoft Basic Render Driver` limité au processus d’essai. Ce second passage exerce WARP, le moteur logiciel de DirectX 12. Utiliser le même binaire et deux dossiers `--out` neufs. Vérifier l’adaptateur dans la ligne `rune: GPU` des journaux, les quatre captures et `qualification.json`.
+
+## Gestes dans les aperçus WebKit
+
+La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs) ouvre une page locale dans la vue intégrée. L’agent remplace du texte sans clic préalable, puis en ajoute et l’efface dans la page masquée. La sonde compare ensuite la même page masquée puis visible, avec un zoom de 75 %. Dans chaque état, l’agent clique une fois sur le champ puis sur un bouton qui lui rend le focus. La première impulsion de la molette fait défiler la liste ; la page annule la seconde. À chaque passage, le survol doit atteindre la cible, les positions se stabiliser et la capture aboutir. Le champ de la fenêtre hôte conserve le clavier, son brouillon et sa sélection.
+
+Sous X11, WebKitGTK publie le texte sélectionné dans `PRIMARY` avant de le remplacer. La sonde vérifie que le brouillon de l’hôte garde sa sélection de texte, indépendante de la propriété de `PRIMARY` comme dans le composeur de CodeNomad.
+
+Sous X11, la sonde affiche et masque une question `confirm` posée à l’appui, répond par le bouton GTK puis vérifie la cible du relâchement. Dans l’application, refaire le geste sur une page jamais montrée, avec un autre bouton au même endroit dans la mise en page étroite. Vérifier une seule réponse et le relâchement sur le premier bouton, y compris dans une fenêtre enfant. Pour un `prompt`, donner le clavier X11 au champ du dialogue, changer d’onglet, puis taper dans l’application. Au retour, le dialogue doit avoir gardé sa propre saisie. Vérifier aussi un message long, une question après le clic et la fermeture de l’aperçu pendant la question.
+
+Sur Mac et sous X11, la sonde vérifie aussi `painted` dans le titre avant de revenir à l’onglet. Le gestionnaire du clic l’écrit dans `requestAnimationFrame` : chaque clic masqué doit avoir déclenché son rappel.
+
+Sur Mac, la fenêtre de la sonde flotte au centre de l’écran. Si `clicks` avance et que `painted` reste absent, vérifier si une fenêtre recouvre le panneau de dessin. Dans l’application, demander aussi la première capture d’une page qui dessine un `canvas` à l’image suivante, sans avoir affiché cette page. Refaire le clic avec un champ actif dans une fenêtre flottante d’une autre application qui couvre le centre de l’écran. Ramener cette fenêtre au premier plan pendant le geste. La frappe et la sélection doivent rester dans ce champ. L’outil d’accessibilité doit toujours lister les mêmes fenêtres. Au repos, le panneau doit disparaître et le compteur `requestAnimationFrame` s’arrêter.
+
+La sonde ouvre ensuite une fenêtre de connexion depuis la page masquée. L’enfant doit dessiner, répondre par `postMessage` et conserver « Account 42 » à l’affichage. Il ouvre lui-même une autre fenêtre. Dans les deux cas, la sonde revient sur l’appelant avant de traiter la demande d’ouverture : le champ hôte doit garder le clavier. Seule la demande faite depuis l’enfant déjà visible appelle une activation.
+
+Dans l’application, refaire le geste depuis un autre onglet et continuer à saisir du texte. Vérifier l’apparition de la fenêtre au retour, puis sa fermeture avant le retour, puis une demande explicite `tabs.focus`. Avec la page visible, la fenêtre doit s’ouvrir dès la demande du site.
+
+Pour reproduire un échec de **Exercise native WebKit input behind another tab**, dans une session de test graphique :
+
+```sh
+# macOS
+cargo +1.99.1 run --locked -p codenomad-desktop-webview --example webkit-input
+# Linux
+GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a dbus-run-session -- cargo +1.99.1 run --locked -p codenomad-desktop-webview --example webkit-input
+```
+
+Le titre émis par [la page](../../crates/codenomad-desktop-webview/examples/webkit-input/page.html) donne les compteurs d’événements, la position de la liste et celle du document.
+
+## Aperçu masqué sur téléphone
+
+Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) ouvre la page d’essai, change d’onglet et demande une saisie, un clic, un défilement et une capture. [Le contrôle de l’image](ios-frame.swift) recherche le fond vert opaque déclenché par le clic dans `preview-hidden.png` et `preview-returned.png`. Dans l’image masquée, il vérifie aussi la présence du champ jaune en haut du document malgré le clavier de l’autre onglet. Comparer les deux images de l’artefact `rune-ios` : `Field 42`, un clic et une impulsion de molette doivent rester visibles. Le simulateur ferme l’avis de mise à jour qui masque les vues natives.
+
+`preview-away.png` montre le champ de l’autre onglet pendant la capture. Les lignes `[ios-e2e] app` donnent l’heure en millisecondes, le temps CPU cumulé et la mémoire résidente en Kio du processus de l’application avant les gestes, au retour de la capture et après une période au repos. Les processus WebKit et GPU sont séparés.
+
+Les relevés `motion` du parcours comparent le nombre d’images de la page animée au premier plan, derrière l’autre onglet, après un choix, puis après les gestes et une capture isolée (`preview-idle.png`). `Choice 1` signale la réception du choix, `Choice 2` le rappel de dessin. `Paint 1` signale le rappel demandé par le clic. Comparer les compteurs avant de revenir dans l’onglet, puis le formulaire et le canevas au retour. Pour les relevés `process`, comparer le même PID entre deux étapes. La colonne CPU du processus GPU ne mesure pas l’activité matérielle de la puce.
+
+Le pilote lance aussi une capture à chaque changement d’onglet. Dans `preview-leaving.png` et `preview-returning.png`, le même champ jaune doit rester en haut de la page. Les quatre PNG doivent avoir les dimensions de la capture de référence prise au premier plan avant l’ouverture du clavier. `left` et `leftIdle` doivent avoir le même compteur. Les temps de réponse de la capture et de la première image de l’onglet indiquent l’ordre des réponses au pilote.
+
+Sur l’émulateur Android, jumeler le client avec le serveur privé dont `syntheticOpenCode` utilise `preview: true`, puis ouvrir `ses_short`. Passer à [`exerciseHiddenPreview`](mobile-preview.mjs) le port de l’inspecteur, `upstream.browser` et une fonction `save(png, stage = 'hidden')`. Enregistrer chaque image sous le nom `preview-${stage}.png` pour conserver les quatre étapes. L’inspecteur commande les onglets et vérifie que le champ de l’accueil garde le focus. Les gestes sur la page passent par le serveur et le canal du projet jumelé.
+
+Vérifier aussi le premier dessin d’une page ouverte directement derrière l’onglet actif. Répartir des repères colorés du haut au bas de la page, avec un canevas animé. Changer leur couleur à l’image qui suit le choix d’une option, puis laisser l’animation s’arrêter. Les deux premières captures doivent montrer tous les repères dans la nouvelle couleur, y compris au-dessous du canevas. Refaire le parcours sans changer l’option et vérifier la couleur de départ.
+
+Pour vérifier le repos sur Android, utiliser une page qui dessine dans un `canvas` et affiche son compteur `requestAnimationFrame`. Masquer la page, lire le compteur deux fois, changer une option dont le gestionnaire affiche le choix à l’image suivante et relire après une seconde. Seule la sélection doit faire avancer le compteur. Vérifier la première capture après rechargement : le texte et le dessin doivent appartenir au nouveau document. Refaire le premier clic sur une page ouverte directement derrière l’onglet actif, sans la capturer au préalable.
+
+## Fenêtre de connexion sur téléphone
+
+Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-hidden.png` (le formulaire avant son premier affichage), `popup-closed.png` (le même formulaire au retour), `popup-away.png` (la saisie dans l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). Le clavier est déjà ouvert dans l’autre onglet lors de la première saisie. Vérifier `Keep this draft` et `Finish` en haut du PNG, `Bottom draft` et `Applied 1` en bas, puis `abcdefxyz` dans le champ de l’accueil. Le premier enfant répond puis se ferme avant le retour. Le second signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`. Vérifier une seule requête par enfant et la conservation des saisies.
+
+Sur Android, toucher un bouton dont le gestionnaire ouvre la fenêtre avec un court retard, puis changer d’onglet tout de suite. La fenêtre doit apparaître au retour, sauf si le site l’a déjà fermée. Refaire le geste sans changer d’onglet : la fenêtre apparaît dès la demande du site. La WebView peut ignorer l’ouverture demandée par un clic simulé.
+
+Sur Android, faire deux demandes de connexion depuis deux conversations. Retarder la première jusqu’à la saisie dans la seconde fenêtre. Faire renvoyer à chaque page son compteur `requestAnimationFrame` par `postMessage`. Seul celui de la fenêtre affichée doit avancer. Terminer la saisie, fermer cette fenêtre et revenir à la première conversation. Vérifier la reprise de l’animation, les deux réponses et un seul POST par formulaire.
+
+## Lecteur HTML sur téléphone
+
+Le [parcours iOS](ios-sim-e2e.mjs) rouvre `offline.html` dans le projet jumelé et utilise l’inspecteur de la seule application d’essai, sur un port local attribué au lancement. Le [scénario commun](mobile-html.mjs) passe du rendu à la source puis revient au rendu. Comparer les [captures du simulateur](../../dev-docs/TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) : le texte « Script ran » doit apparaître dans la page.
+
+Sur un émulateur Android isolé, lancer l’APK de débogage avec l’extra `dev.rune.INSPECT_SOCKET` réglé sur `localabstract:<nom unique>`. Ouvrir un fichier HTML du projet dans Fichiers. Passer à `exerciseHtmlReader` le port attribué par `adb forward tcp:0 localabstract:<nom unique>` et une fonction qui enregistre `adb exec-out screencap -p` sous le nom reçu. Retirer cette redirection après l’essai.
+
+## Autres contrôles natifs
+
 Sous Windows, `cargo run --locked -p codenomad-rune-app --features test-support --example automation-hidden` crée une fenêtre native cachée, la rend iconique sans l’afficher et vérifie son inspection, un clic, le refus d’un menu système et le décodage du PNG avec zéro image présentée et sans activation.
 
 Pour comparer les binaires de distribution Windows, construire la référence avec `cargo build --locked --profile dist -p codenomad-rune-app`, puis le candidat avec `cargo --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app`, en conservant une copie de chaque exécutable. Faire les deux builds avec les mêmes options de CRT que la release.
@@ -58,7 +119,7 @@ La sonde `packages/rune-app/tests/probes/collation_web.rs` inclut le `src/platfo
 CARGO_TARGET_DIR=<cache absolu> node scripts/rune/files-collation.mjs --bindgen ~/.cargo/bin/wasm-bindgen
 ```
 
-La sonde `packages/rune-app/tests/probes/strings_web.rs` inclut le `src/strings.rs` réel via `#[path]` et expose `ui_locale()` ; le pilote `scripts/rune/strings-locale.mjs --bindgen <wasm-bindgen-absolu>` qualifie dans Chromium headless la résolution de locale réelle de l’application web : `CARGO_TARGET_DIR` absolu et existant, `wasm-bindgen` à la version de `Cargo.lock`, build hors ligne et verrouillé, CSP stricte. Quatre scénarios sur des pages fraîches (la locale du produit se met en cache dans une `OnceLock`) vérifient que le paramètre `?locale=` l’emporte, que le choix enregistré dans `localStorage` (`codenomad.locale`) passe devant la langue du navigateur, que `zh-CN` donne `zh-Hans` et qu’une langue sans correspondance retombe sur `en` :
+La sonde `packages/rune-app/tests/probes/strings_web.rs` inclut le `src/strings.rs` réel via `#[path]` et expose `ui_locale()` ; le pilote `scripts/rune/strings-locale.mjs --bindgen <wasm-bindgen-absolu>` qualifie dans Chromium headless la résolution de locale réelle de l’application web : `CARGO_TARGET_DIR` absolu et existant, `wasm-bindgen` à la version de `Cargo.lock`, build hors ligne et verrouillé, CSP stricte. Des pages fraîches (la locale du produit se met en cache dans une `OnceLock`) vérifient que le paramètre `?locale=` l’emporte, que le choix enregistré dans `localStorage` (`codenomad.locale`) passe devant la langue du navigateur, que `zh-CN` donne `zh-Hans`, que `pt-BR` est reconnu et qu’une langue sans correspondance retombe sur `en` :
 
 ```sh
 CARGO_TARGET_DIR=<cache absolu> node scripts/rune/strings-locale.mjs --bindgen ~/.cargo/bin/wasm-bindgen
@@ -82,13 +143,13 @@ wasm-bindgen --target web --out-name rail --out-dir "$CARGO_TARGET_DIR/browser-r
 node packages/rune-app/fixtures/history-rail-web.mjs "$CARGO_TARGET_DIR/browser-rail"
 ```
 
-Le raccord conversation est couvert par `cargo test --locked -p codenomad-rune-app timeline::` et, avec le bundle produit WASM et le serveur Rust de qualification, par `node packages/rune-app/fixtures/launcher-fixture.mjs --web-timeline`. Le banc vérifie le survol hors fenêtre sans page de transcript, le passage du pointeur à l’infobulle, le focus et la fermeture, puis un saut `around` et un saut résident sans requête.
+Le raccord conversation est couvert par `cargo test --locked -p codenomad-rune-app timeline::` et, avec le bundle produit WASM et le serveur Rust de qualification, par `node packages/rune-app/fixtures/launcher-fixture.mjs --web-timeline`. Survoler `read` affiche la sortie de l’outil jusqu’à « Final token » sans charger la page de conversation correspondante. Le banc vérifie le passage du pointeur à l’infobulle, le focus et la fermeture, puis un saut `around` et un saut résident sans requête.
 
-`node packages/rune-app/fixtures/launcher-fixture.mjs --web-touch-history` envoie le toucher, le glissement et le relâchement par le canal CDP tactile. Le banc retient la réponse du lecteur pendant le retour élastique et vérifie un seul curseur `before` ainsi que la disparition du statut après admission.
+`node packages/rune-app/fixtures/launcher-fixture.mjs --web-touch-history` envoie le toucher, le glissement et le relâchement par le canal CDP tactile. Sur les 200 messages de la dernière page, douze ont un contenu visible. Un glissement suffit à demander la page précédente. Le banc retient cette réponse pendant le retour élastique, vérifie un seul curseur `before`, les seize messages communs aux deux pages et le maintien du passage après chargement.
 
-La recherche utilise le même banc Rust, via `node packages/rune-app/fixtures/launcher-fixture.mjs --web-history-search` avec les routes `query` et `ranked`. Le scénario vérifie le focus pendant le glissement, l'ordre de Maj+Tab, le seuil de requête, un résultat résident sans fenêtre et l'ouverture d'une autre session par une fenêtre `around` après lecture unitaire. Sur mobile en paysage, il réduit la hauteur et fait défiler le corps jusqu'à une continuation classée sans déplacer la barre. Les tests `codenomad-client search::tests` couvrent aussi le redémarrage classé.
+`node packages/rune-app/fixtures/launcher-fixture.mjs --web-history-search` utilise `query` et `ranked` sur la base SQLite privée. La conversation du worktree lié contient 16 384 messages : son premier message ne doit apparaître qu’à la page suivante. Le banc vérifie le focus pendant le glissement, l’ordre de Maj+Tab, le seuil de recherche, le maintien du passage après filtrage et l’ouverture d’une autre session par `around` après lecture du seul message choisi. En mode tactile, faire défiler les résultats laisse la barre fixe et donne accès à la page suivante. Une nouvelle recherche repart du début.
 
-`node packages/rune-app/fixtures/launcher-fixture.mjs --web-outline-restore` vérifie en Chromium un rechargement réel avec le repère restauré avant la réponse du broker, la réutilisation de la plage inchangée et le retour à une lecture à froid quand le cache est corrompu. Les deux rechargements conservent le brouillon.
+`node packages/rune-app/fixtures/launcher-fixture.mjs --web-outline-restore` vérifie dans Chromium que le repère `read` réapparaît avant la réponse du serveur et reste visible après une erreur 503. Pendant la relance, le lanceur ajoute `outline-delta` dans la seconde plage de la base d’essai, hors des messages déjà chargés. Seule cette plage revient. Le repère apparaît sans déplacer le texte. Un cache corrompu déclenche une lecture complète. Les deux rechargements conservent le brouillon.
 
 `node packages/rune-app/fixtures/transcript-images-browser.mjs <bundle-test-support> <sortie>` vérifie les pièces jointes et l’agrandissement au clavier, une image d’outil AVIF animée, une référence authentifiée, et deux chargements externes avec et sans CORS. Le fichier `animated-32.avif.b64` contient deux images de `ffmpeg -f lavfi -i testsrc2=size=32x32:rate=2 -frames:v 2 -c:v libaom-av1 animated.avif`.
 

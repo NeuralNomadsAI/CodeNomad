@@ -38,7 +38,13 @@ pub struct TranscriptionResponse {
 pub struct SynthesizeSpeechRequest {
     pub text: String,
     pub format: Option<SpeechTtsFormat>,
+    /// Asks for [`LIVE_PCM_MIME`] as it is made. The answer is in `format` when the server or its
+    /// provider cannot.
+    pub live: bool,
 }
+
+/// Mono PCM16 without a header.
+pub const LIVE_PCM_MIME: &str = "audio/pcm;rate=24000";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SynthesizedAudio {
@@ -185,6 +191,9 @@ pub async fn synthesize_stream(
     payload.insert("text".into(), json!(trimmed));
     if let Some(format) = request.format {
         payload.insert("format".into(), json!(format.as_str()));
+    }
+    if request.live {
+        payload.insert("live".into(), json!(true));
     }
     let fallback_mime = mime_type_for_tts_format(request.format.unwrap_or(SpeechTtsFormat::Mp3));
 
@@ -402,6 +411,7 @@ mod tests {
                 SynthesizeSpeechRequest {
                     text: "Hello world".into(),
                     format: Some(SpeechTtsFormat::Wav),
+                    live: false,
                 },
             )
             .await

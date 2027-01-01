@@ -1,8 +1,8 @@
 //! Streaming message-envelope and split-part deserializers that skip large tool payloads in
 //! place via `IgnoredAny` while preserving full RFC 8259 JSON validation.
 use super::parse_fields::{
-    ExactStrMatchSeed, IsZeroOrNullSeed, OptStringSeed, TextNonBlankSeed, TimeFieldSeed, drain_seq,
-    ignore_non_map_variants,
+    BoundedToolNameSeed, ExactStrMatchSeed, IsZeroOrNullSeed, TextNonBlankSeed, TimeFieldSeed, drain_map, drain_seq,
+    ignore_non_map_variants, ignore_non_string_variants,
 };
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -88,6 +88,37 @@ impl<'de> de::Deserialize<'de> for PartKey {
     }
 }
 
+enum InlinePartKind {
+    Tool,
+    Reasoning,
+    Text,
+    Other,
+}
+
+struct InlinePartKindSeed;
+impl<'de> DeserializeSeed<'de> for InlinePartKindSeed {
+    type Value = InlinePartKind;
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(InlinePartKindVisitor)
+    }
+}
+struct InlinePartKindVisitor;
+impl<'de> Visitor<'de> for InlinePartKindVisitor {
+    type Value = InlinePartKind;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any json value")
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(match v {
+            "tool" => InlinePartKind::Tool,
+            "reasoning" => InlinePartKind::Reasoning,
+            "text" => InlinePartKind::Text,
+            _ => InlinePartKind::Other,
+        })
+    }
+    ignore_non_string_variants!(InlinePartKind::Other);
+}
+
 struct InlinePartSeed;
 impl<'de> DeserializeSeed<'de> for InlinePartSeed {
     type Value = (bool, Option<RawPart>);
@@ -102,7 +133,7 @@ impl<'de> Visitor<'de> for InlinePartVisitor {
         f.write_str("part element")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut ptype: Option<Option<String>> = None;
+        let mut ptype: Option<InlinePartKind> = None;
         let mut name: Option<Option<String>> = None;
         let mut tool: Option<Option<String>> = None;
         let mut text_nb: Option<Option<bool>> = None;
@@ -112,13 +143,13 @@ impl<'de> Visitor<'de> for InlinePartVisitor {
         while let Some(key) = map.next_key::<PartKey>()? {
             match key {
                 PartKey::Type if ptype.is_none() => {
-                    ptype = Some(map.next_value_seed(OptStringSeed { truncate_tool_name: false })?);
+                    ptype = Some(map.next_value_seed(InlinePartKindSeed)?);
                 }
                 PartKey::Name if name.is_none() => {
-                    name = Some(map.next_value_seed(OptStringSeed { truncate_tool_name: true })?);
+                    name = Some(map.next_value_seed(BoundedToolNameSeed)?);
                 }
                 PartKey::Tool if tool.is_none() => {
-                    tool = Some(map.next_value_seed(OptStringSeed { truncate_tool_name: true })?);
+                    tool = Some(map.next_value_seed(BoundedToolNameSeed)?);
                 }
                 PartKey::Text if text_nb.is_none() => {
                     text_nb = Some(map.next_value_seed(TextNonBlankSeed)?);
@@ -134,14 +165,16 @@ impl<'de> Visitor<'de> for InlinePartVisitor {
                 }
             }
         }
-        let raw = match ptype.flatten().as_deref() {
-            Some("tool") => Some(RawPart::Tool { name: name.flatten().or_else(|| tool.flatten()) }),
-            Some("reasoning") => Some(RawPart::Reasoning { non_blank: text_nb.flatten().unwrap_or(false) }),
-            Some("text") => text_nb.flatten().map(|non_blank| RawPart::Text {
+        let raw = match ptype {
+            Some(InlinePartKind::Tool) => Some(RawPart::Tool { name: name.flatten().or_else(|| tool.flatten()) }),
+            Some(InlinePartKind::Reasoning) => {
+                Some(RawPart::Reasoning { non_blank: text_nb.flatten().unwrap_or(false) })
+            }
+            Some(InlinePartKind::Text) => text_nb.flatten().map(|non_blank| RawPart::Text {
                 non_blank,
                 ordinary: synthetic_ok.unwrap_or(true) && ignored_ok.unwrap_or(true),
             }),
-            _ => None,
+            Some(InlinePartKind::Other) | None => None,
         };
         Ok((true, raw))
     }
@@ -341,10 +374,10 @@ impl<'de> Visitor<'de> for SplitPartVisitor<'_> {
                     }
                 }
                 PartKey::Name if is_tool && name.is_none() => {
-                    name = Some(map.next_value_seed(OptStringSeed { truncate_tool_name: true })?);
+                    name = Some(map.next_value_seed(BoundedToolNameSeed)?);
                 }
                 PartKey::Tool if is_tool && tool.is_none() => {
-                    tool = Some(map.next_value_seed(OptStringSeed { truncate_tool_name: true })?);
+                    tool = Some(map.next_value_seed(BoundedToolNameSeed)?);
                 }
                 PartKey::Text if (is_reasoning || is_text) && text_nb.is_none() => {
                     text_nb = Some(map.next_value_seed(TextNonBlankSeed)?);

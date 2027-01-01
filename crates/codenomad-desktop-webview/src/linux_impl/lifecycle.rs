@@ -1,7 +1,5 @@
 //! Linux X11/GTK host window and `WebKitGTK` lifecycle, geometry, profile, visibility, and teardown.
-use super::{
-    Inner, PlatformWebView, X11Host, popup, pump_glib_nonblocking, signals::connect_signals,
-};
+use super::{Inner, PlatformWebView, X11Host, pump_glib_nonblocking, signals::connect_signals};
 use crate::{
     Bounds, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin,
 };
@@ -117,8 +115,14 @@ impl PlatformWebView {
                 &[],
                 &[],
             ));
-            if !config.restricted && config.allowed_path_prefix.is_none() {
-                popup::install_feature_fallback(&webview, &manager);
+            if config.allowed_path_prefix.is_none() {
+                manager.add_script(&UserScript::new(
+                    include_str!("../page_js/tab.js"),
+                    UserContentInjectedFrames::TopFrame,
+                    UserScriptInjectionTime::Start,
+                    &[],
+                    &[],
+                ));
             }
         }
         // Remote previews behave like local ones; only offline documents stay locked down.
@@ -150,21 +154,20 @@ impl PlatformWebView {
         let allowed_sidecar_scope = config
             .allowed_path_prefix
             .and_then(|prefix| initial_origin.clone().map(|origin| (origin, prefix)));
-        let direct = config.kind == ViewKind::WebPreview
-            && !config.restricted
-            && allowed_sidecar_scope.is_none();
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
             restricted: locked,
-            direct,
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,
+            agent_activation: Rc::default(),
             history_flags: (false, false),
             popup_pump: Rc::default(),
             allowed_sidecar_scope,
             current_origin: initial_origin,
+            relay_prefix: None,
+            logical_origin: None,
             pending_initial_url: Some(config.initial_url.clone()),
             cookies_pending: config.initial_cookies.len(),
             last_bounds: None,
@@ -174,7 +177,7 @@ impl PlatformWebView {
             wake,
         }));
 
-        connect_signals(&inner, &web_context, &webview, !config.restricted);
+        connect_signals(&inner, &web_context, &webview);
 
         if config.initial_cookies.is_empty() {
             if let Ok(mut guard) = inner.try_borrow_mut() {
@@ -235,6 +238,8 @@ impl PlatformWebView {
                 x11_display: x11_display as *mut c_void,
                 child_window,
                 gtk_window,
+                hidden_input: Cell::new(false),
+                dialog_clip: RefCell::default(),
             }),
             popup_window: None,
             _web_context: Some(web_context),
@@ -250,6 +255,7 @@ impl PlatformWebView {
         };
         let host = self.x11.as_ref().ok_or(WebViewError::RuntimeInitFailed)?;
         let display = ensure_gtk_x11()?;
+        self.end_hidden_input();
         // Move the entire GTK container, keeping WebKit's widget tree intact.
         // X errors are asynchronous: wait for the server before committing ownership.
         display.error_trap_push();
@@ -279,6 +285,7 @@ impl PlatformWebView {
         if unchanged {
             return Ok(());
         }
+        self.end_hidden_input();
         // SAFETY: `x11_display` and `child_window` are owned by `self.x11` and live until `close()`.
         unsafe {
             (x11.xlib.XMoveResizeWindow)(
@@ -314,6 +321,57 @@ impl PlatformWebView {
         true
     }
 
+    pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        if let (Some(popup), Some(view)) = (&self.popup_window, &self.webview) {
+            popup.draw(view, active);
+            return Ok(());
+        }
+        if !active {
+            self.end_hidden_input();
+            return Ok(());
+        }
+        let Some(host) = &self.x11 else { return Ok(()) };
+        if !self
+            .inner
+            .try_borrow()
+            .is_ok_and(|s| s.last_visible == Some(false))
+        {
+            return Ok(());
+        }
+        let window = &host.gtk_window;
+        if host.hidden_input.replace(true) {
+            return Ok(());
+        }
+        // An unmapped GTK view can have a zero viewport and defer scrolling until shown.
+        host.move_to(-(Bounds::MAX_EXTENT as i32), 0);
+        let focus = window.gets_focus_on_map();
+        window.set_focus_on_map(false);
+        window.show_all();
+        window.set_focus_on_map(focus);
+        Ok(())
+    }
+
+    pub(super) fn end_hidden_input(&self) {
+        let Some(host) = &self.x11 else { return };
+        if !host.hidden_input.take() {
+            return;
+        }
+        host.gtk_window.hide();
+        if host.dialog_clip.take().is_some() {
+            host.gtk_window.shape_combine_region(None);
+        }
+        // SAFETY: unmap the GTK-owned child before restoring its physical position.
+        unsafe {
+            (host.xlib.XUnmapWindow)(host.x11_display.cast(), host.child_window);
+        }
+        let (x, y) = self
+            .inner
+            .borrow()
+            .last_bounds
+            .map_or((0, 0), |(b, _, _)| (b.x, b.y));
+        host.move_to(x, y);
+    }
+
     pub(crate) fn set_visible(&mut self, visible: bool) {
         let (Some(x11), Some(webview)) = (&self.x11, &self.webview) else {
             return;
@@ -327,6 +385,7 @@ impl PlatformWebView {
             return;
         }
         if visible {
+            self.end_hidden_input();
             // SAFETY: `x11_display` and `child_window` are live until `close()`.
             unsafe {
                 (x11.xlib.XMapWindow)(x11.x11_display as *mut _, x11.child_window);
@@ -409,14 +468,16 @@ impl PlatformWebView {
         let inner = Rc::new(RefCell::new(Inner {
             kind: ViewKind::OfflineHtml,
             restricted: true,
-            direct: false,
             disposed: false,
             allow_next_offline_load: true,
             load_failed: false,
+            agent_activation: Rc::default(),
             history_flags: (false, false),
             popup_pump: Rc::default(),
             allowed_sidecar_scope: None,
             current_origin: None,
+            relay_prefix: None,
+            logical_origin: None,
             pending_initial_url: None,
             cookies_pending: 0,
             last_bounds: None,
@@ -425,7 +486,7 @@ impl PlatformWebView {
             popups: Vec::new(),
             wake,
         }));
-        connect_signals(&inner, &web_context, &webview, false);
+        connect_signals(&inner, &web_context, &webview);
         webview.load_html(&initial_html, None);
         if let Ok(mut guard) = inner.try_borrow_mut() {
             guard.push_event(WebViewEvent::Ready);
@@ -441,6 +502,8 @@ impl PlatformWebView {
                 x11_display: x11_display as *mut c_void,
                 child_window,
                 gtk_window,
+                hidden_input: Cell::new(false),
+                dialog_clip: RefCell::default(),
             }),
             popup_window: None,
             _web_context: Some(web_context),
@@ -459,16 +522,8 @@ impl PlatformWebView {
             })
             .unwrap_or_default();
         drop(popups);
-        if let Some((window, destroyed)) = self.popup_window.take() {
-            let webview = self.webview.take();
-            if !destroyed.get() {
-                if let Some(view) = webview {
-                    view.stop_loading();
-                    view.hide();
-                }
-                // SAFETY: `window` is our top-level popup container; destroying it tears down its child webview once.
-                unsafe { window.destroy() };
-            }
+        if let Some(popup) = self.popup_window.take() {
+            popup.close(self.webview.take());
         } else {
             if let Some(webview) = self.webview.take() {
                 webview.stop_loading();

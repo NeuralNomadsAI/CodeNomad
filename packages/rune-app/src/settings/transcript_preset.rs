@@ -95,6 +95,27 @@ impl Row {
         }
     }
 
+    pub(crate) fn tool_key(name: &str) -> &'static str {
+        match Self::tool(name) {
+            Self::Tool(id) => id,
+            _ => "other",
+        }
+    }
+
+    pub(crate) fn timeline_key(self) -> Option<&'static str> {
+        match self {
+            Self::Thinking | Self::ThinkingVisible | Self::ThinkingDefault => Some("thinking"),
+            Self::System => Some("system"),
+            Self::Tool(id) => Some(id),
+            Self::Diagnostics
+            | Self::Inputs
+            | Self::Usage
+            | Self::UsageVisible
+            | Self::UsageDefault
+            | Self::Groups => None,
+        }
+    }
+
     pub(crate) fn tool(name: &str) -> Self {
         Self::Tool(match name {
             "shell" => "bash",
@@ -407,6 +428,66 @@ fn tools(mode: impl Fn(&'static str) -> &'static str) -> Value {
     )
 }
 
+fn timeline_keys() -> impl Iterator<Item = &'static str> {
+    Row::all().filter_map(Row::timeline_key)
+}
+
+fn timeline_map(value: impl Fn(&'static str) -> bool) -> Value {
+    Value::Object(
+        timeline_keys()
+            .map(|key| (key.to_owned(), json!(value(key))))
+            .collect(),
+    )
+}
+
+pub(crate) const TIMELINE_ALL_VISIBLE_MASK: u32 = (1u32 << (2 + TOOLS.len())) - 1;
+
+fn timeline_key_bit(key: &str) -> u32 {
+    match key {
+        "thinking" => 1 << 0,
+        "system" => 1 << 1,
+        _ => TOOLS
+            .iter()
+            .position(|&id| id == key)
+            .map_or(0, |idx| 1 << (2 + idx)),
+    }
+}
+
+pub(crate) fn timeline_mask(filters: &Value) -> u32 {
+    if !filters.is_object() {
+        return TIMELINE_ALL_VISIBLE_MASK;
+    }
+    timeline_keys().fold(0u32, |mask, key| {
+        if timeline_visible_in(filters, key) {
+            mask | timeline_key_bit(key)
+        } else {
+            mask
+        }
+    })
+}
+
+pub(crate) fn timeline_mask_visible(mask: u32, key: &str) -> bool {
+    let bit = timeline_key_bit(key);
+    bit == 0 || (mask & bit) != 0
+}
+
+pub(crate) fn timeline_visible(settings: &Value, key: &str) -> bool {
+    timeline_visible_in(&settings["timelineVisibility"], key)
+}
+
+fn timeline_visible_in(filters: &Value, key: &str) -> bool {
+    filters[key].as_bool().unwrap_or(true)
+}
+
+pub(crate) fn timeline_filters(settings: &Value) -> &Value {
+    &settings["timelineVisibility"]
+}
+
+#[cfg(test)]
+pub(crate) fn timeline_all_visible(filters: &Value) -> bool {
+    timeline_mask(filters) == TIMELINE_ALL_VISIBLE_MASK
+}
+
 pub(super) fn patch(preset: &str) -> Value {
     let all = preset == "everything";
     let expansion = groups_default(preset);
@@ -421,6 +502,7 @@ pub(super) fn patch(preset: &str) -> Value {
         "toolCallExpansionDefaults": { "preset":preset, "thinking":expansion, "tools":tools(|id| tool_default(preset, id)) },
         "thinkingBlocksExpansion": expansion,
         "toolOutputExpansion": expansion,
+        "timelineVisibility": timeline_map(|_| true),
     })
 }
 
@@ -448,6 +530,7 @@ pub(super) fn custom_snapshot(settings: &Value) -> Value {
         "toolInputsVisibility": Row::Inputs.mode(settings),
         "showUsageMetrics": Row::Usage.mode(settings) != "hidden",
         "usageMetricsExpansion": usage_expansion(settings),
+        "timelineVisibility": timeline_map(|key| timeline_visible(settings, key)),
     })
 }
 
@@ -485,6 +568,7 @@ pub(super) fn selected(settings: &Value) -> &'static str {
     let preset = saved_preset(settings);
     if preset != "custom"
         && matches_named_details(preset, |row| row.mode(settings), usage_expansion(settings))
+        && timeline_mask(&settings["timelineVisibility"]) == TIMELINE_ALL_VISIBLE_MASK
     {
         preset
     } else {

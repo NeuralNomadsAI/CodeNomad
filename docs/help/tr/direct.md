@@ -4,7 +4,7 @@ Doğrudan, ajanların size kısa mesajlar ve sorular yazdığı yerdir; böylece
 
 ## Konularınızı okuyun {#threads}
 
-**Doğrudan** bölümünü üst çubuktan, dar ekranda ise çubuğun menüsünden açın. Her konu tek bir konuşmaya aittir. **Yanıt gerekli**, bir sorunun veya kararın sizi beklediği konuları gösterir.
+**Doğrudan** bölümünü üst çubuktan, dar ekranda ise çubuğun menüsünden açın. Telefonda Doğrudan tüm ekranı kaplar; böylece geliştirme görünümüne dönmeden konular arasında geçiş yapabilirsiniz. Her konu tek bir konuşmaya aittir. Arama alanı aracıya, başlığa, proje klasörüne veya son mesaja göre filtreler ve **Yanıt gerekli** bir soru ya da karar bekleyen konu sayısını gösterir. Bir konunun içinde **Geri** yanındaki rozet diğer konulardaki okunmamış mesaj sayısını gösterir ve üst çubuktaki düğme konunun konuşmasını açar.
 
 ## Konu başlatın {#start-thread}
 
@@ -12,7 +12,7 @@ Ajandan konuşmasında isteyin, örneğin: "Sonuçlarını bana Doğrudan'dan g�
 
 ## Yanıtlayın {#reply}
 
-Konuyu açın, yanıtınızı yazın ve Enter'a basın. Ajan çalışırken bile ona ulaşır. Sunduğu yanıtlardan birini de seçebilir veya soru formunu doldurabilirsiniz.
+Konuyu açın, yanıtınızı yazın ve Enter'a basın. Ajan çalışırken bile ona ulaşır: uyumlu çalışan araçlar iptal edilmeden arka plana alınır, böylece ajan devam etmeden önce Doğrudan üzerinden yanıt verir. Sunduğu yanıtlardan birini de seçebilir veya soru formunu doldurabilirsiniz.
 
 Görsel veya dosya göndermek için yapıştırın, sürükleyip bırakın ya da ataç düğmesini kullanın: en fazla 10 dosya ve toplam 20 MiB.
 
@@ -32,7 +32,7 @@ Sizinle ajan arasında bir sesli asistan yoktur. Bu özellik [dikte motorunuzu](
 
 ### Ayrıntılar ve sınırlar {#talk-details}
 
-- Bir konuda **Sistem** diktesi için telefonda Android 13 veya sonrası gerekir.
+- Bir konuda **Sistem** diktesi için telefonda Android 13 veya sonrası gerekir; tarayıcıda çalışmaz.
 - **Windows dikte** ile Windows, sözlerinizi yanıt alanına yazar: göndermek için Enter'a basın. Kulaklık kullanın, yoksa hoparlörden gelen ses de yazıya dökülebilir. Alanda gönderilmemiş metin durdukça yeni hiçbir şey okunmaz.
 - **Esc** henüz gönderilmemiş sözleri atar, sonra okumayı durdurur.
 
@@ -48,8 +48,9 @@ Arama için [Ses bölümünde ayarlanmış](voice.md#conversation) **Gemini Live
 
 ### Ayrıntılar ve sınırlar {#voice-call-details}
 
-- İki dakika konuşma olmazsa arama sona erer. Başka bir sesli konuşma başlatmak da onu bitirir.
-- Android uygulamasında ekran açık kalır. Telefonu kilitlemek veya uygulama değiştirmek aramayı duraklatır.
+- Arama, yeni doğrudan mesajların yanı sıra izlenen bir konuşmanın bittiğini, başarısız olduğunu veya izin beklediğini de bildirir. İki dakika konuşma olmazsa sona erer (izlenen aracı çalışırken en fazla 15 dakikaya kadar duraklatılır). Başka bir sesli konuşma başlatmak da onu bitirir.
+- Uygulama, önceki aramanın kısa bir özetini aynı sunucuda en fazla 45 dakika bellekte tutar (diske kaydedilmez, sunucu değiştiğinde veya uygulama kapandığında silinir).
+- CodeNomad ekrandayken arama ekranı açık tutar (tarayıcı buna izin vermeyebilir). iPhone ve iPad uygulamasında arama, ekran kilitliyken de sürer. Android uygulamasında telefonu kilitlemek veya uygulama değiştirmek aramayı duraklatır.
 - Google veya OpenAI sesinizi, Doğrudan konularınızı ve mesajlarını, konuşmalarınızın başlıklarını, klasörlerini, durumlarını, son yanıtlarını ve son hatalarını alır. Uygulama önce onayınızı ister; hesabınızdan ücret kesilebilir.
 
 ## Telegram, Discord veya Slack'ten yanıtlayın {#chat-apps}

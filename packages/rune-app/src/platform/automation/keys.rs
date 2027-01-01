@@ -11,7 +11,8 @@ pub(crate) fn parse_chord(chord: &str) -> Result<KeyEvent, String> {
     } else {
         chord.split('+').map(str::trim).collect()
     };
-    if parts.iter().any(|part| part.is_empty()) || chord.encode_utf16().count() > 64 {
+    if parts.iter().any(|part| part.is_empty()) || !codenomad_client::within_utf16_units(chord, 64)
+    {
         return Err(format!("Unknown key {:?}", chord));
     }
     let (&main, modifiers) = parts
@@ -20,35 +21,35 @@ pub(crate) fn parse_chord(chord: &str) -> Result<KeyEvent, String> {
 
     let mut mods = Mods::default();
     for &part in modifiers {
-        match part.to_ascii_lowercase().as_str() {
-            "shift" => mods.shift = true,
-            "alt" | "option" => mods.alt = true,
-            "control" | "ctrl" => {
-                mods.ctrl = true;
-                if !cfg!(target_os = "macos") {
-                    mods.cmd = true;
-                }
-            }
-            "meta" | "cmd" | "command" => {
-                mods.logo = true;
-                if cfg!(target_os = "macos") {
-                    mods.cmd = true;
-                }
-            }
-            "mod" => {
+        if part.eq_ignore_ascii_case("shift") {
+            mods.shift = true;
+        } else if part.eq_ignore_ascii_case("alt") || part.eq_ignore_ascii_case("option") {
+            mods.alt = true;
+        } else if part.eq_ignore_ascii_case("control") || part.eq_ignore_ascii_case("ctrl") {
+            mods.ctrl = true;
+            if !cfg!(target_os = "macos") {
                 mods.cmd = true;
-                if cfg!(target_os = "macos") {
-                    mods.logo = true;
-                } else {
-                    mods.ctrl = true;
-                }
             }
-            _ => {
-                return Err(format!(
-                    "Unknown modifier {:?} in {:?}; use Control, Shift, Alt, Meta or Mod",
-                    part, chord
-                ));
+        } else if part.eq_ignore_ascii_case("meta")
+            || part.eq_ignore_ascii_case("cmd")
+            || part.eq_ignore_ascii_case("command")
+        {
+            mods.logo = true;
+            if cfg!(target_os = "macos") {
+                mods.cmd = true;
             }
+        } else if part.eq_ignore_ascii_case("mod") {
+            mods.cmd = true;
+            if cfg!(target_os = "macos") {
+                mods.logo = true;
+            } else {
+                mods.ctrl = true;
+            }
+        } else {
+            return Err(format!(
+                "Unknown modifier {:?} in {:?}; use Control, Shift, Alt, Meta or Mod",
+                part, chord
+            ));
         }
     }
 
@@ -60,25 +61,33 @@ fn parse_key(main: &str, mods: Mods) -> Result<Key, String> {
     if main == "Space" {
         return Ok(Key::Text(" ".into()));
     }
-    let lower = main.to_ascii_lowercase();
-    let named = match lower.as_str() {
-        "enter" | "return" => Some(Key::Enter),
-        "tab" => Some(Key::Tab),
-        "escape" | "esc" => Some(Key::Escape),
-        "backspace" => Some(Key::Backspace),
-        "delete" | "del" => Some(Key::Delete),
-        "arrowup" | "up" => Some(Key::Up),
-        "arrowdown" | "down" => Some(Key::Down),
-        "arrowleft" | "left" => Some(Key::Left),
-        "arrowright" | "right" => Some(Key::Right),
-        "home" => Some(Key::Home),
-        "end" => Some(Key::End),
-        "pageup" | "pgup" => Some(Key::PageUp),
-        "pagedown" | "pgdn" => Some(Key::PageDown),
-        "insert" => Some(Key::Insert),
-        "contextmenu" => Some(Key::ContextMenu),
-        _ => parse_function_key(&lower),
-    };
+    let named = if main.len() <= 11 {
+        let mut buf = [0u8; 11];
+        for (dst, src) in buf.iter_mut().zip(main.bytes()) {
+            *dst = src.to_ascii_lowercase();
+        }
+        match &buf[..main.len()] {
+            b"enter" | b"return" => Some(Key::Enter),
+            b"tab" => Some(Key::Tab),
+            b"escape" | b"esc" => Some(Key::Escape),
+            b"backspace" => Some(Key::Backspace),
+            b"delete" | b"del" => Some(Key::Delete),
+            b"arrowup" | b"up" => Some(Key::Up),
+            b"arrowdown" | b"down" => Some(Key::Down),
+            b"arrowleft" | b"left" => Some(Key::Left),
+            b"arrowright" | b"right" => Some(Key::Right),
+            b"home" => Some(Key::Home),
+            b"end" => Some(Key::End),
+            b"pageup" | b"pgup" => Some(Key::PageUp),
+            b"pagedown" | b"pgdn" => Some(Key::PageDown),
+            b"insert" => Some(Key::Insert),
+            b"contextmenu" => Some(Key::ContextMenu),
+            _ => None,
+        }
+    } else {
+        None
+    }
+    .or_else(|| parse_function_key(main));
     if let Some(key) = named {
         return Ok(key);
     }
@@ -104,8 +113,8 @@ fn parse_key(main: &str, mods: Mods) -> Result<Key, String> {
     ))
 }
 
-fn parse_function_key(lower: &str) -> Option<Key> {
-    let rest = lower.strip_prefix('f')?;
+fn parse_function_key(main: &str) -> Option<Key> {
+    let rest = main.strip_prefix(['f', 'F'])?;
     let number: u8 = rest.parse().ok()?;
     (1..=12).contains(&number).then_some(Key::Function(number))
 }

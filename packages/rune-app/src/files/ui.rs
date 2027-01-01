@@ -536,9 +536,6 @@ impl Ui {
         }
         false
     }
-    pub fn reader_link(&mut self, href: &str, tx: &mut rune::Tx) {
-        super::links::open(self, href, tx);
-    }
     pub fn close_reader(&mut self) {
         self.detached = false;
         self.session_preview = false;
@@ -570,6 +567,7 @@ impl Ui {
             .target()
             .filter(|_| self.document.editable())
             .map(|target| Kind::Text(super::document::text_format(&target.path)))
+            .or_else(|| self.reader.video.as_ref().map(|_| Kind::Video))
             .or(self.presentation.kind)
     }
     pub fn refresh_document(&mut self, scope: u64) {

@@ -22,6 +22,9 @@ async fn read(
     device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
+    if crate::host::upgrade::update_in_progress() {
+        meta["updateInProgress"] = json!(true);
+    }
     app.releases.update_feed(&app.settings);
     let (feed, update, rune_update, latest_stable) = app.releases.snapshot();
     meta["updateFeed"] = json!(feed);
@@ -69,6 +72,11 @@ async fn read(
     };
     if device_approval && let Some(capabilities) = meta["capabilities"].as_array_mut() {
         capabilities.push(json!("device-approval"));
+    }
+    if app.automation_pins.desktop_update_available()
+        && let Some(capabilities) = meta["capabilities"].as_array_mut()
+    {
+        capabilities.push(json!("desktop-update"));
     }
     Json(meta)
 }
@@ -126,6 +134,8 @@ pub fn document(
     }
     let mut meta = json!({
         "apiContract": API_CONTRACT, "capabilities": capabilities,
+        // New at each start: how a client tells a restarted server from the one still stopping.
+        "startId": Uuid::new_v4(),
         "localUrl": format!("http://127.0.0.1:{port}"), "localPort": port, "host": "127.0.0.1",
         "listeningMode": "local", "hostLabel": "127.0.0.1", "eventsUrl": "/api/events", "workspaceRoot": root,
         "addresses": [], "localRequest": true, "sidecarsAllowed": true,
@@ -208,6 +218,7 @@ mod tests {
         "config-files",
         "settings-atomic-patches",
         "server-self-update",
+        "desktop-update",
         "server-restart",
         "server-shutdown",
     ];

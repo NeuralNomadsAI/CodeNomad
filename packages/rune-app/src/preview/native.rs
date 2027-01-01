@@ -70,7 +70,12 @@ impl EmbeddedHostOwner for PlatformHost {
     }
 
     fn on_event(&mut self, event: &WebViewEvent) {
+        let outside = self.document.outside_relay();
         self.document.observe(event);
+        // Back on a page of the server's, the windows of this computer's pages close.
+        if outside && !self.document.outside_relay() {
+            self.popups.retain(|child| child.document.user_only);
+        }
         if matches!(event, WebViewEvent::NavigationStarting(_)) {
             self.comment_read = None;
         }
@@ -80,6 +85,8 @@ impl EmbeddedHostOwner for PlatformHost {
         self.set_comment_mode(false);
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
+            #[cfg(target_os = "linux")]
+            view.place_script_dialog(None);
             if self.last_geometry == Some(CachedGeometry::Hidden) {
                 return;
             }
@@ -158,15 +165,19 @@ pub(crate) fn window_owner(
 impl PlatformHost {
     pub(super) const MAX_POPUPS: usize = 8;
 
-    pub(super) fn push_popup(&mut self, view: EmbeddedWebView) -> Option<String> {
-        if self.popups.len() >= Self::MAX_POPUPS {
+    /// `document` comes from the window that opened the view, which may itself be a child.
+    pub(super) fn push_popup(
+        &mut self,
+        view: EmbeddedWebView,
+        document: Document,
+    ) -> Option<String> {
+        if view.popup_closed() || self.popups.len() >= Self::MAX_POPUPS {
             return None;
         }
         let mut popup = Self::default();
         popup.embedded.active_key = self.active_key().cloned();
         popup.embedded.view = Some(view);
-        popup.document = Document::new();
-        popup.document.visible = true;
+        popup.document = document;
         let registration = popup.document.registration.clone();
         if registration.is_empty() {
             return None;
@@ -199,34 +210,68 @@ impl PlatformHost {
         true
     }
 
-    pub(super) fn poll_popups(&mut self) {
-        let direct_web = self.document.site.is_none()
-            && matches!(self.active_key(), Some((ViewKind::WebPreview, _)));
-        let Some(mut added) = self.webview().map(EmbeddedWebView::take_popups) else {
-            return;
-        };
-        if !direct_web {
-            drop(added);
-            self.popups.clear();
+    fn close_popups(&mut self) {
+        self.popups.clear();
+        if let Some(view) = self.webview() {
+            drop(view.take_popups());
+        }
+    }
+
+    /// A child window's events, then the check of an address they moved it to.
+    pub(super) fn poll_child(&mut self, wake: &codenomad_client::Wake) {
+        self.poll_events();
+        self.document.check_link(wake);
+    }
+
+    fn show_site_popup(&mut self, activate: bool) {
+        self.document.visible = self.webview().is_some_and(|view| {
+            let held = self.document.geometry_held();
+            #[cfg(target_os = "linux")]
+            let held = held && !view.has_script_dialog();
+            !held && view.show_popup(activate)
+        });
+    }
+
+    fn site_popups(&self) -> impl Iterator<Item = (EmbeddedWebView, Document, Option<bool>)> {
+        self.webview()
+            .into_iter()
+            .flat_map(EmbeddedWebView::take_popups)
+            .map(|(view, was_visible)| {
+                let mut document = self.document.child();
+                document.visible = false;
+                (view, document, self.document.visible.then_some(was_visible))
+            })
+    }
+
+    pub(super) fn poll_popups(&mut self, wake: &codenomad_client::Wake) {
+        if !matches!(self.active_key(), Some((ViewKind::WebPreview, _))) {
+            self.close_popups();
             return;
         }
+        let mut added: Vec<_> = self.site_popups().collect();
         self.popups.retain_mut(|child| {
-            child.poll_events();
+            child.poll_child(wake);
             if child.unavailable_key().is_some()
                 || child.webview().is_none_or(EmbeddedWebView::popup_closed)
             {
                 return false;
             }
-            if let Some(view) = child.webview() {
-                added.extend(view.take_popups());
+            // An unshown child is already live for postMessage and window.close().
+            // On return let it appear without taking the person's keyboard.
+            if self.document.visible && !child.document.visible {
+                child.show_site_popup(false);
             }
+            added.extend(child.site_popups());
             true
         });
-        for view in added {
-            if let Some(registration) = self.push_popup(view)
+        for (view, document, show) in added {
+            if let Some(registration) = self.push_popup(view, document)
                 && let Some(child) = self.popup_mut(&registration)
             {
-                child.poll_events();
+                child.poll_child(wake);
+                if let Some(activate) = show {
+                    child.show_site_popup(activate);
+                }
             }
         }
     }
@@ -266,9 +311,20 @@ impl PlatformHost {
 
     /// Names the site the view's proxied preview stands for.
     pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
+        if self.document.site.as_ref().map(bridge::Site::grant)
+            != site.as_ref().map(bridge::Site::grant)
+        {
+            self.close_popups();
+            self.document.forget_direct();
+        }
         self.document.site = site;
-        if self.document.site.is_some() {
-            self.popups.clear();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(view) = &mut self.embedded.view {
+            let site = self.document.site.as_ref();
+            view.set_popup_site_origin(
+                site.map(bridge::Site::grant),
+                site.map(bridge::Site::logical_origin),
+            );
         }
     }
 
@@ -356,6 +412,13 @@ impl PlatformHost {
             1.0
         };
         self.sync_geometry_on(&mut view, logical_rect, scale, visible, preset);
+        #[cfg(target_os = "linux")]
+        if !self.document.visible {
+            let pane = logical_rect
+                .filter(|_| visible && self.document.geometry_held())
+                .and_then(|r| Bounds::from_logical(r, scale));
+            view.place_script_dialog(pane);
+        }
         self.embedded.view = Some(view);
     }
 

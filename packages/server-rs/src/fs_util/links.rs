@@ -124,10 +124,10 @@ fn not_file() -> Error {
     error(Status::BAD_REQUEST, "Selected path is not a file")
 }
 
-/// File bytes through links; `None` when the path is missing or unreadable.
+/// File through links; `None` when the path is missing or unreadable.
 /// Stats first so directories, special files, and oversized files are rejected
 /// before opening or allocating the bounded buffer.
-pub fn read(base: &Path, relative: &str, max: usize) -> Result<Option<Vec<u8>>, Error> {
+pub(crate) fn open(base: &Path, relative: &str, max: usize) -> Result<Option<std::fs::File>, Error> {
     guard(base, relative)?;
     let path = target(base, relative);
     let Ok(meta) = std::fs::metadata(&path) else { return Ok(None) };
@@ -152,6 +152,11 @@ pub fn read(base: &Path, relative: &str, max: usize) -> Result<Option<Vec<u8>>, 
     if file_meta.len() > max as u64 {
         return Err(large());
     }
+    Ok(Some(file))
+}
+
+pub fn read(base: &Path, relative: &str, max: usize) -> Result<Option<Vec<u8>>, Error> {
+    let Some(file) = open(base, relative, max)? else { return Ok(None) };
     let mut bytes = Vec::new();
     if file.take(max as u64 + 1).read_to_end(&mut bytes).is_err() {
         return Ok(None);

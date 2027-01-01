@@ -183,6 +183,7 @@ pub struct DirectAccessMeta {
     /// The running Direct HTTPS port.
     pub https_port: Option<u16>,
     pub listening_locked: bool,
+    pub can_restart: bool,
     pub host: Option<String>,
     pub local_url: Option<String>,
     pub addresses: Vec<NetworkAddress>,
@@ -242,6 +243,9 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
             .as_u64()
             .and_then(|p| u16::try_from(p).ok()),
         listening_locked,
+        can_restart: value["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|name| name == "server-restart")),
         host,
         local_url,
         addresses,
@@ -386,7 +390,7 @@ pub async fn devices(backend: &Backend) -> Result<Option<Vec<Device>>> {
         || devices.iter().any(|device| {
             !device_id(&device.id)
                 || device.name.trim().is_empty()
-                || device.name.encode_utf16().count() > 80
+                || !crate::within_utf16_units(&device.name, 80)
                 || device.name.chars().any(|c| c.is_ascii_control())
                 || device
                     .origin
@@ -561,23 +565,33 @@ async fn check_response(response: reqwest::Response) -> Result<reqwest::Response
     }
 }
 
+#[derive(Clone, Copy)]
+enum ErrorMime {
+    Json,
+    Plain,
+}
+
+fn error_mime(content_type: Option<&str>) -> Option<ErrorMime> {
+    let mime = content_type?.split(';').next()?.trim();
+    if mime.eq_ignore_ascii_case("application/json")
+        || (mime.len() >= 5 && mime.as_bytes()[mime.len() - 5..].eq_ignore_ascii_case(b"+json"))
+    {
+        Some(ErrorMime::Json)
+    } else if mime.eq_ignore_ascii_case("text/plain") {
+        Some(ErrorMime::Plain)
+    } else {
+        None
+    }
+}
+
 async fn read_error_message(response: reqwest::Response) -> Option<String> {
     use futures_lite::StreamExt;
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| {
-            value
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-        });
-    if !is_supported_error_mime(content_type.as_deref()) {
-        return None;
-    }
+    let mime = error_mime(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+    )?;
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -588,37 +602,35 @@ async fn read_error_message(response: reqwest::Response) -> Option<String> {
         bytes.extend_from_slice(&chunk);
     }
     let text = std::str::from_utf8(&bytes).ok()?;
-    parse_error_message(content_type.as_deref(), text)
+    parse_error_body(mime, text)
 }
 
-fn is_supported_error_mime(content_type: Option<&str>) -> bool {
-    content_type.is_some_and(|mime| {
-        mime == "application/json" || mime.ends_with("+json") || mime == "text/plain"
-    })
-}
-
-fn parse_error_message(content_type: Option<&str>, text: &str) -> Option<String> {
-    let is_json =
-        content_type.is_some_and(|mime| mime == "application/json" || mime.ends_with("+json"));
-    if is_json {
-        let value = serde_json::from_str::<Value>(text).ok()?;
-        return value["error"]
-            .as_str()
-            .or_else(|| value["message"].as_str())
-            .and_then(|msg| clean_text(Some(msg), MAX_ERROR_CHARS));
-    }
-    if content_type == Some("text/plain") {
-        let trimmed = text.trim();
-        let looks_html =
-            trimmed.starts_with("<!") || (trimmed.starts_with('<') && trimmed.contains('>'));
-        let looks_json = trimmed.starts_with('{')
-            || (trimmed.starts_with('[') && serde_json::from_str::<Value>(trimmed).is_ok());
-        if looks_html || looks_json {
-            return None;
+fn parse_error_body(mime: ErrorMime, text: &str) -> Option<String> {
+    match mime {
+        ErrorMime::Json => {
+            let value = serde_json::from_str::<Value>(text).ok()?;
+            value["error"]
+                .as_str()
+                .or_else(|| value["message"].as_str())
+                .and_then(|msg| clean_text(Some(msg), MAX_ERROR_CHARS))
         }
-        return clean_text(Some(trimmed), MAX_ERROR_CHARS);
+        ErrorMime::Plain => {
+            let trimmed = text.trim();
+            let looks_html =
+                trimmed.starts_with("<!") || (trimmed.starts_with('<') && trimmed.contains('>'));
+            let looks_json = trimmed.starts_with('{')
+                || (trimmed.starts_with('[') && serde_json::from_str::<Value>(trimmed).is_ok());
+            if looks_html || looks_json {
+                return None;
+            }
+            clean_text(Some(trimmed), MAX_ERROR_CHARS)
+        }
     }
-    None
+}
+
+#[cfg(test)]
+fn parse_error_message(content_type: Option<&str>, text: &str) -> Option<String> {
+    parse_error_body(error_mime(content_type)?, text)
 }
 
 fn clean_text(value: Option<&str>, max_chars: usize) -> Option<String> {

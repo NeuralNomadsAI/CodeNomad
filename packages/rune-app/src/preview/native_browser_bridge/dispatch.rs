@@ -2,11 +2,17 @@
 use std::time::Instant;
 
 use codenomad_client::{bounded, previews};
-use codenomad_desktop_webview::{EmbeddedWebView, PageOp, WebViewError};
+#[cfg(not(mobile))]
+use codenomad_desktop_webview::EmbeddedWebView;
+use codenomad_desktop_webview::{PageOp, WebViewError};
 use rune::Tx;
 use serde_json::json;
 
-use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_page::PageBegin};
+#[cfg(not(mobile))]
+use super::super::PreviewKey;
+use super::super::{
+    PlatformHost, PreviewHost, native_browser_page::PageBegin, needs_backend_proxy,
+};
 use super::{
     Bridge, Document, InFlight, InFlightKind, Lease, NavKind, Navigation, PageStep, Request, View,
     Work, doc_text, is_target, platform, platform_mut,
@@ -63,7 +69,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 || !doc.ready
                 || doc.loading
                 || doc.off_site
-                || doc.site.is_some() != backend.client.relayed()
+                || doc.site.is_some() != needs_backend_proxy(&backend)
                 || awaits_content(s, &page)
                 || !preview_connection_matches(s, &page, &backend)
                 || params["target"] != doc.witness()
@@ -244,9 +250,8 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 lease.file_chooser_intercepted = false;
             }
             let is_screenshot = matches!(op, PageOp::Screenshot);
-            if matches!(op, PageOp::Geometry { .. } | PageOp::Viewport) {
-                lease.measured_input = Some(doc.geometry.clone());
-            }
+            let native_press = cfg!(any(target_os = "linux", target_os = "macos"))
+                && matches!(&op, PageOp::Pointer(event) if event.kind == "mousePressed");
             let expected_doc = doc.read_token.as_deref();
             let failure = if !doc.visible
                 && matches!(
@@ -268,6 +273,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             let (sender, content) = bounded(1);
             let wake = s.wake.clone();
             let started = host.webview().map(|webview| {
+                super::frames::prepare(host, lease, &op)?;
                 webview.page_op(op, expected_doc, move |result| {
                     let _ = sender.try_send(result);
                     wake();
@@ -285,12 +291,18 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                     lease.inflight = Some(InFlight {
                         kind: if is_screenshot {
                             InFlightKind::Screenshot
+                        } else if native_press {
+                            InFlightKind::NativePress
                         } else {
                             InFlightKind::Op { is_cleanup }
                         },
                         content,
                         reply,
-                        failure,
+                        failure: if native_press {
+                            "The press was sent, but its result could not be confirmed. Inspect the page before retrying."
+                        } else {
+                            failure
+                        },
                     });
                 }
                 Some(Err(WebViewError::UnsupportedPlatform)) => {
@@ -311,19 +323,38 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
     }
 }
 
+fn history_directions(host: &PlatformHost) -> (bool, bool) {
+    // Read Android's unfiltered list only when the agent asks about this view.
+    #[cfg(target_os = "android")]
+    if let Some(steps) = host.webview().and_then(|view| view.history_neighbours()) {
+        return steps;
+    }
+    let history = &host.document().history;
+    (history.back, history.forward)
+}
+
 fn describe(host: &PlatformHost) -> serde_json::Value {
     let doc = host.document();
-    let title: String = host
-        .webview()
-        .and_then(|v| v.title())
-        .unwrap_or_default()
-        .chars()
-        .take(2_048)
-        .collect();
+    let (back, forward) = history_directions(host);
+    let title = host.webview().and_then(|v| v.title()).unwrap_or_default();
+    let title: String = doc.text(&title).chars().take(2_048).collect();
     let url: String = doc.url.chars().take(16_384).collect();
     json!({"available":true, "target":doc.witness(), "registration":doc.registration,
-        "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.history.back, "canGoForward":doc.history.forward,
-        "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
+        "loading":doc.loading, "url":url, "title":title, "canGoBack":back, "canGoForward":forward,
+        "fileUpload":cfg!(target_os = "windows"), "remote":doc.site.is_some(), "proxied":doc.is_proxied()})
+}
+
+/// A child window the agent may list.
+#[cfg(not(mobile))]
+pub(super) fn listed(doc: &Document) -> bool {
+    doc.ready
+        && !doc.user_only
+        && !doc.off_site
+        && !doc.is_proxied()
+        && !doc.registration.is_empty()
+        && (doc.url.is_empty()
+            || doc.url.eq_ignore_ascii_case("about:blank")
+            || previews::is_allowed_url(&doc.url))
 }
 
 pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -> bool {
@@ -336,22 +367,28 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     };
     let work = bridge.pages.entry(page.clone()).or_default();
     let empty = Document::default();
-    let doc = platform(s, &view, &page).map_or(&empty, PlatformHost::document);
+    let host = platform(s, &view, &page);
+    let doc = host.map_or(&empty, PlatformHost::document);
     let current = is_target(s, &view, &page)
         && !awaits_content(s, &page)
-        && doc.site.is_some() == backend.client.relayed()
+        && doc.site.is_some() == needs_backend_proxy(&backend)
         && preview_connection_matches(s, &page, &backend);
     if request.method == "browser.probe" {
         let has_preview = super::super::native_browser_views::retains_target(s, &page);
-        let active =
-            doc.visible && (view == View::Floating || s.notifications.main_window_focused());
+        #[cfg(not(mobile))]
+        let focused = view == View::Floating || s.notifications.main_window_focused();
+        #[cfg(mobile)]
+        let focused = s.notifications.main_window_focused();
+        let active = doc.visible && focused;
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
-        let result = if let Some(host) = platform(s, &view, &page).filter(|_| available) {
+        let result = if let Some(host) = host.filter(|_| available) {
             let mut value = describe(host);
             value["owns"] = json!(true);
             value["hasPreview"] = json!(true);
             value["activePreview"] = json!(active);
-            if doc.site.is_none()
+            // Without it, the server reports `popupCapable: false`: a phone has no child window.
+            #[cfg(not(mobile))]
+            if !doc.is_proxied()
                 && !matches!(view, View::Popup { .. })
                 && host.webview().is_some_and(EmbeddedWebView::supports_popups)
             {
@@ -359,16 +396,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
                 value["popups"] = host
                     .popups
                     .iter()
-                    .filter(|p| {
-                        let doc = p.document();
-                        doc.ready
-                            && !doc.off_site
-                            && doc.site.is_none()
-                            && !doc.registration.is_empty()
-                            && (doc.url.is_empty()
-                                || doc.url.eq_ignore_ascii_case("about:blank")
-                                || previews::is_allowed_url(&doc.url))
-                    })
+                    .filter(|p| listed(p.document()))
                     .map(describe)
                     .collect::<Vec<_>>()
                     .into();
@@ -381,6 +409,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         return false;
     }
     let command = &request.params["command"];
+    #[cfg(not(mobile))]
     if matches!(
         command["action"].as_str(),
         Some("popup" | "focus-popup" | "close-popup")
@@ -393,7 +422,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
             work.flight.is_some() || work.lease.is_some()
         };
         if !current
-            || doc.site.is_some()
+            || doc.is_proxied()
             || !doc.ready
             || doc.off_site
             || request.params["target"] != doc.witness()
@@ -433,13 +462,16 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         request.answer(Err("Browser preview target changed or is busy".into()));
         return false;
     }
+    // Ready precedes the initial load. A completed error page can have no start event.
+    let first_load = doc.navigation == 0 && doc.history.changes == 0;
     let old = (doc.registration.clone(), doc.navigation, doc.revision);
     if matches!(nav_kind, NavKind::Back | NavKind::Forward | NavKind::Reload) {
-        if nav_kind == NavKind::Back && !doc.history.back {
+        let (back, forward) = host.map(history_directions).unwrap_or_default();
+        if nav_kind == NavKind::Back && !back {
             request.answer(Err("No previous page in browser history".into()));
             return false;
         }
-        if nav_kind == NavKind::Forward && !doc.history.forward {
+        if nav_kind == NavKind::Forward && !forward {
             request.answer(Err("No next page in browser history".into()));
             return false;
         }
@@ -516,10 +548,12 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
             s.preview.host_page = false;
             super::super::native_browser_views::prepare(s, &page);
         }
+        #[cfg(not(mobile))]
         View::Floating => match &url {
             Some(url) => super::super::detached::navigate(s, url, tx),
             None => tx.instant(),
         },
+        #[cfg(not(mobile))]
         View::Popup { .. } => {
             if !url
                 .as_deref()
@@ -544,14 +578,19 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     s.preview
         .native_browser_hold
         .note_activity(&backend, &page, tx);
-    let first_navigation = if registration.is_empty() || registration != old.0 {
+    let first_navigation = if registration.is_empty() || registration != old.0 || first_load {
         1
     } else if reveal && !awaits_content(s, &page) {
-        old.1.max(1)
+        old.1
     } else {
         old.1 + 1
     };
-    tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
+    // Revealing the existing document sends no navigation event to wake `confirm`.
+    tx.wake_after(if reveal && current {
+        std::time::Duration::ZERO
+    } else {
+        request.expires.saturating_duration_since(Instant::now())
+    });
     work.flight = Some(Navigation {
         traversal: None,
         request,
@@ -566,6 +605,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     true
 }
 
+#[cfg(not(mobile))]
 fn popup_action(
     s: &mut State,
     tx: &mut Tx,
@@ -607,13 +647,15 @@ fn popup_action(
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
             };
-            let Some(child) = root.popup(&registration) else {
+            let Some(child) = root.popup_mut(&registration) else {
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
             };
-            if let Some(view) = child.webview() {
-                view.focus_popup();
+            if !child.webview().is_some_and(EmbeddedWebView::focus_popup) {
+                request.answer(Err("Browser preview target changed".into()));
+                return false;
             }
+            child.document_mut().visible = true;
         } else {
             request.answer(Err("Expected the session preview".into()));
             return false;
@@ -622,6 +664,7 @@ fn popup_action(
         return true;
     }
     let floating = view == View::Floating;
+    let wake = s.wake.clone();
     let Some(root) = platform_mut(s, &view, &page) else {
         request.answer(Err("Browser preview target changed".into()));
         return false;
@@ -641,10 +684,11 @@ fn popup_action(
         return false;
     };
     let focus = command["focus"].as_bool().unwrap_or(true);
+    let document = root.document().child();
     let Some(registration) = root
         .webview()
         .and_then(|v| v.open_popup(&url, focus).ok())
-        .and_then(|v| root.push_popup(v))
+        .and_then(|v| root.push_popup(v, document))
     else {
         request.answer(Err("Cannot open a child browser window".into()));
         return false;
@@ -653,7 +697,7 @@ fn popup_action(
         request.answer(Err("Cannot open a child browser window".into()));
         return false;
     };
-    child.poll_events();
+    child.poll_child(&wake);
     let witness = child.document().witness();
     request.params["target"] = json!(witness);
     let flight = Navigation {

@@ -49,10 +49,6 @@ pub struct ReceiptPage {
     pub next: Option<String>,
 }
 
-fn short(value: &str, max: usize) -> bool {
-    value.len() <= 4 * max && value.encode_utf16().take(max + 1).count() <= max
-}
-
 fn cursor(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
@@ -71,7 +67,9 @@ fn decode(value: serde_json::Value, session: &str, message: Option<&str>) -> Res
         r.session_id == session
             && r.source.as_ref().map(|s| s.message_id.as_str()) == message
             && valid_id(&r.request_id)
-            && r.source.as_ref().is_none_or(|s| short(&s.call_id, 512))
+            && r.source
+                .as_ref()
+                .is_none_or(|s| crate::within_utf16_units(&s.call_id, 512))
             && [
                 r.action.as_ref(),
                 r.request_message.as_ref(),
@@ -79,9 +77,11 @@ fn decode(value: serde_json::Value, session: &str, message: Option<&str>) -> Res
             ]
             .into_iter()
             .flatten()
-            .all(|v| short(v, 4096))
+            .all(|v| crate::within_utf16_units(v, 4096))
             && r.resources.len() <= 64
-            && r.resources.iter().all(|v| short(v, 4096))
+            && r.resources
+                .iter()
+                .all(|v| crate::within_utf16_units(v, 4096))
             && seen.insert(r.request_id.clone())
     });
     Ok(page)

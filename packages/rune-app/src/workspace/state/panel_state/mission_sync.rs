@@ -68,7 +68,14 @@ pub(in crate::workspace::state) fn poll_missions(
     let mut task_seen_changes = Vec::new();
     let current_source = (mounted
         && matches!(&current.saved, Tab::Workspace(saved)
-        if saved.view.right_panel == RightPanelTab::Missions))
+        if crate::workspace::hooks::resolve_right_panel_tab(
+            s,
+            saved.view.right_panel,
+            current
+                .missions
+                .as_ref()
+                .is_some_and(missions::Panel::supported),
+        ) == RightPanelTab::Missions))
     .then(|| {
         current
             .missions
@@ -92,6 +99,7 @@ pub(in crate::workspace::state) fn poll_missions(
     }
     let brief_host = crate::settings::bound_backend(s);
     let confirm_delete = crate::settings::confirm_mission_delete(s);
+    let mission_prefs = crate::settings::mission_preferences_snapshot(s);
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if index != ui.active {
             if let Some(panel) = &mut entry.missions {
@@ -148,12 +156,20 @@ pub(in crate::workspace::state) fn poll_missions(
         if let Some(panel) = &mut entry.missions {
             panel.bind_brief_host(brief_host.as_ref());
             panel.confirm_delete = confirm_delete;
+            if let Some(prefs) = mission_prefs.as_ref() {
+                panel.sync_live_prefs(brief_host.as_ref(), prefs);
+            }
             changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             if replaced {
                 panel.suspend();
                 continue;
             }
-            let visible = mounted && saved.view.right_panel == RightPanelTab::Missions;
+            let visible = mounted
+                && crate::workspace::hooks::resolve_right_panel_tab(
+                    s,
+                    saved.view.right_panel,
+                    panel.supported(),
+                ) == RightPanelTab::Missions;
             if visible || panel.has_reader() {
                 use codenomad_client::missions::ActorState;
                 let mut session_states: std::collections::HashMap<_, _> = entry
@@ -224,8 +240,14 @@ pub(in crate::workspace::state) fn poll_missions(
                 tx.focus("mission-reader-close", tx.focus_visible());
             }
             if !reader_auth_expired {
-                panel.show(panel.supported() && visible);
-                if panel.supported() && visible {
+                let shown = mounted
+                    && crate::workspace::hooks::resolve_right_panel_tab(
+                        s,
+                        saved.view.right_panel,
+                        panel.supported(),
+                    ) == RightPanelTab::Missions;
+                panel.show(panel.supported() && shown);
+                if panel.supported() && shown {
                     panel.settle_controls(&entry.key, &mut ui.mission_lifecycle, &finished);
                 }
             }

@@ -82,42 +82,61 @@ fn valid_route_slug(slug: &str) -> bool {
             .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
 }
 
+fn contains_ascii_ignore_case(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 pub fn classify_delete_error(message: &str) -> WorktreeDeleteErrorKind {
-    let normalized = message.to_ascii_lowercase();
-    if normalized.contains("modified or untracked files")
-        || normalized.contains("contains modified")
-        || normalized.contains("contains untracked")
-        || normalized.contains("uncommitted changes")
-        || normalized.contains("use --force to delete it")
+    if [
+        b"modified or untracked files".as_slice(),
+        b"contains modified",
+        b"contains untracked",
+        b"uncommitted changes",
+        b"use --force to delete it",
+    ]
+    .into_iter()
+    .any(|needle| contains_ascii_ignore_case(message, needle))
     {
         return WorktreeDeleteErrorKind::LocalChanges;
     }
-    if normalized.contains("in use")
-        || normalized.contains("resource busy")
-        || normalized.contains("device or resource busy")
-        || normalized.contains("ebusy")
-        || normalized.contains("file is being used")
-        || normalized.contains("process cannot access the file")
-        || normalized.contains("directory not empty")
-        || normalized.contains("running terminal")
-        || normalized.contains("running persistent terminal")
-        || normalized.contains("session still owns")
-        || normalized.contains("open in another workspace")
-        || normalized.contains("active sessions block")
-        || normalized.contains("session request is in progress")
-        || normalized.contains("worktree is locked")
+    if [
+        b"in use".as_slice(),
+        b"resource busy",
+        b"device or resource busy",
+        b"ebusy",
+        b"file is being used",
+        b"process cannot access the file",
+        b"directory not empty",
+        b"running terminal",
+        b"running persistent terminal",
+        b"session still owns",
+        b"open in another workspace",
+        b"active sessions block",
+        b"session request is in progress",
+        b"worktree is locked",
+    ]
+    .into_iter()
+    .any(|needle| contains_ascii_ignore_case(message, needle))
     {
         return WorktreeDeleteErrorKind::InUse;
     }
-    if normalized.contains("not found")
-        || normalized.contains("no such file")
-        || normalized.contains("cannot find")
+    if [b"not found".as_slice(), b"no such file", b"cannot find"]
+        .into_iter()
+        .any(|needle| contains_ascii_ignore_case(message, needle))
     {
         return WorktreeDeleteErrorKind::NotFound;
     }
-    if normalized.contains("permission denied")
-        || normalized.contains("access is denied")
-        || normalized.contains("eperm")
+    if [
+        b"permission denied".as_slice(),
+        b"access is denied",
+        b"eperm",
+    ]
+    .into_iter()
+    .any(|needle| contains_ascii_ignore_case(message, needle))
     {
         return WorktreeDeleteErrorKind::PermissionDenied;
     }
@@ -129,47 +148,59 @@ pub fn sanitize_error_message(input: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let mut out = String::with_capacity(trimmed.len());
-    let chars: Vec<char> = trimmed.chars().collect();
+    let bytes = trimmed.as_bytes();
+    let mut out: Option<String> = None;
+    let mut seg_start = 0;
     let mut i = 0;
-    while i < chars.len() {
+    while i < bytes.len() {
         // Redact Windows drive paths like `C:\...` or `D:/...`.
-        if i + 2 < chars.len()
-            && chars[i].is_ascii_alphabetic()
-            && chars[i + 1] == ':'
-            && matches!(chars[i + 2], '\\' | '/')
+        // Safe to index byte-wise: every trigger and stop byte below is ASCII (< 0x80).
+        if i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && matches!(bytes[i + 2], b'\\' | b'/')
         {
-            out.push_str("[path]");
+            let buf = out.get_or_insert_with(|| String::with_capacity(trimmed.len()));
+            buf.push_str(&trimmed[seg_start..i]);
+            buf.push_str("[path]");
             i += 3;
-            while i < chars.len() && !matches!(chars[i], '\r' | '\n' | '"' | '\'') {
+            while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n' | b'"' | b'\'') {
                 i += 1;
             }
+            seg_start = i;
             continue;
         }
         // Redact Unix/Windows user segments (`/Users/<name>`, `/home/<name>`, `\Users\<name>`, `Users/<name>`).
-        let rest: String = chars[i..].iter().take(7).collect();
-        if rest.starts_with("/Users/")
-            || rest.starts_with("/home/")
-            || rest.starts_with("\\Users\\")
-            || rest.starts_with("Users/")
-        {
-            let prefix_len = if rest.starts_with("/Users/") || rest.starts_with("\\Users\\") {
-                7
-            } else {
-                6
-            };
-            out.push_str(&rest[..prefix_len]);
-            out.push_str("[user]");
+        let rest = &bytes[i..];
+        let prefix_len = if rest.starts_with(b"/Users/") || rest.starts_with(b"\\Users\\") {
+            Some(7)
+        } else if rest.starts_with(b"/home/") || rest.starts_with(b"Users/") {
+            Some(6)
+        } else {
+            None
+        };
+        if let Some(prefix_len) = prefix_len {
+            let buf = out.get_or_insert_with(|| String::with_capacity(trimmed.len()));
+            buf.push_str(&trimmed[seg_start..i + prefix_len]);
+            buf.push_str("[user]");
             i += prefix_len;
-            while i < chars.len() && !matches!(chars[i], '/' | '\\' | '\r' | '\n' | '"' | '\'') {
+            while i < bytes.len()
+                && !matches!(bytes[i], b'/' | b'\\' | b'\r' | b'\n' | b'"' | b'\'')
+            {
                 i += 1;
             }
+            seg_start = i;
             continue;
         }
-        out.push(chars[i]);
         i += 1;
     }
-    out
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&trimmed[seg_start..]);
+            buf
+        }
+        None => trimmed.to_owned(),
+    }
 }
 
 async fn read_error_body(response: reqwest::Response) -> WorktreeActionError {
@@ -468,5 +499,65 @@ mod tests {
                 "{message} must classify as InUse"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sanitize_and_classify_tests {
+    use super::{WorktreeDeleteErrorKind, classify_delete_error, sanitize_error_message};
+
+    #[test]
+    fn classify_delete_error_matches_mixed_case_with_non_ascii_context() {
+        for (message, expected) in [
+            (
+                "érreur: Contains UNCOMMITTED CHANGES — impossible",
+                WorktreeDeleteErrorKind::LocalChanges,
+            ),
+            ("⚠ RESOURCE BUSY (é€😀)", WorktreeDeleteErrorKind::InUse),
+            ("Dossier « NOT FOUND » é", WorktreeDeleteErrorKind::NotFound),
+            (
+                "échec: ACCESS IS DENIED!",
+                WorktreeDeleteErrorKind::PermissionDenied,
+            ),
+            ("erreur inconnue é€😀", WorktreeDeleteErrorKind::Unknown),
+        ] {
+            assert_eq!(classify_delete_error(message), expected, "{message}");
+        }
+    }
+
+    #[test]
+    fn sanitize_error_message_redacts_paths_and_users_across_utf8_boundaries() {
+        assert_eq!(sanitize_error_message(""), "");
+        assert_eq!(sanitize_error_message("   \t\n  "), "");
+        assert_eq!(sanitize_error_message("  erreur é€😀  "), "erreur é€😀");
+        assert_eq!(
+            sanitize_error_message("éC:\\Users\\pascäl\\repo\nok"),
+            "é[path]\nok"
+        );
+        assert_eq!(
+            sanitize_error_message("open \"d:/projets/é/app\" failed"),
+            "open \"[path]\" failed"
+        );
+        assert_eq!(
+            sanitize_error_message("path 'C:\\Users\\alice\\repo'\r\nnext"),
+            "path '[path]'\r\nnext"
+        );
+        assert_eq!(
+            sanitize_error_message("/Users/pascäl/repo"),
+            "/Users/[user]/repo"
+        );
+        assert_eq!(sanitize_error_message("at /home/"), "at /home/[user]");
+        assert_eq!(
+            sanitize_error_message(r"locked at \Users\alice\repo and Users/bob/work"),
+            r"locked at \Users\[user]\repo and Users/[user]/work"
+        );
+        assert_eq!(
+            sanitize_error_message(r"C:\Users\alice and /home/bób/repo"),
+            "[path]"
+        );
+        assert_eq!(
+            sanitize_error_message("C:\\Users\\alice\n/home/bób/repo"),
+            "[path]\n/home/[user]/repo"
+        );
     }
 }

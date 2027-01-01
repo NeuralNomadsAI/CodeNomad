@@ -114,7 +114,7 @@ fn server_id(data: &Value) -> Result<String> {
     let id = data["serverId"].as_str().ok_or("invalid server identity")?;
     if data["apiContract"].as_u64() != Some(1)
         || id.trim().is_empty()
-        || id.encode_utf16().count() > 512
+        || !crate::within_utf16_units(id, 512)
         || id.chars().any(char::is_control)
     {
         return Err("invalid server identity".into());

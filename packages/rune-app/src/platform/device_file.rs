@@ -59,61 +59,61 @@ fn read_bounded(handle: &FileHandle, limit: usize, max_file: usize) -> Result<Ar
 }
 
 pub fn mime(path: &Path) -> &'static str {
-    let extension = path
-        .file_name()
-        .and_then(|name| name.to_str())
+    let file_name = path.file_name().and_then(|name| name.to_str());
+    let raw_ext = file_name
         .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "apng" => "image/apng",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "avif" => "image/avif",
-        "svg" => "image/svg+xml",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" | "oga" | "opus" => "audio/ogg",
-        "flac" => "audio/flac",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "aif" | "aiff" => "audio/aiff",
-        "weba" => "audio/webm",
-        "mp4" | "m4v" => "video/mp4",
-        "webm" => "video/webm",
-        "mov" => "video/quicktime",
-        "mpg" | "mpeg" => "video/mpeg",
-        "avi" => "video/x-msvideo",
-        "flv" => "video/x-flv",
-        "wmv" => "video/x-ms-wmv",
-        "3gp" | "3gpp" => "video/3gpp",
-        "ogv" => "video/ogg",
-        "mkv" => "video/x-matroska",
-        "pdf" => "application/pdf",
-        "json" => "application/json",
-        "csv" => "text/csv",
-        "md" => "text/markdown",
-        "txt" | "bashrc" | "config" | "env" | "gitignore" | "log" => "text/plain",
-        "c" | "h" => "text/x-c",
-        "cpp" => "text/x-c++src",
-        "cs" => "text/x-csharp",
-        "css" => "text/css",
-        "go" => "text/x-go",
-        "hpp" => "text/x-c++hdr",
-        "html" => "text/html",
-        "java" => "text/x-java-source",
-        "js" | "jsx" | "mjs" => "text/javascript",
-        "py" => "text/x-python",
-        "rs" => "text/x-rust",
-        "sh" => "text/x-shellscript",
-        "toml" => "text/toml",
-        "ts" | "tsx" => "text/typescript",
-        "xml" => "application/xml",
-        "yaml" | "yml" => "application/yaml",
-        _ => "application/octet-stream",
+        .unwrap_or_default();
+    if raw_ext.len() <= 9 {
+        let mut buf = [0u8; 9];
+        for (dst, src) in buf.iter_mut().zip(raw_ext.bytes()) {
+            *dst = src.to_ascii_lowercase();
+        }
+        let known = match &buf[..raw_ext.len()] {
+            b"apng" => Some("image/apng"),
+            b"png" => Some("image/png"),
+            b"jpg" | b"jpeg" => Some("image/jpeg"),
+            b"webp" => Some("image/webp"),
+            b"gif" => Some("image/gif"),
+            b"avif" => Some("image/avif"),
+            b"svg" => Some("image/svg+xml"),
+            b"mp3" => Some("audio/mpeg"),
+            b"wav" => Some("audio/wav"),
+            b"ogg" | b"oga" | b"opus" => Some("audio/ogg"),
+            b"flac" => Some("audio/flac"),
+            b"m4a" => Some("audio/mp4"),
+            b"aac" => Some("audio/aac"),
+            b"aif" | b"aiff" => Some("audio/aiff"),
+            b"weba" => Some("audio/webm"),
+            b"pdf" => Some("application/pdf"),
+            b"json" => Some("application/json"),
+            b"csv" => Some("text/csv"),
+            b"md" => Some("text/markdown"),
+            b"txt" | b"bashrc" | b"config" | b"env" | b"gitignore" | b"log" => Some("text/plain"),
+            b"c" | b"h" => Some("text/x-c"),
+            b"cpp" => Some("text/x-c++src"),
+            b"cs" => Some("text/x-csharp"),
+            b"css" => Some("text/css"),
+            b"go" => Some("text/x-go"),
+            b"hpp" => Some("text/x-c++hdr"),
+            b"html" => Some("text/html"),
+            b"java" => Some("text/x-java-source"),
+            b"js" | b"jsx" | b"mjs" => Some("text/javascript"),
+            b"py" => Some("text/x-python"),
+            b"rs" => Some("text/x-rust"),
+            b"sh" => Some("text/x-shellscript"),
+            b"toml" => Some("text/toml"),
+            b"ts" | b"tsx" => Some("text/typescript"),
+            b"xml" => Some("application/xml"),
+            b"yaml" | b"yml" => Some("application/yaml"),
+            _ => None,
+        };
+        if let Some(mime) = known {
+            return mime;
+        }
     }
+    file_name
+        .and_then(codenomad_client::files::video_mime)
+        .unwrap_or("application/octet-stream")
 }
 
 #[cfg(test)]

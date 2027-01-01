@@ -548,6 +548,7 @@ fn web_set_restore_enabled_keeps_open_drafts_only_after_disabled_purge_and_prese
         released: "released",
         file_drafts: "file-drafts",
         outlines: "outlines",
+        reading_places: "places",
         preview_history: "preview-history",
         restore_disabled: "restore-disabled",
     };
@@ -575,6 +576,7 @@ fn web_set_restore_enabled_keeps_open_drafts_only_after_disabled_purge_and_prese
     let mut store = MemoryWebStorage::default();
     store.items.insert("restore-disabled".into(), "true".into());
     store.items.insert("file-drafts".into(), both_drafts.into());
+    store.items.insert("places".into(), "old position".into());
     let mut restore = RestoreMode::Disabled;
     let mut suppressed = false;
     let mut staged = Vec::new();
@@ -596,6 +598,7 @@ fn web_set_restore_enabled_keeps_open_drafts_only_after_disabled_purge_and_prese
     assert_eq!(restore, RestoreMode::Enabled);
     assert_eq!(pending.as_deref(), Some(open_only.as_slice()));
     assert!(!store.items.contains_key("file-drafts"));
+    assert!(!store.items.contains_key("places"));
     assert!(depart(&mut store, restore, suppressed, pending.as_deref()));
     assert_eq!(
         store.items.get("file-drafts").map(String::as_str),

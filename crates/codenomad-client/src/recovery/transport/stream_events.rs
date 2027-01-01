@@ -98,6 +98,8 @@ impl TransportLoop<'_> {
                     self.reader.settlement_reads = 0;
                 }
                 self.reader.busy = true;
+                self.reader.observed_activity_version =
+                    self.reader.observed_activity_version.max(v);
                 if self.reading.is_some() {
                     publish(
                         &self.out,
@@ -133,6 +135,7 @@ impl TransportLoop<'_> {
                             .totals
                             .add_assign(history::RowTotals::of_row(&row_arc));
                         self.reader.resident.push(row_arc);
+                        self.reader.note_live_row_appended(&row.id);
                         debug_assert_eq!(
                             self.reader.totals,
                             history::RowTotals::of_rows(&self.reader.resident)
@@ -423,6 +426,8 @@ impl TransportLoop<'_> {
                 if !self.reader.inbox.is_empty() || self.reader.has_inbox_flight() {
                     self.reader.schedule_inbox_sync(Duration::from_millis(100));
                 }
+                self.reader.observed_activity_version =
+                    self.reader.observed_activity_version.max(v);
                 if self.reading.is_some() {
                     publish(
                         &self.out,

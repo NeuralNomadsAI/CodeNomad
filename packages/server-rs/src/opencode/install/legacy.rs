@@ -118,9 +118,12 @@ fn under_dir(child: &Path, root: &Path) -> bool {
 }
 
 fn is_legacy_version(version: &str) -> bool {
-    static PATTERN: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^[01]\.[0-9]+\.[0-9]+$").unwrap());
-    PATTERN.is_match(version) && admission::below_minimum(version)
+    let Some(rest) = version.strip_prefix("0.").or_else(|| version.strip_prefix("1.")) else {
+        return false;
+    };
+    let Some((minor, patch)) = rest.split_once('.') else { return false };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    digits(minor) && digits(patch) && admission::below_minimum(version)
 }
 
 /// Recognizes only the shim npm generated in `prefix.commands()` for `opencode-ai`'s own
@@ -132,9 +135,10 @@ pub fn legacy_npm_installation(command: &str, prefix: &Prefix) -> Option<Legacy>
         return None;
     }
     let file_name = command_path.file_name()?.to_string_lossy();
-    let stem = if cfg!(windows) {
-        let lower = file_name.to_ascii_lowercase();
-        if lower.ends_with(".cmd") { &file_name[..file_name.len() - 4] } else { &file_name }
+    let stem = if cfg!(windows)
+        && file_name.as_bytes().last_chunk::<4>().is_some_and(|tail| tail.eq_ignore_ascii_case(b".cmd"))
+    {
+        &file_name[..file_name.len() - 4]
     } else {
         &file_name
     };
@@ -338,4 +342,19 @@ pub fn remove_legacy(prefix: &Prefix, legacy: &Legacy) -> Result<(), Error> {
         return Err(Error::new("legacy_partially_removed", "Could not completely remove the OpenCode 1.x package"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_legacy_version;
+
+    #[test]
+    fn legacy_version_matches_only_zero_and_one_triplets_below_minimum() {
+        for valid in ["0.9.1", "1.0.0", "1.23.45"] {
+            assert!(is_legacy_version(valid), "{valid} should match");
+        }
+        for invalid in ["", "0.1", "1..2", "1.2.3.4", "1.2.3-beta", "1.2.3\n", "2.0.0", "v1.0.0"] {
+            assert!(!is_legacy_version(invalid), "{invalid} should not match");
+        }
+    }
 }

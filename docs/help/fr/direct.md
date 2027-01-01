@@ -4,7 +4,7 @@ Le Fil direct est l’endroit où les agents vous écrivent de courts messages e
 
 ## Lire vos fils {#threads}
 
-Ouvrez **Fil direct** depuis la barre du haut, ou depuis son menu sur un écran étroit. Chaque fil appartient à une conversation. **Réponse attendue** montre les fils où une question ou une décision vous attend.
+Ouvrez **Fil direct** depuis la barre du haut, ou depuis son menu sur un écran étroit. Sur téléphone, le Fil direct occupe tout l’écran pour passer d’un fil à l’autre sans revenir à l’interface de développement. Chaque fil appartient à une conversation. Le champ de recherche filtre par agent, titre, dossier du projet ou dernier message, et **Réponse attendue** affiche le nombre de fils où une question ou une décision vous attend. Dans un fil, un badge à côté de **Retour à la boîte** indique les messages non lus dans les autres fils, et le bouton de l’en-tête ouvre la conversation du fil.
 
 ## Ouvrir un fil {#start-thread}
 
@@ -12,7 +12,7 @@ Demandez-le à l’agent dans sa conversation, par exemple : « Envoie-moi tes r
 
 ## Répondre {#reply}
 
-Ouvrez le fil, écrivez votre réponse et appuyez sur Entrée. Elle parvient à l’agent même pendant qu’il travaille. Vous pouvez aussi choisir une des réponses qu’il propose, ou remplir son formulaire.
+Ouvrez le fil, écrivez votre réponse et appuyez sur Entrée. Elle parvient à l’agent même pendant qu’il travaille : les outils compatibles en cours passent en arrière-plan sans être annulés afin qu’il réponde d’abord sur le Fil direct avant de reprendre. Vous pouvez aussi choisir une des réponses qu’il propose, ou remplir son formulaire.
 
 Pour envoyer des images ou des fichiers, collez-les, déposez-les ou utilisez le trombone : jusqu’à 10 fichiers et 20 Mio au total.
 
@@ -32,7 +32,7 @@ Aucun assistant vocal ne s’interpose entre vous et l’agent. Cela utilise vot
 
 ### Détails et limites {#talk-details}
 
-- Dans un fil, la dictée **Système** demande Android 13 ou une version plus récente sur un téléphone.
+- Dans un fil, la dictée **Système** demande Android 13 ou une version plus récente sur un téléphone, et ne fonctionne pas dans un navigateur.
 - Avec **Saisie vocale Windows**, Windows tape vos paroles dans le champ de réponse : appuyez sur Entrée pour les envoyer. Utilisez un casque, sinon ce que dit votre haut-parleur risque d’être tapé aussi. Rien de nouveau n’est lu tant que le champ contient du texte non envoyé.
 - **Échap** abandonne les mots pas encore envoyés, puis arrête la lecture.
 
@@ -48,8 +48,9 @@ L’appel a besoin de **Gemini Live** ou d’**OpenAI Realtime**, [à configurer
 
 ### Détails et limites {#voice-call-details}
 
-- L’appel se termine après deux minutes sans parole. Démarrer une autre conversation vocale y met fin.
-- Dans l’application Android, l’écran reste allumé. Verrouiller le téléphone ou changer d’application met l’appel en pause.
+- L’appel annonce les nouveaux messages directs ainsi que la fin, l’échec ou l’attente de permission d’une conversation suivie. Il se termine après deux minutes sans parole (suspendu tant qu’un agent suivi travaille, jusqu’à 15 minutes sans parole). Démarrer une autre conversation vocale y met fin.
+- L’application garde en mémoire un court résumé de l’appel précédent pendant 45 minutes au plus sur le même serveur (jamais enregistré sur le disque, effacé au changement de serveur ou à la fermeture).
+- Tant que CodeNomad est à l’écran, un appel garde l’écran allumé (un navigateur peut refuser). Dans l’application iPhone et iPad, l’appel continue écran verrouillé. Dans l’application Android, verrouiller le téléphone ou changer d’application met l’appel en pause.
 - Google ou OpenAI reçoit votre audio, vos fils directs et leurs messages, ainsi que les titres, dossiers, états, dernières réponses et erreurs récentes de vos conversations. L’application vous demande d’abord votre accord, et votre compte peut être facturé.
 
 ## Répondre depuis Telegram, Discord ou Slack {#chat-apps}

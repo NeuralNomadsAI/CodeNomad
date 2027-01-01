@@ -19,6 +19,24 @@ impl Launcher {
         }
     }
 
+    /// Shows a saved server on another computer, keeping the current connection as home.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(in crate::launcher) fn show_fixture_remote(&mut self) {
+        let profile = serde_json::from_value(serde_json::json!({
+            "id": "studio", "name": "Studio", "baseUrl": "https://studio.invalid"
+        }))
+        .unwrap();
+        let backend = Backend::unauthenticated("https://studio.invalid/").unwrap();
+        super::activate(
+            self,
+            Some(super::Selection::fixture_connected(
+                profile,
+                backend,
+                "studio".into(),
+            )),
+        );
+    }
+
     pub(crate) fn host_server_id(&self) -> Option<&str> {
         if self.saved_server.is_some() {
             self.home_server

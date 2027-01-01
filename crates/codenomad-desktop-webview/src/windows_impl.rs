@@ -7,6 +7,7 @@ mod cdp;
 mod comment;
 mod diagnostics;
 mod env;
+mod focus;
 mod handlers;
 mod lifecycle;
 mod mobile;
@@ -14,6 +15,7 @@ mod page;
 mod popup;
 #[cfg(test)]
 mod reparent_test;
+mod tab;
 #[cfg(test)]
 mod tests;
 
@@ -59,19 +61,25 @@ struct Inner {
     initial_cookies: Vec<CookieSeed>,
     allowed_sidecar_scope: Option<(String, String)>,
     last_bounds: Option<Bounds>,
+    // SetIsVisible also runs for offscreen drawing. Only the host shows the page.
+    on_screen: bool,
     last_visible: Option<bool>,
     current_origin: Option<String>,
     navigation: Option<u64>,
     history_pending: bool,
     diagnostics: diagnostics::Buffer,
     events: VecDeque<WebViewEvent>,
-    popups: Vec<PlatformWebView>,
+    popups: Vec<(PlatformWebView, bool)>,
     wake: Wake,
 }
 
 impl Inner {
     fn is_disposed(&self) -> bool {
         self.disposed.get()
+    }
+
+    fn site_popups(&self) -> bool {
+        self.kind == ViewKind::WebPreview && self.allowed_sidecar_scope.is_none()
     }
 
     fn push_event(&mut self, event: WebViewEvent) {
@@ -239,6 +247,7 @@ impl PlatformWebView {
             initial_cookies: Vec::new(),
             allowed_sidecar_scope: None,
             last_bounds: None,
+            on_screen: false,
             last_visible: Some(false),
             current_origin: None,
             navigation: None,
@@ -289,6 +298,7 @@ impl PlatformWebView {
             initial_cookies: config.initial_cookies,
             allowed_sidecar_scope,
             last_bounds: None,
+            on_screen: false,
             last_visible: Some(false),
             current_origin: initial_origin,
             navigation: None,
@@ -333,8 +343,14 @@ impl PlatformWebView {
         }
         if let Ok(mut inner) = self.inner.try_borrow_mut() {
             inner.owner_hwnd = handle;
-            inner.last_bounds = None;
+            // A floating preview can return to a background tab. It still needs
+            // its last viewport until the new parent has a layout for it.
+            if let Some(bounds) = inner.last_bounds.take() {
+                drop(inner);
+                lifecycle::apply_bounds(&self.inner, bounds, 1.0);
+            }
         }
+        focus::watch(hwnd);
         Ok(())
     }
 
@@ -391,7 +407,10 @@ impl PlatformWebView {
         }
     }
 
-    pub(crate) fn set_visible(&mut self, visible: bool) {
+    pub(crate) fn set_visible(&self, visible: bool) {
+        if let Ok(mut state) = self.inner.try_borrow_mut() {
+            state.on_screen = visible;
+        }
         lifecycle::apply_visible(&self.inner, visible);
     }
 
@@ -462,19 +481,16 @@ impl PlatformWebView {
     }
 
     pub(crate) fn supports_popups(&self) -> bool {
-        self.inner.try_borrow().is_ok_and(|g| {
-            !g.is_disposed()
-                && g.kind == ViewKind::WebPreview
-                && !g.restricted
-                && g.allowed_sidecar_scope.is_none()
-        })
+        self.inner
+            .try_borrow()
+            .is_ok_and(|g| !g.is_disposed() && g.site_popups())
     }
 
     pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
         popup::open(&self.inner, url, focus)
     }
 
-    pub(crate) fn take_popups(&self) -> Vec<Self> {
+    pub(crate) fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .try_borrow_mut()
             .map(|mut g| std::mem::take(&mut g.popups))
@@ -485,8 +501,16 @@ impl PlatformWebView {
         self.disposed.get() || self.popup.as_ref().is_some_and(|w| w.is_closed())
     }
 
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let Some(window) = &self.popup {
+            self.set_visible(true);
+            window.show(activate);
+        }
+    }
+
     pub(crate) fn focus_popup(&self) {
         if let Some(window) = &self.popup {
+            self.set_visible(true);
             window.focus();
         }
     }

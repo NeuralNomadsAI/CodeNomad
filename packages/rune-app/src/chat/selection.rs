@@ -48,6 +48,36 @@ fn apply(s: &mut State, action: Action, text: &str, tx: &mut Tx) {
     tx.clear_text_selection();
 }
 
+/// Acts on what is selected when the command is picked: a message undone or deleted since takes its
+/// selection with it. While the conversation is changing, Rune leaves the undrawn lines of a long
+/// diff out of it: the text read when the menu `opened` is used then, if its messages are all
+/// still there.
+fn pick(
+    scope: Rc<()>,
+    opened: Option<(String, Vec<String>)>,
+) -> impl Fn(&mut State, Action, &mut Tx) {
+    move |s, action, tx| {
+        let Some(sel) = tx.text_selection().filter(|_| s.current_scope(&scope)) else {
+            return;
+        };
+        let text = match &opened {
+            _ if !sel.truncated() => sel.text().to_owned(),
+            Some((text, ids)) => {
+                let rows = s.transcript_display.messages.visible(&s.messages);
+                let from = rows.iter().position(|row| Some(&row.id) == ids.first());
+                let kept = from
+                    .is_some_and(|at| rows[at..].iter().map(|row| &row.id).take(ids.len()).eq(ids));
+                if !kept {
+                    return;
+                }
+                text.clone()
+            }
+            None => return,
+        };
+        apply(s, action, &text, tx);
+    }
+}
+
 /// Resolve the active text selection inside an `El::on_selection_change` handler.
 ///
 /// Workaround for a Rune behaviour added by `anomalyco/rune#10270`: while
@@ -92,7 +122,6 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
     {
         return history;
     }
-    let scope = s.input_scope.clone();
     let boxes = cx.selection_rects();
     if cx.touch_controls() {
         if let (Some(host), Some(view)) = (
@@ -104,13 +133,7 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
                 host,
                 view,
                 &boxes,
-                move |s: &mut State, action, tx| {
-                    if s.current_scope(&scope)
-                        && let Some(sel) = tx.text_selection().filter(|sel| !sel.truncated())
-                    {
-                        apply(s, action, &sel.text().to_owned(), tx);
-                    }
-                },
+                pick(s.input_scope.clone(), None),
             ));
         }
         return history;
@@ -118,6 +141,7 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
     s.transcript_display.selection_boxes.replace(boxes);
     let look = rune_theme_codenomad::layout::popup_menu_look();
     let locale = crate::strings::locale();
+    let scope = s.input_scope.clone();
     history.on_secondary_press(move |s: &mut State, point, tx| {
         if s.current_scope(&scope) {
             open_menu(s, (point.x, point.y), locale, &look, tx);
@@ -158,18 +182,15 @@ pub(super) fn open_menu(
     let Some(sel) = tx.text_selection().filter(|sel| !sel.truncated()) else {
         return false;
     };
-    let text = sel.text().to_owned();
-    let scope = s.input_scope.clone();
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    let ids = rows.iter().map(|row| row.id.clone()).collect();
+    let opened = (sel.text().to_owned(), ids);
     selection::menu(
         crate::strings::with_locale(locale, || actions(s)),
         (x, y),
         look.clone(),
         tx,
-        move |s: &mut State, action, tx| {
-            if s.current_scope(&scope) {
-                apply(s, action, &text, tx);
-            }
-        },
+        pick(s.input_scope.clone(), Some(opened)),
     );
     true
 }

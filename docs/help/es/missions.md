@@ -25,7 +25,7 @@ Si CodeNomad no puede confirmar una creación, elige **Comprobar estado** antes 
 La lista muestra primero las Misiones más recientes; usa **Filtrar misiones** para encontrar una. Haz clic en una Misión para ver sus tareas. Con ella seleccionada:
 
 - **Resumen** muestra lo conseguido, los obstáculos y el informe final del coordinador.
-- **Vista de nodos**, arriba del resumen, dibuja las tareas como un grafo, cada una debajo de aquellas de las que depende. Haz clic en una tarea para leerla.
+- **Vista de nodos**, arriba del resumen, muestra la Misión, las tareas, los bucles y las submisiones en un grafo desplazable y ampliable (arrastrar, **Zoom por área** con Mayús+arrastrar, **Ajustar grafo**). La barra superior incluye **Copiar Mermaid** y **Exportar SVG**. Los bucles de varias rondas alternan entre **Plegada** y **Desplegada**; las submisiones se expanden en el mismo grafo o se abren con ruta de navegación. Haz clic en un nodo para ver estado, veredicto, perfil e instrucción exacta en el panel lateral o inferior, editar los próximos pasos (título, instrucción y rol) o enviar una instrucción breve al coordinador; Enter o doble clic abre la página completa de la tarea.
 - **Abrir conversación** muestra el coordinador. Ahí puedes escribirle.
 - En una tarea, elige **Abrir la conversación de la tarea**.
 
@@ -70,11 +70,11 @@ A las tareas se les dice que no hagan commit ni push, no abran pull requests ni 
 
 ### Elegir agentes y modelos {#agents-models}
 
-Abre **Agentes y modelos** para ajustar el **Agente**, el **Modelo** y el nivel de **Razonamiento** de cada función.
+Abre **Agentes y modelos** para ajustar el **Agente**, el **Modelo** y el nivel de **Razonamiento** de cada función. Su encabezado muestra la selección activa y, al editar, `actual → siguiente` cuando guardar la actualizará.
 
-- Fija tus valores predeterminados en **Configuración → Misiones**, para **Todas las misiones** o para un guion. Se aplican a las Misiones nuevas.
-- La elección del coordinador se aplica cuando se crea su conversación. Para cambiarla después, usa los selectores de esa conversación.
-- **Comparar dos modelos** necesita dos modelos distintos. El juez a ciegas usa el modelo del coordinador, salvo que elijas otro.
+- Fija tus valores predeterminados en **Configuración → Misiones**, para **Global** o para un guion. Los campos en **Heredar** siguen al guion y luego a **Global**; elige **Fijar elecciones** para copiar los valores resueltos en esta Misión.
+- Al guardar una Misión editada se actualizan las próximas tareas y, si el coordinador usa una conversación propia dedicada, esa conversación se actualiza en inactividad. Una conversación compartida conserva su selección.
+- **Comparar dos modelos** necesita dos modelos distintos, y **Modelo A** y **Modelo B** no heredan el modelo global. El juez a ciegas usa el modelo del coordinador, salvo que elijas otro.
 
 ### Guardar una configuración {#saved-briefs}
 

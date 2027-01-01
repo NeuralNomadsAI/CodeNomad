@@ -33,7 +33,7 @@ pub fn context_divider() -> El {
 pub fn footer_bar(context: El, trailing: El) -> El {
     let t = tokens(layout::dark());
     let h = bar_height();
-    let mut footer = col()
+    col()
         .key("composer-footer-section")
         .w_full()
         .child(crate::primitives::horizontal_divider())
@@ -49,13 +49,7 @@ pub fn footer_bar(context: El, trailing: El) -> El {
                 .child(context)
                 .child(context_divider())
                 .child(trailing),
-        );
-    if layout::touch_controls() {
-        footer = footer
-            .fill(t.color("surface-chrome"))
-            .pb(t.space(Space::Sm).px());
-    }
-    footer
+        )
 }
 
 /// Left single-row strip holding worktree, agent, model, thinking, and optional inline recovery controls.
@@ -242,7 +236,7 @@ pub fn send_button<S: 'static>(
             t.color("accent-hover"),
             &icons::SEND_PLAY,
             13.0,
-            if dark { Color::BLACK } else { Color::WHITE },
+            t.color("text-on-accent"),
         )
     };
     let mut button = IconButton::action(icon, label)

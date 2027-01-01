@@ -93,6 +93,8 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
         let _ = release.send(()).await;
         let opened = |s: &State| !crate::launcher::selection_pending(s);
         pump_until(&mut rt, start, "still opening", opened).await;
+        // A folder change announced while the event stream opens has it read once more.
+        let reads = placements(&gates, since);
         run(&mut rt, start, 1_500, 0.0).await;
 
         let shown = crate::workspace::active_session(&rt.state).map(str::to_owned);
@@ -101,7 +103,7 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
                 let back = |s: &State| place(s) == left;
                 pump_until(&mut rt, start, "place not restored", back).await;
-                assert_eq!(placements(&gates, since), 1 + usize::from(outdated));
+                assert_eq!(reads, 1 + usize::from(outdated));
                 // The visit is recorded again.
                 rt.wheel(700.0, 420.0, 180.0);
                 run(&mut rt, start, 1_000, 0.0).await;
@@ -109,9 +111,13 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
                 pump_until(&mut rt, start, "visit not recorded", recorded).await;
             }
             Meanwhile::OutdatedAgain => {
-                assert_eq!(placements(&gates, since), 2);
+                assert_eq!(reads, 2);
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
                 assert_eq!(place(&rt.state), Bookmark::Latest);
+                // Nothing proves its history: where it is read is not recorded.
+                rt.wheel(700.0, 420.0, 180.0);
+                run(&mut rt, start, 1_000, 0.0).await;
+                assert!(!crate::chat::session_cache::place_recorded(&rt.state));
             }
             Meanwhile::Click => assert_eq!(shown.as_deref(), Some("ses-warm")),
             Meanwhile::Deleted | Meanwhile::Moved => {
@@ -172,6 +178,63 @@ async fn outdate(
 #[test]
 fn a_current_proof_restores_the_place_in_one_read() {
     restored(false, Meanwhile::Nothing);
+}
+
+#[test]
+fn a_restore_reply_before_the_file_still_opens_at_the_saved_message() {
+    use super::reading_position;
+    use crate::{chat::session_cache::FILE, files::test_http};
+    use std::sync::atomic::Ordering::SeqCst;
+
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        // Leave enough content below the target to place it at the top even on a tall screen.
+        gates.around_to_end.store(true, SeqCst);
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut visit = reading_position::open(&backend, None);
+        reading_position::open_result(&mut visit, Instant::now(), &backend).await;
+        let left = reading_position::place(&visit);
+        let top = visit.presented("history").unwrap().0[1];
+        let row = visit.presented(&left.0).unwrap_or_else(|| {
+            panic!(
+                "{left:?} is not shown: {}",
+                reading_position::painted(&visit)
+            )
+        });
+        let before = row.0[1] - top;
+        assert!((before - left.1).abs() < 1.0, "{before} vs {left:?}");
+        let bytes = visit.state.session_snapshots.encode_disk_bytes_for_test();
+        drop(visit);
+        let store = store().await;
+        assert!(
+            store
+                .start_save_startup_cache(FILE, 1 << 20, move || bytes)
+                .await
+                .unwrap()
+        );
+        let mut rt = open(&backend, &store, None);
+        // The server answers before the first frame starts the file read.
+        let (wake, notify) = test_http::wake_signal();
+        rt.state.screen.launcher_mut().unwrap().wake = wake;
+        let start = Instant::now();
+        restore(&mut rt);
+        let reply = rt.state.screen.launcher().unwrap().result.as_ref().unwrap();
+        test_http::settle_until(&notify, "restored project", || !reply.is_empty()).await;
+        pump_until(&mut rt, start, "restored conversation", |s| {
+            crate::workspace::active_session(s) == Some("ses-cold")
+                && s.reader
+                    .as_ref()
+                    .is_some_and(|r| r.has_visible_window() && !r.defers_scroll())
+                && crate::chat::session_cache::place_recorded(s)
+        })
+        .await;
+        assert_eq!(gates.count_after("latest-cold", start), 0);
+        let top = rt.presented("history").unwrap().0[1];
+        let row = rt.presented(&left.0).unwrap().0;
+        assert!((row[1] - top - before).abs() < 1.0, "{row:?} vs {before}");
+    });
 }
 
 #[test]

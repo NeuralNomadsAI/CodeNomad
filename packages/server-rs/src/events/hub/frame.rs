@@ -92,8 +92,8 @@ pub(super) struct Frame {
     pub(super) workspace: Option<String>,
     /// Ordering domain: frames fold only into the latest queued frame of their scope; a
     /// frame without one (status, lifecycle) is a barrier no later frame folds across.
-    pub(super) scope: Option<String>,
-    pub(super) fold: Option<(String, Fold)>,
+    pub(super) scope: Option<Arc<str>>,
+    pub(super) fold: Option<(Arc<str>, Fold)>,
 }
 
 impl Frame {
@@ -141,27 +141,27 @@ fn instance_event_text(ws: &str, event: &Value, raw_event: Option<&str>) -> Arc<
     }
 }
 
-fn classify_instance_event(ws: &str, event: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)>) {
+fn classify_instance_event(ws: &str, event: &Value) -> (Option<String>, Option<Arc<str>>, Option<(Arc<str>, Fold)>) {
     let data = &event["data"];
     let native = event["type"].as_str().unwrap_or_default();
     let Some(session) = data["sessionID"].as_str() else {
         return (Some(ws.to_owned()), None, None);
     };
-    let part = |k: &str| format!("{native}\0{}\0{}", data["assistantMessageID"], data[k]);
+    let part = |k: &str| Arc::<str>::from(format!("{native}\0{}\0{}", data["assistantMessageID"], data[k]));
     let fold = match native {
         "session.text.delta" | "session.reasoning.delta" => Some((part("ordinal"), Fold::Append("delta"))),
         "session.tool.input.delta" => Some((part("id"), Fold::Append("delta"))),
-        "session.compaction.delta" => Some((native.to_owned(), Fold::Append("text"))),
+        "session.compaction.delta" => Some((Arc::from(native), Fold::Append("text"))),
         "session.tool.progress" => Some((part("id"), Fold::Replace)),
-        "session.usage.updated" => Some((native.to_owned(), Fold::Replace)),
+        "session.usage.updated" => Some((Arc::from(native), Fold::Replace)),
         _ => None,
     };
     let fold = fold
         .filter(|(_, how)| event.get("durable").is_none() && !matches!(how, Fold::Append(f) if !data[*f].is_string()));
-    (Some(ws.to_owned()), Some(format!("{ws}\0{session}")), fold)
+    (Some(ws.to_owned()), Some(Arc::from(format!("{ws}\0{session}"))), fold)
 }
 
-fn classify(v: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)>) {
+fn classify(v: &Value) -> (Option<String>, Option<Arc<str>>, Option<(Arc<str>, Fold)>) {
     let ty = v["type"].as_str().unwrap_or_default();
     if ty == "instance.event" {
         let Some(ws) = v["instanceId"].as_str() else {
@@ -181,7 +181,8 @@ fn classify(v: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)
         _ => return (None, None, None),
     };
     let how = if ty == "workspace.filesChanged" { Fold::Changes } else { Fold::Replace };
-    (None, Some(key.clone()), Some((key, how)))
+    let key: Arc<str> = Arc::from(key);
+    (None, Some(Arc::clone(&key)), Some((key, how)))
 }
 
 pub(super) enum FoldSource<'a> {

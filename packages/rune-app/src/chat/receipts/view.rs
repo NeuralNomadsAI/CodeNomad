@@ -10,7 +10,7 @@ pub(in crate::chat) fn session(s: &State) -> Option<El> {
 
 fn view(s: &State, key: Option<String>) -> Option<El> {
     let entry = s.transcript_display.receipts.entries.get(&key)?;
-    if entry.receipt.is_empty() && entry.next.is_none() && !entry.failed {
+    if !entry.has_banner() {
         return None;
     }
     let mut group = col()

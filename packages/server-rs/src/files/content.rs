@@ -239,12 +239,12 @@ fn verify_handle_final_path(file: &std::fs::File, confined_root: Option<&Path>) 
 }
 
 /// Verify an already-opened handle (post-open `fstat`, Windows reparse/final-path guard) and read bounded bytes.
-fn read_open_file(
+fn checked_file(
     file: std::fs::File,
     shown: &Path,
     confined_root: Option<&Path>,
     max: usize,
-) -> Result<Vec<u8>, FsReadError> {
+) -> Result<std::fs::File, FsReadError> {
     let file_meta = file.metadata().map_err(|err| FsReadError::Io("stat", shown.to_path_buf(), err))?;
     #[cfg(windows)]
     {
@@ -263,14 +263,7 @@ fn read_open_file(
     if file_meta.len() > max as u64 {
         return Err(FsReadError::TooLarge);
     }
-    let mut bytes = Vec::new();
-    file.take(max as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|err| FsReadError::Io("read", shown.to_path_buf(), err))?;
-    if bytes.len() > max {
-        return Err(FsReadError::TooLarge);
-    }
-    Ok(bytes)
+    Ok(file)
 }
 
 #[derive(Clone, Debug)]
@@ -568,7 +561,7 @@ fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf,
     Ok(candidate)
 }
 
-fn read_restricted_file(root_dir: &Path, input: &str, max: usize) -> Result<Vec<u8>, FsReadError> {
+fn open_restricted_file(root_dir: &Path, input: &str, max: usize) -> Result<std::fs::File, FsReadError> {
     if paths::canonicalize(root_dir).ok().as_deref() != Some(root_dir) {
         return Err(FsReadError::OutsideRoot);
     }
@@ -614,10 +607,10 @@ fn read_restricted_file(root_dir: &Path, input: &str, max: usize) -> Result<Vec<
             return Err(FsReadError::Io("open", resolved, err));
         }
     };
-    read_open_file(file, &resolved, Some(root_dir), max)
+    checked_file(file, &resolved, Some(root_dir), max)
 }
 
-fn read_unrestricted_file(resolved_input: &str, max: usize) -> Result<Vec<u8>, FsReadError> {
+fn open_unrestricted_file(resolved_input: &str, max: usize) -> Result<std::fs::File, FsReadError> {
     if resolved_input == browse::DRIVES {
         return Err(FsReadError::NotFile);
     }
@@ -646,7 +639,22 @@ fn read_unrestricted_file(resolved_input: &str, max: usize) -> Result<Vec<u8>, F
         Err(err) if is_dir_open_error(&err) => return Err(FsReadError::NotFile),
         Err(err) => return Err(FsReadError::Io("open", resolved, err)),
     };
-    read_open_file(file, &resolved, None, max)
+    checked_file(file, &resolved, None, max)
+}
+
+pub(super) fn open_host(app: &crate::App, path: &str, max: usize) -> Result<std::fs::File, Response> {
+    if path.is_empty() {
+        return Err(browse::text(Status::BAD_REQUEST, "Path is required"));
+    }
+    if app.unrestricted {
+        if path.starts_with("\\\\") || path.starts_with("//") {
+            return Err(browse::text(Status::BAD_REQUEST, NOT_LOCAL_FILE_MESSAGE));
+        }
+        open_unrestricted_file(&browse::resolve_unrestricted(app, Some(path)), max)
+    } else {
+        open_restricted_file(&app.root, path, max)
+    }
+    .map_err(FsReadError::into_response)
 }
 
 /// `GET /api/filesystem/files/content`: read a file under the configured filesystem root
@@ -669,25 +677,21 @@ pub async fn filesystem_content(
         Err(msg) => return browse::text(Status::BAD_REQUEST, msg),
     };
 
-    if app.unrestricted && (raw_path.starts_with("\\\\") || raw_path.starts_with("//")) {
-        return browse::text(Status::BAD_REQUEST, NOT_LOCAL_FILE_MESSAGE);
-    }
-
     let Ok(_slot) = app.file_reader.acquire().await else {
         return browse::text(Status::BAD_REQUEST, "Selected path is unavailable");
     };
 
-    let unrestricted = app.unrestricted;
-    let root_dir = app.root.clone();
+    let owner = app.clone();
     let input = raw_path.to_owned();
-    let unrestricted_resolved = unrestricted.then(|| browse::resolve_unrestricted(&app, Some(raw_path)));
-
-    let result = tokio::task::spawn_blocking(move || -> Result<(String, String), FsReadError> {
-        let bytes = if let Some(resolved) = unrestricted_resolved {
-            read_unrestricted_file(&resolved, MAX)?
-        } else {
-            read_restricted_file(&root_dir, &input, MAX)?
-        };
+    let result = tokio::task::spawn_blocking(move || -> Result<(String, String), Response> {
+        let file = open_host(&owner, &input, MAX)?;
+        let mut bytes = Vec::new();
+        file.take(MAX as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| FsReadError::Io("read", input.into(), err).into_response())?;
+        if bytes.len() > MAX {
+            return Err(FsReadError::TooLarge.into_response());
+        }
         let tag = version(&bytes);
         let contents = decode_contents(bytes, encoding);
         Ok((contents, tag))
@@ -702,7 +706,7 @@ pub async fn filesystem_content(
             "version": tag,
         }))
         .into_response(),
-        Ok(Err(err)) => err.into_response(),
+        Ok(Err(response)) => response,
         Err(_) => browse::text(Status::BAD_REQUEST, "Selected path is unavailable"),
     }
 }

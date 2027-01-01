@@ -4,7 +4,6 @@ pub(crate) use crate::session_snapshot::{Scope, Snapshot};
 use crate::{Message, State, history::Row};
 use std::collections::VecDeque;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod disk;
 mod store;
 #[cfg(test)]
@@ -12,7 +11,6 @@ mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use disk::FILE;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use disk::{flush, poll};
 
 const MAX_DISK_SESSIONS: usize = 12;
@@ -96,7 +94,6 @@ pub(crate) struct Cache {
     entries: VecDeque<Entry>,
     max_sessions: Option<usize>,
     max_warm_bytes: usize,
-    #[cfg(not(target_arch = "wasm32"))]
     disk: disk::Disk,
     /// The position on screen, and when to record it.
     seen: Option<(String, crate::chat::reading::Bookmark, Option<f64>)>,
@@ -111,7 +108,6 @@ impl Default for Cache {
             entries: VecDeque::new(),
             max_sessions,
             max_warm_bytes,
-            #[cfg(not(target_arch = "wasm32"))]
             disk: disk::Disk::default(),
             seen: None,
             still_at: 0.0,
@@ -174,6 +170,24 @@ fn recordable(s: &State) -> Option<Place> {
     })
 }
 
+/// The rows just installed were read after a lost connection, under `proof`: they are recorded
+/// under it again.
+pub(in crate::chat) fn adopt_read_proof(
+    s: &mut State,
+    proof: Option<(codenomad_client::backend::HistoryFence, String)>,
+) {
+    let Some(reader) = &mut s.reader else { return };
+    let Some((fence, stamp)) = proof.filter(|(fence, _)| fence.is_current()) else {
+        return;
+    };
+    if let Some((scope, old)) = reader.snapshot_scope.as_deref_mut() {
+        scope.placement = stamp;
+        *old = fence;
+        // The rows it would put back were read before the connection was lost.
+        reader.clear_sync_undo();
+    }
+}
+
 /// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
 /// where it was read.
 pub(crate) fn remember(s: &mut State) {
@@ -211,10 +225,11 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
         .as_ref()
         .is_some_and(|(_, _, due)| due.is_some_and(|due| now >= due))
     {
+        // Without a scope nothing can be written: the position stays owed.
         let moved = reader
             .snapshot_scope
             .as_deref()
-            .is_some_and(|(scope, _)| s.session_snapshots.moved(scope, &place));
+            .is_none_or(|(scope, _)| s.session_snapshots.moved(scope, &place));
         let found = moved.then(|| recordable(s)).flatten();
         // Owed until it can really be recorded.
         if (!moved || found.is_some())
@@ -336,7 +351,6 @@ pub(super) fn invalidate_current(s: &mut State) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn forget_saved(s: &mut State, erased: bool) {
     if erased {
         s.session_snapshots.clear_saved();

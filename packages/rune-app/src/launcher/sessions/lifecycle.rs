@@ -44,6 +44,67 @@ pub(super) fn can_close_session_from(input: CloseSessionInput) -> bool {
         }
 }
 
+type PreSessionSelection = (
+    Option<String>,
+    Option<serde_json::Value>,
+    bool,
+    Option<codenomad_client::Sender<bool>>,
+);
+
+fn take_pre_session_creation_selection(s: &mut State) -> Option<PreSessionSelection> {
+    let selection = s.composer.pre_session.creation_selection(s);
+    s.composer.agent_picker = None;
+    s.composer.thinking_picker = None;
+    s.composer.pre_session.close_picker();
+    let selection = selection?;
+    let receipt = if selection.model_explicit {
+        selection
+            .model
+            .as_ref()
+            .and_then(crate::model_picker::ref_pair)
+            .and_then(|(provider_id, model_id)| {
+                let (_, saved) = s.workspace.as_ref()?.active_workspace()?;
+                let (backend_id, server_id, folder) = (
+                    saved.backend_id.clone(),
+                    saved.server_id.clone(),
+                    saved.folder.clone(),
+                );
+                let backend = s.screen.launcher().and_then(|l| {
+                    let project = l.project.as_ref()?;
+                    let mut backend = l.project_backend()?;
+                    backend.session_directory = Some(project.path.clone());
+                    Some(backend)
+                });
+                let settings_owner = backend
+                    .as_ref()
+                    .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
+                    .map(crate::settings::ServerOwner::from_backend);
+                let (tx, rx) = codenomad_client::bounded(1);
+                s.prompt_history.record_pre_session_model_pick(
+                    backend_id,
+                    server_id,
+                    folder,
+                    backend,
+                    settings_owner,
+                    s.input_scope.clone(),
+                    provider_id,
+                    model_id,
+                    selection.effective_agent.clone(),
+                    rx,
+                );
+                Some(tx)
+            })
+    } else {
+        None
+    };
+    Some((
+        selection.agent,
+        selection.model,
+        selection.explicit,
+        receipt,
+    ))
+}
+
 pub fn create_blank(s: &mut State) {
     if !can_change_session(s) || crate::git::placement_unconfirmed(s) {
         return;
@@ -59,6 +120,7 @@ pub fn create_blank(s: &mut State) {
     let (Some(b), Some(p)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
+    let pre_selection = take_pre_session_creation_selection(s);
     s.notifications.supersede_navigation();
     let ticket = s.notifications.navigation_ticket();
     crate::timeline::search::cancel_destination(s);
@@ -67,27 +129,64 @@ pub fn create_blank(s: &mut State) {
     };
     // A create request is never automatically retried. Refresh reconciles a lost response.
     l.job("rune.create_error", async move {
+        let (pre_selection, pick_receipt) = match pre_selection {
+            Some((agent, model, explicit, receipt)) => (Some((agent, model, explicit)), receipt),
+            None => (None, None),
+        };
         let directory = match target {
             crate::git::SessionDirectory::Root => p.path.clone(),
             crate::git::SessionDirectory::ResolveSession(session_id) => {
                 match b.session_directory(&p, &session_id).await {
                     Ok(directory) => directory,
-                    Err(_) => return Ok(Reply::CreatePrecheckFailed),
+                    Err(_) => {
+                        if let Some(receipt) = pick_receipt {
+                            let _ = receipt.try_send(false);
+                        }
+                        return Ok(Reply::CreatePrecheckFailed);
+                    }
                 }
             }
         };
         let linked = !codenomad_client::same_server_path(&p.path, &directory);
-        let default_model = b.default_model(&p, Some(&directory)).await;
-        let session = match b
-            .create_untitled_session_with_model(&p, &directory, default_model.as_ref())
+        let created = if let Some((agent, model, explicit)) = pre_selection {
+            b.create_untitled_session_with_selection(
+                &p,
+                &directory,
+                agent.as_deref(),
+                model.as_ref(),
+                explicit,
+            )
             .await
-        {
-            Ok(session) => session,
+        } else {
+            let default_model = b.default_model(&p, Some(&directory)).await;
+            b.create_untitled_session_with_model(&p, &directory, default_model.as_ref())
+                .await
+        };
+        let session = match created {
+            Ok(session) => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(true);
+                }
+                session
+            }
             Err(error) if error.is::<codenomad_client::catalog::CreateRejected>() => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(false);
+                }
                 return Ok(Reply::CreateRejected);
             }
-            Err(_) if linked => return Ok(Reply::CreateUncertainLinked(directory)),
-            Err(error) => return Err(error),
+            Err(_) if linked => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(false);
+                }
+                return Ok(Reply::CreateUncertainLinked(directory));
+            }
+            Err(error) => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(false);
+                }
+                return Err(error);
+            }
         };
         let fence = placement_fence(&b, &p, &session.id);
         match b
@@ -123,6 +222,7 @@ pub fn create(s: &mut State, _: &mut Tx) {
         return;
     };
     let title = l.title.text.clone();
+    let pre_selection = take_pre_session_creation_selection(s);
     s.notifications.supersede_navigation();
     let ticket = s.notifications.navigation_ticket();
     crate::timeline::search::cancel_destination(s);
@@ -131,16 +231,37 @@ pub fn create(s: &mut State, _: &mut Tx) {
     };
     // A create request is never automatically retried. Refresh reconciles a lost response.
     l.job("rune.create_error", async move {
-        let default_model = b.default_model(&p, None).await;
-        let session = match b
-            .create_session_with_model(&p, &title, default_model.as_ref())
-            .await
-        {
-            Ok(session) => session,
+        let (pre_selection, pick_receipt) = match pre_selection {
+            Some((agent, model, explicit, receipt)) => (Some((agent, model, explicit)), receipt),
+            None => (None, None),
+        };
+        let created = if let Some((agent, model, explicit)) = pre_selection {
+            b.create_session_with_selection(&p, &title, agent.as_deref(), model.as_ref(), explicit)
+                .await
+        } else {
+            let default_model = b.default_model(&p, None).await;
+            b.create_session_with_model(&p, &title, default_model.as_ref())
+                .await
+        };
+        let session = match created {
+            Ok(session) => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(true);
+                }
+                session
+            }
             Err(error) if error.is::<codenomad_client::catalog::CreateRejected>() => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(false);
+                }
                 return Ok(Reply::CreateRejected);
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if let Some(receipt) = pick_receipt {
+                    let _ = receipt.try_send(false);
+                }
+                return Err(error);
+            }
         };
         let fence = placement_fence(&b, &p, &session.id);
         match b.bind_history_selection(&p, &session.id, true).await {
@@ -183,6 +304,9 @@ pub(in crate::launcher) fn can_rebind(s: &State, id: &str) -> bool {
 }
 
 pub(crate) fn clear_conversation_only(s: &mut State, forget_display: bool) {
+    let voice_mode = s.composer.voice.mode;
+    s.composer.voice.cancel_dictation();
+    s.composer.live_voice.dismiss();
     s.attachments.cancel();
     s.composer.picker.reset();
     s.composer.device.cancel();
@@ -192,6 +316,7 @@ pub(crate) fn clear_conversation_only(s: &mut State, forget_display: bool) {
     s.agent = None;
     s.attachments = Default::default();
     s.composer = Default::default();
+    s.composer.voice.mode = voice_mode;
     s.transcript_display.clear_session(forget_display);
     s.status_permissions.attach(None);
     s.status_services.attach(None);
@@ -291,7 +416,11 @@ pub(in crate::launcher) fn retire_session(s: &mut State, id: &str, recover_draft
     if let Some(l) = s.screen.launcher_mut() {
         l.sessions.retain(|row| row.id != id);
         l.bump_sessions_revision();
-        l.error = Some("rune.open_error");
+        l.error = recover_draft.then_some("rune.open_error");
+        l.moved_session = (!recover_draft).then(|| id.to_owned());
+        if recover_draft {
+            l.move_destination = None;
+        }
     }
 }
 

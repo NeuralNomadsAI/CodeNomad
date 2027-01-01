@@ -144,7 +144,9 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
                 );
                 let reader_el = reader_view_with_open(
                     &s.panel,
-                    |h: &mut Harness| Some(&mut h.panel),
+                    |h: &mut Harness| (Some(&mut h.panel), &mut h.fallback),
+                    |h: &mut Harness, _| h.panel.reader.workflow_graph_mut(),
+                    [1100.0, 680.0],
                     Some(open_conv),
                     |h: &mut Harness, _| {
                         let _ = h.panel.close_reader();

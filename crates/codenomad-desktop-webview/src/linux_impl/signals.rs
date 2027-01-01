@@ -7,15 +7,15 @@ use std::{
     rc::{Rc, Weak},
 };
 use webkit2gtk::{
-    DeviceInfoPermissionRequest, DownloadExt, GeolocationPermissionRequest, LoadEvent,
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, NotificationPermissionRequest,
-    PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, ScriptDialogType, URIRequestExt, URIResponseExt,
-    UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext, WebContextExt, WebView,
-    WebViewExt,
+    DeviceInfoPermissionRequest, DownloadExt, FileChooserRequestExt, GeolocationPermissionRequest,
+    LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    NotificationPermissionRequest, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, URIRequestExt,
+    URIResponseExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext,
+    WebContextExt, WebView, WebViewExt,
 };
 
-pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
+fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
     let replace = inner.try_borrow().is_ok_and(|g| {
         !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(uri)
     });
@@ -24,32 +24,63 @@ pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri:
     }
 }
 
+/// A site can ask for a file after its click handler has returned. GTK routes
+/// physical input through `event` before the widget signal; agent steps go directly
+/// to the signal. The release of an agent press never supersedes a new user gesture.
+fn guard_chooser(view: &WebView, agent: Rc<Cell<bool>>) {
+    use gtk::gdk::EventType;
+    let input = agent.clone();
+    view.connect_event(move |_, event| {
+        if matches!(
+            event.event_type(),
+            EventType::ButtonPress | EventType::TouchBegin | EventType::KeyPress
+        ) {
+            input.set(false);
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    view.connect_run_file_chooser(move |_, request| {
+        if !agent.get() {
+            return false;
+        }
+        request.cancel();
+        true
+    });
+}
+
 pub(super) fn connect_signals(
     inner: &Rc<RefCell<Inner>>,
     web_context: &WebContext,
     webview: &WebView,
-    direct: bool,
 ) {
-    // `window.open` reaches `create` instead of a `NewWindowAction` policy decision.
+    if inner.borrow().kind == ViewKind::WebPreview {
+        guard_chooser(webview, inner.borrow().agent_activation.clone());
+    }
+    // Window requests reach `create` after `NewWindowAction` allows them.
     let create_weak: Weak<RefCell<Inner>> = Rc::downgrade(inner);
     webview.connect_create(move |view, action| {
         let inner = create_weak.upgrade()?;
-        let uri = action.request()?.uri()?.to_string();
+        let uri = action
+            .request()
+            .and_then(|r| r.uri())
+            .map(|u| u.to_string())
+            .unwrap_or_default();
         let state = inner.try_borrow().ok()?;
         if state.disposed
             || state.kind == ViewKind::OfflineHtml
-            || !state.url_allowed_for_view(&uri)
+            || (!uri.is_empty() && !state.url_allowed_for_view(&uri))
         {
             return None;
         }
-        let related =
-            direct && state.kind == ViewKind::WebPreview && state.allowed_sidecar_scope.is_none();
+        let site_popups = state.site_popups();
         let origin = state.current_origin.clone();
         drop(state);
-        if related {
-            return popup::create(view, &inner, uri, origin);
+        if site_popups {
+            return popup::create(view, &inner, origin);
         }
-        view.load_uri(&uri);
+        if !uri.is_empty() {
+            view.load_uri(&uri);
+        }
         None
     });
 
@@ -111,8 +142,20 @@ pub(super) fn connect_signals(
                     .and_then(|r| r.uri())
                     .map(|u| u.to_string())
                     .unwrap_or_default();
-                decision.ignore();
-                load_tab_in_place(view, &inner_rc, &uri);
+                let outcome = inner_rc.try_borrow().ok().map(|g| {
+                    let allowed = !g.disposed
+                        && g.kind != ViewKind::OfflineHtml
+                        && (uri.is_empty() || g.url_allowed_for_view(&uri));
+                    (allowed, g.site_popups())
+                });
+                match outcome {
+                    Some((true, true)) => decision.use_(),
+                    Some((true, false)) => {
+                        decision.ignore();
+                        load_tab_in_place(view, &inner_rc, &uri);
+                    }
+                    _ => decision.ignore(),
+                }
                 true
             }
             PolicyDecisionType::Response => {

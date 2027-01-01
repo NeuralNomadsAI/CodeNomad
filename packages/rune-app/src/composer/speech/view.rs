@@ -28,15 +28,24 @@ fn hold_action(
         });
         // A click that leaves dictation running gives the editor the keyboard, for Send and
         // Escape. Touch would raise the on-screen keyboard; a keyboard tap stays on the button.
-        if handled
-            && matches!(
+        if handled {
+            if s.shell.touch()
+                && s.draft.focused
+                && matches!(
+                    event,
+                    theme_composer::VoiceHoldEvent::PointerDown
+                        | theme_composer::VoiceHoldEvent::PointerUp { cancelled: false }
+                )
+            {
+                rune_theme_codenomad::layout::clear_focus(tx);
+            } else if matches!(
                 event,
                 theme_composer::VoiceHoldEvent::PointerUp { cancelled: false }
-            )
-            && s.composer.voice.is_recording()
-            && !s.shell.touch()
-        {
-            tx.focus("composer", false);
+            ) && s.composer.voice.is_recording()
+                && !s.shell.touch()
+            {
+                tx.focus("composer", false);
+            }
         }
         handled
     }))
@@ -154,7 +163,11 @@ pub(crate) fn error_notice(s: &State) -> Option<El> {
         t("toolCall.question.actions.dismiss"),
         screen::action_tx(&s.input_scope, move |s, tx| {
             if s.composer.voice.clear_error_for(&occ) {
-                tx.focus("composer", tx.focus_visible());
+                if s.shell.touch() {
+                    rune_theme_codenomad::layout::clear_focus(tx);
+                } else {
+                    tx.focus("composer", tx.focus_visible());
+                }
             }
         }),
     ))

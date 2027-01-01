@@ -11,6 +11,7 @@ use super::{
 use crate::{
     backend::{Backend, read_json_limited},
     history::{Result, valid_id},
+    settings::missions::ProfileChoices,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{StatusCode, Url};
@@ -40,7 +41,7 @@ pub(super) fn reserved_carrier_session(id: &str) -> bool {
 }
 
 fn directory_valid(directory: &str) -> bool {
-    !directory.is_empty() && directory.encode_utf16().count() <= 4096 && !directory.contains('\0')
+    !directory.is_empty() && crate::within_utf16_units(directory, 4096) && !directory.contains('\0')
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -285,7 +286,7 @@ impl CalendarView {
     fn validate(&self) -> Result<()> {
         if !calendar_id_valid(&self.id)
             || self.title.trim().is_empty()
-            || self.title.encode_utf16().count() > 240
+            || !crate::within_utf16_units(&self.title, 240)
             || self.mission_id.as_deref().is_some_and(|id| !panel_id(id))
             || self.rules.is_empty()
         {
@@ -368,6 +369,8 @@ pub struct CalendarConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_choices: Option<ProfileChoices>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
     #[serde(
         rename = "coordinatorSessionID",
@@ -388,6 +391,7 @@ impl CalendarConfiguration {
             && self.notes.is_none()
             && self.template.is_none()
             && self.profiles.is_none()
+            && self.profile_choices.is_none()
             && self.launch.is_none()
     }
 
@@ -402,7 +406,9 @@ impl CalendarConfiguration {
     fn validate_fields(&self, creating: bool) -> Result<()> {
         if let Some(raw_title) = &self.title {
             let title = raw_title.trim();
-            if title.is_empty() || title.encode_utf16().count() > 60 || title.contains(['\r', '\n'])
+            if title.is_empty()
+                || !crate::within_utf16_units(title, 60)
+                || title.contains(['\r', '\n'])
             {
                 return Err("invalid Mission calendar text fields".into());
             }
@@ -410,7 +416,7 @@ impl CalendarConfiguration {
             return Err("invalid Mission calendar text fields".into());
         }
         if let Some(objective) = &self.objective {
-            if objective.is_empty() || objective.encode_utf16().count() > 20_000 {
+            if objective.is_empty() || !crate::within_utf16_units(objective, 20_000) {
                 return Err("invalid Mission calendar text fields".into());
             }
         } else if creating {
@@ -419,7 +425,7 @@ impl CalendarConfiguration {
         if self
             .notes
             .as_deref()
-            .is_some_and(|notes| notes.encode_utf16().count() > 20_000)
+            .is_some_and(|notes| !crate::within_utf16_units(notes, 20_000))
         {
             return Err("invalid Mission calendar text fields".into());
         }

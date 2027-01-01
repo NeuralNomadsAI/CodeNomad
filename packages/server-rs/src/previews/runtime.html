@@ -60,9 +60,97 @@ if(expires<=Date.now())cookieJar.delete(name);else cookieJar.set(name,{value:coo
 }
 })();(function(base,targetOrigin){
 const targetHost=new URL(targetOrigin).host;
-function rewrite(value,websocket){try{const url=new URL(String(value),location.href);if(url.host===location.host||url.host===targetHost){url.protocol=location.protocol;url.hostname=location.hostname;url.port=location.port;if(url.pathname!==base&&!url.pathname.startsWith(base+"/"))url.pathname=base+(url.pathname.startsWith("/")?"":"/")+url.pathname}if(websocket&&url.protocol==="http:")url.protocol="ws:";else if(websocket&&url.protocol==="https:")url.protocol="wss:";return url.href}catch{return value}}
+function rewrite(value,websocket,relativeTo=location.href){try{const url=new URL(String(value),relativeTo);if(url.host===location.host||url.host===targetHost){url.protocol=location.protocol;url.hostname=location.hostname;url.port=location.port;if(url.pathname!==base&&!url.pathname.startsWith(base+"/"))url.pathname=base+(url.pathname.startsWith("/")?"":"/")+url.pathname}if(websocket&&url.protocol==="http:")url.protocol="ws:";else if(websocket&&url.protocol==="https:")url.protocol="wss:";return url.href}catch{return value}}
 function pagePath(){const path=location.pathname;if(path!==base&&!path.startsWith(base+"/"))return null;return (path.slice(base.length)||"/")+location.search+location.hash}
 const runeFrame=parent!==top&&parent.parent===top;
+// WebKit can still run frame callbacks and focus fields in a display:none iframe.
+// Only the app's two-level preview wrapper sends this visibility signal.
+if(runeFrame){
+  let parked,inertRoot=null,initialFocus;
+  // A new document announces itself below. Hold its first focus request until
+  // the wrapper answers, including when a hidden page navigates on its own.
+  for(const owner of [window,HTMLElement.prototype,SVGElement.prototype,window.MathMLElement?.prototype]){
+    if(typeof owner?.focus!=="function")continue;
+    owner.focus=new Proxy(owner.focus,{apply(focus,target,args){
+      if(parked===undefined)initialFocus=()=>Reflect.apply(focus,target,args);
+      else if(!parked)return Reflect.apply(focus,target,args)
+    }})
+  }
+  const paused=new Map(),updates=new Map(),frame=window.requestAnimationFrame.bind(window);
+  let pendingTime,deliveredTime;
+  function deliver(queue,time){
+    for(const [id,callback] of queue){
+      queue.delete(id);
+      try{callback.call(window,time)}catch(error){queueMicrotask(()=>{throw error})}
+    }
+  }
+  function resume(time){
+    if(parked===false){
+      deliver(paused,time);
+      deliver(updates,time)
+    }
+  }
+  window.requestAnimationFrame=new Proxy(window.requestAnimationFrame,{apply(request,owner,args){
+    const callback=args[0];
+    if(typeof callback!=="function")return Reflect.apply(request,owner,args);
+    // Keep the foreground animation (or a new document's first frame) asleep
+    // even when a timer or incoming data requests a separate update.
+    const foreground=parked===false||(parked===undefined&&!paused.size);
+    const id=Reflect.apply(request,owner,[time=>{
+      if(parked===false){
+        if(!paused.size&&!updates.size)return callback.call(window,time);
+        updates.set(id,callback);
+        return resume(time)
+      }
+      if(foreground){paused.set(id,callback);return}
+      if(time===deliveredTime)return callback.call(window,time);
+      if(!updates.size)pendingTime=time;
+      updates.set(id,callback);
+      if(pendingTime!==time){
+        deliveredTime=time;
+        deliver(updates,time)
+      }
+    }]);
+    return id
+  }});
+  window.cancelAnimationFrame=new Proxy(window.cancelAnimationFrame,{apply(cancel,owner,args){
+    if((paused.size||updates.size)&&args.length){
+      args[0]=args[0]>>>0;
+      paused.delete(args[0]);
+      updates.delete(args[0])
+    }
+    return Reflect.apply(cancel,owner,args)
+  }});
+  function setVisible(visible){
+    const hidden=!visible;
+    if(parked===hidden)return;
+    parked=hidden;
+    const focus=initialFocus;
+    initialFocus=null;
+    if(parked){
+      const root=document.documentElement;
+      if(root&&!root.inert){inertRoot=root;root.inert=true}
+      return
+    }
+    if(inertRoot){inertRoot.inert=false;inertRoot=null}
+    if(paused.size||updates.size)frame(resume);
+    if(focus)focus()
+  }
+  // A nested site without a host can still focus once it is on screen.
+  const initial=new IntersectionObserver(entries=>{
+    if(parked===undefined&&entries.some(entry=>entry.isIntersecting))setVisible(true);
+    if(parked!==undefined)initial.disconnect()
+  });
+  initial.observe(document.documentElement);
+  addEventListener("message",event=>{
+    const data=event.data;
+    if(event.source!==top||data?.base!==base)return;
+    if(data.type==="codenomad-preview-visibility"&&typeof data.visible==="boolean"){
+      initial.disconnect();
+      setVisible(data.visible)
+    }
+  })
+}
 const witness=()=>Array.from(crypto.getRandomValues(new Uint32Array(2)),n=>n.toString(16).padStart(8,"0")).join("");
 const documentID=witness(), entryField="__codenomadPreviewEntry:"+base;
 const getState=Object.getOwnPropertyDescriptor(History.prototype,"state").get.bind(history);
@@ -86,6 +174,13 @@ const nativeFetch=window.fetch;
 window.fetch=function(input,init){if(typeof input==="string"||input instanceof URL)input=rewrite(input);else if(input instanceof Request)input=new Request(rewrite(input.url),input);return nativeFetch.call(this,input,init)};
 const nativeOpen=XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open=function(method,url){arguments[1]=rewrite(url);return nativeOpen.apply(this,arguments)};
+// Inline handlers can call the three-argument document.open overload for a window.
+for(const owner of [window,Document.prototype])owner.open=new Proxy(owner.open,{apply(open,receiver,args){
+  if(owner!==window&&(receiver!==document||args.length<3))return Reflect.apply(open,receiver,args);
+  const url=args[0];
+  if((typeof url==="string"&&url.trim())||url instanceof URL)args[0]=rewrite(url,false,document.baseURI);
+  return Reflect.apply(open,receiver,args)
+}});
 const NativeWebSocket=window.WebSocket;
 function PreviewWebSocket(url,protocols){return protocols===undefined?new NativeWebSocket(rewrite(url,true)):new NativeWebSocket(rewrite(url,true),protocols)}
 PreviewWebSocket.prototype=NativeWebSocket.prototype;Object.setPrototypeOf(PreviewWebSocket,NativeWebSocket);window.WebSocket=PreviewWebSocket;
@@ -112,6 +207,17 @@ function send(kind,element){parent.postMessage({type:"codenomad-preview-comment"
 addEventListener("message",function(event){const data=event.data,host=runeFrame&&event.source===parent.parent&&data?.base===base;if(data?.type==="codenomad-preview-comment-mode"&&(event.source===parent||host))comments=Boolean(data.enabled);if(host&&data.type==="codenomad-preview-history-step"&&(data.delta===-1||data.delta===1))go(data.delta)});
 addEventListener("mousemove",function(event){if(!comments||!(event.target instanceof Element)||event.target===last)return;last=event.target;send("hover",last)},true);
 addEventListener("mouseleave",function(){if(comments)send("leave")},true);
-addEventListener("click",function(event){if(!(event.target instanceof Element))return;if(comments){event.preventDefault();event.stopPropagation();send("select",event.target);return}const anchor=event.target.closest("a[href]");if(!anchor||(anchor.target&&anchor.target.toLowerCase()!=="_self")||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||anchor.hasAttribute("download"))return;willVisit(event);const next=rewrite(anchor.href);if(next!==anchor.href)anchor.href=next},true);
+function followLink(event){
+  if(!(event.target instanceof Element))return;
+  if(comments&&event.type==="click"){event.preventDefault();event.stopPropagation();send("select",event.target);return}
+  const anchor=event.target.closest("a[href]");
+  if(!anchor||event.button>1||event.altKey||anchor.hasAttribute("download"))return;
+  const target=anchor.getAttribute("target");
+  if(!event.button&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(!target||target.toLowerCase()==="_self"))willVisit(event);
+  const next=rewrite(anchor.href);
+  if(next!==anchor.href)anchor.href=next
+}
+addEventListener("click",followLink,true);
+addEventListener("auxclick",followLink,true);
 addEventListener("submit",function(event){const form=event.target;if(!(form instanceof HTMLFormElement))return;willVisit(event);const next=rewrite(form.action);if(next!==form.action)form.action=next},true);
 })("__CN_PREVIEW_BASE__","__CN_PREVIEW_ORIGIN__");</script>

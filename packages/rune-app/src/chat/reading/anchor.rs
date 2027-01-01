@@ -1,10 +1,10 @@
 use super::{
-    Bookmark, ObservedAnchor, ROTATION_VISIBLE_FLOOR, Reading, ResizeAnchor,
+    Bookmark, ObservedAnchor, ROTATION_VISIBLE_FLOOR, Reading, ResizeAnchor, ScrollObserved,
     rearm_replay_on_layout_change,
 };
 use crate::State;
 use rune::{El, Tx};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 impl Reading {
     pub(crate) fn restore_position(
@@ -184,6 +184,7 @@ impl Reading {
         offset: f32,
         width_grew: bool,
     ) {
+        self.receipt_shift = None;
         self.min_record_revision = self.min_record_revision.max(revision);
         let cur = self.scroll_state.get();
         let keep_rescue = self
@@ -241,6 +242,13 @@ impl Reading {
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();
+        // The cached rows can be a shorter window. Comparing their offset to the old
+        // viewport before the new one reports a scroll would replay a phantom gesture.
+        self.scroll_state = Rc::new(Cell::new(ScrollObserved {
+            manual_seq: self.manual_scroll_seq(),
+            ..Default::default()
+        }));
+        self.last_touch_probe_seq.set(0);
         // A row drawn again starts shorter than it ends: a height kept from before would read as a
         // narrower row and move the place.
         if let Some((_, _, height)) = &mut self.top {
@@ -248,6 +256,21 @@ impl Reading {
         }
         self.rows_bounds = rune_theme_codenomad::layout::DrawnRect::new([0.0; 4]);
         self.live_rows.borrow_mut().clear();
+    }
+
+    fn depth_in(&self, id: &str) -> Option<f32> {
+        let (top, offset, _) = self.top.as_ref()?;
+        (id == top && *offset < 0.0 && !self.following && self.top_is_fresh()).then_some(-offset)
+    }
+
+    pub(in crate::chat) fn measure_reply(&mut self, id: &str, revision: u64, frame: u64) {
+        if let Some(depth) = self.depth_in(id) {
+            self.arm_resize_anchor(revision, id.to_owned(), -depth, false);
+            self.receipt_shift = Some((frame, 0.0));
+            if let Some(anchor) = &mut self.resize_anchor {
+                anchor.settling = true;
+            }
+        }
     }
 
     pub(super) fn hits_probe(top: f32, [_, y, _, height]: [f32; 4]) -> bool {
@@ -290,12 +313,14 @@ impl Reading {
             }
             if anchor.offset < 0.0 {
                 let target_visible = match anchor.height {
+                    // A loading row may have held just one pixel past the bookmark.
+                    // If the passage is gone, leave the last line in view.
+                    _ if rect[3] + anchor.offset <= 0.5 => Some(ROTATION_VISIBLE_FLOOR),
                     Some(prev_h) if rect[3] < prev_h - 0.5 => Some(
                         (prev_h + anchor.offset)
                             .max(0.0)
                             .min(ROTATION_VISIBLE_FLOOR),
                     ),
-                    None if rect[3] + anchor.offset <= 0.5 => Some(ROTATION_VISIBLE_FLOOR),
                     _ => None,
                 };
                 let actual = rect[1] - top;
@@ -521,7 +546,16 @@ pub(crate) fn restore_position(s: &mut State, tx: &mut Tx) {
         .restore_position(s.reader.as_ref(), history_bounds, tx);
 }
 
-pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
+fn place_row(s: &mut State, tx: &mut Tx, key: String, offset: f32) {
+    s.revision += 1;
+    let reading = s.transcript_display.reading_mut();
+    reading.advance_row_guard(s.revision);
+    reading.note_programmatic_scroll();
+    tx.instant();
+    tx.scroll_key_to(key, offset);
+}
+
+pub(in crate::chat) fn row(s: &State, id: String, view: El, nonempty: bool) -> El {
     let reading = s.transcript_display.reading();
     let reading_scope = reading.scope();
     let (row_alive, row_rect) = reading.live_row_handle(&id);
@@ -537,7 +571,26 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
     let receipt = can_have_receipts
         .then(|| super::super::receipts::for_message(s, &id))
         .flatten();
-    view.drawn_rect_into(&row_rect)
+    // A place inside a decision would put the shorter reply above the viewport,
+    // cancelling the very read that brings the decision back.
+    let depth = reading
+        .depth_in(&id)
+        .filter(|_| nonempty && can_have_receipts);
+    let reserved = (can_have_receipts && nonempty && receipt.is_none())
+        .then(|| s.transcript_display.receipts.reserved_depth(&id, depth))
+        .flatten();
+    let measured = depth
+        .filter(|_| {
+            reserved.is_none() && reading.restore_settling() && reading.receipt_shift.is_some()
+        })
+        .map(|depth| (depth, id.clone(), reading_scope.clone()));
+    let view = if let Some(depth) = reserved {
+        rune_theme_codenomad::transcript::reserve_reading_depth(view, depth)
+    } else {
+        view
+    };
+    let row = view
+        .drawn_rect_into(&row_rect)
         .children(receipt)
         .on_drawn_layout_tx(move |s: &mut State, rect, tx| {
             let _alive = &row_alive;
@@ -550,8 +603,9 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
                     let visible = bounds[3] > 0.0
                         && rect[3] > 0.0
                         && rect[1] < bounds[1] + bounds[3]
-                        && rect[1] + rect[3] > bounds[1];
-                    if super::super::receipts::Receipts::demand(s, &id, visible, lease) {
+                        && rect[1] + rect[3] > bounds[1] + 0.5;
+                    let held = reserved.filter(|depth| rect[3] <= depth + 1.5);
+                    if super::super::receipts::Receipts::demand(s, &id, visible, held, lease) {
                         tx.wake_after(std::time::Duration::ZERO);
                     }
                 }
@@ -567,13 +621,7 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
                             matches!((anchor_pos, row_pos), (Some(a), Some(r)) if r > a)
                         })
                     {
-                        s.revision += 1;
-                        let next = s.revision;
-                        let reading = s.transcript_display.reading_mut();
-                        reading.advance_row_guard(next);
-                        reading.note_programmatic_scroll();
-                        tx.instant();
-                        tx.scroll_key_to(anchor_id, offset);
+                        place_row(s, tx, anchor_id, offset);
                         return;
                     }
                     if is_first && !Reading::hits_probe(bounds[1], rect) {
@@ -584,5 +632,40 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
                 }
             }
             tx.live_only();
-        })
+        });
+    let Some((depth, id, scope)) = measured else {
+        return row;
+    };
+    // Measure the reply inside its reservation before drawing. A correction
+    // left for the next layout callback would cancel a new wheel gesture.
+    let row = row
+        .key("measured-reply")
+        .on_mount(move |_: &mut State, tx| {
+            tx.live_only();
+            let scope = scope.clone();
+            let id = id.clone();
+            tx.read_layout("measured-reply", move |s: &mut State, rect, tx| {
+                let top = s.tool_diff_preferences.history_bounds.get()[1];
+                let reading = s.transcript_display.reading_mut();
+                let Some(rect) = rect.filter(|_| {
+                    reading.same_scope(&scope)
+                        && reading.receipt_shift.is_some()
+                        && reading.depth_in(&id) == Some(depth)
+                }) else {
+                    tx.live_only();
+                    return;
+                };
+                let target = reading.record_for_revision(revision, &id, top, rect, |_, _| false);
+                if let Some((_, shift)) = &mut reading.receipt_shift {
+                    // The reservation showed one point of the reply above the following text.
+                    *shift = rect[3] + target.as_ref().map_or(-depth, |(_, y)| *y) - 1.0;
+                }
+                if let Some((key, offset)) = target {
+                    place_row(s, tx, key, offset);
+                } else {
+                    tx.live_only();
+                }
+            });
+        });
+    rune_theme_codenomad::transcript::reserve_reading_depth(rune::col().child(row), depth)
 }

@@ -79,6 +79,7 @@ impl Display {
             }
         }
         s.revision += 1;
+        crate::chat::reader::arm_backfill(s, true);
     }
 
     pub(in crate::chat) fn set_group_expanded(s: &mut State, keys: &[String], expanded: bool) {
@@ -90,6 +91,7 @@ impl Display {
             active.expansion.insert(key.clone(), (serial, expanded));
         }
         s.revision += 1;
+        crate::chat::reader::arm_backfill(s, true);
     }
 
     pub(in crate::chat) fn group_search_collapsed(&self, search_id: u64, keys: &[String]) -> bool {
@@ -119,6 +121,7 @@ impl Display {
             }
         }
         s.revision += 1;
+        crate::chat::reader::arm_backfill(s, true);
     }
 
     pub(in crate::chat) fn card_search_expanded(

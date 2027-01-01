@@ -16,6 +16,10 @@ To get an empty tab, choose **+** or press Ctrl+N (Cmd+N on macOS).
 
 When you choose a server under **Browse**, you see its folders, not those of your device. See [Open a remote project in a tab](remote-access.md#remote-project-tabs). **Clone repository** and **Temporary tab** then work on that server too.
 
+### Find a conversation after a move {#moved-conversation}
+
+If an agent moves the conversation to an open project or one of its worktrees, choose **Open conversation** to continue in that project's tab. If you see **Browse for a folder**, open the destination folder itself and select the conversation. Your unsent draft and attachments stay in the original tab.
+
 ### Clone a repository {#clone-repository}
 
 Enter the **Repository URL**, check the **Destination folder** that CodeNomad suggests, then choose **Clone**.

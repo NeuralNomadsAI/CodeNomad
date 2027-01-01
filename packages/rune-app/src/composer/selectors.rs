@@ -1,3 +1,4 @@
+use super::pre_session::{SelectorSource, selector_source};
 use crate::{Phase, State, model_picker::picker_step, screen, strings::t};
 use rune::{El, Key, KeyEvent, Tx, col, edit::TextEdit};
 use rune_theme_codenomad::{
@@ -41,10 +42,9 @@ pub(super) struct SelectableAgent {
     pub is_subagent: bool,
 }
 
-pub(super) fn selectable_agents(s: &State, agent: &crate::agent::Ui) -> Vec<SelectableAgent> {
-    let is_child = s.active_is_child(Some(agent));
-    let mut out: Vec<SelectableAgent> = agent
-        .selectable_agents_for(is_child)
+pub(super) fn selectable_agents(source: SelectorSource<'_>) -> Vec<SelectableAgent> {
+    let mut out: Vec<SelectableAgent> = source
+        .selectable_agents()
         .into_iter()
         .map(|entry| {
             let name = if entry.name.trim().is_empty() {
@@ -61,7 +61,7 @@ pub(super) fn selectable_agents(s: &State, agent: &crate::agent::Ui) -> Vec<Sele
         })
         .collect();
     if out.is_empty()
-        && let Some(current) = agent.current_agent.as_deref()
+        && let Some(current) = source.current_agent
         && !current.trim().is_empty()
     {
         out.push(SelectableAgent {
@@ -74,30 +74,25 @@ pub(super) fn selectable_agents(s: &State, agent: &crate::agent::Ui) -> Vec<Sele
     out
 }
 
-pub(super) fn effective_agent_id<'a>(s: &State, agent: &'a crate::agent::Ui) -> Option<&'a str> {
-    let is_child = s.active_is_child(Some(agent));
-    agent
+pub(super) fn effective_agent_id<'a>(source: SelectorSource<'a>) -> Option<&'a str> {
+    source
         .current_agent
-        .as_deref()
         .filter(|id| !id.trim().is_empty())
-        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(&agent.agents, value))
+        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(source.agents, value))
         .or_else(|| {
-            agent
-                .selectable_agents_for(is_child)
+            source
+                .selectable_agents()
                 .into_iter()
                 .next()
                 .map(|entry| entry.id.as_str())
         })
 }
 
-pub(super) fn current_agent_labels(
-    s: &State,
-    agent: &crate::agent::Ui,
-) -> (String, String, String) {
+pub(super) fn current_agent_labels(source: SelectorSource<'_>) -> (String, String, String) {
     let locale = crate::strings::locale();
-    let value = effective_agent_id(s, agent)
+    let value = effective_agent_id(source)
         .and_then(|id| {
-            agent
+            source
                 .agents
                 .iter()
                 .find(|entry| entry.id == id)
@@ -139,61 +134,57 @@ fn highlighted_agent(s: &State, items: &[SelectableAgent]) -> Option<usize> {
 
 fn reset_agent_search(s: &mut State) {
     s.composer.agent_search = TextEdit::new("");
-    let Some(agent) = s.agent.as_ref() else {
+    let Some(source) = selector_source(s) else {
         return;
     };
-    let items = selectable_agents(s, agent);
-    let current = effective_agent_id(s, agent);
+    let items = selectable_agents(source);
+    let current = effective_agent_id(source);
     let index = items
         .iter()
         .position(|item| current == Some(item.id.as_str()))
         .unwrap_or(0);
-    highlight_agent(s, index, items.get(index).map(|item| item.id.as_str()));
+    let id = items.get(index).map(|item| item.id.clone());
+    highlight_agent(s, index, id.as_deref());
 }
 
-fn has_selectable_agent(s: &State, agent: &crate::agent::Ui) -> bool {
-    if agent
-        .current_agent
-        .as_deref()
-        .is_some_and(|id| !id.trim().is_empty())
-    {
+fn has_selectable_agent(source: SelectorSource<'_>) -> bool {
+    if source.current_agent.is_some_and(|id| !id.trim().is_empty()) {
         return true;
     }
-    let is_child = s.active_is_child(Some(agent));
-    let current = agent
+    let current = source
         .current_agent
-        .as_deref()
-        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(&agent.agents, value));
-    agent
+        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(source.agents, value));
+    source
         .agents
         .iter()
-        .any(|entry| is_child || entry.primary || current == Some(entry.id.as_str()))
+        .any(|entry| source.is_child || entry.primary || current == Some(entry.id.as_str()))
 }
 
 pub(super) fn agent_can_open(s: &State) -> bool {
-    matches!(s.phase, Phase::Ready | Phase::Streaming)
-        && s.agent.as_ref().is_some_and(|agent| {
-            !agent.model_locked() && (agent.known || has_selectable_agent(s, agent))
-        })
+    if let Some(agent) = s.agent.as_ref() {
+        let source = SelectorSource::from_agent(agent, s.active_is_child(Some(agent)));
+        return matches!(s.phase, Phase::Ready | Phase::Streaming)
+            && !agent.model_locked()
+            && (agent.known || has_selectable_agent(source));
+    }
+    s.composer.pre_session.can_open(s)
 }
 
 pub(super) fn agent_menu_eligible(s: &State) -> bool {
-    agent_can_open(s)
-        && s.composer.thinking_picker.is_none()
-        && s.agent.as_ref().is_some_and(|agent| !agent.picker)
+    agent_can_open(s) && s.composer.thinking_picker.is_none() && !super::model_picker::is_open(s)
 }
 
-fn filtered_agents(s: &State, agent: &crate::agent::Ui, query: &str) -> Vec<SelectableAgent> {
+fn filtered_agents(source: SelectorSource<'_>, query: &str) -> Vec<SelectableAgent> {
     let q = query.trim().to_lowercase();
-    let all = selectable_agents(s, agent);
+    let all = selectable_agents(source);
     if q.is_empty() {
         return all;
     }
     all.into_iter()
         .filter(|item| {
-            item.id.to_lowercase().contains(&q)
-                || item.name.to_lowercase().contains(&q)
-                || item.description.to_lowercase().contains(&q)
+            codenomad_client::contains_lowercased(&item.id, &q)
+                || codenomad_client::contains_lowercased(&item.name, &q)
+                || codenomad_client::contains_lowercased(&item.description, &q)
         })
         .collect()
 }
@@ -206,38 +197,42 @@ fn close_agent_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, t
     }
 }
 
-fn is_catalog_model_available(agent: &crate::agent::Ui, provider_id: &str, model_id: &str) -> bool {
+fn is_catalog_model_available(
+    source: SelectorSource<'_>,
+    provider_id: &str,
+    model_id: &str,
+) -> bool {
     !provider_id.is_empty()
         && !model_id.is_empty()
-        && (agent.models.is_empty()
-            || agent.models.iter().any(|m| {
+        && (source.models.is_empty()
+            || source.models.iter().any(|m| {
                 crate::model_picker::ref_pair(&m.reference) == Some((provider_id, model_id))
             }))
 }
 
 fn default_model_for_agent(
     s: &State,
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
     agent_id: &str,
 ) -> Option<serde_json::Value> {
-    let pair = agent
+    let pair = source
         .agents
         .iter()
         .find(|entry| entry.id == agent_id)
         .and_then(|entry| entry.model.clone())
-        .filter(|(p, m)| is_catalog_model_available(agent, p, m))
+        .filter(|(p, m)| is_catalog_model_available(source, p, m))
         .or_else(|| {
             super::recall::agent_model_selection(s, agent_id)
-                .filter(|(p, m)| is_catalog_model_available(agent, p, m))
+                .filter(|(p, m)| is_catalog_model_available(source, p, m))
         })
         .or_else(|| {
             crate::settings::recent_models(s)
                 .into_iter()
-                .find(|(p, m)| is_catalog_model_available(agent, p, m))
+                .find(|(p, m)| is_catalog_model_available(source, p, m))
         })?;
     let fallback = serde_json::json!({ "providerID": pair.0, "id": pair.1 });
-    let resolved = super::model_picker::resolve_model_choice(agent, &pair.0, &pair.1, &fallback);
-    (agent.current.as_ref() != Some(&resolved)).then_some(resolved)
+    let resolved = super::model_picker::resolve_model_choice(source, &pair.0, &pair.1, &fallback);
+    (source.current != Some(&resolved)).then_some(resolved)
 }
 
 fn commit_agent_choice(
@@ -256,15 +251,15 @@ fn commit_agent_choice(
         s.composer.agent_search = TextEdit::new("");
         if let Some(id) = chosen {
             let is_child = s.active_is_child(s.agent.as_ref());
-            let target_model = s
-                .agent
-                .as_ref()
-                .and_then(|agent| default_model_for_agent(s, agent, &id));
+            let target_model =
+                selector_source(s).and_then(|source| default_model_for_agent(s, source, &id));
             if let Some(agent) = s.agent.as_mut() {
                 if is_child {
                     agent.is_child = true;
                 }
                 agent.choose_agent_with_model(id, target_model);
+            } else if s.no_session_composer_active() {
+                s.composer.pre_session.choose_agent(id, target_model);
             }
         }
         tx.focus("composer-agent-selector", focus_visible);
@@ -296,10 +291,10 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
         }
         return false;
     }
-    let Some(agent) = s.agent.as_ref() else {
+    let Some(source) = selector_source(s) else {
         return false;
     };
-    let items = filtered_agents(s, agent, &s.composer.agent_search.text);
+    let items = filtered_agents(source, &s.composer.agent_search.text);
     let commit = event.key == Key::Enter || is_space;
     agent_list_key(s, &items, &event.key, false, commit, tx)
 }
@@ -332,16 +327,16 @@ fn agent_list_key(
 
 pub(super) fn agent_trigger(
     s: &State,
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
     show_prefix: bool,
     compact: bool,
 ) -> El {
     let scope = s.input_scope.clone();
     let key_scope = scope.clone();
-    let (value, primary, prefix) = current_agent_labels(s, agent);
+    let (value, primary, prefix) = current_agent_labels(source);
     let help = crate::settings::with_shortcut_label(s, &primary, "open-agent-selector");
     let disabled = !agent_can_open(s);
-    let open = s.composer.agent_picker.is_some() && !disabled && !agent.picker;
+    let open = s.composer.agent_picker.is_some() && !disabled && !source.picker_open;
     theme_composer::selector_trigger_with_keys(
         Selector {
             key: "composer-agent-selector",
@@ -375,12 +370,12 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     if s.composer.agent_picker.is_none() || s.composer.thinking_picker.is_some() {
         return;
     }
-    let Some(agent) = s.agent.as_ref().filter(|agent| !agent.picker) else {
+    let Some(source) = selector_source(s).filter(|source| !source.picker_open) else {
         return;
     };
-    let items = filtered_agents(s, agent, &s.composer.agent_search.text);
-    let (_, label, _) = current_agent_labels(s, agent);
-    let current_id = effective_agent_id(s, agent);
+    let items = filtered_agents(source, &s.composer.agent_search.text);
+    let (_, label, _) = current_agent_labels(source);
+    let current_id = effective_agent_id(source);
     let active = highlighted_agent(s, &items);
     let active_descendant = active
         .and_then(|idx| items.get(idx))
@@ -494,6 +489,12 @@ fn open_agent_picker(s: &mut State, focus_visible: bool, tx: &mut Tx) {
         agent.close_picker();
         s.composer.thinking_picker = None;
         tx.focus("agent-search", focus_visible);
+    } else if s.no_session_composer_active() {
+        let wake = s.wake.clone();
+        s.composer.pre_session.request_agents(wake);
+        s.composer.pre_session.close_picker();
+        s.composer.thinking_picker = None;
+        tx.focus("agent-search", focus_visible);
     }
 }
 
@@ -509,6 +510,13 @@ pub(crate) fn open_model_selector(s: &mut State, tx: &mut Tx) {
         }
         s.composer.model_picker_active = None;
         tx.focus("model-search", true);
+    } else if s.no_session_composer_active() {
+        let wake = s.wake.clone();
+        if !s.composer.pre_session.picker {
+            s.composer.pre_session.open_picker(wake);
+        }
+        s.composer.model_picker_active = None;
+        tx.focus("model-search", true);
     }
 }
 
@@ -517,11 +525,16 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
         s.composer.thinking_picker = None;
         return;
     }
-    if let Some(agent) = s.agent.as_ref() {
-        let variants = super::view::thinking_variants(agent);
-        let initial = super::view::active_variant_index(agent, &variants);
+    if let Some(source) = selector_source(s) {
+        let variants = super::view::thinking_variants(source);
+        let initial = super::view::active_variant_index(source, &variants);
         if let Some(agent) = s.agent.as_mut() {
             agent.close_picker();
+            agent.ensure_models_catalog();
+        } else if s.no_session_composer_active() {
+            let wake = s.wake.clone();
+            s.composer.pre_session.close_picker();
+            s.composer.pre_session.ensure_models_catalog(wake);
         }
         s.composer.agent_picker = None;
         s.composer.thinking_picker = Some(initial);

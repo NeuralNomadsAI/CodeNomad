@@ -281,11 +281,14 @@ pub(crate) fn format_version_pill(meta: &super::VersionMeta) -> Option<String> {
 
 /// Whether a recent tab matches a search query, by name or path, ignoring case.
 pub(crate) fn matches_query(query: &str, fields: &[&str]) -> bool {
-    let needle = query.trim().to_lowercase();
-    needle.is_empty()
-        || fields
-            .iter()
-            .any(|field| field.to_lowercase().contains(&needle))
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let needle = trimmed.to_lowercase();
+    fields
+        .iter()
+        .any(|field| codenomad_client::contains_lowercased(field, &needle))
 }
 
 pub(crate) use crate::workspace::now_epoch_ms;

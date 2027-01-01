@@ -11,6 +11,8 @@ Para leer otro worktree, selecciónalo en **Worktree para consultar**. La conver
 
 Los archivos y las carpetas tienen acciones como **Copiar ruta**. En la aplicación de escritorio, si el proyecto está en este equipo, también puedes abrirlos con tu sistema.
 
+Un archivo de un proyecto que está en otro equipo tiene **Abrir una copia**, o **Descargar una copia** en un navegador. La aplicación de escritorio la guarda en **Descargas/CodeNomad**, el teléfono abre su menú de compartir y los cambios en la copia no afectan al original.
+
 ### Detalles de la lista de archivos {#file-list-details}
 
 - Los cambios hechos en disco aparecen solos en las carpetas abiertas, como mucho cada cinco segundos. **Actualizar** comprueba al momento.
@@ -40,13 +42,16 @@ Si mientras tanto el archivo cambió en disco, CodeNomad pregunta antes de sobre
 
 | Archivo | Qué ves |
 | --- | --- |
-| Markdown | Una página con formato. Los enlaces a otros archivos se abren en el lector, y los enlaces web en tu navegador. |
-| HTML | En el escritorio y en un navegador, una página mostrada sin conexión: no carga ningún otro archivo y sus enlaces no salen de ella. |
+| Markdown | Una página con formato. Puedes [elegir dónde abrir los enlaces](browser-sidecars.md#links) como en una conversación. |
+| HTML | Una página sin conexión. No carga otros archivos. Los enlaces solo permiten desplazarse dentro de la página. |
 | Mermaid | Un diagrama, con los [mismos límites que en las respuestas](conversations.md#mermaid). |
 | Imagen | **+** y **-** hacen zoom, arrastra para moverla y **Ajustar a la ventana** la restablece. |
+| Vídeo | Abre el archivo desde una respuesta o desde la lista de archivos. Pulsa **Reproducir**, arrastra el cursor o silencia el sonido. Los formatos compatibles dependen del dispositivo. |
 | Otro archivo binario | Sin vista previa. |
 
-Los archivos de más de 5 MiB no se pueden previsualizar.
+Los vídeos se cargan durante la reproducción, incluso desde otro equipo. Si se corta la conexión y el vídeo no ha cambiado, se vuelve a abrir en pausa en el mismo punto. El límite para las demás vistas previas es de 5 MiB.
+
+Si falla la reproducción, elige **Actualizar** o, para un archivo local, **Abrir con la aplicación predeterminada**. La aplicación de Linux usa GStreamer. Para reproducir MP4 con H.264 y AAC en Ubuntu, instala `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` y `gstreamer1.0-libav`.
 
 ## Revisar y hacer commit de los cambios {#stage-commit}
 

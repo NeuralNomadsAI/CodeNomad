@@ -11,8 +11,38 @@ impl Launcher {
             self.linked = Default::default();
             self.bump_sessions_revision();
             self.adopt_recovered_for = None;
+            self.moved_session = None;
+            self.move_destination = None;
         }
         self.project = project;
+    }
+
+    pub(crate) fn note_move(&mut self, hint: &codenomad_client::stream::SessionActivityHint) {
+        // The relay can notify the destination before the departing tab.
+        if self.project.as_ref().map(|p| &p.id) == Some(&hint.workspace)
+            && self.move_destination.as_ref().is_some_and(|previous| {
+                previous.session == hint.session && previous.directory == hint.directory
+            })
+        {
+            return;
+        }
+        self.move_destination = Some(hint.clone());
+    }
+
+    pub(crate) fn moved_hint(&self) -> Option<(&str, &str)> {
+        let hint = self.move_destination.as_ref()?;
+        (self.moved_session.as_ref() == Some(&hint.session))
+            .then_some((hint.workspace.as_str(), hint.directory.as_deref()?))
+    }
+
+    pub(super) fn moved_target(&self, s: &State) -> Option<crate::workspace::NotificationTarget> {
+        let ui = s.workspace.as_ref()?;
+        let host = self.connection.as_ref()?;
+        let id = self.moved_session.as_deref()?;
+        let directory = self.moved_hint().map(|(_, dir)| dir);
+        let backend = ui.moved_session_backend(s, host, id, directory)?;
+        ui.workspace_notification_for(s, &backend, &backend.workspace, id)
+            .map(|(target, _, _)| target)
     }
 
     pub(crate) fn matches_saved_backend(&self, saved: &crate::workspace::Workspace) -> bool {

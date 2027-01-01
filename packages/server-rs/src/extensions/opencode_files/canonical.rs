@@ -2,23 +2,11 @@
 //! (`extension-agents.ts`), so that a field the plugin refuses, permissions among them, never applies through a file.
 //! The comments of its header stay: they carry the licence notices, which go wherever a copy goes.
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
-    sync::LazyLock,
 };
 
-use regex::Regex;
 use serde_json::json;
-
-macro_rules! pattern {
-    ($name:ident, $source:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($source).expect("static pattern"));
-    };
-}
-pattern!(AGENT, r"^agents/([a-z][a-z0-9-]{0,39})\.md$");
-pattern!(SKILL, r"^skills/([a-z][a-z0-9-]{0,63})/SKILL\.md$");
-pattern!(LINE, r"^( *)([A-Za-z0-9_/-]+):(?: (.+))?$");
-pattern!(PLAIN, r"^[A-Za-z][A-Za-z0-9 ._/-]*[A-Za-z0-9]$|^[A-Za-z]$");
-pattern!(KEYWORD, r"(?i)^(?:null|true|false|yes|no|on|off|y|n)$");
 
 const HEADER: &str = "# Written by CodeNomad from an extension.";
 
@@ -28,9 +16,72 @@ pub(super) enum Kind<'a> {
     Skill(&'a str),
 }
 
+fn is_slug(value: &str, max_len: usize) -> bool {
+    let bytes = value.as_bytes();
+    (1..=max_len).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 pub(super) fn kind(path: &str) -> Option<Kind<'_>> {
-    let id = |pattern: &Regex| pattern.captures(path).map(|found| found.get(1).expect("one group").as_str());
-    id(&AGENT).map(Kind::Agent).or_else(|| id(&SKILL).map(Kind::Skill))
+    if let Some(slug) = path.strip_prefix("agents/").and_then(|rest| rest.strip_suffix(".md"))
+        && is_slug(slug, 40)
+    {
+        return Some(Kind::Agent(slug));
+    }
+    if let Some(slug) = path.strip_prefix("skills/").and_then(|rest| rest.strip_suffix("/SKILL.md"))
+        && is_slug(slug, 64)
+    {
+        return Some(Kind::Skill(slug));
+    }
+    None
+}
+
+fn parse_line(line: &str) -> Option<(&str, &str, Option<&str>)> {
+    let indent_len = line.bytes().take_while(|&b| b == b' ').count();
+    let indent = &line[..indent_len];
+    let after_indent = &line[indent_len..];
+    let (key, tail) = after_indent.split_once(':')?;
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'/' | b'-')) {
+        return None;
+    }
+    let raw = if tail.is_empty() {
+        None
+    } else {
+        let value = tail.strip_prefix(' ')?;
+        if value.is_empty() || value.contains('\n') {
+            return None;
+        }
+        Some(value)
+    };
+    Some((indent, key, raw))
+}
+
+fn is_plain_scalar(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let Some(&first) = bytes.first() else { return false };
+    if !first.is_ascii_alphabetic() {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes[1..bytes.len() - 1]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'/' | b'-'))
+}
+
+fn is_yaml_keyword(raw: &str) -> bool {
+    raw.eq_ignore_ascii_case("null")
+        || raw.eq_ignore_ascii_case("true")
+        || raw.eq_ignore_ascii_case("false")
+        || raw.eq_ignore_ascii_case("yes")
+        || raw.eq_ignore_ascii_case("no")
+        || raw.eq_ignore_ascii_case("on")
+        || raw.eq_ignore_ascii_case("off")
+        || raw.eq_ignore_ascii_case("y")
+        || raw.eq_ignore_ascii_case("n")
 }
 
 /// The content to write at `path`; `None` for a file the plugin refuses too.
@@ -40,7 +91,11 @@ pub(super) fn canonical(path: &str, source: &str) -> Option<String> {
         Kind::Agent(_) => &["description", "mode"],
         Kind::Skill(_) => &["name", "description"],
     };
-    let text = source.replace("\r\n", "\n").replace('\r', "\n");
+    let text: Cow<'_, str> = if source.contains('\r') {
+        Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(source)
+    };
     let (front, body) = text.strip_prefix("---\n")?.split_once("\n---\n")?;
     let (mut data, mut metadata) = (HashMap::new(), HashMap::new());
     let mut header = format!("{HEADER}\n");
@@ -53,8 +108,7 @@ pub(super) fn canonical(path: &str, source: &str) -> Option<String> {
         if line.trim().is_empty() {
             continue;
         }
-        let found = LINE.captures(line)?;
-        let (indent, key, raw) = (&found[1], found.get(2)?.as_str(), found.get(3).map(|raw| raw.as_str()));
+        let (indent, key, raw) = parse_line(line)?;
         if !indent.is_empty() {
             let raw = raw?;
             let value = if matches!(raw, "true" | "false") { raw.to_owned() } else { scalar(raw)? };
@@ -105,5 +159,30 @@ fn scalar(raw: &str) -> Option<String> {
     if raw.starts_with('"') {
         return serde_json::from_str(raw).ok();
     }
-    (PLAIN.is_match(raw) && !KEYWORD.is_match(raw)).then(|| raw.to_owned())
+    (is_plain_scalar(raw) && !is_yaml_keyword(raw)).then(|| raw.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, canonical, kind, parse_line, scalar};
+
+    #[test]
+    fn canonical_matchers_preserve_yaml_and_path_boundaries() {
+        assert!(matches!(kind("agents/my-agent.md"), Some(Kind::Agent("my-agent"))));
+        assert!(matches!(kind("skills/my-skill/SKILL.md"), Some(Kind::Skill("my-skill"))));
+        assert!(kind("agents/Bad.md").is_none());
+        assert!(kind("skills/a/b/SKILL.md").is_none());
+        assert_eq!(parse_line("metadata:"), Some(("", "metadata", None)));
+        assert_eq!(parse_line("  opencode/autoinvoke: true"), Some(("  ", "opencode/autoinvoke", Some("true"))));
+        assert!(parse_line("metadata: ").is_none());
+        assert!(parse_line("a:b: c").is_none());
+        assert_eq!(scalar("a").as_deref(), Some("a"));
+        assert_eq!(scalar("Hello world 1").as_deref(), Some("Hello world 1"));
+        for rejected in ["", "a ", "y", "N", "True", "NULL", "off", "yes", "no", "on", "a_"] {
+            assert!(scalar(rejected).is_none(), "{rejected:?} should be rejected");
+        }
+        let doc = "---\ndescription: A helper\nmode: subagent\n---\nBody\n";
+        assert!(canonical("agents/helper.md", doc).is_some());
+        assert!(canonical("agents/helper.md", &doc.replace('\n', "\r\n")).is_some());
+    }
 }

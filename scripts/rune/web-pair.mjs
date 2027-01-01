@@ -7,10 +7,10 @@ let savedLocale = null
 try { savedLocale = localStorage.getItem('codenomad.locale') } catch {}
 const requested = [page.searchParams.get('locale'), savedLocale, ...(navigator.languages ?? []), navigator.language, 'en']
 const locale = requested.filter(Boolean).map(candidate => {
-  const tag = candidate.toLowerCase().replaceAll('_', '-')
+  const tag = candidate.trim().toLowerCase().replaceAll('_', '-')
   const locales = Object.keys(messages)
   const language = tag.split('-')[0]
-  return locales.find(key => key.toLowerCase() === tag) ?? (language === 'zh' ? 'zh-Hans' : locales.find(key => key === language))
+  return locales.find(key => key.toLowerCase() === tag) ?? locales.find(key => key.split('-')[0] === language)
 }).find(Boolean)
 const t = messages[locale]
 document.documentElement.lang = locale

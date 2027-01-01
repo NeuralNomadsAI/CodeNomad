@@ -136,7 +136,7 @@ fn tab_strip_uses_short_project_basename_and_new_tab_label() {
     ui.mark_ready();
     state.workspace = Some(ui);
     crate::workspace::opened(&mut state, &synthetic);
-    let mut rt = Runtime::new(state, french, (411.0, 914.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(state, french, (1024.0, 768.0), Env::new(true, 1.0));
     rt.update(|s, tx| crate::workspace::new_tab(s, tx));
     settle(&mut rt);
 
@@ -156,6 +156,18 @@ fn tab_strip_uses_short_project_basename_and_new_tab_label() {
     assert_eq!(
         project_tab.help.as_deref(),
         Some(r"D:\cn-cargo\android-native\serve-profile\synthetic")
+    );
+
+    // At phone width the horizontal strip becomes the compact project picker.
+    rt.set_viewport((411.0, 914.0), 1.0);
+    settle(&mut rt);
+    let compact = rt.elements();
+    assert!(
+        compact.iter().any(|el| {
+            el.key.as_deref() == Some(rune_theme_codenomad::tabs::PICKER_TRIGGER)
+                && el.role == "combobox"
+        }),
+        "phone viewport must render the compact project tab picker"
     );
 }
 
@@ -291,7 +303,6 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         "titlebar-menu-open-terminal",
         "titlebar-menu-open-in",
         "titlebar-menu-quit",
-        "titlebar-menu-quit-completely",
     ] {
         assert!(rt.find(key).is_some(), "BA16 File menu must contain {key}");
     }

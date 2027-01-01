@@ -10,6 +10,12 @@ pub(super) fn handle_sync(
     stale_activity: bool,
     clock: Option<f64>,
 ) -> Step {
+    // Taken before anything can return: a page which is not installed leaves no proof behind.
+    let proof = s
+        .reader
+        .as_mut()
+        .and_then(|reader| reader.read_proof.take())
+        .map(|proof| *proof);
     let (page, reader_version, admitted_fence) = match event {
         Event::Sync(page) => (page, None, None),
         Event::ReaderSync { page, version } => (page, Some(version), None),
@@ -209,6 +215,8 @@ pub(super) fn handle_sync(
     };
     s.loading_from_connected_workspace = false;
     s.stream_offline = false;
+    // A tab in the background keeps the proof too: nothing reads it again when it is shown.
+    chat::session_cache::adopt_read_proof(s, proof);
     if visible {
         if let Some(admitted) = admitted_fence
             && let Some((_, old)) = s
@@ -221,6 +229,7 @@ pub(super) fn handle_sync(
         }
         chat::session_cache::remember(s);
     }
+    chat::reader::arm_backfill(s, true);
     Step::Applied
 }
 
@@ -283,7 +292,7 @@ pub(super) fn install_initial_preview(
     true
 }
 
-pub(super) fn reuse_unchanged_rows(
+pub(crate) fn reuse_unchanged_rows(
     previous: &[crate::history::Row],
     next: &mut [crate::history::Row],
 ) -> bool {

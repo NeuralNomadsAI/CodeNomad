@@ -136,6 +136,45 @@ pub(super) fn apply_visible(inner: &Rc<RefCell<Inner>>, visible: bool) {
     }
 }
 
+impl PlatformWebView {
+    pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        let bounds = {
+            let state = self
+                .inner
+                .try_borrow()
+                .map_err(|_| WebViewError::RuntimeInitFailed)?;
+            if state.kind != ViewKind::WebPreview || state.is_disposed() {
+                return Ok(());
+            }
+            state.last_bounds
+        };
+        // A pending popup has its own unshown HWND, so its client bounds are safe.
+        if active && self.popup.is_none() {
+            let parked = Bounds {
+                x: -(Bounds::MAX_EXTENT as i32),
+                y: 0,
+                ..bounds.ok_or(WebViewError::InvalidBounds)?
+            };
+            // SetBounds commits to last_bounds only on success. Never unhide the
+            // controller at its old screen position if WebView2 refused the move.
+            apply_bounds(&self.inner, parked, 1.0);
+            if !self
+                .inner
+                .try_borrow()
+                .is_ok_and(|s| s.last_bounds == Some(parked))
+            {
+                return Err(WebViewError::InvalidBounds);
+            }
+        }
+        apply_visible(&self.inner, active);
+        self.inner
+            .try_borrow()
+            .is_ok_and(|s| s.last_visible == Some(active))
+            .then_some(())
+            .ok_or(WebViewError::RuntimeInitFailed)
+    }
+}
+
 pub(super) fn apply_load_html(inner: &Rc<RefCell<Inner>>, html: &str) -> Result<(), WebViewError> {
     if html.len() > MAX_OFFLINE_HTML_BYTES {
         return Err(WebViewError::NavigationFailed);
@@ -207,12 +246,14 @@ pub(super) fn start_environment(
     initial_mobile: Option<[u32; 2]>,
 ) -> Result<PlatformWebView, WebViewError> {
     let parent = HWND(parent_hwnd as *mut c_void);
+    super::focus::watch(parent);
     let user_data = storage_directory.to_string_lossy().into_owned();
     let user_data_wide = CoTaskMemPWSTR::from(user_data.as_str());
     let env_options: ICoreWebView2EnvironmentOptions = env::build_environment_options().into();
-    let in_private = inner
+    let (in_private, site_popups) = inner
         .try_borrow()
-        .is_ok_and(|g| g.kind == ViewKind::OfflineHtml);
+        .map(|g| (g.kind == ViewKind::OfflineHtml, g.site_popups()))
+        .map_err(|_| WebViewError::RuntimeInitFailed)?;
 
     let env_inner = Rc::clone(&inner);
     let env_disposed = Rc::clone(&disposed);
@@ -255,6 +296,11 @@ pub(super) fn start_environment(
                     Ok(())
                 },
             ));
+            let ctrl_handler = if site_popups {
+                super::tab::with_links(ctrl_handler)
+            } else {
+                ctrl_handler
+            };
 
             // SAFETY: `env` is a live WebView2 environment and `parent` is the owning Rune HWND;
             // no RefCell borrow is held across the COM call.

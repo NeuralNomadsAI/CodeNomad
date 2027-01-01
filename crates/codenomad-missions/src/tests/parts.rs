@@ -347,7 +347,7 @@ fn missions_take_turns_in_one_conversation() {
         session: Some("ses_1".into()),
         ..Default::default()
     };
-    let mut launch = |store: &mut Store, at: i64| {
+    let launch = |store: &mut Store, at: i64| {
         let mission = store.create(&new, at).unwrap().id;
         let pass = store
             .open_pass(&mission, &manual(), at)
@@ -424,4 +424,69 @@ fn missions_take_turns_in_one_conversation() {
     assert_eq!(turn(&store).mission, first);
     let removed = store.remove(&second, 9).unwrap();
     assert!(!removed[0].at_work);
+}
+
+#[test]
+fn pause_and_stop_record_halt_for_recovery_when_requested() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap().id;
+    let pass = store.open_pass(&mission, &manual(), 2).unwrap().unwrap().id;
+
+    // A graceful pause or an immediate pause without halt never asks to interrupt.
+    store
+        .pause_and_halt(&pass, PauseReason::Graceful, true, 3)
+        .unwrap();
+    assert!(store.halts().unwrap().is_empty());
+    store.resume(&pass, None, 4).unwrap();
+    store
+        .pause_and_halt(&pass, PauseReason::User, false, 5)
+        .unwrap();
+    assert!(store.halts().unwrap().is_empty());
+
+    // Escalating a graceful pause to an immediate pause marks halt; a repeat pause keeps it; resuming clears it.
+    store.resume(&pass, None, 6).unwrap();
+    store
+        .pause_and_halt(&pass, PauseReason::Graceful, true, 7)
+        .unwrap();
+    store
+        .pause_and_halt(&pass, PauseReason::User, true, 8)
+        .unwrap();
+    store
+        .pause_and_halt(&pass, PauseReason::User, false, 8)
+        .unwrap();
+    assert_eq!(store.halts().unwrap(), [(pass.clone(), "ses_1".to_owned())]);
+    store.resume(&pass, None, 9).unwrap();
+    assert!(store.halts().unwrap().is_empty());
+
+    // Stopping with halt marks the pass; halted clears it without changing revision.
+    store.stop_and_halt(&mission, true, 10).unwrap();
+    assert_eq!(store.halts().unwrap(), [(pass.clone(), "ses_1".to_owned())]);
+    let revision = store.mission(&mission).unwrap().revision;
+    store.halted(&pass).unwrap();
+    assert_eq!(store.mission(&mission).unwrap().revision, revision);
+    assert!(store.halts().unwrap().is_empty());
+    // Stopping without an open pass leaves halts empty.
+    store.stop_and_halt(&mission, true, 10).unwrap();
+    assert!(store.halts().unwrap().is_empty());
+
+    // On a shared conversation, pausing or stopping the waiting Mission (even with an unsent turn) leaves the active one untouched.
+    let first = store.create(&new, 11).unwrap().id;
+    let one = store.open_pass(&first, &manual(), 11).unwrap().unwrap().id;
+    let second = store.create(&new, 12).unwrap().id;
+    let two = store.open_pass(&second, &manual(), 12).unwrap().unwrap().id;
+    let opening = store.prepare_opening(&one, "ses_1", "s1", 13).unwrap();
+    store.confirm_turn(&opening.message, 13).unwrap();
+    store
+        .pause_and_halt(&two, PauseReason::User, true, 13)
+        .unwrap();
+    assert!(store.halts().unwrap().is_empty());
+    store.resume(&two, None, 13).unwrap();
+    store.prepare_opening(&two, "ses_1", "s2", 14).unwrap();
+    store.stop_and_halt(&second, true, 15).unwrap();
+    assert!(!store.at_work(&two).unwrap());
+    assert!(store.halts().unwrap().is_empty());
 }

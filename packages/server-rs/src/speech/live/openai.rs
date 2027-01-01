@@ -6,6 +6,7 @@ use super::{
         LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE as OUTPUT_RATE, LiveVoiceEndReason, pcm_bytes_str,
         valid_identifier,
     },
+    errors::{ErrorClass, classify_openai_error},
     protocol::{Floor, OutputPart, ProtocolAction, State, VoiceProviderProtocol, tool_description, tool_parameters},
 };
 
@@ -35,7 +36,12 @@ impl VoiceProviderProtocol {
                     "input": {
                         "format": format,
                         "transcription": { "model": "gpt-transcribe" },
-                        "turn_detection": { "type": "server_vad", "create_response": true, "interrupt_response": true },
+                        "turn_detection": {
+                            "type": "server_vad",
+                            "prefix_padding_ms": 500,
+                            "create_response": true,
+                            "interrupt_response": true,
+                        },
                     },
                     "output": { "format": format, "voice": voice },
                 },
@@ -137,7 +143,7 @@ impl VoiceProviderProtocol {
         match kind {
             "input_audio_buffer.speech_started" => {
                 self.user_speaking = true;
-                actions.push(ProtocolAction::SpeechActivity);
+                actions.push(ProtocolAction::SpeechActivity { human: true });
                 let target = self.active_response.clone().or_else(|| self.playing_response.clone());
                 self.interrupt_openai(target.as_deref(), actions);
                 actions.push(ProtocolAction::EmitClient(json!({ "type": "interrupted" })));
@@ -145,7 +151,7 @@ impl VoiceProviderProtocol {
             "input_audio_buffer.speech_stopped" => {
                 self.user_speaking = false;
                 self.floor = Floor::Awaited;
-                actions.push(ProtocolAction::SpeechActivity);
+                actions.push(ProtocolAction::SpeechActivity { human: true });
             }
             "input_audio_buffer.committed" => {
                 Self::order_item(item_id, event.get("previous_item_id"), actions);
@@ -234,8 +240,21 @@ impl VoiceProviderProtocol {
                 self.completed_responses.insert(rid.clone());
                 let status = response.get("status").and_then(Value::as_str);
                 if status == Some("failed") {
-                    self.stop(LiveVoiceEndReason::ProviderError, actions);
-                    return;
+                    let err = response
+                        .get("status_details")
+                        .and_then(|details| details.get("error"))
+                        .and_then(Value::as_object);
+                    match err.map(classify_openai_error).unwrap_or(ErrorClass::Fatal) {
+                        ErrorClass::BenignRace if !self.error_breaker.trip(std::time::Instant::now()) => {}
+                        ErrorClass::Reconnectable => {
+                            self.stop(LiveVoiceEndReason::ProviderDisconnected, actions);
+                            return;
+                        }
+                        ErrorClass::BenignRace | ErrorClass::Fatal => {
+                            self.stop(LiveVoiceEndReason::ProviderError, actions);
+                            return;
+                        }
+                    }
                 }
                 if (status == Some("completed") || self.interrupted_responses.contains(&rid))
                     && let Some(output) = response.get("output").and_then(Value::as_array)

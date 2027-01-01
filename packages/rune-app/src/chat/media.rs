@@ -335,6 +335,8 @@ fn source_key_with_origin(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod authority_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod avif_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod binding_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod navigation_tests;

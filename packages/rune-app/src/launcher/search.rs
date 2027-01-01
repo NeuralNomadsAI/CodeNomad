@@ -16,12 +16,7 @@ use std::{collections::HashSet, time::Duration};
 /// Reads a search chains by itself before it asks for "More".
 pub(crate) const AUTO_READS: u8 = 32;
 
-type SearchFlight = (
-    Sender<()>,
-    Receiver<Result<FilterPage>>,
-    SessionArchiveRead,
-    bool,
-);
+type SearchFlight = (Sender<()>, Receiver<Result<FilterPage>>, SessionArchiveRead);
 
 #[derive(Default)]
 pub(crate) struct Search {
@@ -283,7 +278,7 @@ pub(crate) fn receive_fixture_page(
     out.try_send(Ok(FilterPage { rows, next })).unwrap();
     l.search_results = Search {
         scope: Some(scope),
-        result: Some((cancel, input, archive_read, false)),
+        result: Some((cancel, input, archive_read)),
         title_pass,
         ..Search::default()
     };
@@ -302,7 +297,7 @@ pub(crate) fn receive_fixture_error(s: &mut State, title_pass: bool) {
     out.try_send(Err("search failed".into())).unwrap();
     l.search_results = Search {
         scope: Some(scope),
-        result: Some((cancel, input, archive_read, false)),
+        result: Some((cancel, input, archive_read)),
         title_pass,
         ..Search::default()
     };
@@ -333,7 +328,7 @@ pub(crate) fn advance_fixture_page(
         let (cancel, _cancelled) = bounded(1);
         let (out, input) = bounded(1);
         out.try_send(Ok(FilterPage { rows, next })).unwrap();
-        l.search_results.result = Some((cancel, input, archive_read, true));
+        l.search_results.result = Some((cancel, input, archive_read));
     }
     assert!(poll(s));
 }
@@ -417,7 +412,6 @@ pub(crate) fn fail_pending_fixture_page(s: &mut State) {
 fn finish_pending_fixture(s: &mut State, page: Result<FilterPage>) {
     {
         let l = s.screen.launcher_mut().unwrap();
-        let append = l.search_results.result.as_ref().is_some_and(|r| r.3);
         let archive_read = l
             .search_results
             .scope
@@ -429,7 +423,7 @@ fn finish_pending_fixture(s: &mut State, page: Result<FilterPage>) {
         let (cancel, _cancelled) = bounded(1);
         let (out, input) = bounded(1);
         out.try_send(page).unwrap();
-        l.search_results.result = Some((cancel, input, archive_read, append));
+        l.search_results.result = Some((cancel, input, archive_read));
     }
     assert!(poll(s));
 }
@@ -486,7 +480,7 @@ pub(super) fn poll(s: &mut State) -> bool {
             let (cancel, cancelled) = bounded(1);
             let (out, input) = bounded(1);
             let archive_read = backend.client.begin_session_archive_read();
-            l.search_results.result = Some((cancel, input, archive_read, append));
+            l.search_results.result = Some((cancel, input, archive_read));
             let wake = l.wake.clone();
             platform::spawn(async move {
                 let search = async {
@@ -516,7 +510,7 @@ pub(super) fn poll(s: &mut State) -> bool {
         }
         return true;
     }
-    let Some((_, receiver, _, _)) = &l.search_results.result else {
+    let Some((_, receiver, _)) = &l.search_results.result else {
         return false;
     };
     let result = match receiver.try_recv() {
@@ -524,7 +518,7 @@ pub(super) fn poll(s: &mut State) -> bool {
         Err(codenomad_client::TryRecvError::Closed) => Err("search stopped".into()),
         Err(codenomad_client::TryRecvError::Empty) => return false,
     };
-    let Some((_, _, archive_read, append)) = l.search_results.result.take() else {
+    let Some((_, _, archive_read)) = l.search_results.result.take() else {
         return false;
     };
     match result {
@@ -602,6 +596,7 @@ fn confirmed_removal_revokes_a_reply_already_waiting_to_publish() {
             directory: "/project".into(),
             parent: None,
             updated: 1,
+            created: 1,
             archived: true,
             interrupted_idle: None,
         }],
@@ -617,7 +612,7 @@ fn confirmed_removal_revokes_a_reply_already_waiting_to_publish() {
             stream: 0,
             archived: Some(true),
         }),
-        result: Some((cancel, input, archive_read, false)),
+        result: Some((cancel, input, archive_read)),
         rows: vec![row],
         ..Search::default()
     };

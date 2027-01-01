@@ -1,13 +1,16 @@
 //! Docked guests keep their renderer when another page occupies the preview slot.
-use super::{PlatformHost, PreviewHost, PreviewKey, SessionPreview, ViewKind};
+#[cfg(not(target_arch = "wasm32"))]
+use super::SessionPreview;
+use super::{PlatformHost, PreviewHost, PreviewKey, ViewKind};
 use crate::State;
+#[cfg(not(target_arch = "wasm32"))]
 use rune::Tx;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Maximum number of parked background WebView hosts kept warm alongside the visible slot.
+/// Background WebViews or sandboxed frames retained alongside the visible slot.
 pub(super) const MAX_PARKED_VIEWS: usize = 4;
 
-/// Bounded-recency store of parked native preview hosts (`order` is LRU at front, MRU at back).
+/// Parked preview hosts (`order` is LRU at front, MRU at back).
 #[derive(Default)]
 pub(super) struct ParkedViews {
     hosts: HashMap<PreviewKey, PlatformHost>,
@@ -19,10 +22,12 @@ pub(super) struct ParkedViews {
 }
 
 impl ParkedViews {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn get(&self, page: &PreviewKey) -> Option<&PlatformHost> {
         self.hosts.get(page)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn get_mut(&mut self, page: &PreviewKey) -> Option<&mut PlatformHost> {
         self.hosts.get_mut(page)
     }
@@ -36,7 +41,7 @@ impl ParkedViews {
         self.hosts.len()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn is_empty(&self) -> bool {
         self.hosts.is_empty()
     }
@@ -45,10 +50,12 @@ impl ParkedViews {
         self.hosts.keys()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&PreviewKey, &mut PlatformHost)> {
         self.hosts.iter_mut()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn set_eviction_suspended(&mut self, suspended: bool) {
         self.eviction_suspended = suspended;
     }
@@ -65,6 +72,7 @@ impl ParkedViews {
         self.order.push_back(page);
     }
 
+    #[cfg(all(not(mobile), not(target_arch = "wasm32")))]
     pub(super) fn redock(&mut self, page: PreviewKey, host: PlatformHost) {
         self.insert(page, host);
         if self.len() > MAX_PARKED_VIEWS {
@@ -72,6 +80,7 @@ impl ParkedViews {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn touch(&mut self, page: &PreviewKey) {
         if self.hosts.contains_key(page) {
             self.remove_from_order(page);
@@ -79,6 +88,7 @@ impl ParkedViews {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ensure_slot(&mut self, page: &PreviewKey) -> &mut PlatformHost {
         if !self.hosts.contains_key(page) {
             self.returned = None;
@@ -149,12 +159,16 @@ impl ParkedViews {
 }
 
 fn is_eviction_protected(s: &State, page: &PreviewKey) -> bool {
-    s.preview
+    #[cfg(not(target_arch = "wasm32"))]
+    if s.preview
         .native_browser_bridge
         .as_ref()
         .is_some_and(|bridge| bridge.holds_page(page))
         || s.preview.native_browser_hold.has_recent_activity(page)
-        || s.preview.proxy_flights.contains_key(page)
+    {
+        return true;
+    }
+    s.preview.proxy_flights.contains_key(page)
 }
 
 fn evict_overflow(s: &mut State, exempt: Option<&PreviewKey>) -> bool {
@@ -191,10 +205,12 @@ pub(super) fn reap(s: &mut State) -> bool {
 }
 
 /// A claim can outlive a renderer error so the UI can still show it.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn retains_target(s: &State, page: &PreviewKey) -> bool {
     if s.preview.proxy_flights.contains_key(page) {
         return true;
     }
+    #[cfg(not(mobile))]
     if let Some(detached) = s.preview.detached.as_ref().filter(|d| d.page == *page) {
         return detached.platform.is_native_active()
             || detached.waiting_for_window()
@@ -206,6 +222,7 @@ pub(super) fn retains_target(s: &State, page: &PreviewKey) -> bool {
     platform(s, page).is_some_and(PlatformHost::is_native_active)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn platform<'a>(s: &'a State, page: &PreviewKey) -> Option<&'a PlatformHost> {
     if s.preview.is_target(ViewKind::WebPreview, page) {
         Some(&s.preview.platform)
@@ -214,6 +231,7 @@ pub(super) fn platform<'a>(s: &'a State, page: &PreviewKey) -> Option<&'a Platfo
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn platform_mut<'a>(
     s: &'a mut State,
     page: &PreviewKey,
@@ -232,6 +250,8 @@ pub(super) fn select(s: &mut State, kind: ViewKind, id: &PreviewKey) {
         return;
     }
     if let Some((ViewKind::WebPreview, page)) = s.preview.platform.active_key().cloned() {
+        #[cfg(target_arch = "wasm32")]
+        s.preview.platform.set_comment_mode(false);
         s.preview.platform.hide();
         let host = std::mem::take(&mut s.preview.platform);
         s.preview.parked.insert(page, host);
@@ -244,6 +264,7 @@ pub(super) fn select(s: &mut State, kind: ViewKind, id: &PreviewKey) {
     evict_overflow(s, None);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn prepare(s: &mut State, page: &PreviewKey) {
     if s.preview.is_target(ViewKind::WebPreview, page) {
         let preset = s
@@ -260,6 +281,7 @@ pub(super) fn prepare(s: &mut State, page: &PreviewKey) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn sync(s: &mut State, page: &PreviewKey) {
     let Some(host) = s.preview.parked.get_mut(page) else {
         return;
@@ -290,6 +312,7 @@ pub(super) fn sync(s: &mut State, page: &PreviewKey) {
     host.ensure_hidden_bounds(entry.viewport);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn proxy_ready(s: &mut State, page: &PreviewKey, url: &str) {
     let site = s.preview.sessions.get(page).and_then(SessionPreview::site);
     if let Some(host) = platform_mut(s, page).filter(|host| host.is_native_active()) {
@@ -300,6 +323,7 @@ pub(super) fn proxy_ready(s: &mut State, page: &PreviewKey, url: &str) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     // Reap after main-window sync: a failed detach can briefly park the active
     // guest until that sync moves it back into the visible slot.
@@ -319,7 +343,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use std::{

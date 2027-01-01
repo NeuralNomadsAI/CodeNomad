@@ -255,6 +255,18 @@ impl Request {
         assert_eq!(wait(self.socket.read(&mut byte)).await.unwrap(), 0);
     }
 
+    /// What `task` yields, or `None` as soon as the client closes the connection.
+    pub async fn while_open<T>(&mut self, task: impl Future<Output = T>) -> Option<T> {
+        let mut byte = [0];
+        let mut closed = std::pin::pin!(self.socket.read(&mut byte));
+        let mut task = std::pin::pin!(task);
+        poll_fn(|cx| match closed.as_mut().poll(cx) {
+            Poll::Ready(_) => Poll::Ready(None),
+            Poll::Pending => task.as_mut().poll(cx).map(Some),
+        })
+        .await
+    }
+
     pub async fn send(mut self, header: &str, body: &[u8]) {
         self.send_open(header, body).await;
     }

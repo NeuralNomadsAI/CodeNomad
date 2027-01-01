@@ -219,21 +219,21 @@ fn local_link_path_maps_wsl_service_paths_and_local_targets() {
     crate::strings::with_locale("en", || {
         let scope = Some(("/fixture-root", "/fixture-root"));
         assert_eq!(
-            help_for_scope("file:///C:/Users/me/bato.jpg", true, scope).as_deref(),
+            help_for_scope("file:///C:/Users/me/bato.jpg", true, scope, true).as_deref(),
             Some("C:\\Users\\me\\bato.jpg\nOpens with your system.")
         );
         assert_eq!(
-            help_for_scope("./docs", true, scope).as_deref(),
+            help_for_scope("./docs", true, scope, false).as_deref(),
             Some(
                 "/fixture-root/docs\nOpens in the file preview when it can show it, otherwise with your system. Ctrl+click (⌘-click on macOS) or middle-click opens it with your system."
             )
         );
         assert_eq!(
-            help_for_scope("./README.md", false, scope).as_deref(),
+            help_for_scope("./README.md", false, scope, false).as_deref(),
             Some("Opens in the file preview.")
         );
         assert_eq!(
-            help_for_scope("../outside.md", false, scope).as_deref(),
+            help_for_scope("../outside.md", false, scope, false).as_deref(),
             Some("/fixture-root/../outside.md\nOpens in the file preview.")
         );
     });
@@ -281,7 +281,9 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
                     }
                     return Some(Ok(LocalPathResult::Kept));
                 }
-                if path.ends_with("/shot.png") && keep == LocalPathKeep::Files {
+                if (path.ends_with("/shot.png") || path.ends_with("/clip.mp4"))
+                    && keep == LocalPathKeep::Files
+                {
                     return Some(Ok(LocalPathResult::Kept));
                 }
                 if path.ends_with("/gone.md") {
@@ -348,10 +350,23 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
             });
         };
 
-        // Folders and non-text media files open with the system without opening the file reader.
+        // A folder opens with the system. A video uses the same scoped reader as an image.
         plain_click(&mut rt, "./docs");
-        plain_click(&mut rt, "./media/clip.mp4");
         assert!(rt.state.files.as_ref().unwrap().reader.target().is_none());
+        plain_click(&mut rt, "./media/clip.mp4");
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "media/clip.mp4"
+        );
+        rt.state.files.as_mut().unwrap().reader.close();
+        rt.frame(0.04);
 
         // Worktree text and image files fall back to the file reader; image-named folders open with the system.
         plain_click(&mut rt, "./README.md");
@@ -385,7 +400,7 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
         plain_click(&mut rt, "./album.png");
         assert!(rt.state.files.as_ref().unwrap().reader.target().is_none());
 
-        // `file:` links, paths outside the worktree, Ctrl/Cmd clicks, and middle clicks go to the system with Keep::None.
+        // A plain file link gets a reader fallback even outside the worktree.
         plain_click(&mut rt, "file:///fixture-root/notes.md");
         plain_click(&mut rt, "file:///C:/Users/me/bato.jpg");
         plain_click(&mut rt, "../outside.md");
@@ -415,17 +430,61 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
             opened.borrow().as_slice(),
             &[
                 ("/fixture-root/docs".into(), LocalPathKeep::Text),
-                ("/fixture-root/media/clip.mp4".into(), LocalPathKeep::Text),
+                ("/fixture-root/media/clip.mp4".into(), LocalPathKeep::Files),
                 ("/fixture-root/README.md".into(), LocalPathKeep::Text),
                 ("/fixture-root/shot.png".into(), LocalPathKeep::Files),
                 ("/fixture-root/album.png".into(), LocalPathKeep::Files),
-                ("/fixture-root/notes.md".into(), LocalPathKeep::None),
-                ("C:/Users/me/bato.jpg".into(), LocalPathKeep::None),
-                ("/fixture-root/../outside.md".into(), LocalPathKeep::None),
+                ("/fixture-root/notes.md".into(), LocalPathKeep::Text),
+                ("C:/Users/me/bato.jpg".into(), LocalPathKeep::Files),
+                ("/fixture-root/../outside.md".into(), LocalPathKeep::Text),
                 ("/fixture-root/README.md".into(), LocalPathKeep::None),
                 ("/fixture-root/docs".into(), LocalPathKeep::None),
             ]
         );
+
+        // The preference changes an existing message. Menu choices keep their meaning.
+        crate::settings::fixture_transcript(&mut rt.state, json!({"openLinksExternally": true}));
+        // Outside the double-click interval of the Ctrl+click on this same word.
+        rt.frame(1.0);
+        opened.borrow_mut().clear();
+        plain_click(&mut rt, "./README.md");
+        assert_eq!(
+            opened.take(),
+            [("/fixture-root/README.md".into(), LocalPathKeep::None)]
+        );
+        let (x, y) = link_center(&mut rt, "./README.md");
+        rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+        rt.frame(0.02);
+        poll_open(&mut rt);
+        assert_eq!(
+            opened.take(),
+            [("/fixture-root/README.md".into(), LocalPathKeep::Text)]
+        );
+        for (choice, expected) in [
+            ("open", LocalPathKeep::None),
+            ("preview", LocalPathKeep::Text),
+        ] {
+            rt.state.files.as_mut().unwrap().reader.close();
+            rt.frame(0.04);
+            let (x, y) = link_center(&mut rt, "./README.md");
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.02);
+            rt.resolve_popup(Some(choice)).unwrap();
+            poll_open(&mut rt);
+            assert_eq!(
+                opened.take(),
+                [("/fixture-root/README.md".into(), expected)]
+            );
+        }
+        crate::settings::notification_test_config(
+            &rt.state,
+            json!({"settings":{"notificationRouting":{
+                "files":{"screen":true,"history":true,"system":false}
+            }}}),
+        );
+        rt.state.files.as_mut().unwrap().reader.close();
+        rt.frame(0.04);
 
         // Missing files and opener failures emit error notices.
         plain_click(&mut rt, "./gone.md");
@@ -596,13 +655,13 @@ fn whitespace_padded_file_urls_open_with_system_and_trim_paths() {
     let oversized = format!("file:///fixture-root/{}", "a".repeat(32768));
     assert_eq!(local_file_url_path(&oversized), None);
     let inside_help =
-        help_for_scope(" file:///fixture-root/notes.md ", true, scope).expect("inside help");
+        help_for_scope(" file:///fixture-root/notes.md ", true, scope, true).expect("inside help");
     assert!(
         inside_help.ends_with(crate::strings::t("markdown.link.systemOpens")),
         "{inside_help}"
     );
     let outside_help =
-        help_for_scope(" file:///C:/Users/me/bato.jpg ", true, scope).expect("outside help");
+        help_for_scope(" file:///C:/Users/me/bato.jpg ", true, scope, true).expect("outside help");
     assert_eq!(
         outside_help,
         format!(
@@ -626,8 +685,8 @@ fn whitespace_padded_file_urls_open_with_system_and_trim_paths() {
             Some(Ok(LocalPathResult::Opened))
         });
 
-        assert!(open(&mut s, " file:///fixture-root/notes.md ", false));
-        assert!(open(&mut s, "\tfile:///C:/Users/me/bato.jpg  ", false));
+        assert!(open(&mut s, " file:///fixture-root/notes.md ", true));
+        assert!(open(&mut s, "\tfile:///C:/Users/me/bato.jpg  ", true));
         assert_eq!(
             opened.borrow().as_slice(),
             &[
@@ -687,7 +746,7 @@ fn colon_and_hash_line_anchors_resolve_to_clean_file_paths_and_tooltips() {
         Some("src/app.ts")
     );
     crate::strings::with_locale("en", || {
-        let help = help_for_scope("src/app.ts:10:5", true, scope).expect("desktop tooltip");
+        let help = help_for_scope("src/app.ts:10:5", true, scope, false).expect("desktop tooltip");
         assert!(help.starts_with("/fixture-root/src/app.ts\n"), "{help}");
         assert!(help.ends_with(crate::strings::t("markdown.link.pathOpens")));
     });

@@ -8,15 +8,15 @@ Un appareil qui se connecte directement utilise HTTPS et doit être appairé. Li
 
 1. Sur l’ordinateur qui exécute CodeNomad, ouvrez **Paramètres → Accès distant** et dépliez **Accès direct (réseau local, avancé)**.
 2. Sous **Mode d’écoute**, activez **Autoriser les connexions depuis d’autres IP** et choisissez **Confirmer**.
-3. Choisissez **Fichier → Quitter complètement** et rouvrez CodeNomad.
+3. Choisissez **Redémarrer le serveur** juste en dessous.
 4. [Appairez votre appareil](remote-control.md#direct-https) avec l’une des **Adresses accessibles**.
 
 Un navigateur appairé se reconnecte en ouvrant la même adresse HTTPS. **Afficher le QR** affiche cette adresse, sans code d’appairage.
 
 ### Détails et limites {#direct-access-details}
 
-- Pour arrêter, désactivez l’interrupteur, quittez complètement et rouvrez : d’ici là, le serveur continue d’écouter. Si vous utilisez un proxy inverse, supprimez aussi sa route.
-- Pour changer le port HTTPS, saisissez-le dans **Port** (de 1024 à 65535, vide pour 9898), choisissez **Enregistrer**, quittez complètement et rouvrez. Les appareils appairés en HTTPS direct doivent être appairés de nouveau.
+- Pour arrêter, désactivez l’interrupteur et choisissez **Redémarrer le serveur** : d’ici là, le serveur continue d’écouter. Si vous utilisez un proxy inverse, supprimez aussi sa route.
+- Pour changer le port HTTPS, saisissez-le dans **Port** (de 1024 à 65535, vide pour 9898), choisissez **Enregistrer**, puis **Redémarrer le serveur**. Les appareils appairés en HTTPS direct doivent être appairés de nouveau.
 - Si le port est occupé au lancement, CodeNomad en prend un libre et l’affiche dans **Adresses accessibles**.
 - CodeNomad ne configure ni votre pare-feu, ni la redirection de ports, ni le DNS, ni le VPN. Ne laissez atteindre le port qu’aux appareils que vous voulez.
 
@@ -49,7 +49,7 @@ Pour les ports, voir [Adresses et ports](server.md#addresses).
 
 ## Règle imposée par l’administrateur {#administrator-policy}
 
-Pour figer l’adresse d’écoute, définissez `CODENOMAD_LOCKED_HOST` pour toute la machine et redémarrez CodeNomad (sur ordinateur, **Fichier → Quitter complètement** d’abord). Cette variable l’emporte sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d’autres IP**. Utilisez une adresse intranet, ou `127.0.0.1` pour n’autoriser que cet ordinateur.
+Pour figer l’adresse d’écoute, définissez `CODENOMAD_LOCKED_HOST` pour toute la machine et redémarrez CodeNomad (sur ordinateur, choisissez **Paramètres → Info → Dépannage → Arrêter le serveur**, quittez, puis rouvrez). Cette variable l’emporte sur `--host`, `CLI_HOST` et **Autoriser les connexions depuis d’autres IP**. Utilisez une adresse intranet, ou `127.0.0.1` pour n’autoriser que cet ordinateur.
 
 Pour interdire le Contrôle à distance et l’appairage, voir [la règle du Contrôle à distance](remote-control.md#administrator-policy).
 
@@ -107,6 +107,8 @@ Si une clé a pu fuiter, supprimez `tls/server-key.pem` et `tls/ca-key.pem`, pui
 
 Gardez d’autres serveurs CodeNomad sous la main et ouvrez leurs projets. Dans **Paramètres → Serveurs**, collez une adresse ou un lien d’appairage dans **Adresse ou lien du serveur**. Les appareils appairés partagent cette liste avec l’ordinateur.
 
+Pour gérer l’accès distant ou les messageries d’un serveur enregistré, choisissez-le dans **Serveur** sous **Paramètres → Accès distant** ou **Paramètres → Chat**.
+
 **Modifier le serveur** change son **URL** ou son **Nom**. **Supprimer** ferme ses onglets dans cette fenêtre après votre confirmation ; pour les projets temporaires, **Jeter** supprime leurs fichiers et leurs conversations, tandis que **Garder** les laisse.
 
 Pour un serveur atteint en SSH :
@@ -130,7 +132,7 @@ Dans la barre d’onglets, une icône de serveur signale un projet distant.
 
 ### Détails et limites {#remote-tabs-details}
 
-- **Onglets récents** garde un historique distinct pour chaque appareil. Choisissez un téléphone appairé pour voir ses onglets récents et ouverts ; en ouvrir un le laisse ouvert sur le téléphone.
+- Dans **Parcourir**, l’appareil utilisé apparaît en premier, sélectionné par défaut même s’il est vide. Choisissez un autre appareil jumelé sous son ordinateur ou son serveur. **Onglets récents** affiche ses onglets récents et ouverts. En ouvrir un ici le laisse ouvert sur cet appareil.
 - Les dossiers locaux utilisent le sélecteur de dossiers de votre système sur les ordinateurs.
 - Pour retrouver les onglets après un redémarrage, voir [Restaurer des onglets distants](projects.md#restore-remote-tabs).
 

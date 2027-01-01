@@ -32,7 +32,9 @@ use crate::{Shared, auth::Principal, unavailable};
 
 pub(crate) use call::strip_host_loopback_endpoints;
 pub(super) use call::{CALL_TIMEOUT, Call, valid_integration_id};
-pub(super) use package::{AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, runnable, valid_files, valid_manifest};
+pub(super) use package::{
+    AGENTS, MANIFEST, MODULES, Record, is_module_name, is_opencode_file, runnable, valid_files, valid_manifest,
+};
 pub(super) use store::{
     BUSY, follow, granted_check, granted_permission, installed, read, save, store_async, with_store_lock,
 };
@@ -207,7 +209,7 @@ async fn sources(
             Ok(record
                 .files
                 .iter()
-                .filter(|(name, _)| MODULE.is_match(name))
+                .filter(|(name, _)| is_module_name(name))
                 .map(|(name, text)| (name.clone(), text.clone()))
                 .collect())
         })?;

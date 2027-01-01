@@ -77,7 +77,7 @@ pub(super) fn coordinator_session_id(doc: &Value) -> String {
 pub(super) fn actors(doc: &Value) -> impl Iterator<Item = &Value> {
     let mut seen = HashSet::new();
     std::iter::once(doc)
-        .chain(doc["nodes"].as_array().into_iter().flatten())
+        .chain(doc["nodes"].as_array().into_iter().flatten().filter(|node| node["retired"] != true))
         .filter(move |&actor| actor["sessionID"].as_str().is_some_and(|s| valid_id(s, 240) && seen.insert(s)))
 }
 
@@ -112,7 +112,8 @@ pub(super) fn project_summary(doc: &Value) -> Value {
     let finish_sequence =
         (status == "completed").then(|| launch_count(doc)).filter(|count| (1..=JS_MAX).contains(count));
     map.insert("finishSequence".into(), json!(finish_sequence));
-    map.insert("taskCount".into(), json!(doc["taskCount"].as_u64().unwrap_or(nodes.len() as u64)));
+    let active_count = nodes.iter().filter(|node| node["retired"] != true).count() as u64;
+    map.insert("taskCount".into(), json!(doc["taskCount"].as_u64().unwrap_or(active_count)));
     Value::Object(map)
 }
 
@@ -255,10 +256,11 @@ fn project_task_with_context(
 pub(super) fn project_tasks_and_reports(
     doc: &Value,
 ) -> (Vec<Value>, Vec<Value>, serde_json::Map<String, Value>, String) {
-    let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let nodes: Vec<&Value> =
+        doc["nodes"].as_array().into_iter().flatten().filter(|node| node["retired"] != true).collect();
     let coord_sid = coordinator_session_id(doc);
     let mut dep_counts: HashMap<&str, u64> = HashMap::new();
-    for node in nodes {
+    for node in &nodes {
         if let Some(blocked) = node["blockedBy"].as_array() {
             for dep in blocked.iter().filter_map(Value::as_str) {
                 *dep_counts.entry(dep).or_insert(0) += 1;
@@ -278,7 +280,7 @@ pub(super) fn project_tasks_and_reports(
     let mut reports = Vec::new();
     let mut counts: HashMap<&'static str, u64> = HashMap::new();
     let mut task_rows = Vec::with_capacity(nodes.len());
-    for (index, node) in nodes.iter().enumerate() {
+    for (index, node) in nodes.iter().copied().enumerate() {
         let key = node["key"].as_str().unwrap_or_default();
         let dependents = dep_counts.get(key).copied().unwrap_or(0).min(nodes.len() as u64);
         let recorded = by_task.get(key).map(Vec::as_slice).unwrap_or_default();
@@ -400,6 +402,14 @@ pub(super) fn project_map_header(doc: &Value, project: &str, canonical: &str, di
     if let Some(profiles) = profiles {
         header["root"]["profiles"] = profiles;
     }
+    if let Some(choices) = doc.get("profileChoices").filter(|v| v.is_object()) {
+        header["root"]["profileChoices"] = choices.clone();
+    }
+    for key in ["coordinatorDedicated", "coordinatorSyncPending"] {
+        if let Some(flag) = doc.get(key).and_then(Value::as_bool) {
+            header["root"][key] = json!(flag);
+        }
+    }
     if doc["status"] == "paused" && doc["stopPending"] == true {
         header["root"]["stopPending"] = json!(true);
     } else {
@@ -422,6 +432,7 @@ pub(super) fn project_map_header(doc: &Value, project: &str, canonical: &str, di
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|node| node["retired"] != true)
             .take(MISSION_MAX_NODES)
             .filter(|node| node["kind"] == "task" && node["status"] == "running")
             .filter_map(|node| node["sessionID"].as_str())

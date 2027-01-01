@@ -1,5 +1,8 @@
 //! What the user does to a Mission from the application, and what the application reads of it.
-use super::{Error, Result, Store, calendar, children, close, read_mission, set_status, tag};
+use super::{
+    AT_WORK, Error, Result, Store, calendar, children, close, profiles, read_mission, set_status,
+    tag,
+};
 use crate::model::*;
 use crate::turn::session_id;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -34,6 +37,97 @@ pub struct Removed {
 }
 
 impl Store {
+    /// Distinct root directories currently stored in `mission`, split into `(same_project, other_projects)`.
+    pub fn root_directories(&self, project: &str) -> Result<(Vec<String>, Vec<String>)> {
+        if project.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let mut statement = self.db.prepare(
+            "WITH RECURSIVE tree(id, root_dir) AS (
+               SELECT id, directory FROM mission WHERE parent IS NULL
+               UNION
+               SELECT m.id, tree.root_dir FROM mission m JOIN tree ON m.parent = tree.id
+             )
+             SELECT DISTINCT m.project = ?1, coalesce(tree.root_dir, m.directory)
+               FROM mission m
+               LEFT JOIN tree ON tree.id = m.id",
+        )?;
+        let rows = statement.query_map([project], |r| {
+            Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?))
+        })?;
+        let (mut same, mut other) = (Vec::new(), Vec::new());
+        for row in rows {
+            let (is_same, dir) = row?;
+            if is_same {
+                same.push(dir);
+            } else {
+                other.push(dir);
+            }
+        }
+        Ok((same, other))
+    }
+
+    /// Reattaches Missions whose root directory belongs to the open project to `project` in one transaction,
+    /// leaving `revision` and `updated` unchanged so open forms and running passes are undisturbed.
+    pub fn reattach_project(
+        &mut self,
+        project: &str,
+        mut belongs: impl FnMut(&str) -> bool,
+    ) -> Result<usize> {
+        if project.is_empty() {
+            return Ok(0);
+        }
+        let has_other: i64 = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mission WHERE project != ?1)",
+            [project],
+            |r| r.get(0),
+        )?;
+        if has_other == 0 {
+            return Ok(0);
+        }
+        let tx = self.write()?;
+        let candidates = {
+            let mut statement = tx.prepare(
+                "WITH RECURSIVE tree(id, root_dir) AS (
+                   SELECT id, directory FROM mission WHERE parent IS NULL
+                   UNION
+                   SELECT m.id, tree.root_dir FROM mission m JOIN tree ON m.parent = tree.id
+                 )
+                 SELECT m.id, coalesce(tree.root_dir, m.directory)
+                   FROM mission m
+                   LEFT JOIN tree ON tree.id = m.id
+                  WHERE m.project != ?1",
+            )?;
+            let rows = statement.query_map([project], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut decisions: HashMap<String, bool> = HashMap::new();
+        let mut matched = Vec::new();
+        for (id, root_dir) in candidates {
+            let ok = *decisions
+                .entry(root_dir.clone())
+                .or_insert_with(|| belongs(&root_dir));
+            if ok {
+                matched.push(id);
+            }
+        }
+        if matched.is_empty() {
+            return Ok(0);
+        }
+        let mut updated = 0;
+        {
+            let mut statement =
+                tx.prepare("UPDATE mission SET project = ?2 WHERE id = ?1 AND project != ?2")?;
+            for id in &matched {
+                updated += statement.execute(params![id, project])?;
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
+
     /// The Missions of a project, oldest first.
     pub fn missions(&self, project: &str) -> Result<Vec<Mission>> {
         let mut statement = self
@@ -75,7 +169,7 @@ impl Store {
         Ok(self.db.query_row(
             "WITH RECURSIVE up(id, parent) AS (
                SELECT id, parent FROM mission WHERE id = ?1
-               UNION ALL SELECT mission.id, mission.parent FROM mission JOIN up ON mission.id = up.parent)
+               UNION SELECT mission.id, mission.parent FROM mission JOIN up ON mission.id = up.parent)
              SELECT id FROM up WHERE parent IS NULL",
             [mission],
             |r| r.get(0),
@@ -93,6 +187,16 @@ impl Store {
         ids.iter()
             .map(|id| super::read_pass(&self.db, id))
             .collect()
+    }
+
+    /// How many steps `plan` holds at `revision`.
+    pub fn plan_size(&self, mission: &str, revision: i64) -> Result<i64> {
+        // With max(), SQLite takes the other columns from the row that holds it.
+        let count = "SELECT count(*) FROM (SELECT spec IS NOT NULL AS kept, max(plan) FROM step
+            WHERE mission = ?1 AND plan <= ?2 GROUP BY key) WHERE kept";
+        Ok(self
+            .db
+            .query_row(count, params![mission, revision], |r| r.get(0))?)
     }
 
     /// When each step was added and last changed.
@@ -128,6 +232,14 @@ impl Store {
         let mission = self.at_revision(mission, seen)?;
         let tx = self.write()?;
         apply(&tx, &mission.id, edit, now)?;
+        if let Some(choices) = &edit.profile_choices {
+            profiles::save_choices(&tx, &mission.id, choices.as_ref())?;
+        }
+        match edit.sync_coordinator {
+            Some(true) => profiles::queue_coordinator_sync(&tx, &mission.id)?,
+            Some(false) => profiles::clear_sync(&tx, &mission.id, None)?,
+            None => {}
+        }
         if let Some(parent) = edit.parent.as_ref().filter(|to| **to != mission.parent) {
             children::unlink(&tx, &mission, now)?;
             tx.execute(
@@ -157,13 +269,28 @@ impl Store {
 
     /// Stops a Mission for good, whether a pass is open or not.
     pub fn stop(&mut self, mission: &str, now: i64) -> Result<Mission> {
-        match self.current_pass(mission)? {
+        self.stop_and_halt(mission, false, now)
+    }
+
+    /// Stops a Mission for good and, when `halt` is set on an open pass at work, marks its conversation to be
+    /// interrupted.
+    pub fn stop_and_halt(&mut self, mission: &str, halt: bool, now: i64) -> Result<Mission> {
+        let tx = self.write()?;
+        let open = "SELECT id FROM pass WHERE mission = ?1 AND ended IS NULL";
+        let open: Option<String> = tx.query_row(open, [mission], |r| r.get(0)).optional()?;
+        match open {
             Some(pass) => {
-                self.close_pass(&pass.id, PassOutcome::Stopped, "", Status::Stopped, now)?;
+                close(&tx, &pass, PassOutcome::Stopped, "", Status::Stopped, now)?;
+                if halt {
+                    let mark = format!("UPDATE pass SET halt = {AT_WORK} WHERE id = ?1");
+                    tx.execute(&mark, [&pass])?;
+                }
             }
-            None => set_status(&self.db, mission, Status::Stopped, now)?,
+            None => set_status(&tx, mission, Status::Stopped, now)?,
         }
-        self.mission(mission)
+        let stopped = read_mission(&tx, mission)?;
+        tx.commit()?;
+        Ok(stopped)
     }
 
     /// The coordinator conversation was deleted. The pass fails, and the next one gets a new conversation.
@@ -172,8 +299,9 @@ impl Store {
         let closed = self.close_pass(pass, PassOutcome::Failed, lost, Status::Failed, now)?;
         self.db.execute(
             "UPDATE mission SET session = NULL WHERE id = ?1",
-            [closed.mission],
+            [&closed.mission],
         )?;
+        profiles::clear_sync(&self.db, &closed.mission, None)?;
         Ok(())
     }
 

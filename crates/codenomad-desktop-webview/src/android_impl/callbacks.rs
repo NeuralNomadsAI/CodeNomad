@@ -1,5 +1,5 @@
 use super::{
-    ACTIVE, DISPLAY_DENSITY_BITS, HOST, JniHost, LocalRef, jni_clear_exception, jni_method,
+    DISPLAY_DENSITY_BITS, HOST, JniHost, LocalRef, SLOTS, jni_clear_exception, jni_method,
     read_jstring,
 };
 use crate::{
@@ -18,15 +18,19 @@ const EVENT_SOURCE_CHANGED: jint = 4;
 const EVENT_NAVIGATION_COMPLETED: jint = 5;
 const EVENT_HISTORY_CHANGED: jint = 6;
 const EVENT_NEW_WINDOW_REQUESTED: jint = 7;
+const EVENT_TITLE_CHANGED: jint = 8;
+const EVENT_NAVIGATION_BLOCKED: jint = 9;
+const EVENT_OFFLINE_HTML_LOST: jint = 10;
 
 pub(super) fn keep_jni_symbols() {
     // Reference all exported JNI entrypoints from live Rust code so LTO / `--gc-sections`
     // retains them in `libandroid.so`'s `.dynsym` table.
-    let syms: [*const c_void; 4] = [
+    let syms: [*const c_void; 5] = [
         Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAttach as *const c_void,
         Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeUpdateDensity as *const c_void,
         Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeDetach as *const c_void,
         Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnEvent as *const c_void,
+        Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnResult as *const c_void,
     ];
     std::hint::black_box(syms);
 }
@@ -68,7 +72,7 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
             env,
             cls_ref,
             c"open",
-            c"(JLjava/lang/String;ZLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V",
+            c"(JLjava/lang/String;ZZLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)V",
         ) else {
             return;
         };
@@ -76,10 +80,14 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
         else {
             return;
         };
+        let Some(load_html) = jni_method(env, cls_ref, c"loadHtml", c"(JLjava/lang/String;)V")
+        else {
+            return;
+        };
         let Some(set_bounds) = jni_method(env, cls_ref, c"setBounds", c"(JIIII)V") else {
             return;
         };
-        let Some(set_visible) = jni_method(env, cls_ref, c"setVisible", c"(JZ)V") else {
+        let Some(set_visible) = jni_method(env, cls_ref, c"setVisible", c"(JZZ)V") else {
             return;
         };
         let Some(go_back) = jni_method(env, cls_ref, c"goBack", c"(J)V") else {
@@ -92,6 +100,24 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
             return;
         };
         let Some(close) = jni_method(env, cls_ref, c"close", c"(J)V") else {
+            return;
+        };
+        let Some(evaluate) = jni_method(env, cls_ref, c"evaluate", c"(JJLjava/lang/String;)V")
+        else {
+            return;
+        };
+        let Some(screenshot) = jni_method(env, cls_ref, c"screenshot", c"(JJ)V") else {
+            return;
+        };
+        let Some(history) = jni_method(env, cls_ref, c"history", c"(JJ)V") else {
+            return;
+        };
+        let Some(set_popup_origin) = jni_method(
+            env,
+            cls_ref,
+            c"setPopupOrigin",
+            c"(JLjava/lang/String;Ljava/lang/String;)V",
+        ) else {
             return;
         };
 
@@ -107,12 +133,17 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
             obj: global_obj,
             open,
             navigate,
+            load_html,
             set_bounds,
             set_visible,
             go_back,
             go_forward,
             reload,
             close,
+            evaluate,
+            screenshot,
+            history,
+            set_popup_origin,
         }
     };
 
@@ -155,16 +186,19 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeDet
     let (Some(same), Some(delete)) = (jni.IsSameObject, jni.DeleteGlobalRef) else {
         return;
     };
-    let (previous, _view) = {
+    let (previous, _views) = {
         let Ok(mut host) = HOST.lock() else { return };
         // SAFETY: HOST keeps the global reference live for the identity check.
         let Some(previous) = host.take_if(|h| unsafe { same(env, h.obj, host_obj) == JNI_TRUE })
         else {
             return;
         };
-        // Keep attach blocked until the old view is removed; drop its wake outside both locks.
-        let view = ACTIVE.lock().ok().and_then(|mut active| active.take());
-        (previous, view)
+        // Keep attach blocked until the old views are removed; drop their wakes outside both locks.
+        let views = SLOTS
+            .lock()
+            .ok()
+            .map(|mut slots| std::mem::take(&mut *slots));
+        (previous, views)
     };
     // SAFETY: we exclusively own the global reference taken from HOST.
     unsafe { delete(env, previous.obj) };
@@ -192,22 +226,21 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnE
     let b3 = flag3 != JNI_FALSE;
 
     let wake = {
-        let Ok(mut guard) = ACTIVE.lock() else {
+        let Ok(mut slots) = SLOTS.lock() else {
             return;
         };
-        let Some(active) = guard.as_mut() else {
+        let Some(slot) = slots.get_mut(&gen_id) else {
             return;
         };
-        if active.generation != gen_id {
-            return;
-        }
         let event = match kind {
             EVENT_READY => Some(WebViewEvent::Ready),
             EVENT_INIT_FAILED => Some(WebViewEvent::InitFailed(WebViewError::RuntimeInitFailed)),
+            EVENT_NAVIGATION_BLOCKED => Some(WebViewEvent::NavigationBlocked),
+            EVENT_OFFLINE_HTML_LOST => Some(WebViewEvent::OfflineHtmlLost),
             EVENT_NAVIGATION_STARTING => {
-                if active.url_allowed_for_view(&url) {
+                if slot.url_allowed_for_view(&url) {
                     if let Some(origin) = extract_origin(&url) {
-                        active.current_origin = Some(origin);
+                        slot.current_origin = Some(origin);
                     }
                     Some(WebViewEvent::NavigationStarting(url))
                 } else {
@@ -225,7 +258,7 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnE
                 can_go_forward: b2,
             }),
             EVENT_NEW_WINDOW_REQUESTED => {
-                if !active.restricted
+                if !slot.restricted
                     && is_allowed_navigation_url(&url)
                     && !is_private_preview_url(&url)
                 {
@@ -234,11 +267,16 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnE
                     None
                 }
             }
+            // The text is the title, read on demand.
+            EVENT_TITLE_CHANGED => {
+                slot.title = (!url.is_empty()).then_some(url);
+                None
+            }
             _ => None,
         };
         if let Some(event) = event {
-            active.push_event(event);
-            Some(active.wake.clone())
+            slot.push_event(event);
+            Some(slot.wake.clone())
         } else {
             None
         }
@@ -247,4 +285,31 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnE
     if let Some(wake) = wake {
         wake();
     }
+}
+
+/// The reply to one `evaluate`, `screenshot` or `history` request; `null` reports a failure.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnResult(
+    env: *mut JNIEnv,
+    _host_obj: jobject,
+    generation: jlong,
+    request: jlong,
+    value_raw: jstring,
+) {
+    if generation <= 0 || request <= 0 {
+        return;
+    }
+    // SAFETY: `env` and `value_raw` come directly from ART JNI invocation.
+    let value = unsafe { read_jstring(env, value_raw) };
+    let wake = {
+        let Ok(mut slots) = SLOTS.lock() else {
+            return;
+        };
+        let Some(slot) = slots.get_mut(&(generation as u64)) else {
+            return;
+        };
+        slot.results.push((request as u64, value));
+        slot.wake.clone()
+    };
+    wake();
 }

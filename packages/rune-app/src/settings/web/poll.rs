@@ -1,8 +1,5 @@
 use super::super::{
-    Preferences,
-    host_support::DeferredOutcome,
-    opencode::{self, remote::ServerPicker},
-    responsive::Section,
+    Preferences, host_support::DeferredOutcome, opencode::remote::ServerPicker, responsive::Section,
 };
 #[cfg(target_arch = "wasm32")]
 use super::PermissionRequest;
@@ -52,9 +49,10 @@ impl Panel {
         apk_changed
             | (self.shown
                 && self.section == Section::Shortcuts
-                && self
-                    .shortcut_capture
-                    .poll(&mut self.recording_shortcut, prefs, tx))
+                && (crate::platform::keyboard::poll(true, tx)
+                    | self
+                        .shortcut_capture
+                        .poll(&mut self.recording_shortcut, prefs, tx)))
     }
 
     pub fn poll_stats(
@@ -192,11 +190,17 @@ impl Panel {
             .unwrap_or(false);
         let opencode = if self.shown && paired && self.section == Section::OpenCode {
             let servers_support = self.servers_support(prefs);
+            let destination = self.opencode.destination();
             self.opencode.follow(prefs, servers_support);
-            prefs.show_opencode()
+            let changed = prefs.show_opencode()
                 | self
                     .opencode
-                    .step_with_servers(prefs, servers_support, wake)
+                    .step_with_servers(prefs, servers_support, wake);
+            // An open log level list never carries to another server.
+            if self.opencode.destination() != destination {
+                self.logging.close();
+            }
+            changed
         } else {
             false
         };
@@ -215,10 +219,7 @@ impl Panel {
             }
             self.server_settings
                 .with_prefs(prefs, |prefs| self.speech.poll(prefs, wake, visible))
-                .unwrap_or_else(|| {
-                    self.speech.close();
-                    false
-                })
+                .unwrap_or_else(|| self.speech.poll_without_server(wake, visible))
         } else {
             self.speech.suspend_for_auth();
             false
@@ -285,27 +286,32 @@ impl Panel {
             | opencode
             | missions
             | speech
-            | self.poll_notification_permission()
+            | self.poll_notification_permission(wake)
             | self.push.poll(
                 prefs,
                 wake,
                 paired,
                 self.shown && paired && self.section == Section::Notifications,
             )
-            | (self.shown && paired && self.section == Section::Info && self.info.poll(prefs, wake))
+            | (self.shown && paired && self.section == Section::Info && {
+                self.info.follow(prefs, support) | self.info.poll_with_servers(prefs, support, wake)
+            })
             | (self.shown
                 && paired
                 && match self.section {
-                    Section::Remote => self.remote.poll(prefs, wake),
+                    Section::Remote => {
+                        self.remote.follow(prefs, support)
+                            | self.remote.poll_with_servers(prefs, support, wake)
+                    }
                     Section::Conversation => {
-                        let support = opencode::ServersSupport::Unsupported;
-                        self.remote.poll_bridges(prefs, support, wake)
+                        self.remote.follow(prefs, support)
+                            | self.remote.poll_bridges(prefs, support, wake)
                     }
                     _ => false,
                 })
     }
 
-    fn poll_notification_permission(&self) -> bool {
+    fn poll_notification_permission(&mut self, _wake: &rune::Waker) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
             let PermissionRequest::Finished(granted) = self.notification_permission.get() else {
@@ -318,7 +324,12 @@ impl Panel {
             });
             self.shown && self.section == Section::Notifications
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(mobile)]
+        {
+            let visible = self.shown && self.section == Section::Notifications;
+            self.notification_permission.poll(visible, Some(_wake))
+        }
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         false
     }
 

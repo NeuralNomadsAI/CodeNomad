@@ -167,6 +167,7 @@ pub enum Command {
     },
     Older,
     Page(HistoryEdge, Receiver<()>),
+    BackfillOlder(Receiver<()>),
     Anchor(crate::timeline::Jump),
     SyncInbox(u64),
     Latest,
@@ -223,6 +224,8 @@ pub enum Event {
         page: Page,
         version: u64,
     },
+    /// A page read after a lost connection, with the proof of its history.
+    Proven(crate::backend::HistoryFence, String, Box<Event>),
     ReaderNavigation {
         page: Page,
         version: u64,
@@ -246,6 +249,12 @@ pub enum Event {
         cancelled: Receiver<()>,
     },
     PageFailed(Receiver<()>),
+    OlderBackfillOffered {
+        page: Page,
+        admit: crate::timeline::Admission,
+        cancelled: Receiver<()>,
+    },
+    OlderBackfillFailed(Receiver<()>),
     Anchor {
         ticket: u64,
         page: Page,

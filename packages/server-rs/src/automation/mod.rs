@@ -1,7 +1,6 @@
 //! What this server does for the `inspect`, `act` and `screenshot` tools it gives OpenCode, and the registration by
 //! which the CodeNomad servers of this computer see each other.
 pub mod actions;
-pub(crate) mod browser;
 mod developer;
 pub(crate) use crate::diagnostics;
 mod registry;

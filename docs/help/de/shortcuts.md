@@ -76,6 +76,6 @@ In einem Browser-Tab behält der Browser manche Tasten für sich, etwa `Mod+N`, 
 
 ## Tastaturlayouts und Texteingabe {#layouts-ime}
 
-Zahlen- und Klammerkürzel folgen der Position der Taste, funktionieren also auch auf AZERTY- und QWERTZ-Tastaturen. Unter Windows zeigen die Einstellungen Ihr Layout und das Zeichen auf jeder Taste, etwa `Ctrl+&` für den ersten Tab auf französischem AZERTY.
+Zahlen- und Klammerkürzel folgen der Position der Taste, funktionieren also auch auf AZERTY- und QWERTZ-Tastaturen. Die Apps für Windows, macOS und Linux sowie Chrome und Edge zeigen das Zeichen auf jeder Taste, etwa `Ctrl+&` für den ersten Tab auf französischem AZERTY. Anderswo sehen Sie das US-Zeichen.
 
 Ist die Unterhaltung oder nichts fokussiert, landet Getipptes im Eingabefeld. Während Sie Zeichen mit einer Eingabemethode zusammensetzen, geben die Tasten Text ein.

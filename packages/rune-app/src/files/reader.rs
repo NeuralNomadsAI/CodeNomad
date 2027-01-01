@@ -6,7 +6,7 @@ use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
-    files::{Preview, host_path},
+    files::{MediaFile, Preview, video_mime},
     history::{Error, Result},
 };
 
@@ -20,14 +20,20 @@ struct Pending {
     id: u64,
     cancel: Sender<()>,
 }
+enum Loaded {
+    Document(Preview),
+    Video(Option<MediaFile>),
+}
 pub struct Reader {
     backend: Backend,
     reads: Reads,
     wake: Wake,
-    incoming: Receiver<(u64, Target, Result<Preview>)>,
-    out: Sender<(u64, Target, Result<Preview>)>,
+    incoming: Receiver<(u64, Target, Result<Loaded>)>,
+    out: Sender<(u64, Target, Result<Loaded>)>,
     target: Option<Target>,
     preview: Option<Preview>,
+    pub(super) video: Option<super::video::Video>,
+    position: Option<super::video::Position>,
     error: Option<Error>,
     pending: Option<Pending>,
     sequence: u64,
@@ -49,6 +55,8 @@ impl Reader {
             out,
             target: None,
             preview: None,
+            video: None,
+            position: None,
             error: None,
             pending: None,
             sequence: 0,
@@ -61,7 +69,16 @@ impl Reader {
         }
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
+        self.release_video();
+        if self.backend.session != backend.session || !self.backend.same_server(backend) {
+            self.position = None;
+        }
         self.backend = backend.clone();
+    }
+    fn release_video(&mut self) {
+        if let Some(video) = self.video.take() {
+            self.position = Some(video.position());
+        }
     }
     pub fn target(&self) -> Option<&Target> {
         self.target.as_ref()
@@ -70,14 +87,15 @@ impl Reader {
         self.preview.as_ref()
     }
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.preview.as_ref().map_or(0, |preview| {
-            preview
-                .bytes
-                .len()
-                .saturating_add(preview.path.len())
-                .saturating_add(preview.workspace_id.len())
-                .saturating_add(preview.version.as_deref().map_or(0, str::len))
-        })
+        self.video.as_ref().map_or(0, |v| v.retained)
+            + self.preview.as_ref().map_or(0, |preview| {
+                preview
+                    .bytes
+                    .len()
+                    .saturating_add(preview.path.len())
+                    .saturating_add(preview.workspace_id.len())
+                    .saturating_add(preview.version.as_deref().map_or(0, str::len))
+            })
     }
     pub(crate) fn evict_preview(&mut self) -> usize {
         let freed = self.retained_bytes();
@@ -85,6 +103,7 @@ impl Reader {
             return 0;
         }
         self.cancel();
+        self.release_video();
         self.preview = None;
         self.error = None;
         self.dirty = self.target.is_some();
@@ -117,6 +136,10 @@ impl Reader {
     }
     pub fn reread(&mut self) -> u64 {
         self.cancel();
+        // Only a deliberate retry should rebuild a failed decoder for an unchanged file.
+        if self.video.as_ref().is_some_and(super::video::Video::failed) {
+            self.release_video();
+        }
         self.refresh();
         self.sequence + 1
     }
@@ -131,6 +154,8 @@ impl Reader {
     }
     pub fn close(&mut self) {
         self.cancel();
+        self.video = None;
+        self.position = None;
         self.target = None;
         self.preview = None;
         self.error = None;
@@ -149,8 +174,14 @@ impl Reader {
         self.active = active;
         if !active {
             self.cancel();
+            self.pause_video();
         }
         self.refresh();
+    }
+    pub(super) fn pause_video(&self) {
+        if let Some(video) = self.video.as_ref().filter(|v| v.player.is_playing()) {
+            video.player.pause();
+        }
     }
     pub fn online(&mut self, online: bool) {
         if self.online == online {
@@ -159,6 +190,7 @@ impl Reader {
         self.online = online;
         if !online {
             self.cancel();
+            self.release_video();
         }
         self.refresh();
     }
@@ -171,11 +203,18 @@ impl Reader {
         self.due = self.clock + 0.1;
     }
     pub(super) fn next_wake(&self) -> Option<f64> {
-        (self.active && self.online && self.dirty && !self.busy()).then_some(self.due)
+        if !self.active || !self.online {
+            return None;
+        }
+        let read = (self.dirty && !self.busy()).then_some(self.due);
+        if self.video.as_ref().is_some_and(|v| v.player.is_playing()) {
+            return Some(read.unwrap_or(f64::INFINITY).min(self.clock + 0.1));
+        }
+        read
     }
     pub fn poll(&mut self, now: f64) -> bool {
         self.clock = now;
-        let mut changed = false;
+        let mut changed = self.video.as_mut().is_some_and(super::video::Video::poll);
         for _ in 0..8 {
             let Ok((id, target, result)) = self.incoming.try_recv() else {
                 break;
@@ -189,11 +228,27 @@ impl Reader {
             }
             self.settled = (id, result.is_ok());
             match result {
-                Ok(preview) => {
+                Ok(Loaded::Video(file)) => {
+                    if let Some(file) = file {
+                        // A decoder can fail while the connection itself remains online.
+                        self.release_video();
+                        self.video = Some(super::video::Video::new(
+                            file,
+                            &target.path,
+                            &self.wake,
+                            self.position.take(),
+                        ));
+                    }
+                    self.error = None;
+                }
+                Ok(Loaded::Document(preview)) => {
                     self.preview = Some(preview);
                     self.error = None;
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => {
+                    self.release_video();
+                    self.error = Some(error);
+                }
             }
             changed = true;
         }
@@ -214,13 +269,20 @@ impl Reader {
                     self.out.clone(),
                     self.wake.clone(),
                 );
+                let version = self.video.as_ref().map(|v| v.version.clone());
                 platform::spawn(async move {
                     let result = cancellable(&cancelled, async {
                         let _slot = reads.preview(&cancelled).await?;
-                        Some(if host_path(&target.directory, &target.path) {
-                            backend.preview_host_file(&target.path).await
+                        Some(if video_mime(&target.path).is_some() {
+                            backend
+                                .open_media(&target.directory, &target.path, version.as_deref())
+                                .await
+                                .map(Loaded::Video)
                         } else {
-                            backend.preview_file(&target.directory, &target.path).await
+                            backend
+                                .preview_path(&target.directory, &target.path)
+                                .await
+                                .map(Loaded::Document)
                         })
                     })
                     .await

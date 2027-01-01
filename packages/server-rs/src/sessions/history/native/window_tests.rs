@@ -896,3 +896,36 @@ fn windows_above_16mib_succeed_while_above_24mib_block_and_number_heavy_falls_ba
     let fb = read_window(&conn, "snum", NavigationTarget::Latest, false, None, false, None);
     assert_eq!(fb, Err(ReadError::Fallback("window_dom_budget_exceeded")));
 }
+
+#[test]
+fn unfiltered_windows_redistribute_unused_budget_near_edges() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(BASE_DDL).unwrap();
+    for seq in 1..=250i64 {
+        let data = json!({ "time": { "created": seq }, "content": [{ "type": "text", "text": "ok" }] }).to_string();
+        conn.execute(
+            "INSERT INTO session_message VALUES(?,'s1','user',?,?,?,?)",
+            rusqlite::params![format!("m{seq}"), seq, seq, seq, data],
+        )
+        .unwrap();
+    }
+
+    for (target, first, last, has_older, has_newer, latest) in [
+        (NavigationTarget::After { message_id: "m245".into() }, "m51", "m250", true, false, true),
+        (NavigationTarget::After { message_id: "m5".into() }, "m1", "m200", false, true, false),
+        (NavigationTarget::Before { message_id: "m5".into() }, "m1", "m200", false, true, false),
+        (NavigationTarget::Before { message_id: "m245".into() }, "m51", "m250", true, false, true),
+        (NavigationTarget::Around { message_id: "m250".into() }, "m51", "m250", true, false, true),
+        (NavigationTarget::Around { message_id: "m5".into() }, "m1", "m200", false, true, false),
+    ] {
+        let label = format!("{target:?}");
+        let w = read_window(&conn, "s1", target, false, None, false, None).unwrap();
+        let msgs = w["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 200, "{label}");
+        assert_eq!(msgs.first().unwrap()["id"], first, "{label}");
+        assert_eq!(msgs.last().unwrap()["id"], last, "{label}");
+        assert_eq!(!w["older"].is_null(), has_older, "{label}");
+        assert_eq!(!w["newer"].is_null(), has_newer, "{label}");
+        assert_eq!(w["latest"], latest, "{label}");
+    }
+}

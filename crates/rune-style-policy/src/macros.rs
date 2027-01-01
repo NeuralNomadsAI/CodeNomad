@@ -5,7 +5,7 @@ use syn::{
     visit::Visit,
 };
 
-fn allowed(path: &[String]) -> bool {
+fn allowed(path: &[String], parsed_args: bool) -> bool {
     let standard = [
         "format",
         "format_args",
@@ -41,6 +41,7 @@ fn allowed(path: &[String]) -> bool {
                 || path == ["core", "pin", "pin"]
                 || path == ["rune", "android_main"]
                 || path == ["objc2", "declare_class"]
+                || (parsed_args && path == ["objc2", "msg_send"])
                 || path == ["objc2", "msg_send_id"]
         }
     }
@@ -48,7 +49,8 @@ fn allowed(path: &[String]) -> bool {
 
 pub(super) fn inspect(policy: &mut Policy, node: &Macro) {
     let path = path_names(&node.path);
-    if !allowed(&path) {
+    let args = node.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated);
+    if !allowed(&path, args.is_ok()) {
         policy.reject(
             node.path.segments[0].ident.span(),
             &format!("unreviewed macro {}", path.join("::")),
@@ -62,7 +64,7 @@ pub(super) fn inspect(policy: &mut Policy, node: &Macro) {
         if let Some(guard) = guard {
             policy.visit_expr(&guard);
         }
-    } else if let Ok(args) = node.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+    } else if let Ok(args) = args {
         for arg in &args {
             policy.visit_expr(arg);
         }

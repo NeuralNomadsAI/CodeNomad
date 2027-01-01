@@ -16,8 +16,8 @@ required-features = ["test-support"]
 
 [dependencies]
 miniz_oxide = "0.9"
-rune = { workspace = true, features = ["json"] }
-rune-kit = { workspace = true, features = ["ansi-log", "chart", "code-editor", "extra-widgets", "markdown", "menu", "shell-layout", "sortable"] }
+rune = { workspace = true, features = ["json", "media"] }
+rune-kit = { workspace = true, features = ["ansi-log", "chart", "code-editor", "extra-widgets", "markdown", "menu", "node-graph", "shell-layout", "sortable"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json = { workspace = true }
 
@@ -27,6 +27,10 @@ rune = { workspace = true, features = ["autohint", "bmp", "gif", "icc", "ico", "
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rune = { workspace = true, features = ["aat", "metal-backend"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Rune needs runtime WGSL on WARP to avoid the precompiled Windfoil shaders that can stall a frame.
+rune = { workspace = true, features = ["dx12-backend", "wgsl-compiler"] }
 
 [build-dependencies]
 miniz_oxide = "0.9"

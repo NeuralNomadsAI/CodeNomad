@@ -29,10 +29,29 @@ the next queued run replaces the pending one. Check the commit of the run
 that reached the simulator. On `rune/ios-**`, a new run on the same branch
 can also cancel the active one.
 
+The [connected journey](../scripts/rune/ios-sim-e2e.mjs) opens a preview
+in `ses_short`, then [edits and captures it behind another tab](../scripts/rune/mobile-preview.mjs).
+Check `preview-hidden.png` for the green page with `Field 42`, one click
+and one wheel. Compare it with the page in `preview-returned.png`.
+In the `motion` lines, the two idle reads should show the same counter.
+Check `Choice 2 Paint 1` before returning: a green background alone only
+proves that the click handler ran. Compare the WebKit process counters
+as described in [mobile qualification](../scripts/rune/QUALIFICATION.md#aperçu-masqué-sur-téléphone).
+The [fixture](../packages/rune-app/fixtures/preview-agent.mjs)
+supplies browser commands through the server; the app supplies the image.
+
+The reader stage restores a project file and
+[switches between HTML and source](../scripts/rune/mobile-html.mjs).
+If the reader is present but looks empty, compare `html-source.png` with
+`html-rendered.png` in the `rune-ios` artifact. The native page draws above
+the application canvas. A release notification hides native views;
+the simulator dismisses it before checking the page. Check the simulator
+capture for “Script ran”.
+
 ## A native job stops during restoration
 
 Check the [headless job](../.github/workflows/rune-native.yml) annotation
-and step times. Its two-hour limit covers setup, native and WebAssembly
+and step times. Its 150-minute limit covers setup, native and WebAssembly
 builds, tests and restoration together. If the job reaches that limit,
 compare the time left when restoration started with a completed run on
 the same OS. Use the last fixture result to identify the first unchecked
@@ -45,7 +64,7 @@ and `placement.client`. Both `normal` and `busy` issue one native move.
 In `busy`, the [client](../packages/rune-app/tests/probes/git_panel.rs)
 must see a refusal, keep the original checkout available and choose the
 destination again. In `ambiguous`, the second move attempts a
-[rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees).
+[rollback](WORKTREE_FAMILY_TRANSACTIONS.md#moving-a-split-family-across-worktrees).
 `unconfirmed: true` describes the hold the probe exercised. It verifies
 that a fresh check lifts the hold before printing the proof. All three
 cases require the draft to survive and zero prompts.
@@ -66,12 +85,19 @@ where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is
 in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
 
 `window-response` marks the start of the reply. A switch can cancel a
-window, outline or [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+window, outline or [fast tail](SESSION_HISTORY_UI.md#cold-session-selection-and-fast-tail)
 read while the [fixture writes the body](../packages/rune-app/src/files/test_http.rs).
 In the timed case, `ses-b` must show `First cold transcript`
 and its reader must leave the provisional state. For the deliberately held
 reads, compare `cancelled-window` and `cancelled-outline` with the end of
 the next placement check. Each socket must close first.
+
+When a [reopened conversation](../packages/rune-app/src/launcher/session_switch_ux_tests/record_after_rebind.rs)
+lands on the next message, compare the bookmark on disk with the row on screen.
+The [switch fixture](../packages/rune-app/src/launcher/session_switch_ux_tests.rs)
+answers permission receipt reads with `{"receipts":[]}`. A malformed page adds
+a [retry control](../packages/rune-app/src/chat/receipts/view.rs) to the assistant
+row, changing its height between reads.
 
 ## Checking the synthetic OpenCode request log
 
@@ -83,12 +109,31 @@ appear before the earlier `400 POST /api/session/ses_short/prompt`.
 Compare complete lines: a rejected session creation and a rejected prompt
 share the prefix `400 POST /api/session`.
 
+If session lookups start returning `500` while a synthetic reply streams,
+check [the fixture database](../packages/rune-app/fixtures/fixture-database.mjs).
+WAL lets the server finish reading a page while the fixture commits the
+next one. The Android server fixture test holds that read open, then
+checks that a failed copy leaves the last page intact and the next
+write can succeed.
+
+## Diagnosing a native WebKit input failure
+
+The [native probe](../scripts/rune/QUALIFICATION.md#gestes-dans-les-aperçus-webkit)
+exercises the macOS and Linux adapters on the same form. For `Timeout: load`,
+check the [fixture listener](../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs).
+Both listeners log a socket that cannot take a read timeout and continue
+accepting connections. After load, compare `clicks`, `painted` and `inner`.
+If `inner` reaches 120 but `painted` trails `clicks`, check the hidden
+view's frame clock. On macOS, the [probe's event loop](../crates/codenomad-desktop-webview/examples/webkit-input/macos.rs)
+must dispatch AppKit events so WebKit sees the window's occlusion change.
+A changed `outer` points to the coordinates sent to the view.
+
 ## Diagnosing a Chromium preview failure
 
 The [native workflow](../.github/workflows/rune-native.yml) groups two suites
-under **Run Chromium preview and automation tests**. Use the failing file and
+under **Run preview and automation tests**. Use the failing file and
 the first failed assertion to choose a reproduction. With the repository's Bun
-and Playwright Chromium installed, run the matching command from the root:
+and Playwright Chromium and WebKit installed, run the matching command from the root:
 
 ```sh
 bun test --timeout 60000 ./packages/server-rs/src/previews/runtime.test.mjs
@@ -112,10 +157,11 @@ bun test --timeout 60000 ./crates/codenomad-desktop-webview/page/native-programs
   `load` and the wrapper's wait. The wrapper snapshot is taken after failure
   and can include a late result.
 - The [page program suite](../crates/codenomad-desktop-webview/page/native-programs.test.ts)
-  runs the shipped automation programs on an offline Chromium page. The
-  `cdp` and `webkit` labels identify the program under test. `domTest` skips
-  a case when the Chromium executable is absent. Check the executed count
-  before reporting coverage.
+  runs the shipped automation programs on offline pages. The `cdp` and
+  `webkit` labels identify the program under test. The field insertion case
+  names the actual browser too: Chromium on all runners and WebKit on Linux.
+  `domTest` skips a case when its browser is absent. Check the executed count
+  and exercise the native hosts separately.
 
 For native popup ownership, focus or renderer transfer, follow the
 [desktop host checks](BROWSER_AUTOMATION.md#focused-validation) separately.

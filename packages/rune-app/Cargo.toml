@@ -40,8 +40,10 @@ codenomad-client = { path = "../../crates/codenomad-client" }
 codenomad-panel-script = { path = "../../crates/codenomad-panel-script" }
 percent-encoding = "2"
 rune = { workspace = true }
+rune-media-av = { workspace = true }
 rune-theme-codenomad = { workspace = true }
 serde_json = "1"
+sonora = "0.3"
 unicode-normalization = "0.1"
 url = "2"
 
@@ -56,19 +58,15 @@ sys-locale = "0.3.2"
 codenomad-host-process = { path = "../../crates/codenomad-host-process" }
 rune = { workspace = true, features = ["native-file-dialog"] }
 codenomad-desktop-updater = { path = "../../crates/codenomad-desktop-updater" }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "fs"] }
+tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["io-util", "test-util"] }
 
-[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "ios"))'.dependencies]
-sonora = "0.3"
-
-[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
-tempfile = "3"
-
 [target.'cfg(target_os = "windows")'.dependencies]
+rune = { workspace = true, features = ["windows-media"] }
 codenomad-windows-notifications = { path = "../../crates/codenomad-windows-notifications" }
 codenomad-windows-install = { path = "../../crates/codenomad-windows-install" }
 # Renamed: the application has its own modules called `windows`.
@@ -78,26 +76,33 @@ windows-media = { package = "windows", version = "0.62.2", features = ["Media_Co
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rune = { workspace = true, features = ["macos-media"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))'.dependencies]
 rune-notify = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The Rune facade only forwards macos-media to the Apple player.
+rune-media-av = { workspace = true, features = ["ios-media"] }
+objc2 = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rune = { workspace = true, features = ["dbus"] }
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_os = "ios")))'.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-zbus = "5"
+zbus = { version = "6.9", default-features = false, features = ["proxy", "tokio"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android", target_os = "ios"))'.dependencies]
 codenomad-desktop-webview = { path = "../../crates/codenomad-desktop-webview" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { workspace = true, features = ["web-video"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "EventTarget", "MessageEvent", "PageTransitionEvent", "Request", "RequestInit", "RequestCredentials", "Clipboard", "Document", "Navigator", "HtmlElement", "HtmlIFrameElement", "HtmlTextAreaElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "File", "FileList", "Event", "Node", "Element", "MediaQueryList", "Notification", "NotificationOptions", "NotificationPermission", "VisibilityState", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaRecorder", "MediaRecorderOptions", "BlobEvent", "HtmlAudioElement", "HtmlMediaElement", "MediaSource", "SourceBuffer", "AudioContext", "AudioContextOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "GainNode", "AudioParam"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "EventTarget", "MessageEvent", "PageTransitionEvent", "Request", "RequestInit", "RequestCredentials", "Response", "AbortController", "AbortSignal", "Clipboard", "Document", "Navigator", "HtmlElement", "HtmlIFrameElement", "HtmlTextAreaElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "File", "FileList", "Event", "Node", "Element", "MediaQueryList", "Notification", "NotificationOptions", "NotificationPermission", "VisibilityState", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaRecorder", "MediaRecorderOptions", "BlobEvent", "HtmlAudioElement", "HtmlMediaElement", "MediaSource", "SourceBuffer", "AudioContext", "AudioContextOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "GainNode", "AudioParam"] }
 
 # Evaluated against the host: the resource compiler only exists on Windows.
 [target.'cfg(windows)'.build-dependencies]

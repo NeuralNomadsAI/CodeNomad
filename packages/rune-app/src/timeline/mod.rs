@@ -1,4 +1,5 @@
 //! The visible conversation owns structure and selection; the reader owns bodies.
+mod backfill;
 #[cfg(test)]
 mod filter_jump_tests;
 mod filters;
@@ -7,6 +8,7 @@ mod navigation;
 mod poll;
 mod preview;
 mod projection;
+mod rail;
 mod reading_line;
 mod reflow;
 pub(crate) mod search;
@@ -14,6 +16,7 @@ pub(crate) mod search_hit;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
+pub(crate) use backfill::{MAX_BACKFILL_PAGES, OlderBackfill};
 pub(crate) use filters::{context_visible, inferred_websearch, reasoning_visible};
 pub(super) use lifecycle::bump_width_probe;
 pub(crate) use lifecycle::{
@@ -29,6 +32,7 @@ pub(crate) use poll::poll;
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(in crate::timeline) use projection::reproject;
+pub(crate) use rail::sync_rail_filters;
 pub(crate) use reading_line::watch as watch_block;
 pub(in crate::timeline) use reflow::apply_width;
 #[cfg(test)]
@@ -51,6 +55,22 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+pub(crate) enum ToolPreview {
+    Subagent {
+        agent: Option<String>,
+        prompt: String,
+        output: String,
+    },
+    Tool {
+        icon_name: String,
+        name: String,
+        detail: Option<String>,
+        files: Vec<String>,
+        body: String,
+        fenced_lang: Option<&'static str>,
+    },
+}
 
 pub(crate) struct Block<'a> {
     pub marker: timeline::Marker<'a>,
@@ -200,7 +220,8 @@ pub(crate) struct Timeline {
     width_probe: WidthProbe,
     markers: Vec<Marker>,
     folded: HashMap<String, String>,
-    folded_tools: HashMap<String, String>,
+    folded_tools: HashMap<String, (String, &'static str)>,
+    rail: rail::Rail,
     filters_changed: bool,
     filter_revision: u64,
     has_raw_markers: bool,
@@ -217,6 +238,7 @@ pub(crate) struct Timeline {
     detached: bool,
     pub(crate) paging: Option<(Sender<()>, crate::transport::HistoryEdge)>,
     pub(crate) page_retry: Option<crate::transport::HistoryEdge>,
+    pub(crate) backfill: OlderBackfill,
     reading_line: reading_line::Blocks,
     previews: preview::Previews,
     search: search::Search,
@@ -225,6 +247,10 @@ pub(crate) struct Timeline {
 impl Timeline {
     pub(crate) fn mark_structure_changed(&mut self) {
         self.changed = true;
+    }
+
+    pub(crate) fn history_viewport_scroll(&self) -> rune_theme_codenomad::timeline::ScrollPosition {
+        self.scroll.get().viewport
     }
 
     pub(crate) fn excerpt_scope(&self) -> Option<u64> {
@@ -310,6 +336,7 @@ impl Timeline {
         self.markers.clear();
         self.folded.clear();
         self.folded_tools.clear();
+        self.rail.reset_kept();
         self.has_raw_markers = false;
         self.resident.clear();
         self.refresh = true;

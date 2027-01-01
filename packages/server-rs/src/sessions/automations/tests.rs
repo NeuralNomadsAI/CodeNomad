@@ -464,10 +464,14 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     let dir = dunce::canonicalize(crate::shared::test_dir("automations-run-now")).unwrap();
-    let dir_str = dir.to_string_lossy().into_owned();
+    // The conversation moved to another project: its automation still runs where it was created.
+    let project = dir.join("now");
+    std::fs::create_dir(&project).unwrap();
+    let dir_str = dir.join("before").to_string_lossy().into_owned();
+    let outside = dir.with_file_name("outside").to_string_lossy().into_owned();
     let wid = uuid::Uuid::new_v4();
 
-    let dir_sess = dir_str.clone();
+    let dir_sess = project.to_string_lossy().into_owned();
     let dir_list = dir_str.clone();
     let dir_get = dir_str.clone();
     let dir_run = dir_str.clone();
@@ -489,9 +493,22 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
             "/api/experimental/automation",
             get(move || {
                 let d = dir_list.clone();
+                let outside = outside.clone();
                 async move {
                     Json(json!({
                         "data": [{
+                            "id": "aut_outside",
+                            "name": "Outside the folders this server may use",
+                            "projectID": "proj_1",
+                            "directory": outside,
+                            "sessionID": "ses_a",
+                            "status": "active",
+                            "trigger": { "type": "every", "every": "5 minutes" },
+                            "tz": "UTC",
+                            "action": { "type": "shell", "command": "echo hi" },
+                            "runCount": 1,
+                            "time": { "created": 1000, "updated": 1000 }
+                        }, {
                             "id": "aut_active",
                             "name": "Periodic",
                             "projectID": "proj_1",
@@ -563,6 +580,7 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
     });
 
     let app = fixture_app(&dir, addr, wid);
+    app.inner.lock().unwrap().workspaces[0].path = project;
 
     let resp_off = list(
         State(app.clone()),
@@ -574,6 +592,8 @@ async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Statu
         serde_json::from_slice(&axum::body::to_bytes(resp_off.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(body_off["status"], "ok");
     assert!(body_off.get("canRunNow").is_none());
+    let listed = body_off["automations"].as_array().unwrap();
+    assert_eq!(listed.iter().map(|row| &row["id"]).collect::<Vec<_>>(), ["aut_active"]);
 
     app.native.set_test_capabilities(crate::opencode::admission::Capabilities {
         reload: true,

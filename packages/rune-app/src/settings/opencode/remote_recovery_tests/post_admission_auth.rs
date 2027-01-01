@@ -138,7 +138,7 @@ fn post_admission_401_403_and_426_transition_remote_state_and_retry_rebootstraps
                 wake,
             },
             render_harness,
-            (920.0, 900.0),
+            (920.0, 1400.0),
             rune::Env::new(false, 1.0),
         );
 
@@ -297,12 +297,15 @@ fn login_start_401_human_required_preserves_remote_admission_while_401_auth_revo
                             MockReply::json(200, json!({"state": "off"}))
                         }
                         ("GET", "/api/backends/a/api/meta") => {
-                            let p = bootstraps.lock().unwrap().pop_front().unwrap();
-                            MockReply::json(
+                            let meta = MockReply::json(
                                 200,
                                 json!({"serverId": "remote-a", "apiContract": 1, "capabilities": []}),
-                            )
-                            .with_proof(p)
+                            );
+                            if req.authority.as_deref() == Some("bootstrap") {
+                                meta.with_proof(bootstraps.lock().unwrap().pop_front().unwrap())
+                            } else {
+                                meta
+                            }
                         }
                         ("GET", "/api/backends/a/api/opencode/update") => {
                             MockReply::json(200, remote_status_body("2.4.2", false, false))
@@ -340,7 +343,7 @@ fn login_start_401_human_required_preserves_remote_admission_while_401_auth_revo
                 wake,
             },
             render_harness,
-            (920.0, 900.0),
+            (920.0, 1400.0),
             rune::Env::new(false, 1.0),
         );
 
@@ -382,7 +385,10 @@ fn login_start_401_human_required_preserves_remote_admission_while_401_auth_revo
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|r| r.path == "/api/backends/a/api/meta")
+                .filter(|r| {
+                    r.path == "/api/backends/a/api/meta"
+                        && r.authority.as_deref() == Some("bootstrap")
+                })
                 .count(),
             1
         );

@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 use super::{
     DISABLED, Failure, INVALID, LIMIT, Manifest, UNAVAILABLE, ZIP_LIMIT, payload, response,
     scripts::{
-        AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, read, save, valid_files, valid_manifest, with_store_lock,
+        AGENTS, MANIFEST, MODULES, Record, is_module_name, is_opencode_file, read, save, valid_files, valid_manifest,
+        with_store_lock,
     },
 };
 use crate::{Shared, auth::Principal, fs_util::paths};
@@ -95,7 +96,7 @@ fn collect_opencode_files(
 ) -> Result<(), Failure> {
     let push_file =
         |path: &FsPath, rel: String, files: &mut BTreeMap<String, String>, total: &mut usize| -> Result<(), Failure> {
-            if !OPENCODE.is_match(&rel) {
+            if !is_opencode_file(&rel) {
                 return Ok(());
             }
             if files.len() >= MODULES {
@@ -230,7 +231,7 @@ pub(super) fn read_dev_folder(scope: &FsPath, raw_path: &str) -> Result<Record, 
         }
         let path = entry.path();
         let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
-        if MODULE.is_match(&name) {
+        if is_module_name(&name) {
             if is_symlink_or_reparse(&meta) || !meta.is_file() {
                 return Err(INVALID);
             }

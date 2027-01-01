@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     }
 
     // Supervised crash-recovery mode: restart at once on exit code 75 (requested restart) and on
-    // unexpected non-zero exit with bounded backoff; exit cleanly on exit code 0 (Quit completely,
+    // unexpected non-zero exit with bounded backoff; exit cleanly on exit code 0 (Stop server,
     // update, sign-out). No Job Object is assigned so independent processes such as the shared
     // OpenCode daemon survive launcher exit.
     let mut backoff = INITIAL_BACKOFF;

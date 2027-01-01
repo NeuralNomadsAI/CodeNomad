@@ -3,7 +3,7 @@ use crate::history::{self, Page};
 use reqwest::Response;
 use serde_json::Value;
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -29,6 +29,50 @@ impl Backend {
             revoked: Arc::default(),
         }
     }
+
+    /// A clone whose first window read proves the history it returns, taken before that read.
+    pub(crate) fn proving(&self) -> Self {
+        let mut proving = self.clone();
+        self.history_fence().prove(&mut proving, Default::default());
+        proving
+    }
+
+    /// What the read which made this backend proved of its history, while nothing outdated it.
+    pub fn read_proof(&self) -> Option<(HistoryFence, String)> {
+        let proof = self.client.read_proof().filter(|proof| {
+            proof.workspace == self.workspace
+                && proof.session == self.session
+                && proof.directory == self.session_directory
+        })?;
+        let [location, history, transport, moved] = proof.asked;
+        let fence = HistoryFence {
+            backend: self.clone(),
+            location,
+            history,
+            transport,
+            moved,
+            revoked: Arc::default(),
+        };
+        fence
+            .is_current()
+            .then_some((fence, proof.stamp.get()?.clone()))
+    }
+}
+
+/// The history identity a read gave for one conversation, and the revisions it was asked under.
+pub(crate) struct ReadProof {
+    workspace: String,
+    session: String,
+    directory: Option<String>,
+    asked: [u64; 4],
+    stamp: OnceLock<String>,
+}
+
+impl ReadProof {
+    /// Where the identity goes, while no response gave it.
+    pub(crate) fn awaited(&self) -> Option<&OnceLock<String>> {
+        self.stamp.get().is_none().then_some(&self.stamp)
+    }
 }
 
 #[derive(Clone)]
@@ -48,6 +92,17 @@ impl std::fmt::Debug for HistoryFence {
 }
 
 impl HistoryFence {
+    /// Has `bound` carry the history identity `stamp`, read under this fence.
+    pub(crate) fn prove(&self, bound: &mut Backend, stamp: OnceLock<String>) {
+        bound.client.set_read_proof(ReadProof {
+            workspace: bound.workspace.clone(),
+            session: bound.session.clone(),
+            directory: bound.session_directory.clone(),
+            asked: [self.location, self.history, self.transport, self.moved],
+            stamp,
+        });
+    }
+
     pub(crate) fn subscribe(&self) -> crate::Receiver<()> {
         self.backend.client.sse_hub().subscribe_fence()
     }

@@ -121,7 +121,6 @@ impl Speech {
         self.owner = None;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn stop_test_for_engine_change(&mut self, engine: device::DeviceEngine) -> bool {
         if !self.device.can_select(engine) {
             return false;
@@ -130,7 +129,6 @@ impl Speech {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn select_device_engine(&mut self, engine: device::DeviceEngine, wake: &Waker) {
         if self.stop_test_for_engine_change(engine) {
             self.device.select(engine, wake);
@@ -189,6 +187,42 @@ impl Speech {
             ),
             None => self.voice = Default::default(),
         }
+    }
+
+    pub fn poll_without_server(&mut self, wake: &Waker, active: bool) -> bool {
+        if !active {
+            self.close();
+            return false;
+        }
+        self.wake = Some(wake.clone());
+        let mut changed = false;
+        if self.owner.is_some()
+            || self.cached_caps.is_some()
+            || self.cap_flight.is_some()
+            || self.cap_state != CapState::Idle
+            || self.cap_error
+        {
+            self.owner = None;
+            self.binding_epoch = None;
+            self.cancel_cap_flight();
+            self.cached_caps = None;
+            self.cap_state = CapState::Idle;
+            self.cap_error = false;
+            self.cap_seen_key = None;
+            self.cap_drop_gen = None;
+            self.voice = Default::default();
+            self.device_follows_save = None;
+            self.sound.leave();
+            self.stop_test_input();
+            self.open_picker = None;
+            if !self.reads_with_system() {
+                self.stop_test_playback();
+            }
+            changed = true;
+        }
+        changed |= self.device.poll(wake, active);
+        changed |= self.poll_tests(None, wake);
+        changed
     }
 
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &Waker, active: bool) -> bool {
@@ -257,7 +291,7 @@ impl Speech {
         }
 
         if active {
-            changed |= self.poll_tests(prefs, wake);
+            changed |= self.poll_tests(Some(prefs), wake);
         } else if !matches!(self.test_input, TestInputPhase::Idle)
             || !matches!(self.test_playback, TestPlaybackPhase::Idle)
         {
@@ -275,7 +309,6 @@ impl Speech {
             }
             match self.device_follows_save.take() {
                 Some(Card::Playback) => crate::platform::speech::system_voice::choose(false),
-                #[cfg(not(target_arch = "wasm32"))]
                 Some(Card::Dictation) => {
                     self.select_device_engine(device::DeviceEngine::Api, wake);
                 }

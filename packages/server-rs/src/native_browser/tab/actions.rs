@@ -10,6 +10,7 @@ use super::{
     MANUAL_ATTACHMENT, MAX_FILE_BYTES, NO_TAB, Page, Tab, URL_GUIDANCE, check_state, failure, key_refusal, matches_url,
     tab_id,
 };
+use crate::push::transport::is_globally_routable_ip;
 
 const MAX_WAIT_MS: u64 = 30_000;
 const PAGE_WAIT_MS: u64 = 15_000;
@@ -208,9 +209,7 @@ impl Tab<'_> {
                 ("click", _) => "Use click({tabID, ref}) for one left click.",
                 ("press", _) => PRESS_GUIDANCE,
                 ("snapshot", _) => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
-                ("screenshot", _) => {
-                    "On Windows Rune, use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page."
-                }
+                ("screenshot", _) => "Use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page.",
                 _ => "Omit this option; see the browser skill for the action's inputs.",
             };
             return unavailable(&format!("browser.{kind} with {key}"), hint);
@@ -260,29 +259,40 @@ impl Tab<'_> {
         outcome
     }
 
-    /// `tabs.open` goes to `open_window`: a child window of the page there, else that tab's own page.
+    /// `tabs.open` goes to `open_window`.
     async fn open(&mut self, input: &Value, owners: &[String]) -> Value {
-        let action = &input["action"];
-        let focus = match action.get("focus") {
-            None | Some(Value::Null) => true,
-            Some(Value::Bool(focus)) => *focus,
-            Some(_) => return failure("operation_failed", "focus must be a boolean."),
-        };
         let Some(window) = self.open_window else {
             return map_error(
                 "tabs.open",
                 "Could not verify the session's preview owner. Reconnect its project and retry.",
             );
         };
-        let found = self.pages.iter().position(|p| p.opener.is_none() && p.window == window);
+        self.open_on(window, input, owners).await
+    }
+
+    /// Opens on `window` and no other: a child window of the page there, else that tab's own page.
+    pub(in crate::native_browser) async fn open_on(&mut self, window: Uuid, input: &Value, owners: &[String]) -> Value {
+        let action = &input["action"];
+        let focus = match action.get("focus") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(focus)) => *focus,
+            Some(_) => return failure("operation_failed", "focus must be a boolean."),
+        };
+        let found = self.pages.iter().position(|p| p.opener.is_none() && p.window == Some(window));
         let at = found.unwrap_or_else(|| {
             let mut page = Page::new(self.session, self.holds);
-            page.window = window;
+            page.window = Some(window);
             self.pages.insert(0, page);
             0
         });
         let page = &mut self.pages[at];
-        if page.target.is_some() && page.details["popupCapable"] == true && !reveals("tabs.open", action) {
+        let mut child = page.target.is_some() && page.details["popupCapable"] == true && !reveals("tabs.open", action);
+        // A child window loads on the computer showing the page, where the project's own addresses lead
+        // elsewhere: those open on the main page, through its relay.
+        if child && page.details["remote"] == true {
+            child = public_address(action["url"].as_str().unwrap_or_default()).await;
+        }
+        if child {
             let mut open = match command("tabs.open", action, &Value::Null) {
                 Ok(command) => command,
                 Err(err) => return err,
@@ -579,4 +589,15 @@ impl Page<'_> {
             }
         }
     }
+}
+
+/// Every address of the host is public, so any computer reaches the same site. An unresolved name is
+/// taken as the project's. An address literal answers without DNS.
+async fn public_address(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else { return false };
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else { return false };
+    let lookup = tokio::net::lookup_host((host.trim_matches(['[', ']']), port));
+    let Ok(Ok(addresses)) = tokio::time::timeout(Duration::from_secs(3), lookup).await else { return false };
+    let mut addresses = addresses.peekable();
+    addresses.peek().is_some() && addresses.all(|address| is_globally_routable_ip(address.ip()))
 }

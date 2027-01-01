@@ -1,6 +1,12 @@
 use super::{ExternalLink, Preferences};
 use crate::{platform, strings::t};
-use codenomad_client::{Receiver, Sender, TryRecvError, bounded, settings::info::metadata};
+use codenomad_client::{
+    Receiver, Sender, TryRecvError, bounded,
+    settings::{
+        info::{metadata, metadata_across_restart},
+        server_admin::{self as server_admin_client, INSTALL_TIMEOUT},
+    },
+};
 use rune::{El, Waker};
 #[cfg(any(target_arch = "wasm32", mobile, test))]
 use rune_theme_codenomad::layout;
@@ -26,11 +32,77 @@ mod update_tests;
 
 const FEEDS: [&str; 3] = ["stable", "preview", "alpha"];
 
+fn read_meta(
+    backend: &crate::backend::Backend,
+    wake: &Waker,
+    restarting: bool,
+    expected: Option<String>,
+    restart_start_id: Option<Value>,
+) -> (Sender<()>, Receiver<Result<Value, &'static str>>) {
+    let (cancel, cancelled) = bounded(1);
+    let (out, reply) = bounded(1);
+    let (backend, wake) = (backend.clone(), wake.clone());
+    platform::spawn(async move {
+        let read = async {
+            if restarting
+                && expected.is_none()
+                && let Some(before) = restart_start_id.as_ref()
+            {
+                return server_admin_client::wait_for_restart(&backend, before)
+                    .await
+                    .map_err(|lost| {
+                        if lost {
+                            "remoteBrowse.unreachable"
+                        } else {
+                            "settings.info.actions.failed"
+                        }
+                    });
+            }
+            let mut delay = 2;
+            let mut unchanged = std::time::Duration::ZERO;
+            loop {
+                if !restarting {
+                    return metadata(&backend)
+                        .await
+                        .map_err(|_| "settings.info.connectivity.loadFailed");
+                }
+                if let Ok(meta) = metadata_across_restart(&backend).await {
+                    if expected
+                        .as_ref()
+                        .is_none_or(|version| meta["serverVersion"] == *version)
+                    {
+                        return Ok(meta);
+                    }
+                    // A lost receipt can precede a long download. Only count answers
+                    // from an idle host before offering a manual retry.
+                    if meta["updateInProgress"] == true {
+                        unchanged = std::time::Duration::ZERO;
+                    } else if unchanged >= INSTALL_TIMEOUT {
+                        return Err("settings.info.connectivity.loadFailed");
+                    } else {
+                        unchanged += std::time::Duration::from_secs(delay);
+                    }
+                } else {
+                    unchanged = std::time::Duration::ZERO;
+                }
+                platform::sleep(std::time::Duration::from_secs(delay)).await;
+                delay = (delay * 2).min(16);
+            }
+        };
+        if let Some(value) = platform::reads::cancellable(&cancelled, read).await
+            && out.send(value).await.is_ok()
+        {
+            wake();
+        }
+    });
+    (cancel, reply)
+}
+
 #[derive(Default)]
 pub(super) struct Info {
     owner: Option<String>,
     value: Option<Value>,
-    flight: Option<(Sender<()>, Receiver<Option<Value>>)>,
+    flight: Option<(Sender<()>, Receiver<Result<Value, &'static str>>)>,
     failed: bool,
     refresh: bool,
     feed_unconfirmed: bool,
@@ -126,24 +198,22 @@ impl Info {
             self.refresh = true;
         }
         changed |= self.diagnostics.poll(backend, wake);
-        let local_meta = self.current(prefs).cloned();
-        changed |= self
-            .server_admin
-            .poll(prefs, servers_support, wake, local_meta.as_ref());
-        if self.server_admin.take_local_refresh() {
-            self.refresh = true;
-            changed = true;
-        }
-        if let Some((_, reply)) = &self.flight {
-            let value = match reply.try_recv() {
-                Ok(value) => value,
-                Err(TryRecvError::Closed) => None,
-                Err(TryRecvError::Empty) => return changed,
-            };
+        // Consume a completed read before polling the controls. An idle browser
+        // may have no further frame in which to check that computer's offer.
+        if let Some((_, reply)) = &self.flight
+            && let result @ (Ok(_) | Err(TryRecvError::Closed)) = reply.try_recv()
+        {
+            let outcome = result.unwrap_or(Err("settings.info.connectivity.loadFailed"));
             self.flight = None;
-            self.failed = value.is_none();
-            if let Some(value) = value {
-                self.server_admin.server_answered();
+            self.failed = matches!(
+                outcome,
+                Err("settings.info.connectivity.loadFailed" | "remoteBrowse.unreachable")
+            );
+            if self.server_admin.is_local() {
+                self.server_admin
+                    .metadata_finished(outcome.as_ref().err().copied());
+            }
+            if let Ok(value) = outcome {
                 self.feed_unconfirmed = !has_reported_feed(&value)
                     && (value.get("updateFeed").is_some()
                         || self.feed_unconfirmed
@@ -152,32 +222,39 @@ impl Info {
             }
             changed = true;
         }
-        if prefs.update_feed_pending() {
+        let local_meta = self.current(prefs).cloned();
+        changed |= self
+            .server_admin
+            .poll(prefs, servers_support, wake, local_meta.as_ref());
+        if self.server_admin.take_local_refresh() {
+            if self.server_admin.awaiting_restart {
+                self.flight = None;
+            }
+            self.refresh = true;
+            changed = true;
+        }
+        if self.flight.is_some() || prefs.update_feed_pending() {
             return changed;
         }
         if let Some(backend) = backend
             && std::mem::take(&mut self.refresh)
         {
-            let (cancel, cancelled) = bounded(1);
-            let (out, reply) = bounded(1);
-            self.flight = Some((cancel, reply));
-            let (backend, wake) = (backend.clone(), wake.clone());
-            platform::spawn(async move {
-                if let Some(result) =
-                    platform::reads::cancellable(&cancelled, metadata(&backend)).await
-                    && out.send(result.ok()).await.is_ok()
-                {
-                    wake();
-                }
-            });
+            let restarting = self.server_admin.is_local() && self.server_admin.awaiting_restart;
+            self.flight = Some(read_meta(
+                backend,
+                wake,
+                restarting,
+                self.server_admin.expected_version.clone(),
+                self.server_admin.restart_start_id.clone(),
+            ));
             changed = true;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let start_check = |feed| platform::updater::check_async(feed, wake.clone());
-            // Store and iOS installs update outside the app: only direct mobile APKs attach an installer.
+            // Play Store builds update outside the app; direct Android APKs and iOS check GitHub.
             let mobile_updates_disabled =
-                cfg!(mobile) && !platform::updater::supported_for_current_install();
+                cfg!(target_os = "android") && !platform::updater::supported_for_current_install();
             let enabled = !cfg!(test)
                 && !mobile_updates_disabled
                 && !rune_theme_codenomad::shell::is_headless();

@@ -420,3 +420,86 @@ async fn whitespace_query_starts_after_unstaged_numstat_and_fails_open() {
     assert!(err.is_err());
     assert!(!ws_called.load(Ordering::SeqCst));
 }
+
+#[test]
+fn git_relative_cow_borrows_clean_paths_and_matches_git_relative() {
+    use crate::fs_util::{git_relative, git_relative_cow};
+    use std::borrow::Cow;
+
+    assert!(matches!(git_relative_cow("src/main.rs").unwrap(), Cow::Borrowed("src/main.rs")));
+    assert!(matches!(git_relative_cow("./src/main.rs").unwrap(), Cow::Borrowed("src/main.rs")));
+    for bad in ["", "..", ".git/config", "/abs"] {
+        assert_eq!(git_relative_cow(bad).is_err(), git_relative(bad).is_err(), "expected error parity for {bad:?}");
+        assert!(git_relative_cow(bad).is_err(), "expected error for {bad:?}");
+    }
+    #[cfg(windows)]
+    assert!(matches!(git_relative_cow(r"src\main.rs").unwrap(), Cow::Owned(s) if s == "src/main.rs"));
+}
+
+#[test]
+fn mime_matches_all_extensions_case_insensitively() {
+    for (path, expected) in [
+        ("a.PNG", Some("image/png")),
+        ("a.JpG", Some("image/jpeg")),
+        ("a.JPEG", Some("image/jpeg")),
+        ("a.Gif", Some("image/gif")),
+        ("a.WebP", Some("image/webp")),
+        ("a.AVIF", Some("image/avif")),
+        ("a.Bmp", Some("image/bmp")),
+        ("a.ICO", Some("image/x-icon")),
+        ("a.Svg", Some("image/svg+xml")),
+        ("png", Some("image/png")),
+        ("file.rs", None),
+        ("", None),
+    ] {
+        assert_eq!(super::mime(path), expected, "mime({path:?})");
+    }
+}
+
+#[test]
+fn preview_sides_preserves_utf8_lossy_and_binary_detection() {
+    use super::super::preview::{Side, sides};
+    use serde_json::json;
+
+    let mut text = json!({"before": "", "after": "", "isBinary": false});
+    sides(
+        &mut text,
+        None,
+        Some(Side { bytes: b"hello".to_vec(), special: false }),
+        Some(Side { bytes: b"world".to_vec(), special: false }),
+    );
+    assert_eq!(text["isBinary"], false);
+    assert_eq!(text["before"], "hello");
+    assert_eq!(text["after"], "world");
+
+    let mut lossy = json!({"before": "", "after": "", "isBinary": false});
+    sides(
+        &mut lossy,
+        None,
+        Some(Side { bytes: b"a\xffb".to_vec(), special: false }),
+        Some(Side { bytes: Vec::new(), special: false }),
+    );
+    assert_eq!(lossy["isBinary"], false);
+    assert_eq!(lossy["before"], "a\u{FFFD}b");
+    assert_eq!(lossy["after"], "");
+
+    let mut binary = json!({"before": "", "after": "", "isBinary": false});
+    sides(
+        &mut binary,
+        None,
+        Some(Side { bytes: b"a\0b".to_vec(), special: false }),
+        Some(Side { bytes: b"text".to_vec(), special: false }),
+    );
+    assert_eq!(binary["isBinary"], true);
+
+    let mut special = json!({"before": "", "after": "", "isBinary": false});
+    sides(
+        &mut special,
+        None,
+        Some(Side { bytes: b"link-target".to_vec(), special: true }),
+        Some(Side { bytes: b"bin\0data".to_vec(), special: false }),
+    );
+    assert_eq!(special["isBinary"], false);
+    assert_eq!(special["before"], "link-target");
+    assert_eq!(special["after"], "");
+}

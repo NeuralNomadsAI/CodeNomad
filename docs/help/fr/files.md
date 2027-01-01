@@ -11,6 +11,8 @@ Pour lire un autre worktree, sélectionnez-le sous **Worktree à consulter**. La
 
 Les fichiers et les dossiers ont des actions comme **Copier le chemin**. Dans l’application de bureau, pour un projet de cet ordinateur, vous pouvez aussi les ouvrir avec votre système.
 
+Pour un fichier distant, choisissez **Ouvrir une copie**. Sur ordinateur, la copie va dans **Téléchargements/CodeNomad**. Sur téléphone, le menu de partage s’ouvre. Dans un navigateur, choisissez **Télécharger une copie**. Vos modifications sur la copie laissent l’original intact.
+
 ### Détails sur la liste des fichiers {#file-list-details}
 
 - Les changements faits sur le disque apparaissent d’eux-mêmes dans les dossiers ouverts, au plus toutes les cinq secondes. **Actualiser** vérifie tout de suite.
@@ -40,13 +42,16 @@ Si le fichier a changé sur le disque entre-temps, CodeNomad demande avant de l�
 
 | Fichier | Ce que vous voyez |
 | --- | --- |
-| Markdown | Une page mise en forme. Les liens vers d’autres fichiers s’ouvrent dans le lecteur, les liens web dans votre navigateur. |
-| HTML | Sur ordinateur et dans un navigateur, une page affichée hors ligne : elle ne charge aucun autre fichier et ses liens n’en sortent pas. |
+| Markdown | Une page mise en forme. Vous pouvez [choisir où ouvrir les liens](browser-sidecars.md#links) comme dans une conversation. |
+| HTML | Une page affichée hors ligne. Elle ne charge aucun autre fichier. Seuls les liens internes à la page fonctionnent. |
 | Mermaid | Un diagramme, avec les [mêmes limites que dans les réponses](conversations.md#mermaid). |
 | Image | **+** et **-** zooment, faites glisser pour déplacer, **Ajuster à la fenêtre** réinitialise. |
+| Vidéo | Ouvrez le fichier depuis une réponse ou la liste des fichiers. Choisissez **Lire**, déplacez le curseur ou coupez le son. Les formats pris en charge dépendent de votre appareil. |
 | Autre fichier binaire | Pas d’aperçu. |
 
-Les fichiers de plus de 5 Mio ne peuvent pas être affichés.
+Les vidéos se chargent au fil de la lecture, même depuis un autre ordinateur. Après une coupure, si la vidéo est inchangée, vous la retrouvez en pause au même endroit. Les autres aperçus sont limités à 5 Mio.
+
+Si la lecture échoue, choisissez **Actualiser** ou, pour un fichier local, **Ouvrir avec l'application par défaut**. Sous Linux, l’application utilise GStreamer. Pour lire un MP4 en H.264 et AAC sous Ubuntu, installez `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` et `gstreamer1.0-libav`.
 
 ## Vérifier et valider les changements {#stage-commit}
 

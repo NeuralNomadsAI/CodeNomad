@@ -16,6 +16,10 @@ Pour obtenir un onglet vide, choisissez **+** ou appuyez sur Ctrl+N (Cmd+N sur m
 
 Quand vous choisissez un serveur sous **Parcourir**, vous voyez ses dossiers, pas ceux de votre appareil. Voir [Ouvrir un projet distant dans un onglet](remote-access.md#remote-project-tabs). **Cloner un dépôt** et **Onglet temporaire** agissent alors aussi sur ce serveur.
 
+### Retrouver une conversation déplacée {#moved-conversation}
+
+Si un agent déplace la conversation vers un projet déjà ouvert ou l’un de ses worktrees, choisissez **Ouvrir la conversation** pour la reprendre dans l’onglet de ce projet. Si vous voyez **Parcourir les dossiers**, ouvrez le dossier de destination lui-même, puis sélectionnez la conversation. Votre brouillon et ses pièces jointes restent dans l’onglet d’origine.
+
 ### Cloner un dépôt {#clone-repository}
 
 Saisissez l’**URL du dépôt**, vérifiez le **Dossier de destination** que CodeNomad propose, puis choisissez **Cloner**.

@@ -25,7 +25,7 @@ CodeNomad bir oluşturmayı doğrulayamazsa yeniden denemeden önce **Durumu den
 Liste en yeni Görevleri önce gösterir; birini bulmak için **Görevleri filtrele** alanını kullanın. İşlerini görmek için bir Göreve tıklayın. Görev seçiliyken:
 
 - **Özet**, neyin başarıldığını, engelleri ve koordinatörün son raporunu gösterir.
-- Özetin üstündeki **Düğüm görünümü**, işleri bir grafik olarak çizer; her biri bağlı olduğu işlerin altındadır. Okumak için bir işe tıklayın.
+- Özetin üstündeki **Düğüm görünümü**, görevi, işleri, döngüleri ve alt görevleri kaydırılıp yakınlaştırılabilen bir grafikte gösterir (sürükleme, Shift+sürükle ile **Alan yakınlaştır**, **Grafiği sığdır**). Üst çubukta **Mermaid kopyala** ve **SVG dışa aktar** bulunur. Çok turlu döngüler **Daraltılmış** ve **Genişletilmiş** arasında geçer; alt görevler yerinde genişletilir veya gezinme yoluyla açılır. Bir düğüme tıklamak yan veya alt inceleyicide durum, karar, profil ve tam atama iletisini açar, gelecek adımları (başlık, özet ve rol) düzenlemenizi veya koordinatöre kısa bir talimat göndermenizi sağlar; Enter veya çift tıklama işin tam sayfasını açar.
 - **Konuşmayı aç** koordinatörü gösterir. Oradan ona yazabilirsiniz.
 - Bir iş için **Görevin konuşmasını aç** seçeneğini seçin.
 
@@ -70,11 +70,11 @@ Bir Görevi sonradan değiştirmek için **Diğer eylemler → Seçili görevi d
 
 ### Ajanları ve modelleri seçin {#agents-models}
 
-Her rolün **Ajan**, **Model** ve **Düşünme** düzeyini ayarlamak için **Ajanlar ve modeller** bölümünü açın.
+Her rolün **Ajan**, **Model** ve **Düşünme** düzeyini ayarlamak için **Ajanlar ve modeller** bölümünü açın. Başlığı etkin seçimi gösterir ve düzenlerken kaydetme işlemi güncelleyecekse `mevcut → yeni` biçiminde görünür.
 
-- Varsayılanlarınızı **Ayarlar → Görevler** bölümünde **Tüm görevler** veya tek bir rehber için belirleyin. Yeni Görevlere uygulanırlar.
-- Koordinatörün seçimi, konuşması oluşturulduğunda uygulanır. Sonradan değiştirmek için o konuşmanın seçicilerini kullanın.
-- **İki modeli karşılaştır** iki farklı model gerektirir. Kör hakem, başka birini seçmezseniz koordinatörün modelini kullanır.
+- Varsayılanlarınızı **Ayarlar → Görevler** bölümünde **Genel** veya tek bir rehber için belirleyin. **Devral** üzerindeki alanlar önce rehberi, sonra **Genel** ayarını izler; çözümlenen değerleri bu Göreve kopyalamak için **Seçimleri sabitle** düğmesini seçin.
+- Düzenlenen bir Görevi kaydetmek gelecek görevleri günceller ve koordinatörün kendine özel bir konuşması varsa boşta olduğunda bu konuşmayı da günceller. Paylaşılan konuşma kendi seçimini korur.
+- **İki modeli karşılaştır** iki farklı model gerektirir; **Model A** ve **Model B** genel modeli devralmaz. Kör hakem, başka birini seçmezseniz koordinatörün modelini kullanır.
 
 ### Yapılandırmayı kaydedin {#saved-briefs}
 

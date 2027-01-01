@@ -5,15 +5,17 @@ A conversation is where you ask an agent for something and follow its work. It b
 ## Start or reopen a conversation {#navigate-conversations}
 
 - To start one, choose **New session**. It begins with your default agent and permissions.
-- To reopen one, select it under **Sessions**. If the list is long, use **Search sessions…**.
+- To reopen one, select it under **Sessions**. If the list is long, use **Search sessions…**. When you switch back, you return to where you were reading.
 
-A conversation you do not see may belong to another folder or worktree, or be [archived](#archive).
+When a Mission or another device starts a conversation in this folder, it appears in the list automatically. A missing conversation may belong to another folder or worktree, or be [archived](#archive).
+
+With **Restore previous state** on, the desktop and mobile apps reopen the conversation at your saved reading position. If the message is gone, you return to the latest messages.
 
 ## Write and attach {#drafts-attachments}
 
 Write in the message field and press Enter to send. Use Shift+Enter for a new line. Your draft stays with its conversation when you switch.
 
-- **Files and images from this device**: paste them, drop them, or choose **More actions → Attach file…**. Up to 10 files and 20 MiB in total.
+- **Files and images from this device**: paste them, drop them on the message field (also in a browser), or choose **More actions → Attach file…**. Up to 10 files and 20 MiB in total.
 - **Files of the project**: type `@` and part of the name. Add `#10-25` to attach only those lines.
 - **An agent or a skill**: type `@` and its name.
 - **Part of a message**: select the text, right-click, then choose **Add as quote** or **Add as code**.
@@ -22,7 +24,7 @@ Check the attachments above your text before sending. If a file is refused, a no
 
 ### Details about drafts and files {#draft-details}
 
-- Drafts stay on this device. With **Restore previous state** on, the desktop app also brings back their files and images after a restart.
+- Drafts stay on this device. With **Restore previous state** on, their files and images also come back after you restart the app or reload the browser tab.
 - `@` also finds the images, audio and video already attached to the draft and inserts a marker such as `[Image #1]`, so you can say which one you mean.
 - After `@file#10-25`, **Tab** completes the name only and **Shift+Enter** inserts the path without the text. A file can be read up to 5 MiB.
 - Click **Enlarge image** to zoom in on an image. The arrow keys show the next one and **Esc** closes it.
@@ -30,7 +32,7 @@ Check the attachments above your text before sending. If a file is refused, a no
 
 ## Change the agent, model or thinking {#agent-model-thinking}
 
-Use the selectors below the message field. You can change them at any time: the choice applies from your next message, and the conversation continues with its history.
+Use the selectors below the message field, even in a folder with no conversations yet. You can change them at any time: before your first message they apply to the new conversation, and inside a conversation they apply from your next message while keeping its history.
 
 - **Agent**: how it works. Plan and Build, for example, are agents.
 - **Model**: only the models you kept visible in [Providers](providers.md#models) appear.
@@ -44,7 +46,7 @@ To have it handled after the current work instead, choose **More actions → Que
 
 While a message waits, you can copy, edit or remove it, or change it from one to the other.
 
-To stop the agent, press Esc twice or choose **Stop session**. What it already did stays done.
+To stop the agent, press Esc twice or choose **Stop session**. What it already did stays done. If a message still shows as **Steering**, the agent then moves on to it.
 
 ## Undo, redo or fork {#fork-errors}
 
@@ -112,7 +114,9 @@ To free an agent that is waiting for a long command, press Ctrl+B (Cmd+B on macO
 
 ## Open the files an agent mentions {#open-files-from-replies}
 
-Click a file name in a reply to read it beside the conversation. In the desktop app, Ctrl+click (Cmd+click on macOS) opens it with your system instead, for a project on this computer. So do folders and files that CodeNomad cannot show. For a project on another server, or in a browser, a file outside the project is read there too, read-only.
+Click a file in a reply to read it in CodeNomad. Files outside the project are read-only. The desktop app uses your system for local folders and files it cannot display.
+
+[Opening outside CodeNomad](browser-sidecars.md#links) uses the original local file. For a remote file, only the external action makes a copy: in **Downloads/CodeNomad** on desktop, through the share sheet on a phone, or, in a browser, with **Download a copy** from the link's menu. Editing the copy leaves the original unchanged.
 
 ## Organize your conversations {#organize}
 
@@ -127,7 +131,7 @@ An agent can hand part of its work to a subagent, which gets its own conversatio
 
 To clear many badges, drag across them with the mouse, or right-click a chevron and choose **Mark as read**.
 
-You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Name** or **Worktree**. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
+You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Created**, **Name** or **Worktree**. The chosen sort stays active after you close the filter bar. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
 
 Subsessions open in the list when they start working. To keep them closed, turn off **Automatically expand subsessions** in **Settings → General**.
 
@@ -150,6 +154,8 @@ Choose **Import a conversation…** in the command palette, then the exported fi
 ## What messages show {#message-display}
 
 Replies show formatted text, code, diffs, images and mathematics. Reasoning and tools show how long they took. To see more or less detail, use **Message content**: it hides, it never deletes. Its **Everything** preset adds the tokens and cost of each reply.
+
+Select a thinking or tool row to expand it; grouped thinking rows show total duration and step count. On desktop, hovering or focusing a tool row replaces its status and duration with its action buttons (a running tool keeps its background action visible). On touchscreens, narrow screens, or when a panel floats, tap **⋯** at the end of the row for actions while keeping status and duration visible. On compact screens, completed and running tool rows show only their icon and duration; error and pending rows keep their label.
 
 ### Diagrams {#mermaid}
 

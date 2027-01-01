@@ -1,10 +1,12 @@
 use super::web_departure::Departure;
 use super::{
     ClearOutcome, FILE_DRAFT_BYTES, MAX_BYTES, OUTLINE_BYTES, PREVIEW_HISTORY_BYTES, RestoreMode,
-    Result,
+    Result, WebDepartStorage,
 };
 use crate::backend::Backend;
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+
+mod draft_blobs;
 
 // A document keeps its publisher through reconnects. A duplicated tab gets a new
 // one even when the browser copies sessionStorage from the opener.
@@ -56,9 +58,20 @@ pub struct Store {
     mission_seen_retry: std::rc::Rc<std::cell::RefCell<crate::mission_seen::PendingSeen>>,
 }
 struct SessionStorage<'a>(&'a web_sys::Storage);
-impl super::WebDepartStorage for SessionStorage<'_> {
+impl WebDepartStorage for SessionStorage<'_> {
     fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), ()> {
-        self.0.set_item(key, value).map_err(|_| ())
+        if let Err(error) = self.0.set_item(key, value) {
+            // Give drafts and startup state priority over reading positions.
+            let quota = js_sys::Reflect::get(&error, &"name".into())
+                .is_ok_and(|name| name == "QuotaExceededError");
+            let places = Store::READING_PLACES;
+            if !quota || self.0.get_item(places).map_err(|_| ())?.is_none() {
+                return Err(());
+            }
+            self.remove_item(places)?;
+            self.0.set_item(key, value).map_err(|_| ())?;
+        }
+        Ok(())
     }
     fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()> {
         self.0.remove_item(key).map_err(|_| ())
@@ -76,6 +89,7 @@ struct BrowserStage {
     frozen: std::cell::Cell<bool>,
     generation: std::cell::Cell<u64>,
     staged_seq: std::cell::Cell<u64>,
+    blob_failed: std::cell::Cell<bool>,
     departing: std::cell::Cell<bool>,
     openings: std::cell::RefCell<Option<crate::platform::opening::Openings>>,
 }
@@ -219,6 +233,7 @@ impl Store {
     const KEY: &'static str = "codenomad.rune.alpha.client-state.v1";
     const FILE_DRAFTS: &'static str = "codenomad.rune.alpha.workspace-file-drafts.v1";
     const OUTLINES: &'static str = "codenomad.rune.alpha.outlines.v1";
+    const READING_PLACES: &'static str = "codenomad.rune.reading-places.v1";
     const PREVIEW_HISTORY: &'static str = "codenomad.previewHistory.v1";
     const RELEASED: &'static str = "codenomad.rune.alpha.records-released";
     const RESTORE_DISABLED: &'static str = "codenomad.rune.alpha.restore-disabled";
@@ -245,6 +260,7 @@ impl Store {
             frozen: std::cell::Cell::new(false),
             generation: std::cell::Cell::new(0),
             staged_seq: std::cell::Cell::new(0),
+            blob_failed: Default::default(),
             departing: Default::default(),
             openings: Default::default(),
         });
@@ -315,6 +331,7 @@ impl Store {
             released: Self::RELEASED,
             file_drafts: Self::FILE_DRAFTS,
             outlines: Self::OUTLINES,
+            reading_places: Self::READING_PLACES,
             preview_history: Self::PREVIEW_HISTORY,
             restore_disabled: Self::RESTORE_DISABLED,
         }
@@ -338,10 +355,14 @@ impl Store {
                 pending_file_drafts: &mut pending,
             },
         );
+        let purged = !enabled || self.staged.restore.get() == RestoreMode::Disabled;
         self.staged.restore.set(restore);
         self.staged.snapshot_suppressed.set(suppressed);
         if result.is_ok() {
             self.staged.bump_generation();
+            if purged {
+                self.forget_draft_blobs();
+            }
         }
         self.staged.frozen.set(false);
         result
@@ -354,6 +375,7 @@ impl Store {
         let outcome = self.remove_startup_keys();
         if outcome.state_ok {
             self.staged.snapshot_suppressed.set(true);
+            self.forget_draft_blobs();
         }
         self.staged.frozen.set(false);
         Ok(outcome)
@@ -381,12 +403,29 @@ impl Store {
         if bytes.len() > FILE_DRAFT_BYTES {
             return Err("file draft store too large".into());
         }
-        self.storage
+        SessionStorage(&self.storage)
             .set_item(Self::FILE_DRAFTS, std::str::from_utf8(bytes)?)
             .map_err(|_| "file draft write failed")?;
         self.staged.pending_file_drafts.borrow_mut().take();
         Ok(())
     }
+    pub(crate) fn reading_places(&self) -> Option<String> {
+        self.storage.get_item(Self::READING_PLACES).ok().flatten()
+    }
+
+    pub(crate) fn save_reading_places(&self, bytes: &[u8]) {
+        if self.staged.admit().is_none() || self.staged.departing.get() {
+            return;
+        }
+        let places = std::str::from_utf8(bytes).ok().filter(|v| *v != "[]");
+        if self.reading_places().as_deref() == places {
+            return;
+        }
+        if places.is_none_or(|v| self.storage.set_item(Self::READING_PLACES, v).is_err()) {
+            let _ = self.storage.remove_item(Self::READING_PLACES);
+        }
+    }
+
     pub async fn load_outlines(&self) -> Result<Option<Vec<u8>>> {
         let raw = self
             .storage
@@ -479,28 +518,6 @@ impl Store {
     #[cfg(test)]
     pub async fn save_outlines(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save_outlines(bytes).await
-    }
-    pub fn start_save(
-        &self,
-        bytes: Vec<u8>,
-    ) -> impl std::future::Future<Output = Result<bool>> + 'static {
-        let generation = self.staged.admit();
-        let seq = self.staged.staged_seq.get();
-        let store = self.clone();
-        async move {
-            let generation = generation.ok_or("snapshot store unavailable")?;
-            if !store.staged.allows(generation)
-                || store.staged.staged_seq.get() != seq
-                || store.staged.payload.borrow().0 != bytes
-            {
-                return Ok(false);
-            }
-            store.save_now(&bytes).map(|()| true)
-        }
-    }
-    #[cfg(test)]
-    pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
-        self.start_save(bytes).await.map(drop)
     }
     pub(crate) fn stage_seq(&self) -> u64 {
         self.staged.staged_seq.get()

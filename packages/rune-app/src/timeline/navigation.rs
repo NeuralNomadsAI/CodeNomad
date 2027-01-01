@@ -35,7 +35,6 @@ pub(super) struct Navigation {
     pub(super) requested_active: Option<String>,
     pub(super) active: Option<String>,
     pub(super) active_version: Option<u64>,
-    active_index: Option<(u64, usize)>,
     reading_line_due: Option<f64>,
     locked: bool,
     pub(super) last: super::view::Scroll,
@@ -106,6 +105,15 @@ fn keep_search_position(s: &mut State) {
 }
 
 pub(crate) fn cancel_jump(s: &mut State) {
+    cancel_jump_inner(s, true);
+}
+
+pub(super) fn cancel_jump_without_stopping_backfill(s: &mut State) {
+    cancel_jump_inner(s, false);
+}
+
+fn cancel_jump_inner(s: &mut State, stop_backfill: bool) {
+    owner(s).backfill.cancel(stop_backfill);
     keep_search_position(s);
     let reading = s.transcript_display.reading_mut();
     reading.cancel_user_lookup();
@@ -127,7 +135,9 @@ pub(crate) fn cancel_jump(s: &mut State) {
 }
 
 pub(crate) fn input_precedes_admission(s: &State, tx: &mut Tx) -> bool {
-    let pending = s.paging || s.transcript_display.timeline.jump.flight.is_some();
+    let pending = s.paging
+        || s.transcript_display.timeline.jump.flight.is_some()
+        || s.transcript_display.timeline.backfill.in_flight();
     if pending && tx.input_waiting() {
         // Rune polls before dispatching queued input. Let that gesture own the next window.
         tx.wake_after(std::time::Duration::ZERO);

@@ -170,7 +170,7 @@ impl Controls {
         }
         // Pick callbacks run outside the scoped render.
         let locale = crate::strings::locale();
-        let trigger = match picker {
+        match picker {
             Picker::Locale => {
                 let open = self.picker.get() == Some(picker);
                 chrome::build_language_picker_in(
@@ -208,10 +208,6 @@ impl Controls {
                     });
                 chrome::build_picker(control, layers)
             }
-        };
-        // The browser mirror exposes the select trigger as a button without its native value.
-        #[cfg(target_arch = "wasm32")]
-        let trigger = trigger.description(current.unwrap_or(""));
-        trigger
+        }
     }
 }

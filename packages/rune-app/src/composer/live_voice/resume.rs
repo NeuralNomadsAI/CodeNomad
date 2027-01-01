@@ -4,15 +4,21 @@ use std::time::Duration;
 
 use codenomad_client::{
     Receiver, TryRecvError, Wake, bounded,
-    live_voice::{LiveVoiceClientMessage, LiveVoiceCloseReason},
+    live_voice::{LIVE_VOICE_WORK_IDLE_MS, LiveVoiceClientMessage, LiveVoiceCloseReason},
     runtime,
 };
 
 use super::{
     ActiveRuntime, LiveActivity, LivePhase, LiveVoice, TranscriptRole, TranscriptRow,
-    guard::InterruptedResponses, runtime::dial,
+    guard::InterruptedResponses, memory, runtime::dial,
 };
 use crate::{backend::Backend, platform};
+
+pub(super) enum ResumeOutcome {
+    Reconnecting,
+    CeilingReached,
+    Stop,
+}
 
 /// Seconds before each new attempt, until someone is heard again.
 const WAITS: [u64; 6] = [0, 1, 2, 4, 8, 15];
@@ -49,13 +55,18 @@ impl Redial {
 }
 
 impl LiveVoice {
+    pub(super) fn ceiling_elapsed(rt: &ActiveRuntime) -> bool {
+        memory::now_ms().saturating_sub(rt.last_human_ms) >= LIVE_VOICE_WORK_IDLE_MS
+    }
+
     /// Whether the call goes on after its connection closed for this reason.
-    pub(super) fn resume(&mut self, reason: LiveVoiceCloseReason) -> bool {
+    pub(super) fn resume(&mut self, reason: LiveVoiceCloseReason) -> ResumeOutcome {
         let Some(rt) = self.runtime.as_mut() else {
-            return false;
+            return ResumeOutcome::Stop;
         };
+        let elapsed = Self::ceiling_elapsed(rt);
         let Some(redial) = rt.redial.as_mut() else {
-            return false;
+            return ResumeOutcome::Stop;
         };
         let cut = matches!(
             reason,
@@ -64,10 +75,13 @@ impl LiveVoice {
                 | LiveVoiceCloseReason::ProviderDisconnected
         );
         if !cut || !(rt.ready || redial.resumed) {
-            return false;
+            return ResumeOutcome::Stop;
+        }
+        if elapsed {
+            return ResumeOutcome::CeilingReached;
         }
         let Some(wait) = WAITS.get(redial.attempts).copied() else {
-            return false;
+            return ResumeOutcome::Stop;
         };
         redial.attempts += 1;
         redial.resumed = true;
@@ -89,6 +103,7 @@ impl LiveVoice {
         rt.discard_response = false;
         rt.silence_gemini_reply = false;
         rt.gemini_thinking = false;
+        rt.waiting_for_agent = false;
         rt.activity = LiveActivity::Listening;
         rt.interrupted_responses = InterruptedResponses::default();
         rt.seen_calls.clear();
@@ -99,7 +114,7 @@ impl LiveVoice {
             row.item_id = None;
             row.finalized = true;
         }
-        true
+        ResumeOutcome::Reconnecting
     }
 
     /// Opens the next connection once its wait is over.
@@ -124,8 +139,16 @@ impl LiveVoice {
     /// The first message of a connection.
     pub(super) fn opening(&self, rt: &ActiveRuntime) -> LiveVoiceClientMessage {
         if rt.redial.as_ref().is_some_and(|redial| redial.resumed) {
+            let mut start = rt.start.clone();
+            match &mut start {
+                LiveVoiceClientMessage::Start { memory, .. }
+                | LiveVoiceClientMessage::StartDirect { memory, .. } => {
+                    *memory = None;
+                }
+                _ => {}
+            }
             LiveVoiceClientMessage::Resume {
-                start: Box::new(rt.start.clone()),
+                start: Box::new(start),
                 history: history(&self.transcript),
             }
         } else {
@@ -173,5 +196,75 @@ mod tests {
         assert!(text.len() <= HISTORY_BYTES && !text.contains('x'));
         assert!(text.starts_with("Assistant: y") && text.ends_with("\nUser: question 3"));
         assert!(text.find("question 2") < text.find("question 3"));
+    }
+
+    #[test]
+    fn opening_strips_memory_on_mid_call_resume_only() {
+        use codenomad_client::{
+            bounded,
+            live_voice::{LiveVoiceContext, LiveVoiceEngine, LiveVoiceSocket},
+        };
+        use std::sync::Arc;
+
+        let (_guard, _) = crate::platform::speech::live_audio::test_mock::install_mock();
+        let audio = crate::platform::speech::live_audio::start_live_audio(
+            16_000,
+            24_000,
+            false,
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        let (_events, rx) = bounded(1);
+        let (tx, _out) = bounded(1);
+        let start = LiveVoiceClientMessage::Start {
+            context: LiveVoiceContext {
+                project: "demo".into(),
+                branch: "main".into(),
+                worktree: String::new(),
+                title: "Chat".into(),
+                status: "idle",
+                session_id: Some("ses_a".into()),
+            },
+            memory: Some("User: previous call".into()),
+        };
+        let mut live = LiveVoice::default();
+        live.begin(
+            LiveVoiceEngine::GeminiLive,
+            LiveVoiceSocket::from_test_channels(rx, tx),
+            audio,
+            start,
+            None,
+        );
+        let backend = Backend::unauthenticated("http://127.0.0.1:19/").unwrap();
+        let wake: Wake = Arc::new(|| {});
+        let redial = Redial::new(&backend, &wake);
+        let rt = live.runtime.as_mut().unwrap();
+        rt.redial = Some(redial);
+        let initial = live.opening(live.runtime.as_ref().unwrap());
+        assert!(matches!(
+            initial,
+            LiveVoiceClientMessage::Start {
+                memory: Some(ref mem),
+                ..
+            } if mem == "User: previous call"
+        ));
+
+        live.append_row(TranscriptRole::User, "hello".into(), true, None);
+        live.runtime
+            .as_mut()
+            .unwrap()
+            .redial
+            .as_mut()
+            .unwrap()
+            .resumed = true;
+        let resumed = live.opening(live.runtime.as_ref().unwrap());
+        assert!(matches!(
+            resumed,
+            LiveVoiceClientMessage::Resume {
+                start,
+                history,
+            } if matches!(*start, LiveVoiceClientMessage::Start { memory: None, .. })
+                && history == "User: hello"
+        ));
     }
 }

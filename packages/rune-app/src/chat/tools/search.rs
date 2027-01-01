@@ -1,5 +1,5 @@
 use super::{Tool, string};
-use crate::{State, screen, strings::t};
+use crate::{State, strings::t};
 use rune::{El, col, text};
 use rune_theme_codenomad::{Space, TextRole, button::Button, layout::Layout};
 
@@ -28,7 +28,7 @@ struct ResultCard<'a> {
 }
 
 fn parse(output: &str) -> Option<Vec<ResultCard<'_>>> {
-    if output.encode_utf16().nth(super::TOOL_LIMIT).is_some() {
+    if crate::chat::document::exceeds_units(output, super::TOOL_LIMIT) {
         return None;
     }
     let output = output.trim();
@@ -90,14 +90,11 @@ pub(super) fn view(s: &State, output: &str) -> Option<El> {
                 col()
                     .role("listitem")
                     .full_width()
-                    .child(
-                        Button::link(result.title)
-                            .navigation_link(true)
-                            .on_press_tx(screen::action_tx(&s.input_scope, move |s, tx| {
-                                crate::chat::links::follow(s, &result.url, tx);
-                            }))
-                            .build(),
-                    )
+                    .child(crate::chat::links::button(
+                        s,
+                        result.url,
+                        Button::link(result.title).navigation_link(true),
+                    ))
                     .child(text(label).text_role(TextRole::Label))
                     .children(
                         (!result.snippet.trim().is_empty())

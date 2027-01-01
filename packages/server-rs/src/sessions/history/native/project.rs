@@ -156,7 +156,7 @@ pub(super) fn read_outline_held(
     let mut combined_parts: Vec<RawPart> = Vec::with_capacity(32);
     let mut inline_parts: Vec<RawPart> = Vec::with_capacity(32);
     let mut kinds_buf = String::with_capacity(64);
-    let mut tool_names_by_idx: Vec<(usize, Option<String>)> = Vec::with_capacity(16);
+    let mut tool_names_by_idx: Vec<(usize, usize)> = Vec::with_capacity(16);
 
     'page: loop {
         if cancelled() {
@@ -281,7 +281,8 @@ fn sqlite_json_invalid(conn: &Connection, raw: &str, cancelled: &dyn Fn() -> boo
 }
 
 fn check_row_bounds(id: &str, seq: i64) -> Result<(), ReadError> {
-    if !(1..=256).contains(&id.encode_utf16().count()) {
+    let id_u16 = if id.is_ascii() { id.len() } else { id.encode_utf16().count() };
+    if !(1..=256).contains(&id_u16) {
         return Err(ReadError::Fallback("id_bounds"));
     }
     if !(0..=MAX_SAFE_INTEGER).contains(&seq) {
@@ -297,7 +298,7 @@ fn oversized_entry(
     kind: String,
     mode: super::layout::LayoutMode,
     kinds_buf: &mut String,
-    tool_names_by_idx: &mut Vec<(usize, Option<String>)>,
+    tool_names_by_idx: &mut Vec<(usize, usize)>,
 ) -> RowProjection {
     let notice = [RawPart::Text { non_blank: true, ordinary: true }];
     RowProjection::Entry(build_assistant_entry(id, seq, kind, false, mode, &notice, kinds_buf, tool_names_by_idx))
@@ -313,7 +314,7 @@ fn project_row(
     combined_parts: &mut Vec<RawPart>,
     inline_parts: &mut Vec<RawPart>,
     kinds_buf: &mut String,
-    tool_names_by_idx: &mut Vec<(usize, Option<String>)>,
+    tool_names_by_idx: &mut Vec<(usize, usize)>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<RowProjection, ReadError> {
     if !split {
@@ -354,10 +355,9 @@ fn project_row(
     }
 
     let id: String = row.get(0).map_err(|_| ReadError::Fallback("msg_col"))?;
-    let ValueRef::Text(msg_sid_ref) = row.get_ref(1).map_err(|_| ReadError::Fallback("msg_col"))? else {
+    let ValueRef::Text(msg_sid) = row.get_ref(1).map_err(|_| ReadError::Fallback("msg_col"))? else {
         return Ok(RowProjection::BlockedUnsupported);
     };
-    let msg_sid = msg_sid_ref.to_vec();
     let kind: String = row.get(2).map_err(|_| ReadError::Fallback("msg_col"))?;
     let seq: i64 = row.get(3).map_err(|_| ReadError::Fallback("msg_col"))?;
     check_row_bounds(&id, seq)?;
@@ -412,7 +412,7 @@ fn project_row(
         let ValueRef::Text(p_sid) = prow.get_ref(0).map_err(|_| ReadError::Fallback("parts_col"))? else {
             return Ok(RowProjection::BlockedUnsupported);
         };
-        if p_sid != msg_sid.as_slice() {
+        if p_sid != msg_sid {
             return Ok(RowProjection::BlockedUnsupported);
         }
         match prow.get_ref(1).map_err(|_| ReadError::Fallback("parts_col"))? {

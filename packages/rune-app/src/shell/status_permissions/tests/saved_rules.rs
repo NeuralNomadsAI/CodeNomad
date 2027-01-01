@@ -347,7 +347,6 @@ fn saved_rules_target_exact_worktree_cancel_on_fold_and_isolate_late_responses()
         // Unconfirmed worktree placement hold clears rules and never falls back to root.
         let hold = crate::git::PlacementHold {
             members: HashSet::from(["ses_wt".into()]),
-            answered: true,
         };
         rt.update(|s, tx| {
             crate::git::connected_placed(s, &moved, "wt-next");

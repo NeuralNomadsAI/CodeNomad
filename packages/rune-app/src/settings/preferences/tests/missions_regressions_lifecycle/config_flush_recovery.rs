@@ -112,11 +112,11 @@ fn failed_config_get_unblocks_queued_missions_edits_and_exposes_reload() {
         shared.borrow_mut().missions.queue_role_edit(
             codenomad_client::settings::missions::MissionDefaultScope::All,
             "coordinator",
-            None,
-            Some(codenomad_client::settings::missions::MissionExecution {
-                agent: Some("lead".into()),
-                model: None,
-            }),
+            codenomad_client::settings::missions::ExecutionChoice::default(),
+            codenomad_client::settings::missions::ExecutionChoice {
+                agent: codenomad_client::settings::missions::FieldChoice::Value("lead".into()),
+                ..Default::default()
+            },
         );
         click(&mut rt, "mission-model-library-trigger");
         click_option(&mut rt, "mission-model-library", "Alpha");
@@ -208,11 +208,11 @@ fn native_flush_revalidates_sse_invalidated_config_before_queued_missions_edit()
         shared.borrow_mut().missions.queue_role_edit(
             codenomad_client::settings::missions::MissionDefaultScope::All,
             "specialist",
-            None,
-            Some(codenomad_client::settings::missions::MissionExecution {
-                agent: Some("worker".into()),
-                model: None,
-            }),
+            codenomad_client::settings::missions::ExecutionChoice::default(),
+            codenomad_client::settings::missions::ExecutionChoice {
+                agent: codenomad_client::settings::missions::FieldChoice::Value("worker".into()),
+                ..Default::default()
+            },
         );
         tick(&mut rt);
         assert!(shared.borrow().missions.defaults_writing());

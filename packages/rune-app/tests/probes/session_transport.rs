@@ -132,6 +132,7 @@ pub fn contract() {
             Event::AuthenticationRequired(..) | Event::Failed(_) => panic!("adapter failed"),
             Event::Sync(_)
             | Event::ReaderSync { .. }
+            | Event::Proven(..)
             | Event::ReaderNavigation { .. }
             | Event::GuardedReaderSync { .. }
             | Event::InitialWindowPreview { .. }
@@ -139,6 +140,8 @@ pub fn contract() {
             | Event::Older(_)
             | Event::PageOffered { .. }
             | Event::PageFailed(_)
+            | Event::OlderBackfillOffered { .. }
+            | Event::OlderBackfillFailed(_)
             | Event::Anchor { .. }
             | Event::AnchorFailed(_)
             | Event::Reconnecting

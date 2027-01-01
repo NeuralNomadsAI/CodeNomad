@@ -81,9 +81,9 @@ fn disk_cached_session_paints_frame_zero_after_restart_and_preserves_reading_pos
             rt.find("pending-composer-shell").is_some(),
             "sending must stay unavailable while placement is in flight"
         );
-        let frame0_a11y = rt.accessibility_json().to_string();
+        let frame0 = super::texts(&rt);
         assert!(
-            frame0_a11y.contains("rich assistant reply") || frame0_a11y.contains("rich user turn"),
+            frame0.contains("rich assistant reply") || frame0.contains("rich user turn"),
             "disk-cached prose must be visible immediately on Frame 0"
         );
 
@@ -358,14 +358,13 @@ fn uncached_session_paints_arrived_messages_before_placement_respects_filters_an
             rt.find("pending-composer-shell").is_some(),
             "sending stays unavailable before placement settles"
         );
-        let early_a11y = rt.accessibility_json().to_string();
+        let early = super::texts(&rt);
         assert!(
-            early_a11y.contains("rich assistant reply 23"),
+            early.contains("rich assistant reply 23"),
             "arrived prose must paint before placement returns"
         );
         assert!(
-            !early_a11y.contains("Hidden reasoning block")
-                && !early_a11y.contains("tool-output-secret"),
+            !early.contains("Hidden reasoning block") && !early.contains("tool-output-secret"),
             "active transcript filter must hide filtered tools and reasoning in early preview"
         );
 

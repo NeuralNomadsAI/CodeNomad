@@ -4,6 +4,7 @@
 mod catalog;
 mod groups;
 pub(crate) mod mission;
+pub(crate) mod mission_selectors;
 mod view;
 
 pub(crate) use catalog::{Candidate, Entry, entries, ref_pair};

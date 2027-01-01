@@ -248,11 +248,17 @@ pub(super) async fn check_directory(
         } else {
             false
         };
-        if !resolved_location_route
-            && !reused_ok
-            && !crate::worktrees::owns_location(app, workspace, directory, location_read).await
-        {
-            return Err(foreign());
+        if !resolved_location_route && !reused_ok {
+            if is_read && !location_read {
+                match crate::worktrees::owns_registered_checkout(app, workspace, directory).await {
+                    Some(true) => return Ok(()),
+                    Some(false) => return Err(foreign()),
+                    None => {}
+                }
+            }
+            if !crate::worktrees::owns_location(app, workspace, directory, location_read).await {
+                return Err(foreign());
+            }
         }
     }
     Ok(())

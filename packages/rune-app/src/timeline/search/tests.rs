@@ -578,7 +578,7 @@ fn clicking_a_resident_search_hit_highlights_the_term_in_transcript() {
         rt.frame(0.016);
     }
 
-    // Clicking the first resident hit must bump s.revision and paint the yellow highlight in the transcript.
+    // Clicking the first resident hit must bump s.revision and paint the active highlight in the transcript.
     let rev_before = rt.state.revision;
     let [hx, hy, hw, hh] = rt
         .presented("history-hit-here-m-user")
@@ -597,7 +597,7 @@ fn clicking_a_resident_search_hit_highlights_the_term_in_transcript() {
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some("history-search-match"))
-        .expect("active yellow highlight must appear in resident user message");
+        .expect("active highlight must appear in resident user message");
     assert!(
         first_match.path.contains("/m-user/"),
         "highlight must belong to m-user, got {}",
@@ -618,7 +618,7 @@ fn clicking_a_resident_search_hit_highlights_the_term_in_transcript() {
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some("history-search-match"))
-        .expect("active yellow highlight must move to resident assistant message");
+        .expect("active highlight must move to resident assistant message");
     assert!(
         second_match.path.contains("/m-assistant/"),
         "highlight must belong to m-assistant, got {}",

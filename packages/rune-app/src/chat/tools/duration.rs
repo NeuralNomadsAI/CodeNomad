@@ -1,7 +1,7 @@
 use super::Tool;
 use crate::{Phase, State, platform::storage::unix_millis, strings::locale};
 use rune::{El, Tx};
-use rune_theme_codenomad::{catalogue, layout::DrawnRect, transcript, usage::numbers};
+use rune_theme_codenomad::{catalogue, layout::DrawnRect, usage::numbers};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -264,6 +264,7 @@ pub(in crate::chat) fn view(
     key: &str,
     timing: Option<(u64, Option<u64>)>,
     status: El,
+    render: fn(El, Option<String>) -> El,
 ) -> El {
     if crate::launcher::pending_selection(s).is_some() {
         let Some((start, end)) = timing else {
@@ -271,7 +272,7 @@ pub(in crate::chat) fn view(
         };
         let now = end.unwrap_or_else(unix_millis);
         let label = caption(now.saturating_sub(start), end.is_none());
-        return transcript::duration_row(status, label);
+        return render(status, label);
     }
     let entry_key = format!("{key}-duration");
     let retire = || {
@@ -337,7 +338,7 @@ pub(in crate::chat) fn view(
         }
     });
     let label = caption(now.saturating_sub(start), end.is_none());
-    let group = transcript::duration_row(status, label);
+    let group = render(status, label);
     if end.is_some() {
         retire();
         return group;

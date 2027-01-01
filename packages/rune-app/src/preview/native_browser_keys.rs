@@ -62,46 +62,61 @@ fn modifier_def(name: &str) -> Option<(KeyDef, u32)> {
 }
 
 fn modifier_alias(part: &str, macos: bool) -> Option<&'static str> {
-    match part.to_ascii_lowercase().as_str() {
-        "mod" => Some(if macos { "Meta" } else { "Control" }),
-        "alt" | "option" => Some("Alt"),
-        "control" | "ctrl" => Some("Control"),
-        "meta" | "cmd" | "command" => Some("Meta"),
-        "shift" => Some("Shift"),
-        _ => None,
+    if part.eq_ignore_ascii_case("mod") {
+        Some(if macos { "Meta" } else { "Control" })
+    } else if part.eq_ignore_ascii_case("alt") || part.eq_ignore_ascii_case("option") {
+        Some("Alt")
+    } else if part.eq_ignore_ascii_case("control") || part.eq_ignore_ascii_case("ctrl") {
+        Some("Control")
+    } else if part.eq_ignore_ascii_case("meta")
+        || part.eq_ignore_ascii_case("cmd")
+        || part.eq_ignore_ascii_case("command")
+    {
+        Some("Meta")
+    } else if part.eq_ignore_ascii_case("shift") {
+        Some("Shift")
+    } else {
+        None
     }
 }
 
 fn named_key(main: &str) -> Option<KeyDef> {
-    let canonical = match main.to_ascii_lowercase().as_str() {
-        "enter" | "return" => "Enter",
-        "tab" => "Tab",
-        "escape" | "esc" => "Escape",
-        "backspace" => "Backspace",
-        "delete" | "del" => "Delete",
-        "space" | " " => "Space",
-        "arrowup" | "up" => "ArrowUp",
-        "arrowdown" | "down" => "ArrowDown",
-        "arrowleft" | "left" => "ArrowLeft",
-        "arrowright" | "right" => "ArrowRight",
-        "home" => "Home",
-        "end" => "End",
-        "pageup" | "pgup" => "PageUp",
-        "pagedown" | "pgdn" => "PageDown",
-        "insert" => "Insert",
-        "contextmenu" => "ContextMenu",
-        "f1" => "F1",
-        "f2" => "F2",
-        "f3" => "F3",
-        "f4" => "F4",
-        "f5" => "F5",
-        "f6" => "F6",
-        "f7" => "F7",
-        "f8" => "F8",
-        "f9" => "F9",
-        "f10" => "F10",
-        "f11" => "F11",
-        "f12" => "F12",
+    if main.len() > 11 {
+        return None;
+    }
+    let mut buf = [0u8; 11];
+    for (dst, src) in buf.iter_mut().zip(main.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let canonical = match &buf[..main.len()] {
+        b"enter" | b"return" => "Enter",
+        b"tab" => "Tab",
+        b"escape" | b"esc" => "Escape",
+        b"backspace" => "Backspace",
+        b"delete" | b"del" => "Delete",
+        b"space" | b" " => "Space",
+        b"arrowup" | b"up" => "ArrowUp",
+        b"arrowdown" | b"down" => "ArrowDown",
+        b"arrowleft" | b"left" => "ArrowLeft",
+        b"arrowright" | b"right" => "ArrowRight",
+        b"home" => "Home",
+        b"end" => "End",
+        b"pageup" | b"pgup" => "PageUp",
+        b"pagedown" | b"pgdn" => "PageDown",
+        b"insert" => "Insert",
+        b"contextmenu" => "ContextMenu",
+        b"f1" => "F1",
+        b"f2" => "F2",
+        b"f3" => "F3",
+        b"f4" => "F4",
+        b"f5" => "F5",
+        b"f6" => "F6",
+        b"f7" => "F7",
+        b"f8" => "F8",
+        b"f9" => "F9",
+        b"f10" => "F10",
+        b"f11" => "F11",
+        b"f12" => "F12",
         _ => return None,
     };
     Some(match canonical {

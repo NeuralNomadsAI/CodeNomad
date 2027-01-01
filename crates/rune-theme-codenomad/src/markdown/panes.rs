@@ -6,16 +6,19 @@ use rune_kit::syntax;
 pub fn link_menu<S: 'static>(
     tx: &mut rune::Tx,
     point: (f32, f32),
-    open: &str,
+    inside: Option<&str>,
+    outside: &str,
     copy: &str,
     look: crate::layout::PopupMenuLook,
     pick: impl FnOnce(&mut S, Option<&str>, &mut rune::Tx) + 'static,
 ) {
     use rune::{PopupItem, PopupMenu};
+    let mut menu = PopupMenu::new().style(look.into_style());
+    if let Some(label) = inside {
+        menu = menu.item(PopupItem::new("preview", label));
+    }
     tx.popup_menu(
-        PopupMenu::new()
-            .style(look.into_style())
-            .item(PopupItem::new("open", open))
+        menu.item(PopupItem::new("open", outside))
             .item(PopupItem::new("copy-link", copy)),
         point,
         pick,
@@ -29,7 +32,7 @@ pub fn language_for_path(path: &str) -> &str {
 pub fn copy_button<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
     crate::icon_button::IconButton::action(&crate::icons::COPY, label)
         .profile(crate::icon_button::IconButtonProfile::RowInline)
-        .activate_on_space(false)
+        .activate_on_space(true)
         .build_copy(dark(), copy)
 }
 

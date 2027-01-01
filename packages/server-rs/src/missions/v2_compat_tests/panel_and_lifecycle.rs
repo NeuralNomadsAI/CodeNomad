@@ -254,3 +254,43 @@ fn control_response_emits_v2_lifecycle_receipt_for_client_settlement() {
     assert_eq!(pause_resp["mission"]["actors"][0]["sessionId"], "pending:msn_root");
     assert_eq!(pause_resp["mission"]["control"]["graceful"], true);
 }
+
+#[test]
+fn v2_compat_ignores_retired_nodes_in_summary_tasks_dependents_and_marks() {
+    let mut doc = parent_doc();
+    let baseline = project_summary(&doc);
+    doc["nodes"].as_array_mut().unwrap().push(json!({
+        "id": "node_old",
+        "key": "old",
+        "kind": "task",
+        "title": "Old",
+        "brief": "Dropped",
+        "role": "developer",
+        "status": "completed",
+        "retired": true,
+        "blockedBy": ["api"],
+        "sessionID": "ses_old",
+        "createdAt": 1150,
+        "updatedAt": 1800
+    }));
+
+    let summary = project_summary(&doc);
+    assert_eq!(summary["taskCount"], baseline["taskCount"]);
+    assert_eq!(summary["actorCount"], baseline["actorCount"]);
+
+    let (tasks, _reports, counts, _order) = project_tasks_and_reports(&doc);
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().all(|task| task["key"] != "old"));
+    let api = tasks.iter().find(|task| task["key"] == "api").unwrap();
+    assert_eq!(api["dependents"], 1);
+    assert_eq!(counts.values().filter_map(Value::as_u64).sum::<u64>(), 2);
+
+    let marks_env = super::super::panel::build_task_marks_envelope("proj_1", "msn_root", &doc, &json!({}));
+    assert_eq!(marks_env["window"]["total"], 2);
+    let pieces = marks_env["page"]["pieces"].as_array().unwrap();
+    assert_eq!(pieces.len(), 2);
+    for piece in pieces {
+        let mark: Value = serde_json::from_str(piece["text"].as_str().unwrap()).unwrap();
+        assert_ne!(mark["key"], "old");
+    }
+}

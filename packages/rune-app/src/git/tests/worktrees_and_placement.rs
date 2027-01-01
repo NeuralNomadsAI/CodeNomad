@@ -276,27 +276,21 @@ fn browsing_another_checkout_does_not_change_the_session_placement() {
 }
 
 #[test]
-fn reads_cannot_release_a_placement_without_a_terminal_reply() {
+fn reads_release_only_the_family_they_covered() {
     let mut s = crate::init();
     let owner = ui();
     let base = owner.backend.base.clone();
     let members = std::collections::HashSet::from([owner.backend.session.clone()]);
     s.git.owner = Some(owner);
-    let lost = PlacementHold {
+    let read = PlacementHold {
         members: members.clone(),
-        answered: false,
     };
-    hold_placement(&mut s, lost.clone());
-    release_placement(&mut s, &base, &lost);
+    let mut family = PlacementHold { members };
+    family.members.insert("ses-child".into());
+    hold_placement(&mut s, family.clone());
+    release_placement(&mut s, &base, &read);
     assert!(placement_unconfirmed(&s));
-    let settled = PlacementHold {
-        members,
-        answered: true,
-    };
-    release_placement(&mut s, &base, &settled);
-    assert!(placement_unconfirmed(&s));
-    hold_placement(&mut s, settled.clone());
-    release_placement(&mut s, &base, &settled);
+    release_placement(&mut s, &base, &family);
     assert!(!placement_unconfirmed(&s));
 }
 

@@ -267,6 +267,9 @@ fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_t
         // Starting to open a folder on the already-connected saved server must keep Recent tabs
         // visible instead of flipping the right panel back to the Connecting spinner.
         let phone = "01234567-1234-4321-8000-0123456789ab";
+        let phone_key = format!("launcher-device-{phone}");
+        let studio_key = "launcher-saved-server-srv-studio".to_owned();
+        let source_keys = vec!["browse".to_owned(), studio_key.clone(), phone_key.clone()];
         rt.update(|s, tx| {
             let l = s.screen.launcher_mut().unwrap();
             *l.saved_server
@@ -289,7 +292,27 @@ fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_t
             "Recent tabs body must stay visible while opening a folder on a connected saved server"
         );
         assert!(rt.state.screen.launcher().unwrap().pending);
-        let (x, y) = rt.find(&format!("launcher-device-{phone}")).unwrap();
+        let checked_sources = |rt: &Runtime<State>| -> Vec<String> {
+            rt.accessibility_tree()
+                .nodes
+                .into_iter()
+                .filter_map(|(_, node)| {
+                    let id = node.author_id()?;
+                    (source_keys.iter().any(|key| key == id) && crate::test_ui::is_checked(&node))
+                        .then(|| id.to_owned())
+                })
+                .collect()
+        };
+        let browse_count = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("launcher-browse-card-count"))
+                .and_then(|el| el.text)
+        };
+        assert_eq!(browse_count(&rt), Some("3 items".into()));
+        assert_eq!(checked_sources(&rt), vec![studio_key.clone()]);
+
+        let (x, y) = rt.find(&phone_key).unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
@@ -300,5 +323,47 @@ fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_t
             !l.pending && l.result.is_none(),
             "late folder replies must be detached"
         );
+        assert_eq!(checked_sources(&rt), vec![phone_key.clone()]);
+
+        // Filtering Recent tabs leaves the selected device checked and counted in Browse.
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().recent_query = rune::TextEdit::new("missing-filter");
+        });
+        rt.frame(0.02);
+        assert_eq!(browse_count(&rt), Some("3 items".into()));
+        assert_eq!(checked_sources(&rt), vec![phone_key.clone()]);
+
+        // Re-selecting the parent server clears the device filter and keeps the connection.
+        let (sx, sy) = rt.find(&studio_key).unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.02);
+        let l = rt.state.screen.launcher().unwrap();
+        assert!(l.device_tabs.selected.is_none());
+        assert_eq!(l.server_id.as_deref(), Some("srv-remote"));
+        assert!(l.recent_query.text.is_empty());
+        assert_eq!(browse_count(&rt), Some("3 items".into()));
+        assert_eq!(checked_sources(&rt), vec![studio_key.clone()]);
+
+        // An inline auth panel keeps the server selected while hiding and uncounting its phones.
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().authentication_required = true;
+        });
+        rt.frame(0.02);
+        assert_eq!(browse_count(&rt), Some("2 items".into()));
+        assert!(rt.find(&phone_key).is_none());
+        assert_eq!(checked_sources(&rt), vec![studio_key]);
+
+        // Removing the selected profile hides and uncounts its phones.
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().authentication_required = false;
+            settings::fixture_state(
+                s,
+                serde_json::json!({ "locale": "en", "remoteServers": [] }),
+            );
+        });
+        rt.frame(0.02);
+        assert_eq!(browse_count(&rt), Some("1 item".into()));
+        assert!(rt.find(&phone_key).is_none());
     });
 }

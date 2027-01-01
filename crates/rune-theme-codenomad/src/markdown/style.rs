@@ -2,7 +2,7 @@ use crate::{Space, TextRole, tokens};
 use rune::El;
 use rune_kit::{MarkdownStyle, syntax};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ProseAccent {
     #[default]
     Assistant,
@@ -184,11 +184,6 @@ fn codenomad_markdown_links(
     // Rune's table rules are half-point hairlines; a stronger divider keeps the
     // grid legible against the canvas in both appearances.
     let table_rule = t.color("border-divider");
-    let table_fill = if dark {
-        t.color("markdown-table-row-odd")
-    } else {
-        t.color("surface-canvas")
-    };
     Box::new(
         (*style)
             .strong_weight(t.number("font-weight-regular").px())
@@ -207,7 +202,7 @@ fn codenomad_markdown_links(
                 t.color("border-strong"),
             )
             .table_column_align(true)
-            .table_frame(table_fill, t.color("border-base"), 0.5)
+            .table_outline(Some(t.color("border-base")))
             .table_rules(table_rule)
             .table_column_rules(Some(table_rule))
             .table_header_fill(t.color("surface-secondary"))
@@ -241,10 +236,6 @@ pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> B
     // (`blank_lines`). `codenomad_markdown_style` (Markdown file preview) keeps its margin.
     // Thread lists match Solid `.markdown-body ul, .markdown-body ol` (`padding-inline-start: 1.5rem`
     // = 24 px per level, ~23 px level 1 / ~46 px level 2), leaving `codenomad_markdown_style` untouched.
-    // rune-kit's `table_frame` and `table_outline(Some(_))` hardcode `radius(6.0)`; clearing
-    // the rounded outline via `table_outline(None)` keeps thread Markdown tables square (`0.0`)
-    // with header fill and horizontal/vertical grid rules (upgrade to explicit `table_radius(0.0)`
-    // if rune-kit adds one), leaving `codenomad_markdown_style` untouched.
     let paragraph_gap = match accent {
         ProseAccent::Assistant => 10.0,
         ProseAccent::User => 0.0,
@@ -252,8 +243,7 @@ pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> B
     let style = Box::new(
         (*style)
             .paragraph_margin(0.0, paragraph_gap)
-            .list(24.0, 4.0)
-            .table_outline(None),
+            .list(24.0, 4.0),
     );
     match accent {
         ProseAccent::Assistant => style,

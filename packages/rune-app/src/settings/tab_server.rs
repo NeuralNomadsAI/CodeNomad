@@ -7,6 +7,7 @@ use super::{
     opencode::remote::{ServerPicker, ServersSupport, State, Target},
     providers,
 };
+use crate::backend::Backend;
 use codenomad_client::settings::servers::RemoteAdmissionError;
 use rune::{El, Waker};
 use std::{cell::RefCell, rc::Rc};
@@ -88,7 +89,7 @@ pub(in crate::settings) struct ServerPreferences {
 }
 
 impl Preferences {
-    fn destination(&mut self, profile: &str) -> Rc<RefCell<Preferences>> {
+    pub(in crate::settings) fn destination(&mut self, profile: &str) -> Rc<RefCell<Preferences>> {
         if let Some(found) = self.destinations.iter().find(|d| d.profile == profile) {
             return found.prefs.clone();
         }
@@ -137,9 +138,10 @@ impl Preferences {
         }
     }
 
-    fn leave_server(&mut self) {
+    pub(in crate::settings) fn leave_server(&mut self) {
         self.show_environment(false);
         self.show_speech(false);
+        self.hide_opencode();
         self.unwatch();
     }
 
@@ -148,6 +150,26 @@ impl Preferences {
     ) -> impl Iterator<Item = &Rc<RefCell<Preferences>>> {
         self.destinations.iter().map(|d| &d.prefs)
     }
+}
+
+/// Keeps an admitted server's preferences bound to it, watched and read; `None` once its
+/// sign-in expired. `prepare` runs between the binding and the first read.
+pub(in crate::settings) fn follow_server(
+    home: &Preferences,
+    prefs: &mut Preferences,
+    backend: Backend,
+    wake: &Waker,
+    prepare: impl FnOnce(&mut Preferences),
+) -> Option<bool> {
+    prefs.main_wake = home.main_wake.clone();
+    prefs.window_wake = home.window_wake.clone();
+    let changed = prefs.bind(Some(backend));
+    if prefs.observe_authentication_backend().is_some() {
+        return None;
+    }
+    prepare(prefs);
+    prefs.watch(wake);
+    Some(changed | prefs.poll())
 }
 
 /// The picker of the pages without a server of their own.
@@ -325,30 +347,32 @@ impl ServerSettings {
         let Some(bound) = &mut self.bound else {
             return changed;
         };
-        let mut prefs = bound.prefs.borrow_mut();
-        prefs.main_wake = home.main_wake.clone();
-        prefs.window_wake = home.window_wake.clone();
-        changed |= prefs.bind(Some(backend));
-        if prefs.observe_authentication_backend().is_some() {
-            drop(prefs);
+        let followed = follow_server(
+            home,
+            &mut bound.prefs.borrow_mut(),
+            backend,
+            wake,
+            |prefs| {
+                // Only the tab's own server has its project.
+                prefs.provider_target = home
+                    .provider_target
+                    .clone()
+                    .filter(|_| home.server_choices.tab_server() == Target::Remote(profile));
+                let opening = home.missions.open_epoch();
+                if prefs.provider_target.is_some() && bound.opening != Some(opening) {
+                    bound.opening = Some(opening);
+                    let directory = home.missions.pinned_directory().map(str::to_owned);
+                    let target = prefs.provider_target.clone();
+                    prefs.missions.capture_opener(directory, target.as_ref());
+                }
+            },
+        );
+        let Some(followed) = followed else {
             self.release();
             self.picker.note_failure(RemoteAdmissionError::Unauthorized);
             return true;
-        }
-        // Only the tab's own server has its project.
-        prefs.provider_target = home
-            .provider_target
-            .clone()
-            .filter(|_| home.server_choices.tab_server() == Target::Remote(profile));
-        let opening = home.missions.open_epoch();
-        if prefs.provider_target.is_some() && bound.opening != Some(opening) {
-            bound.opening = Some(opening);
-            let directory = home.missions.pinned_directory().map(str::to_owned);
-            let target = prefs.provider_target.clone();
-            prefs.missions.capture_opener(directory, target.as_ref());
-        }
-        prefs.watch(wake);
-        changed | prefs.poll()
+        };
+        changed | followed
     }
 
     pub(in crate::settings) fn slot<S: 'static>(

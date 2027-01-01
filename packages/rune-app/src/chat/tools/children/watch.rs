@@ -491,7 +491,7 @@ impl Children {
     }
 
     fn prune(&mut self) -> bool {
-        // Rune drops the visibility handler on unmount without a final `false` callback.
+        // Rune reports the unmount of a card only if it had reported it visible.
         let before = self.entries.len();
         let mut removed = Vec::new();
         self.entries.retain(|ck, entry| {

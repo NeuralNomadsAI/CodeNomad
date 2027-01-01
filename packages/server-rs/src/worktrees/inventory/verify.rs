@@ -86,7 +86,9 @@ pub(super) async fn project_trees(
         Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
     let tail_empty = tail.as_os_str().is_empty();
     Ok(scan::bounded(verified_roots, |(service_root, root, meta, check)| {
-        let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
+        let opened = root == local.root;
+        let check = if opened { local.clone() } else { check };
+        let repo_layouts = repo_layouts.clone();
         let shares_common = common_live
             && check.common == local.common
             && check.common_id == local.common_id

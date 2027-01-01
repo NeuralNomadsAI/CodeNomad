@@ -210,6 +210,25 @@ pub(super) fn should_reset_listing_cursor(
 }
 
 impl Launcher {
+    /// The creation event and the reply to a local click can arrive in either order.
+    pub(crate) fn insert_created(&mut self, row: Session) {
+        if self
+            .sessions
+            .iter()
+            .chain(&self.linked.rows)
+            .any(|s| s.id == row.id)
+        {
+            return;
+        }
+        insert_opened_by_activity(
+            &mut self.sessions,
+            row,
+            self.connection.as_ref(),
+            self.project.as_ref(),
+        );
+        self.finish_listing();
+    }
+
     #[cfg(test)]
     pub(in crate::launcher) fn apply_directory_refresh(
         &mut self,

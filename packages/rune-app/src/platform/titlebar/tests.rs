@@ -35,9 +35,7 @@ fn desktop_menus_construct_localized_items_with_platform_accelerators() {
             "zoom",
         ),
     ] {
-        for language in [
-            "en", "de", "es", "fr", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-        ] {
+        for &language in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
             crate::strings::with_locale(language, || {
                 for menu in Menu::ALL {
                     assert_ne!(t(menu.key()), menu.key());
@@ -96,19 +94,6 @@ fn desktop_menus_construct_localized_items_with_platform_accelerators() {
                                     && label == file_label
                         )),
                     "{language}: File menu expected {file_id}"
-                );
-                let quit_completely_label =
-                    catalogue::message(language, "window.menu.native.quitCompletely").unwrap();
-                assert!(
-                    entries(&state, Menu::File, desktop)
-                        .iter()
-                        .any(|entry| matches!(
-                            entry,
-                            TitlebarMenuEntry::Item { id, enabled: true, shortcut: None, label, .. }
-                                if *id == "titlebar-menu-quit-completely"
-                                    && label == quit_completely_label
-                        )),
-                    "{language}: File menu expected titlebar-menu-quit-completely"
                 );
                 let (devtools_enabled, devtools_chord) = if desktop == Desktop::Mac {
                     (false, None)

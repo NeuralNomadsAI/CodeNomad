@@ -6,11 +6,13 @@
 //      state storage (`state/state.lock`), plus connected launcher screenshots.
 //   3. Restored workspace tab & `ses_short` transcript over TLS-pinned HTTPS, verified against
 //      synthetic OpenCode request logs plus connected chat screenshots (light & dark).
+//   4. Agent editing and capturing the preview behind another tab.
+//   5. Restored HTML reader, source and rendered document.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
 import {realpathSync} from 'node:fs'
-import {access, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises'
+import {access, copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import {request as httpRequest} from 'node:http'
 import {request as httpsRequest} from 'node:https'
 import os from 'node:os'
@@ -21,6 +23,9 @@ import {authorizeFixtureEndpoint} from '../native-fixture-proof.mjs'
 import {createFixtureRoot} from '../native-fixture-root.mjs'
 import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
+import {accessibility, exerciseHtmlReader, request as inspect} from './mobile-html.mjs'
+import {exerciseHiddenPreview} from './mobile-preview.mjs'
+import {exercisePopup} from './mobile-popup.mjs'
 
 const UDID = process.env.UDID
 const BUNDLE_ID = process.env.BUNDLE_ID || 'ai.neuralnomads.codenomad'
@@ -73,12 +78,12 @@ function isAlive(pid) {
   }
 }
 
-function launchApp(tag) {
+function launchApp(tag, env = {}) {
   const stdoutPath = path.join(SHOTS_DIR, `${tag}-stdout.txt`)
   const stderrPath = path.join(SHOTS_DIR, `${tag}-stderr.txt`)
   const out = simctl(
     ['launch', `--stdout=${stdoutPath}`, `--stderr=${stderrPath}`, UDID, BUNDLE_ID],
-    {env: {...process.env, SIMCTL_CHILD_RUST_BACKTRACE: '1'}},
+    {env: {...process.env, SIMCTL_CHILD_RUST_BACKTRACE: '1', ...env}},
   ).trim()
   const match = out.match(/:\s*(\d+)\s*$/)
   assert(match, `Unexpected simctl launch output: ${out}`)
@@ -87,11 +92,23 @@ function launchApp(tag) {
   return {pid, stdoutPath, stderrPath}
 }
 
-async function capture(pid, outPath, diffAgainst = []) {
+// A persistent release notice covers native views until the user closes it.
+async function dismissUpdate(port) {
+  const nodes = await accessibility(port)
+  const notice = nodes.find(node => /^notification-\d+$/.test(node.key)
+    && node.description?.startsWith('A newer release is available:'))
+  if (!notice) return
+  const key = notice.key.replace('notification-', 'notification-dismiss-')
+  await inspect(port, 'input', {type: 'tap', key, awaitFrame: true})
+  console.log('[ios-e2e] dismissed update notice above the native view')
+}
+
+async function capture(pid, outPath, diffAgainst = [], port) {
   const baselines = Array.isArray(diffAgainst) ? diffAgainst : [diffAgainst]
   for (const seconds of [2, 4, 8, 12, 16]) {
     await delay(seconds * 1000)
     assert(isAlive(pid), `iOS app exited (pid ${pid}) before capturing ${path.basename(outPath)}`)
+    if (port) await dismissUpdate(port)
     simctl(['io', UDID, 'screenshot', outPath])
     try {
       if (baselines.length === 0) {
@@ -271,13 +288,22 @@ async function pollUntil(label, timeoutMs, fn) {
   throw new Error(`Timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`)
 }
 
+function inspector(app) {
+  return pollUntil('iOS inspector', 35000, async () => {
+    assert(isAlive(app.pid), 'App exited before starting inspection')
+    const log = await readFile(app.stderrPath, 'utf8')
+    return Number(log.match(/iOS inspect socket listening on tcp:\/\/127\.0\.0\.1:(\d+)/)?.[1])
+  })
+}
+
 async function startFixtureServer(profileRoot) {
   const project = path.join(profileRoot, 'projects', 'synthetic')
   await mkdir(project, {recursive: true})
   const password = randomUUID()
   const nativePassword = randomUUID()
   const requestsLog = path.join(profileRoot, 'native-requests.log')
-  const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog, root: profileRoot})
+  const serverLog = path.join(profileRoot, 'server.log')
+  const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog, root: profileRoot, preview: true})
   let server
   let closed = Promise.resolve()
   const stop = async () => {
@@ -292,6 +318,7 @@ async function startFixtureServer(profileRoot) {
         } catch {}
       }
     }
+    await copyFile(serverLog, path.join(SHOTS_DIR, 'server.log')).catch(() => {})
     await upstream.close()
   }
 
@@ -326,6 +353,7 @@ async function startFixtureServer(profileRoot) {
       OPENCODE_DB: upstream.database,
       CNRS_FIXTURE_PASSWORD: nativePassword,
       CNRS_FIXTURE_STDIN_STOP: '1',
+      CLI_LOG_DESTINATION: serverLog,
     }
     authorizeFixtureEndpoint(env, profileRoot)
     const args = [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only', profileRoot]
@@ -409,6 +437,7 @@ async function startFixtureServer(profileRoot) {
       serverId,
       workspaceId,
       project,
+      browser: upstream.browser,
       requestsLog,
       tlsPin,
       credential,
@@ -500,7 +529,7 @@ try {
   // Stage 3: Restore saved workspace tab + `ses_short` transcript over TLS-pinned HTTPS.
   await mkdir(stateDir, {recursive: true})
   const beforeRequests = (await readFile(fixture.requestsLog, 'utf8').catch(() => '')).length
-  await writeFile(
+  const saveWorkspace = viewState => writeFile(
     path.join(stateDir, 'state.json'),
     JSON.stringify({
       version: 1,
@@ -517,6 +546,7 @@ try {
             workspaceId: fixture.workspaceId,
             activeSessionId: 'ses_short',
             drafts: {},
+            viewState,
           },
         ],
         activeTabIndex: 0,
@@ -524,8 +554,9 @@ try {
     }),
     {mode: 0o600},
   )
+  await saveWorkspace()
   simctl(['ui', UDID, 'appearance', 'light'])
-  const chat = launchApp('connected-chat')
+  const chat = launchApp('connected-chat', {SIMCTL_CHILD_RUNE_INSPECT_SOCKET: '127.0.0.1:0'})
   activePid = chat.pid
   await pollUntil('iOS restored workspace + ses_short transcript fetch', 35000, async () => {
     assert(isAlive(chat.pid), 'Connected chat app exited unexpectedly')
@@ -540,7 +571,68 @@ try {
   simctl(['ui', UDID, 'appearance', 'dark'])
   await capture(chat.pid, chatDarkPath, [chatLightPath, connDarkPath])
   assert(isAlive(chat.pid), 'Connected chat app exited after dark capture')
+  await pollUntil('browser attached to ses_short', 35000, () => {
+    assert(isAlive(chat.pid), 'App exited before attaching the preview')
+    return fixture.browser.ready()
+  })
+  const chatPort = await inspector(chat)
+  await dismissUpdate(chatPort)
+  const hidden = path.join(SHOTS_DIR, 'preview-hidden.png')
+  const stages = [hidden]
+  const returned = path.join(SHOTS_DIR, 'preview-returned.png')
+  // Measure only this app process. WebKit's content and GPU processes are separate.
+  const sample = stage => console.log(`[ios-e2e] app ${stage} ${Date.now()} CPU time / RSS KiB: ` +
+    run('ps', ['-p', String(chat.pid), '-o', 'time=,rss=']).trim())
+  // Keep only roles and counters for the test client and WebKit services in this simulator.
+  const processes = stage => {
+    const rows = run('ps', ['-axww', '-o', 'pid=,ppid=,time=,rss=,comm=']).split('\n')
+      .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+([\d:.]+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
+    const parent = rows.find(row => Number(row[1]) === chat.pid)?.[2]
+    for (const [, pid, ppid, time, rss, path] of rows) {
+      const role = Number(pid) === chat.pid ? 'client' : path.match(/com\.apple\.WebKit\.(WebContent|GPU|Networking)/)?.[1]
+      if (role && ppid === parent) console.log(`[ios-e2e] process ${stage} ${role} ${pid} ${time} ${rss}`)
+    }
+  }
+  processes('baseline')
+  sample('before')
+  await exerciseHiddenPreview(chatPort, fixture.browser, async (png, stage) => {
+    if (stage) {
+      const file = path.join(SHOTS_DIR, `preview-${stage}.png`)
+      stages.push(file)
+      return writeFile(file, png)
+    }
+    sample('captured')
+    await writeFile(hidden, png)
+    await capture(chat.pid, path.join(SHOTS_DIR, 'preview-away.png'), chatDarkPath)
+    sample('idle')
+  }, processes)
+  await capture(chat.pid, returned, chatDarkPath, chatPort)
+  for (const file of stages) execFileSync(IOS_FRAME_BIN, [file, '--form'], {stdio: 'inherit'})
+  execFileSync(IOS_FRAME_BIN, [returned, '--preview'])
+  console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
+  await exercisePopup(chatPort, fixture.browser, async (name, png) => {
+    const file = path.join(SHOTS_DIR, `${name}.png`)
+    const away = path.join(SHOTS_DIR, 'popup-away.png')
+    if (png) await writeFile(file, png)
+    else await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
+    if (name !== 'popup-away') execFileSync(IOS_FRAME_BIN, [file, '--preview'])
+  })
   await terminateApp(chat.pid)
+  activePid = null
+
+  const file = 'offline.html'
+  await writeFile(path.join(fixture.project, file),
+    '<h1>Offline document</h1><p id="status">Waiting</p><script>document.getElementById("status").textContent="Script ran"</script>')
+  await saveWorkspace({version: 1, openFile: {directory: fixture.project, path: file}})
+  const reader = launchApp('offline-reader', {SIMCTL_CHILD_RUNE_INSPECT_SOCKET: '127.0.0.1:0'})
+  activePid = reader.pid
+  const readerPort = await inspector(reader)
+  await exerciseHtmlReader(readerPort, name => capture(
+    reader.pid, path.join(SHOTS_DIR, `${name}.png`),
+    name === 'html-rendered' ? path.join(SHOTS_DIR, 'html-source.png') : chatDarkPath,
+    readerPort,
+  ))
+  await terminateApp(reader.pid)
   activePid = null
   console.log('[ios-e2e] all stages passed')
 } catch (err) {

@@ -259,6 +259,9 @@ impl TransportLoop<'_> {
                                 if !self.reader.push_resident_checked(row.clone().into()) {
                                     self.reader.known.remove(&row.id);
                                 } else {
+                                    self.reader.note_live_row_appended(&row.id);
+                                    self.reader.applied_version =
+                                        self.reader.applied_version.max(v);
                                     self.reader.trim_unread();
                                     reader_event(
                                         self.reading,
@@ -309,9 +312,8 @@ impl TransportLoop<'_> {
         if kind == "server.connected" {
             if self.reader.active_reader {
                 self.reader.schedule_inbox_sync(Duration::from_millis(100));
-                if !self.reader.historical && !self.reader.parked && v > self.reader.fence {
-                    self.reader.dirty = true;
-                    self.reader.quiet = Instant::now() + Duration::from_millis(100);
+                if !self.reader.historical && !self.reader.parked && self.reader.missed_since(v) {
+                    self.reader.read_after(Duration::ZERO);
                 }
             }
             return Step::Continue;
@@ -364,6 +366,8 @@ impl TransportLoop<'_> {
                     self.reader.execution_settlement = 0;
                     self.reader.execution_ended_at = None;
                     self.reader.busy = true;
+                    self.reader.observed_activity_version =
+                        self.reader.observed_activity_version.max(v);
                     publish(
                         &self.out,
                         &self.wake,
@@ -388,6 +392,8 @@ impl TransportLoop<'_> {
                         self.reader.dirty = true;
                         self.reader.quiet = Instant::now();
                     }
+                    self.reader.observed_activity_version =
+                        self.reader.observed_activity_version.max(v);
                     publish(
                         &self.out,
                         &self.wake,
@@ -454,6 +460,7 @@ impl TransportLoop<'_> {
                 if !self.reader.push_resident_checked(row.clone().into()) {
                     self.reader.known.remove(&row.id);
                 } else {
+                    self.reader.applied_version = self.reader.applied_version.max(v);
                     self.reader.trim_unread();
                     if !crate::http::filter_hides_task(self.backend.window_filter().as_deref())
                         && self.reader.owed_synthetics.len() < 16
@@ -477,6 +484,7 @@ impl TransportLoop<'_> {
         } else if self.reader.historical {
             return Step::Continue;
         } else {
+            self.reader.applied_version = self.reader.applied_version.max(v);
             return self.handle_native_stream_event(v, kind, &native).await;
         }
         Step::Proceed

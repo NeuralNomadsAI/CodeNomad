@@ -26,7 +26,7 @@ On Windows, CodeNomad cannot run an OpenCode installed in WSL: [run CodeNomad in
 
 ## Git is missing {#git-and-workspaces}
 
-**Git is not available to CodeNomad.** [Install Git](install.md#requirements) on the computer that holds your folders, then choose **File → Quit Completely** and open CodeNomad again. A Git installed only in WSL does not count for Windows.
+**Git is not available to CodeNomad.** [Install Git](install.md#requirements) on the computer that holds your folders. On Windows, then choose **Settings → Info → Troubleshooting → Restart server**. A Git installed only in WSL does not count for Windows.
 
 **This folder is not a Git repository.** Choose [**Initialize Git**](files.md#initialize-git) if you want worktrees, changes and commits. Conversations work without it.
 
@@ -37,6 +37,7 @@ If a worktree cannot be opened, open its folder directly. Do not force-delete it
 | What you see | What to do |
 | --- | --- |
 | **Connection failed · Check address and password** | Check the server's address and password, and that the server is running. |
+| **Cannot connect to this computer's server** | Choose **Retry**. The next start can take up to a minute. If the message comes back, restart the computer. |
 | **Sign in to CodeNomad again** | Enter the username and password, then **Sign in**. Leave the page open to keep your drafts. |
 | **Pair this device again** | See [pairing](#pairing). |
 | **Instance Disconnected** | Choose **Close Tab**, check the server, then open the folder again. |
@@ -80,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Start the AppImage from a terminal to read errors. Check that the file matches your processor. See [Install on Linux](install.md#linux-install).
+
+## CodeNomad stopped working in the browser {#web-crash}
+
+**CodeNomad stopped working** means that the web interface crashed. Choose **Reload**: work in progress continues on the server. If it happens again, report it with the error shown under the message. See [Logs and safe diagnostics](#diagnostics).
 
 ## A plugin, extension or timeline is missing {#providers-and-addons}
 

@@ -12,11 +12,22 @@ On Android, the first time, allow CodeNomad to install apps on the page Android 
 
 A desktop update closes all windows and restarts the CodeNomad server. OpenCode keeps running.
 
+### Update another computer {#remote-update}
+
+Leave CodeNomad open on that computer. On the paired device, open **Settings → Info**. If **Server** appears, select the computer. Check its name and the offered version, then choose **Update CodeNomad**. The connection drops briefly while the computer’s app restarts.
+
+On a slow connection, let the computer finish downloading. If the connection drops, check the installed version before trying again.
+
 ### Details and limits {#update-details}
 
 - CodeNomad checks the signature of what it installs.
 - If it cannot install the update itself, **Download update** opens the release page; on Android it is **Download APK**.
+- On iPhone and iPad, the app checks the chosen feed for releases that include the unsigned IPA and opens the release page for manual sideloading.
 - On Linux, the AppImage and its folder must be writable and must not be symbolic links.
+
+### What the update check sends {#update-privacy}
+
+When it starts, then at most once a day, CodeNomad looks for a new version through `updates.neuralnomadsai.org`, a NeuralNomadsAI service hosted by Cloudflare. It sends the CodeNomad version, the update feed, the operating system, and whether the app or the server is asking. We use them only to count the versions in use: no identifier, cookie, project or conversation is sent, and the service does not record your IP address, which Cloudflare sees as for any website. Other checks, and this one if the service does not answer, go straight to GitHub.
 
 ## Choose the release feed {#feed}
 

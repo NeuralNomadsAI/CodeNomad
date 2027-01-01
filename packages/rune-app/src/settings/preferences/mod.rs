@@ -113,6 +113,8 @@ pub(crate) struct Preferences {
     show_speech: bool,
     show_sidecars: bool,
     pub(super) window_wake: Option<rune::Waker>,
+    /// The main window stopped waiting blank for the appearance: see `appearance::limit_blank`.
+    pub(super) blank_over: bool,
     pub(super) main_wake: Option<rune::Waker>,
     pub(super) server_open: Option<super::servers::OpenRequest>,
     pub(super) revision: u64,
@@ -404,6 +406,10 @@ impl Preferences {
 
     pub(super) fn authority_handle(&self) -> Arc<AtomicU64> {
         self.authority.clone()
+    }
+
+    pub(super) fn appearance_arrived(&self) -> bool {
+        self.config.snapshot.is_some() && self.state.snapshot.is_some()
     }
 
     pub(super) fn awaiting_appearance(&self) -> bool {
@@ -725,7 +731,10 @@ fn general_config(choice: Choice) -> bool {
 }
 
 fn is_transcript(choice: Choice) -> bool {
-    matches!(choice, Choice::TranscriptPreset | Choice::TranscriptRow(_))
+    matches!(
+        choice,
+        Choice::TranscriptPreset | Choice::TranscriptRow(_) | Choice::Timeline(_)
+    )
 }
 
 fn general_state(choice: Choice) -> bool {

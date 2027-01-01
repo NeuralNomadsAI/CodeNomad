@@ -1,7 +1,7 @@
 //! Time zone acceptance matching the reference's `new Intl.DateTimeFormat("en",
 //! { timeZone })` (Node ICU): case-insensitive IANA names and links, ICU legacy
 //! IDs and UTC offsets. The accepted names are generated from Node by
-//! `generate-time-zones.mjs`; computations use the bundled IANA data of `jiff`.
+//! `generate-time-zones.mjs`.
 use std::{collections::HashSet, sync::LazyLock};
 
 static NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
@@ -25,14 +25,6 @@ fn offset(zone: &str) -> bool {
 
 pub fn valid(zone: &str) -> bool {
     !zone.is_empty() && zone.len() <= 100 && (offset(zone) || NAMES.contains(zone.to_ascii_lowercase().as_str()))
-}
-
-/// The IANA zone for computations; ICU-only IDs and offsets have none.
-pub fn parse(zone: &str) -> Option<jiff::tz::TimeZone> {
-    if !valid(zone) || offset(zone) {
-        return None;
-    }
-    jiff::tz::TimeZone::get(zone).ok()
 }
 
 #[cfg(test)]
@@ -79,14 +71,5 @@ mod tests {
         ] {
             assert_eq!(valid(zone), ok, "{zone}");
         }
-    }
-
-    #[test]
-    fn iana_names_parse_for_computation() {
-        assert_eq!(parse("europe/paris"), jiff::tz::TimeZone::get("Europe/Paris").ok());
-        assert_eq!(parse("Asia/Calcutta").as_ref().and_then(jiff::tz::TimeZone::iana_name), Some("Asia/Calcutta"));
-        assert_eq!(parse("SystemV/EST5"), None);
-        assert_eq!(parse("+01:00"), None);
-        assert_eq!(parse("Not/AZone"), None);
     }
 }

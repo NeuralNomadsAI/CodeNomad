@@ -75,7 +75,7 @@ pub(super) async fn scoped_catalogue(
     }
 
     match crate::worktrees::scope_root(app, workspace, endpoint, deadline).await? {
-        crate::worktrees::ScopeRoot::Git(project, local) => {
+        crate::worktrees::ScopeRoot::Git { project, local, .. } => {
             if project == "global"
                 || !workspace.location["project"]["id"].as_str().is_none_or(|p| p == project.as_str())
             {
@@ -83,7 +83,7 @@ pub(super) async fn scoped_catalogue(
             }
             Ok((ScopeQuery::Project(project), Some(local)))
         }
-        crate::worktrees::ScopeRoot::NonGit => {
+        crate::worktrees::ScopeRoot::NonGit | crate::worktrees::ScopeRoot::FallbackNonGit => {
             if !tokio::time::timeout_at(deadline, crate::worktrees::confirmed_non_git_root(&workspace.path))
                 .await
                 .unwrap_or(false)

@@ -389,23 +389,14 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
-    use std::time::Duration;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-        time::timeout,
-    };
+    use crate::files::test_http;
 
     crate::platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut backend =
-            Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-                .await
-                .unwrap();
-        backend.workspace = "workspace".into();
+        let http = test_http::Http::new().await;
+        let mut backend = http.backend.clone();
         backend.session = "ses_fixture".into();
         let mut s = crate::init();
-        let (wake, wake_notify) = crate::files::test_http::wake_signal();
+        let (wake, wake_notify) = test_http::wake_signal();
         s.wake = wake;
         s.phase = crate::Phase::Ready;
         for row in [
@@ -425,35 +416,14 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         s.transcript_display.receipts.bind(backend);
 
         let server = tokio::spawn(async move {
+            // The session read can arrive before the first frame draws the assistant.
             let mut urls = Vec::new();
-            while let Ok(Ok((mut socket, _))) =
-                timeout(Duration::from_millis(500), listener.accept()).await
-            {
-                let mut req = Vec::new();
-                while !req.ends_with(b"\r\n\r\n") && req.len() < 4096 {
-                    let Ok(byte) = socket.read_u8().await else {
-                        break;
-                    };
-                    req.push(byte);
-                }
-                let line = String::from_utf8_lossy(&req)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
-                urls.push(line);
-                let body = r#"{"receipts":[],"next":null}"#;
-                let _ = socket
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
+            for _ in 0..2 {
+                let request = http.accept().await;
+                urls.push(request.header.lines().next().unwrap().to_owned());
+                request.reply(200, json!({"receipts":[]})).await;
             }
-            urls
+            (http, urls)
         });
 
         let mut rt = Runtime::new(
@@ -464,32 +434,24 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         );
         rt.poll = Some(crate::poll);
         rt.frame(0.0);
-        crate::files::test_http::settle_until(
-            &wake_notify,
-            "assistant permission receipts",
-            || {
-                rt.frame(1.0 / 60.0);
-                rt.state
-                    .transcript_display
-                    .receipts
-                    .entries
-                    .get(&Some("msg_asst".into()))
-                    .is_some_and(|entry| !entry.dirty && entry.job.is_none())
-            },
-        )
+        test_http::settle_until(&wake_notify, "assistant permission receipts", || {
+            rt.frame(1.0 / 60.0);
+            let entries = &rt.state.transcript_display.receipts.entries;
+            [None, Some("msg_asst".into())].iter().all(|key| {
+                entries
+                    .get(key)
+                    .is_some_and(|entry| !entry.dirty && entry.job.is_none() && !entry.failed)
+            })
+        })
         .await;
         let entries = &rt.state.transcript_display.receipts.entries;
+        assert_eq!(entries.len(), 2);
+        let (http, urls) = server.await.unwrap();
+        http.quiet().await;
         assert!(
-            entries.contains_key(&Some("msg_asst".into())),
-            "assistant row must request per-message permission receipts"
+            urls.iter().any(|u| u.contains("unanchored=true")),
+            "{urls:?}"
         );
-        for non_asst in ["msg_user", "msg_compaction", "msg_shell"] {
-            assert!(
-                !entries.contains_key(&Some(non_asst.into())),
-                "non-assistant row {non_asst} must not request per-message permission receipts"
-            );
-        }
-        let urls = server.await.unwrap();
         assert!(
             urls.iter().any(|u| u.contains("messageId=msg_asst")),
             "expected assistant messageId fetch, got: {urls:?}"
@@ -503,11 +465,10 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
     });
 }
 
-#[test]
-fn session_receipt_banner_mutation_preserves_reading_anchor() {
+fn scrollable_history() -> (State, codenomad_client::recovery::ReadingLane) {
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;
-    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    let (mut reader, lane) = crate::chat::reader::Reader::open();
     reader.install(false);
     s.reader = Some(reader);
     for i in 0..50usize {
@@ -521,6 +482,266 @@ fn session_receipt_banner_mutation_preserves_reading_anchor() {
             .into(),
         );
     }
+    (s, lane)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+enum DecisionReturn {
+    Same,
+    Shorter,
+    Empty,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+enum Wheel {
+    Direct,
+    Notch,
+    Up { notch: bool, reduced: bool },
+    UpPair,
+    UpAfter(f32),
+    DownFromTop,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
+    check_decision_return(23, DecisionReturn::Same, None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_shorter_list_keeps_the_last_decision_in_view() {
+    check_decision_return(23, DecisionReturn::Shorter, None);
+    check_decision_return(23, DecisionReturn::Empty, None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_wheel_on_the_frame_that_loads_decisions_moves_the_visible_text_once() {
+    check_decision_return(23, DecisionReturn::Same, Some((0, Wheel::Direct)));
+    check_decision_return(37, DecisionReturn::Same, Some((0, Wheel::Notch)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scrolling_up_can_reach_the_decisions_added_above_the_first_visible_text() {
+    for (notch, reduced) in [(false, false), (true, false), (true, true)] {
+        check_decision_return(
+            0,
+            DecisionReturn::Same,
+            Some((1, Wheel::Up { notch, reduced })),
+        );
+    }
+    check_decision_return(0, DecisionReturn::Same, Some((0, Wheel::UpPair)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scrolling_up_counts_in_full_after_a_slight_downward_start() {
+    check_decision_return(0, DecisionReturn::Same, Some((0, Wheel::UpAfter(-0.4))));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scrolling_down_again_discards_the_distance_clipped_at_the_top() {
+    check_decision_return(0, DecisionReturn::Same, Some((0, Wheel::DownFromTop)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_wheel_during_remeasurement_starts_from_the_last_drawn_text() {
+    use DecisionReturn::{Empty, Same, Shorter};
+    use Wheel::{Direct, Notch};
+    check_decision_return(23, Same, Some((1, Notch)));
+    check_decision_return(37, Shorter, Some((1, Direct)));
+    check_decision_return(23, Shorter, Some((1, Notch)));
+    check_decision_return(23, Empty, Some((2, Direct)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usize, Wheel)>) {
+    use crate::{chat::reading::Bookmark, files::test_http};
+    use DecisionReturn::{Empty, Same, Shorter};
+
+    crate::platform::block_on(async {
+        let (mut s, _lane) = scrollable_history();
+        s.messages[index] = crate::history::decode_message(&json!({
+            "id":"reply", "type":"assistant", "time":{"completed":1},
+            "content":[{"type":"text","text":"Read the file."}]
+        }))
+        .unwrap()
+        .into();
+        let (wake, notify) = test_http::wake_signal();
+        s.wake = wake;
+        let mut rt = Runtime::new(s, crate::view, (1100.0, 920.0), Env::new(false, 1.0));
+        if let Some((_, Wheel::Up { reduced, .. })) = wheel {
+            rt.set_system_reduced_motion(reduced);
+        }
+        rt.poll = Some(crate::poll);
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.scroll_key_to("reply", 0.0));
+        for _ in 0..8 {
+            rt.frame(0.02);
+        }
+        let depth = match case {
+            Same if wheel.is_some() => 36.0,
+            Same => 5.0,
+            Shorter | Empty => 1700.0,
+        };
+        let original = rt.presented("reply").unwrap().0[3];
+        let saved = Bookmark::Message {
+            id: "reply".into(),
+            offset: -original - depth,
+        };
+        let http = test_http::Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_fixture".into();
+        rt.update(|s, tx| {
+            let receipts = &mut s.transcript_display.receipts;
+            receipts.bind(backend);
+            receipts.entries.insert(None, Entry::default());
+            s.reader.as_mut().unwrap().anchor_in_place(saved);
+            crate::chat::reader::renderer_ready(s, tx);
+        });
+        for _ in 0..8 {
+            rt.frame(0.02);
+        }
+        let [left, top, width, height] = rt.presented("history").unwrap().0;
+        let [_, y, _, h] = rt.presented("reply").unwrap().0;
+        assert!(y <= top && y + h > top, "the reply left the viewport");
+        let request = http.accept().await;
+        assert!(request.header.contains("messageId=reply"));
+        let mut page = json!({"receipts":[{
+            "requestId":"perm", "sessionId":"ses_fixture", "decision":"once",
+            "origin":"native", "resources":["file"], "source":{"messageId":"reply","callId":"read"}
+        }]});
+        if matches!(case, Empty) {
+            page["receipts"] = json!([]);
+        }
+        let (x, y) = (left + width * 0.5, top + height * 0.5);
+        let lead = match wheel {
+            Some((_, Wheel::DownFromTop)) => Some(500.0),
+            Some((_, Wheel::UpAfter(points))) => Some(points),
+            _ => None,
+        };
+        if let Some(points) = lead {
+            rt.wheel_event(rune::WheelEvent::new(0.0, points).at(x, y).precise(true));
+            for _ in 0..4 {
+                rt.frame(0.02);
+            }
+            let at_top = rt.state.transcript_display.reading().scroll_snapshot().1 < 0.5;
+            assert_eq!(at_top, points > 0.0);
+        }
+        request.reply(200, page).await;
+        test_http::settle_until(&notify, "decision response queued", || {
+            rt.state.transcript_display.receipts.entries[&Some("reply".into())]
+                .job
+                .as_ref()
+                .is_some_and(|job| !job.result.is_empty())
+        })
+        .await;
+        let marker = format!("message-{:05}", index + 4);
+        let position = |rt: &Runtime<State>| rt.presented(&marker).unwrap().0[1] - top;
+        let mut before = None;
+        for frame in 0..24 {
+            if let Some((when, kind)) = wheel
+                && frame == when
+            {
+                before = Some(position(&rt));
+                match kind {
+                    Wheel::Direct => rt.wheel(x, y, -120.0),
+                    Wheel::DownFromTop => {
+                        rt.wheel_event(rune::WheelEvent::new(0.0, -64.0).at(x, y).precise(true))
+                    }
+                    Wheel::UpAfter(_) => {
+                        rt.wheel_event(rune::WheelEvent::new(0.0, 120.0).at(x, y).precise(true))
+                    }
+                    Wheel::UpPair => {
+                        for points in [116.0, 4.0] {
+                            rt.wheel_event(
+                                rune::WheelEvent::new(0.0, points).at(x, y).precise(true),
+                            );
+                            rt.frame(0.02);
+                        }
+                    }
+                    Wheel::Notch => {
+                        rt.wheel_event(rune::WheelEvent::new(0.0, -120.0).at(x, y).notch(true))
+                    }
+                    Wheel::Up { notch, .. } => rt.wheel_event(
+                        rune::WheelEvent::new(0.0, 120.0)
+                            .at(x, y)
+                            .precise(!notch)
+                            .notch(notch),
+                    ),
+                }
+            }
+            rt.frame(0.02);
+            let at = position(&rt);
+            assert!((0.0..height).contains(&at), "{case:?}: text at {at}");
+        }
+        assert!(!rt.state.transcript_display.reading().restore_settling());
+        if let Some(before) = before {
+            let after = position(&rt);
+            let delta = match wheel {
+                Some((_, Wheel::Up { .. } | Wheel::UpPair | Wheel::UpAfter(_))) => -120.0,
+                Some((_, Wheel::DownFromTop)) => 64.0,
+                _ => 120.0,
+            };
+            assert!(
+                (before - after - delta).abs() < 2.0,
+                "{index} {case:?} {wheel:?}: {before} to {after}"
+            );
+        } else {
+            let empty = matches!(case, Empty);
+            let key = if empty { "reply" } else { "perm" };
+            let [_, y, _, h] = rt.presented(key).unwrap().0;
+            assert!(y <= top && y + h > top, "lost {key}: {y} + {h} vs {top}");
+            if empty {
+                assert!((h - original).abs() < 1.0, "height: {h} vs {original}");
+            }
+            http.quiet().await;
+        }
+    });
+}
+
+#[test]
+fn a_bookmarked_reply_gets_a_slot_and_yields_it_after_scrolling_off_screen() {
+    let (mut s, _lane) = scrollable_history();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "ses_fixture".into();
+    let receipts = &mut s.transcript_display.receipts;
+    receipts.bind(backend);
+    receipts.entries.insert(None, Entry::default());
+    for i in 0..23 {
+        receipts.entries.insert(
+            Some(format!("seen-{i}")),
+            Entry {
+                on_screen: true,
+                ..Entry::default()
+            },
+        );
+    }
+    let lease = Rc::new(());
+    assert!(Receipts::demand(&mut s, "reply", true, Some(36.0), &lease));
+    let receipts = &mut s.transcript_display.receipts;
+    assert!(receipts.entries.contains_key(&None));
+    assert_eq!(receipts.entries.len(), 24);
+    assert_eq!(receipts.reserved_depth("reply", Some(36.0)), Some(36.0));
+
+    // The row is still mounted when the next assistant message comes into view.
+    Receipts::demand(&mut s, "reply", false, None, &lease);
+    let next = Rc::new(());
+    assert!(Receipts::demand(&mut s, "next", true, None, &next));
+    let receipts = &s.transcript_display.receipts;
+    assert!(receipts.entries.contains_key(&None));
+    assert!(!receipts.entries.contains_key(&Some("reply".into())));
+}
+
+#[test]
+fn session_receipt_banner_mutation_preserves_reading_anchor() {
+    let (s, _lane) = scrollable_history();
     let mut rt = Runtime::new(
         s,
         |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),

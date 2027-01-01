@@ -5,6 +5,7 @@ use std::{collections::VecDeque, fmt, time::Duration};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
+#[cfg(test)]
 use serde::de::DeserializeOwned;
 use tokio::time::{Instant, timeout_at};
 
@@ -137,6 +138,7 @@ impl Decoder {
 }
 
 /// Decodes a response body into events. The stream ends after the first error.
+#[cfg(test)]
 pub fn events<T, S, E>(body: S) -> impl Stream<Item = Result<T, Error>> + Send
 where
     T: DeserializeOwned + Send,

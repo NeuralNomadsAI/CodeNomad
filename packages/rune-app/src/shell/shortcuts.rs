@@ -79,7 +79,7 @@ pub(crate) fn overlay_open(s: &State) -> bool {
         || s.composer.picker.open()
         || s.composer.agent_picker.is_some()
         || s.composer.thinking_picker.is_some()
-        || s.agent.as_ref().is_some_and(|a| a.picker)
+        || crate::composer::view::model_selector_open(s)
         || crate::git::overlay_open(s)
         || crate::timeline::search::overlay_open(s)
         || crate::launcher::recent_menu_open(s)
@@ -122,9 +122,10 @@ pub(crate) fn any_editor_composing(s: &State) -> bool {
                 || l.search.is_composing()
                 || l.recent_query.is_composing()
         })
+        || (s.composer.agent_picker.is_some() && s.composer.agent_search.is_composing())
+        || crate::composer::view::model_search_composing(s)
         || s.agent.as_ref().is_some_and(|a| {
-            (a.picker && a.search.is_composing())
-                || a.reasons.values().any(TextEdit::is_composing)
+            a.reasons.values().any(TextEdit::is_composing)
                 || a.drafts
                     .values()
                     .any(|draft| draft.edit.is_composing() || draft.custom.is_composing())
@@ -315,7 +316,13 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
     let browse_home = can_browse_home(s, tx);
     let rename_tab = tx
         .focused()
-        .and_then(|key| key.strip_prefix("t-"))
+        .and_then(|key| {
+            if key == rune_theme_codenomad::tabs::PICKER_TRIGGER {
+                workspace::active_workspace(s).map(|(tab_key, _)| tab_key)
+            } else {
+                key.strip_prefix("t-")
+            }
+        })
         .filter(|tab_key| workspace::tab_rename_seed(s, tab_key).is_some())
         .map(str::to_owned);
     let can_open_workspace = super::workspace_open::can_open(s);
@@ -441,7 +448,9 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
         if project_open && can_cleanup_blank && matches("cleanup-blank-sessions") {
             return Some(Action::CleanupBlankSessions);
         }
-        if in_chat && !cold_switching && s.agent.is_some() {
+        if (in_chat && !cold_switching && s.agent.is_some())
+            || (composer_visible && s.no_session_composer_active())
+        {
             if matches("open-agent-selector") {
                 return Some(Action::OpenAgentSelector);
             }
@@ -593,7 +602,7 @@ pub(crate) fn open_selector(s: &mut State, id: &str, tx: &mut Tx) -> bool {
         }
         "open-model-selector" => {
             crate::composer::view::open_model_selector(s, tx);
-            s.agent.as_ref().is_some_and(|agent| agent.picker)
+            crate::composer::view::model_selector_open(s)
         }
         _ => false,
     }
@@ -682,12 +691,13 @@ pub(super) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
 
 fn open_help_page(s: &mut State, tx: &mut Tx, page: HelpPage) {
     let locale = settings::app_locale(s);
-    let url = match page {
-        HelpPage::Home => format!("https://codenomad.neuralnomadsai.org/{locale}/"),
-        HelpPage::Sponsor => {
-            format!("https://codenomad.neuralnomadsai.org/{locale}/sponsor.html")
-        }
-    };
+    let url = crate::strings::help_url(
+        locale,
+        match page {
+            HelpPage::Home => "",
+            HelpPage::Sponsor => "sponsor.html",
+        },
+    );
     let report_failure = move |s: &mut State, url: &str| {
         let locale = settings::app_locale(s);
         crate::strings::with_locale(locale, || {

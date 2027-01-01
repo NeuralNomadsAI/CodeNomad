@@ -47,7 +47,7 @@ Yeniden oturum açtıktan sonra, son işleminizi yinelemeden önce gerçekleşip
 Birinin içeri girdiğini düşünüyorsanız:
 
 1. Ağ erişimini kesin ve yeni bir parola belirleyin.
-2. Tüm tarayıcılardan çıkış yaptırmak için CodeNomad'ı yeniden başlatın (masaüstünde önce **Dosya → Tamamen çık**).
+2. Tüm tarayıcılardan çıkış yaptırmak için sunucuyu yeniden başlatın (masaüstünde **Ayarlar → Bilgi → Sorun giderme → Sunucuyu yeniden başlat**).
 3. **Eşleştirilmiş cihazlar** altında tanımadığınız cihazları **İptal et** ile iptal edin.
 4. İptal edilen bir cihazın geride bırakmış olabileceklerini kaldırın: [sohbet uygulamalarınızdaki](direct.md#chat-apps) tanımadığınız sohbet ve botları ve kullanılmayan [davetleri](remote-control.md#invite-someone). Tüneli de kapatmak istiyorsanız **Uzaktan Kontrolü durdur** seçeneğini seçin.
 5. Dosyalarınızı, sağlayıcı hesaplarınızı ve OpenCode etkinliğini kontrol edin: kesmeden önce başlatılan işler yine de çalışmış olabilir.

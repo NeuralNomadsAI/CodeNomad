@@ -257,6 +257,9 @@ async fn cold_project_session_list_avoids_redundant_git_version_and_warms_host_g
 
     // 2. If `HOST_GIT_CACHE` is explicitly invalidated while the worktree cache stays warm,
     //    the next project session list still probes live host Git availability.
+    let _ = crate::worktrees::linked::http_read(&h.app, &h.ws, crate::worktrees::linked::ReadMode::Validated)
+        .await
+        .unwrap();
     super::super::invalidate_host_git_cache();
     assert!(crate::worktrees::is_inventory_warm(&h.app, &h.ws));
     assert_eq!(send_live("/api/session?project=proj_owned").await, Status::OK);

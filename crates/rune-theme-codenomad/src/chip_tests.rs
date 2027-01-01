@@ -403,7 +403,6 @@ fn interruption_collapsed_pill_activates_without_duplicate_child_text_or_header_
                         session_title: None,
                     },
                     collapsed: true,
-                    toggle_label: "Toggle",
                     toggle_tooltip: "Toggle",
                     on_toggle: Rc::new(|s: &mut App| s.toggles += 1),
                     collapsed_pill: Some(DockCollapsedPill {

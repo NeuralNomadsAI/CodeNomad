@@ -76,6 +76,7 @@ pub(crate) async fn wanted(app: &Shared) -> (Vec<Value>, bool, bool) {
         }
         // While a preview can be driven.
         if crate::automation::preview_available(&app) {
+            tools.push(crate::native_browser::tool_definition());
             tools.extend(crate::automation::tool_definitions());
         }
         let missions = app.missions.get().is_some() && crate::mission_files::switched_on(&app);
@@ -118,6 +119,7 @@ async fn call(app: Shared, params: Value, cancel: CancellationToken) -> Value {
             crate::sessions::search_tool_call(&app, session, folder, input, cancel).await
         }
         Some("help") => crate::help::tool_call(input),
+        Some("preview") => crate::native_browser::tool_call(&app, session, input, cancel).await,
         _ => return tool_link::refusal("Unknown tool"),
     };
     match done {

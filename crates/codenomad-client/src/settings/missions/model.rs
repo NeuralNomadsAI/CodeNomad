@@ -1,4 +1,5 @@
-//! Mission defaults domain model matching `server/src/missions/profile-defaults.ts`.
+//! Mission defaults domain model matching server `choices.rs`.
+use super::{ProfileChoices, parse_profile_choices};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -6,7 +7,7 @@ use std::collections::BTreeMap;
 pub(super) use crate::settings::speech::js_trim;
 
 pub fn valid_execution_id(value: &str) -> bool {
-    !js_trim(value).is_empty() && value.encode_utf16().count() <= 240
+    !js_trim(value).is_empty() && crate::within_utf16_units(value, 240)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -254,7 +255,7 @@ impl MissionProfiles {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissionProfileDefault {
     pub template: MissionDefaultScope,
-    pub profiles: MissionProfiles,
+    pub profiles: ProfileChoices,
     pub task_mode: Option<MissionTaskMode>,
 }
 
@@ -359,7 +360,7 @@ fn parse_mission_defaults_strict(value: &Value) -> Option<Vec<MissionProfileDefa
             None => None,
             Some(v) => Some(MissionTaskMode::parse(v.as_str()?)?),
         };
-        let profiles = parse_profiles(map.get("profiles")?, template.roles())?;
+        let profiles = parse_profile_choices(map.get("profiles")?, template.roles())?;
         result.push(MissionProfileDefault {
             template,
             profiles,
@@ -403,7 +404,7 @@ pub fn encode_mission_defaults(defaults: &[MissionProfileDefault]) -> Value {
         encoded.push(
             MissionProfileDefault {
                 template: MissionDefaultScope::All,
-                profiles: MissionProfiles::default(),
+                profiles: ProfileChoices::default(),
                 task_mode: None,
             }
             .to_json(),

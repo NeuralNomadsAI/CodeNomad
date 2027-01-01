@@ -1,4 +1,4 @@
-/// Number conventions for the ten application locales; USD remains the native currency.
+/// Number conventions for the application locales; USD remains the native currency.
 pub fn exact(locale: &str, count: u64) -> String {
     localized(locale, &count.to_string())
 }
@@ -124,7 +124,7 @@ fn currency(locale: &str, raw: &str, negative: bool) -> String {
             if sign.is_empty() { "" } else { "\u{200e}-" }
         ),
         "zh-Hans" => format!("{sign}US${amount}"),
-        "ne" => format!("{sign}US$\u{a0}{amount}"),
+        "ne" | "pt-BR" => format!("{sign}US$\u{a0}{amount}"),
         _ => format!("{sign}${amount}"),
     }
 }
@@ -134,13 +134,13 @@ fn localized(locale: &str, ascii: &str) -> String {
         return format!("-{}", localized(locale, magnitude));
     }
     let group = match locale {
-        "de" | "es" | "tr" => '.',
+        "de" | "es" | "pt-BR" | "tr" => '.',
         "fr" => '\u{202f}',
         "ru" => '\u{a0}',
         _ => ',',
     };
     let decimal = match locale {
-        "de" | "es" | "fr" | "ru" | "tr" => ',',
+        "de" | "es" | "fr" | "pt-BR" | "ru" | "tr" => ',',
         _ => '.',
     };
     let whole = ascii.find(['.', 'e']).unwrap_or(ascii.len());
@@ -213,6 +213,7 @@ fn usd_matches_intl_half_expand_for_all_app_locales() {
         ),
         ("ja", "$1,024.13", "-$1,024.13"),
         ("ne", "US$\u{a0}१,०२४.१३", "-US$\u{a0}१,०२४.१३"),
+        ("pt-BR", "US$\u{a0}1.024,13", "-US$\u{a0}1.024,13"),
         ("ru", "1\u{a0}024,13\u{a0}$", "-1\u{a0}024,13\u{a0}$"),
         ("tr", "$1.024,13", "-$1.024,13"),
         ("zh-Hans", "US$1,024.13", "-US$1,024.13"),

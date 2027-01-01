@@ -14,13 +14,16 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
-/// Match the tool glyph shown in Message content.
+/// Subagents share the assistant glyph and keep the tool marker's tone.
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
-    let normalized = tool_name
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
+    let trimmed = tool_name.map(str::trim).unwrap_or_default();
+    let canonical = match trimmed.as_bytes().get(..9) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(b"opencode_") => &trimmed[9..],
+        _ => trimmed,
+    };
+    if canonical.eq_ignore_ascii_case("task") || canonical.eq_ignore_ascii_case("subagent") {
+        return &icons::BOT;
+    }
     crate::settings::icons::content_icon(canonical)
 }
 
@@ -376,7 +379,7 @@ impl MarkerTone {
             Self::Assistant => "message-assistant-border",
             Self::Secondary => "text-secondary",
             Self::Tool => "message-tool-border",
-            Self::Permission => "session-status-permission-fg",
+            Self::Permission => "status-error",
             Self::Compaction => "session-status-compacting-fg",
         }
     }
@@ -509,7 +512,7 @@ struct MarkerStyle {
     focus_inset: f32,
     separator_fraction: f32,
     separator_height: f32,
-    match_fill: std::cell::OnceCell<rune::Color>,
+    found: rune_kit::FindHighlightColors,
 }
 
 impl MarkerStyle {
@@ -526,7 +529,7 @@ impl MarkerStyle {
             focus_inset: -t.metric("timelineFocus", "extent").px(),
             separator_fraction: metric("separatorFraction"),
             separator_height: metric("separatorHeight"),
-            match_fill: Default::default(),
+            found: crate::kit(dark).find_highlight_colors(),
         }
     }
 }
@@ -536,22 +539,8 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
     let color = t.color(marker.tone.color_token());
     let border = style.border;
     let (icon_color, icon_opacity, hover_fill) = match marker.search {
-        SearchMark::Active => (
-            t.color("transcript-search-active-ink"),
-            1.0,
-            t.color("transcript-search-active"),
-        ),
-        SearchMark::Match => (
-            t.color("transcript-search-active-ink"),
-            1.0,
-            *style.match_fill.get_or_init(|| {
-                crate::palettes::mix_oklab_color(
-                    t.color("transcript-search-mark").alpha(1.0),
-                    0.62,
-                    t.color("surface-secondary"),
-                )
-            }),
-        ),
+        SearchMark::Active => (t.color("text-primary"), 1.0, style.found.current_bg),
+        SearchMark::Match => (t.color("text-primary"), 1.0, style.found.bg),
         SearchMark::None => (
             color,
             if marker.active { 1.0 } else { style.opacity },
@@ -584,32 +573,12 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
     }
     match marker.search {
         SearchMark::Active => {
-            let search_active_border = rune::Color::srgb(0xca8a04);
-            button = button
-                .fill(hover_fill)
-                .border(border.max(1.0), search_active_border)
-                .box_shadow(rune::Shadow {
-                    spread: 4.0,
-                    color: hover_fill.alpha(0.34),
-                    ..rune::Shadow::default()
-                })
-                .box_shadow(rune::Shadow {
-                    spread: 2.0,
-                    color: search_active_border,
-                    ..rune::Shadow::default()
-                });
+            button = button.fill(hover_fill);
+            if let Some((ring, width)) = style.found.current_ring {
+                button = button.border(width, ring);
+            }
         }
-        SearchMark::Match => {
-            let search_match_border = rune::Color::srgb(0xeab308);
-            button = button
-                .fill(hover_fill)
-                .border(border.max(1.0), search_match_border)
-                .box_shadow(rune::Shadow {
-                    spread: 1.0,
-                    color: search_match_border.alpha(0.72),
-                    ..rune::Shadow::default()
-                });
-        }
+        SearchMark::Match => button = button.fill(hover_fill),
         SearchMark::None if marker.active => {
             button = button.fill(hover_fill).border(border, color);
         }
@@ -644,6 +613,13 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn subagent_markers_use_the_assistant_glyph() {
+        for name in ["task", "subagent", "opencode_task", "SUBAGENT"] {
+            assert_eq!(tool_icon(Some(name)).name, icons::BOT.name);
+        }
+    }
 
     #[test]
     fn held_enter_starts_one_jump() {
@@ -749,5 +725,33 @@ mod tests {
             settle(&mut rt);
             assert_eq!(rt.state.activated, key);
         }
+    }
+
+    #[test]
+    fn tool_icon_folds_ascii_case_and_strips_prefix() {
+        assert!(std::ptr::eq(
+            tool_icon(None),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("  OpenCode_Apply_Patch  ")),
+            &crate::settings::icons::LINK_2
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("DIAGNOSTICS")),
+            &crate::settings::icons::STETHOSCOPE
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode_é")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode_0123456789ab")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
     }
 }

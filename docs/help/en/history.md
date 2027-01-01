@@ -23,7 +23,10 @@ Turn on **Include tools and thinking** to search them too. A result in another c
 The **Message timeline** shows the whole conversation. Hover a marker for an excerpt and click it to go there. The arrows go to the first and latest message.
 
 - Tool markers follow **Message content**: a hidden tool has none, unless it waits for a permission.
-- A collapsed group of tools has one marker.
+- Subagent markers use a muted robot icon. Hovering a subagent marker (loaded or earlier in the conversation) previews its prompt and available final result; loaded tool markers preview call details and output.
+- Use the timeline icon on the right of each thinking, system or tool row in **Message content** to show or hide its markers on the timeline. It is disabled while that row is hidden or the timeline is turned off in Settings, keeping your selection.
+- User messages, assistant replies, compaction and requests waiting for input always stay on the timeline.
+- A collapsed group of tools has one marker when any member is enabled; named presets keep every marker enabled, and changing one switches to **Custom**, which saves and restores your choices.
 - The timeline is hidden when the conversation is too narrow.
 - To move the arrows under the timeline, use **Put the first/latest message arrows under the timeline** in **Settings → General**.
 

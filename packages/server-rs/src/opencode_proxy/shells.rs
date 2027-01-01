@@ -271,7 +271,12 @@ pub(crate) async fn workspace_inventory(
         biased;
         _ = principal.0.cancelled() => return no_store(crate::auth_types::unauthorized().into_response()),
         _ = app.wait_workspace_closed(&workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
-        res = crate::worktrees::owns(&app, &workspace, &directory) => res,
+        res = async {
+            match crate::worktrees::owns_registered_checkout(&app, &workspace, &directory).await {
+                Some(owned) => owned,
+                None => crate::worktrees::owns(&app, &workspace, &directory).await,
+            }
+        } => res,
     };
     if !owned_dir {
         return no_store_error(Status::FORBIDDEN, "Shell location does not belong to workspace");

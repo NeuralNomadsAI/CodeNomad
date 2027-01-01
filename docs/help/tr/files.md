@@ -11,6 +11,8 @@ Başka bir worktree'yi okumak için **İncelenecek worktree** listesinden seçin
 
 Dosya ve klasörlerde **Yolu kopyala** gibi eylemler bulunur. Masaüstü uygulamasında, bu bilgisayardaki bir proje için bunları sisteminizle de açabilirsiniz.
 
+Başka bir bilgisayardaki bir projenin dosyasında **Bir kopyasını aç**, tarayıcıda ise **Bir kopyasını indir** bulunur. Masaüstü uygulaması kopyayı **İndirilenler/CodeNomad** klasörüne kaydeder, telefon paylaşım menüsünü açar ve kopyada yapılan değişiklikler aslını etkilemez.
+
 ### Dosya listesi hakkında ayrıntılar {#file-list-details}
 
 - Diskte yapılan değişiklikler, açık klasörlerde en fazla beş saniyede bir kendiliğinden görünür. **Yenile** hemen kontrol eder.
@@ -40,13 +42,16 @@ Dosya bu arada diskte değiştiyse CodeNomad üzerine yazmadan önce sorar. Tasl
 
 | Dosya | Gördüğünüz |
 | --- | --- |
-| Markdown | Biçimlendirilmiş sayfa. Diğer dosyalara bağlantılar okuyucuda, web bağlantıları tarayıcınızda açılır. |
-| HTML | Masaüstünde ve tarayıcıda, çevrimdışı işlenmiş bir sayfa: başka dosya yüklemez ve bağlantıları sayfadan dışarı çıkmaz. |
+| Markdown | Biçimlendirilmiş sayfa. Konuşmadaki gibi [bağlantıların nerede açılacağını seçebilirsiniz](browser-sidecars.md#links). |
+| HTML | Çevrimdışı gösterilen bir sayfa. Başka dosya yüklemez. Bağlantılarla yalnızca sayfa içinde gezinebilirsiniz. |
 | Mermaid | [Yanıtlardakiyle aynı sınırlara](conversations.md#mermaid) sahip bir diyagram. |
 | Görsel | **+** ve **-** yakınlaştırır, sürüklemek taşır, **Pencereye sığdır** sıfırlar. |
+| Video | Dosyayı bir yanıttan veya dosya listesinden açın. **Oynat** düğmesine basın, kaydırıcıyı sürükleyin veya sesi kapatın. Desteklenen biçimler cihazınıza bağlıdır. |
 | Diğer ikili dosyalar | Önizleme yok. |
 
-5 MiB'tan büyük dosyalar önizlenemez.
+Videolar başka bir bilgisayarda olsa bile izledikçe yüklenir. Bağlantı yeniden kurulduğunda video değişmemişse kaldığınız yerde duraklatılmış olarak açılır. Diğer önizlemeler için sınır 5 MiB'tır.
+
+Video oynatılamazsa **Yenile** seçeneğini, yerel dosyalar için de **Varsayılan uygulamayla aç** seçeneğini kullanabilirsiniz. Linux uygulaması GStreamer kullanır. Ubuntu’da H.264 ve AAC içeren MP4 dosyalarını oynatmak için `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` ve `gstreamer1.0-libav` paketlerini yükleyin.
 
 ## Değişiklikleri inceleyip commitleyin {#stage-commit}
 

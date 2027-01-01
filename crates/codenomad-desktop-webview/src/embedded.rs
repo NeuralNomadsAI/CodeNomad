@@ -23,8 +23,8 @@ pub fn set_window_owner(window: ParentWindow, owner: ParentWindow) -> Result<(),
 pub struct EmbeddedWebView {
     #[cfg(target_os = "windows")]
     inner: crate::windows_impl::PlatformWebView,
-    #[cfg(target_os = "macos")]
-    inner: crate::macos_impl::PlatformWebView,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    inner: crate::apple_impl::PlatformWebView,
     #[cfg(target_os = "linux")]
     inner: crate::linux_impl::PlatformWebView,
     #[cfg(target_os = "android")]
@@ -47,12 +47,14 @@ impl EmbeddedWebView {
             .map(|inner| Self { inner })
     }
 
+    /// Each child carries its opener's on-screen visibility at the native
+    /// request. The person may already have returned when the host drains it.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-    pub fn take_popups(&self) -> Vec<Self> {
+    pub fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .take_popups()
             .into_iter()
-            .map(|inner| Self { inner })
+            .map(|(inner, visible)| (Self { inner }, visible))
             .collect()
     }
 
@@ -61,13 +63,50 @@ impl EmbeddedWebView {
         self.inner.popup_closed()
     }
 
+    /// Present a site-created window once its opener is on screen.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-    pub fn focus_popup(&self) {
-        self.inner.focus_popup()
+    pub fn show_popup(&self, activate: bool) -> bool {
+        if self.popup_closed() {
+            return false;
+        }
+        self.inner.show_popup(activate);
+        true
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn focus_popup(&self) -> bool {
+        if self.popup_closed() {
+            return false;
+        }
+        self.inner.focus_popup();
+        true
+    }
+
+    /// A popup's bar names `logical_origin` for the pages the relay serves under `relay_prefix`.
+    /// A popup keeps the pair it opened with.
+    #[cfg(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    pub fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        self.inner
+            .set_popup_site_origin(relay_prefix, logical_origin);
     }
 
     /// Read the native guest's accessibility tree. The host chooses the fixed reader.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn snapshot(
         &self,
         callback: impl FnOnce(Result<String, WebViewError>) + 'static,
@@ -76,7 +115,13 @@ impl EmbeddedWebView {
     }
 
     /// Execute one validated closed semantic page operation against the native WebPreview.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn page_op(
         &self,
         op: crate::PageOp,
@@ -87,26 +132,57 @@ impl EmbeddedWebView {
             .page_op(op, expected_document, Box::new(callback))
     }
 
+    /// Adjacent entries, including ones Android's toolbar skips after a scripted click.
+    #[cfg(target_os = "android")]
+    pub fn history_neighbours(&self) -> Option<(bool, bool)> {
+        let [back, _, forward] = self.inner.history_entries().ok()?;
+        Some((back.is_some(), forward.is_some()))
+    }
+
     /// Agent traversal of the neighbour captured by `PageOp::History`.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
         self.inner.traverse_history(forward)
     }
 
     /// Read buffered raw CDP diagnostic events after sequence `after` (Windows WebView2 only).
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn read_diagnostics(&self, after: u64) -> Result<String, WebViewError> {
         self.inner.read_diagnostics(after)
     }
 
     /// Start a fresh diagnostic epoch on explicit tab open so old-page events do not leak.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn restart_diagnostics(&self) {
         self.inner.restart_diagnostics();
     }
 
     /// Read the current document title synchronously when available.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn title(&self) -> Option<String> {
         self.inner
             .title()
@@ -138,7 +214,16 @@ impl EmbeddedWebView {
         {
             match config.parent {
                 ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
-                    inner: crate::macos_impl::PlatformWebView::create(config, wake)?,
+                    inner: crate::apple_impl::PlatformWebView::create(config, wake)?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "ios")]
+        {
+            match config.parent {
+                ParentWindow::UiKit => Ok(Self {
+                    inner: crate::apple_impl::PlatformWebView::create(config, wake)?,
                 }),
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
@@ -166,7 +251,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = wake;
@@ -203,7 +289,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         {
             self.inner.set_bounds(bounds, scale)
@@ -212,7 +299,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = (bounds, scale);
@@ -220,19 +308,39 @@ impl EmbeddedWebView {
         }
     }
 
+    /// Run the hidden guest's frame clock without showing it or taking focus.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos"
+    ))]
+    pub fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        self.inner.set_hidden_rendering(active)
+    }
+
+    /// Leave the screen during a visual command without pausing the page.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn hide_for_rendering(&mut self) {
+        self.inner.set_presentation(false, true);
+    }
+
     pub fn set_visible(&mut self, visible: bool) {
         #[cfg(any(
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.set_visible(visible);
         #[cfg(not(any(
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         let _ = visible;
     }
@@ -281,19 +389,26 @@ impl EmbeddedWebView {
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
         {
-            let _ = storage_directory;
-            match parent {
-                ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
-                    inner: crate::macos_impl::PlatformWebView::create_offline_html(
-                        ns_view,
-                        initial_html,
-                        wake,
-                    )?,
-                }),
-                _ => Err(WebViewError::InvalidWindowHandle),
-            }
+            let config = CreateConfig {
+                parent,
+                kind: crate::ViewKind::OfflineHtml,
+                storage_directory,
+                data_store_identifier: [0; 16],
+                initial_url: String::new(),
+                initial_mobile: None,
+                restricted: true,
+                initial_cookies: Vec::new(),
+                allowed_path_prefix: None,
+            };
+            #[cfg(target_os = "android")]
+            let inner = crate::android_impl::PlatformWebView::create(config, wake)?;
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let inner = crate::apple_impl::PlatformWebView::create(config, wake)?;
+            let mut view = Self { inner };
+            view.load_html(&initial_html)?;
+            Ok(view)
         }
         #[cfg(target_os = "linux")]
         {
@@ -310,16 +425,12 @@ impl EmbeddedWebView {
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
         }
-        #[cfg(target_os = "android")]
-        {
-            let _ = (parent, storage_directory, initial_html, wake);
-            Err(WebViewError::UnsupportedPlatform)
-        }
         #[cfg(not(any(
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = (parent, storage_directory, initial_html, wake);
@@ -328,11 +439,23 @@ impl EmbeddedWebView {
     }
 
     pub fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "ios"
+        ))]
         {
             self.inner.load_html(html)
         }
-        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "ios"
+        )))]
         {
             let _ = html;
             Err(WebViewError::UnsupportedPlatform)
@@ -347,7 +470,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         {
             self.inner.navigate(url)
@@ -356,7 +480,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = url;
@@ -369,7 +494,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.go_back();
     }
@@ -379,7 +505,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.go_forward();
     }
@@ -389,15 +516,27 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.reload();
     }
 
-    /// Keep polling GLib for related GTK windows and their final replies, even with a hidden opener.
+    /// WebKitGTK waits for a reply in the view before it can finish a page operation.
     #[cfg(target_os = "linux")]
-    pub fn needs_popup_pump(&self) -> bool {
-        self.inner.needs_popup_pump()
+    pub fn has_script_dialog(&self) -> bool {
+        self.inner.has_script_dialog()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn place_script_dialog(&self, pane: Option<Bounds>) {
+        self.inner.place_script_dialog(pane);
+    }
+
+    /// Keep polling GLib for related windows and input in a hidden preview.
+    #[cfg(target_os = "linux")]
+    pub fn needs_background_pump(&self) -> bool {
+        self.inner.needs_background_pump()
     }
 
     pub fn poll_events(&mut self) -> Vec<WebViewEvent> {
@@ -405,7 +544,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         {
             self.inner.poll_events()
@@ -414,7 +554,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             Vec::new()
@@ -426,7 +567,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.close();
     }

@@ -40,7 +40,7 @@ fn short_civil(local: (i32, i32, i32, i32, i32), locale: &str) -> String {
         "es" => format!("{day}/{month}/{:02}", year.rem_euclid(100)),
         "ru" => format!("{day:02}.{month:02}.{year:04}"),
         "tr" => format!("{day}.{month:02}.{year:04}"),
-        "fr" => format!("{day:02}/{month:02}/{year:04}"),
+        "fr" | "pt-BR" => format!("{day:02}/{month:02}/{year:04}"),
         "he" => format!("{day}.{month}.{year:04}"),
         "ja" => format!("{year:04}/{month:02}/{day:02}"),
         "ne" => format!("{:02}/{month}/{day}", year.rem_euclid(100)),
@@ -56,7 +56,7 @@ fn short_civil(local: (i32, i32, i32, i32, i32), locale: &str) -> String {
     } else {
         match locale {
             "es" | "he" => format!("{date}, {hour}:{minute:02}"),
-            "de" | "ne" | "ru" => format!("{date}, {hour:02}:{minute:02}"),
+            "de" | "ne" | "pt-BR" | "ru" => format!("{date}, {hour:02}:{minute:02}"),
             "ja" => format!("{date} {hour}:{minute:02}"),
             _ => format!("{date} {hour:02}:{minute:02}"),
         }
@@ -82,6 +82,7 @@ fn short_civil_time_matches_intl_in_all_app_locales() {
         ("de", "04.03.26, 08:07", "18.11.26, 17:42"),
         ("es", "4/3/26, 8:07", "18/11/26, 17:42"),
         ("fr", "04/03/2026 08:07", "18/11/2026 17:42"),
+        ("pt-BR", "04/03/2026, 08:07", "18/11/2026, 17:42"),
         ("he", "4.3.2026, 8:07", "18.11.2026, 17:42"),
         ("ja", "2026/03/04 8:07", "2026/11/18 17:42"),
         ("ne", "२६/३/४, ०८:०७", "२६/११/१८, १७:४२"),

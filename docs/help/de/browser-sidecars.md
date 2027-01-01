@@ -6,11 +6,19 @@ Sehen Sie Ihre Web-App neben der Unterhaltung, lassen Sie Agenten sie testen und
 
 1. Wählen Sie im Kopfbereich einer Unterhaltung **Web-Vorschau öffnen**.
 2. Geben Sie eine `http`- oder `https`-Adresse in **Vorschau-URL** ein und wählen Sie **Los**.
-3. Wählen Sie **Vorschau schließen**, um zur Unterhaltung zurückzukehren. Öffnen Sie die Vorschau erneut, um dieselbe Adresse neu zu laden.
+3. Öffnet ein Link oder eine Schaltfläche eine Seite in derselben Vorschau, gelangen Sie mit **Zurück** zur vorherigen Seite. **Vorschau schließen** führt zur Unterhaltung zurück. Beim erneuten Öffnen wird dieselbe Adresse neu geladen.
 
-Links, die Sie in einer Unterhaltung anklicken, öffnen sich in Ihrem eigenen Browser. Um einen in der Vorschau zu sehen, kopieren Sie seine Adresse in **Vorschau-URL**. In einem Projekt auf einem anderen Server öffnet sich ein Link zu `localhost` stattdessen in der Vorschau.
+In der Desktop-App verschieben **Schwebendes Fenster** und **In Unterhaltung andocken** dieselbe Seite, ohne sie neu zu laden. Wenn Sie das Fenster schließen, schließt sich auch die Vorschau. Speichern Sie ungesendete Eingaben, bevor Sie die Seite neu laden oder die Vorschau oder ihren Tab schließen.
 
-Speichern Sie zuerst Ihre Arbeit in der Seite: Beim Schließen der Vorschau oder ihres Tabs oder beim Neuladen kann nicht gesendete Eingabe verloren gehen. In der Desktop-App schiebt **Schwebendes Fenster** die Vorschau beiseite, und **In Unterhaltung andocken** holt sie zurück. Das Schließen dieses Fensters schließt die Vorschau.
+CodeNomad Web hält die vier zuletzt verwendeten Vorschauen im Hintergrund offen. Ältere Seiten können bei der Rückkehr neu geladen werden. Auch **Zurück** und **Vorwärts** können die aktuelle Seite neu laden.
+
+### Wo sich Links öffnen {#links}
+
+In den installierten Apps öffnet ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**. Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. Auf iPhone und iPad wird eine Datei extern über das Teilen-Menü geöffnet.
+
+In CodeNomad Web verarbeitet der Browser Klicks und Rechtsklicks auf Weblinks. Die Einstellung hat hier keine Wirkung.
+
+In der Vorschau bezeichnet `localhost` den Projektrechner, im Browser Ihr aktuelles Gerät. Um den Projektrechner zu erreichen, fügen Sie die Adresse in **Vorschau-URL** ein.
 
 ### Auf das zeigen, was sich ändern soll {#preview-comments}
 
@@ -29,30 +37,42 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 ### Details und Grenzen {#preview-details}
 
-- Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
+- Wenn eine CodeNomad-Benachrichtigung die Vorschau verdeckt, schließen Sie die Benachrichtigung, um die Seite wieder zu sehen.
+- Bei einem Projekt auf einem anderen Server bezeichnet `localhost` diesen Server, auch bei einer Portweiterleitung. Service Worker sind dort deaktiviert.
+- Auf dem Computer sowie unter Android, iPhone und iPad laden öffentliche Websites direkt auf Ihrem Gerät. Beim Wechsel zu einer anderen Website zeigt die Adressleiste die neue Adresse an.
+- Auf Android, iPhone und iPad öffnet sich jeweils ein Anmeldefenster im Vollbild. Wechseln Sie vorher den Tab, kann das Fenster der Seite auch dann antworten, wenn seine Animationen pausieren. Bei Ihrer Rückkehr sehen Sie es, falls es noch offen ist. Die Leiste zeigt die Adresse der Website oder bei Projektseiten die Adresse des Projekts. Schließen Sie das Fenster, um zur Seite zurückzukehren. Gewöhnliche Links für einen neuen Tab bleiben in der Vorschau.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.
 - Auf einem anderen Gerät öffnet die Vorschau-Schaltfläche die Seite, die die CodeNomad-App auf dem Computer des Servers für diese Unterhaltung anzeigt, falls es eine gibt. Die Seite wird getrennt geladen: Was Sie auf einer Seite eingeben, erscheint nicht auf der anderen, und Anmeldungen kommen nicht mit.
 - Adressen mit Benutzername oder Passwort werden abgelehnt. Kamera, Mikrofon, Standort und Benachrichtigungen sind blockiert. Downloads am Desktop landen in Ihrem Downloads-Ordner, ohne Dateien zu überschreiben.
 - Im Browser muss eine Website, die das Einbetten in eine andere Seite verweigert, in einem eigenen Tab geöffnet werden.
-- Unter Linux braucht die Desktop-Vorschau ein X11-Fenster, kein Wayland-Fenster. Die App für iPhone und iPad hat keine Vorschau: [Verwenden Sie einen Browser](mobile.md#ios-app).
+- Unter Linux braucht die Desktop-Vorschau ein X11-Fenster, kein Wayland-Fenster.
 - Auf einem gekoppelten Gerät funktionieren Vorschauen, solange **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host aktiviert ist. Standardmäßig ist die Option aktiviert. Halten Sie die interne Adresse einer Vorschau geheim. Ist die Option deaktiviert, sagt die Vorschau das, und **Remote-Zugriff** öffnet die Einstellung.
 
 ## Was Agenten tun können {#signins-automation}
 
-Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://localhost:3000 und prüfe das Registrierungsformular.“ Er verwendet die Vorschau seiner Unterhaltung, auch während Sie woanders arbeiten. Dafür braucht es die Desktop-App mit geöffnetem Projekt und die Browser-Werkzeuge von OpenCode (2.6.7 oder neuer).
+Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://localhost:3000 und prüfe das Registrierungsformular.“ Er verwendet die Vorschau seiner Unterhaltung, auch während Sie woanders arbeiten. Dafür braucht es die Desktop-, Android-, iPhone- oder iPad-App mit geöffnetem Projekt und die Browser-Werkzeuge von OpenCode (2.6.7 oder neuer).
 
-| Aktion des Agenten | Windows | macOS und Linux |
-| --- | --- | --- |
-| Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja |
-| Klicken, tippen, Screenshots machen | Ja | Nein |
-| Konsolen- und Netzwerkmeldungen lesen | Ja | Nein |
-| Dateien an ein Formular anhängen | Ja | Nein |
-| JavaScript ausführen | Ja, außer in entfernten Vorschauen | Nein |
+| Aktion des Agenten | Windows | macOS und Linux | Android, iPhone und iPad |
+| --- | --- | --- | --- |
+| Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja | Ja |
+| Textfelder ausfüllen oder leeren | Ja | Ja | Ja |
+| Screenshot der Vorschau an der aktuellen Scrollposition machen | Ja | Ja | Ja |
+| Klicken, mit der Maus zeigen und scrollen | Ja | Ja | Ja |
+| Tasten drücken | Ja | Nein | Nein |
+| Konsolen- und Netzwerkmeldungen lesen | Ja | Nein | Nein |
+| Dateien an ein Formular anhängen | Ja | Nein | Nein |
+| JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein | Nein |
 
+- Auf Android, iPhone und iPad werden Klicks und Scrollen per Skript simuliert: Menüs, die nur über CSS `:hover` aufgehen, bleiben zu, und manche Seiten ignorieren solche Klicks. Frames einer anderen Website sind nicht erreichbar.
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
-- Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
-- Auf dem Desktop bekommen die Popups einer Website und zusätzliche Seiten, die ein Agent öffnet, eigene Fenster, bis zu acht pro Unterhaltung. Entfernte Vorschauen und SideCars bleiben in einer Ansicht.
+- Bitten Sie den Agenten, die Vorschau ohne Angabe einer Adresse anzuzeigen. So bleiben die aktuelle Seite und Ihre Eingaben erhalten.
+- Sie können in einem anderen Tab weiterschreiben, während der Agent klickt, scrollt oder einen Screenshot macht. Auf dem Mac können Sie ein schwebendes Fenster über CodeNomad geöffnet lassen. Prüfen Sie nach einer Zeitüberschreitung die Seite, bevor Sie es erneut versuchen. Die Aktion kann bereits ausgeführt worden sein.
+- In einer ausgeblendeten Vorschau können Animationen zwischen den Aktionen des Agenten pausieren. Lassen Sie die Vorschau sichtbar, um die Animationen durchgehend zu sehen. Auf dem Smartphone oder Tablet kann auch ein App-Wechsel die Vorschau anhalten.
+- Auf dem Desktop öffnen sich Pop-ups einer Website und zusätzliche Seiten eines Agenten in eigenen Fenstern, bis zu acht pro Unterhaltung. Bei einem Projekt auf einem anderen Server gilt das auch für öffentliche Websites. Auf den eigenen Seiten dieses Servers kann eine Website ein Anmeldefenster öffnen, der Agent bleibt aber auf der Hauptseite. SideCars behalten eine einzige Ansicht.
+- Auf dem Desktop kann ein Pop-up einer ausgeblendeten Vorschau antworten, ohne Ihre Eingabe zu unterbrechen. Bei der Rückkehr zur Vorschau sehen Sie alle noch offenen Fenster.
+- Unter Windows und Linux kann eine Website Sie bitten, eine Aktion des Agenten zu bestätigen. Kehren Sie zum betreffenden Tab zurück und antworten Sie in der Vorschau.
 - Ein Agent verwendet die Vorschau des Tabs, aus dem Ihre letzte Nachricht kam. Sonst bevorzugt er die, die Sie gerade vor sich haben, dann die, die er bereits verwendet, dann die auf dem Computer, auf dem CodeNomad läuft.
+- Sie können eine Seite auf einem anderen Computer oder Telefon verlangen, etwa auf Ihrem PC, während Sie vom Telefon aus schreiben, oder umgekehrt. Dort muss das Projekt in CodeNomad geöffnet sein. Die Seite öffnet sich dort in der Vorschau dieser Unterhaltung, ohne die angezeigte Unterhaltung zu wechseln.
 
 ## Ein SideCar registrieren {#register-sidecar}
 

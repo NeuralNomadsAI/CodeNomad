@@ -41,7 +41,6 @@ const DAEMON_EXCLUDED: &[&str] = &[
     "CODENOMAD_PROFILE_CONFIG_IDENTITY",
     "CLI_CONFIG",
     "CODENOMAD_NATIVE_PARENT",
-    "CODENOMAD_NATIVE_BROWSER_AUTOMATION",
     "CODENOMAD_TAURI_WEBKIT",
     "ELECTRON_RUN_AS_NODE",
     "ELECTRON_NO_ASAR",
@@ -59,6 +58,7 @@ fn is_daemon_excluded(key: &str) -> bool {
 }
 
 /// `daemonProcessEnvironment` without configured overrides.
+#[cfg(test)]
 pub fn daemon_environment() -> Vec<(String, String)> {
     daemon_environment_with_overrides(None).expect("host environment without overrides is always valid")
 }

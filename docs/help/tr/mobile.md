@@ -17,7 +17,7 @@ Uygulama App Store'da yoktur: bir yan yükleme aracıyla kurarsınız. iOS 16 ve
 2. Sideloadly gibi, dosyayı Apple hesabınızla imzalayan bir araçla kurun. Ücretsiz hesapta bunu 7 günde bir yineleyin.
 3. Cihazda [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın, sonra uygulamayı açıp [eşleştirin](#connect).
 
-Güncellemek için daha yeni dosyayı aynı şekilde kurun.
+Güncellemek için uygulama seçili kanalda bu IPA'yı içeren daha yeni sürümleri denetler ve daha yeni dosyayı aynı şekilde kurmanız için sürüm sayfasını açar.
 
 Dikte, sesli okuma, canlı ses ve [sesli aramalar](direct.md#voice-call) iki uygulamada da çalışır.
 
@@ -32,7 +32,7 @@ Bunun yerine kendi ağınızdan bağlanmak için [doğrudan HTTPS](remote-contro
 
 Tarayıcıyı uygulama gibi kullanmak için CodeNomad'ı HTTPS üzerinden açın ve ana ekrana ekleyin. Safari'de **Paylaş → Ana Ekrana Ekle** yolunu kullanın. Kısayol eşleştirme isterse oradan eşleştirin.
 
-[Telefon uyarıları](settings.md#notifications) da böyle alınır: eşleştirilmiş bir cihazda, HTTPS üzerinden, kurulu web uygulamasından veya uyumlu bir tarayıcıdan. Uyarılar mesaj metnini asla göstermez. Android uygulamasında bu uyarılar yoktur.
+[Telefon uyarıları](settings.md#notifications) da böyle alınır: eşleştirilmiş bir cihazda, HTTPS üzerinden, kurulu web uygulamasından veya uyumlu bir tarayıcıdan. Uyarılar mesaj metnini asla göstermez. Android ve iOS uygulamaları yalnızca bağlıyken bildirir.
 
 ### Güvenli bağlam ve sertifikalar {#secure-context}
 
@@ -42,6 +42,7 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 
 - **Sol panel** ve **Sağ panel**, gezinmeyi ve araçları konuşmanın üzerinde birer birer açar.
 - Sığmayan eylemler menülere taşınır.
+- Telefonlarda, dikey tabletlerde ve dar ekranlarda üstteki proje sekmeleri **+** ve sekme eylemlerini koruyarak açılır listeye dönüşür.
 - Göndermek ekran klavyesini yeniden açmaz. Tekrar yazmak için mesaj alanına dokunun.
 - Ajan çalışırken [**Diğer eylemler**](conversations.md#follow-ups) ile mesajınızı kuyruğa alabilir veya yönlendirebilirsiniz.
 
@@ -49,11 +50,11 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 
 | | Android uygulaması | iPhone ve iPad uygulaması | Mobil tarayıcı |
 | --- | --- | --- | --- |
-| [Web önizlemesi](browser-sidecars.md#session-browser) | Var | Yok, tarayıcı kullanın | Var, sınırlı |
-| Dikte | Sağlayıcı veya **Sistem** | Sağlayıcı | Sağlayıcı, HTTPS üzerinden |
+| [Web önizlemesi](browser-sidecars.md#session-browser) | Var | Var | Var, sınırlı |
+| Dikte | Sağlayıcı veya **Sistem** | Sağlayıcı | Sağlayıcı veya **Sistem**, HTTPS üzerinden |
 | Bildirimler | Yalnızca uygulama içinde | Uygulama içinde | Telefon uyarıları mümkün |
 
-- Çevrimdışı hiçbir şey çalışmaz: bilgisayarı [uyanık](settings.md#keep-computer-awake), CodeNomad'ı çalışır tutun. Penceresini kapatabilirsiniz. [Tamamen çıkmak](desktop.md#windows-tabs) erişimi keser.
+- Çevrimdışı hiçbir şey çalışmaz: bilgisayarı [uyanık](settings.md#keep-computer-awake), CodeNomad'ı çalışır tutun. Penceresini kapatabilirsiniz. [Sunucuyu durdurmak](desktop.md#windows-tabs) erişimi keser.
 - Eklediğiniz dosyalar telefondan gelir. Proje dosyaları bilgisayardan okunur.
-- Tarayıcı sekmesi yeniden yüklendiğinde projelerini ve taslaklarını geri getirir. Yeni sekme boş başlar.
+- **Önceki durumu geri yükle** açıkken aynı tarayıcı sekmesini yenilediğinizde projeleriniz, taslaklarınız ve konuşmalarda kaldığınız yerler geri gelir. Yeni sekme boş başlar.
 - Bağlantı koptuktan sonra bir işlemi yinelemeden önce gerçekleşip gerçekleşmediğini kontrol edin.

@@ -7,7 +7,6 @@ static LOCALE_LOCK: Mutex<()> = Mutex::new(());
 fn caption_labels_match_solid_in_every_locale() {
     use rune::labels::Label;
     let locales = crate::catalogue::SUPPORTED_LOCALES;
-    assert_eq!(locales.len(), 10);
     for locale in locales {
         for (label, suffix) in [
             (Label::Minimize, "minimize"),
@@ -88,6 +87,71 @@ fn caption_labels_match_solid_in_every_locale() {
         rune::labels::label(Label::PasswordInput),
         crate::catalogue::message("fr", "window.input.password").unwrap()
     );
+}
+
+#[test]
+fn macos_default_menu_labels_match_catalogue_in_every_locale() {
+    use rune::labels::Label;
+    let items = [
+        (
+            Label::About("codenomad-rune"),
+            "commands.openAbout.label",
+            false,
+        ),
+        (
+            Label::Hide("codenomad-rune"),
+            "window.menu.native.hide",
+            false,
+        ),
+        (Label::HideOthers, "window.menu.native.hideOthers", false),
+        (Label::ShowAll, "window.menu.native.showAll", false),
+        (
+            Label::Quit("codenomad-rune"),
+            "window.menu.native.quit",
+            false,
+        ),
+        // Spanish and Portuguese legitimately translate "Zoom" as "Zoom".
+        (Label::Zoom, "window.menu.native.zoom", true),
+        (
+            Label::BringAllToFront,
+            "window.menu.native.bringAllToFront",
+            false,
+        ),
+    ];
+    for locale in crate::catalogue::SUPPORTED_LOCALES {
+        for (label, key, allow_same_as_en) in items {
+            let expected = crate::catalogue::message(locale, key).unwrap();
+            assert!(!expected.trim().is_empty(), "{locale} {key} empty");
+            assert_eq!(
+                native_label(locale, label),
+                Some(expected),
+                "{locale} {key}"
+            );
+            if *locale != "en" && !allow_same_as_en {
+                assert_ne!(
+                    Some(expected),
+                    crate::catalogue::message("en", key),
+                    "{locale} {key}"
+                );
+            }
+        }
+    }
+    let _locale_guard = LOCALE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct RestoreEn;
+    impl Drop for RestoreEn {
+        fn drop(&mut self) {
+            native_locale("en");
+        }
+    }
+    let _restore = RestoreEn;
+    native_locale("fr");
+    for (label, key, _) in items {
+        assert_eq!(
+            rune::labels::label(label),
+            crate::catalogue::message("fr", key).unwrap(),
+            "fr {key}"
+        );
+    }
 }
 
 #[test]

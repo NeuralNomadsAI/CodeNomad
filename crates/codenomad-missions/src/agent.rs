@@ -1,9 +1,5 @@
 //! What a coordinator can do to the Mission its conversation drives, and the tools that describe it.
-use crate::{
-    model::*,
-    playbook::{assignment, ids},
-    store::*,
-};
+use crate::{choices::ProfileDefaults, model::*, playbook::ids, store::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +17,8 @@ pub enum Action {
         set: Vec<StepChange>,
         #[serde(default)]
         retire: Vec<String>,
+        #[serde(default)]
+        reason: Option<String>,
     },
     Start {
         step: String,
@@ -65,12 +63,12 @@ pub struct StepChange {
     role: Option<String>,
     brief: Option<String>,
     playbook: Option<String>,
-    profiles: Option<Profiles>,
+    profiles: Option<Value>,
 }
 
 impl StepChange {
-    /// The step, and what changes in the sub-Mission that does it.
-    fn apply(self, current: Option<&Step>) -> Result<(Step, Option<Edit>)> {
+    /// The step, what changes in the sub-Mission that does it, and its raw partial profiles patch.
+    fn apply(self, current: Option<&Step>) -> Result<(Step, Option<Edit>, Option<Value>)> {
         let sub_mission = match current {
             Some(step) => matches!(step.kind, StepKind::Mission { .. }),
             None => self.playbook.is_some(),
@@ -83,11 +81,11 @@ impl StepChange {
                 self.key
             )));
         }
+        let raw_profiles = sub_mission.then_some(self.profiles).flatten();
         let part = sub_mission.then(|| Edit {
             title: self.title.clone(),
             objective: self.brief.clone(),
             playbook: self.playbook.clone(),
-            profiles: self.profiles.clone(),
             ..Default::default()
         });
         let missing = |field| {
@@ -130,21 +128,36 @@ impl StepChange {
             key: self.key,
             kind,
         };
-        Ok((step, part))
+        Ok((step, part, raw_profiles))
     }
 }
 
 /// Runs one tool call of the conversation `session`, for the Mission it coordinates.
 pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result<Value> {
+    act_with_defaults(store, session, action, &ProfileDefaults::default(), now)
+}
+
+/// Runs one tool call of `session` using `defaults` when creating sub-Missions in `plan`.
+pub fn act_with_defaults(
+    store: &mut Store,
+    session: &str,
+    action: Action,
+    defaults: &ProfileDefaults,
+    now: i64,
+) -> Result<Value> {
     let (mission, pass) = store.coordinated(session)?;
     // The user can still talk to a paused agent, to correct the plan or end the Mission.
     if mission.status != Status::Running && matches!(action, Action::Start { .. }) {
         return Err(Error::Conflict(
-            "The Mission is paused: start no work until the user resumes it".into(),
+            "The Mission is paused: start no work until it is resumed (use tools.missions.control with action \"resume\" when asked, preserving voluntary user pauses)".into(),
         ));
     }
     match action {
-        Action::Read { step: None } => view(store, &mission.id, &pass),
+        Action::Read { step: None } => {
+            let body = view(store, &mission.id, &pass)?;
+            store.clear_step_edits(&mission.id)?;
+            Ok(body)
+        }
         Action::Read { step: Some(step) } => {
             let attempts = store.attempts(&pass.id)?;
             let attempts: Vec<_> = attempts
@@ -154,7 +167,11 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                 .collect();
             Ok(json!({ "step": step, "attempts": attempts }))
         }
-        Action::Plan { set, retire } => {
+        Action::Plan {
+            set,
+            retire,
+            reason,
+        } => {
             let mut keys = HashSet::new();
             if let Some(twice) = set.iter().find(|change| !keys.insert(&change.key)) {
                 return Err(Error::Conflict(format!("Step {} is set twice", twice.key)));
@@ -167,7 +184,14 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                     change.apply(current)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            store.change_parts(&mission.id, set, &retire, now)?;
+            store.change_parts_with_defaults(
+                &mission.id,
+                set,
+                &retire,
+                reason.as_deref(),
+                defaults,
+                now,
+            )?;
             view(store, &mission.id, &pass)
         }
         Action::Start {
@@ -217,7 +241,37 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
             };
             let mut answer = told(&attempt);
             answer["already_started"] = json!(running.is_some());
-            answer["assignment"] = json!(assignment(&mission, planned));
+            match &planned.kind {
+                StepKind::Task { .. } => {
+                    match store.attempt_assignment(attempt.id)? {
+                        Some(frozen) => {
+                            answer["assignment"] = json!(frozen);
+                            answer["assignment_state"] = json!(if attempt.session.is_some() {
+                                "delivered"
+                            } else {
+                                "prepared"
+                            });
+                        }
+                        None => {
+                            answer["assignment_state"] = json!("unrecorded");
+                        }
+                    }
+                    match store.attempt_profile(attempt.id)? {
+                        Some(exec) => {
+                            answer["profile_frozen"] = json!(true);
+                            if !exec.is_empty() {
+                                answer["profile"] = json!(exec);
+                            }
+                        }
+                        None => {
+                            answer["profile_frozen"] = json!(false);
+                        }
+                    }
+                }
+                StepKind::Mission { .. } => {
+                    answer["assignment"] = Value::Null;
+                }
+            }
             Ok(answer)
         }
         Action::Report {
@@ -322,7 +376,7 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
         }
         steps.push(told_step);
     }
-    Ok(json!({
+    let mut body = json!({
         "id": mission.id,
         "title": mission.title,
         "objective": mission.objective,
@@ -330,7 +384,11 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
         "status": name(&mission.status),
         "pass": pass.number,
         "steps": steps,
-    }))
+    });
+    if let Some(reason) = &pass.paused {
+        body["paused"] = name(reason);
+    }
+    Ok(body)
 }
 
 /// The attempt that tells where each step stands. `attempts` are in order.
@@ -379,55 +437,56 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "read",
-            "description": "Read the Mission you coordinate: objective, notes, and each step of the plan with its state and latest attempt. Pass a step to read all its attempts in this pass.",
-            "inputSchema": { "type": "object", "properties": { "step": text("Key of one step") } }
+            "description": "Read this Mission (objective, notes, plan, latest attempts); pass step for all its attempts in this pass.",
+            "inputSchema": { "type": "object", "properties": { "step": text("Step key") } }
         },
         {
             "name": "plan",
-            "description": "Change the plan: add steps, change the given fields of existing ones, retire steps. All changes apply together or not at all. When work loops, such as fix then review, add new steps for each round with the same stage and the next round number.",
+            "description": "Atomically add, update, or retire steps. Loops add new steps with same stage and next round.",
             "inputSchema": { "type": "object", "properties": {
                 "set": { "type": "array", "items": { "type": "object", "required": ["key"], "properties": {
-                    "key": text("Short stable name. A retired key cannot be used again."),
-                    "title": text("Required for a new step"),
-                    "role": text("Who does it. A new step needs a role, or a playbook"),
-                    "brief": text("What to do and what result is expected. Required for a new step"),
-                    "playbook": { "type": "string", "enum": ids(), "description": "Makes the step a sub-Mission with this playbook and its own coordinator" },
-                    "profiles": { "type": "object", "description": "Agents and models of a sub-Mission, when they differ from yours: { coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }" },
-                    "blocked_by": list("Keys of the steps that must succeed first"),
-                    "stage": text("Part of the work this step belongs to, such as review"),
-                    "round": { "type": "integer", "minimum": 1, "description": "Which time around the loop, from 1" }
+                    "key": text("Stable step key (retired keys cannot be reused)"),
+                    "title": text("Required for new step"),
+                    "role": text("Role (or set playbook)"),
+                    "brief": text("Required for new step: scope and expected result"),
+                    "playbook": { "type": "string", "enum": ids(), "description": "Run step as sub-Mission" },
+                    "profiles": { "type": "object", "description": "Sub-Mission overrides: { coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }" },
+                    "blocked_by": list("Prerequisite step keys"),
+                    "stage": text("Loop stage name"),
+                    "round": { "type": "integer", "minimum": 1, "description": "Loop round (>=1)" }
                 } } },
-                "retire": list("Keys of steps that will not be done")
+                "retire": list("Step keys to drop"),
+                "reason": text("Short reason for this plan change")
             } }
         },
         {
             "name": "start",
-            "description": "Record that work on a step starts, before it does. Returns the assignment to give its subagent, or launches its sub-Mission. Call it again with session once the subagent has a conversation: the attempt stays the same.",
+            "description": "Start a step (returns assignment or launches sub-Mission). Call again with session once created.",
             "inputSchema": { "type": "object", "required": ["step"], "properties": {
-                "step": text("Key of the step"),
-                "session": text("Conversation of the subagent that does it"),
-                "effect": text("Stable name of an action outside this machine that must not happen twice, such as a delivery")
+                "step": text("Step key"),
+                "session": text("Subagent session ID"),
+                "effect": text("Stable name for non-idempotent external action")
             } }
         },
         {
             "name": "report",
-            "description": "Record how the started attempt at a step ended. A sub-Mission records its own result: report its step only to give it up, as cancelled, which stops it.",
+            "description": "Record a step attempt outcome. Sub-Missions self-report (use cancelled only to stop one).",
             "inputSchema": { "type": "object", "required": ["step", "state", "summary"], "properties": {
-                "step": text("Key of the step"),
+                "step": text("Step key"),
                 "state": { "type": "string", "enum": ["succeeded", "failed", "cancelled", "unconfirmed"],
-                    "description": "Whether the work was done, whatever it concluded. unconfirmed: an outside action may have happened; check it, then report again." },
-                "verdict": text("What it concluded, such as pass or changes-required"),
-                "summary": text("Result in a few sentences"),
-                "evidence": list("Proof: commands and their result, links, files"),
-                "artifact": { "description": "The structured deliverable, when the role defines one" }
+                    "description": "Work completion (unconfirmed: verify external action then re-report)" },
+                "verdict": text("Conclusion, e.g. pass | changes-required"),
+                "summary": text("Short outcome"),
+                "evidence": list("Commands, outputs, links, files"),
+                "artifact": { "description": "Role deliverable JSON" }
             } }
         },
         {
             "name": "finish",
-            "description": "End the Mission. completed requires a final result for every step; failed names what is missing.",
+            "description": "End the Mission (completed needs all steps settled; failed names what is missing).",
             "inputSchema": { "type": "object", "required": ["outcome", "summary"], "properties": {
                 "outcome": { "type": "string", "enum": ["completed", "failed"] },
-                "summary": text("What the user should know")
+                "summary": text("Final user summary")
             } }
         }
     ])

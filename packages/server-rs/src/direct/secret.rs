@@ -44,7 +44,9 @@ pub enum ProtectedToken {
 /// Sanitized credential-store error. Never includes secret token bytes or raw ciphertext.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretError {
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     Protect(String),
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     Unprotect(String),
     #[cfg(target_os = "macos")]
     Delete(String),

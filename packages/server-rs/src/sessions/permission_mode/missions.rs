@@ -16,9 +16,12 @@ pub(crate) async fn allow_mission_tools(
     let _lock = session_lock(id).await;
     let session = opencode::session_record_at(app, endpoint, id).await?;
     let Ok(original) = rules::parse(&session["permissions"]) else { return Ok(()) };
-    let Some(mark) = original.iter().position(|rule| *rule == Rule::allow(MARK)) else { return Ok(()) };
-    let mut missing: Vec<Rule> = actions.iter().map(|action| Rule::allow(action)).collect();
-    missing.retain(|rule| !original.contains(rule));
+    let Some(mark) = original.iter().position(|rule| rule.is_allow(MARK)) else { return Ok(()) };
+    let missing: Vec<Rule> = actions
+        .iter()
+        .filter(|action| !original.iter().any(|rule| rule.is_allow(action)))
+        .map(|action| Rule::allow(action))
+        .collect();
     if missing.is_empty() {
         return Ok(());
     }

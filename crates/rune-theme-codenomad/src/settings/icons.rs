@@ -101,27 +101,35 @@ pub(super) fn section_icon(key: &str) -> &'static rune::Icon {
 }
 
 pub(crate) fn content_icon(key: &str) -> &'static rune::Icon {
-    match key {
-        "thinking" => &BRAIN,
-        "diagnostics" => &STETHOSCOPE,
-        "inputs" => &LOG_IN,
-        "usage" => &COINS,
-        "system" => &INFO,
-        "toolgroups" => &LAYERS,
-        "bash" | "shell" | "terminal" | "command" => &TERMINAL,
-        "read" => &BOOK_OPEN,
-        "write" => &FILE_EDIT,
-        "edit" => &crate::shell::icons::PENCIL,
-        "patch" => &PAPERCLIP,
-        "apply_patch" | "apply-patch" => &LINK_2,
-        "webfetch" | "web_fetch" | "websearch" => &GLOBE,
-        "glob" | "grep" => &crate::shell::icons::SEARCH,
-        "todowrite" | "todo" | "todo_write" => &CLIPBOARD_CHECK,
-        "task" | "subagent" => &CHECK_SQUARE,
-        "execute" => &CODE,
-        "skill" => &GRADUATION_CAP,
-        "question" => &HELP_CIRCLE,
-        "invalid" => &crate::icons::X_MARK,
+    let bytes = key.as_bytes();
+    if bytes.len() > 11 {
+        return &LAYOUT_GRID;
+    }
+    let mut buf = [0u8; 11];
+    for (dst, &src) in buf.iter_mut().zip(bytes) {
+        *dst = src.to_ascii_lowercase();
+    }
+    match &buf[..bytes.len()] {
+        b"thinking" => &BRAIN,
+        b"diagnostics" => &STETHOSCOPE,
+        b"inputs" => &LOG_IN,
+        b"usage" => &COINS,
+        b"system" => &INFO,
+        b"toolgroups" => &LAYERS,
+        b"bash" | b"shell" | b"terminal" | b"command" => &TERMINAL,
+        b"read" => &BOOK_OPEN,
+        b"write" => &FILE_EDIT,
+        b"edit" => &crate::shell::icons::PENCIL,
+        b"patch" => &PAPERCLIP,
+        b"apply_patch" | b"apply-patch" => &LINK_2,
+        b"webfetch" | b"web_fetch" | b"websearch" => &GLOBE,
+        b"glob" | b"grep" => &crate::shell::icons::SEARCH,
+        b"todowrite" | b"todo" | b"todo_write" => &CLIPBOARD_CHECK,
+        b"task" | b"subagent" => &CHECK_SQUARE,
+        b"execute" => &CODE,
+        b"skill" => &GRADUATION_CAP,
+        b"question" => &HELP_CIRCLE,
+        b"invalid" => &crate::icons::X_MARK,
         _ => &LAYOUT_GRID,
     }
 }

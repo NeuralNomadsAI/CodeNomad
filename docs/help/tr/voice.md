@@ -1,6 +1,6 @@
 # Dikte, sesli okuma ve sesli konuşma
 
-Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. Windows ve Android'de dikte ve sesli okuma, API anahtarı olmadan cihazın kendi konuşma özelliğini kullanabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
+Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. API anahtarı olmadan masaüstü ve mobil uygulamalar cihazın kendi sesiyle okuyabilir; Windows ve Android'de cihazın konuşma tanımasıyla dikte de yapabilir. Bazı tarayıcılarda da dikte yapılabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
 
 ## Sesi ayarlayın {#configure}
 
@@ -34,18 +34,18 @@ Sağlayıcı bu testler için ücret alabilir.
 2. Başlatmak için dokunun, durdurmak için yeniden dokunun ya da konuşurken basılı tutun. `Ctrl+Shift+D` (macOS'ta `Cmd+Shift+D`) aynı işi yapar.
 3. Metni kontrol edip gönderin. Dikte hâlâ dinlerken gönderme tuşunuza basmadığınız sürece metin kendiliğinden gönderilmez.
 
-İptal etmek için **Esc** tuşuna basın. Konuşma değiştirmek veya pencereden ayrılmak da iptal eder. Tarayıcıda mikrofon için [HTTPS](mobile.md#secure-context) gerekir.
+İptal etmek için **Esc** tuşuna basın. Konuşma değiştirmek veya pencereden ayrılmak da kaydı iptal eder, ancak **Dikte modu** siz kapatana kadar konuşmalar, sekmeler ve yeniden başlatmalar boyunca seçili kalır. Tarayıcıda mikrofon için [HTTPS](mobile.md#secure-context) gerekir.
 
 ### Ayrıntılar ve sınırlar {#dictate-details}
 
 - **Ayarlar → Ses** bölümündeki **Prompt ses girişi** (varsayılan olarak açık), diktenin sunulup sunulmayacağını belirler.
 - Sözler yazıya dökülürken taslağı düzenlerseniz **Dikte metnini ekle** veya **Dikte metnini sil** seçeneğini seçin.
-- Hex veya telefonun kendi konuşma tanımasıyla, siz konuşurken son sözler mesaj alanının üstünde görünür.
+- Hex veya telefonun ya da tarayıcının konuşma tanımasıyla, siz konuşurken son sözler mesaj alanının üstünde görünür.
 - Kayıt 120 saniye sonra, masaüstü veya mobil uygulamada bir ses sağlayıcısı kullanılıyorsa yaklaşık 49 saniye sonra durur.
 
 ### Bu cihazda bir motor seçin {#desktop-dictation}
 
-Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümünde sözlerinizi kimin yazacağını seçin. Siz seçene kadar sunucunun sağlayıcısı, yoksa cihazın kendi diktesi kullanılır.
+Masaüstü veya Android uygulamasının ya da konuşma tanıması olan bir tarayıcının **Ayarlar → Ses → Dikte** bölümünde sözlerinizi kimin yazacağını seçin. Siz seçene kadar sunucunun sağlayıcısı, yoksa cihazın veya tarayıcının kendi diktesi kullanılır.
 
 | Motor | Sesiniz nereye gider |
 | --- | --- |
@@ -53,10 +53,11 @@ Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümün
 | Bilgisayarlarda **Hex (yerel)** | Bu bilgisayarda kalır. |
 | **Windows dikte** | [Microsoft'un çevrimiçi konuşma tanıma hizmetine](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | Cihazda tanıma bulunan Android 12 veya sonrasında **Sistem** | Telefonda kalır. |
+| Konuşma tanıması olan bir tarayıcıda **Sistem** | Tarayıcının veya sistemin konuşma hizmetine. |
 
 Masaüstü ve mobil uygulamalarda OpenAI, siz konuşurken sözlerinizi gösterebilir: **Ayarlar → Sağlayıcılar** bölümünde **Transkripsiyon modeli** olarak `gpt-live-transcribe` yazın. Dakikası `gpt-transcribe` modelinden pahalıdır ve sonradan iptal etseniz bile sesiniz siz konuşurken gönderilir.
 
-Tarayıcı sunucunun sağlayıcısını kullanır.
+**Sistem** için Chrome, Edge veya Safari gibi konuşma tanıması (`SpeechRecognition`) olan bir tarayıcı gerekir. Firefox'ta yoktur: sunucunun sağlayıcısını kullanır.
 
 Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten sonra **Hex’i etkinleştir** seçeneğini seçin. Etkinleştirmeyi iptal edip sürdürebilirsiniz.
 
@@ -64,14 +65,14 @@ Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten so
 
 - Hex; Windows (x64 veya arm64), Apple silicon üzerinde macOS 15 veya sonrası ya da Ubuntu 24.04 gibi glibc 2.36 veya sonrası olan Linux (x64 veya arm64) gerektirir. Uygulamanın dili ne olursa olsun [konuştuğunuz dili](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) algılar ve üç dakika yüklü kalır.
 - **Windows dikte**: mikrofona bir kez tıklayın. Windows kendi çubuğunu gösterir ve durdurma ile dili kendisi yönetir.
-- **Sistem**, uygulamanın veya telefonun dilinde dinler. Dil eksikse Android 13 veya sonrasında dili indirmeniz istenir; kurulduktan sonra yeniden deneyin.
+- **Sistem**, uygulamanın, telefonun veya tarayıcının dilinde dinler. Telefonda dil eksikse Android 13 veya sonrasında dili indirmeniz istenir; kurulduktan sonra yeniden deneyin.
 - Kayıtlı motorunuz kullanılamıyorsa başka bir motor seçin.
 
 ## Mesajları sesli okutun {#playback}
 
 Bir ajan yanıtında **Mesajı seslendir** seçeneğini, bitirmek için **Oynatmayı durdur** seçeneğini seçin.
 
-Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde Windows ve Android cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin.
+Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde masaüstü ve mobil uygulamalar cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin. Linux'ta bu ses [espeak-ng](https://github.com/espeak-ng/espeak-ng) sesidir: önce onu kurun, örneğin `sudo apt install espeak-ng` ile.
 
 Bir sağlayıcı için ayrıca **Ses**, **Oynatma modu** (varsayılan **Streaming**, ses geldikçe başlar; **Tamponlanmış** tamamını bekler) ve **Çıktı formatı** (varsayılan MP3, WAV, Opus veya AAC) ayarlayabilirsiniz.
 
@@ -84,7 +85,7 @@ Bir sağlayıcı için ayrıca **Ses**, **Oynatma modu** (varsayılan **Streamin
 
 Sonra konuşmada:
 
-1. **Diğer eylemler** menüsünü açın ve **Konuşma modu** seçeneğini işaretleyin.
+1. **Diğer eylemler** menüsünü açın ve **Konuşma modu** seçeneğini işaretleyin. Siz kapatana kadar konuşmalar, sekmeler ve yeniden başlatmalar boyunca seçili kalır.
 2. Başlatmak için **Diğer eylemler** yanında beliren düğmeyi kullanın.
 3. Canlı asistan için **Kabul et ve başlat** seçeneğini seçin ve mikrofona izin verin.
 
@@ -92,7 +93,8 @@ Canlı asistan konuşmanın durumunu, son yanıtını ve son hatalarını bilir,
 
 ### Ayrıntılar ve sınırlar {#conversation-details}
 
-- Canlı konuşma; iki dakika konuşulmazsa, konuşma veya sekme değiştirdiğinizde ya da pencereyi kapattığınızda sona erer. Ağ kesintisinden sonra kendiliğinden yeniden bağlanır.
+- Canlı konuşma, aracının işi bitirdiğini, başarısız olduğunu veya izin ya da soru yanıtı beklediğini bildirir. İki dakika konuşulmazsa (aracı çalışırken en fazla 15 dakikaya kadar duraklatılır), konuşma veya sekme değiştirdiğinizde ya da pencereyi kapattığınızda sona erer. Ağ kesintisi veya geçici sağlayıcı hatasından sonra kendiliğinden yeniden bağlanır.
+- Uygulama, önceki aramanın kısa bir özetini aynı konuşma içinde en fazla 45 dakika bellekte tutar (diske kaydedilmez, konuşma değiştiğinde veya uygulama kapandığında silinir).
 - Kullanıcı veya eşleştirilmiş cihaz başına aynı anda bir canlı konuşma olur. Birini başlatmak diğerini bitirir.
 - **Yanıtı kes** (OpenAI) yanıtı iptal eder. **Oynatmayı durdur** (Gemini) yalnızca burada susturur: Gemini devam edip yine istek gönderebilir.
 - Kayıtlı bir uzak sunucuda sunucunun sağlayıcıları kullanılır ve her sunucu onayınızı ister.

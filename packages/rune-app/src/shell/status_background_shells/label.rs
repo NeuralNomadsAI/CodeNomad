@@ -46,13 +46,15 @@ fn command_label(command: &str, depth: usize) -> Option<CommandLabel> {
     };
 
     let first_val = val(0);
-    let executable = basename(first_val)
-        .to_ascii_lowercase()
-        .strip_suffix(".exe")
-        .map(str::to_owned)
-        .unwrap_or_else(|| basename(first_val).to_ascii_lowercase());
+    let base = basename(first_val);
+    let executable = match base.as_bytes().get(base.len().saturating_sub(4)..) {
+        Some(suffix) if base.len() >= 4 && suffix.eq_ignore_ascii_case(b".exe") => {
+            &base[..base.len() - 4]
+        }
+        _ => base,
+    };
 
-    if executable == "cmd" {
+    if executable.eq_ignore_ascii_case("cmd") {
         let payload = rest(2);
         return if val(1).eq_ignore_ascii_case("/c")
             && !payload.starts_with('"')
@@ -63,14 +65,17 @@ fn command_label(command: &str, depth: usize) -> Option<CommandLabel> {
             None
         };
     }
-    if executable == "wsl" {
+    if executable.eq_ignore_ascii_case("wsl") {
         return if val(1) == "-e" {
             command_label(&rest(2), depth + 1)
         } else {
             None
         };
     }
-    if matches!(executable.as_str(), "bash" | "sh" | "zsh") {
+    if ["bash", "sh", "zsh"]
+        .iter()
+        .any(|sh| executable.eq_ignore_ascii_case(sh))
+    {
         let third_raw = tokens.get(2).map(|&(s, e)| &command[s..e]).unwrap_or("");
         if val(1) != "-lc" || tokens.len() != 3 || !third_raw.starts_with('\'') {
             return None;
@@ -86,7 +91,7 @@ fn command_label(command: &str, depth: usize) -> Option<CommandLabel> {
         }
         return command_label(payload, depth + 1);
     }
-    if matches!(executable.as_str(), "pwsh" | "powershell") {
+    if executable.eq_ignore_ascii_case("pwsh") || executable.eq_ignore_ascii_case("powershell") {
         let file = if val(1).eq_ignore_ascii_case("-noprofile") {
             2
         } else {
@@ -108,7 +113,9 @@ fn command_label(command: &str, depth: usize) -> Option<CommandLabel> {
     if is_env_assignment(first_val) {
         return None;
     }
-    if matches!(executable.as_str(), "node" | "python" | "python3" | "ruby")
+    if ["node", "python", "python3", "ruby"]
+        .iter()
+        .any(|rt| executable.eq_ignore_ascii_case(rt))
         && tokens.len() >= 2
         && !val(1).starts_with('-')
     {
@@ -119,7 +126,11 @@ fn command_label(command: &str, depth: usize) -> Option<CommandLabel> {
             args: rest(2),
         });
     }
-    if executable == "npm" && val(1) == "run" && tokens.len() >= 3 && !val(2).starts_with('-') {
+    if executable.eq_ignore_ascii_case("npm")
+        && val(1) == "run"
+        && tokens.len() >= 3
+        && !val(2).starts_with('-')
+    {
         let start = tokens[0].0;
         let end = tokens[2].1;
         return Some(CommandLabel {

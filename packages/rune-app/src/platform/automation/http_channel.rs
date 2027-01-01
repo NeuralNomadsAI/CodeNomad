@@ -1,5 +1,6 @@
-//! Long-poll bridge for `developer.*` automation (`/api/native-developer/channel`): this PC's
-//! detached desktop server, and every other computer's server the window is connected to.
+//! Long-poll bridge for `developer.*` and `preview.*` requests (`/api/native-developer/channel`):
+//! this PC's detached desktop server, and every other computer's server the window is connected
+//! to. A phone has only the latter.
 
 use std::{
     sync::{
@@ -11,9 +12,13 @@ use std::{
 };
 
 use codenomad_client::{
-    http::{is_loopback_http_url, random_uuid_v4},
+    http::random_uuid_v4,
+    native_browser,
     native_developer::{answer_developer_request, detach_developer_window, next_developer_request},
-    pairing::computer_name,
+};
+#[cfg(not(mobile))]
+use codenomad_client::{
+    native_developer::report_download, settings::server_admin::INSTALL_TIMEOUT,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -41,7 +46,14 @@ struct Attachment {
 impl Attachment {
     fn start(backend: Backend, remote: bool, identity: Arc<HostIdentity>) -> Self {
         let (stop, stopped) = watch::channel(false);
-        platform::spawn(run_loop(backend.clone(), remote, identity.clone(), stopped));
+        // Named on the caller's thread: UIKit answers the main one.
+        let computer = remote.then(this_computer);
+        platform::spawn(run_loop(
+            backend.clone(),
+            computer,
+            identity.clone(),
+            stopped,
+        ));
         Self {
             backend,
             remote,
@@ -71,9 +83,24 @@ fn remote_identity() -> Arc<HostIdentity> {
         .clone()
 }
 
-fn this_computer() -> &'static str {
+pub(crate) fn this_computer() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| computer_name().unwrap_or_else(|| "unnamed computer".into()))
+    NAME.get_or_init(device_name)
+}
+
+#[cfg(not(mobile))]
+fn device_name() -> String {
+    codenomad_client::pairing::computer_name().unwrap_or_else(|| "unnamed computer".into())
+}
+
+#[cfg(target_os = "android")]
+fn device_name() -> String {
+    codenomad_client::pairing::native_device_name().unwrap_or_else(|| "Android".into())
+}
+
+#[cfg(target_os = "ios")]
+fn device_name() -> String {
+    platform::ios_device_name::name().unwrap_or_else(|| "iOS".into())
 }
 
 fn same_server(a: &Backend, b: &Backend) -> bool {
@@ -83,6 +110,7 @@ fn same_server(a: &Backend, b: &Backend) -> bool {
 
 /// Attaches the desktop windows' automation to this PC's detached `codenomad-rs` server. Replaces
 /// the previous session without a `DELETE`, so proactive renewal stays seamlessly attached.
+#[cfg(not(mobile))]
 pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity: HostIdentity) {
     let Ok(backend) = Backend::connect_with_session_cookie(&url, cookie_name, session_id) else {
         return;
@@ -96,7 +124,6 @@ pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity:
 
 /// Follows the window's connections to other computers' servers: the selected one, its home one and
 /// those of its project tabs. An unreachable server stays attached; one that needs a sign-in does not.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) fn sync(s: &State) {
     if global().active_window().is_none() {
         return;
@@ -111,7 +138,7 @@ pub(crate) fn sync(s: &State) {
     let projects = s.workspace.iter().flat_map(|ui| ui.project_connections());
     let mut servers: Vec<Backend> = Vec::new();
     for backend in selected.into_iter().chain(home).chain(projects) {
-        if (backend.client.relayed() || !is_loopback_http_url(&backend.base))
+        if native_browser::remote(backend)
             && !signed_out
                 .iter()
                 .flatten()
@@ -237,20 +264,21 @@ async fn race_stop<F: std::future::Future>(
 
 async fn run_loop(
     backend: Backend,
-    remote: bool,
+    computer: Option<&'static str>,
     identity: Arc<HostIdentity>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
     let runtime_handle = tokio::runtime::Handle::current();
     let active = Arc::new(AtomicUsize::new(0));
     let mut backoff = RETRY;
-    let computer = remote.then(this_computer);
+    let remote = computer.is_some();
+    let desktop_update = !remote && platform::updater::in_place_ready();
     loop {
         // Replaced: the last poll's command has started and the successor receives the next ones.
         if stop_rx.has_changed().is_err() {
             return;
         }
-        let poll = next_developer_request(&backend, &identity.run_id, computer);
+        let poll = next_developer_request(&backend, &identity.run_id, computer, desktop_update);
         let payload = match race_stop(&mut stop_rx, poll).await {
             None => return,
             Some(Ok(payload)) => payload,
@@ -293,6 +321,37 @@ async fn run_loop(
         };
         let params = payload["params"].clone();
         let worker_backend = backend.clone();
+        #[cfg(not(mobile))]
+        if desktop_update && method == "desktop.update" {
+            platform::spawn(async move {
+                let _permit = permit;
+                let (accepted, receipt) = tokio::sync::oneshot::channel();
+                let mut until = expires;
+                let result = platform::updater::remote::request(
+                    &worker_backend,
+                    &params,
+                    &mut until,
+                    receipt,
+                    |deadline| renew_download(&worker_backend, &id, deadline),
+                )
+                .await;
+                // The server expires the pending ID. A reply started on time still
+                // needs enough time to read its acknowledgement over loopback.
+                let now = Instant::now();
+                if now < until
+                    && answer(
+                        worker_backend,
+                        &id,
+                        result,
+                        until.max(now + REFUSAL_TIMEOUT),
+                    )
+                    .await
+                {
+                    let _ = accepted.send(());
+                }
+            });
+            continue;
+        }
         let worker_identity = identity.clone();
         let worker_handle = runtime_handle.clone();
         let worker_stop = stop_rx.clone();
@@ -324,30 +383,54 @@ async fn run_loop(
 }
 
 fn refused(error: &codenomad_client::history::Error) -> bool {
+    matches!(status(error), Some(401 | 403 | 404 | 410))
+}
+
+fn status(error: &codenomad_client::history::Error) -> Option<u16> {
     error
         .downcast_ref::<reqwest::Error>()
         .and_then(reqwest::Error::status)
-        .is_some_and(|status| matches!(status.as_u16(), 401 | 403 | 404 | 410))
+        .map(|code| code.as_u16())
 }
 
 async fn refuse(backend: Backend, id: String, message: &'static str) {
     let _ = answer_developer_request(&backend, &id, Err(message.into()), REFUSAL_TIMEOUT).await;
 }
 
-/// Replies over the server's current connection, which may have replaced the command's own.
-async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expires: Instant) {
-    let current = lock_recover(&ATTACHMENTS)
+/// A renewed sign-in may have replaced the command's connection during the download.
+fn current_backend(backend: &Backend) -> Backend {
+    lock_recover(&ATTACHMENTS)
         .iter()
         .find(|window| window.backend.base == backend.base)
-        .map(|window| window.backend.clone());
-    let backend = current.unwrap_or(backend);
+        .map_or_else(|| backend.clone(), |window| window.backend.clone())
+}
+
+#[cfg(not(mobile))]
+async fn renew_download(backend: &Backend, id: &str, deadline: Instant) -> Instant {
+    let sent = Instant::now();
+    match report_download(&current_backend(backend), id, REFUSAL_TIMEOUT).await {
+        Ok(()) => sent + INSTALL_TIMEOUT,
+        Err(error) if matches!(status(&error), Some(404 | 410)) => sent,
+        Err(_) => deadline, // A renewed sign-in can restore the next report.
+    }
+}
+
+async fn answer(
+    backend: Backend,
+    id: &str,
+    result: Result<Value, String>,
+    expires: Instant,
+) -> bool {
+    let backend = current_backend(&backend);
     let remaining = expires.saturating_duration_since(Instant::now());
     if answer_developer_request(&backend, id, result, remaining)
         .await
         .is_err()
     {
         refuse(backend, id.to_owned(), UNSENT).await;
+        return false;
     }
+    true
 }
 
 #[cfg(test)]

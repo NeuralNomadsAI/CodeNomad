@@ -11,6 +11,8 @@ To read another worktree, select it under **Worktree to browse**. The conversati
 
 Files and folders have actions such as **Copy path**. In the desktop app, for a project on this computer, you can also open them with your system.
 
+For a remote file, choose **Open a copy**. The desktop app saves it in **Downloads/CodeNomad**. On a phone, the share sheet opens. In a browser, choose **Download a copy**. Edits to the copy leave the original unchanged.
+
 ### Details about the file list {#file-list-details}
 
 - Changes made on disk appear by themselves in open folders, at most every five seconds. **Refresh** checks now.
@@ -40,13 +42,16 @@ If the file changed on disk meanwhile, CodeNomad asks before overwriting it. Cho
 
 | File | What you see |
 | --- | --- |
-| Markdown | A formatted page. Links to other files open in the reader, web links in your browser. |
-| HTML | On desktop and in a browser, a page rendered offline: it loads no other file and its links do not leave it. |
+| Markdown | A formatted page. [Choose where links open](browser-sidecars.md#links) just as in a conversation. |
+| HTML | An offline page. It loads no other files. Links work only within the page. |
 | Mermaid | A diagram, with the [same limits as in replies](conversations.md#mermaid). |
 | Image | **+** and **-** zoom, drag to move, **Fit to window** resets. |
+| Video | Open the file from a reply or the file list. Press **Play**, drag the playhead or mute the sound. Supported formats depend on your device. |
 | Other binary file | No preview. |
 
-Files over 5 MiB cannot be previewed.
+Videos load as you watch, even from another computer. After a disconnect, an unchanged video reopens paused where you left off. Other previews are limited to 5 MiB.
+
+If playback fails, choose **Refresh** or, for a local file, **Open with default application**. The Linux app uses GStreamer. For MP4 with H.264 and AAC on Ubuntu, install `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and `gstreamer1.0-libav`.
 
 ## Review and commit changes {#stage-commit}
 

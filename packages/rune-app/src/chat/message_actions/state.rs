@@ -72,6 +72,7 @@ impl Actions {
         self.boundary_confirmed = false;
         self.refresh_boundary = true;
         self.retried_boundary = false;
+        self.retry = None;
     }
 
     pub(in crate::chat) fn offline(&mut self) {
@@ -82,6 +83,7 @@ impl Actions {
         self.refresh();
         self.read = None;
         self.refresh_boundary = false;
+        self.unheard = true;
     }
 
     pub(crate) fn invalidate_boundary(&mut self) {

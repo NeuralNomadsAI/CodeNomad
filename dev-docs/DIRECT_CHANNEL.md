@@ -2,6 +2,10 @@
 
 Direct threads provide a short, human-facing messaging layer above raw session transcripts and Mission trees, with round-trip delivery back to the owning OpenCode session.
 
+| Guide | Contents |
+| --- | --- |
+| [DIRECT_CHANNEL_VOICE_UI.md](DIRECT_CHANNEL_VOICE_UI.md) | Thread voice playback/recording, live voice calls, and Rune shell UI |
+
 ## Ownership and identity
 
 - Every thread (`dth_<hex>`) is persisted atomically under `<data>/direct-threads.json` (`packages/server-rs/src/direct/store.rs`) with owner-only permissions (`fs_util::private_io`) and bounded capacity (128 threads, 200 messages per thread, 4 MiB store ceiling with automatic byte-budget compaction preserving headroom for delivery and read updates).
@@ -68,8 +72,13 @@ All `/api/direct/*` responses carry `Cache-Control: no-store`. Mutations publish
   requests by `(threadId, clientMessageId)`. Its detached task holds the lock
   through delivery and settlement even if the caller disconnects.
 - Direct replies use `delivery: "steer"` outside the [composer queue](PROMPT_DELIVERY.md).
-  The prompt framing reserves permission decisions, native Form answers and
-  Wayfinder gates for their dedicated controls.
+  After a fresh prompt POST succeeds, [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs)
+  sends a best-effort empty `POST /api/session/{sessionId}/background` under the same guards
+  (with `x-opencode-directory` and a 2 s timeout, never failing delivery) so compatible foreground
+  tools move to the background without cancellation or replay. `format_session_prompt` asks the
+  agent to reply in Direct first before continuing (adding the read-aloud note when `spoken=true`).
+  They count like the user's messages in the conversation. Native permission
+  requests and Forms are still answered in their own controls.
 - Agent messages and human replies accept a typed `sourceRef` (`kind`, `id`, optional `version`) so downstream approval workflows can reference exact artifact versions without conflating conversational replies with formal approvals.
 
 ### Did the reply reach the session?
@@ -169,6 +178,29 @@ answers that read once it has taken the message from its queue. Without the
 project or the bytes, the card keeps the file row; opening the thread again
 retries. Encoded images are bounded to 48 MiB, other threads' first to go.
 
+## System alerts
+
+[`shell/direct/alerts.rs`](../packages/rune-app/src/shell/direct/alerts.rs)
+posts a system alert for a new unread agent message, under this device's
+**Direct messages** notification route (System by default), and removes it once
+the thread is read, answered or gone. The alert names the thread and never
+carries the message text. The first whole list read from a server is its
+baseline: nothing in it alerts.
+
+- **Source.** Alerts come from the app's own connection, without a relay, so
+  Android and iOS post them only while connected. A suspended device gets Web
+  Push alone, and a browser with a Direct push subscription posts no second
+  alert.
+- **One per thread.** On macOS, Android and iOS the identifier comes from the
+  server and the thread: a later alert replaces the earlier one, also after a
+  restart, and an unread one outlives the app. Only the running app's own alerts
+  are removed: an earlier run's stays until tapped or cleared.
+- **Tap.** `DirectTap` names the thread and its server (server ID, URL, saved
+  profile). The thread opens on that server only: the app waits up to 30 seconds
+  for the connection and its server identity, switches to the home or saved
+  server if needed, and drops a tap for a forgotten server. Navigating elsewhere
+  once the app has settled gives the tap up.
+
 ## Answering a native question
 
 OpenCode's question tool creates a native Form and waits for its answer.
@@ -212,122 +244,3 @@ holds the drafts and renders the fields through the dock's
 which drafts a control edits and prefixes element keys, since the dock and
 Direct can show the same Form together. A settled card shows the chosen
 answers, or its question when the answer is unknown.
-
-## Thread voice
-
-A microphone beside a thread's reply field ([`shell/direct/talk.rs`](../packages/rune-app/src/shell/direct/talk.rs)) takes what the user says to the thread's agent as said and reads the agent's new messages aloud, with no voice model in between. It stands beside the [voice call](#voice-call): only one of the two runs at a time. Starting it also stops dictation, read-aloud and the composer's conversation.
-
-- **Who listens.** The [shared rule](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud). Here **System** is Android's recorded [recognizer](DESKTOP_SPEECH.md#android-recognizer) (Android 13+) or Windows voice typing. It is applied at the tap when the server's transcription support is already known (or not needed), else once the capabilities are read, and the talk keeps that engine. When nothing can listen, Voice settings open.
-- **Listening.** Except with voice typing, one live stream (16 kHz in, 24 kHz out) stays open with echo cancellation. [`listen.rs`](../packages/rune-app/src/shell/direct/listen.rs) cuts it into utterances: adaptive noise floor, 200 ms of voice to start (300 ms while reading), 600 ms of pre-roll, 1.4 s of quiet to end, parts of 45 s. They are transcribed in order, and transcripts without a letter or digit are dropped. Once nobody speaks, nothing is being transcribed and no reply is in flight, the words are sent alone: the field keeps its typed text and its files. When the request fails, the words join the field after what it holds, under the `clientMessageId` they were sent with, so sending them again alone never delivers them twice. A delivery recorded as `failed` stays on its message, with its Retry button.
-- **Windows voice typing.** The talk opens no microphone. The tap, in whichever window shows the thread, notes that window and focuses the reply field; Win+H then follows the composer's [voice typing](DESKTOP_SPEECH.md#windows-voice-typing) rule, and only goes to that window while it is in front. After two seconds without it, the talk ends with an error. Ending the talk first calls the shortcut off. Windows types into the field and the user sends with Enter.
-- **Reading.** [`read.rs`](../packages/rune-app/src/shell/direct/read.rs) reads the agent messages that arrive after the tap, without their Markdown signs, with their choice labels, in pieces of about 300 characters, with the [shared voice](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud) (the server's as buffered WAV); a failed piece drops the rest of its message. Without a live stream, nothing is synthesized when there is no audio output. Audio plays through the live stream so echo cancellation hears it. A sound pauses it at once: words drop the rest of the message being heard, and anything else restarts the piece. Messages not heard yet wait, and no piece starts while speech is being heard or transcribed, or words or a reply are on their way.
-- **Reading with voice typing.** Pieces go to the player. CodeNomad cannot close Win+H before reading, so voice typing may type what a loudspeaker says into the field; no piece starts while the field holds unsent text.
-- **Spoken replies.** While the microphone is on, replies are posted with `?spoken=true`: the server adds a note to the prompt header asking for a short answer to be read aloud. Older servers ignore the query.
-- **End.** A second tap, leaving the thread, closing Direct, a backend change, a device failure or another voice feature. Words transcribed and not sent stay in their thread's draft (a backend change clears drafts). A delivery takes out its own text only, also when the talk wrote words beside it. `Escape` first drops the words not sent yet, then stops the reading.
-
-## Voice call
-
-A call covers the whole channel and, on a server that reports `directCallConversations` in the speech capabilities, any [ordinary conversation](#ordinary-conversations). Its first message is `{ "type": "start", "scope": "direct" }` on the [live voice upgrade](DESKTOP_SPEECH.md#live-voice-conversation), and the server runs its thread tools in [`direct/voice.rs`](../packages/server-rs/src/direct/voice.rs): `list_direct_threads`, `read_direct_thread` (which marks the thread read) and `reply_direct_thread`, a normal [reply](#did-the-reply-reach-the-session), and `answer_question_form`, which turns the spoken labels into the values of a [native question](#answering-a-native-question) ([`voice_form.rs`](../packages/server-rs/src/direct/voice_form.rs)) and answers it like Direct does. The client never receives those tool calls, so the call needs no open conversation. Forms with conditions, hidden or external fields stay on screen.
-
-The assistant also speaks first: when the call starts, then at each agent message, it announces the threads that still wait ([`live/news.rs`](../packages/server-rs/src/speech/live/news.rs)). `VoiceProviderProtocol::pause` holds an announcement while anyone speaks or a tool runs; it leaves after 3 seconds of silence, or 10 when the user still expects an answer. Threads read or answered meanwhile are dropped. The announcement only names thread IDs: agents' words reach the model through its tools, whose results it treats as data.
-
-[`shell/direct/call.rs`](../packages/rune-app/src/shell/direct/call.rs) owns the call in Rune. It ends with a backend change, unlike the composer's session call, which also ends with its session, tab or engine. `live_voice::Owner` selects the one a shared function acts on, and at most one runs. While Direct is open the call shows as a strip in it; once closed, as the live voice window.
-
-### Ordinary conversations
-
-Ask the call to "run the tests" while `ses_orion_a` is open, then open `ses_orion_b` and ask again. Each request reaches the conversation on screen when it is made.
-
-The app adds `"conversation": <sessionId or null>` to `start`, then sends `{ "type": "conversation", "sessionId": … }` on each change, and again at `ready`. Only a conversation of the call's own server is named. Without the `conversation` key the call keeps the thread tools alone, and the app sends it only to a server that reports the capability: the gateway refuses unknown keys.
-
-[`direct/voice_conversation.rs`](../packages/server-rs/src/direct/voice_conversation.rs) runs `list_conversations` (recent root conversations, optionally by title), `read_conversation` (title, status, last visible reply, recent errors) and `send_to_conversation`. An omitted `sessionId` means the open one; one that is not a string is refused.
-
-The server also tells the model what is on screen, at the start of each connection and on each change: a `[CodeNomad]` message with the title and ID it read after the access check, or that no conversation is open. It asks for no response and counts as no activity. OpenAI takes it as a system item. Gemini takes `clientContent` with `turnComplete: false`, which [cuts a running generation](https://ai.google.dev/api/live#BidiGenerateContentClientContent), so the server holds it until audio has started and the floor is free. Read and send pass `verify_owned_session_at`, like a Direct reply, and the list keeps the folders this server owns. A request goes through [`send_guarded`](../packages/server-rs/src/direct/delivery.rs) as a plain user message: the words alone, queued or steering a running turn as the composer's `followUpBehavior` setting says, under the conversation's permission mode. Once the POST may have left, a failure is reported as uncertain and the model is told not to repeat it.
-
-The user's agreement is separate for this scope: `direct-conversations-<engine>` on the host (`consent-<key>.yaml`), or the `<origin>#direct-conversations` entry kept by the app.
-
-## Rune shell UI
-
-- `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
-- On desktop (Windows, macOS, Linux), Direct opens centered in a single-column native shared OS window (`packages/rune-app/src/shell/direct/window.rs`, `SharedWindowSpec`, default `440 × 620`, min `320 × 400`) sharing the main window's `State`, non-modal so the main window keeps shortcuts and interaction active while Direct stays open, and closing cleanly when the main window shuts down (`lifecycle.rs`). On web and mobile viewports (`<= 720 px`), Direct renders as an in-app overlay (`FloatingWindow` on desktop web, bottom sheet on mobile).
-- From the inbox, selecting a thread opens the conversation view where Back or `Escape` returns to the inbox. Each thread keeps its draft across view switches and window closes. See [reply identity](#is-the-second-ok-a-retry) and [read receipts](#a-new-message-arrives-before-the-read-receipt).
-- Thread headers display the agent label as plain text in the agent color (`message-assistant-border`, deduplicated when identical to the title). Each message card marks authorship with a colored user/agent icon (`message-user-border` vs `message-assistant-border`, carrying the localized speaker name as its accessible label) before the badges and timestamp, renders a delivery badge only when delivery fails (`direct.delivery.failed`), uses `surface-canvas` for agent messages and `message-user-bg` blended at 50% over `surface-canvas` for user messages, and separates cards with a bottom hairline divider.
-- Message text, a settled question's included, is the transcript's Markdown ([`card.rs`](../packages/rune-app/src/shell/direct/card.rs)): selectable, code blocks with their copy button, images as their alternative text. Only web and mail links open: a file link would resolve in the main window's session rather than the thread's. A header button copies the source of the text shown. Each message is memoized, so a poll or a keystroke parses none of them again.
-- The reply prompt ([`prompt.rs`](../packages/rune-app/src/shell/direct/prompt.rs)) is the composer's field, edge to edge, with its `prompt-send` and `prompt-newline` shortcuts (`promptSubmitOnEnter` applies). It grows with its lines, then scrolls.
-
-### Is the second OK a retry?
-
-In the [reply fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
-send `OK` to Q1 and lose the HTTP response. While that attempt is unresolved,
-[`submit_draft_reply`](../packages/rune-app/src/shell/direct/reply.rs) reuses its
-`clientMessageId` only for the same thread, trimmed text, files, `inReplyTo` and
-`sourceRef`. If Q2 arrives, sending `OK` to Q2 gets a fresh ID. A quick
-choice tracks retries by thread, question and choice ID.
-
-After a transport error, find the user message with the attempted ID in the
-refreshed thread. Once the local send finishes, `reconcile_pending_with_cached_thread`
-uses the recorded delivery status:
-
-| Status | Draft and retry behavior |
-|---|---|
-| `pending` | Keep the draft, error and retry IDs. |
-| `failed` | Retire the draft retry ID and clear matching text. The [message's Retry button](../packages/rune-app/src/shell/direct/card.rs) reuses its saved payload and ID. Keep the error and the choice retry ID. |
-| `delivered` | Retire the matching retry ID. For a draft reply, clear matching text and the thread's send error. A later identical free-form message gets a fresh ID. |
-
-Preserve edits whose trimmed text differs from the submitted text. On
-`409 Conflict`, [send handling](../packages/rune-app/src/shell/direct/sync.rs)
-retires the conflicting ID and requests a refresh on the active backend.
-For the check before another native prompt, follow [server delivery](#did-the-reply-reach-the-session).
-
-### Switching threads during a read
-
-In the [single-slot fixture](../packages/rune-app/src/shell/direct/sync_tests.rs),
-`dth_a` takes the only shared read slot and the server holds its response.
-Select `dth_b`. [`open_thread`](../packages/rune-app/src/shell/direct.rs)
-drops A's pending request. The [cancellable read](../packages/rune-app/src/shell/direct/sync.rs)
-releases the slot so B can load while the server still holds A's response.
-Returning to the inbox, closing the panel or changing backends also
-cancels the detail read.
-
-Compare that switch with a [`DirectThreadUpdated` event](../crates/codenomad-client/src/stream/routing.rs).
-Follow the thread ID through the [settings watch](../crates/codenomad-client/src/settings/watch.rs)
-or [launcher stream](../packages/rune-app/src/launcher/stream.rs).
-[Preferences](../packages/rune-app/src/settings/preferences/mod.rs) groups
-updates by backend connection.
-
-- **B changes while A is open.** Refresh the inbox and clear B's
-  `last_read_sent`. A keeps its detail and read position.
-- **A changes during its own read.** Let the read finish. `thread_dirty`
-  requests one follow-up for A.
-- **Full invalidation on this connection.** Clear all `last_read_sent`
-  entries and refresh the open thread. A full invalidation for another
-  connection leaves this inbox alone.
-
-The list uses [visible or background reads](../packages/rune-app/src/platform/reads.rs)
-according to whether the panel is open. A [push click](WEB_PUSH.md#following-a-push-alert-into-direct)
-can select a thread before its summary reaches the list.
-
-### A new message arrives before the read receipt
-
-Open thread B with `dmsg_b1` unread. While the read request is pending,
-the thread receives `dmsg_b2`. In the [panel fixture](../packages/rune-app/src/shell/direct/tests.rs),
-the older response contains only B1. Both messages remain in the panel.
-
-1. [`render_thread`](../packages/rune-app/src/shell/direct/view.rs) records
-   the thread ID and the last message ID in the detail it renders.
-   [`maybe_wake_for_read`](../packages/rune-app/src/shell/direct.rs) wakes
-   the loop once for that pair. The read boundary follows the rendered
-   detail, even when the thread extends beyond the viewport.
-2. [`poll`](../packages/rune-app/src/shell/direct/sync.rs) checks the active
-   thread and looks for an agent message after the previous read position
-   through B1 inclusive. It captures the backend generation and thread revision
-   and [posts the ID of B1](../crates/codenomad-client/src/direct.rs).
-   The [server](../packages/server-rs/src/direct/store.rs) counts agent
-   messages after that position. If B2 is already present, it stays unread.
-3. Applying the newer detail advances the revision. When the old response
-   arrives, the client requests fresh detail if B is still selected.
-   If the user switched to A, the client refreshes the list and preserves
-   A's pending detail request.
-
-For a failed read, check `last_read_sent`. An `Unavailable` error leaves
-the ID there to prevent an immediate retry. Explicit reload clears it.
-For the effect on pending alerts, see [partial reads](WEB_PUSH.md#reading-a-direct-thread-while-an-alert-is-queued).

@@ -7,7 +7,8 @@
 `.github/workflows/dev-release.yml` publishes `vX.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8` prereleases
 from `dev` through the same pipeline; the stamp is the commit's UTC committer time, so
 same-day previews sort in `dev` order on the Releases page. The nightly run at 01:00 UTC
-skips a published preview for that commit and reuses an existing draft. A new manual
+skips a published preview for that commit and reuses an existing draft. A manual dispatch can name
+the full `sha` of a `dev` commit, refused when older than the last published preview. A new manual
 dispatch for a published preview appends the run number padded to nine digits. Direct dispatch is
 also available in
 `.github/workflows/rune-release.yml` and `.github/workflows/rune-alpha-release.yml`.
@@ -39,26 +40,48 @@ free sources first; `github.rs` and `manifest.rs` own the API page scans that
 every free-path miss falls back to. Stable follows the `releases/latest`
 redirect on `https://github.com` and offers the target tag only when it names
 a stable release strictly newer than the installed version and a status-only
-probe of `latest-rune.json` answers; a redirect tag proven not newer (equal
-to or older than the installed version) is a decided no-offer with zero API
-requests, not a fallback. The happy path spends zero
-`api.github.com` requests and the offer omits `publishedAt` and notes.
+probe of `latest-rune.json` answers; when the installed version carries a
+`-dev-YYYYMMDD-HHMMSS` commit time, it checks the probe's `Last-Modified`
+header (no extra request), refuses the tag if earlier than the commit time, and
+falls back to the API if the header is missing or unparseable. A redirect tag
+proven not newer (equal to or older than the installed version, or predating
+the installed preview) is a decided no-offer with zero API requests, not a
+fallback. The happy path spends zero `api.github.com` requests and the offer
+omits `publishedAt` and notes.
+
+The first stable check of a run, then one a day, asks
+`https://updates.neuralnomadsai.org/releases/latest` instead, from the application
+(`latest_tag` in `free.rs`) and from the server's monitor
+(`packages/server-rs/src/meta/releases/counted.rs`). That Cloudflare Worker redirects to the
+same GitHub release page, checked the same way, and counts the version, feed, system and
+client in the query. Any failure falls back to GitHub. The application's Preview and Alpha
+checks, forks, fixtures and `codenomad-rs upgrade` do not use it. The daily limit keeps the
+Worker within the 100,000 requests a day of its free plan.
+
 Preview and Alpha sort `releases.atom` entries newest-first by `<updated>`
 publication timestamp (missing or unparseable timestamps last) before walking
 with status-only asset probes, taking publication timestamps from the entries
-when present (the server monitor also takes release notes from them). On Android, free-path
+when present. On Android, free-path
 eligibility probes the exact expected APK asset names and
 `latest-rune.json.sig`; an incomplete probe set is a miss (the atom walk
 skips such entries and keeps scanning), so the `run_check` APK cross-check
-stays exact. Free-path requests carry a 5 s connect and 10 s total budget per
+stays exact. On iOS, `fetch_ios_release_candidate` probes
+`CodeNomad-ios-{version}-unsigned.ipa` without requiring
+`latest-rune.json.sig` (and skips releases without that IPA during API page
+scans); `run_check` in `packages/rune-app/src/platform/updater/check.rs` turns
+that discovery into a manual release-page offer (`installable: None`,
+`apk_url: None`) so sideload installation stays distinct from in-place
+installers. Free-path requests carry a 5 s connect and 10 s total budget per
 request, independent of the API clients' timeouts. Every free-path miss (404,
-invalid redirect target, transport error, parse failure, incomplete Android
-probe set) silently falls back to the existing API page scans: Stable ranks
+invalid redirect target, transport error, parse failure, incomplete Android or
+iOS probe set) silently falls back to the existing API page scans: Stable ranks
 eligible published, non-prerelease releases with a Rune manifest by SemVer
-and requires a version strictly greater than the installed version. Preview
+and requires a version strictly greater than the installed version, and a
+publication timestamp at or after the commit time in any installed
+`-dev-YYYYMMDD-HHMMSS` version (missing timestamps refuse the offer). Preview
 excludes alpha-tagged releases; Alpha includes them. Both rank eligible
 releases by publication time. On desktop they stop at the first eligible
-page; Stable and Android compare candidates across pages. All scans are
+page; Stable, Android, and iOS compare candidates across pages. All scans are
 bounded at 20 pages. For Preview and Alpha, discovery uses the listed
 installed release as the baseline only if it carries `latest-rune.json`. With
 a candidate and no such listed baseline, discovery looks up the installed
@@ -66,8 +89,9 @@ version by exact tag. That release can omit the manifest, but a missing or
 invalid publication timestamp yields `InvalidManifest`. The candidate must
 have been published later than the installed release. If no installed release
 is found, the candidate must be strictly newer by SemVer, and must not predate
-the commit time in the installed `-dev-` version: a preview moved back to draft
-is not listed, and SemVer alone would offer the older stable release.
+(or lack a valid timestamp against) the commit time in the installed `-dev-`
+version: a preview moved back to draft is not listed, and SemVer alone would
+offer the older stable release on any feed.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 Its monitor tries the same free sources first, and its API retries are
@@ -186,15 +210,18 @@ Start with the selected server. In the
 `offline_saved_server_cannot_confirm_a_desktop_install` supplies the same
 available release to two launchers. Both have an empty connection and both
 retain the offer. Only the launcher without a saved server selected retains
-an installable offer. A disconnected saved server still counts as a selection.
+an installable offer: the other has no server of its own to name the feed.
+`showing_a_saved_server_still_updates_this_computer` covers the usual case.
 
 Follow the decision in this order:
 
 1. **Which source started the check?** [`update_backend`](../packages/rune-app/src/launcher/version.rs)
-   reads the launcher connection or, outside the launcher, the bound backend.
+   reads this computer's own server, even while the launcher shows a saved
+   server; on mobile, the shown connection; outside the launcher, the bound backend.
    [`begin_check`](../packages/rune-app/src/launcher/desktop_updates/check.rs)
    records the client ID. With no backend it can check the default feed;
-   `install_allowed` also checks the launcher's saved-server selection.
+   `install_allowed` refuses when a saved server is selected and the launcher
+   has no server of its own.
 2. **Can this source confirm the feed?** For a connected desktop backend,
    [`install_source_allowed`](../packages/rune-app/src/platform/updater.rs)
    requires direct loopback HTTP and excludes `0.0.0.0`. In `reported_feed`,
@@ -217,12 +244,37 @@ Follow the decision in this order:
    If the source ID has changed by the time an eligible install starts, the
    launcher requests another check.
 
+## Updating the computer selected in Info
+
+The [desktop window](../packages/rune-app/src/platform/automation/http_channel.rs)
+advertises `desktopUpdate=true` when polling its own server with an eligible
+installation and a valid embedded key. While that window is attached,
+`/api/meta` reports `desktop-update`. Any signed-in client can check and
+install through [the desktop update routes](../packages/server-rs/src/host/upgrade/api/desktop.rs).
+`POST /api/desktop/update` holds the same lock as a server restart through
+the handoff, even if the requesting device disconnects.
+
+The [window selector](../packages/server-rs/src/automation/developer/windows.rs)
+delivers `desktop.update` to a window of that installation. An attached
+tablet can issue the request, but cannot take over the PC's installation.
+The [desktop updater](../packages/rune-app/src/platform/updater/remote.rs)
+reads its own feed, checks the requested version against its own verified
+offer and uses the ordinary install path. A different window can repeat the
+check if it has no offer. The window reports `downloading` on starting the
+download and then on writes to the staging file at least 30 seconds apart.
+Each report renews the [pending install](../packages/server-rs/src/automation/developer/channel/pending.rs)
+for three minutes. A stalled request expires; only a live installation can renew.
+The window arms the normal exit handler only after the
+host accepts its reply on the window channel. If the command has expired or
+the reply fails, the window discards the staged files. `restarting: true`
+means the update is staged. Confirm the result from the next server version.
+
 ## Which server is the launcher checking?
 
 Select the saved server `Studio` in the
-[metadata fixtures](../packages/rune-app/src/launcher/meta.rs).
-The [active connection](../packages/rune-app/src/launcher/version.rs)
-points to Studio. With no project open, `update_meta` still reads the
+[metadata fixtures](../packages/rune-app/src/launcher/meta/tests.rs).
+The active connection points to Studio.
+[`update_meta`](../packages/rune-app/src/launcher/version.rs) still reads the
 [home server's metadata](../packages/rune-app/src/launcher/saved_server/host.rs).
 Track the two `/api/meta` requests separately:
 
@@ -233,7 +285,10 @@ Track the two `/api/meta` requests separately:
   fixture, enabling `multiBackend` leaves the previous `servers_usable: false`
   visible while a new read runs. If metadata is missing or still disallows
   saved servers with `multiBackend` enabled, failed reads get only the four
-  short retries. Success resets the counter and updates the matching home client.
+  short retries. Success updates the matching home client and resets the counter,
+  unless an update is still pending.
+  Once the home server names a feed or a release, it is read again every ten
+  minutes, so its releases are announced while Studio is shown.
 
 ### The feed changes before a download
 
@@ -252,7 +307,7 @@ clears the retained offer and requests a fresh check.
 
 ## Agent conventions
 
-- `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
+- `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; a window showing a saved server updates its own computer; an application whose only server is remote and unsupported desktop installations link to the release.
 - Validation sources: `crates/codenomad-desktop-updater/src/tests.rs`, `crates/codenomad-desktop-updater/src/alpha_tests.rs`, `packages/rune-app/src/settings/info/update_tests.rs` and `scripts/rune/updater-artifacts.test.mjs`.
 - Free-source discovery helpers live per crate (`packages/server-rs/src/release_sources.rs`,
   `packages/server-rs/src/host/upgrade/free.rs`, `crates/codenomad-desktop-updater/src/free.rs`);

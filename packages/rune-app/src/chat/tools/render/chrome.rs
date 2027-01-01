@@ -1,6 +1,6 @@
 use super::super::{
     Tool, apply_patch, children,
-    clipboard::{Section, copy},
+    clipboard::{Section, copy, copy_action},
     duration,
     format::error,
     task,
@@ -37,10 +37,12 @@ fn tool_header_focused(s: &State, key: &str) -> bool {
     focused.strip_prefix(key) == Some("-wrap")
 }
 
+pub(in crate::chat) fn compact_tool_status(s: &State) -> bool {
+    crate::breakpoints::is_compact_tool_status_width(s.shell.width())
+}
+
 pub(in crate::chat) fn reveal_header_actions_global(s: &State, touch: bool) -> bool {
-    touch
-        || s.shell.touch()
-        || cfg!(any(mobile, target_os = "ios"))
+    message_actions::touch_input(s, touch)
         || s.shell.has_floating()
         || crate::breakpoints::is_narrow_viewport(s.shell.width())
 }
@@ -112,13 +114,14 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         "toolCall.status.pending" => transcript::ToolStatus::Pending,
         _ => transcript::ToolStatus::Unknown,
     };
-    let status_badge = transcript::tool_status(status_kind, t(status));
+    let status_badge =
+        transcript::tool_status_compact(status_kind, t(status), compact_tool_status(s));
     let status_el = if probe {
         status_badge
     } else {
-        duration::view(s, key, timing, status_badge)
+        duration::view(s, key, timing, status_badge, tool_card::timed_status)
     };
-    let mut header_actions = Vec::new();
+    let mut header_actions = message_actions::PartActions::new(s, key, touch);
     if is_task
         && let Some(child_id) = task::watched_child(tool)
         && crate::chat::active_session(s) != Some(child_id)
@@ -133,24 +136,25 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
                 .unavailable(parent_ref, child_id);
         let parent = parent_ref.map(str::to_owned);
         let target = child_id.to_owned();
-        header_actions.push(
-            transcript::goto_session_button(
-                t("messageBlock.tool.goToSession.label"),
-                unavailable || !crate::launcher::can_open_child_session(s),
-                screen::action_tx(&s.input_scope, move |s, tx| {
-                    children::Children::open_child(s, parent.as_deref(), &target, tx);
-                }),
-            )
-            .key(format!("goto-{key}")),
+        let disabled = unavailable || !crate::launcher::can_open_child_session(s);
+        header_actions.add(
+            "goto",
+            t("messageBlock.tool.goToSession.label"),
+            disabled,
+            screen::action_tx(&s.input_scope, move |s, tx| {
+                children::Children::open_child(s, parent.as_deref(), &target, tx);
+            }),
+            |label, press| {
+                transcript::goto_session_button(label, disabled, press).key(format!("goto-{key}"))
+            },
         );
     }
     let backgroundable = !nested
         && !user_shell
         && tool.status == "running"
-        && matches!(
-            tool.name.to_ascii_lowercase().as_str(),
-            "bash" | "shell" | "task" | "subagent"
-        );
+        && ["bash", "shell", "task", "subagent"]
+            .iter()
+            .any(|name| tool.name.eq_ignore_ascii_case(name));
     let mut pinned_actions = Vec::new();
     if backgroundable {
         pinned_actions.push(
@@ -172,7 +176,9 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
                 .as_array()
                 .is_some_and(|todos| !todos.is_empty())
     {
-        header_actions.push(copy(s, message, key, &tool.id, Section::Output, ancestors));
+        let (copy_key, label, press) =
+            copy_action(s, message, key, &tool.id, Section::Output, ancestors);
+        header_actions.output(copy_key, label, press);
     }
     if has_input {
         if !expanded {
@@ -184,19 +190,16 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
             } else {
                 !input_vis_toggled
             };
-            header_actions.push(
-                transcript::arguments_button(
-                    t("toolCall.header.showInputTitle"),
-                    None,
-                    screen::action(&s.input_scope, move |s| {
-                        Display::set_expanded(s, &open_card, true);
-                        if flip_vis {
-                            Display::toggle(s, &open_vis);
-                        }
-                        Display::set_expanded(s, &open_input, true);
-                    }),
-                )
-                .key(format!("header-input-{key}")),
+            header_actions.arguments(
+                format!("header-input-{key}"),
+                None,
+                screen::action(&s.input_scope, move |s| {
+                    Display::set_expanded(s, &open_card, true);
+                    if flip_vis {
+                        Display::toggle(s, &open_vis);
+                    }
+                    Display::set_expanded(s, &open_input, true);
+                }),
             );
         } else if tool.name != "question"
             && !(pending
@@ -207,27 +210,20 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
             let toggle_vis = input_vis_key.to_owned();
             let show = input_section_visible && input_body_expanded;
             let section_vis = input_section_visible;
-            header_actions.push(
-                transcript::arguments_button(
-                    t(if show {
-                        "toolCall.header.hideInputTitle"
+            header_actions.arguments(
+                format!("toggle-{input_key}"),
+                Some(show),
+                screen::action(&s.input_scope, move |s| {
+                    if show {
+                        Display::toggle(s, &toggle_vis);
+                        Display::set_expanded(s, &toggle_input, false);
                     } else {
-                        "toolCall.header.showInputTitle"
-                    }),
-                    Some(show),
-                    screen::action(&s.input_scope, move |s| {
-                        if show {
+                        if !section_vis {
                             Display::toggle(s, &toggle_vis);
-                            Display::set_expanded(s, &toggle_input, false);
-                        } else {
-                            if !section_vis {
-                                Display::toggle(s, &toggle_vis);
-                            }
-                            Display::set_expanded(s, &toggle_input, true);
                         }
-                    }),
-                )
-                .key(format!("toggle-{input_key}")),
+                        Display::set_expanded(s, &toggle_input, true);
+                    }
+                }),
             );
         }
     }
@@ -242,28 +238,9 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
     {
         let target = message_actions::tool_target(message, &tool.id);
         let delete_key = format!("delete-{key}");
-        let focus_key = delete_key.clone();
         deleting = s.transcript_display.messages.pruning_target(&target);
         if message_actions::show_delete_parts(s) || deleting {
-            header_actions.push(
-                transcript::delete_button(
-                    t(if deleting {
-                        "messagePart.actions.deleting"
-                    } else {
-                        "messagePart.actions.delete"
-                    }),
-                    !message_actions::can_delete_parts(s),
-                    deleting,
-                    screen::action(&s.input_scope, move |s| {
-                        message_actions::delete_parts_with_focus(
-                            s,
-                            Some(focus_key.clone()),
-                            vec![target.clone()],
-                        );
-                    }),
-                )
-                .key(delete_key),
-            );
+            header_actions.delete(s, delete_key, deleting, vec![target]);
         }
     }
     let reveal_actions = reveal_header_actions(s, key, touch) || deleting;
@@ -276,8 +253,9 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         expanded,
         status_el,
         pinned_actions,
-        header_actions,
+        header_actions.finish(s),
         reveal_actions,
+        reveal_header_actions_global(s, touch),
         screen::action(&s.input_scope, move |s| {
             Display::set_expanded(s, &toggle, !expanded);
             if is_task && expanded {

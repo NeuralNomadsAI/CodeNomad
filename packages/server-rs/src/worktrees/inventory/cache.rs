@@ -1,21 +1,28 @@
-//! Shared 10-second worktree inventory cache (TS `worktree-inventory.ts` & `manager.ts` parity).
-//! HTTP discovery, registered-only HTTP admission and SSE/receipt reads have separate flights
+//! Shared worktree inventory cache with adaptive TTL and repository-level scan coalescing.
+//! HTTP discovery, registered-only HTTP admission and SSE/receipt reads have separate lanes
 //! and share one invalidation serial and lock order (`app.inner` before `app.linked_events`).
+mod events;
 mod http;
 mod http_scan;
 mod last_known;
+mod repo;
 mod revisions;
 mod sse;
 
 use super::Catalogue;
 use crate::App;
 use axum::http::StatusCode as Status;
+pub(crate) use events::{emit_git_changed, emit_git_init_changed, emit_worktrees_changed};
 use futures_util::future::{BoxFuture, Shared as SharedFuture};
 pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
 pub(in crate::worktrees) use last_known::{LastKnownLookup, ReadProof, git_unusable, last_known_catalogue};
+pub(super) use repo::{
+    MAX_AGE, RepoFlightError, RepoFlightRef, RepoScanEntry, RepoScanKey, RepoScanKind, acquire_repo_scan,
+    adaptive_event_fresh, adaptive_retry_backoff, adaptive_ttl, project_shared_scan, reusable_root_proof_for_repo,
+};
 pub(in crate::worktrees) use revisions::{authority_revision, event_revision, workspace_revision};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 pub use sse::event_catalogue;
@@ -29,7 +36,6 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_AGE: Duration = Duration::from_secs(10);
 const MAX_ENTRIES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +49,7 @@ pub(crate) enum ReadMode {
     /// otherwise waits for a validated scan (coalescing concurrent callers and serializing
     /// behind any invalidated in-flight scan).
     Validated,
-    /// Try the native registrations without waiting for strategy discovery.
+    /// Try the native registrations without initiating or waiting on strategy discovery.
     Registered,
     /// Explicit fresh scan (`?fresh=true`, live-check mismatch): ignores any cached value and
     /// waits for a new scan (still serializing behind an invalidated in-flight scan).
@@ -123,6 +129,7 @@ pub(crate) struct CachedHttp {
     pub registered_only: bool,
     /// Host Git availability proven by this exact read (`Some(true)` for fresh Git/NonGit,
     /// `Some(false)` for fresh MissingGit, `None` for cache hits or `FallbackNonGit`).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub git_probed: Option<bool>,
 }
 
@@ -194,6 +201,8 @@ pub(super) struct HttpScanSuccess {
     pub(super) observed_epoch: u64,
     pub(super) git_probed: Option<bool>,
     pub(super) root_proof: Option<CachedRootProof>,
+    pub(super) at: Instant,
+    pub(super) ttl: Duration,
 }
 
 struct SseFlight {
@@ -206,9 +215,11 @@ struct SseFlight {
 
 struct SseEntry {
     at: Instant,
+    ttl: Duration,
     retry_at: Option<Instant>,
     value: Option<Arc<Catalogue>>,
     endpoint: Arc<crate::opencode_wire::Endpoint>,
+    root_proof: Option<CachedRootProof>,
     loading: Option<SseFlight>,
 }
 
@@ -220,16 +231,14 @@ struct HttpFlight {
 
 struct HttpEntry {
     at: Instant,
+    ttl: Duration,
     generation: u64,
     expired: bool,
     retry_at: Option<Instant>,
     require_validation: bool,
     refreshed_on_miss: bool,
     pending_refreshed_on_miss: bool,
-    /// `Some(val)` records `GIT_CEILING_DIRECTORIES` observed consistently across the scan.
     ceiling: Option<Option<std::ffi::OsString>>,
-    /// Git-proved root/main layouts and config watch reusable on subsequent fresh/expired scans
-    /// after live disk + env re-verification (cleared on blocking invalidation and retirement).
     root_proof: Option<CachedRootProof>,
     value: Option<HttpSnapshot>,
     endpoint: Option<Arc<crate::opencode_wire::Endpoint>>,
@@ -240,6 +249,7 @@ impl HttpEntry {
     fn empty(at: Instant) -> Self {
         Self {
             at,
+            ttl: MAX_AGE,
             generation: 0,
             expired: true,
             retry_at: None,
@@ -311,7 +321,11 @@ pub(super) fn next_observation() -> u64 {
 /// starts, so a `worktree.updated` event emitted by this refresh does not self-invalidate the scan.
 /// Blocking invalidations (`create`/`remove`/`place`/`git-init`) still fence the flight via
 /// `blocking_reset` and leave `flight.epoch` unchanged so late callers continue serializing behind it.
-pub(super) fn advance_refresh_epoch(cache: &EventCache, flight: Option<RefreshFlight>) -> u64 {
+pub(super) fn advance_refresh_epoch(
+    cache: &EventCache,
+    flight: Option<RefreshFlight>,
+    repo_flight: Option<&RepoFlightRef>,
+) -> u64 {
     let mut cache = cache.lock().unwrap();
     let observed = cache.stamp();
     if let Some(flight) = flight
@@ -322,6 +336,7 @@ pub(super) fn advance_refresh_epoch(cache: &EventCache, flight: Option<RefreshFl
     {
         active.epoch = observed;
     }
+    repo::advance_repo_refresh_epoch(&mut cache, repo_flight, observed);
     observed
 }
 
@@ -372,6 +387,7 @@ pub struct InventoryCache {
     http_authority: HashMap<Uuid, HttpAuthority>,
     sse_entries: HashMap<Uuid, SseEntry>,
     http_entries: HashMap<HttpKey, HttpEntry>,
+    repo_scans: HashMap<RepoScanKey, RepoScanEntry>,
     last_known: HashMap<Uuid, (Option<Arc<crate::opencode_wire::Endpoint>>, Arc<Catalogue>)>,
     /// Proofs that run after a read: `None` while one runs, else the earliest next attempt.
     read_proofs: HashMap<Uuid, Option<Instant>>,
@@ -413,6 +429,10 @@ impl InventoryCache {
         self.serial
     }
 
+    pub(in crate::worktrees::inventory) fn blocking_reset(&self) -> u64 {
+        self.blocking_reset
+    }
+
     pub(in crate::worktrees) fn valid(&self, stamp: u64, project: Option<&str>) -> bool {
         stamp >= self.reset
             && project.is_none_or(|project| self.changed.get(project).is_none_or(|&changed| stamp >= changed))
@@ -433,7 +453,7 @@ impl InventoryCache {
         endpoint: &Arc<crate::opencode_wire::Endpoint>,
     ) -> Option<Arc<Catalogue>> {
         let entry = self.sse_entries.get(&id)?;
-        (Arc::ptr_eq(&entry.endpoint, endpoint) && entry.at.elapsed() < MAX_AGE)
+        (Arc::ptr_eq(&entry.endpoint, endpoint) && entry.at.elapsed() < entry.ttl)
             .then_some(entry.value.as_ref()?)
             .map(Arc::clone)
     }
@@ -463,6 +483,11 @@ impl InventoryCache {
                 entry.retry_at = None;
             }
         }
+        for entry in self.repo_scans.values_mut() {
+            if entry.value.as_ref().is_some_and(|v| v.project == project) {
+                entry.expired = true;
+            }
+        }
     }
 
     #[cfg(test)]
@@ -481,6 +506,17 @@ impl InventoryCache {
             }
             if let Some(retry) = entry.retry_at {
                 entry.retry_at = retry.checked_sub(by);
+            }
+        }
+        for entry in self.repo_scans.values_mut() {
+            if let Some(scan) = entry.value.as_mut()
+                && let Some(earlier) = scan.at.checked_sub(by)
+            {
+                if let Some(mut_scan) = Arc::get_mut(scan) {
+                    mut_scan.at = earlier;
+                } else {
+                    entry.expired = true;
+                }
             }
         }
     }
@@ -526,7 +562,7 @@ impl InventoryCache {
             }
         } else if let Some(sse) = self.sse_entries.get_mut(&id) {
             sse.retry_at = None;
-            let expired = sse.at.elapsed() >= MAX_AGE;
+            let expired = sse.at.elapsed() >= sse.ttl;
             if expired {
                 sse.value = None;
             }
@@ -554,7 +590,13 @@ impl InventoryCache {
         if self.http_entries.len() < MAX_ENTRIES {
             return;
         }
-        self.http_entries.retain(|&k, e| k == keep || e.loading.is_some() || (!e.expired && e.at.elapsed() < MAX_AGE));
+        let now = Instant::now();
+        self.http_entries.retain(|&k, e| {
+            k == keep
+                || e.loading.is_some()
+                || (!e.expired && e.at.elapsed() < e.ttl)
+                || e.retry_at.is_some_and(|t| t > now)
+        });
         let target = if self.http_entries.contains_key(&keep) { MAX_ENTRIES } else { MAX_ENTRIES - 1 };
         while self.http_entries.len() > target {
             let Some(oldest) = self
@@ -583,6 +625,9 @@ fn invalidate_mode(app: &App, blocking: bool) {
     for entry in cache.sse_entries.values_mut() {
         entry.value = None;
         entry.retry_at = None;
+        if blocking {
+            entry.root_proof = None;
+        }
     }
     for entry in cache.http_entries.values_mut() {
         entry.expired = true;
@@ -590,6 +635,12 @@ fn invalidate_mode(app: &App, blocking: bool) {
         if blocking {
             entry.require_validation = true;
             entry.root_proof = None;
+        }
+    }
+    for entry in cache.repo_scans.values_mut() {
+        entry.expired = true;
+        if blocking {
+            entry.value = None;
         }
     }
     drop(cache);
@@ -650,112 +701,25 @@ pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
             && entry.loading.is_none()
             && !entry.expired
             && !entry.require_validation
-            && entry.at.elapsed() < MAX_AGE
+            && entry.at.elapsed() < entry.ttl
             && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
     })
-}
-
-/// Emit `workspace.worktreesChanged` under `app.inner` only while the workspace is still alive,
-/// matching `App::remove` so it can never trail `workspace.stopped`.
-pub(crate) fn emit_worktrees_changed(app: &App, workspace_id: Uuid) {
-    let workspaces = app.inner.lock().unwrap();
-    if workspaces.workspaces.iter().any(|item| item.id == workspace_id) {
-        app.emit(json!({"type":"workspace.worktreesChanged","workspaceId":workspace_id}));
-    }
-}
-
-/// Returns `true` when `candidate` is `root` itself or a descendant with no `.git` marker
-/// at `candidate` or any intermediate ancestor below `root` (excluding nested independent repos).
-fn belongs_to_initialized_root(root: &std::path::Path, candidate: &std::path::Path) -> bool {
-    if !candidate.starts_with(root) {
-        return false;
-    }
-    if candidate == root {
-        return true;
-    }
-    let mut cur = candidate;
-    while cur != root {
-        match std::fs::symlink_metadata(cur.join(".git")) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            _ => return false,
-        }
-        let Some(parent) = cur.parent() else {
-            return false;
-        };
-        cur = parent;
-    }
-    true
-}
-
-/// Emit `workspace.worktreesChanged` and `workspace.filesChanged` for every live workspace at
-/// `root` or beneath `root` without an intervening `.git` repository boundary.
-pub(crate) async fn emit_git_init_changed(app: &App, root: &std::path::Path) {
-    let candidates: Vec<(Uuid, std::path::PathBuf)> = {
-        let workspaces = app.inner.lock().unwrap();
-        workspaces
-            .workspaces
-            .iter()
-            .filter(|item| item.path.starts_with(root))
-            .map(|item| (item.id, item.path.clone()))
-            .collect()
-    };
-    if candidates.is_empty() {
-        return;
-    }
-    let root = root.to_path_buf();
-    let eligible: std::collections::HashSet<Uuid> = tokio::task::spawn_blocking(move || {
-        candidates.into_iter().filter(|(_, path)| belongs_to_initialized_root(&root, path)).map(|(id, _)| id).collect()
-    })
-    .await
-    .unwrap_or_default();
-    if eligible.is_empty() {
-        return;
-    }
-    let workspaces = app.inner.lock().unwrap();
-    for item in &workspaces.workspaces {
-        if eligible.contains(&item.id) {
-            app.emit(json!({"type":"workspace.filesChanged","workspaceId":item.id,"changes":[{"directory":item.path,"path":"."}]}));
-            app.emit(json!({"type":"workspace.worktreesChanged","workspaceId":item.id}));
-        }
-    }
-}
-
-pub(crate) fn emit_git_changed(
-    app: &App,
-    opened: &std::path::Path,
-    directory: &std::path::Path,
-    registered: &std::path::Path,
-) {
-    let store = app.inner.lock().unwrap();
-    let cache = app.linked_events.lock().unwrap();
-    for workspace in &store.workspaces {
-        let target = if workspace.path == opened {
-            Some(directory)
-        } else {
-            // A cold Git read can populate only Registered. Choose the latest published
-            // inventory before looking up the checkout, since a newer list can remove it.
-            [HttpLane::Discovery, HttpLane::Registered]
-                .into_iter()
-                .filter_map(|lane| cache.http_entries.get(&(workspace.id, lane)))
-                .filter(|entry| entry.value.is_some())
-                .max_by_key(|entry| entry.generation)
-                .and_then(|entry| match entry.value.as_ref()? {
-                    HttpSnapshot::Git(catalogue) => catalogue.registered_projection(registered),
-                    _ => None,
-                })
-                .filter(|tree| !tree.nested_missing)
-                .map(|tree| tree.path.as_path())
-        };
-        if let Some(target) = target {
-            app.emit(json!({"type":"workspace.filesChanged","workspaceId":workspace.id,"changes":[{"directory":target,"path":"."}]}));
-        }
-    }
 }
 
 pub fn forget(app: &App, id: Uuid) {
     let mut cache = app.linked_events.lock().unwrap();
     cache.sse_entries.remove(&id);
     cache.http_entries.retain(|(workspace, _), _| *workspace != id);
+    cache.repo_scans.retain(|_, entry| {
+        entry.owners.remove(&id);
+        if entry.owners.is_empty() {
+            entry.expired = true;
+            entry.value = None;
+            entry.loading.is_some()
+        } else {
+            true
+        }
+    });
     cache.sse_generation.remove(&id);
     cache.http_authority.remove(&id);
     cache.last_known.remove(&id);

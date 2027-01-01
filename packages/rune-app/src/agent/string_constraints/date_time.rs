@@ -186,43 +186,57 @@ pub(super) fn parse_time_and_tz(
 }
 
 pub(super) fn parse_month_name(tok: &str) -> Option<u32> {
-    match tok.to_ascii_lowercase().as_str() {
-        "jan" | "january" => Some(1),
-        "feb" | "february" => Some(2),
-        "mar" | "march" => Some(3),
-        "apr" | "april" => Some(4),
-        "may" => Some(5),
-        "jun" | "june" => Some(6),
-        "jul" | "july" => Some(7),
-        "aug" | "august" => Some(8),
-        "sep" | "sept" | "september" => Some(9),
-        "oct" | "october" => Some(10),
-        "nov" | "november" => Some(11),
-        "dec" | "december" => Some(12),
+    if !(3..=9).contains(&tok.len()) {
+        return None;
+    }
+    let mut buf = [0u8; 9];
+    for (dst, src) in buf.iter_mut().zip(tok.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    match &buf[..tok.len()] {
+        b"jan" | b"january" => Some(1),
+        b"feb" | b"february" => Some(2),
+        b"mar" | b"march" => Some(3),
+        b"apr" | b"april" => Some(4),
+        b"may" => Some(5),
+        b"jun" | b"june" => Some(6),
+        b"jul" | b"july" => Some(7),
+        b"aug" | b"august" => Some(8),
+        b"sep" | b"sept" | b"september" => Some(9),
+        b"oct" | b"october" => Some(10),
+        b"nov" | b"november" => Some(11),
+        b"dec" | b"december" => Some(12),
         _ => None,
     }
 }
 
 pub(super) fn is_weekday_name(tok: &str) -> bool {
+    if !(3..=9).contains(&tok.len()) {
+        return false;
+    }
+    let mut buf = [0u8; 9];
+    for (dst, src) in buf.iter_mut().zip(tok.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
     matches!(
-        tok.to_ascii_lowercase().as_str(),
-        "mon"
-            | "monday"
-            | "tue"
-            | "tues"
-            | "tuesday"
-            | "wed"
-            | "wednesday"
-            | "thu"
-            | "thur"
-            | "thurs"
-            | "thursday"
-            | "fri"
-            | "friday"
-            | "sat"
-            | "saturday"
-            | "sun"
-            | "sunday"
+        &buf[..tok.len()],
+        b"mon"
+            | b"monday"
+            | b"tue"
+            | b"tues"
+            | b"tuesday"
+            | b"wed"
+            | b"wednesday"
+            | b"thu"
+            | b"thur"
+            | b"thurs"
+            | b"thursday"
+            | b"fri"
+            | b"friday"
+            | b"sat"
+            | b"saturday"
+            | b"sun"
+            | b"sunday"
     )
 }
 

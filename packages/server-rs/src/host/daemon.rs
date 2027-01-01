@@ -4,10 +4,13 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
+use super::relaunch::ShutdownIntent;
 use crate::shared::data_owner;
 
 pub const LOCK_FILE: &str = "server.lock";
@@ -263,9 +266,88 @@ pub fn read_verified(data: &Path) -> io::Result<Option<RuntimeInfo>> {
     Ok(Some(info))
 }
 
+/// Written by the desktop when this server did not stop: the `startId` it means.
+pub const STOP_FILE: &str = "stop-request";
+
+/// Obeys `STOP_FILE` once published. Ends this process when no stop has started 30 s later: only then
+/// is it hung. A stop that started, here or over HTTP, may save for as long as it needs.
+pub fn obey_stop_request(data: PathBuf, start_id: String, shutdown: CancellationToken, intent: ShutdownIntent) {
+    watch_stop_request(data, start_id, Duration::from_secs(30), shutdown, intent, || {
+        // On its own thread: the log may be what hangs.
+        std::thread::spawn(|| super::log_file::error("app", "Server hung: exiting on the desktop's stop request"));
+        std::thread::sleep(Duration::from_secs(1));
+        // 0: the Windows login launcher restarts any other code.
+        std::process::exit(0);
+    });
+}
+
+/// The file is read on a thread of its own, which a blocked runtime cannot stop.
+fn watch_stop_request(
+    data: PathBuf,
+    start_id: String,
+    patience: Duration,
+    shutdown: CancellationToken,
+    intent: ShutdownIntent,
+    hung: impl FnOnce() + Send + 'static,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let request = data.join(STOP_FILE);
+        while fs::read_to_string(&request).ok().as_deref() != Some(start_id.as_str()) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let _ = fs::remove_file(&request);
+        let stop = shutdown.clone();
+        runtime.spawn(async move {
+            intent.request_shutdown();
+            stop.cancel();
+        });
+        std::thread::sleep(patience);
+        if !shutdown.is_cancelled() {
+            // A record left behind would have an open window start a server again.
+            let _ = RuntimeRecord { path: data.join(RUNTIME_FILE), removed: false }.remove();
+            hung();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_request_ends_only_a_server_that_never_starts_stopping() {
+        let dir = crate::shared::test_dir("daemon-stop-request");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // A healthy server, one busy saving once stopped, and a hung one.
+        for (stopping, blocked) in [(false, false), (true, true), (false, true)] {
+            fs::write(dir.join(RUNTIME_FILE), b"{}").unwrap();
+            fs::write(dir.join(STOP_FILE), "start-1").unwrap();
+            let shutdown = CancellationToken::new();
+            if stopping {
+                shutdown.cancel();
+            }
+            let (ended, hung_ran) = std::sync::mpsc::channel();
+            let hung = blocked && !stopping;
+            runtime.block_on(async {
+                watch_stop_request(
+                    dir.clone(),
+                    "start-1".into(),
+                    Duration::from_secs(1),
+                    shutdown.clone(),
+                    ShutdownIntent::new(),
+                    move || ended.send(()).unwrap(),
+                );
+                if !blocked {
+                    shutdown.cancelled().await;
+                }
+                // The runtime's only thread waits here, past the patience.
+                assert_eq!(hung_ran.recv_timeout(Duration::from_secs(5)).is_ok(), hung);
+            });
+            assert_eq!(dir.join(RUNTIME_FILE).exists(), !hung);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn sample_info() -> RuntimeInfo {
         RuntimeInfo {

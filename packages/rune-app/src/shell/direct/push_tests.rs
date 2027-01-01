@@ -71,12 +71,17 @@ fn a_thread_link_to_the_servers_computer_opens_in_its_conversations_preview() {
         s.shell.direct.view = View::Thread("dth_1".into());
         s.shell.direct.opened = true;
 
-        assert!(!super::open_host_link(s, "https://example.org/", tx));
+        super::follow_link(s, "https://example.org/", true, tx);
         assert!(s.shell.direct.opened);
-        assert!(super::open_host_link(s, "http://localhost:4100/shop", tx));
+        s.shell.direct.push_tapped = Some(Instant::now() - std::time::Duration::from_secs(60));
+        super::follow_link(s, "http://localhost:4100/shop", false, tx);
         assert!(!s.shell.direct.opened);
         let goal = s.shell.direct.push_conversation.as_ref().unwrap();
-        assert_eq!(goal.link.as_deref(), Some("http://localhost:4100/shop"));
+        assert!(goal.until > Instant::now());
+        assert_eq!(
+            goal.link,
+            Some(("http://localhost:4100/shop".into(), false))
+        );
         assert_eq!(
             (&goal.directory, goal.session.as_str()),
             (&path, "ses_thread")

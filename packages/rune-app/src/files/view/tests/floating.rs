@@ -73,19 +73,20 @@ fn rendered_selection_survives_the_detach_button_and_redock() {
             &mut main,
             &http,
             "doc.md",
-            &STANDARD.encode("Select this paragraph"),
+            &STANDARD.encode("Select this paragraph\n\nand the next one"),
         )
         .await;
-        let path = main
-            .elements()
-            .into_iter()
-            .find(|el| {
-                el.path.contains("file-rendered-scroll/")
-                    && el.text.as_deref() == Some("Select this paragraph")
-            })
-            .expect("rendered paragraph")
-            .path;
-        main.update(|_, tx| tx.select_text(path, 7..11));
+        let [first, next] = ["Select this paragraph", "and the next one"].map(|text| {
+            main.elements()
+                .into_iter()
+                .find(|el| {
+                    el.path.contains("file-rendered-scroll/") && el.text.as_deref() == Some(text)
+                })
+                .expect("rendered paragraph")
+                .path
+        });
+        // Dragged upwards, from the second paragraph to the first.
+        main.update(|_, tx| tx.select_text_span(next, 8, first, 7));
         main.frame(0.02);
         click(&mut main, "file-detach");
         let state = std::mem::replace(&mut main.state, crate::init());
@@ -96,16 +97,9 @@ fn rendered_selection_survives_the_detach_button_and_redock() {
                 rt.frame(0.02);
             }
             rt.update(|_, tx| {
-                let selection = tx.text_selection().expect("selected paragraph");
-                assert_eq!(
-                    selection
-                        .texts()
-                        .iter()
-                        .find(|t| t.is_selected())
-                        .unwrap()
-                        .range(),
-                    7..11
-                );
+                let selection = tx.text_selection().expect("selected paragraphs");
+                assert_eq!(selection.text(), "this paragraph\n\nand the ");
+                assert!(selection.backward());
             });
         };
         check(&mut floating);

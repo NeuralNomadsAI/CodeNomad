@@ -26,6 +26,7 @@ fn run_async<F: std::future::Future<Output = ()>>(future: F) {
 struct FreeRoute {
     status: &'static str,
     location: Option<String>,
+    last_modified: Option<String>,
     body: Vec<u8>,
     /// Stall before replying, simulating an unresponsive route.
     delay: Option<Duration>,
@@ -36,8 +37,16 @@ impl FreeRoute {
         Self {
             status: "200 OK",
             location: None,
+            last_modified: None,
             body: body.into(),
             delay: None,
+        }
+    }
+
+    fn ok_with_last_modified(body: impl Into<Vec<u8>>, last_modified: impl Into<String>) -> Self {
+        Self {
+            last_modified: Some(last_modified.into()),
+            ..Self::ok(body)
         }
     }
 
@@ -45,17 +54,14 @@ impl FreeRoute {
         Self {
             status: "302 Found",
             location: Some(location.into()),
-            body: Vec::new(),
-            delay: None,
+            ..Self::ok(b"")
         }
     }
 
     fn not_found() -> Self {
         Self {
             status: "404 Not Found",
-            location: None,
-            body: Vec::new(),
-            delay: None,
+            ..Self::ok(b"")
         }
     }
 
@@ -63,9 +69,8 @@ impl FreeRoute {
     fn stalling_not_found(delay: Duration) -> Self {
         Self {
             status: "404 Not Found",
-            location: None,
-            body: Vec::new(),
             delay: Some(delay),
+            ..Self::ok(b"")
         }
     }
 }
@@ -99,6 +104,7 @@ async fn start_free_server(routes: BTreeMap<String, FreeRoute>) -> (String, Arc<
                 let route = routes.get(target).cloned().unwrap_or(FreeRoute {
                     status: "404 Not Found",
                     location: None,
+                    last_modified: None,
                     body: b"{}".to_vec(),
                     delay: None,
                 });
@@ -112,6 +118,9 @@ async fn start_free_server(routes: BTreeMap<String, FreeRoute>) -> (String, Arc<
                 );
                 if let Some(location) = &route.location {
                     head.push_str(&format!("Location: {location}\r\n"));
+                }
+                if let Some(last_modified) = &route.last_modified {
+                    head.push_str(&format!("Last-Modified: {last_modified}\r\n"));
                 }
                 head.push_str("\r\n");
                 let _ = socket.write_all(head.as_bytes()).await;
@@ -198,7 +207,7 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("free-path discovery succeeds")
@@ -226,6 +235,119 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
 }
 
 #[test]
+fn counted_check_gives_the_tag_and_falls_back_to_github() {
+    run_async(async {
+        let tag_page = |tag: &str| format!("/NeuralNomadsAI/CodeNomad/releases/tag/{tag}");
+        let routes = BTreeMap::from([
+            (
+                "/counted".to_string(),
+                FreeRoute::redirect(tag_page("v1.4.0")),
+            ),
+            (
+                "/elsewhere".to_string(),
+                FreeRoute::redirect("/other/tag/v9.9.9"),
+            ),
+            ("/other/tag/v9.9.9".to_string(), FreeRoute::ok(b"")),
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
+                FreeRoute::redirect(tag_page("v1.3.0")),
+            ),
+            (tag_page("v1.3.0"), FreeRoute::ok(b"")),
+            (tag_page("v1.4.0"), FreeRoute::ok(b"")),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let origin = url::Url::parse(&base).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (check, expected) in [
+            (Some("/counted"), "v1.4.0"),
+            (Some("/unavailable"), "v1.3.0"),
+            (Some("/elsewhere"), "v1.3.0"),
+            (None, "v1.3.0"),
+        ] {
+            let check = check.map(|path| origin.join(path).unwrap());
+            let tag =
+                free::latest_tag(&client, check, &origin, "NeuralNomadsAI", "CodeNomad", true)
+                    .await;
+            assert_eq!(tag.as_deref(), Some(expected));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    });
+}
+
+#[test]
+fn stable_free_redirect_gates_preview_by_last_modified() {
+    run_async(async {
+        let base_routes = |last_modified: Option<&str>| {
+            let manifest = match last_modified {
+                Some(lm) => FreeRoute::ok_with_last_modified(b"{}", lm),
+                None => FreeRoute::ok(b"{}"),
+            };
+            BTreeMap::from([
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
+                    FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2"),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2".to_string(),
+                    FreeRoute::ok(b""),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.2/latest-rune.json"
+                        .to_string(),
+                    manifest,
+                ),
+            ])
+        };
+
+        let (base, hits) =
+            start_free_server(base_routes(Some("Sat, 26 Dec 2026 14:00:53 GMT"))).await;
+        for (current, expected) in [
+            ("2.1.2-dev-20261230-114307-6c49e3dc", None),
+            ("2.1.2-dev-20261225-000000-6c49e3dc", Some("2.1.2")),
+        ] {
+            let found = github::fetch_release_candidate_with_policy(
+                &base,
+                "NeuralNomadsAI/CodeNomad",
+                current,
+                UpdateFeed::Stable,
+                true,
+                github::ReleaseAssetFilter::Any,
+            )
+            .await
+            .expect("free stable check succeeds");
+            assert_eq!(found.map(|r| r.candidate.version).as_deref(), expected);
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        let mut fallback_routes = base_routes(None);
+        fallback_routes.insert(
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".to_string(),
+            FreeRoute::ok(
+                br#"[{"tag_name":"v2.1.2","draft":false,"prerelease":false,"published_at":"2026-12-26T14:01:25Z","assets":[{"name":"latest-rune.json"}]}]"#,
+            ),
+        );
+        for (current, expected) in [
+            ("2.1.2-dev-20261225-000000-6c49e3dc", Some("2.1.2")),
+            ("2.1.2-dev-20261230-114307-6c49e3dc", None),
+        ] {
+            let (base, hits) = start_free_server(fallback_routes.clone()).await;
+            let found = github::fetch_release_candidate_with_policy(
+                &base,
+                "NeuralNomadsAI/CodeNomad",
+                current,
+                UpdateFeed::Stable,
+                true,
+                github::ReleaseAssetFilter::Any,
+            )
+            .await
+            .expect("api fallback check succeeds");
+            assert_eq!(found.map(|r| r.candidate.version).as_deref(), expected);
+            assert!(hits.load(Ordering::SeqCst) >= 1);
+        }
+    });
+}
+
+#[test]
 fn stable_free_redirect_to_unexpected_host_falls_back_to_api() {
     run_async(async {
         let routes = BTreeMap::from([
@@ -247,7 +369,7 @@ fn stable_free_redirect_to_unexpected_host_falls_back_to_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")
@@ -280,7 +402,7 @@ fn stable_free_manifest_probe_404_falls_back_to_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")
@@ -323,7 +445,7 @@ fn stable_free_redirect_landing_non_2xx_falls_back_to_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")
@@ -397,7 +519,7 @@ fn android_newest_release_missing_sig_falls_back_to_older_complete_release() {
             "1.1.0",
             UpdateFeed::Stable,
             true,
-            true,
+            github::ReleaseAssetFilter::AndroidApk,
         )
         .await
         .expect("api fallback succeeds")
@@ -452,7 +574,7 @@ fn android_free_path_probes_exact_expected_apk_names() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            true,
+            github::ReleaseAssetFilter::AndroidApk,
         )
         .await
         .expect("free-path discovery succeeds")
@@ -492,7 +614,7 @@ fn stable_free_redirect_tag_not_newer_is_up_to_date_without_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("up-to-date check succeeds");
@@ -534,7 +656,7 @@ fn preview_atom_walk_discovers_candidate_with_zero_api_requests() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("atom walk discovery succeeds")
@@ -613,7 +735,7 @@ fn android_atom_walk_requires_apk_and_sig_probes() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            true,
+            github::ReleaseAssetFilter::AndroidApk,
         )
         .await
         .expect("android atom walk succeeds")
@@ -674,7 +796,7 @@ fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("by-tag baseline discovery succeeds")
@@ -702,7 +824,7 @@ fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("semver-fallback discovery succeeds")
@@ -751,7 +873,7 @@ fn alpha_atom_walk_discovers_alpha_tagged_candidate_with_zero_api_requests() {
             "1.3.0-alpha-20261201-aaaa1111",
             UpdateFeed::Alpha,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("alpha atom walk discovery succeeds")
@@ -816,7 +938,7 @@ fn alpha_atom_walk_gives_up_probing_past_the_aggregate_deadline() {
             &current_semver,
             UpdateFeed::Alpha,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
             Duration::from_millis(250),
         )
         .await;
@@ -862,7 +984,7 @@ fn atom_feed_without_channel_match_falls_back_to_api() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")

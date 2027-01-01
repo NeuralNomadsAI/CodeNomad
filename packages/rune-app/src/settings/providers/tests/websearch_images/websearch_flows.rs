@@ -366,6 +366,13 @@ fn audit_prefs_websearch_keeps_default_choices_without_connection_catalog() {
 
 #[test]
 fn audit_prefs_websearch_late_connect_keeps_new_server_draft() {
+    // The first server's late answer, success or failure.
+    for status in [204, 503] {
+        late_connect_keeps_new_server_draft(status);
+    }
+}
+
+fn late_connect_keeps_new_server_draft(status: u16) {
     platform::block_on(async {
         let release = Arc::new(tokio::sync::Notify::new());
         let respond = |_: &str, path: &str, _: &str| {
@@ -386,7 +393,7 @@ fn audit_prefs_websearch_late_connect_keeps_new_server_draft() {
             async move {
                 if method == "POST" {
                     gate.notified().await;
-                    return (204, "application/json", String::new());
+                    return (status, "application/json", String::new());
                 }
                 respond(&method, &path, &body)
             }
@@ -439,5 +446,9 @@ fn audit_prefs_websearch_late_connect_keeps_new_server_draft() {
         pump(&mut rt, "process completion", |_| true).await;
         assert!(rt.find("websearch-api-key").is_some());
         assert_eq!(rt.state.catalog.websearch_key.text, "second-draft");
+        assert!(!find_text(
+            &rt.accessibility_json(),
+            "Unable to update or read web search settings"
+        ));
     });
 }

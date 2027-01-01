@@ -68,10 +68,17 @@ fn event_proof(req: &Request) -> Option<String> {
             .uri()
             .path()
             .strip_prefix("/api/backends/")
-            // A browser's EventSource and WebSocket cannot carry the proof header.
+            // EventSource, WebSocket and the browser's video element cannot set the proof header.
             .is_some_and(|tail| {
                 tail.split_once('/').is_some_and(|(id, path)| {
-                    id_ok(id) && matches!(path, "api/events" | "api/speech/conversation/live")
+                    id_ok(id)
+                        && (matches!(
+                            path,
+                            "api/events" | "api/speech/conversation/live" | "api/filesystem/files/media"
+                        ) || path
+                            .strip_prefix("api/workspaces/")
+                            .and_then(|p| p.split_once('/'))
+                            .is_some_and(|(workspace, rest)| id_ok(workspace) && rest == "files/media"))
                 })
             })
     {
@@ -353,6 +360,13 @@ pub(super) async fn business(
     for (name, value) in response.headers().iter().filter(|(name, _)| feature_header(name.as_str())) {
         headers.append(name.clone(), value.clone());
     }
+    // Keep the length of the requested slice for media decoders seeking through a saved server.
+    if status == Status::PARTIAL_CONTENT
+        && headers.contains_key(header::CONTENT_RANGE)
+        && let Some(length) = response.headers().get(header::CONTENT_LENGTH)
+    {
+        headers.insert(header::CONTENT_LENGTH, length.clone());
+    }
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
@@ -376,6 +390,7 @@ pub(super) async fn business(
             },
         };
         for name in [
+            header::CONTENT_LENGTH,
             header::CONTENT_ENCODING,
             header::CONTENT_DISPOSITION,
             header::CONTENT_RANGE,

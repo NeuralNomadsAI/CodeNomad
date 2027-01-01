@@ -49,7 +49,6 @@ impl ProbeDeadline {
 pub(crate) struct AtomEntry {
     pub(crate) tag: String,
     pub(crate) updated: Option<String>,
-    pub(crate) content: Option<String>,
 }
 
 pub(crate) struct FreeSources {
@@ -99,10 +98,14 @@ impl FreeSources {
         Some(url)
     }
 
-    /// Tag from GET {download}/{repo_path}/releases/latest (redirects followed, final
-    /// URL strictly validated) — None on any miss.
+    /// Tag from GET {download}/{repo_path}/releases/latest — None on any miss.
     pub(crate) async fn stable_redirect_tag(&self, repo_path: &str) -> Option<String> {
-        let url = self.url(repo_path, &["releases", "latest"])?;
+        self.redirect_tag(self.url(repo_path, &["releases", "latest"])?, repo_path).await
+    }
+
+    /// Tag of the release page `url` redirects to (redirects followed, final URL strictly
+    /// validated) — None on any miss.
+    pub(crate) async fn redirect_tag(&self, url: Url, repo_path: &str) -> Option<String> {
         let response = self.client.get(url).send().await.ok()?;
         // Status-only: the redirect's final URL is the signal; the body is never read. A miss
         // status (an error page landing) is no tag at all.
@@ -125,14 +128,35 @@ impl FreeSources {
 
     /// Status-only GET {download}/{repo_path}/releases/download/{tag}/{asset} — true only on 2xx.
     pub(crate) async fn asset_exists(&self, repo_path: &str, tag: &str, asset: &str) -> bool {
-        let Some(url) = self.url(repo_path, &["releases", "download", tag, asset]) else { return false };
-        matches!(self.client.get(url).send().await, Ok(response) if response.status().is_success())
+        self.probe_asset(repo_path, tag, asset).await.is_some()
+    }
+
+    /// Status-only GET {download}/{repo_path}/releases/download/{tag}/{asset} — `None` unless 2xx,
+    /// otherwise `Some(parsed Last-Modified)`.
+    pub(crate) async fn probe_asset(&self, repo_path: &str, tag: &str, asset: &str) -> Option<Option<jiff::Timestamp>> {
+        let url = self.url(repo_path, &["releases", "download", tag, asset])?;
+        self.probe_url_last_modified(&url).await
     }
 
     /// Status-only GET of an externally built URL (e.g. a release asset URL the caller
     /// percent-encoded per segment) — 2xx = true; the body is dropped unread.
     pub(crate) async fn probe_url(&self, url: &Url) -> bool {
-        matches!(self.client.get(url.clone()).send().await, Ok(response) if response.status().is_success())
+        self.probe_url_last_modified(url).await.is_some()
+    }
+
+    /// Status-only GET of an externally built URL — `None` unless 2xx, otherwise
+    /// `Some(parsed Last-Modified)`.
+    pub(crate) async fn probe_url_last_modified(&self, url: &Url) -> Option<Option<jiff::Timestamp>> {
+        let response = self.client.get(url.clone()).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let modified = response
+            .headers()
+            .get(reqwest::header::LAST_MODIFIED)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|raw| jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(raw.trim()).ok());
+        Some(modified)
     }
 
     /// Entries of GET {download}/{repo_path}/releases.atom — None on any transport, non-2xx,
@@ -172,11 +196,7 @@ pub(crate) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
         rest = &rest[block_end + "</entry>".len()..];
         // Entries without a usable tag link are skipped.
         let Some(tag) = link_tag(block) else { continue };
-        entries.push(AtomEntry {
-            tag,
-            updated: element_text(block, "updated"),
-            content: element_text(block, "content"),
-        });
+        entries.push(AtomEntry { tag, updated: element_text(block, "updated") });
     }
     entries.sort_by(|a, b| {
         let ts = |e: &AtomEntry| e.updated.as_deref().and_then(|raw| raw.trim().parse::<jiff::Timestamp>().ok());

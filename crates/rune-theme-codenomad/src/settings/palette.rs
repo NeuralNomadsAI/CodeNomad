@@ -5,7 +5,7 @@ use crate::{
     Space, TextRole,
     card::{CardBorder, CardPadding},
     layout::{self, Layout},
-    palettes::{normalize_hex, parse_rgb},
+    palettes::{ColorField, normalize_hex, parse_rgb},
     tokens,
     window_control::CloseKind,
     window_frame::{CenteredDialog, HeaderSurface, UtilityHeader, WindowFrame},
@@ -14,9 +14,10 @@ use rune::{Color, El, TextEdit, col, el, row, text};
 use rune_kit::Slider;
 
 const PICKER_WIDTH: f32 = 160.0;
-const SWATCH_COUNT: f32 = 13.0;
+const SWATCH_COUNT: f32 = ColorField::ALL.len() as f32;
 const SWATCH_TARGET_DESKTOP: f32 = 24.0;
-const SWATCH_TARGET_TOUCH: f32 = 40.0;
+const SWATCH_TARGET_TOUCH_WIDTH: f32 = 32.0;
+const SWATCH_TARGET_TOUCH_HEIGHT: f32 = 40.0;
 const SWATCH_INNER: f32 = 18.0;
 const SWATCH_GAP: f32 = 2.0;
 const SWATCH_PAD: f32 = 6.0;
@@ -33,7 +34,7 @@ pub struct SwatchItem<'a> {
     pub disabled: bool,
 }
 
-/// Computes whether the 13-swatch strip still fits beside the picker and trailing actions,
+/// Computes whether the swatch strip still fits beside the picker and trailing actions,
 /// matching `palette-strip-fit.ts` rather than a fixed breakpoint.
 pub fn workbench_stacked(workbench_width: f32, actions_width: f32, coarse: bool) -> bool {
     if workbench_width <= 0.0 {
@@ -41,7 +42,7 @@ pub fn workbench_stacked(workbench_width: f32, actions_width: f32, coarse: bool)
     }
     let gap = tokens(layout::dark()).space(Space::Sm).px();
     let target = if coarse {
-        SWATCH_TARGET_TOUCH
+        SWATCH_TARGET_TOUCH_WIDTH
     } else {
         SWATCH_TARGET_DESKTOP
     };
@@ -93,36 +94,42 @@ pub fn swatch_strip<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let target = if coarse {
-        SWATCH_TARGET_TOUCH
+    let (cell_w, cell_h) = if coarse {
+        (SWATCH_TARGET_TOUCH_WIDTH, SWATCH_TARGET_TOUCH_HEIGHT)
     } else {
-        SWATCH_TARGET_DESKTOP
+        (SWATCH_TARGET_DESKTOP, SWATCH_TARGET_DESKTOP)
     };
     let border_rest = t.color("border-base");
     let border_selected = t.color("accent-primary");
-    let mut strip = row()
-        .key("palette-swatches")
-        .center_y()
-        .gap(SWATCH_GAP)
-        .padding(3.0);
-    if stacked {
-        strip = strip.full_width().flex_wrap();
-    }
+    let mut strip = row().key("palette-swatches").center_y().gap(SWATCH_GAP);
+    strip = if stacked {
+        strip.full_width().py(3.0)
+    } else {
+        strip.padding(3.0)
+    };
     for (index, item) in items.iter().enumerate() {
         let [r, g, b] = parse_rgb(item.hex).unwrap_or([0, 0, 0]);
         let fill = Color::srgb_u8(r, g, b);
-        let swatch = el().w(SWATCH_INNER).h(SWATCH_INNER).fill(fill).border(
-            if item.selected { 2.0 } else { 1.0 },
-            if item.selected {
-                border_selected
-            } else {
-                border_rest
-            },
-        );
-        let mut cell = el()
-            .key(format!("palette-swatch-{}", item.key))
-            .w(target)
-            .h(target)
+        let swatch = el()
+            .full_width()
+            .max_w(SWATCH_INNER)
+            .h(SWATCH_INNER)
+            .fill(fill)
+            .border(
+                if item.selected { 2.0 } else { 1.0 },
+                if item.selected {
+                    border_selected
+                } else {
+                    border_rest
+                },
+            );
+        let sized = el().key(format!("palette-swatch-{}", item.key));
+        let sized = if stacked {
+            sized.grow(1.0).shrink().min_w(0.0).max_w(cell_w).h(cell_h)
+        } else {
+            sized.w(cell_w).h(cell_h)
+        };
+        let mut cell = sized
             .center()
             .role("button")
             .label(item.accessible_label.clone())

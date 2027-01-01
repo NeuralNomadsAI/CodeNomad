@@ -67,16 +67,10 @@ pub fn tokens(dark: bool) -> &'static Tokens {
     static DARK: Tokens = Tokens { dark: true };
     if dark { &DARK } else { &LIGHT }
 }
-pub(crate) fn danger_icon_colors() -> [Color; 3] {
-    static COLORS: std::sync::OnceLock<[Color; 3]> = std::sync::OnceLock::new();
-    *COLORS.get_or_init(|| {
-        ["hover", "pressed", "ink"].map(|role| {
-            document()["dangerIcon"][role]
-                .as_str()
-                .and_then(rune::color::hex)
-                .expect("danger icon color")
-        })
-    })
+/// Hover fill (65% opacity), full pressed fill and ink of a destructive icon button.
+pub(crate) fn danger_icon_colors(t: &Tokens) -> [Color; 3] {
+    let (fill, ink) = (t.color("status-error"), t.color("text-on-error"));
+    [fill.alpha(0.65), fill, ink]
 }
 /// Scales an accent rest/hover pair to the shared active icon-toggle fills
 /// (80% opacity at rest, 90% opacity on hover).

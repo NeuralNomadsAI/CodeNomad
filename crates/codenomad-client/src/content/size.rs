@@ -134,6 +134,7 @@ pub(crate) fn reasoning_bytes(parts: &[Part]) -> usize {
         .sum()
 }
 
+#[cfg(test)]
 pub(crate) fn tool_text_bytes(parts: &[Part]) -> usize {
     parts
         .iter()
@@ -159,6 +160,7 @@ pub fn attachment_bytes(parts: &[Part]) -> usize {
         .sum()
 }
 
+#[cfg(test)]
 pub(crate) fn media_bytes(parts: &[Part]) -> usize {
     parts
         .iter()

@@ -2,7 +2,7 @@ use super::{
     super::{
         detail::Snapshot,
         directory::{Panel, title},
-        graph::classify_row_state,
+        graph::{classify_row_state, state_label},
         task_rows::{OpenTask, task_conversation_with_actors},
         view::{mission_status_and_tone, template_label},
     },
@@ -23,7 +23,7 @@ use rune_theme_codenomad::{
     primitives,
 };
 
-type PanelOwner<S> = fn(&mut S) -> Option<&mut Panel>;
+type PanelOwner<S> = fn(&mut S) -> (Option<&mut Panel>, &mut rune::edit::TextEdit);
 
 const READER_INFO: &str = "mission-reader-info";
 
@@ -47,7 +47,20 @@ impl<S> Scoped<S> {
     }
 
     pub(super) fn get<'a>(&self, state: &'a mut S) -> Option<&'a mut Panel> {
-        (self.owner)(state).filter(|panel| std::rc::Rc::ptr_eq(&panel.scope, &self.scope))
+        (self.owner)(state)
+            .0
+            .filter(|panel| std::rc::Rc::ptr_eq(&panel.scope, &self.scope))
+    }
+
+    pub(super) fn get_with_fallback<'a>(
+        &self,
+        state: &'a mut S,
+    ) -> (Option<&'a mut Panel>, &'a mut rune::edit::TextEdit) {
+        let (panel, fallback) = (self.owner)(state);
+        (
+            panel.filter(|panel| std::rc::Rc::ptr_eq(&panel.scope, &self.scope)),
+            fallback,
+        )
     }
 }
 
@@ -57,12 +70,26 @@ pub(crate) fn view<S: 'static>(
     owner: PanelOwner<S>,
     on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    view_with_open(panel, owner, None, on_close)
+    view_with_open(
+        panel,
+        owner,
+        move |s: &mut S, _| owner(s).0.expect("test panel").reader.workflow_graph_mut(),
+        [900.0, 600.0],
+        None,
+        on_close,
+    )
 }
 
 pub(crate) fn view_with_open<S: 'static>(
     panel: &Panel,
     owner: PanelOwner<S>,
+    graph_lens: impl for<'a> Fn(
+        &'a mut S,
+        &std::rc::Rc<()>,
+    )
+        -> &'a mut rune_theme_codenomad::missions::workflow::WorkflowGraphState
+    + 'static,
+    viewport: [f32; 2],
     open_conversation: Option<OpenTask<S>>,
     on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
@@ -84,7 +111,7 @@ pub(crate) fn view_with_open<S: 'static>(
     {
         heading.clone_from(name);
     }
-    let header_action = match (target, snapshot, open_conversation) {
+    let header_action = match (target, snapshot, open_conversation.clone()) {
         (
             ReaderTarget::Task {
                 task_id, task_key, ..
@@ -147,7 +174,15 @@ pub(crate) fn view_with_open<S: 'static>(
             );
         }
         let mission = &snapshot.header.root.id;
-        return page.child(graph_body(panel, snapshot, mission, &scoped));
+        return page.child(graph_body(
+            panel,
+            snapshot,
+            mission,
+            graph_lens,
+            viewport,
+            open_conversation,
+            &scoped,
+        ));
     }
 
     let mut content = col().full_width().separate(Space::Lg);
@@ -276,12 +311,13 @@ fn header_meta(
                     task.title.clone()
                 };
                 let asked = panel.questions().by_task.contains_key(&task.id);
-                let meta = classify_row_state(task, asked).meta();
+                let state = classify_row_state(task, asked);
+                let status_text = state_label(task, state);
                 let role = role_label(task.role());
                 let info = if role.is_empty() {
-                    format!("{} · {}", task.key, meta.label)
+                    format!("{} · {status_text}", task.key)
                 } else {
-                    format!("{} · {role} · {}", task.key, meta.label)
+                    format!("{} · {role} · {status_text}", task.key)
                 };
                 // Matches Solid `MissionReader` — title only in header (no status pill,
                 // no `key · role` subtitle); metadata sits behind the body's `i` info icon.

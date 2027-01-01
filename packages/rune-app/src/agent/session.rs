@@ -1,6 +1,6 @@
 #[cfg(any(target_arch = "wasm32", test))]
 use super::NEXT_AGENT_INSTANCE_ID;
-use super::{CatalogJob, Handle, Job, Ui, worker::start_with_catalog};
+use super::{Handle, Job, Ui, worker::start_with_catalog};
 #[cfg(test)]
 use crate::agent_api::{Form, FormsSnapshot};
 use crate::{
@@ -298,6 +298,7 @@ impl Ui {
         next.agents_eager_failed = self.agents_eager_failed;
         next.agents_eager_retry_at = self.agents_eager_retry_at.take();
         next.catalog_error = self.catalog_error;
+        next.catalog_owed = self.catalog_owed;
         next.sync_error();
         *self = next;
     }
@@ -344,6 +345,8 @@ impl Ui {
     pub(super) fn reset_recovery_retries(&mut self) {
         self.session_retry_attempts = 0;
         self.session_retry_at = None;
+        self.catalog_retry_attempts = 0;
+        self.catalog_retry_at = None;
         self.reconcile_retry_attempts = 0;
         self.reconcile_retry_at = None;
         // A failed read keeps its flag until a read succeeds, with a fresh retry budget.
@@ -375,6 +378,25 @@ impl Ui {
                 self.session_retry_at = None;
                 self.session_retry_attempts = self.session_retry_attempts.saturating_add(1);
                 self.refresh_session(false);
+            }
+        }
+        if !self.catalog_error {
+            self.catalog_retry_attempts = 0;
+            self.catalog_retry_at = None;
+        } else if !self.catalog_reading
+            && self.catalog_trailing.is_none()
+            && self.catalog_retry_attempts < MAX_RECOVERY_ATTEMPTS
+            && let Some(dir) = self.catalog_directory.clone()
+        {
+            let delay = (BASE_DELAY_SECS * (1u32 << self.catalog_retry_attempts.min(3)) as f64)
+                .min(MAX_DELAY_SECS);
+            let retry_at = *self.catalog_retry_at.get_or_insert(now + delay);
+            if now < retry_at {
+                tx.wake_at(retry_at);
+            } else {
+                self.catalog_retry_at = None;
+                self.catalog_retry_attempts = self.catalog_retry_attempts.saturating_add(1);
+                self.refresh_catalog(dir);
             }
         }
         let needs_perm = self.permissions_lane.reconciling
@@ -531,182 +553,6 @@ impl Ui {
                 self.act(Action::AgentModel(id, reference));
             }
             None => self.act(Action::Agent(id)),
-        }
-    }
-
-    pub(super) fn dispatch_catalog_read(&mut self, directory: String, generation: u64) {
-        match self
-            .handle
-            .catalog
-            .try_send(CatalogJob::Models(directory, generation))
-        {
-            Ok(()) => self.catalog_reading = true,
-            Err(error) if error.is_full() => {
-                if let CatalogJob::Models(directory, _) = error.into_inner() {
-                    self.catalog_trailing = Some(directory);
-                }
-            }
-            Err(_) => {}
-        }
-    }
-    pub(crate) fn request_agents_once(&mut self, now: f64, tx: &mut rune::Tx) {
-        const MAX_EAGER_AGENT_ATTEMPTS: u8 = 3;
-        const EAGER_RETRY_DELAY_SECS: f64 = 1.5;
-
-        if self.scope_missing || !self.online || self.agents_reading {
-            return;
-        }
-        let Some(directory) = self.catalog_directory.clone() else {
-            return;
-        };
-        let key = (directory, self.catalog_generation);
-        if self.agents_eager_scope.as_ref() != Some(&key) {
-            self.agents_eager_scope = Some(key);
-            self.agents_eager_done = false;
-            self.agents_eager_attempts = 0;
-            self.agents_eager_failed = false;
-            self.agents_eager_retry_at = None;
-        }
-        if self.agents_eager_done || self.agents_eager_attempts >= MAX_EAGER_AGENT_ATTEMPTS {
-            return;
-        }
-        if self.agents_eager_failed {
-            let retry_at = *self
-                .agents_eager_retry_at
-                .get_or_insert(now + EAGER_RETRY_DELAY_SECS);
-            if now < retry_at {
-                tx.wake_after(std::time::Duration::from_secs_f64(
-                    (retry_at - now).max(0.05),
-                ));
-                return;
-            }
-            self.agents_eager_failed = false;
-            self.agents_eager_retry_at = None;
-        }
-        if self.try_request_agents() {
-            self.agents_eager_done = true;
-            self.agents_eager_attempts = self.agents_eager_attempts.saturating_add(1);
-        }
-    }
-
-    pub fn request_agents(&mut self) {
-        let _ = self.try_request_agents();
-    }
-
-    /// The agents changed; `listed` is a new list of them when another reader has one. The shown
-    /// list stays until its replacement, and the session keeps its agent. `false`: ask again later.
-    pub(crate) fn agents_changed(
-        &mut self,
-        listed: Option<(&str, Vec<codenomad_client::prompt_catalogue::Named>)>,
-    ) -> bool {
-        // A read under way may predate the change: ask again after its reply.
-        if self.agents_reading {
-            return false;
-        }
-        if let Some((directory, agents)) = listed
-            && self.catalog_directory.as_deref() == Some(directory)
-        {
-            self.agents = agents;
-            self.agents_directory = Some(directory.to_owned());
-            return true;
-        }
-        // Never listed: the selector reads when it opens.
-        if self.agents.is_empty() && self.agents_directory.is_none() {
-            return true;
-        }
-        self.agents_directory = None;
-        self.try_request_agents() || self.scope_missing || !self.online
-    }
-
-    pub(super) fn try_request_agents(&mut self) -> bool {
-        if self.scope_missing || !self.online || self.agents_reading {
-            return false;
-        }
-        let Some(directory) = self.catalog_directory.clone() else {
-            return false;
-        };
-        if self.agents_directory.as_deref() == Some(directory.as_str()) && !self.agents.is_empty() {
-            return false;
-        }
-        if self
-            .handle
-            .catalog
-            .try_send(CatalogJob::Agents(directory, self.catalog_generation))
-            .is_ok()
-        {
-            self.agents_reading = true;
-            return true;
-        }
-        false
-    }
-    pub fn request_providers(&mut self) {
-        if self.scope_missing || !self.online || self.providers_reading {
-            return;
-        }
-        let Some(directory) = self.catalog_directory.clone() else {
-            return;
-        };
-        if self.providers_directory.as_deref() == Some(directory.as_str())
-            && !self.provider_names.is_empty()
-        {
-            return;
-        }
-        if self
-            .handle
-            .catalog
-            .try_send(CatalogJob::Providers(directory, self.catalog_generation))
-            .is_ok()
-        {
-            self.providers_reading = true;
-        }
-    }
-    pub(super) fn refresh_catalog(&mut self, directory: String) {
-        self.catalog_generation = self.catalog_generation.wrapping_add(1);
-        self.catalog_directory = Some(directory.clone());
-        if self.catalog_reading {
-            self.catalog_trailing = Some(directory);
-            return;
-        }
-        self.dispatch_catalog_read(directory, self.catalog_generation);
-    }
-    pub(super) fn sync_catalog_scope(
-        &mut self,
-        session_known: bool,
-        catalog_dir: Option<String>,
-        force_refresh: bool,
-    ) {
-        if !session_known {
-            if force_refresh {
-                self.catalog_error = true;
-                self.sync_error();
-            }
-            return;
-        }
-        let dir_changed = self.catalog_directory != catalog_dir;
-        // Lists kept through a reattachment stay until the new read replaces them, under their
-        // own folder only.
-        let kept = self.lists_kept.take();
-        if kept.or_else(|| self.catalog_directory.clone()) != catalog_dir {
-            self.models.clear();
-            self.agents.clear();
-            self.provider_names.clear();
-            self.models_directory = None;
-            self.agents_directory = None;
-            self.providers_directory = None;
-            self.catalog_generation = self.catalog_generation.wrapping_add(1);
-            self.catalog_trailing = None;
-            self.catalog_directory = catalog_dir.clone();
-        }
-        if let Some(dir) = catalog_dir {
-            if force_refresh || dir_changed {
-                self.refresh_catalog(dir);
-            }
-            if self.picker {
-                self.request_providers();
-            }
-        } else if force_refresh {
-            self.catalog_error = true;
-            self.sync_error();
         }
     }
 

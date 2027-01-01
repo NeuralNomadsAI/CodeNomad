@@ -78,7 +78,7 @@ fn diff_stats(patch: &str) -> (usize, usize) {
     (additions, deletions)
 }
 
-fn files(tool: &Tool) -> &[Value] {
+pub(super) fn files(tool: &Tool) -> &[Value] {
     tool.metadata["files"].as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -86,7 +86,7 @@ pub(super) fn handles(tool: &Tool) -> bool {
     tool.name == "apply_patch" || (tool.name == "patch" && files(tool).len() > 1)
 }
 
-fn patch(file: &Value) -> &str {
+pub(super) fn patch(file: &Value) -> &str {
     string(file, &["diff", "patch"])
 }
 
@@ -156,6 +156,14 @@ fn patch_path_key(path: &str, directory: Option<&str>) -> String {
 }
 
 fn strip_prefix_case_insensitive<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_ascii()
+        && let Some(head) = text.as_bytes().get(..prefix.len())
+        && head.is_ascii()
+    {
+        return head
+            .eq_ignore_ascii_case(prefix.as_bytes())
+            .then(|| &text[prefix.len()..]);
+    }
     let mut chars = text.char_indices();
     for expected in prefix.chars() {
         let (_, actual) = chars.next()?;
@@ -498,13 +506,10 @@ pub(super) fn view_files(
             }
         };
         let heading = if super::super::links::native_file(s, path).is_some() {
-            let path = path.to_owned();
-            layout::button(
-                &label,
-                false,
-                screen::action(&s.input_scope, move |s| {
-                    super::super::links::open_native(s, &path);
-                }),
+            super::super::links::button(
+                s,
+                path.to_owned(),
+                rune_theme_codenomad::button::Button::secondary(&label),
             )
             .key(format!("{card_key}-file"))
         } else {

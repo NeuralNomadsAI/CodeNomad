@@ -10,7 +10,7 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 - **Platform build tools**: `nasm` on Windows (x64, for `codenomad-rs` / `aws-lc-sys`); Linux needs Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1, and `pkg-config` development packages (see [BUILD.md](BUILD.md#platform-dependencies)).
 - **Pinned OpenCode Bun** from [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.sh` / `scripts/setup-opencode-bun.ps1`) for package installation (`bun.lock`), page automation scripts, helper scripts, and public help checks. No Node.js or npm installation is required.
 - **Git** available in the backend's `PATH`.
-- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for the minimum and recommended version (`2.6.7`). CodeNomad connects to one shared native V2 service for all workspace locations.
+- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for the minimum (`2.6.7`) and recommended (`2.7.0`) version. CodeNomad connects to one shared native V2 service for all workspace locations.
 
 ## Quick Start
 
@@ -128,6 +128,7 @@ Then open a pull request on GitHub targeting `dev`.
 - [ ] One issue per PR (avoid mixing unrelated changes)
 - [ ] Formatting and the other checks that need no build pass
 - [ ] User-visible behavior changes update the help (see below)
+- [ ] For a user or agent action, include a `Platforms:` line with [client coverage and any open gaps](dev-docs/QUALITY.md#platform-parity).
 - [ ] PR description explains what changed, why, how it was verified, and links related issues
 
 **User help and merged branches:**
@@ -141,7 +142,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app` | Rune client for desktop, WebAssembly browsers, Android and iOS |
 | `packages/server-rs` | Rust server (`codenomad-rs`) — workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
 | `crates/codenomad-client` | Shared asynchronous HTTP/SSE/WebSocket protocol client (native and `wasm32-unknown-unknown`) |
-| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
+| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and message catalogues |
 | `crates/codenomad-desktop-webview` | Embedded native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
 | `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
@@ -156,7 +157,7 @@ Then open a pull request on GitHub targeting `dev`.
 
 ### OpenCode V2 Boundaries
 
-- The runtime CLI minimum and qualification recommendation (`2.6.7`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
+- The runtime CLI minimum (`2.6.7`) and qualification recommendation (`2.7.0`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
 - Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
 - `packages/server-rs/src/opencode/` uses the host CLI's `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. Backend shutdown leaves the daemon running.
 - On Windows, a WSL executable selection supports [Launch at startup](dev-docs/SETTINGS.md#agent-conventions) through a distro-specific `wsl.exe` command. Daemon acquisition and explicit service actions require a host executable.
@@ -185,7 +186,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app/src/timeline/` | Conversation timeline rail and full-history search |
 | `packages/rune-app/src/platform/` | Desktop, WebAssembly and mobile adapters (host launch, profiles, titlebar, wake lock, notifications, updater) |
 | `packages/server-rs/src/` | Axum/Tokio backend modules (`opencode/`, `git/`, `files/`, `missions/`, `remote_control/`, `auth/`, `speech/`, `sidecars/`, `previews/`, `worktrees/`, `search/`, `settings/`) |
-| `crates/rune-theme-codenomad/assets/catalogues/` | Ten-locale message catalogues (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `ru`, `tr`, `zh-Hans`) |
+| `crates/rune-theme-codenomad/assets/catalogues/` | UI messages (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `pt-BR`, `ru`, `tr`, `zh-Hans`) |
 
 Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-docs/RUNE.md](dev-docs/RUNE.md) before changing code in a documented area.
 
@@ -198,7 +199,7 @@ Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-do
 ### Internationalization (i18n)
 
 - Never hardcode user-visible strings in Rust.
-- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to the nine other locale files, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
+- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to every other locale file, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
 - Placeholders use `{name}` syntax (word characters only).
 
 ## Code Principles

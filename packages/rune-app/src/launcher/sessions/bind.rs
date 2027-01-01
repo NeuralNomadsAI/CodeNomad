@@ -232,6 +232,8 @@ fn bind_at(
         s.notifications.navigation_ticket(),
     );
     if let Some(l) = s.screen.launcher_mut() {
+        l.moved_session = None;
+        l.move_destination = None;
         l.visits
             .record(&b.session, visit, l.listed_sessions.contains(&b.session));
         let covered = if let Some((backend, project)) =
@@ -397,44 +399,59 @@ fn bind_at(
     b.set_window_filter(filter_header.clone());
     let bound_for_tail = b.clone();
     let searched = anchor.is_some();
-    crate::transport::start_bound_at(
+    let restored_bookmark = crate::transport::start_bound_prepared(
         s,
         b,
         anchor,
         transition.same_checkout,
         fence,
         initial_window,
+        |s| {
+            // A message asked for wins over the saved place: only the scope is kept, to record the next.
+            if searched
+                && let Some(reader) = &mut s.reader
+                && let Some(cold) = &cold
+            {
+                reader.snapshot_scope = cache_scope
+                    .clone()
+                    .map(|scope| Box::new((scope, cold.fence.clone())));
+            }
+            let place = hydrate_cold_preview(
+                s,
+                cold.filter(|_| !searched),
+                cache_scope,
+                filter_header.as_deref(),
+                &bound_for_tail,
+            );
+            // Bound without the proof of a click (history navigation, a move, a rebind): the read
+            // which bound it proved its history all the same. Without a scope nothing is recorded.
+            if let Some(reader) = &mut s.reader
+                && reader.snapshot_scope.is_none()
+                && let Some(project) = s.screen.launcher().and_then(|l| l.project.as_ref())
+                && project.id == bound_for_tail.workspace
+                && let Some((fence, stamp)) = bound_for_tail.read_proof()
+                && let Some(scope) =
+                    crate::session_snapshot::Scope::new(&bound_for_tail, &project.path, &stamp)
+            {
+                reader.snapshot_scope = Some(Box::new((scope, fence)));
+            }
+            let restored_bookmark = place
+                .as_ref()
+                .filter(|(_, shown)| *shown)
+                .map(|(bookmark, _)| bookmark.clone());
+            if let Some((bookmark, shown)) = place
+                && let Some(reader) = &mut s.reader
+            {
+                // A rebind of the conversation on screen keeps the position read there.
+                if !transition.same_session {
+                    reader.resume_place(bookmark, s.transcript_display.reading(), shown);
+                } else if shown {
+                    reader.anchor_in_place(bookmark);
+                }
+            }
+            restored_bookmark
+        },
     );
-    // A message asked for wins over the saved place: only the scope is kept, to record the next.
-    if searched
-        && let Some(reader) = &mut s.reader
-        && let Some(cold) = &cold
-    {
-        reader.snapshot_scope = cache_scope
-            .clone()
-            .map(|scope| Box::new((scope, cold.fence.clone())));
-    }
-    let place = hydrate_cold_preview(
-        s,
-        cold.filter(|_| !searched),
-        cache_scope,
-        filter_header.as_deref(),
-        &bound_for_tail,
-    );
-    let restored_bookmark = place
-        .as_ref()
-        .filter(|(_, shown)| *shown)
-        .map(|(bookmark, _)| bookmark.clone());
-    if let Some((bookmark, shown)) = place
-        && let Some(reader) = &mut s.reader
-    {
-        // A rebind of the conversation on screen keeps the position read there.
-        if !transition.same_session {
-            reader.resume_place(bookmark, s.transcript_display.reading(), shown);
-        } else if shown {
-            reader.anchor_in_place(bookmark);
-        }
-    }
     if let Some(bookmark) = &restored_bookmark {
         s.transcript_display
             .reading_mut()

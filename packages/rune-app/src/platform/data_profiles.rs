@@ -338,7 +338,7 @@ pub(crate) fn format_size(bytes: u64, locale: &str) -> String {
         format!("{bytes} {}", units[0])
     } else {
         let formatted = format!("{value:.1}");
-        let formatted = if locale.starts_with("fr") {
+        let formatted = if locale.starts_with("fr") || locale == "pt-BR" {
             formatted.replace('.', ",")
         } else {
             formatted

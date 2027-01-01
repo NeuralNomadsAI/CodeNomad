@@ -25,8 +25,10 @@ fn is_opentunnel(base_url: &str) -> bool {
     let Some(host) = parsed.host_str() else {
         return false;
     };
-    let lower = host.trim_end_matches('.').to_ascii_lowercase();
-    lower == "opentunnel.xyz" || lower.ends_with(".opentunnel.xyz")
+    let host = host.trim_end_matches('.');
+    host.eq_ignore_ascii_case("opentunnel.xyz")
+        || (host.len() >= 15
+            && host.as_bytes()[host.len() - 15..].eq_ignore_ascii_case(b".opentunnel.xyz"))
 }
 
 pub(super) fn approval_active(l: &launcher::Launcher) -> bool {

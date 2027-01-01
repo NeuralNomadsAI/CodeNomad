@@ -44,6 +44,8 @@ pub(in crate::workspace::state) fn stash(s: &mut State) {
             entry.creation_uncertain_linked = l.creation_uncertain_linked.take();
             entry.rebind_after_send = l.rebind_after_send.take();
             l.adopt_recovered_for = None;
+            l.moved_session = None;
+            l.move_destination = None;
             entry.next = l.next.take();
             entry.linked = std::mem::take(&mut l.linked);
             if had_rows {
@@ -128,13 +130,9 @@ pub(in crate::workspace::state) fn activate(s: &mut State, tx: &mut Tx) {
         }),
         Tab::Blank | Tab::SideCar(_) => None,
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let startup_mutating = ui.persistence.mutating;
     let item = &mut ui.entries[ui.active];
-    if let Some(cache) = item.cache.take() {
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut cache = cache;
-        #[cfg(not(target_arch = "wasm32"))]
+    if let Some(mut cache) = item.cache.take() {
         if startup_mutating {
             cache.forget_transcript_cache();
         }

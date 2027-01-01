@@ -1,5 +1,5 @@
 import { parsePageOperation } from "./operations"
-import { PAGE_DRIVER_VERSION, PageDriverUnsupportedError, type PageDriver, type DriverKind, type PageOperation, type SemanticNode } from "./protocol"
+import { PAGE_DRIVER_VERSION, PageDriverUnsupportedError, pageError, type PageDriver, type DriverKind, type PageOperation, type SemanticNode } from "./protocol"
 
 /** Shared typed surface for direct CDP and the fenced native operation transport. */
 export function operationDriver(kind: DriverKind, send: (operation: PageOperation) => Promise<Record<string, unknown>>, checkpoint: () => Promise<void>, application = false): PageDriver {
@@ -34,7 +34,10 @@ export function operationDriver(kind: DriverKind, send: (operation: PageOperatio
     pointer: async event => { await run({ op: "pointer", event }) },
     wheel: async event => { await run({ op: "wheel", event }) },
     keyboard: async event => { await run({ op: "keyboard", event }) },
-    insertText: async text => { await run({ op: "insert-text", text }) },
+    insertText: async (text, target) => {
+      const { exception } = await run({ op: "insert-text", text, ...(kind === "webkit" && target ? { handle: target.handle } : {}) })
+      if (typeof exception === "string") throw pageError(target?.ref ?? "the field", exception)
+    },
     releaseHandles: async () => { await run({ op: "release-handles" }) }, checkpoint,
   }
 }

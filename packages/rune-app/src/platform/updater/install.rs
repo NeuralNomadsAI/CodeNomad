@@ -10,12 +10,10 @@ use super::check::{CHECK_SERIAL, InstallReservation, checks};
 #[cfg(not(mobile))]
 use super::handoff::{PendingInstall, SHUTDOWN_REQUESTED, pending_install_slot, wake_main_window};
 #[cfg(not(mobile))]
+use super::{InstallLaunchOptions, PreparedInstall, default_staging_root, prepare_install};
 use super::{
-    InstallLaunchOptions, PreparedInstall, UpdateError, default_staging_root, prepare_install,
-};
-use super::{
-    InstallProgress, UpdateLease, UpdaterConfig, VerifiedOffer, acquire_update_lease,
-    cleanup_staged, current_app_version, download_and_verify, embedded_public_key,
+    InstallProgress, UpdateError, UpdateLease, UpdaterConfig, VerifiedOffer, acquire_update_lease,
+    cleanup_staged, current_app_version, download_with_progress, embedded_public_key,
     offer_feed_matches, parse_public_key, release_fallback_url, supported_for_current_install,
 };
 
@@ -87,6 +85,15 @@ pub fn install_and_restart_async(
     offer: VerifiedOffer,
     backend: Option<Backend>,
     wake: rune::Waker,
+) -> Option<Receiver<InstallProgress>> {
+    start(offer, backend, wake, None)
+}
+
+pub(super) fn start(
+    offer: VerifiedOffer,
+    backend: Option<Backend>,
+    wake: rune::Waker,
+    receipt: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Option<Receiver<InstallProgress>> {
     let (tx, rx) = bounded(4);
     if !checks().lock().unwrap().reserve_install(&offer)? {
@@ -193,23 +200,38 @@ pub fn install_and_restart_async(
         };
         #[cfg(not(mobile))]
         let staging_root = default_staging_root();
-        let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
-            Ok(staged) => staged,
-            Err(err) => {
-                finish_install(
-                    Some(lease),
-                    reservation,
-                    tx,
-                    InstallProgress::Failed {
-                        reason: err.to_string(),
-                        release_url,
-                    },
-                    wake,
-                )
-                .await;
-                return;
+        let mut last = std::time::Instant::now();
+        let downloading = || {
+            if receipt.is_some() && tx.is_closed() {
+                return Err(UpdateError::Http {
+                    reason: "Desktop update request expired".into(),
+                });
             }
+            if receipt.is_some() && last.elapsed() >= std::time::Duration::from_secs(30) {
+                last = std::time::Instant::now();
+                let _ = tx.try_send(InstallProgress::Downloading);
+            }
+            Ok(())
         };
+        let staged =
+            match download_with_progress(&cfg, &installable.info, &staging_root, downloading).await
+            {
+                Ok(staged) => staged,
+                Err(err) => {
+                    finish_install(
+                        Some(lease),
+                        reservation,
+                        tx,
+                        InstallProgress::Failed {
+                            reason: err.to_string(),
+                            release_url,
+                        },
+                        wake,
+                    )
+                    .await;
+                    return;
+                }
+            };
 
         // Android replaces the app and ends this process; only a failure comes back.
         #[cfg(mobile)]
@@ -259,6 +281,21 @@ pub fn install_and_restart_async(
 
             match prepared {
                 Ok(Ok(prepared)) => {
+                    let discard = |prepared: PreparedInstall| {
+                        let stage_dir = prepared.stage_directory().to_path_buf();
+                        drop(prepared);
+                        let _ = std::fs::remove_dir_all(stage_dir);
+                    };
+                    // Closing detaches the channel. Keep the staged files out of the
+                    // exit handler until the host has accepted the pending reply.
+                    let remote = receipt.is_some();
+                    if let Some(receipt) = receipt
+                        && (tx.send(InstallProgress::Restarting).await.is_err()
+                            || receipt.await.is_err())
+                    {
+                        discard(prepared);
+                        return;
+                    }
                     if let Ok(mut slot) = pending_install_slot().lock() {
                         *slot = Some(PendingInstall {
                             prepared,
@@ -266,9 +303,7 @@ pub fn install_and_restart_async(
                             _reservation: reservation,
                         });
                     } else {
-                        let stage_dir = prepared.stage_directory().to_path_buf();
-                        drop(prepared);
-                        let _ = std::fs::remove_dir_all(stage_dir);
+                        discard(prepared);
                         finish_install(
                             Some(lease),
                             reservation,
@@ -283,7 +318,9 @@ pub fn install_and_restart_async(
                         return;
                     }
                     SHUTDOWN_REQUESTED.store(true, Ordering::Release);
-                    let _ = tx.send(InstallProgress::Restarting).await;
+                    if !remote {
+                        let _ = tx.send(InstallProgress::Restarting).await;
+                    }
                     wake();
                     wake_main_window();
                 }

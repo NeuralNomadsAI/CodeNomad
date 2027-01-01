@@ -39,7 +39,7 @@ pub(in crate::chat) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> E
         t("messageItem.speaker.you"),
         timestamp.as_deref(),
         badge,
-        message_actions::queued_actions(s, item),
+        message_actions::queued_actions(s, item, touch),
         reveal,
     );
     let mut view = transcript::message_card(id.clone(), true, header);

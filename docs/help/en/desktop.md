@@ -14,7 +14,7 @@ Each window keeps its own tabs and layout. Conversations are shared: any window,
 | --- | --- |
 | [A project tab](projects.md#close-stop) | Its conversations. If another window shows the same project connection, its tab closes too. |
 | A window, or **Quit CodeNomad** | The CodeNomad server, with conversations, Missions and connected phones. |
-| **File → Quit Completely** | OpenCode only. Missions and phone access wait until you open CodeNomad again, or until your next sign-in with [**Launch at startup**](opencode.md#login-start) on. |
+| **Settings → Info → Troubleshooting → Stop server** | OpenCode only. Missions and phone access wait until you open CodeNomad again, or until your next sign-in with [**Launch at startup**](opencode.md#login-start) on. |
 
 Agents that have CodeNomad's desktop tools can read and use its windows, including **Settings**.
 

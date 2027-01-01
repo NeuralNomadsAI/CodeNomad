@@ -111,14 +111,14 @@ fn full_shell_tab_strip_scroll_buttons_and_pointer_drag_reorder_work_end_to_end(
     ui.active = 0;
     s.workspace = Some(ui);
 
-    let mut rt = rune::Runtime::new(s, crate::view, (640.0, 480.0), rune::Env::new(false, 1.0));
+    let mut rt = rune::Runtime::new(s, crate::view, (800.0, 480.0), rune::Env::new(false, 1.0));
     rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
     rt.frame(0.0);
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
 
-    // Overflowing tabs in 640px shell scroll with an overlay scrollbar (no chevron buttons).
+    // Overflowing tabs in 800px shell scroll with an overlay scrollbar (no chevron buttons).
     assert!(
         rt.state.shell.tab_strip.has_overflow(),
         "expected overflowing shell tab bar"

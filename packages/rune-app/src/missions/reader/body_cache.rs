@@ -154,6 +154,17 @@ impl BodyCache {
         before
     }
 
+    pub(super) fn evict_mission(&mut self, mission_id: &str) {
+        self.entries.retain(|(_, mid, _), entry| {
+            if mid == mission_id {
+                entry.cancel();
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     #[cfg(test)]
     pub(super) fn fixture_insert_body(&mut self, key: BodyKey, text: String) {
         let bytes = text.len().max(utf16_len(&text) * 2);

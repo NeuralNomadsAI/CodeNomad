@@ -5,15 +5,17 @@ Une conversation sert à demander quelque chose à un agent et à suivre son tra
 ## Commencer ou reprendre une conversation {#navigate-conversations}
 
 - Pour en commencer une, choisissez **Nouvelle session**. Elle démarre avec votre agent et vos permissions par défaut.
-- Pour en reprendre une, sélectionnez-la sous **Sessions**. Si la liste est longue, utilisez **Rechercher des sessions…**.
+- Pour en reprendre une, sélectionnez-la sous **Sessions**. Si la liste est longue, utilisez **Rechercher des sessions…**. Quand vous revenez à une conversation, vous retrouvez le passage que vous lisiez.
 
-Une conversation que vous ne voyez pas peut appartenir à un autre dossier ou à un autre worktree, ou être [archivée](#archive).
+Une conversation lancée dans ce dossier par une Mission ou depuis un autre appareil apparaît automatiquement dans la liste. Si elle manque, elle peut appartenir à un autre dossier ou à un autre worktree, ou être [archivée](#archive).
+
+Si **Restaurer l’état précédent** est activé, l’application rouvre la conversation là où vous en étiez, sur ordinateur comme sur mobile. Si le message a disparu, vous retrouvez les derniers messages.
 
 ## Écrire et joindre {#drafts-attachments}
 
 Écrivez dans le champ de message et appuyez sur Entrée pour envoyer. Maj+Entrée va à la ligne. Votre brouillon reste avec sa conversation quand vous en changez.
 
-- **Fichiers et images de cet appareil** : collez-les, déposez-les, ou choisissez **Plus d’actions → Joindre un fichier…**. Jusqu’à 10 fichiers et 20 Mio au total.
+- **Fichiers et images de cet appareil** : collez-les, déposez-les sur le champ du message (dans un navigateur aussi), ou choisissez **Plus d’actions → Joindre un fichier…**. Jusqu’à 10 fichiers et 20 Mio au total.
 - **Fichiers du projet** : tapez `@` et une partie du nom. Ajoutez `#10-25` pour ne joindre que ces lignes.
 - **Un agent ou un skill** : tapez `@` et son nom.
 - **Une partie d’un message** : sélectionnez le texte, faites un clic droit, puis choisissez **Ajouter en citation** ou **Ajouter en code**.
@@ -22,7 +24,7 @@ Vérifiez les pièces jointes au-dessus de votre texte avant d’envoyer. Si un 
 
 ### Détails sur les brouillons et les fichiers {#draft-details}
 
-- Les brouillons restent sur cet appareil. Si **Restaurer l’état précédent** est activé, l’application de bureau retrouve aussi leurs fichiers et leurs images après un redémarrage.
+- Les brouillons restent sur cet appareil. Si **Restaurer l’état précédent** est activé, leurs fichiers et leurs images reviennent aussi après un redémarrage de l’application ou un rechargement de l’onglet du navigateur.
 - `@` trouve aussi les images, sons et vidéos déjà joints au brouillon, et insère un repère comme `[Image #1]` pour dire de laquelle vous parlez.
 - Après `@fichier#10-25`, **Tab** complète seulement le nom, et **Maj+Entrée** insère le chemin sans le texte. Un fichier peut être lu jusqu’à 5 Mio.
 - Cliquez sur **Agrandir l’image** pour la voir en grand. Les flèches affichent la suivante et **Échap** ferme.
@@ -30,7 +32,7 @@ Vérifiez les pièces jointes au-dessus de votre texte avant d’envoyer. Si un 
 
 ## Changer d’agent, de modèle ou de réflexion {#agent-model-thinking}
 
-Utilisez les sélecteurs sous le champ de message. Vous pouvez en changer à tout moment : le choix vaut dès votre prochain message, et la conversation continue avec son historique.
+Utilisez les sélecteurs sous le champ de message, y compris dans un dossier sans conversation. Vous pouvez en changer à tout moment : avant votre premier message le choix s’applique à la nouvelle conversation, et dans une conversation existante il vaut dès votre prochain message tout en gardant son historique.
 
 - **Agent** : sa façon de travailler. Plan et Build, par exemple, sont des agents.
 - **Modèle** : seuls apparaissent ceux que vous avez gardés visibles dans [Fournisseurs](providers.md#models).
@@ -44,7 +46,7 @@ Pour qu’il soit traité après le travail en cours, choisissez **Plus d’acti
 
 Tant qu’un message attend, vous pouvez le copier, le modifier, le retirer ou le faire passer d’un mode à l’autre.
 
-Pour arrêter l’agent, appuyez deux fois sur Échap ou choisissez **Arrêter la session**. Ce qu’il a déjà fait reste fait.
+Pour arrêter l’agent, appuyez deux fois sur Échap ou choisissez **Arrêter la session**. Ce qu’il a déjà fait reste fait. Si un message affiche encore **Injection en cours**, l’agent le traite ensuite.
 
 ## Annuler, rétablir ou bifurquer {#fork-errors}
 
@@ -112,7 +114,9 @@ Pour libérer un agent bloqué par une longue commande, appuyez sur Ctrl+B (Cmd+
 
 ## Ouvrir les fichiers cités par un agent {#open-files-from-replies}
 
-Cliquez sur un nom de fichier dans une réponse pour le lire à côté de la conversation. Dans l’application de bureau, Ctrl+clic (Cmd+clic sur macOS) l’ouvre plutôt avec votre système, pour un projet de cet ordinateur. Les dossiers et les fichiers que CodeNomad ne sait pas afficher s’ouvrent aussi de cette façon. Pour un projet d’un autre serveur, ou dans un navigateur, un fichier hors du projet s’y lit aussi, en lecture seule.
+Cliquez sur un fichier dans une réponse pour le lire dans CodeNomad. Les fichiers hors du projet sont en lecture seule. Sur ordinateur, les dossiers locaux et les fichiers que CodeNomad ne sait pas afficher s’ouvrent avec le système.
+
+[L’ouverture externe](browser-sidecars.md#links) utilise le fichier original s’il est local. Pour un fichier distant, seule cette action crée une copie : dans **Téléchargements/CodeNomad** sur ordinateur, via le menu de partage sur téléphone ou, dans un navigateur, avec **Télécharger une copie** dans le menu du lien. Modifier la copie laisse l’original intact.
 
 ## Organiser ses conversations {#organize}
 
@@ -127,7 +131,7 @@ Un agent peut confier une partie de son travail à un sous-agent, qui reçoit sa
 
 Pour effacer plusieurs badges, glissez dessus avec la souris, ou faites un clic droit sur un chevron et choisissez **Marquer comme lu**.
 
-Vous pouvez filtrer par worktree ou par **Sessions principales** et **Sous-sessions**, et trier par **Activité**, **Nom** ou **Worktree**. Dans les résultats de recherche, glissez sur les cases pour sélectionner plusieurs conversations. **Retour** et **Avancer** vous ramènent à celles que vous avez visitées.
+Vous pouvez filtrer par worktree ou par **Sessions principales** et **Sous-sessions**, et trier par **Activité**, **Création**, **Nom** ou **Worktree**. Le tri choisi reste actif une fois la barre de filtre fermée. Dans les résultats de recherche, glissez sur les cases pour sélectionner plusieurs conversations. **Retour** et **Avancer** vous ramènent à celles que vous avez visitées.
 
 Les sous-sessions s’affichent dans la liste quand elles se mettent au travail. Pour les garder repliées, désactivez **Déplier automatiquement les sous-sessions** dans **Paramètres → Général**.
 
@@ -150,6 +154,8 @@ Choisissez **Importer une conversation…** dans la palette de commandes, puis l
 ## Ce que montrent les messages {#message-display}
 
 Les réponses affichent du texte mis en forme, du code, des diffs, des images et des formules. La réflexion et les outils indiquent leur durée. Pour voir plus ou moins de détails, utilisez **Contenu des messages** : il masque, il ne supprime jamais. Son préréglage **Tout** ajoute les tokens et le coût de chaque réponse.
+
+Sélectionnez une ligne de réflexion ou d’outil pour la déplier ; les réflexions groupées affichent la durée totale et le nombre d’étapes. Sur ordinateur, survoler ou donner le focus à une ligne d’outil remplace son statut et sa durée par ses boutons d’action (un outil en cours garde son action de mise en arrière-plan visible). Sur écran tactile, étroit ou lorsqu’un panneau flotte, appuyez sur **⋯** en fin de ligne pour accéder aux actions tout en gardant le statut et la durée visibles. Sur écran compact, les lignes terminées ou en cours affichent seulement leur icône et leur durée ; les erreurs et les attentes gardent leur libellé.
 
 ### Diagrammes {#mermaid}
 

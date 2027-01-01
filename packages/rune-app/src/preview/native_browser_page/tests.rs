@@ -384,6 +384,30 @@ fn click_refuses_covered_element_and_stale_ref() {
 }
 
 #[test]
+fn webkit_does_not_report_success_when_the_field_lost_focus() {
+    crate::platform::block_on(async {
+        let mut mock = MockRunner::new(false);
+        mock.push_ok(json!({ "handle": "label" }));
+        mock.push_ok(json!({}));
+        mock.push_ok(json!({ "handle": "field" }));
+        mock.push_ok(json!({ "value": "insert" }));
+        mock.push_ok(json!({ "exception": "codenomad:unfocusable" }));
+        let error = execute(
+            &mut mock,
+            &json!({ "action": "type", "ref": "e1", "text": "été" }),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("cannot take focus"), "{error}");
+        assert!(mock.ops.contains(&PageOp::InsertText {
+            handle: "field".into(),
+            text: "été".into(),
+        }));
+    });
+}
+
+#[test]
 fn type_and_select_and_press_work_through_closed_ops() {
     crate::platform::block_on(async {
         let mut mock = MockRunner::new(true);

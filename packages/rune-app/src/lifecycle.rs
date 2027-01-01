@@ -42,6 +42,8 @@ pub(crate) fn close_previews(s: &mut crate::State) {
 }
 
 pub(crate) fn run_app() {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    layout::fix_control_sizes();
     platform::titlebar::run(
         AppSpec {
             setup: Some(setup),
@@ -72,7 +74,7 @@ pub(crate) fn run_app() {
             s.notifications.clear_badge();
             #[cfg(any(windows, target_os = "linux"))]
             s.titlebar_menu.close_devtools();
-            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            #[cfg(not(target_arch = "wasm32"))]
             s.preview.native_browser_hold.close();
             #[cfg(not(target_arch = "wasm32"))]
             platform::window_placement::save();
@@ -98,6 +100,8 @@ pub(crate) fn run_app() {
         },
         workspace::on_rest,
         workspace::on_memory_warning,
+        #[cfg(target_arch = "wasm32")]
+        |s, _| crate::chat::session_cache::flush(s),
     );
     // On Android this point is the launch: Rune returns at once and the activity runs the app.
     if cfg!(target_os = "android") {

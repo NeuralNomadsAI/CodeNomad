@@ -48,7 +48,7 @@ Search everything said in a conversation, or in the whole project, and jump to a
 
 - **A tab**: its conversations continue. Open the folder again to find them.
 - **The window**: conversations, Missions and connected phones continue.
-- **Everything**: choose **File → Quit Completely** to stop the CodeNomad server too. Missions and phone access then wait for the next launch. OpenCode itself keeps running.
+- **Everything**: choose **Settings → Info → Troubleshooting → Stop server** to stop the CodeNomad server too, then quit. Missions and phone access then wait for the next launch. OpenCode itself keeps running.
 
 ## Choose where to use it {#choose-your-client}
 

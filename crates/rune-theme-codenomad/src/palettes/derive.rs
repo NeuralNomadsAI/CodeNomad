@@ -17,10 +17,11 @@ pub enum ColorField {
     UserAccent = 10,
     AgentAccent = 11,
     CompactionAccent = 12,
+    StatusWorking = 13,
 }
 
 impl ColorField {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::SurfaceBase,
         Self::SurfaceSecondary,
         Self::SurfaceMuted,
@@ -34,6 +35,7 @@ impl ColorField {
         Self::UserAccent,
         Self::AgentAccent,
         Self::CompactionAccent,
+        Self::StatusWorking,
     ];
 
     pub const fn index(self) -> usize {
@@ -55,6 +57,7 @@ impl ColorField {
             Self::UserAccent => "userAccent",
             Self::AgentAccent => "agentAccent",
             Self::CompactionAccent => "compactionAccent",
+            Self::StatusWorking => "statusWorking",
         }
     }
 
@@ -77,6 +80,7 @@ impl ColorField {
             Self::CompactionAccent => {
                 "settings.appearance.colorScheme.custom.field.compactionAccent"
             }
+            Self::StatusWorking => "sessionList.status.working",
         }
     }
 
@@ -95,18 +99,29 @@ impl ColorField {
             Self::UserAccent => "message-user-border",
             Self::AgentAccent => "message-assistant-border",
             Self::CompactionAccent => "session-status-compacting-fg",
+            Self::StatusWorking => "session-status-working-fg",
         }
     }
 }
 
-/// Canonical 13-color semantic input table (`#RRGGBB` uppercase).
+/// Canonical 14-color semantic input table (`#RRGGBB` uppercase).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct ColorSchemeColors([String; 13]);
+pub struct ColorSchemeColors([String; 14]);
 
-const DEFAULT_CUSTOM_HEX: [&str; 13] = [
+const DEFAULT_CUSTOM_HEX: [&str; 14] = [
     "#17181A", "#202226", "#292C31", "#3B3F46", "#F0F1F3", "#B2B6BE", "#8FA8FF", "#72C497",
-    "#D8B36A", "#E28181", "#42A5F5", "#D97706", "#C084FC",
+    "#D8B36A", "#E28181", "#42A5F5", "#D97706", "#C084FC", "#FACC15",
 ];
+
+/// `statusWorking` for palettes saved without it: the value every built-in palette of that
+/// appearance uses.
+fn default_working(surface_base: &str) -> &'static str {
+    if luminance(parse_rgb(surface_base).unwrap_or([0, 0, 0])) <= 0.4 {
+        "#FACC15"
+    } else {
+        "#B45309"
+    }
+}
 
 impl Default for ColorSchemeColors {
     fn default() -> Self {
@@ -141,22 +156,23 @@ impl ColorSchemeColors {
             .all(|(actual, default)| actual == default)
     }
 
-    /// Strict 13-field parse matching Solid's `isColorSchemeColors`.
+    /// Strict parse: every field is required except `statusWorking`.
     pub fn from_json(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
-        let mut out: [String; 13] = std::array::from_fn(|_| String::new());
+        let mut out: [String; 14] = std::array::from_fn(|_| String::new());
         for field in ColorField::ALL {
-            let raw = object.get(field.key())?.as_str()?;
-            if !is_canonical_hex(raw) {
-                return None;
-            }
-            out[field.index()] = raw.to_owned();
+            let raw = object.get(field.key()).and_then(Value::as_str);
+            out[field.index()] = match raw.filter(|raw| is_canonical_hex(raw)) {
+                Some(raw) => raw.to_owned(),
+                None if field == ColorField::StatusWorking => default_working(&out[0]).to_owned(),
+                None => return None,
+            };
         }
         Some(Self(out))
     }
 
     /// Legacy-compatible parse matching Solid's `normalizeColors` (first 10 required,
-    /// last 3 optional with `DEFAULT_CUSTOM_COLORS` fallbacks).
+    /// the others optional).
     pub fn from_legacy_json(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
         let mut out = Self::default_custom().0;
@@ -164,6 +180,9 @@ impl ColorSchemeColors {
             match object.get(field.key()).and_then(Value::as_str) {
                 Some(raw) if is_canonical_hex(raw) => out[idx] = raw.to_owned(),
                 _ if idx < 10 => return None,
+                _ if field == ColorField::StatusWorking => {
+                    out[idx] = default_working(&out[0]).to_owned();
+                }
                 _ => {}
             }
         }
@@ -172,7 +191,7 @@ impl ColorSchemeColors {
 
     pub(super) fn from_token_map(colors: &Value) -> Option<Self> {
         let object = colors.as_object()?;
-        let mut out: [String; 13] = std::array::from_fn(|_| String::new());
+        let mut out: [String; 14] = std::array::from_fn(|_| String::new());
         for field in ColorField::ALL {
             let raw = object.get(field.token_key())?.as_str()?;
             let hex = raw.get(..7)?;
@@ -182,7 +201,7 @@ impl ColorSchemeColors {
     }
 
     pub fn to_json(&self) -> Value {
-        let mut map = Map::with_capacity(13);
+        let mut map = Map::with_capacity(14);
         for field in ColorField::ALL {
             map.insert(
                 field.key().to_owned(),
@@ -435,16 +454,12 @@ pub(super) fn derive_palette_colors(
     let user_accent = effective.channels(ColorField::UserAccent);
     let agent_accent = effective.channels(ColorField::AgentAccent);
     let compaction_accent = effective.channels(ColorField::CompactionAccent);
+    let status_working = effective.channels(ColorField::StatusWorking);
 
     // Filled-action ink follows the palette's original accent, never flipping on high contrast.
     let text_on_accent = text_on_color(source.channels(ColorField::AccentPrimary));
     let text_on_success = text_on_color(status_success);
-    let button_danger_bg = base_tokens
-        .get("button-danger-bg")
-        .and_then(Value::as_str)
-        .and_then(|hex| parse_rgb(hex.get(..7)?))
-        .unwrap_or([0xEF, 0x44, 0x44]);
-    let button_danger_text = text_on_color(button_danger_bg);
+    let text_on_error = text_on_color(status_error);
     let selection = text_muted;
 
     let surface_hover = mix_srgb(text_primary, surface_secondary, 0.04);
@@ -557,7 +572,7 @@ pub(super) fn derive_palette_colors(
     set("text-tertiary", format_opaque(text_muted));
     set("text-on-accent", format_opaque(text_on_accent));
     set("text-on-success", format_opaque(text_on_success));
-    set("button-danger-text", format_opaque(button_danger_text));
+    set("text-on-error", format_opaque(text_on_error));
     if dark {
         set("message-part-header-type", format_opaque(text_muted));
     }
@@ -609,6 +624,11 @@ pub(super) fn derive_palette_colors(
         "session-status-compacting-bg",
         format_rgba(compaction_accent, if dark { 0.28 } else { 0.18 }),
     );
+    set("session-status-working-fg", format_opaque(status_working));
+    set(
+        "session-status-working-bg",
+        format_rgba(status_working, if dark { 0.25 } else { 0.16 }),
+    );
 
     set("tab-active-text", format_opaque(text_primary));
     set(
@@ -620,12 +640,6 @@ pub(super) fn derive_palette_colors(
     set("new-tab-bg", format_opaque(surface_secondary));
     set("tabFocus-offset", format_opaque(surface_secondary));
     set("tabFocus-ring", format_rgba(accent_primary, 0.5));
-    if dark {
-        set(
-            "markdown-table-row-odd",
-            format_opaque(mix_oklab(text_primary, 0.045, surface_shade_strong)),
-        );
-    }
 
     Value::Object(out)
 }
@@ -675,7 +689,21 @@ mod tests {
     }
 
     #[test]
-    fn non_default_palettes_derive_tab_focus_and_dark_table_stripes() {
+    fn a_palette_saved_without_the_working_color_still_equals_its_built_in() {
+        for palette in built_in() {
+            let mut saved = palette.colors().to_json();
+            saved.as_object_mut().unwrap().remove("statusWorking");
+            for parsed in [
+                ColorSchemeColors::from_json(&saved),
+                ColorSchemeColors::from_legacy_json(&saved),
+            ] {
+                assert_eq!(parsed, Some(palette.colors()), "{}", palette.id);
+            }
+        }
+    }
+
+    #[test]
+    fn non_default_palettes_derive_tab_focus() {
         let ember = built_in().iter().find(|p| p.id == "ember").unwrap();
         let derived = derive_palette_colors(
             Some(ember.id),
@@ -688,7 +716,6 @@ mod tests {
         assert_eq!(map["tabFocus-offset"], map["surface-secondary"]);
         assert_ne!(map["tabFocus-offset"], "#ffffffff");
         assert_ne!(map["tabFocus-ring"], "#3b82f680");
-        assert_ne!(map["markdown-table-row-odd"], "#0f1114ff");
 
         let light = built_in().iter().find(|p| p.id == "light").unwrap();
         let light_derived = derive_palette_colors(
@@ -700,6 +727,5 @@ mod tests {
         );
         let light_map = light_derived.as_object().unwrap();
         assert_eq!(light_map["tabFocus-offset"], light_map["surface-secondary"]);
-        assert_eq!(light_map["markdown-table-row-odd"], "#00000000");
     }
 }

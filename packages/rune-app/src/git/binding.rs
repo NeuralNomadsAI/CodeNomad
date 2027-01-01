@@ -12,7 +12,6 @@ type PlacementHolds = HashMap<(super::PlacementServer, String), Rc<PlacementHold
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PlacementHold {
     pub members: HashSet<String>,
-    pub answered: bool,
 }
 
 pub(crate) struct Binding {
@@ -717,10 +716,7 @@ pub(crate) fn release_placement(s: &mut State, base: &str, hold: &PlacementHold)
     let Some(owner) = &s.git.owner else {
         return;
     };
-    if !hold.answered
-        || owner.backend.base != base
-        || !super::can_reconcile_placement(&owner.backend)
-    {
+    if owner.backend.base != base || !super::can_reconcile_placement(&owner.backend) {
         return;
     }
     let server = super::placement_server(&owner.backend);

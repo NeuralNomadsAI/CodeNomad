@@ -17,8 +17,9 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
-const SORT_OPTIONS: [(SessionSort, &str); 3] = [
+const SORT_OPTIONS: [(SessionSort, &str); 4] = [
     (SessionSort::Activity, "sessionList.sort.activity"),
+    (SessionSort::Created, "sessionList.sort.created"),
     (SessionSort::Name, "sessionList.sort.name"),
     (SessionSort::Worktree, "sessionList.sort.worktree"),
 ];

@@ -19,32 +19,41 @@ fn may_open_default(desktop: Desktop, path: &Path, folder: bool, executable: boo
     if folder {
         return desktop != Desktop::Mac || !super::is_application_bundle(path);
     }
+    if executable {
+        return false;
+    }
     let extension = path.extension().and_then(OsStr::to_str).unwrap_or_default();
-    !executable
-        && !matches!(
-            extension.to_ascii_lowercase().as_str(),
-            "appimage"
-                | "application"
-                | "bat"
-                | "chm"
-                | "cmd"
-                | "com"
-                | "command"
-                | "cpl"
-                | "desktop"
-                | "exe"
-                | "fileloc"
-                | "inetloc"
-                | "jar"
-                | "lnk"
-                | "msi"
-                | "msp"
-                | "pif"
-                | "scr"
-                | "terminal"
-                | "url"
-                | "webloc"
-        )
+    if extension.len() > 11 {
+        return true;
+    }
+    let mut buf = [0u8; 11];
+    for (dst, src) in buf.iter_mut().zip(extension.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    !matches!(
+        &buf[..extension.len()],
+        b"appimage"
+            | b"application"
+            | b"bat"
+            | b"chm"
+            | b"cmd"
+            | b"com"
+            | b"command"
+            | b"cpl"
+            | b"desktop"
+            | b"exe"
+            | b"fileloc"
+            | b"inetloc"
+            | b"jar"
+            | b"lnk"
+            | b"msi"
+            | b"msp"
+            | b"pif"
+            | b"scr"
+            | b"terminal"
+            | b"url"
+            | b"webloc"
+    )
 }
 
 fn commands(
@@ -132,14 +141,9 @@ fn commands(
                 add(name, &[], None);
             }
         }
-        (Desktop::Linux, Open::Entry { action, .. }) => {
-            let path = if action == Target::Reveal {
-                cwd
-            } else {
-                selected
-            };
-            add(OsStr::new("xdg-open"), &[], Some(path));
-            add(OsStr::new("gio"), &["open"], Some(path));
+        (Desktop::Linux, Open::Entry { .. }) => {
+            add(OsStr::new("xdg-open"), &[], Some(selected));
+            add(OsStr::new("gio"), &["open"], Some(selected));
         }
         (Desktop::Linux, Open::Editor(editor)) => {
             let names: &[&str] = match editor {
@@ -205,6 +209,9 @@ fn launch_entry(
     use std::os::unix::fs::PermissionsExt;
 
     let metadata = selected.metadata()?;
+    if cfg!(target_os = "linux") && action == Target::Reveal {
+        return rune::reveal_path(selected).map_err(io::Error::other);
+    }
     let folder = metadata.is_dir();
     if action == Target::Default && !(folder || metadata.is_file()) {
         return Err(io::ErrorKind::InvalidInput.into());

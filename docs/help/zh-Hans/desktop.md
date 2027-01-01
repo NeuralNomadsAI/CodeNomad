@@ -14,7 +14,7 @@
 | --- | --- |
 | [项目标签页](projects.md#close-stop) | 其中的对话。如果另一个窗口显示同一项目连接，它的标签页也会关闭。 |
 | 窗口，或 **退出 CodeNomad** | CodeNomad 服务器，连同对话、任务和已连接的手机。 |
-| **文件 → 完全退出** | 仅 OpenCode。任务和手机访问要等你再次打开 CodeNomad；如果开启了[**开机时启动**](opencode.md#login-start)，则等到下次登录系统。 |
+| **设置 → 信息 → 故障排查 → 停止服务器** | 仅 OpenCode。任务和手机访问要等你再次打开 CodeNomad；如果开启了[**开机时启动**](opencode.md#login-start)，则等到下次登录系统。 |
 
 拥有 CodeNomad 桌面工具的智能体可以读取和使用它的窗口，包括 **设置**。
 

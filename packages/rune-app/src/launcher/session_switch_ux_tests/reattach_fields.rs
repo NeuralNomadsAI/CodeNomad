@@ -7,7 +7,7 @@ use rune::{Env, Key, Runtime};
 use std::{sync::atomic::Ordering, time::Instant};
 
 #[derive(Clone, Copy)]
-enum Server {
+pub(super) enum Server {
     /// The stream dropped; the same process answers again under a renewed sign-in.
     Same,
     /// A new process of the same installation: each folder gets a new ID.
@@ -136,7 +136,7 @@ async fn drawn(rt: &mut Runtime<State>, start: Instant, server: Server) {
     }
 }
 
-async fn reattach(
+pub(super) async fn reattach(
     local: &mut Local,
     gates: &Gates,
     server: Server,
@@ -335,6 +335,7 @@ fn direct_reply(s: &State) -> String {
 }
 
 fn commit_message(rt: &mut Runtime<State>) {
+    click(rt, "right-panel-tab-files");
     rt.update(|s, _| crate::git::set_mode(s, crate::git::Mode::Changes));
     rt.frame(1.0 / 60.0);
     click(rt, "git-commit-message");

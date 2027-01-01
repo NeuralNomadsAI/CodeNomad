@@ -128,6 +128,11 @@ pub(super) async fn requested_directories(
                 Some(false) => return Err(foreign()),
                 None => {}
             }
+            match crate::worktrees::owns_registered_checkout(app, workspace, req_dir).await {
+                Some(true) => continue,
+                Some(false) => return Err(foreign()),
+                None => {}
+            }
             match Box::pin(crate::worktrees::owns_checked(app, workspace, req_dir)).await {
                 Ok(true) => {}
                 Ok(false) => return Err(foreign()),

@@ -1,7 +1,7 @@
 # Soft palette sources and adaptation
 
 CodeNomad's soft collection adapts the referenced editor themes' surface
-relationships under its own localized names and semantic roles. Built-in 13-color
+relationships under its own localized names and semantic roles. Built-in 14-color
 inputs live in `crates/rune-theme-codenomad/assets/palettes.json`, and
 `crates/rune-theme-codenomad/src/palettes/derive.rs` derives all normal and
 high-contrast tokens from them at runtime.
@@ -33,7 +33,7 @@ The pivot mirrors around `0.5`: `0.5 - pivotShift` (`0.2`) for dark palettes,
 `0.5 + pivotShift` (`0.8`) for light palettes. All palette inputs share this
 image-editor contrast operation. Ordinary token derivation then uses these colors.
 Filled-action ink (`--text-on-accent`, `--text-on-success`,
-`--button-danger-text`) chooses white for fills with OKLab perceptual lightness
+`--text-on-error`) chooses white for fills with OKLab perceptual lightness
 `L < 0.70` and black otherwise. Accent ink (`--text-on-accent`)
 follows the palette's original accent, keeping the same ink in normal and high
 contrast. Saved palette inputs remain intact, and Off derives the normal tokens
@@ -81,5 +81,5 @@ SOFTWARE.
 ## Agent conventions
 
 - UI state accepts a color delta only against an existing preset. A mutation introducing a preset supplies its name, appearance and colors; the server checks this under the state owner lock before committing any selection changes in the same patch.
-- Rune's built-in palettes, soft families included, declare their 13 source colors in `crates/rune-theme-codenomad/assets/palettes.json` and derive all tokens at runtime through `crates/rune-theme-codenomad/src/palettes/derive.rs`. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. When changing palette colors or their token mapping, run `cargo +1.99.1 test --locked -p rune-theme-codenomad palettes` and inspect real rendered captures.
-- Palette settings follow the resolved appearance in Auto mode. `packages/rune-app/src/settings/general.rs` passes the measured workbench and action widths to `crates/rune-theme-codenomad/src/settings/palette.rs`. The palette workbench stacks when space or touch geometry requires it; square swatches wrap and expose localized field names in tooltips and accessible labels.
+- Rune's built-in palettes, soft families included, declare their 14 source colors in `crates/rune-theme-codenomad/assets/palettes.json` and derive all tokens at runtime through `crates/rune-theme-codenomad/src/palettes/derive.rs`. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. When changing palette colors or their token mapping, run `cargo +1.99.1 test --locked -p rune-theme-codenomad palettes` and inspect real rendered captures.
+- Palette settings follow the resolved appearance in Auto mode. `packages/rune-app/src/settings/general.rs` passes the measured workbench and action widths to `crates/rune-theme-codenomad/src/settings/palette.rs`. The palette workbench stacks when space or touch geometry requires it; swatches stay on a single row and expose localized field names in tooltips and accessible labels.

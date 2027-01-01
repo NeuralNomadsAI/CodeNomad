@@ -495,6 +495,52 @@ fn a_failed_read_shows_until_the_next_read_without_locking_or_hiding_action_erro
     assert!(ui.error, "a read does not hide a failed action");
 }
 
+/// The stream is back but the first session read still fails: the lists it asked for are read with
+/// the next one that answers, once.
+#[test]
+fn lists_lost_with_a_failed_session_read_are_read_with_the_next_one() {
+    let (jobs, _jobs_rx) = super::super::bounded(4);
+    let (stop, _stop_rx) = super::super::bounded(1);
+    let (out, results) = super::super::bounded(4);
+    let (catalog, reads) = super::super::bounded(4);
+    let mut handle = super::super::Handle::test(jobs, stop, results);
+    handle.catalog = catalog;
+    let mut ui = super::super::Ui::new(handle);
+    ui.catalog_directory = Some("/repo".into());
+    let session = |known: bool| {
+        let snapshot = agent_api::Snapshot {
+            models: None,
+            current: None,
+            agent: None,
+            directory: None,
+            is_child: false,
+            session_known: known,
+            running: false,
+            root_directory: None,
+            usage: None,
+            permissions: None,
+            forms: None,
+        };
+        super::super::Result::Session(snapshot, known.then(|| "/repo".into()), !known, 0)
+    };
+
+    assert!(out.try_send(session(false)).is_ok());
+    ui.poll();
+    assert!(reads.try_recv().is_err());
+    assert!(out.try_send(session(true)).is_ok());
+    ui.poll();
+    let Ok(super::super::CatalogJob::Models(folder, generation)) = reads.try_recv() else {
+        panic!("the models are not read again");
+    };
+
+    let failed = super::super::Result::Catalog(None, folder, generation);
+    assert!(out.try_send(failed).is_ok());
+    ui.poll();
+    assert!(out.try_send(session(true)).is_ok());
+    ui.poll();
+    assert!(reads.try_recv().is_err(), "a failure that repeats loops");
+}
+
 #[test]
 fn bounded_one_full_channels_preserve_trailing_refreshes_and_verify_idle() {
     let (jobs, jobs_rx) = super::super::bounded(1);

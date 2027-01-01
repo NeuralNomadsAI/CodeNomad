@@ -1,6 +1,9 @@
 //! Hold-channel commands for Rune's native previews, each for the page of its hold's tab.
+#[cfg(test)]
+mod direct_tests;
 mod dispatch;
 mod document;
+mod frames;
 mod poll;
 #[cfg(test)]
 mod tests;
@@ -32,6 +35,8 @@ use super::{
 use crate::{State, backend::Backend};
 
 const CAPACITY: usize = 32;
+const EXPIRED: &str =
+    "Browser preview request expired. An input may have taken effect; inspect before retrying.";
 type Reply = Result<Value, String>;
 type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
 /// The tab and binding of the hold that received a command.
@@ -198,7 +203,7 @@ struct BridgeRunner {
 impl BridgeRunner {
     fn live(&self) -> Result<(), String> {
         if (self.cancelled)() || Instant::now() >= self.expires {
-            return Err("Browser preview request expired".into());
+            return Err(EXPIRED.into());
         }
         Ok(())
     }
@@ -213,12 +218,16 @@ impl BridgeRunner {
             .try_send(Message::Step(step))
             .map_err(|_| "Browser preview window is unavailable or busy")?;
         (self.wake)();
-        codenomad_client::runtime::recv_timeout(
+        let result = codenomad_client::runtime::recv_timeout(
             &rx,
             self.expires.saturating_duration_since(Instant::now()),
         )
         .await
-        .ok_or_else(|| String::from("Browser preview request expired"))?
+        .ok_or(EXPIRED)?;
+        // An expired lease can disappear before this reply. A missing target
+        // after a press would otherwise be mistaken for successful navigation.
+        self.live()?;
+        result
     }
 }
 
@@ -273,17 +282,25 @@ impl PageRunner for BridgeRunner {
 
     async fn op(&mut self, op: PageOp) -> Result<Value, String> {
         let lease = self.lease.ok_or("Browser preview target changed")?;
-        let (reply, rx) = bounded(1);
-        self.round_trip(
-            PageStep::Op {
-                lease,
-                op,
-                upload: None,
-                reply,
-            },
-            rx,
-        )
-        .await
+        let send = |op| {
+            let (reply, rx) = bounded(1);
+            self.round_trip(
+                PageStep::Op {
+                    lease,
+                    op,
+                    upload: None,
+                    reply,
+                },
+                rx,
+            )
+        };
+        // A renderer can replace the document before the host hears about navigation.
+        // Check its token first, then let dispatch recheck the lease on the UI thread.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if matches!(op, PageOp::Pointer(_) | PageOp::Wheel(_)) {
+            send(PageOp::Checkpoint).await?;
+        }
+        send(op).await
     }
 
     async fn set_files(&mut self, node: u64, files: Value) -> Result<Value, String> {
@@ -379,6 +396,7 @@ impl Lease {
 enum InFlightKind {
     Snapshot(Value),
     Screenshot,
+    NativePress,
     Op { is_cleanup: bool },
 }
 
@@ -417,11 +435,14 @@ struct Navigation {
     expected_url: Option<String>,
 }
 
-/// The window whose native view serves a request's session.
+/// The window whose native view serves a request's session. A phone has no floating or child
+/// window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
     Main,
+    #[cfg(not(mobile))]
     Floating,
+    #[cfg(not(mobile))]
     Popup {
         floating: bool,
         registration: String,
@@ -429,6 +450,12 @@ enum View {
 }
 
 impl View {
+    #[cfg(mobile)]
+    fn same_target_class(&self, other: &Self) -> bool {
+        self == other
+    }
+
+    #[cfg(not(mobile))]
     fn same_target_class(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Main | Self::Floating, Self::Main | Self::Floating) => true,
@@ -468,22 +495,19 @@ fn route(
             return Err("Browser preview target changed");
         };
         if registration != host.document().registration {
-            if host.document().site.is_some() {
-                return Err("Browser preview target changed");
+            #[cfg(not(mobile))]
+            if !host.document().is_proxied()
+                && host
+                    .popup(registration)
+                    .is_some_and(|child| !child.document().user_only)
+            {
+                let view = View::Popup {
+                    floating: root == View::Floating,
+                    registration: registration.to_owned(),
+                };
+                return Ok((backend, view, page));
             }
-            return host
-                .popup(registration)
-                .map(|_| {
-                    (
-                        backend,
-                        View::Popup {
-                            floating: root == View::Floating,
-                            registration: registration.to_owned(),
-                        },
-                        page,
-                    )
-                })
-                .ok_or("Browser preview target changed");
+            return Err("Browser preview target changed");
         }
     }
     Ok((backend, root, page))
@@ -501,6 +525,7 @@ fn root_route(
             && allows_workspace(params, &b.workspace)
             && native_browser_hold::same_target(bound, b)
     };
+    #[cfg(not(mobile))]
     if s.preview.detached.as_ref().is_some_and(|d| d.page == page) {
         let backend = super::detached::hold_target(s).filter(matches)?;
         return Some((backend, View::Floating, page));
@@ -511,7 +536,9 @@ fn root_route(
 fn platform<'a>(s: &'a State, view: &View, page: &PreviewKey) -> Option<&'a PlatformHost> {
     match view {
         View::Main => super::native_browser_views::platform(s, page),
+        #[cfg(not(mobile))]
         View::Floating => s.preview.detached.as_ref().map(|d| &d.platform),
+        #[cfg(not(mobile))]
         View::Popup {
             floating,
             registration,
@@ -533,7 +560,9 @@ fn platform_mut<'a>(
 ) -> Option<&'a mut PlatformHost> {
     match view {
         View::Main => super::native_browser_views::platform_mut(s, page),
+        #[cfg(not(mobile))]
         View::Floating => s.preview.detached.as_mut().map(|d| &mut d.platform),
+        #[cfg(not(mobile))]
         View::Popup {
             floating,
             registration,
@@ -584,7 +613,7 @@ impl Bridge {
         })
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
     pub(super) fn busy(&self) -> bool {
         !self.pages.is_empty()
     }

@@ -42,6 +42,8 @@ sudo apt-get install -y \
   libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1
 ```
 
+For video playback, Rune loads GStreamer 1.0 and the host's codec plugins at runtime. To try MP4 (H.264/AAC) on Ubuntu, install `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and `gstreamer1.0-libav`.
+
 - **Android (`arm64`)**:
   - Java 21 (Temurin), Gradle `9.9.2`.
   - Android SDK 36 (`platforms;android-36`, `build-tools;36.0.0`) and Android NDK `30.0.16248370`.
@@ -73,7 +75,7 @@ Install locked build dependencies first (required by `bundle-web.mjs`):
 bun install --frozen-lockfile --ignore-scripts
 ```
 
-Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
+Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
 
 ## Building targets
 

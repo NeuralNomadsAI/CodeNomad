@@ -25,12 +25,20 @@ pub(super) fn input(draft: &TextEdit, takes_files: bool, scope: &std::rc::Rc<()>
         input = input.on_input_paste(move |s: &mut State, content, _| {
             !s.current_scope(&paste_scope) || files::paste(s, content)
         });
+        let drop_scope = scope.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let drop_scope = scope.clone();
             input = input.on_drop_files(move |s: &mut State, paths, _| {
                 if s.current_scope(&drop_scope) {
                     files::drop_paths(s, paths);
+                }
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            input = input.on_drop_file_handles(move |s: &mut State, handles, _| {
+                if s.current_scope(&drop_scope) {
+                    files::drop_handles(s, handles);
                 }
             });
         }

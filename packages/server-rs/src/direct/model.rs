@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
-use crate::opencode::prompt::{BASE64_MARKER, data_uri};
+use crate::opencode::prompt::{base64_marker, data_uri};
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -141,7 +141,7 @@ pub struct MessageFile {
 pub fn describe_file(file: &ReplyFile) -> Result<MessageFile, &'static str> {
     let invalid = "attachment must be a base64 data URI";
     let (metadata, payload) = data_uri(&file.uri).ok_or(invalid)?;
-    let mime = &metadata[..BASE64_MARKER.find(metadata).ok_or(invalid)?.start()];
+    let mime = &metadata[..base64_marker(metadata).ok_or(invalid)?];
     let bytes = STANDARD.decode(payload).map_err(|_| "attachment data is invalid")?;
     Ok(MessageFile {
         name: sanitize_line(&file.name, MAX_FILE_FIELD_CHARS)?,
@@ -363,39 +363,35 @@ pub fn validate_choices(raw: Vec<Choice>) -> Result<Vec<Choice>, &'static str> {
     Ok(out)
 }
 
-/// Frames a human direct-thread reply for delivery into the target OpenCode session.
-/// Explicitly distinguishes direct messages from permission approvals, forms, and Wayfinder gates.
+/// Frames a human direct-thread reply for delivery into the target OpenCode session: one line, shown
+/// above the user's words in the conversation, then these words.
 pub fn format_session_prompt(
     thread: &DirectThread,
     reply: &DirectMessage,
     choice_label: Option<&str>,
     spoken: bool,
 ) -> String {
-    let mut header = format!("[CodeNomad Direct Reply · thread={} · message={}]", thread.id, reply.id);
+    let mut header = format!("[Direct {}", thread.id);
     if let Some(target_msg) = reply.in_reply_to.as_deref() {
-        header.push_str(&format!("\n[In reply to: {target_msg}]"));
+        header.push_str(&format!(" · reply to {target_msg}"));
     }
     if let Some(choice_id) = reply.choice_id.as_deref() {
         match choice_label {
-            Some(label) => header.push_str(&format!("\n[Selected choice: {label} ({choice_id})]")),
-            None => header.push_str(&format!("\n[Selected choice: {choice_id}]")),
+            Some(label) => header.push_str(&format!(" · choice: {label} ({choice_id})")),
+            None => header.push_str(&format!(" · choice: {choice_id}")),
         }
     }
     if let Some(src) = reply.source_ref.as_ref() {
-        match src.version.as_deref() {
-            Some(ver) => header.push_str(&format!("\n[Source: {}:{}@{}]", src.kind, src.id, ver)),
-            None => header.push_str(&format!("\n[Source: {}:{}]", src.kind, src.id)),
+        header.push_str(&format!(" · source: {}:{}", src.kind, src.id));
+        if let Some(version) = src.version.as_deref() {
+            header.push_str(&format!("@{version}"));
         }
     }
-    header.push_str(
-        "\n[Note: Direct-thread user reply. This does not grant permission approval, answer a native form, or record a Wayfinder human gate.]",
-    );
+    header.push_str(" · reply in Direct first, before continuing");
     if spoken {
-        header.push_str(
-            "\n[Note: The user hears your answer read aloud. Answer in this Direct thread in a few plain spoken sentences, without code, lists or IDs.]",
-        );
+        header.push_str(" · read aloud: a few plain sentences");
     }
-    header.push_str("\n\n");
+    header.push_str("]\n\n");
     header.push_str(&reply.text);
     header
 }

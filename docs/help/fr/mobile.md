@@ -17,7 +17,7 @@ L’application n’est pas sur l’App Store : vous l’installez avec un outil
 2. Installez-le avec un outil comme Sideloadly, qui le signe avec votre compte Apple. Avec un compte gratuit, recommencez tous les 7 jours.
 3. Activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) sur l’appareil, puis ouvrez l’application et [appairez-la](#connect).
 
-Pour mettre à jour, installez le fichier plus récent de la même façon.
+Pour mettre à jour, l’application recherche les versions plus récentes du canal choisi contenant cet IPA et ouvre la page de la version pour installer le nouveau fichier de la même façon.
 
 La dictée, la lecture, la voix en direct et les [appels vocaux](direct.md#voice-call) fonctionnent dans les deux applications.
 
@@ -32,7 +32,7 @@ Pour passer plutôt par votre propre réseau, utilisez l’[HTTPS direct](remote
 
 Pour utiliser un navigateur comme une application, ouvrez CodeNomad en HTTPS et ajoutez-le à l’écran d’accueil. Dans Safari, utilisez **Partager → Sur l’écran d’accueil**. Si le raccourci demande un appairage, appairez depuis celui-ci.
 
-C’est aussi ainsi que vous recevez les [alertes sur le téléphone](settings.md#notifications) : depuis l’application web installée ou un navigateur compatible, en HTTPS, sur un appareil appairé. Les alertes n’affichent jamais le texte des messages. L’application Android n’en a pas.
+C’est aussi ainsi que vous recevez les [alertes sur le téléphone](settings.md#notifications) : depuis l’application web installée ou un navigateur compatible, en HTTPS, sur un appareil appairé. Les alertes n’affichent jamais le texte des messages. Les applications Android et iOS ne préviennent que tant qu'elles sont connectées.
 
 ### Contexte sécurisé et certificats {#secure-context}
 
@@ -42,6 +42,7 @@ Un navigateur a besoin d’un HTTPS de confiance, correspondant au nom ou à l�
 
 - **Volet gauche** et **Volet droit** ouvrent la navigation et les outils par-dessus la conversation, un à la fois.
 - Les actions qui ne tiennent pas à l’écran passent dans des menus.
+- Sur téléphone, tablette en portrait et écran étroit, les onglets de projet deviennent une liste déroulante en haut tout en gardant **+** et les actions.
 - Envoyer ne rouvre pas le clavier à l’écran. Touchez le champ de message pour écrire de nouveau.
 - Pendant qu’un agent travaille, [**Plus d’actions**](conversations.md#follow-ups) permet de mettre votre message en file d’attente ou de l’injecter dans le travail en cours.
 
@@ -49,11 +50,11 @@ Un navigateur a besoin d’un HTTPS de confiance, correspondant au nom ou à l�
 
 | | Application Android | Application iPhone et iPad | Navigateur mobile |
 | --- | --- | --- | --- |
-| [Aperçu web](browser-sidecars.md#session-browser) | Oui | Non, utilisez un navigateur | Oui, avec des limites |
-| Dictée | Fournisseur ou **Système** | Fournisseur | Fournisseur, en HTTPS |
+| [Aperçu web](browser-sidecars.md#session-browser) | Oui | Oui | Oui, avec des limites |
+| Dictée | Fournisseur ou **Système** | Fournisseur | Fournisseur ou **Système**, en HTTPS |
 | Notifications | Dans l’application seulement | Dans l’application | Alertes sur le téléphone possibles |
 
-- Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Quitter complètement](desktop.md#windows-tabs) coupe l’accès.
+- Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Arrêter le serveur](desktop.md#windows-tabs) coupe l’accès.
 - Les fichiers que vous joignez viennent du téléphone. Les fichiers du projet sont lus sur l’ordinateur.
-- Un onglet de navigateur retrouve ses projets et ses brouillons quand il se recharge. Un nouvel onglet commence vide.
+- Si **Restaurer l’état précédent** est activé, recharger le même onglet du navigateur rétablit vos projets, vos brouillons et vos positions de lecture. Un nouvel onglet commence vide.
 - Après une perte de connexion, vérifiez si une action a eu lieu avant de la refaire.

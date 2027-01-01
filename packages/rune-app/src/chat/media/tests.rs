@@ -280,29 +280,6 @@ fn web_fallback_is_a_link_and_opens_only_the_qualified_image_url() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn native_animated_avif_falls_back_while_oversized_tracks_are_refused_before_decode() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    let encoded = include_str!("../../../fixtures/animated-32.avif.b64").trim();
-    let mut native = STANDARD.decode(encoded).unwrap();
-    let source = PictureSource::Inline(encoded.into());
-    let bytes = crate::platform::block_on(source.bytes(None, "image/avif")).unwrap();
-    let cache = ImageCache::new(Arc::new(|| {}));
-    let image = cache.load(bytes.as_slice());
-    assert!(image.wait().is_err());
-    assert!(attachment::decoded_size(&image).is_none());
-    let width = native
-        .windows(4)
-        .position(|bytes| bytes == b"tkhd")
-        .unwrap()
-        + 4
-        + 88;
-    native[width..width + 4].copy_from_slice(&(8193_u32 << 16).to_be_bytes());
-    let oversized = PictureSource::Inline(STANDARD.encode(native).into());
-    assert!(crate::platform::block_on(oversized.bytes(None, "image/avif")).is_err());
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
 fn owned_deferred_image_fetches_passive_bytes_and_refuses_other_sessions() {
     use crate::files::test_http::Http;
     use base64::{Engine, engine::general_purpose::STANDARD};

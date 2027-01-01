@@ -134,7 +134,7 @@ async fn owned_subfolder_permission_can_be_answered_and_session_interrupted() {
         let reply =
             send_proxy(&h, Method::POST, &format!("{base}/permission/per_1/reply"), Some(json!({"decision":"reject"})))
                 .await;
-        let stop = send_proxy(&h, Method::POST, &format!("{base}/interrupt"), Some(json!({"resume":true}))).await;
+        let stop = send_proxy(&h, Method::POST, &format!("{base}/interrupt?resume=true"), Some(json!({}))).await;
         let forms = send_proxy(&h, Method::GET, &format!("{base}/form"), None).await;
         let cancel = send_proxy(&h, Method::DELETE, &format!("{base}/form/form_1"), None).await;
         assert_eq!(cancel.0, if sid == "ses_p95_sub" { Status::NO_CONTENT } else { Status::NOT_FOUND });

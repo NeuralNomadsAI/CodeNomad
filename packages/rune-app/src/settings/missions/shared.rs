@@ -216,8 +216,8 @@ impl Shared {
         &mut self,
         scope: MissionDefaultScope,
         role: &'static str,
-        basis: Option<codenomad_client::settings::missions::MissionExecution>,
-        next: Option<codenomad_client::settings::missions::MissionExecution>,
+        basis: codenomad_client::settings::missions::ExecutionChoice,
+        next: codenomad_client::settings::missions::ExecutionChoice,
     ) {
         self.defaults.queue(defaults::DefaultsEdit::Role {
             scope,

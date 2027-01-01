@@ -2,6 +2,7 @@
 //! `proxy-cookies.ts`): HTTP and WebSocket relays to 127.0.0.1 behind local or opted-in direct HTTPS
 //! admission. Application cookies are filtered both ways and this server's ports are excluded.
 use std::{
+    borrow::Cow,
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -79,19 +80,25 @@ fn cookie_name(pair: &str) -> &str {
 }
 /// `sidecarRequestCookies`: the application's own cookies never reach a SideCar.
 fn request_cookies(headers: &HeaderMap, session: &str) -> Option<String> {
-    let joined: Vec<_> = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).collect();
-    let kept: Vec<_> = joined
-        .join("; ")
-        .split(';')
-        .map(str::trim)
-        .filter(|part| !part.is_empty() && !reserved(cookie_name(part), session))
-        .map(str::to_owned)
-        .collect();
-    (!kept.is_empty()).then(|| kept.join("; "))
+    let mut out = String::new();
+    for raw in headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()) {
+        for part in raw.split(';').map(str::trim) {
+            if !part.is_empty() && !reserved(cookie_name(part), session) {
+                if !out.is_empty() {
+                    out.push_str("; ");
+                }
+                out.push_str(part);
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 /// `sidecarResponseCookies`: nor can a SideCar set them (or a malformed, nameless cookie).
 fn response_cookies(headers: &mut HeaderMap, session: &str) {
     headers.remove("set-cookie2");
+    if !headers.contains_key(header::SET_COOKIE) {
+        return;
+    }
     let kept: Vec<_> = headers
         .get_all(header::SET_COOKIE)
         .iter()
@@ -125,20 +132,23 @@ fn request_headers(source: &HeaderMap, target: &Url, session: &str, upgrade: boo
         "x-forwarded-port",
         "x-forwarded-proto",
     ];
-    let mut dropped: Vec<String> = BLOCKED.iter().map(|s| s.to_string()).collect();
-    if !upgrade {
-        // reply-from strips the client's Connection header and the names it lists; undici, Transfer-Encoding.
-        dropped.push("connection".into());
-        dropped.push("transfer-encoding".into());
-        for value in source.get_all(header::CONNECTION).iter().filter_map(|v| v.to_str().ok()) {
-            dropped.extend(value.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()));
-        }
-    }
-    let mut headers = HeaderMap::new();
+    let connection_dropped = |name: &str| {
+        !upgrade
+            && source
+                .get_all(header::CONNECTION)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .flat_map(|value| value.split(',').map(str::trim))
+                .any(|token| !token.is_empty() && token.eq_ignore_ascii_case(name))
+    };
+    let mut headers = HeaderMap::with_capacity(source.len() + 2);
     for (name, value) in source {
+        let key = name.as_str();
         // An empty value is falsy, so the reference drops it.
         if !value.is_empty()
-            && !dropped.iter().any(|d| d == name.as_str())
+            && !BLOCKED.contains(&key)
+            && (upgrade || !matches!(key, "connection" | "transfer-encoding"))
+            && !connection_dropped(key)
             && name != header::COOKIE
             && name != header::ORIGIN
         {
@@ -189,28 +199,25 @@ const FRAME_ANCESTORS_SELF: HeaderValue = HeaderValue::from_static("frame-ancest
 /// Drops `frame-ancestors` directives from a serialized CSP header (supporting comma-separated
 /// policies) while keeping every other directive intact.
 fn strip_frame_ancestors(raw: &[u8]) -> Option<HeaderValue> {
-    let mut kept_policies: Vec<Vec<u8>> = Vec::new();
+    let mut out = Vec::with_capacity(raw.len());
     for policy in raw.split(|&b| b == b',') {
-        let mut kept_directives: Vec<&[u8]> = Vec::new();
+        let mut wrote_directive = false;
         for directive in policy.split(|&b| b == b';') {
             let trimmed = directive.trim_ascii();
-            if trimmed.is_empty() {
-                continue;
-            }
             let end = trimmed.iter().position(u8::is_ascii_whitespace).unwrap_or(trimmed.len());
-            if trimmed[..end].eq_ignore_ascii_case(b"frame-ancestors") {
+            if trimmed.is_empty() || trimmed[..end].eq_ignore_ascii_case(b"frame-ancestors") {
                 continue;
             }
-            kept_directives.push(trimmed);
-        }
-        if !kept_directives.is_empty() {
-            kept_policies.push(kept_directives.join(&b"; "[..]));
+            if wrote_directive {
+                out.extend_from_slice(b"; ");
+            } else if !out.is_empty() {
+                out.extend_from_slice(b", ");
+            }
+            out.extend_from_slice(trimmed);
+            wrote_directive = true;
         }
     }
-    if kept_policies.is_empty() {
-        return None;
-    }
-    HeaderValue::from_bytes(&kept_policies.join(&b", "[..])).ok()
+    (!out.is_empty()).then(|| HeaderValue::from_bytes(&out).ok()).flatten()
 }
 
 /// Replaces upstream framing restrictions so local SideCars render inside CodeNomad's same-origin
@@ -218,6 +225,9 @@ fn strip_frame_ancestors(raw: &[u8]) -> Option<HeaderValue> {
 fn rewrite_framing(headers: &mut HeaderMap) {
     headers.remove(header::X_FRAME_OPTIONS);
     for name in [header::CONTENT_SECURITY_POLICY, CSP_REPORT_ONLY] {
+        if !headers.contains_key(&name) {
+            continue;
+        }
         let rewritten: Vec<_> =
             headers.get_all(&name).iter().filter_map(|v| strip_frame_ancestors(v.as_bytes())).collect();
         headers.remove(&name);
@@ -229,8 +239,12 @@ fn rewrite_framing(headers: &mut HeaderMap) {
 }
 
 /// JS `decodeURI` as `routedPath` applies it (reserved escapes and `%25` kept); `None` when malformed.
-fn decode_uri(path: &str) -> Option<String> {
-    let (bytes, mut out, mut i) = (path.as_bytes(), Vec::new(), 0);
+fn decode_uri(path: &str) -> Option<Cow<'_, str>> {
+    let bytes = path.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(Cow::Borrowed(path));
+    }
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
     while i < bytes.len() {
         if bytes[i] == b'%' {
             let hex = |at: usize| bytes.get(at).and_then(|b| (*b as char).to_digit(16));
@@ -246,7 +260,7 @@ fn decode_uri(path: &str) -> Option<String> {
             i += 1;
         }
     }
-    String::from_utf8(out).ok()
+    String::from_utf8(out).ok().map(Cow::Owned)
 }
 
 /// `blocksHostProxyTarget` and the connector's `proxyDestination`: a SideCar on one of this server's
@@ -259,11 +273,8 @@ fn own_listener(app: &crate::App, target: &Url) -> Option<Response> {
         return None;
     }
     let api = decode_uri(target.path()).is_none_or(|p| {
-        p.starts_with("/api/")
-            || p == "/api"
-            || p.starts_with("/workspaces/")
-            || p == "/login"
-            || ["/auth/", "/sidecars/", "/previews/"].iter().any(|x| p.starts_with(x) || format!("{p}/") == *x)
+        matches!(&*p, "/api" | "/login" | "/auth" | "/sidecars" | "/previews")
+            || ["/api/", "/workspaces/", "/auth/", "/sidecars/", "/previews/"].iter().any(|x| p.starts_with(x))
     });
     Some(if port == app.port && api {
         failure(Status::NOT_FOUND, "Not found")
@@ -473,6 +484,12 @@ async fn relay(
     Response::from_parts(head, Body::new(incoming))
 }
 
+fn upgrade_id(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/sidecars/")?;
+    let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    (!id.is_empty() && !tail.contains('\n')).then_some(id)
+}
+
 /// The upgrade path: `parseSideCarUpgradePath` on the URL parser's path, the handshake relayed
 /// through a parsed response (its cookies filtered), then both sockets piped.
 async fn websocket(app: Shared, mut request: Request) -> Response {
@@ -480,8 +497,7 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
     let Some(parsed) = Url::parse("http://localhost/").ok().and_then(|b| b.join(raw).ok()) else {
         return reject(Status::NOT_FOUND);
     };
-    let pattern = regex::Regex::new(r"^/sidecars/([^/]+)(?:/.*)?$").unwrap();
-    let Some(id) = pattern.captures(parsed.path()).and_then(|c| decode_component(&c[1])) else {
+    let Some(id) = upgrade_id(parsed.path()).and_then(decode_component) else {
         return reject(Status::NOT_FOUND);
     };
     if !request.headers().get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket")) {

@@ -5,9 +5,34 @@ use super::{
 use crate::{backend::Backend, platform};
 use codenomad_client::{
     TryRecvError, bounded,
-    settings::remote::{self, DirectSetting},
+    settings::{
+        remote::{self, DirectSetting},
+        server_admin,
+    },
 };
 use rune::{TextEdit, Waker};
+
+/// Restarts the server and waits for the new one: the old one answers until its work is done.
+async fn restart(backend: &Backend) -> Result<(), ErrorText> {
+    const FAILED: ErrorText = ErrorText::Key("settings.info.actions.failed");
+    let before = server_admin::restart_with_start_id(backend, true)
+        .await
+        .map_err(|error| match error {
+            server_admin::Error::Server(message) => ErrorText::Raw(message),
+            _ => FAILED,
+        })?;
+    server_admin::wait_for_restart(backend, &before)
+        .await
+        .map(|_| ())
+        .map_err(|lost| {
+            // Silent for good is also what a new HTTPS port does to a client of the old one.
+            if lost {
+                ErrorText::Key("remoteBrowse.unreachable")
+            } else {
+                FAILED
+            }
+        })
+}
 
 impl DirectAccess {
     pub fn refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
@@ -130,13 +155,15 @@ impl DirectAccess {
                                 })
                             });
                             self.meta_verified = true;
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             if flight_auth_gen == self.auth_gen
                                 && !meta.listening_config_unavailable()
                                 && reply.auth.is_ok()
                                 && !self.mutating(prefs)
                             {
                                 self.unconfirmed = false;
+                                let read = backend.and_then(|b| b.client.server_identity());
+                                self.left_unconfirmed.remove(&read.map(str::to_owned));
                             }
                             let shown = self.meta.as_ref().and_then(|m| m.saved_https_port);
                             if meta.listening_config_unavailable() {
@@ -206,7 +233,7 @@ impl DirectAccess {
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
                         Ok((target, warning)) if current => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = false;
                             }
@@ -227,7 +254,7 @@ impl DirectAccess {
                             self.mode_error = warning.map(ErrorText::Raw);
                         }
                         Ok(_) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = true;
                             }
@@ -235,7 +262,7 @@ impl DirectAccess {
                             self.mode_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
                         }
                         Err(err) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             if !current || !matches!(err, remote::Error::Server(_)) {
                                 self.unconfirmed = true;
                             }
@@ -253,7 +280,7 @@ impl DirectAccess {
                 }
                 Err(TryRecvError::Closed) => {
                     self.mode_flight = None;
-                    #[cfg(mobile)]
+                    #[cfg(any(mobile, test))]
                     {
                         self.unconfirmed = true;
                     }
@@ -274,7 +301,7 @@ impl DirectAccess {
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
                         PasswordReply::Verified(saved) if current => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = false;
                             }
@@ -297,7 +324,7 @@ impl DirectAccess {
                             }
                         }
                         PasswordReply::ReauthRequired => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = false;
                             }
@@ -312,7 +339,7 @@ impl DirectAccess {
                             self.on_unverified();
                         }
                         PasswordReply::Verified(_) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = true;
                             }
@@ -324,7 +351,7 @@ impl DirectAccess {
                             }
                         }
                         PasswordReply::Failed(err) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             if !current || !matches!(err, remote::Error::Server(_)) {
                                 self.unconfirmed = true;
                             }
@@ -354,6 +381,16 @@ impl DirectAccess {
                 }
                 Err(TryRecvError::Empty) => {}
             }
+        }
+        if let Some(flight) = &self.restart_flight
+            && let result @ (Ok(_) | Err(TryRecvError::Closed)) = flight.try_recv()
+        {
+            self.restart_flight = None;
+            self.mode_error = result
+                .unwrap_or(Err(ErrorText::Key("settings.info.actions.failed")))
+                .err();
+            self.pending_refresh = true;
+            changed = true;
         }
         if self.pending_refresh
             && self.meta_flight.is_none()
@@ -407,6 +444,22 @@ impl DirectAccess {
                 Err(remote::Error::Transport)
             };
             drop(lock_tx);
+            let _ = out.send(result).await;
+            wake();
+        });
+    }
+
+    /// Applies the saved mode and port. Settles once the new server answers.
+    pub(super) fn start_restart(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
+        if self.mutating(prefs) || !self.form_matches_backend(prefs, backend) {
+            return;
+        }
+        self.mode_error = None;
+        let (out, input) = bounded(1);
+        self.restart_flight = Some(input);
+        let (backend, wake) = (backend.clone(), wake.clone());
+        platform::spawn(async move {
+            let result = restart(&backend).await;
             let _ = out.send(result).await;
             wake();
         });

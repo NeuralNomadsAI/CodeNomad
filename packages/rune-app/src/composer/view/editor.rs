@@ -78,6 +78,17 @@ pub(super) fn editor(
             }
             super::super::long_paste::paste(s, content.text(), tx)
         });
+    // Without a target, a drop keeps Rune's paste into the focused field.
+    #[cfg(target_arch = "wasm32")]
+    let input = if super::super::device::available(s) {
+        input.on_drop_file_handles(move |s: &mut State, files, _| {
+            if s.current_scope(&scope) {
+                super::super::device_picker::drop_handles(s, files);
+            }
+        })
+    } else {
+        input
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let input = {
         let physical_scope = scope.clone();

@@ -4,6 +4,7 @@ pub mod browse;
 pub mod content;
 mod content_search;
 mod list;
+mod media;
 mod preview;
 mod put;
 mod resolve;
@@ -30,6 +31,7 @@ pub fn routes() -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/workspaces/{id}/files", routing::get(list))
         .route("/api/workspaces/{id}/files/preview", routing::get(preview))
+        .route("/api/workspaces/{id}/files/media", routing::get(media::workspace))
         .route("/api/workspaces/{id}/files/content-search", routing::get(content_search::route))
         .route(
             "/api/workspaces/{id}/files/content",
@@ -38,6 +40,7 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/filesystem", routing::get(browse::browse))
         .route("/api/filesystem/folders", routing::post(browse::create_folder))
         .route("/api/filesystem/files/content", routing::get(content::filesystem_content))
+        .route("/api/filesystem/files/media", routing::get(media::host))
 }
 
 #[cfg(test)]

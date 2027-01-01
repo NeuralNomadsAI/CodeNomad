@@ -48,7 +48,7 @@ Busca en todo lo que se ha dicho en una conversación, o en todo el proyecto, y 
 
 - **Una pestaña**: sus conversaciones continúan. Vuelve a abrir la carpeta para encontrarlas.
 - **La ventana**: las conversaciones, las Misiones y los teléfonos conectados continúan.
-- **Todo**: elige **Archivo → Salir por completo** para detener también el servidor CodeNomad. Las Misiones y el acceso desde el teléfono esperan entonces al próximo inicio. OpenCode sigue funcionando.
+- **Todo**: elige **Configuración → Info → Solución de problemas → Detener servidor** para detener también el servidor CodeNomad y luego sal. Las Misiones y el acceso desde el teléfono esperan entonces al próximo inicio. OpenCode sigue funcionando.
 
 ## Elige dónde usarlo {#choose-your-client}
 

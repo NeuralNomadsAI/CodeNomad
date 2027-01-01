@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; height: 2000px }
+  input, button, section { position: absolute; left: 164px; top: 38px; width: 96px; height: 35px }
+  button { left: 300px }
+  #login { left: 10px; top: 110px }
+  section { left: 243px; top: 120px; width: 48px; height: 48px; overflow: auto }
+  div { height: 1200px }
+</style>
+<input aria-label="Name">
+<textarea aria-label="Note" cols="8">old</textarea>
+<button>Focus</button>
+<button id="login">Sign in</button>
+<section><div>List</div></section>
+<script>
+  const field = document.querySelector("input"), list = document.querySelector("section")
+  const state = { clicks: 0, wheels: 0, hover: true, trusted: true }
+  let moved = false
+  function record() {
+    document.title = JSON.stringify({ ...state, outer: scrollY, inner: list.scrollTop })
+  }
+  for (const target of [field, document.querySelector("button")]) {
+    target.onpointermove = event => {
+      moved = target
+      state.trusted &&= event.isTrusted && event.buttons === 0
+    }
+    target.onclick = event => {
+      if (target !== field) field.focus()
+      const click = ++state.clicks
+      state.hover &&= moved === target && target.matches(":hover")
+      moved = false
+      state.trusted &&= event.isTrusted
+      state.focused = document.activeElement === field
+      record()
+      requestAnimationFrame(() => { state.painted = click; record() })
+    }
+  }
+  list.addEventListener("wheel", event => {
+    if (++state.wheels % 2 === 0) event.preventDefault()
+    state.cancelled = event.defaultPrevented
+    state.trusted &&= event.isTrusted
+    record()
+  }, { passive: false })
+  list.onscroll = window.onscroll = record
+  const login = document.getElementById("login")
+  if (location.pathname === "/confirm") {
+    const position = () => { login.style.left = innerWidth < 600 ? "360px" : "10px" }
+    position()
+    addEventListener("resize", position)
+    let accepted
+    login.onmousedown = () => { accepted = confirm("Keep this draft?\n".repeat(80)) }
+    onmouseup = event => { document.title = `answer:${accepted} release:${event.target.id}` }
+    document.title = "Ask"
+  } else if (location.pathname === "/finish") {
+    requestAnimationFrame(() => window.close())
+  } else if (location.pathname === "/nested") {
+    opener.postMessage("Nested", location.origin)
+  } else if (location.pathname === "/account") {
+    opener.postMessage("Signing in", location.origin)
+    requestAnimationFrame(() => { document.title = "Account" })
+    let target = "/nested"
+    login.onclick = () => {
+      window.open(target, "_blank", "popup,width=400,height=300")
+      target = "/finish"
+      requestAnimationFrame(() => opener.postMessage(document.querySelector("textarea").value, location.origin))
+    }
+    addEventListener("message", event => {
+      if (event.origin === location.origin) document.title = event.data
+    })
+  } else {
+    let child
+    login.onclick = () => { child = window.open("/account", "login", "popup,width=480,height=320") }
+    addEventListener("message", event => {
+      if (event.source === child && event.origin === location.origin) document.title = event.data
+    })
+  }
+</script>

@@ -60,6 +60,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let was_paging = s.paging;
     if let Some(direction) = direction {
+        s.transcript_display.timeline.backfill.cancel(true);
         turn_page_gesture(s, direction);
     }
     if !s.history_error
@@ -174,6 +175,7 @@ pub(crate) fn observe_history_wheel(
     let (dx, dy) = crate::scroll_hover::effective_wheel_delta(event);
     state.last_hand_rail = false;
     if dy != 0.0 {
+        s.transcript_display.timeline.backfill.cancel(true);
         state.wheel_last_rail = Some(false);
         state.wheel_pending_commit = Some(tx.clock());
     }
@@ -203,6 +205,15 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
         overflows && pos.offset[1] > SCROLL_EDGE_EPSILON,
         overflows && pos.offset[1] < pos.max[1] - SCROLL_EDGE_EPSILON,
     )
+}
+
+pub(super) fn following_bottom(s: &State) -> bool {
+    if s.history_detached {
+        return false;
+    }
+    let (measured, _, not_at_bottom) =
+        scroll_edge_flags(s.transcript_display.timeline.scroll.get().viewport);
+    measured && !not_at_bottom
 }
 
 pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
@@ -339,10 +350,7 @@ fn rail_scroll(s: &State, el: El) -> El {
                         wheel_scroll.set(state);
                         let handled = super::handle_forwarded_history_wheel(s, &event, tx);
                         observe_history_wheel(s, &scope, &event, tx, !handled);
-                        if handled {
-                            return true;
-                        }
-                        tx.forward_wheel_to("history");
+                        return handled;
                     }
                     return false;
                 }
@@ -529,15 +537,22 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
             )
         });
     let rail_scope = s.input_scope.clone();
-    let rail_version = t.version ^ super::search::marker_version(s);
+    let rail_version = t.rail_version() ^ super::search::marker_version(s);
     let rail_col = (super::demanded(s) && (t.has_raw_markers || !t.markers.is_empty()))
         .then(|| {
             timeline::view(
                 t.width,
                 locale,
-                t.markers.len(),
+                t.rail_len(),
                 rail_version,
-                |s: &State, i| s.transcript_display.timeline.markers[i].id.as_str().into(),
+                |s: &State, i| {
+                    s.transcript_display
+                        .timeline
+                        .rail_marker(i)
+                        .id
+                        .as_str()
+                        .into()
+                },
                 move |s: &State, i| crate::strings::with_locale(locale, || glyph(s, i)),
                 move |s, id, tx| {
                     if s.current_scope(&rail_scope) {
@@ -591,7 +606,7 @@ fn retry_outline(s: &mut State, _: &mut rune::Tx) {
 fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
     use super::MarkerKind::*;
     let owner = &s.transcript_display.timeline;
-    let m = &owner.markers[index];
+    let m = owner.rail_marker(index);
     let (label, glyph, tone) = match m.kind {
         User => (
             "messageTimeline.tooltip.userFallback",
@@ -637,7 +652,7 @@ fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
         current: t("messageTimeline.current"),
         glyph,
         tone,
-        active: owner.jump.active.as_deref() == Some(m.id.as_str()),
+        active: owner.is_highlighted_rail(index),
         search: super::search::marker_match(s, m),
     }
 }

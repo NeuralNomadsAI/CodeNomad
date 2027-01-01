@@ -1,4 +1,6 @@
 pub mod content_search;
+mod copies;
+pub(crate) use copies::open_copy;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod detached;
 pub mod document;
@@ -13,6 +15,7 @@ pub mod request;
 pub mod search;
 pub mod state;
 mod ui;
+mod video;
 pub(crate) mod view;
 pub(crate) use path_search::{
     WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_matches,
@@ -64,6 +67,18 @@ pub(crate) fn close_clean_docked_preview(s: &mut crate::State) {
 
 pub(crate) fn is_local(s: &crate::State) -> bool {
     s.files.as_ref().is_some_and(|ui| ui.local)
+}
+
+pub(crate) fn can_open_local_paths(s: &crate::State) -> bool {
+    crate::platform::workspace_open::AVAILABLE
+        && is_local(s)
+        && s.screen
+            .launcher()
+            .is_none_or(|l| l.local_connection() && !l.authentication_required)
+        && s.workspace.as_ref().is_none_or(|ui| {
+            ui.active_workspace()
+                .is_some_and(|(_, saved)| saved.backend_id.is_none())
+        })
 }
 
 pub(crate) fn can_preview_backend(s: &crate::State, backend: &crate::backend::Backend) -> bool {
@@ -124,6 +139,7 @@ pub(crate) fn notify_open_failure(s: &mut crate::State, link: &str) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn open_session_path(
     s: &mut crate::State,
     backend: &crate::backend::Backend,
@@ -156,6 +172,12 @@ pub(crate) fn poll_shell(
     deferred: bool,
     tx: &mut rune::Tx,
 ) -> bool {
+    // A page or the sign-in screen shown over the reader hides the controls that stop its video.
+    if (crate::preview::has_active_preview(s) || s.launcher_replaces_project())
+        && let Some(ui) = s.files.as_ref().filter(|ui| ui.has_preview())
+    {
+        ui.reader.pause_video();
+    }
     if deferred {
         html_preview::sync(s, tx)
     } else {
@@ -164,7 +186,7 @@ pub(crate) fn poll_shell(
 }
 
 pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {
-    let notices = poll_notices(s);
+    let notices = poll_notices(s) | copies::poll(s, tx);
     let changed = s.files.as_mut().is_some_and(|ui| {
         let selected = ui.sync_tree_focus(tx);
         let polled = ui.poll(now);

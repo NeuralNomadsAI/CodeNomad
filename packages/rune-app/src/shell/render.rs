@@ -8,68 +8,77 @@ use rune_theme_codenomad::layout::Layout;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
-    let shell = settings::render(s, cx, |cx| {
-        #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
-        if s.git.scene {
-            return crate::probes::git_scene::view(s);
-        }
-        let base = shell::view(s, cx, chat::view::chat_view);
-        let base = shell::status_services::watch_customization(s, cx, base);
-        let mut layer = Vec::new();
-        shell::status_background_shells::output_dialog_overlay(s, &mut layer);
-        if shell::launcher_replaces_project(s) {
-            crate::launcher_view::overlays(s, &mut layer);
-        }
-        if s.composer_active() {
-            composer::view::overlays(s, &mut layer);
-        }
-        crate::platform::titlebar::overlay(s, &mut layer);
-        shell::tab_strip_menu::overlay(s, &mut layer);
-        layer.extend(crate::workspace::mission_confirmation(s));
-        shell::notifications::app_layers(s, &mut layer);
-        shell::direct::layers(s, cx.is_reduced_motion(), &mut layer);
-        layer.extend(shell::command_palette::overlay(s));
-        layer.extend(chat::message_actions::error_overlay(s));
-        #[cfg(any(
-            target_arch = "wasm32",
-            target_os = "windows",
-            target_os = "macos",
-            target_os = "linux"
-        ))]
-        crate::preview::comment::overlay(s, &mut layer);
-        layer.extend(shell::tab_rename::overlay(s));
-        layer.extend(shell::session_actions::overlay(s));
-        layer.extend(shell::worktree_dialogs::overlay(s));
-        layer.extend(shell::context_inspector::overlay(s));
-        layer.extend(crate::panel_scripts::worktree_overlay(s));
-        layer.extend(shell::temporary::overlay(s));
-        layer.extend(shell::blank_cleanup::overlay(s));
-        layer.extend(crate::git::discard_overlay(s));
-        shell::new_instance_launcher::append_overlay(s, &mut layer);
-        shell::directory_browser::append_overlay(s, cx, &mut layer);
-        shell::status_services::integration_layers(s, &mut layer);
-        layer.extend(shell::status_services::automation_edit_overlay(s));
-        #[cfg(not(any(target_arch = "wasm32", mobile)))]
-        layer.extend(s.direct_authentication.dialog(s));
-        // Phones add it above Settings and sign-in recovery, outside the safe area.
-        #[cfg(not(mobile))]
-        s.shell.popup_fallback(s, cx, &mut layer);
-        let body = layout::with_overlays(base, layer);
-        // Android draws the window under its system bars and keyboard: settings::render wraps the
-        // shell and the in-app Settings overlay in safe_area, so measure runs in what those leave.
-        #[cfg(mobile)]
-        let body = body.on_layout_tx(measure);
-        #[cfg(target_arch = "wasm32")]
-        {
-            rune::col()
-                .full_width()
-                .full_height()
-                .children(platform::pairing::required(s).then(|| platform::pairing::view(s)))
-                .child(body.remaining())
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        body
-    })
+    let shell = settings::render_with_toasts(
+        s,
+        cx,
+        |cx| {
+            #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+            if s.git.scene {
+                return crate::probes::git_scene::view(s);
+            }
+            let base = shell::view(s, cx, chat::view::chat_view);
+            let base = shell::status_services::watch_customization(s, cx, base);
+            let mut layer = Vec::new();
+            shell::status_background_shells::output_dialog_overlay(s, &mut layer);
+            if shell::launcher_replaces_project(s) {
+                crate::launcher_view::overlays(s, &mut layer);
+            }
+            if s.composer_active() {
+                composer::view::overlays(s, &mut layer);
+            }
+            crate::platform::titlebar::overlay(s, &mut layer);
+            shell::tab_strip::overlay(s, &mut layer);
+            shell::tab_strip_menu::overlay(s, &mut layer);
+            layer.extend(crate::workspace::mission_confirmation(s));
+            shell::notifications::app_history_layer(s, &mut layer);
+            shell::direct::layers(s, cx.is_reduced_motion(), &mut layer);
+            layer.extend(shell::command_palette::overlay(s));
+            layer.extend(chat::message_actions::error_overlay(s));
+            #[cfg(any(
+                target_arch = "wasm32",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            crate::preview::comment::overlay(s, &mut layer);
+            layer.extend(shell::tab_rename::overlay(s));
+            layer.extend(shell::session_actions::overlay(s));
+            layer.extend(shell::worktree_dialogs::overlay(s));
+            layer.extend(shell::context_inspector::overlay(s));
+            layer.extend(crate::panel_scripts::worktree_overlay(s));
+            layer.extend(shell::temporary::overlay(s));
+            layer.extend(shell::blank_cleanup::overlay(s));
+            layer.extend(crate::git::discard_overlay(s));
+            shell::new_instance_launcher::append_overlay(s, &mut layer);
+            shell::directory_browser::append_overlay(s, cx, &mut layer);
+            shell::status_services::integration_layers(s, &mut layer);
+            layer.extend(shell::status_services::automation_edit_overlay(s));
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            {
+                layer.extend(s.direct_authentication.dialog(s));
+                shell::notifications::app_toast_layer(s, &mut layer);
+            }
+            // Phones add it above Settings and sign-in recovery, outside the safe area.
+            #[cfg(not(mobile))]
+            s.shell.popup_fallback(s, cx, &mut layer);
+            let body = layout::with_overlays(base, layer);
+            // Android draws the window under its system bars and keyboard: settings::render wraps the
+            // shell and the in-app Settings overlay in safe_area, so measure runs in what those leave.
+            #[cfg(mobile)]
+            let body = body.on_layout_tx(measure);
+            #[cfg(target_arch = "wasm32")]
+            {
+                rune::col()
+                    .full_width()
+                    .full_height()
+                    .children(platform::pairing::required(s).then(|| platform::pairing::view(s)))
+                    .child(body.remaining())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            body
+        },
+        shell::notifications::app_toast_layer,
+    )
     .on_window_focus(shell::notifications::focus_changed)
     .on_hover_change(|s: &mut State, _inside, tx| {
         s.transcript_display.reading_mut().end_wheel_gesture();

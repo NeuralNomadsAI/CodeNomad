@@ -23,12 +23,12 @@ fn open_help_and_sponsor_shortcuts_follow_locale_and_respect_guards() {
     send_key(&mut rt, Key::Function(9), Mods::default());
     assert!(rt.take_url_requests().is_empty());
 
-    // Configured shortcuts open localized help and sponsor pages.
+    // The Brazilian interface uses the English help edition.
     settings::notification_test_config(
         &rt.state,
         json!({
             "settings": {
-                "locale": "en",
+                "locale": "pt-BR",
                 "hotkeyOverrides": {
                     "open-help": [{"key": "f8"}],
                     "open-sponsor": [{"key": "f9"}]

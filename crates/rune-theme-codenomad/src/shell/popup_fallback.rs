@@ -27,7 +27,8 @@ pub fn popup_fallback<S: 'static>(
     )
     .boundary(crate::layout::SAFE_AREA_CONTENT)
     .build(&crate::kit(crate::layout::dark()), &mut menu);
-    layer.extend(menu.into_iter().map(El::raise));
+    // As with a native menu, picking a command leaves the text it acts on selected.
+    layer.extend(menu.into_iter().map(|el| el.keeps_text_selection().raise()));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

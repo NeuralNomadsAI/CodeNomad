@@ -29,7 +29,8 @@ use dispatch::start;
 pub(crate) use forks::Forks;
 pub(crate) use menu::error_overlay;
 pub(super) use menu::{
-    actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus, restore,
+    PartActions, actions_with_id, overlays, part_menu_open, queued_actions, queued_actions_open,
+    resize_queue_focus, restore, touch_input,
 };
 pub(crate) use pruning::refresh_after_session_prune;
 pub(in crate::chat) use pruning::{
@@ -105,6 +106,10 @@ pub(crate) struct Actions {
     boundary_confirmed: bool,
     refresh_boundary: bool,
     retried_boundary: bool,
+    /// The connection was lost since the last read: an undo made then was never announced.
+    unheard: bool,
+    /// Fires when a failed read of the boundary is asked once more.
+    retry: Option<Receiver<()>>,
     read: Option<(
         HistoryFence,
         Receiver<codenomad_client::history::Result<Option<String>>>,

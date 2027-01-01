@@ -414,3 +414,30 @@ fn fold_burst_500_deltas_tracks_exact_bytes_and_timing() {
         elapsed_raw.as_secs_f64() * 1000.0 / ROUNDS as f64,
     );
 }
+
+#[test]
+fn multi_subscriber_fanout_shares_arc_scope_in_tails() {
+    let hub = Hub::default();
+    let sub1 = hub.subscribe();
+    let sub2 = hub.subscribe();
+
+    // Two distinct ordinals share the same session scope without folding, exercising both
+    // initial insertion and in-place tail-index update across subscribers.
+    hub.publish(delta("ses_shared", 0, "a"));
+    hub.publish(delta("ses_shared", 1, "b"));
+
+    let q1 = sub1.queue.lock().unwrap();
+    let q2 = sub2.queue.lock().unwrap();
+    assert_eq!(q1.items.len(), 2);
+    assert_eq!(q2.items.len(), 2);
+    let scope1 = q1.items.front().unwrap().frame.scope.as_ref().unwrap();
+    let scope2 = q2.items.front().unwrap().frame.scope.as_ref().unwrap();
+    assert!(Arc::ptr_eq(scope1, scope2));
+
+    let (k1, idx1) = q1.tails.get_key_value(scope1).unwrap();
+    let (k2, idx2) = q2.tails.get_key_value(scope2).unwrap();
+    assert_eq!(*idx1, 1);
+    assert_eq!(*idx2, 1);
+    assert!(Arc::ptr_eq(k1, scope1), "sub1 tail key must retain first frame Arc<str> without cloning");
+    assert!(Arc::ptr_eq(k2, scope1), "sub2 tail key must share the same Arc<str> allocation");
+}

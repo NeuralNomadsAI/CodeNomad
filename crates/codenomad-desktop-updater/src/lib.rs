@@ -14,6 +14,8 @@ mod free_atom;
 #[cfg(test)]
 mod free_tests;
 mod github;
+#[cfg(test)]
+mod ios_tests;
 mod manifest;
 mod minisign;
 mod stage;
@@ -36,7 +38,7 @@ pub use archive::{
 };
 pub use github::{
     DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DiscoveredRelease,
-    fetch_android_release_candidate, fetch_release_candidate,
+    fetch_android_release_candidate, fetch_ios_release_candidate, fetch_release_candidate,
 };
 pub use manifest::{
     ANDROID_TARGET, GithubRelease, PreviewOrdering, RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX,
@@ -464,5 +466,16 @@ pub async fn download_and_verify(
     info: &UpdateInfo,
     staging_root: &Path,
 ) -> Result<UpdateStageOutcome, UpdateError> {
-    stage::download_and_verify(config, info, staging_root).await
+    stage::download_and_verify(config, info, staging_root, || Ok(())).await
+}
+
+/// As [`download_and_verify`], reporting each nonempty write. An error from the
+/// callback cancels the download and removes the partial file.
+pub async fn download_with_progress(
+    config: &UpdaterConfig,
+    info: &UpdateInfo,
+    staging_root: &Path,
+    progress: impl FnMut() -> Result<(), UpdateError>,
+) -> Result<UpdateStageOutcome, UpdateError> {
+    stage::download_and_verify(config, info, staging_root, progress).await
 }

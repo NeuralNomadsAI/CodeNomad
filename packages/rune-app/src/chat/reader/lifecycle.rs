@@ -1,6 +1,6 @@
 //! Suspend, resume, reconnect, latest, retry and activity transitions.
 
-use super::{ManualProbeWait, Reader, cancel_page, pages, settle_discarded_inbox};
+use super::{ManualProbeWait, Reader, cancel_backfill, cancel_page, pages, settle_discarded_inbox};
 use crate::{
     State,
     chat::reading::{Bookmark, Reading},
@@ -305,6 +305,7 @@ pub(crate) fn reconnecting(s: &mut State, stream_lost: bool) {
     }
 
     pages::fail_pending_page(s);
+    cancel_backfill(s, false);
     s.paging = false;
 }
 
@@ -383,9 +384,13 @@ fn refresh_window_for(s: &mut State, filter_changed: bool) {
     {
         reader.filter_target = Some(Reader::target(&reader.bookmark));
     }
-    cancel_page(s);
-    s.paging = false;
-    s.history_error = false;
+    // A cut request stays on offer: the read drops it if nothing is left on that side.
+    // A new filter reads another view, which that request was not for.
+    if filter_changed || s.transcript_display.timeline.page_retry.is_none() {
+        cancel_page(s);
+        s.paging = false;
+        s.history_error = false;
+    }
 }
 
 pub(crate) fn suspend(s: &mut State) {
@@ -400,6 +405,7 @@ fn suspend_inner(s: &mut State, unbind_pictures: bool) {
     let width = s.tool_diff_preferences.history_width();
     let history_bounds = s.tool_diff_preferences.history_bounds.get();
     cancel_page(s);
+    cancel_backfill(s, false);
     s.history_error = false;
     crate::timeline::suspend(s);
     crate::settings::transcript_filters::close(s);

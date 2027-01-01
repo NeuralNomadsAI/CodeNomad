@@ -103,6 +103,9 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
     assert(cookies.some(c => c.name === '__Host-codenomad_device' && c.secure && c.httpOnly && c.sameSite === 'Lax'))
     assert.equal((await (await get('/api/auth/status')).json()).authenticated, true)
     assert.equal((await get('/api/workspaces')).status, 200)
+    const devices = await get('/api/remote-control/devices')
+    assert.equal(devices.status, 200)
+    assert.equal((await devices.json()).devices.length, 1)
     const pairedEntry={}
     if(fromLink)for(const method of ['GET','HEAD']){
       const response=await entry(method)
@@ -113,7 +116,7 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
       else assert.equal(body.length,0)
       pairedEntry[method]=response.status
     }
-    for (const pathname of ['/login', '/api/remote-control/devices', '/snippets/missing.js']) {
+    for (const pathname of ['/login', '/snippets/missing.js']) {
       assert.equal((await get(pathname)).status, 404, pathname)
     }
     // Files outside the runtime asset list reach the remote router's fallback.

@@ -19,9 +19,7 @@ pub(super) struct RecentCard<'a> {
     pub(super) scope: &'a Rc<()>,
     pub(super) waiting: bool,
     pub(super) busy: bool,
-    pub(super) switch_blocked: bool,
     pub(super) saved_servers: &'a [RemoteServerProfile],
-    pub(super) server_phones: &'a [launcher::device_tabs::Device],
     pub(super) selected_device: Option<&'a launcher::device_tabs::Device>,
     pub(super) browse_folder_label: &'a str,
     pub(super) browse_folder_help: &'a str,
@@ -326,18 +324,7 @@ pub(super) fn recent_card(s: &State, l: &launcher::Launcher, props: RecentCard<'
         } else {
             recent_list(s, l, &props, &recents, &source_prefix, recent_disabled)
         };
-        let body = if !props.server_phones.is_empty()
-            && props.selected_device.is_none()
-            && l.recent_query.text.trim().is_empty()
-        {
-            col()
-                .full_width()
-                .children(remote_err)
-                .children(props.server_phones.iter().map(|device| {
-                    sources::device_row(props.scope, l, props.switch_blocked, device)
-                }))
-                .child(content)
-        } else if let Some(err) = remote_err {
+        let body = if let Some(err) = remote_err {
             col().full_width().child(err).child(content)
         } else {
             content

@@ -512,3 +512,43 @@ async fn capture_enriches_missing_message_and_resources_and_notifies_every_ownin
     server.abort();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn is_record_file_matches_exact_64_lower_hex_json() {
+    let valid = format!("{}.json", "a0".repeat(32));
+    assert!(is_record_file(&valid));
+    for bad in [
+        format!("{}.json", "a".repeat(63)),
+        format!("{}.json", "a".repeat(65)),
+        format!("{}.json", "A".repeat(64)),
+        format!("{}.json", "g".repeat(64)),
+        "a".repeat(64),
+        format!("{}/{}.json", "a".repeat(31), "b".repeat(32)),
+        format!("{valid}\n"),
+    ] {
+        assert!(!is_record_file(&bad), "expected invalid record file: {bad:?}");
+    }
+}
+
+#[test]
+fn text_truncates_at_4096_utf16_units_including_split_surrogate() {
+    assert_eq!(utf16_len("abc"), 3);
+    assert_eq!(utf16_len("😀"), 2);
+
+    let short = "ok 😀";
+    assert_eq!(text(&json!(short)).as_deref(), Some(short));
+
+    let multibyte_fits = "é".repeat(3000);
+    assert!(multibyte_fits.len() > 4096);
+    assert_eq!(text(&json!(multibyte_fits)), Some(multibyte_fits));
+
+    let long_ascii = "x".repeat(5000);
+    assert_eq!(text(&json!(long_ascii)), Some("x".repeat(4096)));
+
+    let whole_pair = format!("{}😀tail", "a".repeat(4094));
+    assert_eq!(text(&json!(whole_pair)), Some(format!("{}😀", "a".repeat(4094))));
+
+    let split_pair = format!("{}😀tail", "a".repeat(4095));
+    let expected = String::from_utf16_lossy(&split_pair.encode_utf16().take(4096).collect::<Vec<_>>());
+    assert_eq!(text(&json!(split_pair)), Some(expected));
+}

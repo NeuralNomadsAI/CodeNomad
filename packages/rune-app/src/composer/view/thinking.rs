@@ -1,3 +1,4 @@
+use super::super::pre_session::{SelectorSource, selector_source};
 use crate::{Phase, State, screen, strings::t};
 use rune::{El, Key, KeyEvent, Tx, col};
 use rune_theme_codenomad::{
@@ -31,12 +32,12 @@ fn short_model_name(label: &str) -> &str {
 }
 
 pub(in crate::composer) fn thinking_variants(
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
 ) -> Vec<(Option<String>, String, Option<serde_json::Value>)> {
     let mut default_entry: Option<(Option<String>, String, Option<serde_json::Value>)> = None;
     let mut named: Vec<(Option<String>, String, Option<serde_json::Value>)> = Vec::new();
-    if let Some((provider_id, model_id)) = agent.current.as_ref().and_then(base_model_key) {
-        for model in &agent.models {
+    if let Some((provider_id, model_id)) = source.current.and_then(base_model_key) {
+        for model in source.models {
             if base_model_key(&model.reference) != Some((provider_id, model_id)) {
                 continue;
             }
@@ -75,10 +76,10 @@ pub(in crate::composer) fn thinking_variants(
 }
 
 pub(in crate::composer) fn active_variant_index(
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
     variants: &[(Option<String>, String, Option<serde_json::Value>)],
 ) -> usize {
-    let current = agent.current.as_ref().and_then(model_variant);
+    let current = source.current.and_then(model_variant);
     variants
         .iter()
         .position(|(variant, _, _)| variant.as_deref() == current)
@@ -90,14 +91,16 @@ pub(crate) fn can_open_thinking_selector(s: &State) -> bool {
 }
 
 pub(in crate::composer) fn thinking_can_open(s: &State) -> bool {
-    matches!(s.phase, Phase::Ready | Phase::Streaming)
-        && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
+    if let Some(agent) = s.agent.as_ref() {
+        return matches!(s.phase, Phase::Ready | Phase::Streaming) && !agent.model_locked();
+    }
+    s.composer.pre_session.can_open(s)
 }
 
 pub(in crate::composer) fn thinking_menu_eligible(s: &State) -> bool {
     thinking_can_open(s)
         && s.composer.agent_picker.is_none()
-        && s.agent.as_ref().is_some_and(|agent| !agent.picker)
+        && !super::super::model_picker::is_open(s)
 }
 
 fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -107,21 +110,26 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.composer.thinking_picker.is_none() && !thinking_can_open(s) {
         return false;
     }
-    let Some(agent) = s.agent.as_ref() else {
+    let Some(source) = selector_source(s) else {
         return false;
     };
-    let variants = thinking_variants(agent);
+    let variants = thinking_variants(source);
     let len = variants.len();
     let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
     match s.composer.thinking_picker {
         None => {
             if matches!(event.key, Key::Enter | Key::Down | Key::Up) || is_space {
                 if !tx.key_repeat() {
-                    let initial = active_variant_index(agent, &variants);
+                    let initial = active_variant_index(source, &variants);
                     s.composer.agent_picker = None;
                     s.composer.thinking_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
                         agent.close_picker();
+                        agent.ensure_models_catalog();
+                    } else if s.no_session_composer_active() {
+                        let wake = s.wake.clone();
+                        s.composer.pre_session.close_picker();
+                        s.composer.pre_session.ensure_models_catalog(wake);
                     }
                 }
                 return true;
@@ -158,10 +166,12 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn apply_thinking(s: &mut State, chosen_ref: Option<serde_json::Value>) {
-    if let Some(reference) = chosen_ref
-        && let Some(agent) = s.agent.as_mut()
-    {
-        agent.choose_model(reference);
+    if let Some(reference) = chosen_ref {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.choose_model(reference);
+        } else if s.no_session_composer_active() {
+            s.composer.pre_session.choose_model(reference);
+        }
     }
 }
 
@@ -175,17 +185,17 @@ fn commit_thinking_variant(s: &mut State, chosen: Option<serde_json::Value>, tx:
     true
 }
 
-fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
+fn current_model_labels(source: SelectorSource<'_>) -> (String, String, String) {
     let locale = crate::strings::locale();
-    let current = agent.current.as_ref();
+    let current = source.current;
     let matched = current.and_then(|cur| {
-        agent
+        source
             .models
             .iter()
             .find(|model| &model.reference == cur)
             .or_else(|| {
                 let key = base_model_key(cur)?;
-                agent
+                source
                     .models
                     .iter()
                     .find(|model| base_model_key(&model.reference) == Some(key))
@@ -199,7 +209,7 @@ fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
                 .and_then(|id| id.as_str())
                 .filter(|id| !id.is_empty())
                 .map(|id| {
-                    if agent.models.is_empty() {
+                    if source.models.is_empty() {
                         id.to_owned()
                     } else {
                         catalogue::format(
@@ -218,7 +228,7 @@ fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
     );
     let aria = match current.and_then(base_model_key) {
         Some((provider, id)) if !provider.is_empty() && !id.is_empty() => {
-            let provider_name = agent
+            let provider_name = source
                 .provider_names
                 .get(provider)
                 .map(String::as_str)
@@ -247,13 +257,13 @@ fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
 
 pub(super) fn model_trigger(
     s: &State,
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
     scope: &Rc<()>,
     locale: &'static str,
     show_prefix: bool,
     compact: bool,
 ) -> El {
-    let (model_value, model_aria, _) = current_model_labels(agent);
+    let (model_value, model_aria, _) = current_model_labels(source);
     let model_prefix = super::super::selectors::prefix_from_template(
         locale,
         "modelSelector.trigger.primary",
@@ -269,7 +279,7 @@ pub(super) fn model_trigger(
             prefix: &model_prefix,
             value: &model_value,
             show_prefix,
-            open: agent.picker,
+            open: source.picker_open,
             disabled: !super::super::model_picker::can_open(s),
             weight: 1.35,
             compact,
@@ -280,15 +290,21 @@ pub(super) fn model_trigger(
             }
             s.composer.agent_picker = None;
             s.composer.thinking_picker = None;
-            if let Some(agent) = s.agent.as_mut() {
+            let open = if let Some(agent) = s.agent.as_mut() {
                 agent.toggle_picker();
-                if agent.picker {
-                    s.composer.model_picker_active = None;
-                    tx.focus("model-search", false);
-                } else {
-                    s.composer.model_picker_active = None;
-                    tx.focus("composer-model-selector", false);
-                }
+                agent.picker
+            } else if s.no_session_composer_active() {
+                let wake = s.wake.clone();
+                s.composer.pre_session.toggle_picker(wake);
+                s.composer.pre_session.picker
+            } else {
+                return;
+            };
+            s.composer.model_picker_active = None;
+            if open {
+                tx.focus("model-search", false);
+            } else {
+                tx.focus("composer-model-selector", false);
             }
         }),
     )
@@ -296,15 +312,14 @@ pub(super) fn model_trigger(
 
 pub(super) fn thinking_trigger(
     s: &State,
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
     scope: &Rc<()>,
     locale: &'static str,
     show_prefix: bool,
     compact: bool,
 ) -> El {
-    let active_variant = agent
+    let active_variant = source
         .current
-        .as_ref()
         .and_then(model_variant)
         .unwrap_or(t("thinkingSelector.variant.default"));
     let thinking_full = catalogue::format(
@@ -316,7 +331,8 @@ pub(super) fn thinking_trigger(
         super::super::selectors::prefix_from_template(locale, "thinkingSelector.label", "variant");
     let thinking_help = crate::settings::with_shortcut_label(s, &thinking_full, "focus-variant");
     let thinking_disabled = !thinking_can_open(s);
-    let thinking_open = s.composer.thinking_picker.is_some() && !thinking_disabled && !agent.picker;
+    let thinking_open =
+        s.composer.thinking_picker.is_some() && !thinking_disabled && !source.picker_open;
     let key_scope = Rc::clone(scope);
     let focus_scope = Rc::clone(scope);
     theme_composer::selector_trigger_with_keys(
@@ -340,11 +356,16 @@ pub(super) fn thinking_trigger(
             }
             if s.composer.thinking_picker.is_some() {
                 s.composer.thinking_picker = None;
-            } else if let Some(agent) = s.agent.as_ref() {
-                let variants = thinking_variants(agent);
-                let initial = active_variant_index(agent, &variants);
+            } else if let Some(source) = selector_source(s) {
+                let variants = thinking_variants(source);
+                let initial = active_variant_index(source, &variants);
                 if let Some(agent) = s.agent.as_mut() {
                     agent.close_picker();
+                    agent.ensure_models_catalog();
+                } else if s.no_session_composer_active() {
+                    let wake = s.wake.clone();
+                    s.composer.pre_session.close_picker();
+                    s.composer.pre_session.ensure_models_catalog(wake);
                 }
                 s.composer.agent_picker = None;
                 s.composer.thinking_picker = Some(initial);
@@ -371,11 +392,11 @@ pub(super) fn thinking_trigger(
 pub(super) fn thinking_overlay(s: &State, scope: &Rc<()>, layer: &mut Vec<El>) {
     if let Some(highlighted) = s.composer.thinking_picker
         && thinking_menu_eligible(s)
-        && let Some(agent) = s.agent.as_ref()
+        && let Some(source) = selector_source(s)
     {
-        let variants = thinking_variants(agent);
+        let variants = thinking_variants(source);
         let locale = crate::strings::locale();
-        let current_variant = agent.current.as_ref().and_then(model_variant);
+        let current_variant = source.current.and_then(model_variant);
         let active = (!variants.is_empty()).then(|| highlighted.min(variants.len() - 1));
         let label = catalogue::format(
             locale,

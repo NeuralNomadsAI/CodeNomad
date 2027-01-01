@@ -95,6 +95,8 @@ pub(crate) struct Reader {
             codenomad_client::backend::HistoryFence,
         )>,
     >,
+    /// Proves the page being dispatched, whose read followed a lost connection.
+    pub(crate) read_proof: Option<Box<(codenomad_client::backend::HistoryFence, String)>>,
     pub(crate) cached_context_avail: Option<u64>,
     selection_suspended: bool,
     bookmark: Bookmark,
@@ -196,6 +198,7 @@ impl Reader {
                 first_draw: None,
                 history_changed: false,
                 snapshot_scope: None,
+                read_proof: None,
                 cached_context_avail: None,
                 selection_suspended: false,
                 bookmark: Bookmark::Latest,
@@ -342,14 +345,10 @@ impl Reader {
     /// The message a place is being restored in, and how far into it. `settling`: the restored
     /// place is still being laid out.
     pub(crate) fn restoring_place(&self, settling: bool) -> Option<(String, f32)> {
-        match &self.bookmark {
-            Bookmark::Message { id, offset }
-                if (self.pending_scroll || settling) && *offset < 0.0 =>
-            {
-                Some((id.clone(), -offset))
-            }
-            _ => None,
-        }
+        self.bookmark
+            .depth()
+            .filter(|_| self.pending_scroll || settling)
+            .map(|(id, depth)| (id.to_owned(), depth))
     }
 
     pub(crate) fn awaits_history_width(&self) -> bool {
@@ -357,12 +356,17 @@ impl Reader {
     }
 }
 
+mod backfill;
 mod lifecycle;
 mod pages;
 mod preview;
 mod reconcile;
 mod sync;
 
+pub(crate) use backfill::{
+    admit_backfill, arm_backfill, cancel_backfill, fail_backfill, install_backfill_older,
+    poll_backfill,
+};
 pub(crate) use lifecycle::{
     follow_sent, invalidate, latest, latest_local, reconnecting, refresh_for_filter_change,
     release_position, resume, retry, suspend,
@@ -391,6 +395,9 @@ mod reconnect_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod backfill_tests;
 
 #[cfg(test)]
 mod resume_tests;

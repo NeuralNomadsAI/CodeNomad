@@ -62,7 +62,11 @@ fn a_proxied_document_tells_the_agent_its_site_address() {
         preview.text(&format!(r#"{{"href":"{content}/b"}}"#)),
         r#"{"href":"http://localhost:3000/b"}"#
     );
-    // A page of this machine or of the wider web is not the saved server's to read.
+    let public = "https://example.org/results?q=1#item";
+    preview.observe(&WebViewEvent::SourceChanged(public.into()));
+    assert!(preview.off_site);
+    preview.confirm_link(public);
+    assert!(preview.observes(public));
     assert!(!preview.off_site);
     preview.observe(&WebViewEvent::SourceChanged("http://127.0.0.1:631/".into()));
     assert!(preview.off_site);
@@ -153,7 +157,7 @@ fn parked_host_with_close_counter(
     closes
 }
 
-fn connected_project_state() -> (State, Backend, String) {
+pub(super) fn connected_project_state() -> (State, Backend, String) {
     let mut s = crate::init();
     let mut l = crate::launcher::Launcher::fixture();
     l.set_fixture_host(crate::platform::LocalHost::fixture(|| {
@@ -181,6 +185,10 @@ fn connected_project_state() -> (State, Backend, String) {
     let tab = super::super::active_tab_key(&s);
     (s, backend, tab)
 }
+
+mod frames;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod press;
 
 #[test]
 fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
@@ -932,65 +940,59 @@ fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
 #[test]
 fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let (mut s, backend) = history_fixture();
-    let mut child = PlatformHost::default();
-    child.document_mut().registration = "child-reg-1".into();
-    child.document_mut().ready = true;
-    child.document_mut().visible = true;
-    child.document_mut().url = "https://child.test/".into();
-    let child_target = child.document().witness();
-    s.preview.platform.popups.push(child);
     let holder = (super::super::active_tab_key(&s), backend.clone());
+    let open = |host: &mut PlatformHost, id: &str| {
+        let mut child = PlatformHost::default();
+        let doc = child.document_mut();
+        doc.registration = id.into();
+        doc.ready = true;
+        doc.visible = true;
+        doc.url = "https://child.test/".into();
+        let witness = doc.witness();
+        host.popups.push(child);
+        witness
+    };
+    let target = |s: &crate::State, id: &str| {
+        route(
+            s,
+            &json!({ "sessionID": backend.session, "target": id }),
+            &holder,
+        )
+    };
+    let gone = Some("Browser preview target changed");
 
-    let routed = route(
-        &s,
-        &json!({ "sessionID": backend.session, "target": child_target }),
-        &holder,
-    );
+    let first = open(&mut s.preview.platform, "child-reg-1");
     assert!(matches!(
-        routed,
+        target(&s, &first),
         Ok((_, View::Popup { floating: false, ref registration }, _)) if registration == "child-reg-1"
     ));
-
-    // Malformed target must never fall back to the owner preview.
-    let malformed = route(
-        &s,
-        &json!({ "sessionID": backend.session, "target": "malformed-without-colon" }),
-        &holder,
-    );
-    assert_eq!(malformed.err(), Some("Browser preview target changed"));
-
-    // Closing the child rejects its target without parent fallback.
+    assert_eq!(target(&s, "malformed-without-colon").err(), gone);
     assert!(s.preview.platform.close_popup("child-reg-1"));
-    let missing = route(
-        &s,
-        &json!({ "sessionID": backend.session, "target": child_target }),
-        &holder,
-    );
-    assert_eq!(missing.err(), Some("Browser preview target changed"));
+    assert_eq!(target(&s, &first).err(), gone);
 
-    // Transitioning to a proxied site clears any existing child windows.
-    let mut second = PlatformHost::default();
-    second.document_mut().registration = "child-reg-2".into();
-    let second_target = second.document().witness();
-    s.preview.platform.popups.push(second);
-    s.preview.platform.set_site(super::super::bridge::Site::new(
+    let second = open(&mut s.preview.platform, "child-reg-2");
+    let site = super::super::bridge::Site::new(
         "http://cap.preview.localhost:4999/previews/tok",
         "http://localhost:3000/",
         "tok",
-    ));
-    assert!(s.preview.platform.popups.is_empty());
-    let proxied_child = route(
-        &s,
-        &json!({ "sessionID": backend.session, "target": second_target }),
-        &holder,
     );
-    assert_eq!(proxied_child.err(), Some("Browser preview target changed"));
+    s.preview.platform.set_site(site.clone());
+    assert!(s.preview.platform.popups.is_empty());
+    assert_eq!(target(&s, &second).err(), gone);
 
-    // Closing the owner clears child windows.
+    // Repeated sync keeps the remote sign-in window alive without granting agent access.
+    let login = open(&mut s.preview.platform, "login");
+    s.preview.platform.set_site(site.clone());
+    assert_eq!(s.preview.platform.popups.len(), 1);
+    let mut confirmed = site.unwrap();
+    confirmed.set_direct("https://public.test/");
+    s.preview.platform.set_site(Some(confirmed));
+    assert_eq!(s.preview.platform.popups.len(), 1);
+    assert_eq!(target(&s, &login).err(), gone);
+
     s.preview.platform.set_site(None);
-    let mut third = PlatformHost::default();
-    third.document_mut().registration = "child-reg-3".into();
-    s.preview.platform.popups.push(third);
+    assert!(s.preview.platform.popups.is_empty());
+    open(&mut s.preview.platform, "child-reg-3");
     s.preview.platform.close();
     assert!(s.preview.platform.popups.is_empty());
 }

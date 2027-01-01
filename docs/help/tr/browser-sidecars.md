@@ -6,11 +6,19 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 1. Konuşmanın başlığında **Web önizlemesini aç** seçeneğini seçin.
 2. **Önizleme URL'si** alanına bir `http` veya `https` adresi girin, sonra **Git** seçeneğini seçin.
-3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini seçin. Aynı adresi yeniden yüklemek için tekrar açın.
+3. Bir bağlantı veya düğme aynı önizlemede başka bir sayfa açarsa önceki sayfaya dönmek için **Geri** seçeneğini kullanın. **Önizlemeyi kapat** sizi konuşmaya döndürür. Önizlemeyi tekrar açtığınızda aynı adres yeniden yüklenir.
 
-Konuşmada tıkladığınız bağlantılar kendi tarayıcınızda açılır. Birini önizlemek için adresini **Önizleme URL'si** alanına kopyalayın. Başka bir sunucudaki projede `localhost` bağlantısı önizlemede açılır.
+Masaüstü uygulamasında **Kayan pencere** ve **Konuşmaya yerleştir** aynı sayfayı yeniden yüklemeden taşır. Pencereyi kapattığınızda önizleme de kapanır. Sayfayı yeniden yüklemeden veya önizlemeyi ya da sekmesini kapatmadan önce göndermediğiniz bilgileri kaydedin.
 
-Önce sayfadaki çalışmanızı kaydedin: önizlemeyi veya sekmesini kapatmak ya da yeniden yüklemek gönderilmemiş girdiyi kaybettirebilir. Masaüstü uygulamasında **Kayan pencere** önizlemeyi kenara alır, **Konuşmaya yerleştir** geri getirir. O pencereyi kapatmak önizlemeyi kapatır.
+CodeNomad Web en son kullandığınız dört önizlemeyi arka planda açık tutar. Daha eski sayfalar, geri döndüğünüzde yeniden yüklenebilir. **Geri** ve **İleri** düğmeleri de geçerli sayfayı yeniden yükleyebilir.
+
+### Bağlantıların nerede açılacağını seçin {#links}
+
+Yüklü uygulamalarda, konuşmadaki bir web veya dosya bağlantısına tıklayınca ya da dokununca bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin. Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. iPhone ve iPad'de bir dosya dışarıda paylaşım menüsüyle açılır.
+
+CodeNomad Web'de web bağlantılarına tıklamayı ve sağ tıklamayı tarayıcı yönetir. Bu ayar burada geçerli değildir.
+
+`localhost` önizlemede projenin bilgisayarını, tarayıcıda kullandığınız cihazı gösterir. Projenin bilgisayarına erişmek için adresi **Önizleme URL'si** alanına yapıştırın.
 
 ### Neyi değiştireceğinizi gösterin {#preview-comments}
 
@@ -29,30 +37,42 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 ### Ayrıntılar ve sınırlar {#preview-details}
 
-- Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
+- Bir CodeNomad bildirimi önizlemeyi gizliyorsa sayfayı tekrar görmek için bildirimi kapatın.
+- Başka bir sunucudaki proje için `localhost`, bağlantı noktası yönlendirilse bile o sunucuyu gösterir. Orada service worker'lar kapalıdır.
+- Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
+- Android, iPhone ve iPad’de oturum açma pencereleri tek tek tam ekran açılır. Pencere açılmadan önce sekme değiştirirseniz animasyonları dursa bile pencere sayfaya yanıt verebilir. Döndüğünüzde hâlâ açıksa pencereyi görürsünüz. Çubukta sitenin adresi, proje sayfalarında ise projenin kendi adresi görünür. Sayfaya dönmek için pencereyi kapatın. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
 - Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.
-- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir. iPhone ve iPad uygulamasında önizleme yoktur: [tarayıcı kullanın](mobile.md#ios-app).
+- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir.
 - Eşleştirilmiş bir cihazdan önizlemeler, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altındaki **Web önizlemeleri** açıkken çalışır. Varsayılan olarak açıktır. Önizlemenin iç adresini gizli tutun. Kapalıyken önizleme bunu belirtir ve **Uzak Erişim** ayarı açar.
 
 ## Ajanlar neler yapabilir {#signins-automation}
 
-Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3000 adresini aç ve kayıt formunu kontrol et." Siz başka yerde çalışırken bile kendi konuşmasının önizlemesini kullanır. Bunun için projenin açık olduğu masaüstü uygulaması ve OpenCode'un tarayıcı araçları (2.6.7 veya sonrası) gerekir.
+Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3000 adresini aç ve kayıt formunu kontrol et." Siz başka yerde çalışırken bile kendi konuşmasının önizlemesini kullanır. Bunun için projenin açık olduğu masaüstü, Android, iPhone veya iPad uygulaması ve OpenCode'un tarayıcı araçları (2.6.7 veya sonrası) gerekir.
 
-| Ajan eylemi | Windows | macOS ve Linux |
-| --- | --- | --- |
-| Sayfa açma, okuma, açılır listeden seçme | Var | Var |
-| Tıklama, yazma, ekran görüntüsü alma | Var | Yok |
-| Konsol ve ağ iletilerini okuma | Var | Yok |
-| Forma dosya ekleme | Var | Yok |
-| JavaScript çalıştırma | Uzak önizlemeler dışında var | Yok |
+| Ajan eylemi | Windows | macOS ve Linux | Android, iPhone ve iPad |
+| --- | --- | --- | --- |
+| Sayfa açma, okuma, açılır listeden seçme | Var | Var | Var |
+| Metin alanlarını doldurma veya temizleme | Var | Var | Var |
+| Önizlemenin geçerli kaydırma konumunda ekran görüntüsünü alma | Var | Var | Var |
+| Tıklama, işaretçiyi üzerine getirme ve kaydırma | Var | Var | Var |
+| Tuşlara basma | Var | Yok | Yok |
+| Konsol ve ağ iletilerini okuma | Var | Yok | Yok |
+| Forma dosya ekleme | Var | Yok | Yok |
+| JavaScript çalıştırma | Uzak sunucunun kendi sayfaları dışında var | Yok | Yok |
 
+- Android, iPhone ve iPad’de tıklama ve kaydırma betikle taklit edilir: yalnızca CSS `:hover` ile açılan menüler kapalı kalır ve bazı sayfalar bu tıklamaları yok sayar. Başka bir siteye ait çerçevelere erişilemez.
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
-- Windows, gizli bir önizlemede bir eylemi reddederse önizlemeyi gösterip yeniden isteyin.
-- Masaüstünde, bir sitenin açılır pencereleri ve ajanın açtığı ek sayfalar, konuşma başına en fazla sekiz olmak üzere kendi pencerelerini alır. Uzak önizlemeler ve SideCar'lar tek görünümde kalır.
+- Geçerli sayfayı ve forma yazdıklarınızı korumak için adres vermeden ajandan önizlemeyi göstermesini isteyin.
+- Ajan tıklarken, sayfayı kaydırırken veya ekran görüntüsü alırken başka bir sekmede yazmaya devam edebilirsiniz. Mac’te CodeNomad’ın üzerinde kayan bir pencereyi açık bırakabilirsiniz. Zaman aşımı olursa yeniden denemeden önce sayfayı kontrol edin. İşlem gerçekleşmiş olabilir.
+- Gizli önizlemedeki animasyonlar ajanın işlemleri arasında duraklayabilir. Kesintisiz izlemek için önizlemeyi ekranda tutun. Telefonda veya tablette başka bir uygulamaya geçmek de önizlemeyi duraklatabilir.
+- Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Başka bir sunucudaki projede bu herkese açık siteler için de geçerlidir. O sunucunun kendi sayfalarında site oturum açma penceresi açabilir, ancak ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.
+- Masaüstünde açılır pencere, yazmanızı kesintiye uğratmadan gizli önizlemeye yanıt verebilir. Hâlâ açık olan pencereleri görmek için önizlemeye dönün.
+- Windows ve Linux’ta bir site ajanın işlemini onaylamanızı isterse ilgili sekmeye dönüp önizlemede yanıt verin.
 - Ajan, son mesajınızın geldiği sekmenin önizlemesini kullanır. Yoksa önünüzdekini, sonra zaten kullandığını, sonra da CodeNomad'i çalıştıran bilgisayardakini tercih eder.
+- Bir sayfayı başka bir bilgisayarda veya telefonda açtırabilirsiniz; örneğin telefonunuzdan yazarken PC'nizde ya da tam tersi. Proje o cihazda CodeNomad'de açık olmalı. Sayfa orada bu konuşmanın önizlemesinde açılır, ekrandaki konuşma değişmez.
 
 ## SideCar kaydedin {#register-sidecar}
 

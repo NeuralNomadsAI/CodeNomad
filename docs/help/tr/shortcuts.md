@@ -76,6 +76,6 @@ Tarayıcı sekmesinde tarayıcı `Mod+N`, `Mod+W` veya `Mod+Shift+N` gibi bazı 
 
 ## Klavye düzenleri ve metin girişi {#layouts-ime}
 
-Rakam ve köşeli ayraç kısayolları tuşun konumuna bağlıdır; bu yüzden AZERTY ve QWERTZ klavyelerde de çalışır. Windows'ta ayarlar düzeninizi ve her tuştaki karakteri gösterir; örneğin Fransız AZERTY'sinde ilk sekme için `Ctrl+&`.
+Rakam ve köşeli ayraç kısayolları tuşun konumuna bağlıdır; bu yüzden AZERTY ve QWERTZ klavyelerde de çalışır. Windows, macOS ve Linux uygulamaları, Chrome ve Edge her tuştaki karakteri gösterir; örneğin Fransız AZERTY'sinde ilk sekme için `Ctrl+&`. Diğerlerinde ABD düzenindeki karakter görünür.
 
 Konuşma odaktayken veya hiçbir şey odakta değilken yazdıklarınız mesaj alanına gider. Bir giriş yöntemiyle karakter oluştururken tuşlar metin yazar.

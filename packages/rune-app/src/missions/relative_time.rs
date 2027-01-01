@@ -92,37 +92,13 @@ fn intl_relative_time(locale: &str, value: i64, unit: Unit) -> Option<String> {
         .and_then(|res| res.as_string())
 }
 
-fn canonical_locale(locale: &str) -> &str {
-    let trimmed = locale.trim();
-    if trimmed.eq_ignore_ascii_case("zh-Hans") {
-        return "zh-Hans";
-    }
-    let base = trimmed.split(['-', '_']).next().unwrap_or(trimmed);
-    if base.eq_ignore_ascii_case("zh") {
-        "zh-Hans"
-    } else if base.eq_ignore_ascii_case("iw") || base.eq_ignore_ascii_case("he") {
-        "he"
-    } else if base.eq_ignore_ascii_case("de") {
-        "de"
-    } else if base.eq_ignore_ascii_case("es") {
-        "es"
-    } else if base.eq_ignore_ascii_case("fr") {
-        "fr"
-    } else if base.eq_ignore_ascii_case("ja") {
-        "ja"
-    } else if base.eq_ignore_ascii_case("ne") {
-        "ne"
-    } else if base.eq_ignore_ascii_case("ru") {
-        "ru"
-    } else if base.eq_ignore_ascii_case("tr") {
-        "tr"
-    } else {
-        "en"
-    }
-}
-
 fn format_relative_cldr(locale: &str, value: i64, unit: Unit) -> String {
-    let loc = canonical_locale(locale);
+    let base = locale.trim().split(['-', '_']).next().unwrap_or_default();
+    let loc = if base.eq_ignore_ascii_case("iw") {
+        "he"
+    } else {
+        rune_theme_codenomad::catalogue::canonical_locale(locale)
+    };
     if matches!(unit, Unit::Second) || value == 0 {
         return format_now(loc).to_owned();
     }
@@ -144,6 +120,7 @@ fn format_now(loc: &str) -> &'static str {
         "he" => "עכשיו",
         "ja" => "今",
         "ne" => "अहिले",
+        "pt-BR" => "agora",
         "ru" => "сейчас",
         "tr" => "şimdi",
         "zh-Hans" => "现在",
@@ -196,6 +173,13 @@ fn format_days(loc: &str, n: u64, past: bool) -> String {
                     "भोलि"
                 }
             }
+            "pt-BR" => {
+                if past {
+                    "ontem"
+                } else {
+                    "amanhã"
+                }
+            }
             "ru" => {
                 if past {
                     "вчера"
@@ -234,6 +218,11 @@ fn format_days(loc: &str, n: u64, past: bool) -> String {
             "fr" => Some(if past { "avant-hier" } else { "après-demain" }),
             "he" => Some(if past { "שלשום" } else { "מחרתיים" }),
             "ja" => Some(if past { "一昨日" } else { "明後日" }),
+            "pt-BR" => Some(if past {
+                "anteontem"
+            } else {
+                "depois de amanhã"
+            }),
             "ne" => Some(if past {
                 "अस्ति"
             } else {
@@ -253,6 +242,7 @@ fn format_days(loc: &str, n: u64, past: bool) -> String {
         }
     }
     match loc {
+        "pt-BR" => portuguese(n, "dia", past),
         "de" => {
             if past {
                 format!("vor {n} Tagen")
@@ -328,8 +318,15 @@ fn format_days(loc: &str, n: u64, past: bool) -> String {
     }
 }
 
+fn portuguese(n: u64, unit: &str, past: bool) -> String {
+    let prefix = if past { "há" } else { "em" };
+    let plural = if n == 1 { "" } else { "s" };
+    format!("{prefix} {n} {unit}{plural}")
+}
+
 fn format_hours(loc: &str, n: u64, past: bool) -> String {
     match loc {
+        "pt-BR" => portuguese(n, "hora", past),
         "de" => {
             let noun = if n == 1 { "Stunde" } else { "Stunden" };
             if past {
@@ -412,6 +409,7 @@ fn format_hours(loc: &str, n: u64, past: bool) -> String {
 
 fn format_minutes(loc: &str, n: u64, past: bool) -> String {
     match loc {
+        "pt-BR" => portuguese(n, "minuto", past),
         "de" => {
             let noun = if n == 1 { "Minute" } else { "Minuten" };
             if past {
@@ -647,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_cldr_auto_phrases_and_plurals_across_all_ten_locales() {
+    fn matches_cldr_auto_phrases_and_plurals_across_all_locales() {
         for (locale, s0, d1, d2, d3, h2, m21) in [
             (
                 "en",
@@ -713,6 +711,15 @@ mod tests {
                 "२१ मिनेट पहिले",
             ),
             (
+                "pt-BR",
+                "agora",
+                "ontem",
+                "anteontem",
+                "há 3 dias",
+                "há 2 horas",
+                "há 21 minutos",
+            ),
+            (
                 "ru",
                 "сейчас",
                 "вчера",
@@ -771,6 +778,10 @@ mod tests {
                 "{locale} m21"
             );
         }
+        assert_eq!(
+            mission_relative_time(NOW + MIN, NOW, "pt-BR", "UTC"),
+            "em 1 minuto"
+        );
         // Future within 7 days and Russian 5-day / Hebrew dual edge cases
         assert_eq!(
             mission_relative_time(NOW + 2 * DAY, NOW, "fr", "UTC"),

@@ -689,3 +689,83 @@ fn selecting_script_tab_closes_customization_popover() {
     assert_eq!(s.panel_scripts.active, None);
     assert!(!s.status_services.customize.popover_open);
 }
+
+#[test]
+fn new_workspace_tab_opens_first_visible_core_tab_and_keeps_explicit_choice() {
+    right_panel_customize::reset();
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    s.workspace = Some(workspace::Ui::new());
+    workspace::opened(&mut s, &project);
+    assert_eq!(effective_active_tab(&s), RightPanelTab::Status);
+
+    right_panel_customize::set_for_test(right_panel_customize::RightPanelCustomization::parse(
+        r#"{"tabOrder":["files","status"]}"#,
+    ));
+    assert_eq!(effective_active_tab(&s), RightPanelTab::Files);
+
+    workspace::set_right_panel_tab(&mut s, RightPanelTab::Status);
+    assert_eq!(effective_active_tab(&s), RightPanelTab::Status);
+    right_panel_customize::reset();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn first_enabled_running_script_activates_until_core_tab_is_selected_or_detached() {
+    right_panel_customize::reset();
+    right_panel_customize::set_for_test(right_panel_customize::RightPanelCustomization::parse(
+        r#"{"tabOrder":["neuralnomads.audit","status","files"]}"#,
+    ));
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    s.workspace = Some(workspace::Ui::new());
+    workspace::opened(&mut s, &project);
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9899/").unwrap();
+    backend.workspace = "ws-1".into();
+    backend.session = "ses-1".into();
+    s.panel_scripts.attach(Some(&backend));
+    let pkg = codenomad_client::panel_scripts::Package {
+        id: "neuralnomads.audit".into(),
+        name: "Audit Panel".into(),
+        version: "0.1.0".into(),
+        api_version: 1,
+        digest: "d1".into(),
+        author: "NeuralNomadsAI".into(),
+        license: "MIT".into(),
+        repository: "https://github.com/NeuralNomadsAI/CodeNomad-Panels".into(),
+        description: String::new(),
+        permissions: vec!["session.context".into()],
+        enabled: true,
+        integration_id: None,
+        plugin_id: None,
+    };
+    let modules = vec![(
+        "init.js".to_owned(),
+        "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('Audit'); } };"
+            .to_owned(),
+    )];
+    s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+
+    sync_default_script(&mut s);
+    assert_eq!(
+        s.panel_scripts.active.as_deref(),
+        Some("neuralnomads.audit")
+    );
+
+    let mut tx = Tx::default();
+    crate::panel_scripts::detach_active(&mut s, &mut tx);
+    sync_default_script(&mut s);
+    assert_eq!(s.panel_scripts.active, None);
+
+    s.panel_scripts.close_detached();
+    select_tab(&mut s, &TabEntry::Core(RightPanelTab::Status), &mut tx);
+    sync_default_script(&mut s);
+    assert_eq!(s.panel_scripts.active, None);
+    assert_eq!(
+        workspace::saved_right_panel_tab(&s),
+        Some(RightPanelTab::Status)
+    );
+    right_panel_customize::reset();
+}

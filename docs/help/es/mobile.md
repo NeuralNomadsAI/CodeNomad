@@ -17,7 +17,7 @@ La aplicación no está en el App Store: se instala con una herramienta de insta
 2. Instálalo con una herramienta como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, repítelo cada 7 días.
 3. Activa el [modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) en el dispositivo, abre la aplicación y [emparéjala](#connect).
 
-Para actualizar, instala el archivo más nuevo del mismo modo.
+Para actualizar, la aplicación comprueba en el canal elegido las versiones más nuevas con este IPA y abre la página de la versión para que instales el archivo más nuevo del mismo modo.
 
 El dictado, la reproducción, la voz en vivo y las [llamadas de voz](direct.md#voice-call) funcionan en las dos aplicaciones.
 
@@ -32,7 +32,7 @@ Para conectarte por tu propia red, usa el [HTTPS directo](remote-control.md#dire
 
 Para usar un navegador como una aplicación, abre CodeNomad por HTTPS y añádelo a la pantalla de inicio. En Safari, usa **Compartir → Añadir a pantalla de inicio**. Si el acceso directo pide emparejar, hazlo desde él.
 
-Así es también como se reciben los [avisos en el teléfono](settings.md#notifications): desde la aplicación web instalada o un navegador compatible, por HTTPS, en un dispositivo emparejado. Los avisos nunca muestran el texto de los mensajes. La aplicación de Android no los tiene.
+Así es también como se reciben los [avisos en el teléfono](settings.md#notifications): desde la aplicación web instalada o un navegador compatible, por HTTPS, en un dispositivo emparejado. Los avisos nunca muestran el texto de los mensajes. Las aplicaciones de Android e iOS solo avisan mientras están conectadas.
 
 ### Contexto seguro y certificados {#secure-context}
 
@@ -42,6 +42,7 @@ Un navegador necesita HTTPS de confianza, que coincida con el nombre o la direcc
 
 - **Panel izquierdo** y **Panel derecho** abren la navegación y las herramientas sobre la conversación, de uno en uno.
 - Las acciones que no caben pasan a menús.
+- En teléfonos, tabletas en vertical y pantallas estrechas, las pestañas de proyecto pasan a un selector desplegable arriba, conservando **+** y las acciones de pestaña.
 - Enviar no vuelve a abrir el teclado en pantalla. Toca el campo de mensaje para escribir de nuevo.
 - Mientras un agente trabaja, [**Más acciones**](conversations.md#follow-ups) te permite poner tu mensaje en cola o intervenir.
 
@@ -49,11 +50,11 @@ Un navegador necesita HTTPS de confianza, que coincida con el nombre o la direcc
 
 | | Aplicación de Android | Aplicación para iPhone y iPad | Navegador móvil |
 | --- | --- | --- | --- |
-| [Vista previa web](browser-sidecars.md#session-browser) | Sí | No, usa un navegador | Sí, con límites |
-| Dictado | Proveedor o **Sistema** | Proveedor | Proveedor, por HTTPS |
+| [Vista previa web](browser-sidecars.md#session-browser) | Sí | Sí | Sí, con límites |
+| Dictado | Proveedor o **Sistema** | Proveedor | Proveedor o **Sistema**, por HTTPS |
 | Notificaciones | Solo en la aplicación | En la aplicación | Avisos en el teléfono posibles |
 
-- Nada funciona sin conexión: mantén el equipo [activo](settings.md#keep-computer-awake) y CodeNomad en ejecución. Puedes cerrar su ventana. [Salir por completo](desktop.md#windows-tabs) corta el acceso.
+- Nada funciona sin conexión: mantén el equipo [activo](settings.md#keep-computer-awake) y CodeNomad en ejecución. Puedes cerrar su ventana. [Detener el servidor](desktop.md#windows-tabs) corta el acceso.
 - Los archivos que adjuntas salen del teléfono. Los archivos del proyecto se leen en el equipo.
-- Una pestaña del navegador recupera sus proyectos y borradores al recargarse. Una pestaña nueva empieza vacía.
+- Con **Restaurar el estado anterior** activado, al recargar la misma pestaña del navegador recuperas tus proyectos, borradores y posiciones de lectura. Una pestaña nueva empieza vacía.
 - Si se pierde la conexión, comprueba si una acción se realizó antes de repetirla.

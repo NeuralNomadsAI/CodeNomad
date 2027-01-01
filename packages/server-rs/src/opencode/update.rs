@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{Shared, shared::fastify};
 
-const RECOMMENDED_VERSION: &str = "2.6.7";
+const RECOMMENDED_VERSION: &str = "2.7.0";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One bounded `execFile`: exit status, spawn or timeout error (`missing` for ENOENT) and output.
@@ -64,12 +64,41 @@ struct Probe {
     error: Option<String>,
     missing: bool,
 }
+fn first_non_empty_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
+fn normalize_reported_version(reported: &str) -> &str {
+    let rest = if reported.as_bytes().get(..8).is_some_and(|p| p.eq_ignore_ascii_case(b"opencode")) {
+        let after_name = reported[8..].strip_prefix('2').unwrap_or(&reported[8..]);
+        let trimmed = after_name.trim_start_matches(char::is_whitespace);
+        if trimmed.len() < after_name.len() { trimmed } else { reported }
+    } else {
+        reported
+    };
+    if let Some(after_v) = rest.strip_prefix(['v', 'V']) {
+        let digits = after_v.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && after_v.as_bytes().get(digits) == Some(&b'.') {
+            return after_v;
+        }
+    }
+    rest
+}
+
+fn is_service_namespace_prefix(first: &str, second: &str) -> bool {
+    (first.eq_ignore_ascii_case("opencode") || first.eq_ignore_ascii_case("opencode2"))
+        && second.eq_ignore_ascii_case("service")
+}
+
+fn is_ascii_digits(part: &str) -> bool {
+    !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn parse_version(run: &Run) -> Probe {
     let failed = |error: String, missing| Probe { valid: false, version: None, error: Some(error), missing };
     if let Some(error) = &run.error {
         return failed(error.clone(), run.missing);
     }
-    let line = |text: &str| text.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned);
     if run.status != Some(0) {
         let code = run.status.map_or("null".into(), |c| c.to_string());
         let detail =
@@ -79,14 +108,9 @@ fn parse_version(run: &Run) -> Probe {
             false,
         );
     }
-    static PREFIX: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^opencode2?\s+").unwrap());
-    static V: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^v([0-9]+\.)").unwrap());
-    let version = line(&run.stdout).or_else(|| line(&run.stderr)).map(|reported| {
-        let version = PREFIX.replace(&reported, "").into_owned();
-        V.replace(&version, "$1").into_owned()
-    });
+    let version = first_non_empty_line(&run.stdout)
+        .or_else(|| first_non_empty_line(&run.stderr))
+        .map(|reported| normalize_reported_version(reported).to_owned());
     Probe { valid: true, version, error: None, missing: false }
 }
 
@@ -94,22 +118,25 @@ fn parse_version(run: &Run) -> Probe {
 fn service_help(stdout: &str, stderr: &str) -> bool {
     let output = daemon::help_output(stdout, stderr);
     let lines: Vec<&str> = output.lines().collect();
-    let words = |l: &str| l.split_whitespace().map(str::to_ascii_lowercase).collect::<Vec<_>>();
-    let namespace = |l: &&str| matches!(words(l).as_slice(), [cli, service, ..] if (cli == "opencode" || cli == "opencode2") && service == "service");
     let header = |l: &&str| l.trim().eq_ignore_ascii_case("SUBCOMMANDS") || l.trim().eq_ignore_ascii_case("Commands:");
     let Some(start) = lines.iter().position(header) else { return false };
-    let section: Vec<&str> = lines[start + 1..].iter().copied().take_while(|l| !header(l)).collect();
+    let end = lines[start + 1..].iter().position(header).unwrap_or(lines.len() - start - 1);
+    let section = &lines[start + 1..][..end];
+    let has_namespace = lines.iter().any(|l| {
+        let mut words = l.split_whitespace();
+        matches!((words.next(), words.next()), (Some(cli), Some(service)) if is_service_namespace_prefix(cli, service))
+    });
     let listed = |command: &str| {
         section.iter().any(|l| {
-            let words = words(l);
-            let rest = match words.as_slice() {
-                [cli, service, rest @ ..] if (cli == "opencode" || cli == "opencode2") && service == "service" => rest,
-                rest => rest,
+            let mut words = l.split_whitespace();
+            let first = match (words.next(), words.next()) {
+                (Some(cli), Some(service)) if is_service_namespace_prefix(cli, service) => words.next(),
+                (first, _) => first,
             };
-            rest.first().is_some_and(|w| w == command)
+            first.is_some_and(|w| w.eq_ignore_ascii_case(command))
         })
     };
-    lines.iter().any(namespace) && ["start", "status", "get"].iter().all(|c| listed(c))
+    has_namespace && ["start", "status", "get"].iter().all(|c| listed(c))
 }
 
 /// `probeOpenCodeBinary`: a version, then a V2 `service` command, neither starting a daemon.
@@ -163,9 +190,15 @@ pub async fn validate(headers: HeaderMap, bytes: Bytes) -> Response {
 
 /// `^\d+\.\d+\.\d+$` or a historical V2 beta: versions this server can order.
 fn comparable(version: &str) -> bool {
-    static PATTERN: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:[0-9]+\.[0-9]+\.[0-9]+|0\.0\.0-beta-[0-9]+)$").unwrap());
-    PATTERN.is_match(version)
+    if let Some(beta) = version.strip_prefix("0.0.0-beta-") {
+        return is_ascii_digits(beta);
+    }
+    let mut parts = version.split('.');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), Some(patch), None)
+            if is_ascii_digits(major) && is_ascii_digits(minor) && is_ascii_digits(patch)
+    )
 }
 /// `compareOpenCodeVersionStrings` for comparable versions (betas by number, releases by number).
 fn compare(left: &str, right: &str) -> Ordering {
@@ -174,10 +207,13 @@ fn compare(left: &str, right: &str) -> Ordering {
         return l.cmp(&r);
     }
     let parts = |v: &str| {
-        let core = v.trim().trim_start_matches(['v', 'V']).split('-').next().unwrap_or("").to_owned();
+        let core = v.trim().trim_start_matches(['v', 'V']).split('-').next().unwrap_or("");
         let number = |s: Option<&str>| {
-            s.and_then(|s| s.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u64>().ok())
-                .unwrap_or(0)
+            s.and_then(|s| {
+                let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+                s[..digits].parse::<u64>().ok()
+            })
+            .unwrap_or(0)
         };
         let mut it = core.split('.');
         ([number(it.next()), number(it.next()), number(it.next())], v.contains('-'))
@@ -396,6 +432,11 @@ mod tests {
     #[test]
     fn versions_parse_and_order_like_the_reference() {
         assert_eq!(parse_version(&ran(0, "\n opencode 2.4.2\n", "")).version.as_deref(), Some("2.4.2"));
+        assert_eq!(parse_version(&ran(0, "OpenCode2  V2.7.0", "")).version.as_deref(), Some("2.7.0"));
+        assert_eq!(parse_version(&ran(0, "opencode2.7.0", "")).version.as_deref(), Some("opencode2.7.0"));
+        assert_eq!(parse_version(&ran(0, "v12", "")).version.as_deref(), Some("v12"));
+        assert_eq!(parse_version(&ran(0, "version 1.0", "")).version.as_deref(), Some("version 1.0"));
+        assert_eq!(parse_version(&ran(0, "v.1", "")).version.as_deref(), Some("v.1"));
         assert_eq!(parse_version(&ran(0, "", "v2.5.0+build.1")).version.as_deref(), Some("2.5.0+build.1"));
         assert_eq!(parse_version(&ran(0, "custom-label", "")).version.as_deref(), Some("custom-label"));
         assert!(parse_version(&ran(0, "", "")).valid && parse_version(&ran(0, "", "")).version.is_none());
@@ -404,7 +445,17 @@ mod tests {
         assert_eq!(compare("2.10.0", "2.9.9"), Ordering::Greater);
         assert_eq!(compare("0.0.0-beta-9", "0.0.0-beta-10"), Ordering::Less);
         assert_eq!(compare("2.4.2", "2.4.2"), Ordering::Equal);
-        assert!(comparable("0.0.0-beta-3") && comparable("2.4.2") && !comparable("2.4.2+x") && !comparable("unknown"));
+        assert!(
+            comparable("0.0.0-beta-3")
+                && comparable("2.4.2")
+                && !comparable("2.4.2+x")
+                && !comparable("unknown")
+                && !comparable("0.0.0-beta-")
+                && !comparable("2.4.2\n")
+                && !comparable("2.4")
+                && !comparable("2.4.2.1")
+                && !comparable("2..2")
+        );
     }
 
     #[test]

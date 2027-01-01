@@ -76,27 +76,34 @@ pub(super) async fn discover(
     else {
         return Ok(FreeDiscovery::Miss);
     };
+    let current =
+        Version::parse(current_version).map_err(|_| format!("invalid installed version '{current_version}'"))?;
+    if !candidate_version.cmp_precedence(&current).is_gt() {
+        return Ok(FreeDiscovery::Decided(None));
+    }
     let Ok(manifest_url) = release_asset_url(origin.as_str(), owner, repo, &tag, MANIFEST_NAME) else {
         return Ok(FreeDiscovery::Miss);
     };
-    if !free.probe_url(&manifest_url).await {
+    let Some(last_modified) = free.probe_url_last_modified(&manifest_url).await else {
         return Ok(FreeDiscovery::Miss);
+    };
+    if let Some(built_at) = preview_commit_time(current_version) {
+        let Some(modified_at) = last_modified else {
+            return Ok(FreeDiscovery::Miss);
+        };
+        if modified_at < built_at {
+            return Ok(FreeDiscovery::Decided(None));
+        }
     }
-    let current =
-        Version::parse(current_version).map_err(|_| format!("invalid installed version '{current_version}'"))?;
-    if candidate_version.cmp_precedence(&current).is_gt() {
-        Ok(FreeDiscovery::Decided(Some(ReleaseRecord {
-            tag_name: tag,
-            draft: false,
-            prerelease: false,
-            // The stable gate never consults timestamps and the record flows straight into
-            // the unchanged manifest download/verify tail, so no publication time is needed.
-            published_at: None,
-            assets: vec![MANIFEST_NAME.into()],
-        })))
-    } else {
-        Ok(FreeDiscovery::Decided(None))
-    }
+    Ok(FreeDiscovery::Decided(Some(ReleaseRecord {
+        tag_name: tag,
+        draft: false,
+        prerelease: false,
+        // The stable gate never consults timestamps and the record flows straight into
+        // the unchanged manifest download/verify tail, so no publication time is needed.
+        published_at: None,
+        assets: vec![MANIFEST_NAME.into()],
+    })))
 }
 
 /// Free origin derived from the API base (spec rule): `https://github.com` when the API
@@ -335,11 +342,11 @@ pub(super) fn select_candidate_with_installed<'a>(
         {
             return if next_at > inst_at { Ok(Some(newest)) } else { Ok(None) };
         }
-        if let (Some(built_at), Some(next_at)) = (preview_commit_time(current_version), newest.published_utc())
-            && next_at < built_at
-        {
-            return Ok(None);
-        }
+    }
+    if let (Some(built_at), Some(next_at)) = (preview_commit_time(current_version), newest.published_utc())
+        && next_at < built_at
+    {
+        return Ok(None);
     }
 
     if next.cmp_precedence(&current).is_gt() { Ok(Some(newest)) } else { Ok(None) }

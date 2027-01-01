@@ -10,6 +10,7 @@ pub mod linked;
 pub mod ownership;
 mod proof;
 mod proof_batch;
+mod proof_targeted;
 mod subfolder;
 
 pub(crate) use inventory::{Physical, ScopeRoot, emit_git_changed, scope_root};
@@ -19,6 +20,7 @@ pub(crate) use proof::{
     owns_proof_registered_first_with_local,
 };
 pub(crate) use proof_batch::{SessionListBatchError, verify_session_list_batch};
+pub(crate) use proof_targeted::{owns_registered_checkout, verify_project_sandboxes};
 pub(crate) use subfolder::{conversation_proof, plain_subfolder, settle_location};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
@@ -224,81 +226,36 @@ pub(crate) async fn native_project_with_git_status(
     if !crate::opencode_wire::valid_id(project) || project == "global" {
         return NativeProjectStatus::FreshForeign;
     }
-    let hit = match crate::diagnostics::suppress(inventory::http_read(app, workspace, inventory::ReadMode::Validated))
-        .await
-    {
-        Ok(hit) => hit,
-        Err(_) => return NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
-    };
-    let check_live = |cat: &std::sync::Arc<linked::Catalogue>, path: &std::path::Path| {
-        let cat = std::sync::Arc::clone(cat);
-        let path = path.to_path_buf();
-        tokio::task::spawn_blocking(move || cat.root_live_for(&path))
-    };
-    match hit.snapshot {
-        inventory::HttpSnapshot::Git(cat) => {
-            let live = !hit.from_cache || check_live(&cat, &workspace.path).await.unwrap_or(false);
-            if live {
-                if cat.project == project {
-                    return if hit.git_probed == Some(true) {
-                        NativeProjectStatus::FreshMatched
-                    } else {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(true) }
-                    };
-                }
-                if !hit.from_cache || hit.refreshed_on_miss {
-                    return if hit.git_probed == Some(true) {
-                        NativeProjectStatus::FreshForeign
-                    } else {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-                    };
+    if let Some(snapshot) = inventory::warm_http_snapshot(app, workspace) {
+        match snapshot {
+            inventory::HttpSnapshot::Git(cat) => {
+                let opened = workspace.path.clone();
+                let cat_check = std::sync::Arc::clone(&cat);
+                if tokio::task::spawn_blocking(move || cat_check.root_live_for(&opened)).await.unwrap_or(false) {
+                    return NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(cat.project == project) };
                 }
             }
-            let retry_mode =
-                if live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-            let refreshed = match crate::diagnostics::suppress(inventory::http_read(app, workspace, retry_mode)).await {
-                Ok(res) => res,
-                Err(_) => return NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
-            };
-            match refreshed.snapshot {
-                inventory::HttpSnapshot::Git(c) => {
-                    let matched = c.project == project;
-                    if refreshed.git_probed == Some(true) {
-                        if matched { NativeProjectStatus::FreshMatched } else { NativeProjectStatus::FreshForeign }
-                    } else {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(matched) }
-                    }
-                }
-                inventory::HttpSnapshot::MissingGit => {
-                    if refreshed.git_probed == Some(false) {
-                        NativeProjectStatus::FreshMissingGit
-                    } else {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-                    }
-                }
-                inventory::HttpSnapshot::NonGit => {
-                    if refreshed.git_probed == Some(true) {
-                        NativeProjectStatus::FreshForeign
-                    } else {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-                    }
-                }
+            inventory::HttpSnapshot::NonGit | inventory::HttpSnapshot::MissingGit => {
+                return NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) };
             }
         }
-        inventory::HttpSnapshot::MissingGit => {
-            if hit.git_probed == Some(false) {
-                NativeProjectStatus::FreshMissingGit
+    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let Ok(endpoint) = app.native.acquire(deadline).await else {
+        return NativeProjectStatus::NeedsHostGitProbe { cached_match: None };
+    };
+    match crate::diagnostics::suppress(inventory::scope_root(app, workspace, &endpoint, deadline)).await {
+        Ok(ScopeRoot::Git { project: root_project, .. }) => {
+            if root_project == project {
+                NativeProjectStatus::FreshMatched
             } else {
-                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-            }
-        }
-        inventory::HttpSnapshot::NonGit => {
-            if hit.git_probed == Some(true) {
                 NativeProjectStatus::FreshForeign
-            } else {
-                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
             }
         }
+        Ok(ScopeRoot::NonGit) => NativeProjectStatus::FreshForeign,
+        Ok(ScopeRoot::MissingGit) => NativeProjectStatus::FreshMissingGit,
+        Ok(ScopeRoot::FallbackNonGit) => NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) },
+        Err(()) => NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
     }
 }
 
@@ -424,7 +381,7 @@ pub async fn event_ownership_resolved(
 #[derive(Clone)]
 pub struct VerifiedPlacement {
     pub slug: String,
-    tree: Option<linked::Tree>,
+    tree: Option<Box<linked::Tree>>,
     /// A read recognised the opened folder: `owns_now` accepts any spelling of it.
     any_spelling: bool,
     /// The folder inside the checkout that a read proved, below its project folder.
@@ -432,7 +389,7 @@ pub struct VerifiedPlacement {
 }
 
 impl VerifiedPlacement {
-    pub(super) fn with_tree(tree: linked::Tree) -> Self {
+    pub(super) fn with_tree(tree: Box<linked::Tree>) -> Self {
         Self { slug: tree.slug.clone(), tree: Some(tree), any_spelling: false, folder: None }
     }
 
@@ -462,10 +419,6 @@ impl VerifiedPlacement {
 /// Owned session location with its list slug (TS `resolveLocationPlacement`).
 /// `Err(true)` only when a fresh read proves another owner; an unreadable
 /// path or inventory is `Err(false)`, which denies without claiming departure.
-pub async fn placement(app: &App, w: &Workspace, location: &serde_json::Value) -> Result<String, bool> {
-    placement_verified(app, w, location).await.map(|p| p.slug)
-}
-
 pub async fn placement_verified(
     app: &App,
     w: &Workspace,
@@ -534,7 +487,13 @@ pub(crate) async fn placement_for(
         None
     };
     if let Some(tree) = owned {
-        return Ok(VerifiedPlacement::with_tree(tree));
+        return Ok(VerifiedPlacement::with_tree(Box::new(tree)));
+    }
+    // A Git configuration include can leave the filesystem check undecided.
+    // After a successful inventory miss, only two distinct repositories prove a nested move.
+    if read && path.starts_with(&w.path) && path.starts_with(&app.scope) {
+        let (source, target) = tokio::join!(ownership::common_directory(&w.path), ownership::common_directory(&path));
+        return Err(matches!((source, target), (Some(a), Some(b)) if a != b));
     }
     // Reads already admitted the folders inside a checkout; writes stay closed to
     // them, and a non-Git folder fails rather than refuses.
@@ -577,23 +536,25 @@ async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<
     let Some(cat) = hit.snapshot.catalogue() else {
         return Err(());
     };
-    let (found, root_live) = {
+    let (found, root_live, admin_changed) = {
         let cat = std::sync::Arc::clone(&cat);
         let dir = directory.to_owned();
         let opened = w.path.clone();
         let check_root = hit.from_cache;
+        let check_admin = hit.from_cache && hit.refreshed_on_miss;
         tokio::task::spawn_blocking(move || {
             let live = !check_root || cat.root_live_for(&opened);
             let tree = if live { cat.by_directory(&dir).cloned() } else { None };
-            (tree, live)
+            let admin_changed = check_admin && live && tree.is_none() && cat.worktrees_admin_changed();
+            (tree, live, admin_changed)
         })
         .await
-        .unwrap_or((None, false))
+        .unwrap_or((None, false, false))
     };
     if found.is_some() {
         return Ok(found);
     }
-    if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
+    if hit.from_cache && (!root_live || !hit.refreshed_on_miss || admin_changed) {
         let retry_mode =
             if root_live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
         let fresh =

@@ -201,6 +201,7 @@ async fn try_validated_media_attempt(
     if !root_live {
         return Ok(ValidatedOutcome::Refresh(inventory::ReadMode::Fresh));
     }
+    let cat_check = Arc::clone(&catalogue);
     let proof = catalogue_proof_live_async(catalogue, req.path.to_path_buf(), req.external, None, slot).await;
     if !req.is_current() {
         return Err(native_error());
@@ -208,7 +209,12 @@ async fn try_validated_media_attempt(
     if !authority.current(req.app) {
         return Ok(ValidatedOutcome::RetryAttempt);
     }
-    if proof.is_some() || !hit.from_cache || hit.refreshed_on_miss {
+    let admin_changed = if proof.is_none() && hit.from_cache && hit.refreshed_on_miss {
+        tokio::task::spawn_blocking(move || cat_check.worktrees_admin_changed()).await.unwrap_or(false)
+    } else {
+        false
+    };
+    if proof.is_some() || !hit.from_cache || (hit.refreshed_on_miss && !admin_changed) {
         return Ok(ValidatedOutcome::Resolved(bind_authority(authority, proof)));
     }
     Ok(ValidatedOutcome::Refresh(inventory::ReadMode::RefreshOnMiss(hit.generation)))
@@ -303,7 +309,7 @@ pub(crate) fn refresh_after_read(
     endpoint: &Arc<crate::opencode_wire::Endpoint>,
     directory: &str,
 ) {
-    if inventory::is_http_inventory_warm(app, workspace.id) {
+    if inventory::warm_http_snapshot(app, workspace).is_some() {
         return;
     }
     let Some(claim) = inventory::ReadProof::claim(app, workspace.id) else {

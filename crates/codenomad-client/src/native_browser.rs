@@ -1,4 +1,4 @@
-//! Native desktop requests to the managed local server, using its authenticated connection.
+//! Requests of a window that holds browsers to its server, over its authenticated connection.
 use std::time::Duration;
 
 use serde_json::json;
@@ -7,11 +7,24 @@ use crate::{backend::Backend, history::Result};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The hold's address on the local server, or behind its relay for a saved server.
+/// A paired connection can reach another computer through a loopback port forward.
+pub fn remote(backend: &Backend) -> bool {
+    backend.client.relayed()
+        || backend.client.is_paired_device()
+        || !crate::http::is_loopback_http_url(&backend.base)
+}
+
+/// The hold's address on the local server, behind its relay for a saved server, or on the server
+/// a phone reaches directly over HTTPS.
 fn endpoint(backend: &Backend, hold_id: &str) -> Result<String> {
     let url = reqwest::Url::parse(&backend.base)?;
-    if url.scheme() != "http"
-        || !matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+    let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
+    let supported = match url.scheme() {
+        "http" => loopback,
+        "https" => !loopback || remote(backend),
+        _ => false,
+    };
+    if !supported
         || !(url.path() == "/" || backend.client.relayed() && url.path().ends_with('/'))
         || url.query().is_some()
         || url.fragment().is_some()
@@ -41,23 +54,38 @@ async fn no_content(request: crate::http::RequestBuilder) -> Result<()> {
     Ok(())
 }
 
+/// `window_instance` and `computer` name the holding window, as `developer.targets` does, and `tab` its project tab.
 pub async fn hold_native_browser(
     backend: &Backend,
     hold_id: &str,
     idle: bool,
     has_preview: bool,
+    window_instance: Option<&str>,
+    computer: Option<&str>,
+    tab: Option<&str>,
 ) -> Result<()> {
+    let mut body = json!({
+        "workspaceId": backend.workspace,
+        "sessionId": backend.session,
+        "idle": idle,
+        "hasPreview": has_preview,
+    });
+    let named = [
+        ("windowInstance", window_instance),
+        ("computer", computer),
+        ("tab", tab),
+    ];
+    for (key, value) in named {
+        if let Some(value) = value {
+            body[key] = value.into();
+        }
+    }
     no_content(
         backend
             .client
             .put(endpoint(backend, hold_id)?)
             .header("x-codenomad-preview-channel", "1")
-            .json(&json!({
-                "workspaceId": backend.workspace,
-                "sessionId": backend.session,
-                "idle": idle,
-                "hasPreview": has_preview,
-            })),
+            .json(&body),
     )
     .await
 }
@@ -151,7 +179,7 @@ mod tests {
                 if method == "PUT" {
                     assert_eq!(
                         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true})
+                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true,"windowInstance":"win-1","tab":"tab-0"})
                     );
                 } else {
                     assert!(bytes.is_empty());
@@ -167,20 +195,44 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-                hold_native_browser(&backend, &id, false, true)
-                    .await
-                    .unwrap();
-                hold_native_browser(&backend, &id, false, true)
-                    .await
-                    .unwrap();
+                hold_native_browser(
+                    &backend,
+                    &id,
+                    false,
+                    true,
+                    Some("win-1"),
+                    None,
+                    Some("tab-0"),
+                )
+                .await
+                .unwrap();
+                hold_native_browser(
+                    &backend,
+                    &id,
+                    false,
+                    true,
+                    Some("win-1"),
+                    None,
+                    Some("tab-0"),
+                )
+                .await
+                .unwrap();
                 release_native_browser(&backend, &id).await.unwrap();
                 backend.base = "https://127.0.0.1:9/".into();
                 assert!(
-                    hold_native_browser(&backend, &id, false, true)
-                        .await
-                        .unwrap_err()
-                        .to_string()
-                        .contains("local desktop")
+                    hold_native_browser(
+                        &backend,
+                        &id,
+                        false,
+                        true,
+                        Some("win-1"),
+                        None,
+                        Some("tab-0")
+                    )
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("local desktop")
                 );
                 backend.base = "http://127.0.0.1:9/proxy/".into();
                 assert!(
@@ -195,6 +247,37 @@ mod tests {
     }
 
     #[test]
+    fn a_paired_server_keeps_https_through_a_loopback_forward() {
+        let id = crate::http::random_uuid_v4().unwrap();
+        for base in [
+            "https://127.0.0.1:9898/",
+            "https://localhost:9898/",
+            "https://[::1]:9898/",
+        ] {
+            let paired = Backend::connect_with_device_cookie(base, "paired-device").unwrap();
+            assert!(remote(&paired));
+            assert_eq!(
+                endpoint(&paired, &id).unwrap(),
+                format!("{base}api/native-browser/holds/{id}")
+            );
+        }
+        let local = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        assert!(!remote(&local));
+    }
+
+    #[test]
+    fn a_direct_https_server_is_held_and_plain_http_elsewhere_is_not() {
+        let mut backend = Backend::unauthenticated("https://desk.example:9898/").unwrap();
+        let id = crate::http::random_uuid_v4().unwrap();
+        assert_eq!(
+            endpoint(&backend, &id).unwrap(),
+            format!("https://desk.example:9898/api/native-browser/holds/{id}")
+        );
+        backend.base = "http://desk.example:9898/".into();
+        assert!(endpoint(&backend, &id).is_err());
+    }
+
+    #[test]
     fn a_saved_server_is_held_behind_the_local_relay() {
         let host = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
         let base = format!("{}api/backends/a/", host.base);
@@ -205,6 +288,7 @@ mod tests {
             ..host
         };
         let id = crate::http::random_uuid_v4().unwrap();
+        assert!(remote(&relayed));
         assert_eq!(
             endpoint(&relayed, &id).unwrap(),
             format!("{base}api/native-browser/holds/{id}")

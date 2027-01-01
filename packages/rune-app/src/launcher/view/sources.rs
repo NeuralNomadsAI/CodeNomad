@@ -16,7 +16,9 @@ pub(super) struct BrowseCard<'a> {
     pub(super) switch_blocked: bool,
     pub(super) sidecars_supported: bool,
     pub(super) saved_servers: &'a [RemoteServerProfile],
+    pub(super) selected_server: Option<usize>,
     pub(super) phones: &'a [launcher::device_tabs::Device],
+    pub(super) server_phones: &'a [launcher::device_tabs::Device],
     pub(super) selected_device: Option<&'a launcher::device_tabs::Device>,
     pub(super) browse_folder_label: &'a str,
     pub(super) browse_folder_help: &'a str,
@@ -119,24 +121,26 @@ fn select_server(s: &mut State, profile: &RemoteServerProfile, browse: bool, tx:
     }
 }
 
-pub(super) fn device_row(
-    scope: &Rc<()>,
+fn device_row(
+    props: &BrowseCard<'_>,
     l: &launcher::Launcher,
-    switch_blocked: bool,
     device: &launcher::device_tabs::Device,
 ) -> El {
     let id = device.id.clone();
     let home = device.home;
+    let current = props
+        .selected_device
+        .is_some_and(|selected| selected.id == id && selected.home == home);
     theme::source_row(
         &format!("launcher-device-{id}"),
         device_icon(device),
         &device.label,
         None,
         None,
-        launcher::device_tabs::source(l) == id,
+        current,
         None,
-        switch_blocked || l.project.is_some(),
-        switch_action(scope, l, move |s, tx| {
+        props.switch_blocked || l.project.is_some(),
+        switch_action(props.scope, l, move |s, tx| {
             let Some(l) = s.screen.launcher() else { return };
             if !launcher::device_tabs::devices(s, l)
                 .iter()
@@ -163,7 +167,7 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
     let (local_icon, local_label) = local_source_display(l);
     let (browse_count, browse_body) = {
         let count = Some(recent::format_item_count(
-            1 + props.saved_servers.len() + props.phones.len(),
+            1 + props.phones.len() + props.saved_servers.len() + props.server_phones.len(),
         ));
         let local_selected = remote.is_none() && props.selected_device.is_none();
         let local_trailing = theme::source_folder_action(
@@ -195,34 +199,50 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
         } else {
             props.switch_blocked || l.project.is_some()
         };
-        let mut body = col().full_width().child(theme::source_row(
-            "browse",
-            local_icon,
-            &local_label,
-            None,
-            local_help,
-            local_selected,
-            Some(local_trailing),
-            local_disabled,
-            switch_action(props.scope, l, move |s, tx| {
-                let Some(l) = s.screen.launcher() else { return };
-                // A paired client starts on its own list, so the computer is an explicit choice.
-                let computer = launcher::device_tabs::paired(l).then_some("computer");
-                if l.saved_server.is_some() {
-                    if launcher::saved_server::use_home(s, tx) && computer.is_some() {
+        let (caller, other_phones) = match props.phones.split_first() {
+            Some((first, rest))
+                if first.id == "mobile" && launcher::device_tabs::caller_first(l) =>
+            {
+                (Some(first), rest)
+            }
+            _ => (None, props.phones),
+        };
+        let mut body = col()
+            .full_width()
+            .children(caller.map(|device| device_row(&props, l, device)))
+            .child(theme::source_row(
+                "browse",
+                local_icon,
+                &local_label,
+                None,
+                local_help,
+                local_selected,
+                Some(local_trailing),
+                local_disabled,
+                switch_action(props.scope, l, move |s, tx| {
+                    let Some(l) = s.screen.launcher() else { return };
+                    // A paired client starts on its own list, so the computer is an explicit choice.
+                    let computer = launcher::device_tabs::paired(l).then_some("computer");
+                    if l.saved_server.is_some() {
+                        if launcher::saved_server::use_home(s, tx) && computer.is_some() {
+                            launcher::saved_server::select_device(s, computer, tx);
+                        }
+                    } else if launcher::device_tabs::source(l) != "computer" {
                         launcher::saved_server::select_device(s, computer, tx);
+                    } else {
+                        launcher::browse(s, tx);
                     }
-                } else if launcher::device_tabs::source(l) != "computer" {
-                    launcher::saved_server::select_device(s, computer, tx);
-                } else {
-                    launcher::browse(s, tx);
-                }
-            }),
-        ));
-        for profile in props.saved_servers {
+                }),
+            ))
+            .children(
+                other_phones
+                    .iter()
+                    .map(|device| device_row(&props, l, device)),
+            );
+        for (index, profile) in props.saved_servers.iter().enumerate() {
             let name =
                 codenomad_client::settings::servers::display_name(profile, props.saved_servers);
-            let is_selected = remote.is_some_and(|sel| same_destination(&sel.profile, profile));
+            let is_selected = props.selected_server == Some(index);
             let is_connecting = is_selected
                 && l.saved_server_connecting
                 && (l.connection.is_none()
@@ -268,16 +288,16 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
                     select_server(s, &target, false, tx);
                 }),
             ));
+            if is_selected {
+                body = body.children(
+                    props
+                        .server_phones
+                        .iter()
+                        .map(|device| device_row(&props, l, device)),
+                );
+            }
         }
-        (
-            count,
-            body.children(
-                props
-                    .phones
-                    .iter()
-                    .map(|device| device_row(props.scope, l, props.switch_blocked, device)),
-            ),
-        )
+        (count, body)
     };
     let browse_toolbar = server_add_supported(s, l)
         .then(|| launcher::server_add::view(s, props.switch_blocked, props.browse_height));

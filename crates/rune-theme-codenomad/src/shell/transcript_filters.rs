@@ -13,7 +13,7 @@ use crate::{
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::Placement;
 
-const POPOVER_WIDTH: f32 = 288.0;
+const POPOVER_WIDTH: f32 = 320.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
 const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
@@ -40,6 +40,18 @@ static EYE_OFF: Icon = Icon {
     name: "lucide-eye-off",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></g>"#,
+};
+
+static TIMELINE_MARKER_ON: Icon = Icon {
+    name: "timeline-marker-on",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="2.5"/><line x1="12" x2="12" y1="2" y2="8.5"/><line x1="12" x2="12" y1="15.5" y2="22"/></g>"#,
+};
+
+static TIMELINE_MARKER_OFF: Icon = Icon {
+    name: "timeline-marker-off",
+    view: 24.0,
+    body: r#"<line x1="12" x2="12" y1="2" y2="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#,
 };
 
 static FILE_EDIT: Icon = Icon {
@@ -243,6 +255,7 @@ pub fn filter_row<S: 'static>(
     label: &str,
     visibility: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
     expansion: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
+    timeline: Option<El>,
     disabled: bool,
     disabled_tag: &str,
     is_last: bool,
@@ -276,6 +289,7 @@ pub fn filter_row<S: 'static>(
                 .color(t.color("text-secondary"))
                 .grow(1.0)
                 .shrink()
+                .min_w(0.0)
                 .truncate(),
         )
         .child(decorate(
@@ -306,13 +320,32 @@ pub fn filter_row<S: 'static>(
             )
             .key("expansion"),
             true,
-        ));
+        ))
+        .child(timeline.unwrap_or_else(|| rune::el().w(ROW_BUTTON_SIZE).a11y_hidden()));
     if is_last {
         line.min_h(33.0)
     } else {
         line.border_sides([0.0, 0.0, 1.0, 0.0], row_divider)
             .border_layout()
     }
+}
+
+pub fn timeline_toggle<S: 'static>(
+    label: &str,
+    on: bool,
+    disabled: bool,
+    disabled_tag: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let glyph = if on {
+        &TIMELINE_MARKER_ON
+    } else {
+        &TIMELINE_MARKER_OFF
+    };
+    let button = IconButton::toggle(glyph, label, on)
+        .neutral_treatment()
+        .icon_size(ROW_BUTTON_SIZE);
+    toggle_cell(button, disabled, disabled_tag, press).key("timeline-visibility")
 }
 
 fn toggle_cell<S: 'static>(

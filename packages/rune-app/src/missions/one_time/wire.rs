@@ -83,22 +83,25 @@ fn to_wire_exec(exec: &MissionExecution) -> ExecutionProfile {
     }
 }
 
-pub(super) fn from_wire_profiles(profiles: &Profiles) -> MissionProfiles {
-    let convert = |execution: &ExecutionProfile| MissionExecution {
+pub(in crate::missions) fn from_wire_exec(execution: &ExecutionProfile) -> MissionExecution {
+    MissionExecution {
         agent: execution.agent.clone(),
         model: execution.model.as_ref().map(|model| MissionModelRef {
             provider_id: model.provider_id.clone(),
             id: model.id.clone(),
             variant: model.variant.clone(),
         }),
-    };
+    }
+}
+
+pub(in crate::missions) fn from_wire_profiles(profiles: &Profiles) -> MissionProfiles {
     MissionProfiles {
-        coordinator: profiles.coordinator.as_ref().map(convert),
+        coordinator: profiles.coordinator.as_ref().map(from_wire_exec),
         roles: profiles
             .roles
             .iter()
             .flatten()
-            .map(|(role, execution)| (role.clone(), convert(execution)))
+            .map(|(role, execution)| (role.clone(), from_wire_exec(execution)))
             .collect(),
     }
 }

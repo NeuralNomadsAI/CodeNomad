@@ -25,7 +25,7 @@ If CodeNomad cannot confirm a creation, choose **Check status** before trying ag
 The list shows the newest Missions first; use **Filter missions** to find one. Click a Mission to see its tasks. With it selected:
 
 - **Summary** shows what was achieved, the obstacles and the coordinator's final report.
-- **Node view**, at the top of the summary, draws the tasks as a graph, each one below those it depends on. Click a task to read it.
+- **Node view**, at the top of the summary, shows the Mission, tasks, loops and sub-Missions in a pan-and-zoom graph (drag to pan, **Zoom to area** with Shift+drag, **Fit graph**). Use **Copy Mermaid** or **Export SVG** in the header to share the current view. Multi-round loops switch between **Collapsed** and **Expanded**; sub-Missions expand in place or open with breadcrumbs. Click a node to inspect status, verdict, profile and exact assignment message in the side or bottom drawer, edit upcoming steps (title, brief and role), or queue a short instruction for the coordinator; press Enter or double-click a task to open its full page.
 - **Open conversation** shows the coordinator. You can write to it there.
 - For a task, choose **Open the task's conversation**.
 
@@ -70,11 +70,11 @@ Tasks are told not to commit, push, open pull requests or change issues unless t
 
 ### Choose agents and models {#agents-models}
 
-Open **Agents and models** to set the **Agent**, **Model** and **Thinking** level of each role.
+Open **Agents and models** to set the **Agent**, **Model** and **Thinking** level of each role. Its header shows the active selection and, when editing, `current → next` whenever saving would update it.
 
-- Set your defaults in **Settings → Missions**, for **All missions** or for one playbook. They apply to new Missions.
-- The coordinator's choice applies when its conversation is created. To change it later, use the selectors of that conversation.
-- **Compare two models** needs two different models. The blind judge uses the coordinator's model unless you choose another.
+- Set your defaults in **Settings → Missions**, for **Global** or for one playbook. Fields set to **Inherit** follow the playbook, then **Global**; choose **Freeze choices** to copy the resolved values into this Mission.
+- Saving an edited Mission updates future tasks and, when the coordinator uses its own dedicated conversation, updates that conversation when idle. A shared conversation keeps its own selection.
+- **Compare two models** needs two different models, and **Model A** and **Model B** do not inherit the global model. The blind judge uses the coordinator's model unless you choose another.
 
 ### Save a configuration {#saved-briefs}
 

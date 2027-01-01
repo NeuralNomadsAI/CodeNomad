@@ -43,6 +43,7 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
         && !reconnect_pending
     {
         cancel_page(s);
+        cancel_backfill(s, true);
         crate::timeline::cancel_jump(s);
         s.transcript_display.reading_mut().discard_passage();
         if let Some(reader) = &mut s.reader {
@@ -61,6 +62,7 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
             return false;
         }
         cancel_page(s);
+        cancel_backfill(s, true);
         if request_page(s, HistoryEdge::Oldest) {
             announce_paging(tx);
             return true;
@@ -110,6 +112,7 @@ pub(crate) fn request_page(s: &mut State, edge: HistoryEdge) -> bool {
         return false;
     }
     crate::timeline::cancel_jump(s);
+    cancel_backfill(s, true);
     let (signal, cancelled) = bounded(1);
     let Some(commands) = s.commands.clone() else {
         return false;
@@ -157,8 +160,14 @@ pub(crate) fn admit_page(
     let (_ticket, edge) = s.transcript_display.timeline.paging.take()?;
     s.paging = false;
     let accepted = admit();
-    s.history_error = !accepted;
-    s.transcript_display.timeline.page_retry = (!accepted).then_some(edge);
+    // A read may have reached that end meanwhile: there is then nothing to offer again.
+    let left = if edge == HistoryEdge::After {
+        s.history_detached
+    } else {
+        s.can_older
+    };
+    s.history_error = !accepted && left;
+    s.transcript_display.timeline.page_retry = s.history_error.then_some(edge);
     accepted.then_some(edge)
 }
 
@@ -229,6 +238,7 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
     s.paging = false;
     cancel_page(s);
     crate::timeline::structure_changed(s);
+    arm_backfill(s, true);
 }
 
 pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
@@ -279,6 +289,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     } else {
         s.transcript_display.tool_clock.resume();
     }
+    arm_backfill(s, true);
 }
 
 impl Reader {

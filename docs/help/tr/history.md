@@ -23,7 +23,10 @@ Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dah
 **Mesaj zaman çizelgesi** tüm konuşmayı gösterir. Bir alıntı görmek için işaretin üzerine gelin, oraya gitmek için tıklayın. Oklar ilk ve son mesaja götürür.
 
 - Araç işaretleri **Mesaj içeriği** ayarını izler: gizli bir aracın, izin beklemiyorsa işareti yoktur.
-- Daraltılmış bir araç grubunun tek bir işareti vardır.
+- Alt ajan işaretleri sade bir robot simgesi kullanır. Bir alt ajan işaretinin (yüklü veya sohbetin daha erken bir bölümünde) üzerine gelindiğinde istemi ve mevcut nihai sonucu önizlenir; yüklü araç işaretleri ayrıntı ve çıktı gösterir.
+- **Mesaj içeriği** içindeki düşünce, sistem ve araç satırlarının sağındaki zaman çizelgesi simgesiyle işaretlerini gösterin veya gizleyin. Satır gizliyken ya da zaman çizelgesi Ayarlar'da kapalıyken devre dışı kalır ve seçiminiz korunur.
+- Kullanıcı mesajları, asistan yanıtları, sıkıştırma ve yanıt bekleyen istekler her zaman zaman çizelgesinde kalır.
+- Daraltılmış araç grubunun bir üyesi etkinse tek işareti olur; adlandırılmış ön ayarlar tüm işaretleri etkin tutar, birini değiştirmek seçimlerinizi kaydedip geri yükleyen **Özel** ayarına geçirir.
 - Konuşma çok dar olduğunda zaman çizelgesi gizlenir.
 - Okları zaman çizelgesinin altına taşımak için **Ayarlar → Genel** bölümünde **İlk/en son mesaj oklarını zaman çizelgesinin altına yerleştir** seçeneğini kullanın.
 

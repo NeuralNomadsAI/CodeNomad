@@ -32,6 +32,14 @@ pub(super) fn serve_retry_delay(consecutive_errors: u32) -> Duration {
         .min(SERVE_RETRY_MAX)
 }
 
+/// The window and computer a lease names, as `preview.targets` does.
+fn holder() -> (Option<String>, Option<&'static str>) {
+    (
+        platform::automation::window_instance(),
+        Some(platform::automation::http_channel::this_computer()),
+    )
+}
+
 impl ViewHold {
     pub(super) fn sync(
         &mut self,
@@ -39,18 +47,20 @@ impl ViewHold {
         delivery: Option<(String, Delivery)>,
         status: (bool, bool),
     ) {
+        let (window, _) = holder();
         if let Some((active, _)) = self
             .0
-            .as_ref()
+            .as_mut()
             .zip(desired.as_ref())
             .filter(|(active, desired)| same_target(&active.backend, desired))
         {
+            // The first lease can leave before the window has its name: renew as soon as it does.
+            let renamed = active.window != window;
+            active.window = window;
             active.status.send_if_modified(|previous| {
-                if *previous == status {
-                    return false;
-                }
+                let changed = renamed || *previous != status;
                 *previous = status;
-                true
+                changed
             });
             return;
         }
@@ -62,6 +72,7 @@ impl ViewHold {
             let (completed, done) = bounded(1);
             let (status, current) = watch::channel(status);
             let connection = backend.clone();
+            let tab = delivery.as_ref().map(|(tab, _)| tab.clone());
             platform::spawn(async move {
                 let channel = delivery.map(|delivery| {
                     let (connection, id, stopped) =
@@ -70,7 +81,7 @@ impl ViewHold {
                         async move { serve(&connection, &id, stopped, Some(delivery)).await },
                     )
                 });
-                maintain(&connection, &id, stopped, RENEW, current).await;
+                maintain(&connection, &id, tab.as_deref(), stopped, RENEW, current).await;
                 if let Some(channel) = channel {
                     channel.abort();
                 }
@@ -78,6 +89,7 @@ impl ViewHold {
             });
             self.0 = Some(Active {
                 backend,
+                window,
                 status,
                 recent_until: None,
                 stop,
@@ -125,6 +137,7 @@ pub(super) async fn serve(
 pub(super) async fn maintain(
     backend: &Backend,
     id: &str,
+    tab: Option<&str>,
     stopped: Receiver<()>,
     renew: Duration,
     mut status: watch::Receiver<(bool, bool)>,
@@ -135,10 +148,11 @@ pub(super) async fn maintain(
     let mut consecutive_errors: u32 = 0;
     loop {
         let (idle, has_preview) = *status.borrow_and_update();
-        if hold_native_browser(backend, id, idle, has_preview)
-            .await
-            .is_ok()
-        {
+        // The same window as `preview.targets` names, so that a target matches its holds.
+        let (window, computer) = holder();
+        let window = window.as_deref();
+        let renewal = hold_native_browser(backend, id, idle, has_preview, window, computer, tab);
+        if renewal.await.is_ok() {
             consecutive_errors = 0;
         } else {
             consecutive_errors = consecutive_errors.saturating_add(1);

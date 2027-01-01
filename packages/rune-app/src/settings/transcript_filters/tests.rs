@@ -614,3 +614,157 @@ fn custom_preset_kept_in_popup_across_reload_and_replacement() {
         vec!["Rien", "Minimal", "Équilibré", "Tout", "Personnalisé"]
     );
 }
+
+#[test]
+fn timeline_toggles_sit_far_right_preserve_saved_state_when_disabled_and_sweep() {
+    use rune::{Env, Runtime};
+
+    let make_runtime = |settings: serde_json::Value| {
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        {
+            let mut prefs = s.settings.shared.borrow_mut();
+            prefs.fixture();
+            prefs.fixture_transcript(settings);
+            prefs.backend =
+                Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap());
+        }
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (960.0, 760.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        let (x, y) = rt.find(TRIGGER).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt
+    };
+
+    // 1. Applicable rows place timeline-visibility after visibility and expansion; non-applicable rows omit it.
+    let mut settings = super::super::transcript_preset::patch("balanced");
+    settings["timelineVisibility"]["bash"] = serde_json::json!(true);
+    settings["timelineVisibility"]["system"] = serde_json::json!(true);
+    settings["timelineVisibility"]["thinking"] = serde_json::json!(false);
+    let mut rt = make_runtime(settings);
+    let (vis_x, _) = rt.find("filters-bash/visibility").expect("bash visibility");
+    let (exp_x, _) = rt.find("filters-bash/expansion").expect("bash expansion");
+    let (tl_x, _) = rt
+        .find("filters-bash/timeline-visibility")
+        .expect("bash timeline toggle");
+    assert!(vis_x < exp_x && exp_x < tl_x);
+
+    for row in [
+        TranscriptRow::Diagnostics,
+        TranscriptRow::Inputs,
+        TranscriptRow::Usage,
+        TranscriptRow::Groups,
+    ] {
+        let key = format!("filters-{}/timeline-visibility", row.control_key());
+        assert!(
+            rt.find(&key).is_none(),
+            "unexpected timeline toggle on {row:?}"
+        );
+    }
+
+    // 2. Hidden rows disable the toggle while preserving saved ON/OFF ARIA state and labels.
+    let has_state = |node: &rune::rune_json::Value, wanted: &str| {
+        node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s.as_str() == Some(wanted)))
+    };
+    let tree = rt.accessibility_json();
+    let sys_node = find_node(
+        find_node(&tree, "filters-systemMessagesVisibility").expect("system row"),
+        "timeline-visibility",
+    )
+    .expect("system timeline toggle");
+    assert!(has_state(sys_node, "disabled"));
+    assert_eq!(sys_node["name"], "Hide System on the timeline");
+    assert!(has_state(sys_node, "checked"));
+
+    let thinking_node = find_node(
+        find_node(&tree, "filters-showThinkingBlocks").expect("thinking row"),
+        "timeline-visibility",
+    )
+    .expect("thinking timeline toggle");
+    assert!(has_state(thinking_node, "disabled"));
+    assert_eq!(thinking_node["name"], "Show thinking on the timeline");
+    assert!(has_state(thinking_node, "unchecked"));
+
+    // 3. Clicking and pointer-sweeping timeline toggles updates timelineVisibility and switches preset to Custom.
+    let (bx, by) = rt.find("filters-bash/timeline-visibility").unwrap();
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(0.02);
+    assert!(
+        !rt.state
+            .settings
+            .shared
+            .borrow()
+            .timeline_visible("bash", true)
+    );
+    assert_eq!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "custom"
+    );
+
+    let (rx, ry) = rt.find("filters-read/timeline-visibility").unwrap();
+    let (wx, wy) = rt.find("filters-write/timeline-visibility").unwrap();
+    rt.pointer_down(rx, ry);
+    rt.frame(0.02);
+    rt.pointer_move(wx, wy);
+    rt.frame(0.02);
+    assert!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .timeline_visible("read", true)
+    );
+    rt.pointer_up(wx, wy);
+    rt.frame(0.02);
+    assert!(
+        !rt.state
+            .settings
+            .shared
+            .borrow()
+            .timeline_visible("read", true)
+    );
+    assert!(
+        !rt.state
+            .settings
+            .shared
+            .borrow()
+            .timeline_visible("write", true)
+    );
+
+    // 4. Hiding the global timeline disables visible rows' timeline toggles while keeping saved state.
+    let mut hidden_tl = super::super::transcript_preset::patch("everything");
+    hidden_tl["showMessageTimeline"] = serde_json::json!(false);
+    hidden_tl["timelineVisibility"]["bash"] = serde_json::json!(false);
+    let rt_hidden = make_runtime(hidden_tl);
+    let tree_hidden = rt_hidden.accessibility_json();
+    let read_node = find_node(
+        find_node(&tree_hidden, "filters-read").expect("read row"),
+        "timeline-visibility",
+    )
+    .expect("read timeline toggle");
+    assert!(has_state(read_node, "disabled"));
+    assert_eq!(read_node["name"], "Hide read on the timeline");
+    assert!(has_state(read_node, "checked"));
+    let bash_node = find_node(
+        find_node(&tree_hidden, "filters-bash").expect("bash row"),
+        "timeline-visibility",
+    )
+    .expect("bash timeline toggle");
+    assert!(has_state(bash_node, "disabled"));
+    assert_eq!(bash_node["name"], "Show shell on the timeline");
+    assert!(has_state(bash_node, "unchecked"));
+}

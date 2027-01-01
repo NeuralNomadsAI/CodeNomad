@@ -1,4 +1,4 @@
-use crate::preview::bridge::{self, FrameScope, Message};
+use crate::preview::bridge::{self, FrameScope, Message, steps::FrameSteps};
 use codenomad_client::runtime::Instant;
 use std::{
     cell::{Cell, RefCell},
@@ -90,8 +90,9 @@ pub(super) struct FrameBridge {
     window: Window,
     scope: Rc<FrameScope>,
     document: Rc<RefCell<bridge::Document>>,
-    history: Rc<RefCell<VecDeque<String>>>,
+    history: Rc<RefCell<FrameSteps>>,
     mode: Rc<Cell<bool>>,
+    visible: Rc<Cell<bool>>,
     events: Rc<RefCell<VecDeque<Message>>>,
     message: Closure<dyn FnMut(MessageEvent)>,
     load: Closure<dyn FnMut()>,
@@ -108,13 +109,15 @@ impl FrameBridge {
         let window = iframe.owner_document()?.default_view()?;
         let events = Rc::new(RefCell::new(VecDeque::new()));
         let mode = Rc::new(Cell::new(false));
+        let visible = Rc::new(Cell::new(false));
         let document = Rc::new(RefCell::new(bridge::Document::default()));
-        let history = Rc::new(RefCell::new(VecDeque::<String>::new()));
+        let history = Rc::new(RefCell::new(FrameSteps::default()));
         let message = Closure::new({
             let iframe = iframe.clone();
             let scope = scope.clone();
             let events = events.clone();
             let mode = mode.clone();
+            let visible = visible.clone();
             let document = document.clone();
             let history = history.clone();
             let last_history_length = Cell::new(None);
@@ -157,6 +160,8 @@ impl FrameBridge {
                             });
                         if rotated {
                             visit_intent.bind(&event);
+                            // An inline script can focus a field well before the last image loads.
+                            post_visibility(&iframe, &scope, visible.get());
                         }
                         // A reload can have a fresh entry key even after a gesture.
                         // Without a gesture the same length can also mean location.replace().
@@ -167,13 +172,7 @@ impl FrameBridge {
                         {
                             *action = bridge::HistoryAction::SameLengthLoad;
                         }
-                        let mut history = history.borrow_mut();
-                        if !history.contains(key) {
-                            if history.len() == 128 {
-                                history.pop_front();
-                            }
-                            history.push_back(key.clone());
-                        }
+                        history.borrow_mut().record(key);
                     }
                     let mut events = events.borrow_mut();
                     if rotated {
@@ -190,8 +189,12 @@ impl FrameBridge {
         let load = Closure::new({
             let iframe = iframe.clone();
             let mode = mode.clone();
+            let visible = visible.clone();
             let scope = scope.clone();
-            move || post_comment_mode(&iframe, &scope, mode.get())
+            move || {
+                post_visibility(&iframe, &scope, visible.get());
+                post_comment_mode(&iframe, &scope, mode.get());
+            }
         });
         let bridge = Self {
             window,
@@ -199,6 +202,7 @@ impl FrameBridge {
             document,
             history,
             mode,
+            visible,
             events,
             message,
             load,
@@ -217,8 +221,18 @@ impl FrameBridge {
 
     pub(super) fn set_comment_mode(&self, enabled: bool) {
         if self.mode.replace(enabled) != enabled {
+            if !enabled {
+                self.events
+                    .borrow_mut()
+                    .retain(|event| !matches!(event, Message::Select(_)));
+            }
             post_comment_mode(&self.iframe, &self.scope, enabled);
         }
+    }
+
+    pub(super) fn set_visible(&self, visible: bool) {
+        self.visible.set(visible);
+        post_visibility(&self.iframe, &self.scope, visible);
     }
 
     pub(super) fn drain(&self) -> Vec<Message> {
@@ -230,7 +244,7 @@ impl FrameBridge {
     }
 
     pub(super) fn step(&self, entry: &str, forward: bool) -> bool {
-        if !self.history.borrow().iter().any(|key| key == entry) {
+        if !self.history.borrow().can_step(entry) {
             return false;
         }
         post(
@@ -309,6 +323,16 @@ fn post_comment_mode(iframe: &HtmlIFrameElement, scope: &FrameScope, enabled: bo
         "codenomad-preview-comment-mode",
         "enabled",
         &JsValue::from_bool(enabled),
+    );
+}
+
+fn post_visibility(iframe: &HtmlIFrameElement, scope: &FrameScope, visible: bool) {
+    post(
+        iframe,
+        scope,
+        "codenomad-preview-visibility",
+        "visible",
+        &JsValue::from_bool(visible),
     );
 }
 

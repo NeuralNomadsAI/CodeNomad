@@ -32,12 +32,12 @@ fn replacing_a_held_target_fences_old_completion_and_uses_the_reserved_slot() {
             .try_send((
                 old_id,
                 old_target,
-                Ok(Preview {
+                Ok(Loaded::Document(Preview {
                     workspace_id: "owned".into(),
                     path: "first.txt".into(),
                     bytes: b"stale".to_vec(),
                     version: None,
-                }),
+                })),
             ))
             .unwrap();
         reader.poll(1.0);
@@ -139,6 +139,86 @@ fn tab_suspension_and_disconnect_cancel_bodies_preserve_target_and_revalidate() 
         http.body("first.txt", "Yg==").await.finish().await;
         poll(&mut reader, |r| !r.busy()).await;
         assert_eq!(bytes(&reader), Some(b"b".as_slice()));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn file_notifications_keep_a_failed_decoder_until_refresh_or_a_new_revision() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut reader = http.reader(Reads::default());
+        open(&mut reader, "clip.mp4");
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        // Linux rejects the empty path synchronously without opening a GStreamer pipeline.
+        reader.video.as_mut().unwrap().player = rune_media_av::Player::file("");
+        assert!(reader.video.as_ref().unwrap().failed());
+        reader.invalidate();
+        reader.poll(reader.clock + 1.0);
+        assert!(!http.media("first", true).await);
+        poll(&mut reader, |r| !r.busy()).await;
+        assert!(reader.video.as_ref().unwrap().failed());
+        reader.reread();
+        reader.poll(reader.clock);
+        assert!(http.media("first", true).await);
+        poll(&mut reader, |r| !r.busy()).await;
+        reader.video.as_mut().unwrap().player = rune_media_av::Player::file("");
+        reader.invalidate();
+        reader.poll(reader.clock + 1.0);
+        assert!(http.media("replacement", true).await);
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().version, "\"replacement\"");
+    });
+}
+
+#[test]
+fn video_reconnect_restores_position_and_mute_only_for_the_same_revision() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut reader = http.reader(Reads::default());
+        open(&mut reader, "clip.mp4");
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        // A refresh can replace the decoder without a connection change.
+        let player = &reader.video.as_ref().unwrap().player;
+        player.set_muted(true);
+        player.seek(8.0);
+        reader.reread();
+        reader.poll(reader.clock);
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        let player = &reader.video.as_ref().unwrap().player;
+        assert_eq!(player.time(), 8.0);
+        assert!(player.muted());
+        for (version, expected) in [("first", 12.0), ("replacement", 0.0)] {
+            let player = &reader.video.as_ref().unwrap().player;
+            player.set_muted(true);
+            player.seek(12.0);
+            reader.online(false);
+            assert!(reader.video.is_none());
+            reader.online(true);
+            reader.poll(reader.clock);
+            http.respond_media(version).await;
+            poll(&mut reader, |r| !r.busy()).await;
+            let restored = &reader.video.as_ref().unwrap().player;
+            assert!(!restored.is_playing());
+            assert_eq!(restored.time(), expected);
+            assert_eq!(restored.muted(), version == "first");
+        }
+        reader.video.as_ref().unwrap().player.seek(5.0);
+        reader.evict_preview();
+        assert!(reader.video.is_none());
+        reader.poll(reader.clock);
+        http.respond_media("replacement").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().player.time(), 5.0);
+        reader.evict_preview();
+        reader.close();
+        open(&mut reader, "clip.mp4");
+        http.respond_media("replacement").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().player.time(), 0.0);
     });
 }
 

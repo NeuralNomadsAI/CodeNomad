@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test"
+import { afterAll, beforeEach, expect, onTestFinished, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { chromium } from "playwright"
 
@@ -6,12 +6,89 @@ const runtime = (await readFile(new URL("./runtime.html", import.meta.url), "utf
   .replace("__CN_PREVIEW_BASE__", "/previews/T")
   .replace("__CN_PREVIEW_ORIGIN__", "http://localhost:3000")
 
-test.each(["https://preview.test", "https://preview.test:8443"])("absolute and relative requests use the preview origin %s", async origin => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+let browser
+beforeEach(async () => {
+  // Bun kills Chromium when a test times out.
+  if (!browser?.isConnected()) browser = await chromium.launch({ executablePath: chromium.executablePath() })
+})
+afterAll(() => browser?.close())
+
+async function previewPage() {
+  const page = await browser.newPage()
+  onTestFinished(() => page.close())
+  return page
+}
+
+test.serial(
+  "a parked preview leaves the keyboard alone and resumes only uncancelled frames",
+  async () => {
+    const page = await previewPage()
+    const url = "https://preview.test/previews/T/"
+    await page.route(url, route => route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><head><script>window.tick = requestAnimationFrame.bind(window)</script>${runtime}</head>
+        <input><svg tabindex="0"></svg>`,
+    }))
+    // Keep the frame displayed so Chromium keeps delivering ticks as WebKit does when hidden.
+    await page.setContent("<input><iframe></iframe>")
+    await page.frames()[1].setContent(`<iframe sandbox="allow-scripts" src="${url}"></iframe>`)
+    const guest = page.frame({ url })
+    const show = visible => page.evaluate(visible => window.frames[0].frames[0].postMessage({
+      type: "codenomad-preview-visibility", base: "/previews/T", visible,
+    }, "*"), visible)
+    await page.locator("input").fill("draft")
+    await show(false)
+    await guest.waitForFunction(() => document.documentElement.inert, null, { polling: 50 })
+    expect(await guest.evaluate(async () => {
+      document.querySelector("input").focus()
+      document.querySelector("svg").focus()
+      window.drawn = []
+      const id = requestAnimationFrame(() => drawn.push("cancelled"))
+      requestAnimationFrame(() => drawn.push("kept"))
+      await new Promise(tick)
+      cancelAnimationFrame(String(id))
+      return drawn
+    })).toEqual([])
+    await page.keyboard.type(" 42")
+    expect(await page.locator("input").inputValue()).toBe("draft 42")
+    await show(true)
+    await guest.waitForFunction(() => drawn.length > 0)
+    expect(await guest.evaluate(() => drawn)).toEqual(["kept"])
+    await guest.locator("input").fill("back")
+    expect(await guest.locator("input").inputValue()).toBe("back")
+
+    // Independent updates keep arriving, unlike a loop requesting its own next frame.
+    await guest.evaluate(() => {
+      window.paints = 0
+      requestAnimationFrame(function paint() { paints++; requestAnimationFrame(paint) })
+    })
+    await guest.waitForFunction(() => paints >= 2)
+    await show(false)
+    await guest.waitForFunction(() => document.documentElement.inert, null, { polling: 50 })
+    const paused = await guest.evaluate(() => paints)
+    const remaining = await guest.evaluate(async () => {
+      window.updates = []
+      for (let i = 0; i < 10; i++) {
+        requestAnimationFrame(() => updates.push(i))
+        await new Promise(tick)
+      }
+      return 10 - updates.length
+    })
+    expect(remaining).toBeLessThanOrEqual(1)
+    expect(await guest.evaluate(() => paints)).toBe(paused)
+    await show(true)
+    await guest.waitForFunction(previous => paints > previous && updates.length >= 10, paused)
+    expect(await guest.evaluate(() => updates)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  },
+  15000,
+)
+
+test.serial.each(["https://preview.test", "https://preview.test:8443"])(
+  "absolute and relative requests use the preview origin %s",
+  async origin => {
+    const page = await previewPage()
     const url = `${origin}/previews/T/`
-    await page.route("**/*", route => route.request().url() === url
+    await page.context().route("**/*", route => route.request().url() === url
       ? route.fulfill({ contentType: "text/html", body: `<!doctype html><head>${runtime}</head>` })
       : route.abort())
     await page.goto(url)
@@ -23,12 +100,32 @@ test.each(["https://preview.test", "https://preview.test:8443"])("absolute and r
     expect(await requestUrl("api")).toBe(`${url}api`)
     expect(await requestUrl("/api")).toBe(`${url}api`)
     expect(await requestUrl("http://localhost:3000/api")).toBe(`${url}api`)
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+    const link = await page.evaluate(() => {
+      document.body.innerHTML = '<base href="/docs/"><a target="_blank" href="/chapter">Chapter</a>'
+      const a = document.querySelector("a")
+      a.onclick = event => event.preventDefault()
+      a.click()
+      return a.href
+    })
+    expect(link).toBe(`${url}chapter`)
+    await page.context().route(`${url}login`, route => route.fulfill({
+      contentType: "text/html", body: `<script>opener.postMessage(location.pathname, "*")</script>`,
+    }))
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", `<button onclick="open('/login','auth','popup')">Sign in</button>`)
+      onmessage = e => { if (typeof e.data === "string") document.title = e.data }
+    })
+    await page.click("button")
+    await page.waitForFunction(() => document.title === "/previews/T/login", null, {timeout: 3000})
+    expect(page.url()).toBe(url)
+    const navigation = page.waitForRequest(req => req.isNavigationRequest(), { timeout: 3000 })
+    await page.evaluate(() => { window.open("next?test=1", "_self") })
+    expect((await navigation).url()).toBe(`${url}docs/next?test=1`)
+  },
+  15000,
+)
 
-test.each([
+test.serial.each([
   ["#link", "reload"],
   ["#cancel", "reload"],
   ["result", "reload"],
@@ -40,10 +137,10 @@ test.each([
   ["#save-link", "visit"],
   ["#relative-link", "visit"],
   ["#absolute-link", "visit"],
-])("after Back, %s leads to a %s in the guest", async (trigger, expected) => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+])(
+  "after Back, %s leads to a %s in the guest",
+  async (trigger, expected) => {
+    const page = await previewPage()
     const timeout = 3000
     page.setDefaultTimeout(timeout)
     const url = "https://preview.test/previews/T/"
@@ -160,15 +257,14 @@ test.each([
       await guest.waitForFunction(() => history.state !== null)
       expect(await guest.evaluate(() => history.state)).toEqual(trigger === "#scroll" ? { scroll: 0 } : "current")
     }
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+  },
+  15000,
+)
 
-test("comment selection keeps up to 120 Unicode code points without splitting emoji", async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+test.serial(
+  "comment selection keeps up to 120 Unicode code points without splitting emoji",
+  async () => {
+    const page = await previewPage()
     const guest = "https://preview.test/previews/T/"
     await page.route("**/*", route => route.request().url() === guest
       ? route.fulfill({
@@ -208,7 +304,6 @@ test("comment selection keeps up to 120 Unicode code points without splitting em
     expect(labels[0]).toEqual({ length: 119, last: "1f600" })
     expect(labels[1]).toEqual({ length: 120, last: "1f600" })
     expect(labels[2]).toEqual({ length: 120, last: "1f600" })
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+  },
+  15000,
+)

@@ -262,9 +262,9 @@ impl Editor {
                 );
             }
         }
-        let url = format!(
-            "https://codenomad.neuralnomadsai.org/{}/opencode.html#session-environment",
-            crate::strings::locale()
+        let url = crate::strings::help_url(
+            crate::strings::locale(),
+            "opencode.html#session-environment",
         );
         let info = info_trigger::link(title, help, move |s: &mut S, tx| {
             edit(s)

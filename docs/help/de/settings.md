@@ -25,7 +25,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 | **SideCars** | Eigene Webwerkzeuge, in einem Tab geöffnet | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Konfigurationsdateien** | Die globalen Konfigurationsdateien von OpenCode | [Konfigurationsdateien](opencode.md#configuration-files) |
 | **Erweitert** | Seltener gebrauchte Schalter und Umgebungsvariablen | [Erweitert](#advanced) |
-| **Info** | Version, Updates, Diagnose und Unterstützung | [Updates](updates.md), [Fehler melden](support.md#report-a-bug) |
+| **Info** | Version, Updates, Diagnose, Neustart des Servers und Unterstützung | [Updates](updates.md), [Fehler melden](support.md#report-a-bug) |
 
 ### Details und Grenzen {#settings-scope}
 
@@ -37,7 +37,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 
 Unter **Allgemein**:
 
-- **Sprache**: Englisch, Spanisch, Französisch, Russisch, Japanisch, vereinfachtes Chinesisch, Hebräisch, Deutsch, Nepali oder Türkisch. Sie ändert die Oberfläche, nicht Nachrichten oder Agenten.
+- **Sprache**: Englisch, Spanisch, Französisch, Russisch, Japanisch, vereinfachtes Chinesisch, Hebräisch, Deutsch, Nepali, Türkisch oder brasilianisches Portugiesisch. Nur die Oberfläche ändert sich. Nachrichten und Antworten der Agenten behalten ihre Sprache. Bei brasilianischem Portugiesisch öffnet sich die Hilfe auf Englisch.
 - **Farbschema**: Steht es auf **Auto**, folgt **Modus** Ihrem System. **Kontrast** tut das standardmäßig auch; wählen Sie **Ein**, wenn Farben schlecht lesbar sind. Hell und Dunkel behalten jeweils ihre eigene Palette.
 - Eigene Farben und **Schriftarten** (durch Kommas getrennte Namen) müssen Sie mit **Speichern** sichern. **Zurücksetzen** stellt sie wieder her.
 
@@ -47,7 +47,7 @@ Die Web-App folgt der Sprache des Browsers, bis Sie eine wählen. Hängen Sie `?
 
 **Allgemein → Computer wach halten, solange CodeNomad läuft** gibt es in der Desktop-App und ist standardmäßig aus.
 
-- Ein: Der Computer geht nicht in den Ruhezustand, solange sein CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind, bis Sie CodeNomad vollständig beenden.
+- Ein: Der Computer geht nicht in den Ruhezustand, solange sein CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind.
 - Aus: Er bleibt nur wach, während eine Unterhaltung, eine Mission oder eine Hintergrund-Shell arbeitet.
 
 Der Bildschirm kann trotzdem ausgehen.
@@ -82,7 +82,7 @@ Mit dem Gedächtnis behalten Agenten nützliche Fakten und Vorlieben von einer U
 
 Die Seitenleisten blenden Sie mit **Linke Seitenleiste** und **Rechte Seitenleiste** in den Ecken der Kopfzeile ein oder aus; ziehen Sie am inneren Rand, um die Breite zu ändern. In einem schmalen Fenster öffnet sich eine Seitenleiste über der Unterhaltung.
 
-**Rechtes Panel anpassen** bestimmt die Tabs und die Abschnitte von **Status**. Ziehen Sie Tabs, um sie neu zu ordnen, ziehen Sie einen Abschnitt an seinem Griff, um ihn zu verschieben, und stellen Sie mit **Zurücksetzen** das mitgelieferte Layout wieder her.
+**Rechtes Panel anpassen** bestimmt die Tabs und die Abschnitte von **Status**. Ziehen Sie Tabs, um sie neu zu ordnen (auf einem Touchscreen zuerst gedrückt halten, wenn nicht alle hineinpassen), ziehen Sie einen Abschnitt an seinem Griff, um ihn zu verschieben, und stellen Sie mit **Zurücksetzen** das mitgelieferte Layout wieder her. Neue Projekt-Tabs öffnen den ersten sichtbaren Tab (standardmäßig **Status**).
 
 - Das Ausblenden eines Abschnitts schaltet seinen Dienst nicht ab und entzieht keine Berechtigungen.
 - Das Kontrollkästchen **Missionen** [schaltet außerdem die Missionen ab](missions.md#activation), und das Kontrollkästchen einer Erweiterung [führt ihren Code für alle Projekte aus](extensions.md#activate-scope).
@@ -107,14 +107,14 @@ Wählen Sie unter **Benachrichtigungen** für jede Art von Ereignis, wo es ersch
 
 | Standardmäßig | Erscheint |
 | --- | --- |
-| **Eine Sitzung wartet auf Ihre Antwort**, **Eine Sitzung ist beendet** | System |
+| **Eine Sitzung wartet auf Ihre Antwort**, **Eine Sitzung ist beendet**, **Direktnachrichten** | System |
 | **Updates** | Auf dem Bildschirm, im Verlauf und als Systemmeldung |
 | **Git und Dateien**, **Projekte und Tabs**, **Meldungen von OpenCode und Plugins** | Auf dem Bildschirm und im Verlauf |
 | Die anderen | Auf dem Bildschirm |
 
 - Die ersten beiden Ereignisse betreffen Hauptunterhaltungen, nicht Unteragenten. Eine Unterhaltung, die Sie selbst stoppen, wird nicht gemeldet.
 - Systembenachrichtigungen brauchen Ihre Erlaubnis; **Berechtigung anfordern** fragt erneut. Sie erscheinen, wenn CodeNomad nicht im Fokus ist, oder immer mit **Benachrichtigen, wenn die App im Fokus ist**.
-- Die Android-App hat keine Systembenachrichtigungen.
+- Die Android- und die iOS-App zeigen Systembenachrichtigungen, solange sie verbunden sind; ein Tippen auf eine Direkt-Meldung öffnet ihren Thread auf dessen Server. Bei ruhender App kommen nur die [**Push-Benachrichtigungen**](#notification-details) im Browser oder in der Web-App auf dem Home-Bildschirm an.
 
 ### Smartphone-Meldungen und App-Symbol {#notification-details}
 

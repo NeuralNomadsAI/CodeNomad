@@ -72,7 +72,7 @@ impl InitialWindow {
     }
 }
 
-pub(super) enum PageFailure {
+pub(in crate::recovery) enum PageFailure {
     AuthenticationExpired,
     StreamClosed,
     Read(history::Error),
@@ -176,7 +176,6 @@ pub(super) struct SyncAdmissionInput {
     pub(super) wire_history_current: bool,
     pub(super) wire_valid_stamp: bool,
     pub(super) execution_revision_matches: bool,
-    pub(super) rx_empty: bool,
     pub(super) window_fence_current: bool,
     pub(super) cold_boundary_current: bool,
 }
@@ -189,7 +188,9 @@ pub(super) fn decide_sync_admission(input: SyncAdmissionInput) -> SyncAdmission 
     } else if input.historical_target && input.page_has_newer {
         input.wire_history_current
     } else {
-        input.wire_valid_stamp && input.rx_empty
+        // Every event that changes the open session's history bumps wire.version before queuing;
+        // queued workspace or other-session events must not force another read.
+        input.wire_valid_stamp
     };
     if quiescent {
         return SyncAdmission::Quiescent;

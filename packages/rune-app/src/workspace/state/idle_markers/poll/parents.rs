@@ -71,7 +71,7 @@ fn apply_lookup_reply(
             .idle_markers
             .publish_deleted_queues(&lookup.session_id, lookup.started_at);
     }
-    if let Some((child, directory)) = reply.child
+    if let Some((child, directory, created)) = reply.child
         && let Some(conn) = ctx.backend.as_ref()
     {
         let child_id = child.id.clone();
@@ -79,8 +79,10 @@ fn apply_lookup_reply(
         conn.client
             .record_session_children(&lookup.workspace_id, [child]);
         if !newer {
-            conn.client
-                .record_session_meta(&lookup.workspace_id, [(child_id, directory, updated)]);
+            conn.client.record_session_meta_with_times(
+                &lookup.workspace_id,
+                [(child_id, directory, updated, created)],
+            );
         }
     }
     let mut keep_changed = !matches!(reply.outcome, ParentLookupOutcome::TransientFailure);

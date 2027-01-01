@@ -118,7 +118,7 @@ pub(crate) struct Panel {
     pub(super) passive_refresh: PassiveRefresh,
     last_passive: Option<f64>,
     now: f64,
-    pub(super) scope: std::rc::Rc<()>,
+    pub(crate) scope: std::rc::Rc<()>,
     supported: Option<bool>,
     capability: Option<(CancelToken, Receiver<Option<bool>>)>,
     probe_attempted: bool,
@@ -133,7 +133,7 @@ pub(crate) struct Panel {
     pub(super) detail: Detail,
     /// Requests answered here, possibly since the last reads that list them.
     pub(super) settled_requests: VecDeque<RequestIdentity>,
-    pub(super) reader: Reader,
+    pub(crate) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
     pub(super) one_time: super::one_time::OneTimeController,
     pub(super) briefs: super::briefs::Briefs,
@@ -172,6 +172,7 @@ impl Panel {
             || self.calendars.is_composing()
             || self.one_time.is_composing()
             || self.briefs.is_composing()
+            || self.reader.is_composing()
     }
 
     pub(super) fn inline_form_open(&self) -> bool {
@@ -520,9 +521,9 @@ impl Panel {
 
     pub(super) fn shown_rows(&self) -> impl Iterator<Item = &Summary> {
         let filter = self.filter.text.trim().to_lowercase();
-        self.summaries
-            .iter()
-            .filter(move |row| filter.is_empty() || title(row).to_lowercase().contains(&filter))
+        self.summaries.iter().filter(move |row| {
+            filter.is_empty() || codenomad_client::contains_lowercased(title(row), &filter)
+        })
     }
 
     pub(super) fn visible_mission_tree(&self) -> Vec<VisibleMissionRow<'_>> {

@@ -141,7 +141,7 @@ pub async fn save(
 }
 
 fn valid_model_ref(value: &str) -> bool {
-    if value.encode_utf16().count() > 512 || value.chars().any(char::is_control) {
+    if !crate::within_utf16_units(value, 512) || value.chars().any(char::is_control) {
         return false;
     }
     let Some((provider, rest)) = value.split_once('/') else {

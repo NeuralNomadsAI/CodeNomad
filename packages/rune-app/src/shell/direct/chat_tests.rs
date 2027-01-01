@@ -79,7 +79,7 @@ fn an_answered_question_copies_the_answers_it_shows() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_thread_opens_web_links_and_no_file_of_the_main_window() {
+fn direct_without_a_thread_target_opens_web_links_and_no_file_of_the_main_window() {
     use crate::files::test_http::Http;
     use rune::Env;
     crate::platform::block_on(async {
@@ -88,6 +88,7 @@ fn a_thread_opens_web_links_and_no_file_of_the_main_window() {
         bound.session_directory = Some("/linked/work".into());
         // A main window whose transcript would open the file.
         let mut s = crate::init();
+        s.shell.direct.opened = true;
         s.phase = crate::Phase::Ready;
         s.files = Some(http.ui(Default::default(), "test"));
         crate::git::connected_placed(&mut s, &bound, "linked");

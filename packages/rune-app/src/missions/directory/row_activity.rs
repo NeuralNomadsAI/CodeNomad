@@ -414,7 +414,8 @@ impl Panel {
             );
         tasks
             .any(|task| {
-                task.status == TaskStatus::Completed
+                !task.retired
+                    && task.status == TaskStatus::Completed
                     && !self.task_seen.seen(&item.id, task.id, task.updated_at)
             })
             .then_some(
@@ -506,7 +507,8 @@ impl Panel {
             return workers.iter().any(|id| working(id));
         }
         snapshot.tasks.iter().any(|task| {
-            task.status == TaskStatus::Dispatching
+            !task.retired()
+                && task.status == TaskStatus::Dispatching
                 && !task.is_sub_mission()
                 && task.actor_session_id().is_some_and(working)
         })

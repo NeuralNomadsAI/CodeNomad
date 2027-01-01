@@ -51,11 +51,15 @@ pub enum UpdateFeed {
 impl UpdateFeed {
     /// Parses a persisted feed string (`"stable"`, `"preview"`, or `"alpha"`).
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "stable" => Some(Self::Stable),
-            "preview" => Some(Self::Preview),
-            "alpha" => Some(Self::Alpha),
-            _ => None,
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("stable") {
+            Some(Self::Stable)
+        } else if trimmed.eq_ignore_ascii_case("preview") {
+            Some(Self::Preview)
+        } else if trimmed.eq_ignore_ascii_case("alpha") {
+            Some(Self::Alpha)
+        } else {
+            None
         }
     }
 
@@ -77,8 +81,11 @@ impl UpdateFeed {
         if is_alpha_label(current_version) {
             return Self::Alpha;
         }
-        let lower = current_version.to_ascii_lowercase();
-        if lower.contains("-dev-") || lower.contains("-dev.") {
+        if current_version
+            .as_bytes()
+            .windows(5)
+            .any(|w| w.eq_ignore_ascii_case(b"-dev-") || w.eq_ignore_ascii_case(b"-dev."))
+        {
             Self::Preview
         } else {
             Self::Stable
@@ -172,6 +179,12 @@ impl ReleaseCandidate {
         self.download_url(repository, RUNE_MANIFEST_FILENAME)
     }
 
+    /// Builds the official HTTPS `CodeNomad-ios-{version}-unsigned.ipa` asset URL for
+    /// `repository` (`owner/name`).
+    pub fn ios_ipa_url(&self, repository: &str) -> Result<Url, UpdateError> {
+        self.download_url(repository, &ios_ipa_name(&self.version))
+    }
+
     pub fn android_apk_url(&self, repository: &str) -> Result<Url, UpdateError> {
         self.download_url(repository, &android_apk_name(&self.version))
     }
@@ -204,6 +217,10 @@ impl ReleaseCandidate {
             .extend([owner, repo, "releases", "tag", &self.tag]);
         Ok(url)
     }
+}
+
+pub(crate) fn ios_ipa_name(version: &str) -> String {
+    format!("CodeNomad-ios-{version}-unsigned.ipa")
 }
 
 pub(crate) fn android_apk_name(version: &str) -> String {
@@ -247,7 +264,7 @@ pub(crate) fn latest_rune_release(
 }
 
 /// Commit time in a preview version (`X.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8`), as a UTC timestamp.
-fn preview_commit_time(version: &str) -> Option<String> {
+pub(crate) fn preview_commit_time(version: &str) -> Option<String> {
     let mut parts = version.split_once("-dev-")?.1.split('-');
     let (day, time) = (parts.next()?, parts.next()?);
     if day.len() != 8 || time.len() != 6 {
@@ -293,9 +310,11 @@ pub fn select_release_candidate(
                 }),
             })
         }
-        // GitHub does not list a withdrawn preview: never offer what predates its commit.
-        (UpdateFeed::Preview | UpdateFeed::Alpha, None, Some(newest_at))
-            if preview_commit_time(current_version).is_some_and(|built| *newest_at < *built) =>
+        // Never offer a release that predates the installed preview's commit when no listed
+        // installed baseline applies, including on Stable.
+        (_, _, Some(newest_at))
+            if preview_commit_time(current_version)
+                .is_some_and(|built| newest_at < built.as_str()) =>
         {
             None
         }

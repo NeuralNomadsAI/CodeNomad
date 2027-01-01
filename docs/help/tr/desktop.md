@@ -14,7 +14,7 @@ Her pencere kendi sekmelerini ve düzenini korur. Konuşmalar ortaktır: tüm pe
 | --- | --- |
 | [Proje sekmesi](projects.md#close-stop) | Konuşmaları. Başka bir pencere aynı proje bağlantısını gösteriyorsa oradaki sekme de kapanır. |
 | Bir pencere veya **CodeNomad'dan çık** | Konuşmalar, Görevler ve bağlı telefonlarla birlikte CodeNomad sunucusu. |
-| **Dosya → Tamamen çık** | Yalnızca OpenCode. Görevler ve telefon erişimi, CodeNomad'ı yeniden açana kadar veya [**Başlangıçta başlat**](opencode.md#login-start) açıksa bir sonraki oturum açışınıza kadar bekler. |
+| **Ayarlar → Bilgi → Sorun giderme → Sunucuyu durdur** | Yalnızca OpenCode. Görevler ve telefon erişimi, CodeNomad'ı yeniden açana kadar veya [**Başlangıçta başlat**](opencode.md#login-start) açıksa bir sonraki oturum açışınıza kadar bekler. |
 
 CodeNomad'ın masaüstü araçlarına sahip ajanlar, **Ayarlar** dahil pencerelerini okuyabilir ve kullanabilir.
 

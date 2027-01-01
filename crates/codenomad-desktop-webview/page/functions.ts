@@ -1,3 +1,5 @@
+import { NOT_TEXT, VALUE_TYPES } from "./field-types"
+
 /** Fixed page programs. Arguments are values/handles, never interpolated source. */
 export const VALUE_LIMIT = 200
 export const INPUT_MARK_LEASE_MS = 15_000
@@ -36,8 +38,6 @@ const CHOOSE = `${LABEL}
     }
     return apply(select, picked, options, guard);
   };`
-const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "hidden"]
-const VALUE_TYPES = ["date", "time", "datetime-local", "month", "week", "range", "color"]
 const PROBED_TYPES = ["date", "time", "datetime-local", "month", "week", "number"]
 const TEXT_FIELD = `const textField = item => item instanceof HTMLInputElement || item instanceof HTMLTextAreaElement
   || (item instanceof HTMLElement && item.isContentEditable);`
@@ -123,12 +123,13 @@ export const ELEMENT_FUNCTIONS = {
   if (field.matches(":disabled")) throw new Error("codenomad:disabled");
   if (field.readOnly) throw new Error("codenomad:readonly");
   if (field instanceof HTMLInputElement && ${JSON.stringify(NOT_TEXT)}.includes(field.type)) throw new Error("codenomad:not-text");
-  field.focus();
+  field.focus({ preventScroll: true });
   const active = field.getRootNode().activeElement;
   const editable = !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement);
   if (${FOCUS_MISMATCH}) {
     throw new Error("codenomad:unfocusable");
   }
+  field.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   if (field instanceof HTMLInputElement && ${JSON.stringify(VALUE_TYPES)}.includes(field.type)) return "value";
   if (editable) {
     const selection = getSelection();

@@ -48,7 +48,9 @@ pub(super) fn try_insert_transcript(s: &mut State, text: &str, tx: &mut Tx) -> b
         edit.insert(&insert);
     });
     super::super::view::changed(s, tx);
-    tx.focus("composer", false);
+    if !s.shell.touch() {
+        tx.focus("composer", false);
+    }
     true
 }
 
@@ -80,6 +82,9 @@ pub(crate) fn insert_recovered_transcript_for(
         s.composer.voice.recovered = Some(saved);
         return;
     }
+    if s.shell.touch() {
+        rune_theme_codenomad::layout::clear_focus(tx);
+    }
     tx.instant();
 }
 
@@ -98,7 +103,9 @@ pub(crate) fn discard_recovered_transcript_for(
         return;
     }
     if s.composer.voice.recovered.take().is_some() {
-        if !s.composer_editing_locked() {
+        if s.shell.touch() {
+            rune_theme_codenomad::layout::clear_focus(tx);
+        } else if !s.composer_editing_locked() {
             tx.focus("composer", false);
         }
         tx.instant();

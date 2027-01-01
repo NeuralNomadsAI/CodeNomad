@@ -1,0 +1,42 @@
+name: Platform review
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+    paths:
+      - 'packages/rune-app/**'
+      - 'packages/server-rs/src/**'
+      - 'packages/server-rs/Cargo.toml'
+      - 'crates/**'
+      - 'scripts/rune/**'
+
+permissions:
+  pull-requests: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      # Only read the file list and patches. Never check out a contributor's code.
+      - uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const body = (pr.body ?? "").replaceAll("**", "")
+            if (/^[ \t]*(?:[-*] )?(?:Platforms|Plateformes)[ \t]*:[ \t]*\S/im.test(body)) return
+            const adapter = /(?:^|[-_/.])(?:windows|winrt|macos|apple|linux|unix|core_audio|desktop|android|ios|mobile|wasm32|web|webkit|webview2)(?:[-_/.]|$)/i
+            const branch = /^[+-].*(?:\btarget_(?:os|arch|family)\b|cfg[!(].*\b(?:mobile|windows|unix)\b|\b(?:UnsupportedPlatform|is_cdp)\b|not supported on this platform)/m
+            const files = github.paginate.iterator(github.rest.pulls.listFiles, {
+              ...context.repo, pull_number: pr.number, per_page: 100
+            })
+            let count = 0
+            for await (const {data} of files) {
+              for (const {filename, previous_filename, patch} of data) {
+                if (!/^(?:packages\/(?:rune-app|server-rs)|crates|scripts\/rune)\/.*\.(?:rs|kts?|m|mm|swift|java|ts|mjs|js|toml|xml|xcprivacy)$/.test(filename)) continue
+                if (/(?:^|[/._-])(?:tests?|fixtures|generated)(?:[/._-]|$)/.test(filename)) continue
+                if (!adapter.test(filename) && !adapter.test(previous_filename ?? "") && !branch.test(patch ?? "")) continue
+                if (++count <= 5) core.notice("Compare this change with the other client implementations.", {file: filename})
+              }
+            }
+            if (count) core.warning("Add a Platforms: line to the PR. Name the clients exercised, what remains untried and the owner and follow-up for any missing behavior. See dev-docs/QUALITY.md#platform-parity.")

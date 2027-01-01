@@ -80,5 +80,5 @@ pub(super) fn digest_id(digest: &str) -> bool {
 }
 
 pub(super) fn panel_id(id: &str) -> bool {
-    !id.is_empty() && id.encode_utf16().count() <= 240
+    !id.is_empty() && crate::within_utf16_units(id, 240)
 }

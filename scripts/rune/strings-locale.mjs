@@ -91,6 +91,7 @@ const scenarios=[
   {name:'query-overrides',query:'?locale=he',saved:'de',expected:'he'},
   {name:'saved-choice-beats-browser',query:'',contextLocale:'fr-FR',saved:'de',expected:'de'},
   {name:'browser-zh-Hans',query:'',contextLocale:'zh-CN',expected:'zh-Hans'},
+  {name:'browser-pt-BR',query:'',contextLocale:'pt-BR',expected:'pt-BR'},
   {name:'unmatched-falls-back-to-en',query:'',contextLocale:'xx-YY',expectedBrowserLanguage:'xx-YY',expected:'en'},
 ]
 const hash=async file=>createHash('sha256').update(await readFile(file)).digest('hex')

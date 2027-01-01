@@ -75,7 +75,7 @@ Fresh native history observes the committed result.
    interpreting part indexes again. Receipts are retained indefinitely.
 6. Emit the custom event on a best-effort basis after commit.
    Rune refreshes through the native API according to the
-   [cleanup result](SESSION_HISTORY_QUERIES.md#cleanup-semantics);
+   [cleanup result](SESSION_HISTORY_RANKED_SEARCH.md#cleanup-semantics);
    reconnect reconciles authoritative data.
 
 Use the shared daemon for native writes; keep direct writers and concurrent
@@ -137,7 +137,7 @@ Distinguish three cases before interpreting the file:
 - **The edit committed.** Disk cleanup runs after commit and deletes a listed file
   only when no `blob_v2` row names its hash: a second session or standalone row
   keeps it. A busy database or failed unlink can also leave it in place.
-For a lost response, follow [batch recovery](SESSION_HISTORY_QUERIES.md#cleanup-semantics).
+For a lost response, follow [batch recovery](SESSION_HISTORY_RANKED_SEARCH.md#cleanup-semantics).
 Never delete a file manually based on one message's receipt.
 
 ## Meaning of deletion

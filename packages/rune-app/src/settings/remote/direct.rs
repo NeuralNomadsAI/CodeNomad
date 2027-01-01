@@ -32,8 +32,12 @@ pub(super) struct DirectAccess {
     meta_flight: Option<(u64, FlightStamp, Sender<()>, Receiver<MetaReply>)>,
     mode_flight: Option<(FlightStamp, Receiver<ModeReply>)>,
     password_flight: Option<(FlightStamp, Receiver<PasswordReply>)>,
-    #[cfg(mobile)]
+    restart_flight: Option<Receiver<Result<(), ErrorText>>>,
+    #[cfg(any(mobile, test))]
     unconfirmed: bool,
+    /// As in `Remote`: writes on servers this card has left.
+    #[cfg(any(mobile, test))]
+    left_unconfirmed: std::collections::BTreeSet<Option<String>>,
     meta_error: Option<ErrorText>,
     disclosure_override: Option<bool>,
     locked_info_open: bool,
@@ -97,22 +101,23 @@ impl DirectAccess {
         self.mode_flight.is_some() || self.password_flight.is_some()
     }
 
-    #[cfg(mobile)]
+    #[cfg(any(mobile, test))]
     pub(super) fn has_unresolved_write(&self) -> bool {
-        self.mode_flight.is_some() || self.password_flight.is_some() || self.unconfirmed
+        self.writing() || self.unconfirmed || !self.left_unconfirmed.is_empty()
     }
 
     pub fn close(&mut self) {
-        #[cfg(mobile)]
-        let unconfirmed =
-            self.unconfirmed || self.mode_flight.is_some() || self.password_flight.is_some();
+        #[cfg(any(mobile, test))]
+        if self.unconfirmed || self.writing() {
+            self.left_unconfirmed.insert(self.meta_server.clone());
+        }
         let open_seq = self.open_seq.wrapping_add(1);
         self.wipe_password_fields();
         *self = Self {
             open_seq,
             confirmed_mode: self.confirmed_mode.take(),
-            #[cfg(mobile)]
-            unconfirmed,
+            #[cfg(any(mobile, test))]
+            left_unconfirmed: std::mem::take(&mut self.left_unconfirmed),
             ..Self::default()
         };
     }
@@ -148,6 +153,7 @@ impl DirectAccess {
     fn mutating(&self, prefs: &Preferences) -> bool {
         self.mode_flight.is_some()
             || self.password_flight.is_some()
+            || self.restart_flight.is_some()
             || prefs.direct_access_locked(self.owner.as_deref())
     }
 

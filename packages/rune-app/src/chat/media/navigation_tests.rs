@@ -378,31 +378,20 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
             std::thread::yield_now();
         }
 
+        let item = |key: &str, name: &str, source| {
+            PreviewItem::new(
+                key.into(),
+                name.into(),
+                source,
+                "image/png".into(),
+                None,
+                PreviewOrigin::Standalone,
+            )
+        };
         let items = vec![
-            PreviewItem::new(
-                "a".into(),
-                "A.png".into(),
-                src_a.clone(),
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
-            PreviewItem::new(
-                "slow".into(),
-                "Slow.png".into(),
-                src_slow,
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
-            PreviewItem::new(
-                "c".into(),
-                "C.png".into(),
-                src_c.clone(),
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
+            item("a", "A.png", src_a.clone()),
+            item("slow", "Slow.png", src_slow),
+            item("c", "C.png", src_c.clone()),
         ];
         pictures.enlarge_items(items, 0, "a-enlarge", AuthorityStamp::default());
         pictures.poll(&reads, &wake);
@@ -465,22 +454,8 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
         let shared_req = http.accept().await;
         assert!(shared_req.header.starts_with("GET /shared.png "));
         let shared_items = vec![
-            PreviewItem::new(
-                "a".into(),
-                "A.png".into(),
-                src_a.clone(),
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
-            PreviewItem::new(
-                "shared".into(),
-                "Shared.png".into(),
-                src_shared,
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
+            item("a", "A.png", src_a.clone()),
+            item("shared", "Shared.png", src_shared),
         ];
         pictures.enlarge_items(shared_items, 0, "a-enlarge", AuthorityStamp::default());
         assert!(matches!(
@@ -510,41 +485,42 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
         })
         .await;
 
-        // Unavailable remote item skips cleanly to C.png and stays skipped when stepping back.
+        // A worker has finished with an error, but the row has not consumed it.
+        // Reconciling the gallery first must not download those bytes again.
+        let broken = PictureSource::Http(format!("{base}/broken.png").into());
+        let lease = Rc::new(());
+        pictures.visibility("broken", &broken, "image/png", None, &lease, true);
+        let image = pictures.cache.as_ref().unwrap().load(Vec::new());
+        assert!(image.wait().is_err());
+        pictures.images.get_mut("broken").unwrap().image = Some(image);
         let items = vec![
-            PreviewItem::new(
-                "a".into(),
-                "A.png".into(),
-                src_a,
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
-            PreviewItem::new(
-                "fail".into(),
-                "Missing.png".into(),
-                src_fail,
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
-            PreviewItem::new(
-                "c".into(),
-                "C.png".into(),
-                src_c,
-                "image/png".into(),
-                None,
-                PreviewOrigin::Standalone,
-            ),
+            item("a", "A.png", src_a),
+            item("broken", "Broken.png", broken),
+            item("fail", "Missing.png", src_fail),
+            item("c", "C.png", src_c),
         ];
         pictures.enlarge_items(items, 0, "a-enlarge", AuthorityStamp::default());
         assert!(matches!(
             pictures.step_preview(1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Pending
         ));
+        pictures.poll_preview_pending(
+            &reads,
+            &wake,
+            None,
+            AuthorityStamp::default(),
+            &|_| true,
+            &mut |_| true,
+        );
+        http.quiet().await;
+        // The next poll skips the failed decode. A 404 skips the next item too.
         pictures.poll(&reads, &wake);
         let fail_req = http.accept().await;
-        assert!(fail_req.header.starts_with("GET /missing.png "));
+        assert!(
+            fail_req.header.starts_with("GET /missing.png "),
+            "{}",
+            fail_req.header.lines().next().unwrap_or_default()
+        );
         fail_req
             .send(
                 "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -561,7 +537,8 @@ fn on_demand_navigation_fetches_only_when_navigated_skips_failed_and_fences_stal
             }
         })
         .await;
-        assert!(pictures.preview.as_ref().unwrap().items[1].unavailable);
+        let items = &pictures.preview.as_ref().unwrap().items;
+        assert!(items[1].unavailable && items[2].unavailable);
         assert!(matches!(
             pictures.step_preview(-1, AuthorityStamp::default(), &mut |_| true),
             StepOutcome::Switched { .. }

@@ -100,6 +100,37 @@ fn source_action(
     })
 }
 
+pub(crate) fn moved_conversation(s: &State) -> Option<El> {
+    use rune_theme_codenomad::feedback::{Feedback, FeedbackTone};
+    let l = s.screen.launcher()?;
+    let id = l.moved_session.clone()?;
+    let target = l.moved_target(s);
+    let label = if target.is_some() {
+        "missionsPanel.action.openConversation"
+    } else {
+        "hotkeys.action.browse-folder"
+    };
+    let open = source_action(&s.input_scope, l, move |s, tx| {
+        let Some(l) = s.screen.launcher() else { return };
+        if l.pending || l.moved_session.as_ref() != Some(&id) || l.moved_target(s) != target {
+            return;
+        }
+        if let Some(target) = &target {
+            let activate = s.notifications.activate_notice_fn();
+            activate(s, target.clone());
+        } else {
+            launcher::browse(s, tx);
+        }
+    });
+    let disabled = l.pending || l.authentication_required || !workspace::input_ready(s);
+    let action = rune_theme_codenomad::layout::button_tx(t(label), disabled, open);
+    Some(
+        Feedback::banner(FeedbackTone::Info, t("sessionList.moved"))
+            .action(action.key("open-moved-session"))
+            .build(),
+    )
+}
+
 fn hero_section(s: &State) -> El {
     let scope = s.input_scope.clone();
     let loc = locale();
@@ -292,8 +323,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             theme::single_column(connect::card(s, l, busy)),
             status,
             version_footer,
-        )
-        .on_key(launcher::saved_server::escape);
+        );
     }
 
     let remote = l.saved_server.as_ref();
@@ -309,8 +339,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let sidecars_supported =
         launcher::saved_server::host(l).is_some_and(|host| host.client.supports("sidecars"));
     let devices = super::device_tabs::devices(s, l);
-    let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
-    let selected_device = devices.iter().find(|device| {
+    let (phones, raw_server_phones) =
+        devices.split_at(devices.partition_point(|device| device.home));
+    let selected_server = remote.and_then(|selected| {
+        saved_servers.iter().position(|profile| {
+            codenomad_client::settings::servers::same_destination(&selected.profile, profile)
+        })
+    });
+    let server_phones = if selected_server.is_some() && !remote::needs_inline_panel(l) {
+        raw_server_phones
+    } else {
+        &[]
+    };
+    let selected_device = phones.iter().chain(server_phones).find(|device| {
         super::device_tabs::source(l) == device.id && device.home == remote.is_none()
     });
     let browse_folder_label = t("hotkeys.action.browse-folder");
@@ -331,7 +372,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             switch_blocked,
             sidecars_supported,
             saved_servers: &saved_servers,
+            selected_server,
             phones,
+            server_phones,
             selected_device,
             browse_folder_label,
             browse_folder_help: &browse_folder_help,
@@ -345,9 +388,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             scope: &scope,
             waiting,
             busy,
-            switch_blocked,
             saved_servers: &saved_servers,
-            server_phones,
             selected_device,
             browse_folder_label,
             browse_folder_help: &browse_folder_help,

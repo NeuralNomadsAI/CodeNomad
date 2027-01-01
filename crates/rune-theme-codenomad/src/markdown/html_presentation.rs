@@ -144,6 +144,22 @@ fn decode_entities(text: &str) -> Cow<'_, str> {
         })
 }
 
+fn replace_newlines(text: &str) -> Cow<'_, str> {
+    if text.contains(['\r', '\n']) {
+        Cow::Owned(text.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum InlineKind {
+    Code,
+    Sub,
+    Sup,
+    Wrap(&'static str),
+}
+
 fn inline(
     text: &str,
     at: &mut usize,
@@ -154,18 +170,25 @@ fn inline(
     if tag.close || depth == MAX_DEPTH {
         return None;
     }
-    let name = tag.name.to_ascii_lowercase();
     *at += tag.end;
-    if name == "br" {
+    if tag.name.eq_ignore_ascii_case("br") {
         // Unicode's line separator wraps inside a GFM table cell too.
         return Some("&#8232;".into());
     }
-    let marker = match name.as_str() {
-        "b" | "strong" => "**",
-        "i" | "em" => "*",
-        "s" | "del" => "~~",
-        "kbd" | "code" | "sub" | "sup" => "",
-        _ => return None,
+    let kind = if tag.name.eq_ignore_ascii_case("b") || tag.name.eq_ignore_ascii_case("strong") {
+        InlineKind::Wrap("**")
+    } else if tag.name.eq_ignore_ascii_case("i") || tag.name.eq_ignore_ascii_case("em") {
+        InlineKind::Wrap("*")
+    } else if tag.name.eq_ignore_ascii_case("s") || tag.name.eq_ignore_ascii_case("del") {
+        InlineKind::Wrap("~~")
+    } else if tag.name.eq_ignore_ascii_case("kbd") || tag.name.eq_ignore_ascii_case("code") {
+        InlineKind::Code
+    } else if tag.name.eq_ignore_ascii_case("sub") {
+        InlineKind::Sub
+    } else if tag.name.eq_ignore_ascii_case("sup") {
+        InlineKind::Sup
+    } else {
+        return None;
     };
     if tag.empty {
         return None;
@@ -176,31 +199,33 @@ fn inline(
     loop {
         let tail = &text[*at..];
         let next = tail.find('<')?;
-        inline_literal(&mut out, &tail[..next].replace(['\n', '\r'], " "));
+        inline_literal(&mut out, &replace_newlines(&tail[..next]));
         *at += next;
         let child = token(&text[*at..])?;
         if child.close {
             let end = *at;
             *at += child.end;
-            if !child.name.eq_ignore_ascii_case(&name) {
+            if !child.name.eq_ignore_ascii_case(tag.name) {
                 return None;
             }
-            let raw = text[start..end].replace(['\r', '\n'], " ");
-            return Some(match name.as_str() {
-                "kbd" | "code" if !nested => {
-                    let code = code_span(&decode_entities(&raw).replace(['\r', '\n'], " "));
-                    if table {
+            return Some(match kind {
+                InlineKind::Code if !nested => {
+                    let raw = replace_newlines(&text[start..end]);
+                    let decoded = decode_entities(&raw);
+                    let code = code_span(&replace_newlines(&decoded));
+                    if table && code.contains('|') {
                         code.replace('|', "\\|")
                     } else {
                         code
                     }
                 }
-                "sub" | "sup" if !nested => script(
-                    &decode_entities(&raw).replace(['\r', '\n'], " "),
-                    name == "sup",
-                ),
-                "kbd" | "code" | "sub" | "sup" => out,
-                _ => {
+                InlineKind::Sub | InlineKind::Sup if !nested => {
+                    let raw = replace_newlines(&text[start..end]);
+                    let decoded = decode_entities(&raw);
+                    script(&replace_newlines(&decoded), matches!(kind, InlineKind::Sup))
+                }
+                InlineKind::Code | InlineKind::Sub | InlineKind::Sup => out,
+                InlineKind::Wrap(marker) => {
                     let content = out.trim();
                     if content.is_empty() {
                         out
@@ -235,44 +260,48 @@ fn table(text: &str, at: &mut usize) -> Option<String> {
     let mut header = false;
     loop {
         let tag = structural_tag(text, at)?;
-        match (tag.name.to_ascii_lowercase().as_str(), tag.close) {
-            ("table", true) if section.is_none() => break,
-            ("thead" | "tbody", false) if section.is_none() => section = Some(tag.name),
-            ("thead" | "tbody", true)
-                if section.is_some_and(|s| s.eq_ignore_ascii_case(tag.name)) =>
-            {
-                section = None;
-            }
-            ("tr", false) => {
-                let mut row = Vec::new();
-                loop {
-                    let cell = structural_tag(text, at)?;
-                    if cell.close && cell.name.eq_ignore_ascii_case("tr") {
-                        break;
-                    }
-                    let is_header = cell.name.eq_ignore_ascii_case("th");
-                    if cell.close
-                        || (!is_header && !cell.name.eq_ignore_ascii_case("td"))
-                        || cells == MAX_TABLE_CELLS
-                        || row.len() == KIT_TABLE_COLUMNS
-                    {
-                        return None;
-                    }
-                    cells += 1;
-                    header |= rows.is_empty() && is_header;
-                    *at -= cell.end;
-                    row.push(cell_contents(text, at, cell.name)?);
+        if tag.close && section.is_none() && tag.name.eq_ignore_ascii_case("table") {
+            break;
+        } else if !tag.close
+            && section.is_none()
+            && (tag.name.eq_ignore_ascii_case("thead") || tag.name.eq_ignore_ascii_case("tbody"))
+        {
+            section = Some(tag.name);
+        } else if tag.close
+            && (tag.name.eq_ignore_ascii_case("thead") || tag.name.eq_ignore_ascii_case("tbody"))
+            && section.is_some_and(|s| s.eq_ignore_ascii_case(tag.name))
+        {
+            section = None;
+        } else if !tag.close && tag.name.eq_ignore_ascii_case("tr") {
+            let mut row = Vec::new();
+            loop {
+                let cell = structural_tag(text, at)?;
+                if cell.close && cell.name.eq_ignore_ascii_case("tr") {
+                    break;
                 }
-                if row.is_empty()
-                    || rows
-                        .first()
-                        .is_some_and(|first: &Vec<String>| first.len() != row.len())
+                let is_header = cell.name.eq_ignore_ascii_case("th");
+                if cell.close
+                    || (!is_header && !cell.name.eq_ignore_ascii_case("td"))
+                    || cells == MAX_TABLE_CELLS
+                    || row.len() == KIT_TABLE_COLUMNS
                 {
                     return None;
                 }
-                rows.push(row);
+                cells += 1;
+                header |= rows.is_empty() && is_header;
+                *at -= cell.end;
+                row.push(cell_contents(text, at, cell.name)?);
             }
-            _ => return None,
+            if row.is_empty()
+                || rows
+                    .first()
+                    .is_some_and(|first: &Vec<String>| first.len() != row.len())
+            {
+                return None;
+            }
+            rows.push(row);
+        } else {
+            return None;
         }
     }
     let columns = rows.first()?.len();
@@ -300,7 +329,7 @@ fn cell_contents(text: &str, at: &mut usize, name: &str) -> Option<String> {
     loop {
         let tail = &text[*at..];
         let next = tail.find('<')?;
-        inline_literal(&mut out, &tail[..next].replace(['\n', '\r'], " "));
+        inline_literal(&mut out, &replace_newlines(&tail[..next]));
         *at += next;
         let child = token(&text[*at..])?;
         if child.close {
@@ -431,10 +460,10 @@ fn literal_end(fragment: &str) -> Option<usize> {
     if open.close || open.empty {
         return Some(open.end);
     };
-    if matches!(
-        open.name.to_ascii_lowercase().as_str(),
-        "img" | "input" | "hr" | "embed" | "wbr"
-    ) {
+    if ["img", "input", "hr", "embed", "wbr"]
+        .iter()
+        .any(|name| open.name.eq_ignore_ascii_case(name))
+    {
         return Some(open.end);
     }
     let raw_text = ["script", "style", "iframe"]

@@ -13,8 +13,11 @@ mod live_return;
 mod picture_return;
 mod reading_position;
 mod reattach_fields;
+mod reattach_selection;
 mod reconnect;
+mod record_after_rebind;
 mod reopen;
+mod saved_after_reconnect;
 mod selection;
 mod send_from_older_page;
 mod stale_restore;
@@ -35,6 +38,8 @@ struct Gates {
     fast_tail: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
     deleted: Arc<Mutex<std::collections::HashSet<String>>>,
     moved: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// The conversations now in another worktree of the folder.
+    relocated: Arc<Mutex<std::collections::HashSet<String>>>,
     reverted: Arc<Mutex<std::collections::HashMap<String, String>>>,
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The history comes in pages: the last twelve messages, or those around an anchor.
@@ -75,6 +80,12 @@ struct Gates {
     listed: Arc<Mutex<Vec<&'static str>>>,
     /// Holds the folder a replaced server is asked to open again.
     opening: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
+    /// A reply whose text changed since, or, with none, that left.
+    edited: Arc<Mutex<Option<(&'static str, Option<&'static str>)>>>,
+    /// An undo already committed: the history ends before this message, the record says nothing.
+    committed: Arc<Mutex<Option<String>>>,
+    /// How many reads of a session record, a placement aside, fail.
+    refused_records: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Gates {
@@ -89,6 +100,15 @@ impl Gates {
             .iter()
             .filter(|(k, at)| *k == tag && *at >= since)
             .count()
+    }
+
+    fn session(&self, id: &str, revert: Option<&str>) -> serde_json::Value {
+        let mut record = session_record_with_revert(id, revert);
+        if self.relocated.lock().unwrap().contains(id) {
+            record["location"]["directory"] = "/private/.worktrees/other".into();
+            record["listWorktreeSlug"] = "other".into();
+        }
+        record
     }
 }
 
@@ -151,6 +171,14 @@ fn rich_numbered_messages(prefix: &str, count: usize) -> Vec<serde_json::Value> 
             }
         })
         .collect()
+}
+
+/// What the window shows. The accessibility tree leaves out the preview of a pending conversation,
+/// which is inert.
+fn texts(rt: &rune::Runtime<State>) -> String {
+    let elements = rt.elements().into_iter();
+    let texts: Vec<String> = elements.flat_map(|e| [e.text, e.label]).flatten().collect();
+    texts.join("\n")
 }
 
 fn session_record(id: &str) -> serde_json::Value {
@@ -239,15 +267,24 @@ async fn ux_fixture(
                             b"data: {\"type\":\"instance.eventStatus\",\"instanceId\":\"owned\",\"status\":\"connected\"}\n\n",
                         )
                         .await;
-                    while let Some(Ok(frame)) =
-                        codenomad_client::runtime::until_closed(&hold, incoming.recv()).await
+                    // A closed stream takes no frame: the server broadcasts, so none is lost there.
+                    while let Some(Some(Ok(frame))) = request
+                        .while_open(codenomad_client::runtime::until_closed(
+                            &hold,
+                            incoming.recv(),
+                        ))
+                        .await
                     {
                         if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
                             return;
                         }
-                        request
-                            .send_open("", format!("data: {frame}\n\n").as_bytes())
-                            .await;
+                        // A list is several frames in one write.
+                        let frames = frame
+                            .as_array()
+                            .map_or(std::slice::from_ref(&frame), Vec::as_slice);
+                        let body: String =
+                            frames.iter().map(|f| format!("data: {f}\n\n")).collect();
+                        request.send_open("", body.as_bytes()).await;
                     }
                     return;
                 }
@@ -262,6 +299,12 @@ async fn ux_fixture(
                     request
                         .reply(200, json!({"data": rows, "cursor": {}}))
                         .await;
+                    return;
+                }
+                if path.ends_with("/permission-receipts") {
+                    crate::files::test_http::expect_reply_or_disconnect(
+                        request.try_reply(200, json!({"receipts": []})).await,
+                    );
                     return;
                 }
                 if path.ends_with("/session-history/window")
@@ -444,12 +487,23 @@ async fn ux_fixture(
                             .map(|turn| turn.1),
                     );
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
+                    let revert = revert.or_else(|| gates.committed.lock().unwrap().clone());
                     if let Some(boundary) = revert.as_deref() {
                         let cut = rows
                             .iter()
                             .position(|row| row["id"].as_str() == Some(boundary))
                             .unwrap_or(rows.len());
                         rows.truncate(cut);
+                    }
+                    if let Some((at, text)) = *gates.edited.lock().unwrap() {
+                        match text {
+                            Some(text) => {
+                                for row in rows.iter_mut().filter(|row| row["id"] == at) {
+                                    row["content"][0]["text"] = text.into();
+                                }
+                            }
+                            None => rows.retain(|row| row["id"] != at),
+                        }
                     }
                     let mut older = json!(null);
                     let mut newer = json!(null);
@@ -466,7 +520,11 @@ async fn ux_fixture(
                                 } else {
                                     rows.len().min(at + 8)
                                 };
-                                (at.saturating_sub(4), end)
+                                // Match the server's budget redistribution (#4193) when hitting session end.
+                                (at.saturating_sub(4).min(end.saturating_sub(12)), end)
+                            }
+                            (Some("before"), Some(at)) => {
+                                (at.saturating_sub(11), (at + 1).min(rows.len()))
                             }
                             _ => (rows.len().saturating_sub(12), rows.len()),
                         };
@@ -507,7 +565,7 @@ async fn ux_fixture(
                         })
                     };
                     gates.reply.outlast_words(id).await;
-                    let row = session_record_with_revert(id, revert.as_deref());
+                    let row = gates.session(id, revert.as_deref());
                     let scope = json!([
                         row["id"],
                         row["projectID"],
@@ -563,7 +621,7 @@ async fn ux_fixture(
                         _ => None,
                     };
                     let value = if let Some(rows) = source {
-                        let tail: Vec<_> = (gates.reply.row(id).into_iter())
+                        let tail: Vec<_> = (gates.reply.tail_row(id).into_iter())
                             .chain(rows.iter().rev().cloned())
                             .take(limit)
                             .collect();
@@ -717,6 +775,16 @@ async fn ux_fixture(
                         {
                             return;
                         }
+                    } else if (gates.refused_records)
+                        .try_update(
+                            std::sync::atomic::Ordering::SeqCst,
+                            std::sync::atomic::Ordering::SeqCst,
+                            |n| n.checked_sub(1),
+                        )
+                        .is_ok()
+                    {
+                        request.reply(500, json!({})).await;
+                        return;
                     }
                     if gates.deleted.lock().unwrap().contains(id) {
                         let body = json!({
@@ -752,7 +820,7 @@ async fn ux_fixture(
                         return;
                     }
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
-                    json!({"data": session_record_with_revert(id, revert.as_deref())})
+                    json!({"data": gates.session(id, revert.as_deref())})
                 } else if path.ends_with("/api/status") {
                     json!({"data": {}})
                 } else {

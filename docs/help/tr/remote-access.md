@@ -8,15 +8,15 @@ Doğrudan bağlanan cihaz HTTPS kullanır ve eşleştirilmiş olmalıdır. Sunuc
 
 1. CodeNomad'ı çalıştıran bilgisayarda **Ayarlar → Uzak Erişim** bölümünü açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** kısmını genişletin.
 2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın ve **Onayla** seçeneğini seçin.
-3. **Dosya → Tamamen çık** seçeneğini seçin ve CodeNomad'ı yeniden açın.
+3. Hemen altındaki **Sunucuyu yeniden başlat** seçeneğini seçin.
 4. **Erişilebilir adresler** listesinden biriyle [cihazınızı eşleştirin](remote-control.md#direct-https).
 
 Eşleştirilmiş bir tarayıcı aynı HTTPS adresini açarak yeniden bağlanır. **QR göster** o adresi, eşleştirme kodu olmadan gösterir.
 
 ### Ayrıntılar ve sınırlar {#direct-access-details}
 
-- Durdurmak için anahtarı kapatın, tamamen çıkın ve yeniden açın: o zamana kadar sunucu dinlemeye devam eder. Ters proxy kullanıyorsanız yönlendirmesini de kaldırın.
-- HTTPS portunu değiştirmek için **Port** alanına girin (1024–65535, 9898 için boş bırakın), **Kaydet** seçeneğini seçin, tamamen çıkıp yeniden açın. Doğrudan HTTPS ile eşleştirilmiş cihazlar yeniden eşleştirilmelidir.
+- Durdurmak için anahtarı kapatın ve **Sunucuyu yeniden başlat** seçeneğini seçin: o zamana kadar sunucu dinlemeye devam eder. Ters proxy kullanıyorsanız yönlendirmesini de kaldırın.
+- HTTPS portunu değiştirmek için **Port** alanına girin (1024–65535, 9898 için boş bırakın), önce **Kaydet**, sonra **Sunucuyu yeniden başlat** seçeneğini seçin. Doğrudan HTTPS ile eşleştirilmiş cihazlar yeniden eşleştirilmelidir.
 - Port açılışta meşgulse CodeNomad boş bir port kullanır ve **Erişilebilir adresler** listesinde gösterir.
 - CodeNomad güvenlik duvarınızı, port yönlendirmeyi, DNS'i veya VPN'i ayarlamaz. Porta yalnızca istediğiniz cihazların ulaşmasına izin verin.
 
@@ -49,7 +49,7 @@ Portlar için [Adresler ve portlar](server.md#addresses) bölümüne bakın.
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Dinleme adresini sabitlemek için tüm makinede `CODENOMAD_LOCKED_HOST` ayarlayın ve CodeNomad'ı yeniden başlatın (masaüstünde önce **Dosya → Tamamen çık**). Bu, `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** ayarlarını geçersiz kılar. Bir intranet adresi veya yalnızca bu bilgisayara izin vermek için `127.0.0.1` kullanın.
+Dinleme adresini sabitlemek için tüm makinede `CODENOMAD_LOCKED_HOST` ayarlayın ve CodeNomad'ı yeniden başlatın (masaüstünde **Ayarlar → Bilgi → Sorun giderme → Sunucuyu durdur** seçeneğini seçin, çıkın, sonra yeniden açın). Bu, `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** ayarlarını geçersiz kılar. Bir intranet adresi veya yalnızca bu bilgisayara izin vermek için `127.0.0.1` kullanın.
 
 Uzaktan Kontrol'ü ve eşleştirmeyi yasaklamak için [Uzaktan Kontrol ilkesi](remote-control.md#administrator-policy) bölümüne bakın.
 
@@ -107,6 +107,8 @@ Bir anahtar sızmış olabilirse `tls/server-key.pem` ve `tls/ca-key.pem` dosyal
 
 Diğer CodeNomad sunucularını elinizin altında tutun ve projelerini açın. **Ayarlar → Sunucular** bölümünde **Sunucu adresi veya bağlantısı** alanına bir adres veya eşleştirme bağlantısı yapıştırın. Eşleştirilmiş cihazlar bu listeyi bilgisayarla paylaşır.
 
+Kayıtlı bir sunucunun uzak erişimini veya sohbet uygulamalarını yönetmek için **Ayarlar → Uzak Erişim** ya da **Ayarlar → Sohbet** bölümündeki **Sunucu** alanından onu seçin.
+
 **Sunucuyu düzenle**, **URL** veya **Ad** alanını değiştirir. **Kaldır**, onayınızdan sonra bu penceredeki sekmelerini kapatır; geçici projelerde **At** dosyalarını ve konuşmalarını siler, **Sakla** ise bırakır.
 
 SSH ile erişilen bir sunucu için:
@@ -130,7 +132,7 @@ Sekme çubuğunda uzak projeyi bir sunucu simgesi işaretler.
 
 ### Ayrıntılar ve sınırlar {#remote-tabs-details}
 
-- **Son sekmeler** her cihaz için ayrı bir geçmiş tutar. Son ve açık sekmelerini görmek için eşleştirilmiş bir telefon seçin; birini açmak onu telefonda da açık bırakır.
+- **Gözat** altında kullanılan eşleştirilmiş cihaz ilk sırada görünür ve boş olsa bile varsayılan olarak seçilidir. Başka bir eşleştirilmiş cihazı bilgisayarının veya sunucusunun altından seçin. **Son sekmeler** bu cihazın son ve açık sekmelerini gösterir. Birini buradan açmak onu o cihazda da açık bırakır.
 - Bilgisayarlarda yerel klasörler sisteminizin klasör seçicisini kullanır.
 - Yeniden başlatmadan sonra sekmeleri geri almak için [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs) bölümüne bakın.
 

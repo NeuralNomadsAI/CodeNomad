@@ -39,6 +39,38 @@ impl Attachment {
     }
 }
 
+impl super::Pins {
+    // A connected tablet can request an update, but only the installation on this
+    // computer can perform it. The usual window fallback would update the tablet.
+    fn updater(&self) -> Option<Arc<Attachment>> {
+        self.windows.lock().windows.iter().find(|w| w.channel.updates_desktop()).cloned()
+    }
+
+    /// Every attached window's answer, this PC's own first; a window that cannot answer is left out.
+    pub(crate) async fn ask_windows(&self, method: &str, params: Value, timeout: Duration) -> Vec<Value> {
+        self.windows.request_all(method, &params, timeout).await.into_iter().filter_map(Result::ok).collect()
+    }
+
+    /// The answer of the window named by `params.runId`, never of one that names none.
+    pub(crate) async fn ask_window(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let run = params["runId"].as_str();
+        let window = self.windows.attached().into_iter().find(|window| window.run.as_deref() == run);
+        match window {
+            Some(window) => window.request(method, params, timeout).await,
+            None => native_parent::request(method, params, timeout).await,
+        }
+    }
+
+    pub(crate) fn desktop_update_available(&self) -> bool {
+        self.updater().is_some()
+    }
+
+    pub(crate) async fn desktop_update(&self, params: Value, timeout: Duration) -> Result<Value, String> {
+        let window = self.updater().ok_or(super::channel::DETACHED_ERROR)?;
+        window.channel.request("desktop.update", params, timeout).await
+    }
+}
+
 impl Windows {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())

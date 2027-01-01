@@ -17,7 +17,7 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
 }
 
 pub(crate) fn sync_touch(s: &State, touch: bool) {
-    s.notifications.in_app.touch.set(touch);
+    s.notifications.in_app.touch.set(touch || s.shell.touch());
 }
 
 fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
@@ -59,7 +59,13 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
+#[cfg(test)]
 pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
+    toast_layer(s, output);
+    history_layer(s, output);
+}
+
+pub(crate) fn toast_layer(s: &State, output: &mut Vec<El>) {
     let inbox = &s.notifications.in_app;
     if !inbox.toasts.entries().is_empty() && !inbox.opened {
         output.push(theme::toast_region(
@@ -82,6 +88,10 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
             },
         ));
     }
+}
+
+pub(crate) fn history_layer(s: &State, output: &mut Vec<El>) {
+    let inbox = &s.notifications.in_app;
     if inbox.opened {
         let unread = inbox.unread();
         let has_items = !inbox.history.is_empty();

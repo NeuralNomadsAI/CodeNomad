@@ -27,6 +27,26 @@ use tokio_util::sync::CancellationToken;
 
 const FAST_BUDGET: Duration = Duration::from_millis(500);
 
+#[tokio::test]
+async fn a_nested_repository_proves_departure_from_a_plain_folder_or_after_an_inventory_read() {
+    let _git = crate::git::test_git_serial().await;
+    for git in [false, true] {
+        let h = Harness::new("nested-departure", git, false).await;
+        if git {
+            std::fs::write(h.ws.path.join(".git/extra.cfg"), "[user]\n\tname = Fixture\n").unwrap();
+            git_fixture(&h.ws.path, &["config", "include.path", "extra.cfg"]).await;
+        }
+        let child = h.ws.path.join("child");
+        std::fs::create_dir(&child).unwrap();
+        let location = json!({"directory": child});
+        if !git {
+            assert!(placement_for(&h.app, &h.ws, &location, true).await.is_ok());
+        }
+        git_fixture(&child, &["init", "--quiet"]).await;
+        assert_eq!(placement_for(&h.app, &h.ws, &location, true).await.err(), Some(true));
+    }
+}
+
 fn other_case(path: &std::path::Path) -> String {
     let path = path.to_string_lossy();
     if cfg!(windows) { path.to_uppercase() } else { path.into_owned() }
@@ -115,7 +135,7 @@ async fn reads_never_wait_for_hung_git_nested_external_cold_and_invalidated() {
     let other = tokio::time::timeout(FAST_BUDGET, placement_for(&h.app, &h.ws, &json!({"directory": other_str}), true))
         .await
         .expect("another repository must not wait for Git");
-    assert_eq!(other.err(), Some(false), "another repository stays refused");
+    assert_eq!(other.err(), Some(true), "a different Git repository proves departure even inside the project");
 
     // Release Git and verify the slugs a scan would give.
     drop(hang);
@@ -247,7 +267,7 @@ async fn removed_and_replaced_worktrees_are_noticed_and_writes_still_wait_for_gi
             tokio::time::timeout(FAST_BUDGET, placement_for(&h.app, &h.ws, &json!({"directory": ext_str}), true))
                 .await
                 .expect("removed external worktree check must not wait for Git");
-        assert!(place.is_err(), "removed worktree must be rejected");
+        assert_eq!(place.err(), Some(false), "a missing directory cannot prove another owner");
         let media = tokio::time::timeout(
             FAST_BUDGET,
             media_directory(&h.app, &h.ws, &endpoint, &external, external.parent().unwrap(), false),
@@ -289,7 +309,7 @@ async fn removed_and_replaced_worktrees_are_noticed_and_writes_still_wait_for_gi
             tokio::time::timeout(FAST_BUDGET, placement_for(&h.app, &h.ws, &json!({"directory": nested_str}), true))
                 .await
                 .expect("replaced nested worktree placement must not wait for Git");
-        assert!(nested_place.is_err(), "nested folder replaced by another repo must not be accepted as a worktree");
+        assert_eq!(nested_place.err(), Some(true), "a replacement repository owns the nested folder");
     }
     let _ = linked::http_read(&h.app, &h.ws, linked::ReadMode::Fresh).await.unwrap();
     assert!(placement_for(&h.app, &h.ws, &json!({"directory": ext_str}), true).await.is_err());

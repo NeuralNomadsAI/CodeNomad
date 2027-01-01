@@ -1,14 +1,65 @@
 use super::{
-    ConfirmKind, Feedback, ParsedStatus, Preferences, ServersSupport, ServiceAction, ServiceFlight,
-    Status, install, service,
+    Bound, ConfirmKind, Feedback, ParsedStatus, Preferences, ServersSupport, ServiceAction,
+    ServiceFlight, Status, install, service,
 };
-use crate::platform;
+use crate::{platform, settings::tab_server::follow_server};
 use codenomad_client::{
     bounded,
-    settings::{OpenCodeStatus, servers::relay_error},
+    settings::{
+        OpenCodeStatus,
+        servers::{RemoteAdmissionError, relay_error},
+    },
 };
 
 impl Status {
+    /// The admitted server's preferences follow its connection; `None` once its sign-in expired.
+    fn follow_destination(&mut self, home: &mut Preferences, wake: &rune::Waker) -> Option<bool> {
+        let Some((backend, profile)) = self
+            .remote
+            .backend()
+            .cloned()
+            .zip(self.remote.profile().map(|profile| profile.id.clone()))
+        else {
+            return Some(self.bound.take().is_some());
+        };
+        if self
+            .bound
+            .as_ref()
+            .is_none_or(|bound| bound.profile != profile)
+        {
+            self.bound = Some(Bound {
+                prefs: home.destination(&profile),
+                profile,
+            });
+        }
+        let Some(bound) = &self.bound else {
+            return Some(false);
+        };
+        let mut shown = false;
+        let followed = follow_server(
+            home,
+            &mut bound.prefs.borrow_mut(),
+            backend,
+            wake,
+            |prefs| shown = prefs.show_opencode(),
+        )?;
+        Some(shown | followed)
+    }
+
+    /// Runs on the preferences of the server the page is about: never this computer's for another.
+    fn with_owner<R>(
+        &mut self,
+        home: &mut Preferences,
+        run: impl FnOnce(&mut Self, &mut Preferences) -> R,
+    ) -> Option<R> {
+        if self.is_local() {
+            return Some(run(self, home));
+        }
+        let prefs = self.bound.as_ref()?.prefs.clone();
+        let result = run(self, &mut prefs.borrow_mut());
+        Some(result)
+    }
+
     pub fn read(
         &mut self,
         prefs: &mut Preferences,
@@ -254,19 +305,31 @@ impl Status {
         wake: &rune::Waker,
     ) -> bool {
         let remote_synced = self.remote.sync(prefs, servers_support, wake);
+        let Some(followed) = self.follow_destination(prefs, wake) else {
+            self.bound = None;
+            self.note_remote_failure(RemoteAdmissionError::Unauthorized);
+            return true;
+        };
         let remote_install_polled = self.remote.install_mut().poll();
         let active_backend = self.active_backend(prefs).cloned();
         let authority = active_backend
             .as_ref()
             .map(|backend| backend.client_id.as_str());
-        let mut changed = remote_synced | remote_install_polled;
+        let mut changed = remote_synced | followed | remote_install_polled;
         if authority != self.authority.as_deref() {
             self.reset_runtime(authority.map(str::to_owned));
             changed = true;
         }
         let transport = self.active_transport_generation(prefs);
-        if self.is_local() && self.executable.binary_will_change(prefs) {
-            prefs.opencode_install.cancel_check();
+        let binary_will_change = self.with_owner(prefs, |status, owner| {
+            status.executable.binary_will_change(owner)
+        });
+        if binary_will_change == Some(true) {
+            if self.is_local() {
+                prefs.opencode_install.cancel_check();
+            } else {
+                self.remote.install_mut().cancel_check();
+            }
             self.value = None;
             self.extras = None;
             self.confirm = None;
@@ -304,20 +367,19 @@ impl Status {
         }
         let confirm_fenced = self.fence_confirm(prefs);
         let action_started = self.dispatch_queued_action(prefs, wake);
-        let (busy_changed, exec_changed, binary_changed, logs_changed) = if self.is_local() {
-            let busy_changed = self
-                .executable
-                .set_service_busy(self.service_flight.is_some());
-            let (exec_changed, binary_changed) =
-                self.executable.poll(prefs, wake, self.value.as_ref());
-            let logs_changed =
-                self.logs
-                    .poll_target(active_backend.as_ref(), prefs.opencode_binary(), wake);
-            (busy_changed, exec_changed, binary_changed, logs_changed)
-        } else {
-            let logs_changed = self.logs.poll_target(active_backend.as_ref(), None, wake);
-            (false, false, false, logs_changed)
-        };
+        let busy = self.service_flight.is_some() || self.active_install(prefs).busy();
+        let (busy_changed, exec_changed, binary_changed, logs_changed) = self
+            .with_owner(prefs, |status, owner| {
+                let busy_changed = status.executable.set_service_busy(busy);
+                let (exec_changed, binary_changed) =
+                    status.executable.poll(owner, wake, status.value.as_ref());
+                let logs_changed =
+                    status
+                        .logs
+                        .poll_target(active_backend.as_ref(), owner.opencode_binary(), wake);
+                (busy_changed, exec_changed, binary_changed, logs_changed)
+            })
+            .unwrap_or_default();
         let login_changed = self
             .login_start
             .poll_target(active_backend.as_ref(), transport, wake);

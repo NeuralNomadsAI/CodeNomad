@@ -26,7 +26,7 @@
 
 ## 缺少 Git {#git-and-workspaces}
 
-**CodeNomad 无法使用 Git。** 在存放文件夹的电脑上[安装 Git](install.md#requirements)，然后选择 **文件 → 完全退出**，重新打开 CodeNomad。仅安装在 WSL 中的 Git 对 Windows 不算数。
+**CodeNomad 无法使用 Git。** 在存放文件夹的电脑上[安装 Git](install.md#requirements)。在 Windows 上，随后选择 **设置 → 信息 → 故障排查 → 重启服务器**。仅安装在 WSL 中的 Git 对 Windows 不算数。
 
 **此文件夹不是 Git 仓库。** 如果需要工作树、更改和提交，请选择[**初始化 Git**](files.md#initialize-git)。没有它也可以对话。
 
@@ -37,6 +37,7 @@
 | 你看到的 | 处理方法 |
 | --- | --- |
 | **连接失败 · 检查地址和密码** | 检查服务器地址和密码，并确认服务器正在运行。 |
+| **无法连接到此电脑上的服务器** | 选择 **重试**。下次启动最长可能需要 1 分钟。如果该提示再次出现，请重启电脑。 |
 | **重新登录 CodeNomad** | 输入用户名和密码，然后选择 **登录**。保持页面打开以保留草稿。 |
 | **重新配对此设备** | 参阅[配对](#pairing)。 |
 | **实例已断开连接** | 选择 **关闭标签页**，检查服务器，然后重新打开文件夹。 |
@@ -80,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 从终端启动 AppImage 可阅读错误。检查文件是否与你的处理器匹配。参阅[在 Linux 上安装](install.md#linux-install)。
+
+## CodeNomad 在浏览器中停止运行 {#web-crash}
+
+**CodeNomad 已停止运行** 表示网页界面已崩溃。请选择 **重新加载**：正在进行的工作会在服务器上继续。如果再次发生，请附上消息下方显示的错误进行反馈。参见[日志与诊断](#diagnostics)。
 
 ## 插件、扩展或时间线缺失 {#providers-and-addons}
 

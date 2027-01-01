@@ -74,6 +74,7 @@ static HOOKS: ShellHooks = ShellHooks {
     launcher_replaces_project: super::launcher_replaces_project,
     right_panel_visible: super::right_panel_visible,
     right_panel_shown_tab: super::right_panel_shown_tab,
+    resolve_right_panel_tab: super::right_panel_resolve_tab,
     panel_reads_deferred: super::panel_reads_deferred,
     abort_blank_cleanup_for_session: super::blank_cleanup::abort_for_session,
     abort_blank_cleanup_for_project: super::blank_cleanup::abort_for_project,
@@ -109,7 +110,6 @@ static SETTINGS_HOOKS: crate::settings::Hooks = crate::settings::Hooks {
     apply_sidecar_preview_events: super::apply_sidecar_preview_events,
     refresh_chat_for_filter_change: crate::chat::reader::refresh_for_filter_change,
     unbind_pictures_for_connection: crate::workspace::unbind_pictures_for_connection,
-    #[cfg(not(target_arch = "wasm32"))]
     forget_saved_transcripts: crate::chat::session_cache::forget_saved,
     #[cfg(not(target_arch = "wasm32"))]
     expire_direct_authentication: crate::chat::authentication::expired,

@@ -75,6 +75,8 @@ fn developer_automation_methods_classify_and_fence_expiry() {
         "developer.execute",
         "developer.restartScope",
         "developer.reconnect",
+        "preview.targets",
+        "preview.hold",
     ] {
         let line = format!(
             r#"CODENOMAD_NATIVE_REQUEST:{{"v":1,"id":"dev-1","method":"{method}","params":{{"secret":"DO_NOT_REFLECT"}},"deadline":{future_deadline}}}"#

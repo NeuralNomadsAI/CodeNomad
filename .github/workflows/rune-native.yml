@@ -64,7 +64,7 @@ jobs:
     # Team pull requests are verified once after merge, by the push run on dev.
     if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -92,7 +92,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1 xvfb xauth dbus-daemon
       - name: Windows NASM assembler (aws-lc-sys)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -103,9 +103,12 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Program Files\NASM'
           }
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install Chromium for web checks
+      - name: Install browsers for web checks
         id: setup_env
-        run: bun ./node_modules/playwright/cli.js install --with-deps chromium
+        run: |
+          browsers=(chromium)
+          if [[ "$RUNNER_OS" == Linux ]]; then browsers+=(webkit); fi
+          bun ./node_modules/playwright/cli.js install --with-deps "${browsers[@]}"
       - name: Restore trusted Cargo downloads
         id: cargo_cache
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
@@ -120,7 +123,7 @@ jobs:
           for suite in ./scripts/*.test.*; do
             if [[ "$suite" != ./scripts/native-* ]]; then bun test --timeout 60000 "$suite"; fi
           done
-      - name: Run Chromium preview and automation tests
+      - name: Run preview and automation tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' }}
         run: |
           for suite in ./packages/server-rs/src/previews/runtime.test.mjs ./crates/codenomad-desktop-webview/page/native-programs.test.ts; do
@@ -138,6 +141,15 @@ jobs:
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |
           cargo test --locked --workspace --no-fail-fast -- --exact --skip "$COLD_SWITCH_TEST"
+      - name: Exercise native WebKit input behind another tab
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          command=(cargo run --locked -p codenomad-desktop-webview --example webkit-input)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a dbus-run-session -- "${command[@]}"
+          else
+            "${command[@]}"
+          fi
       - name: Measure cold session switch without competing workspace tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |

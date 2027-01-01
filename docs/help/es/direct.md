@@ -4,7 +4,7 @@ En Directo los agentes te escriben mensajes cortos y preguntas, para que no teng
 
 ## Leer tus hilos {#threads}
 
-Abre **Directo** desde la barra superior, o desde su menú en una pantalla estrecha. Cada hilo pertenece a una conversación. **Requiere respuesta** muestra los hilos en los que te espera una pregunta o una decisión.
+Abre **Directo** desde la barra superior, o desde su menú en una pantalla estrecha. En teléfonos, Directo ocupa toda la pantalla para cambiar entre hilos sin volver a la vista de código. Cada hilo pertenece a una conversación. El campo de búsqueda filtra por agente, título, carpeta del proyecto o último mensaje, y **Requiere respuesta** muestra cuántos hilos esperan una pregunta o decisión. Dentro de un hilo, un contador junto a **Volver** indica los mensajes sin leer en otros hilos, y el botón del encabezado abre la conversación del hilo.
 
 ## Empezar un hilo {#start-thread}
 
@@ -12,7 +12,7 @@ Pídeselo al agente en su conversación, por ejemplo: «Envíame tus resultados 
 
 ## Responder {#reply}
 
-Abre el hilo, escribe tu respuesta y pulsa Intro. Le llega al agente aunque esté trabajando. También puedes elegir una de las respuestas que ofrece o rellenar su formulario de preguntas.
+Abre el hilo, escribe tu respuesta y pulsa Intro. Le llega al agente aunque esté trabajando: las herramientas compatibles en curso pasan a segundo plano sin cancelarse para que responda primero en Directo antes de continuar. También puedes elegir una de las respuestas que ofrece o rellenar su formulario de preguntas.
 
 Para enviar imágenes o archivos, pégalos, arrástralos o usa el clip: hasta 10 archivos y 20 MiB en total.
 
@@ -32,7 +32,7 @@ No hay ningún asistente de voz entre tú y el agente. Se usan tu [motor de dict
 
 ### Detalles y límites {#talk-details}
 
-- En un teléfono, el dictado del **Sistema** en un hilo necesita Android 13 o posterior.
+- En un teléfono, el dictado del **Sistema** en un hilo necesita Android 13 o posterior, y no funciona en un navegador.
 - Con **Dictado de Windows**, Windows escribe tus palabras en el campo de respuesta: pulsa Intro para enviarlas. Usa auriculares, o lo que suene por el altavoz podría escribirse también. No se lee nada nuevo mientras el campo tenga texto sin enviar.
 - **Esc** descarta las palabras aún no enviadas y después detiene la lectura.
 
@@ -48,8 +48,9 @@ La llamada necesita **Gemini Live** u **OpenAI Realtime**, [configurados en Voz]
 
 ### Detalles y límites {#voice-call-details}
 
-- La llamada termina tras dos minutos sin voz. Empezar otra conversación de voz la termina.
-- En la aplicación de Android, la pantalla permanece encendida. Bloquear el teléfono o cambiar de aplicación pausa la llamada.
+- La llamada avisa de nuevos mensajes directos y de cuando una conversación seguida termina, falla o espera un permiso. Termina tras dos minutos sin voz (en pausa mientras un agente seguido trabaja, hasta 15 minutos sin voz). Empezar otra conversación de voz la termina.
+- La aplicación guarda en memoria un breve resumen de la llamada anterior hasta 45 minutos en el mismo servidor (nunca en disco; se borra al cambiar de servidor o cerrar la aplicación).
+- Mientras CodeNomad está en pantalla, una llamada la mantiene encendida (un navegador puede negarse). En la aplicación para iPhone y iPad, la llamada sigue con la pantalla bloqueada. En la aplicación de Android, bloquear el teléfono o cambiar de aplicación pausa la llamada.
 - Google u OpenAI reciben tu audio, tus hilos directos y sus mensajes, y los títulos, carpetas, estados, últimas respuestas y errores recientes de tus conversaciones. La aplicación te pide antes tu consentimiento, y puede que se te cobre en tu cuenta.
 
 ## Responder desde Telegram, Discord o Slack {#chat-apps}

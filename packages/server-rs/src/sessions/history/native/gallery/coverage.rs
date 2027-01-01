@@ -10,23 +10,63 @@ use super::{
     paths::Paths,
     summary::{Call, Message, is_image_tool},
 };
-use regex::Regex;
 use rusqlite::{Row as SqlRow, params_from_iter, types::Value as Sql, types::ValueRef};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::LazyLock,
 };
 
 pub(super) const LOOKBACK_MESSAGES: usize = 32;
 pub(super) const LOOKBACK_BYTES: i64 = 32 * 1024 * 1024;
 const NOTICE_CAP: usize = 4096;
 
-static SAVED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Saved image: ([^\n\r\x{2028}\x{2029}]+) \(([^()]+)\)").expect("static pattern"));
-static NAMED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Saved image: ([^\n\r\x{2028}\x{2029}]+) \(").expect("static pattern"));
+fn is_line_sep(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+fn match_saved(body: &str) -> Option<(&str, &str)> {
+    const PREFIX: &str = "Saved image: ";
+    let mut from = 0;
+    while let Some(rel) = body[from..].find(PREFIX) {
+        let start = from + rel + PREFIX.len();
+        let rest = &body[start..];
+        let line_len = rest.find(is_line_sep).unwrap_or(rest.len());
+        let line = &rest[..line_len];
+        for (pos, _) in line.rmatch_indices(" (") {
+            if pos == 0 {
+                continue;
+            }
+            let tail = &body[start + pos + 2..];
+            if let Some(close) = tail.find(['(', ')'])
+                && close > 0
+                && tail.as_bytes()[close] == b')'
+            {
+                return Some((&line[..pos], &tail[..close]));
+            }
+        }
+        from = start;
+    }
+    None
+}
+
+fn match_named(body: &str) -> Option<&str> {
+    const PREFIX: &str = "Saved image: ";
+    let mut from = 0;
+    while let Some(rel) = body[from..].find(PREFIX) {
+        let start = from + rel + PREFIX.len();
+        let rest = &body[start..];
+        let line_len = rest.find(is_line_sep).unwrap_or(rest.len());
+        let line = &rest[..line_len];
+        if let Some((pos, _)) = line.rmatch_indices(" (").next()
+            && pos > 0
+        {
+            return Some(&line[..pos]);
+        }
+        from = start;
+    }
+    None
+}
 
 /// The messages already summarized, by ID.
 pub(super) type Preloaded = HashMap<String, Rc<Message>>;
@@ -227,14 +267,11 @@ impl Reader<'_> {
             let state = text(row, 5)?;
             let stem = text(row, 6)?.and_then(|stem| self.paths.norm(stem).ok());
             let body = text(row, 7)?.unwrap_or("");
-            let saved = SAVED.captures(body);
-            let named = match &saved {
-                Some(found) => found.get(1),
-                None => NAMED.captures(body).and_then(|found| found.get(1)),
-            };
+            let saved = match_saved(body);
+            let named = saved.map(|(path, _)| path).or_else(|| match_named(body));
             let mut file = None;
             if state == Some("completed")
-                && let Some(named) = named.map(|found| found.as_str())
+                && let Some(named) = named
                 && let Some(stem) = &stem
                 && self.paths.is_absolute(named)
                 && self.paths.stem_of(named).ok().as_ref() == Some(stem)
@@ -248,7 +285,7 @@ impl Reader<'_> {
                 state: state.map(str::to_owned),
                 stem,
                 file,
-                model: saved.and_then(|found| found.get(2)).map(|model| model.as_str().to_owned()),
+                model: saved.map(|(_, model)| model.to_owned()),
             });
         }
         Ok(())
@@ -275,5 +312,29 @@ impl Reader<'_> {
             coverage.rows.push(Row { seq: stored.seq, bytes: stored.bytes, projectable: true });
         }
         Ok(i64::MAX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{match_named, match_saved};
+
+    #[test]
+    fn saved_image_matchers_preserve_greedy_line_and_paren_semantics() {
+        assert_eq!(match_saved("Saved image: /a/foo (bar) (model-1)"), Some(("/a/foo (bar)", "model-1")));
+        assert_eq!(match_saved("Saved image: /a/foo (bar) (unclosed"), Some(("/a/foo", "bar")));
+        assert_eq!(match_named("Saved image: /a/foo (bar) (unclosed"), Some("/a/foo (bar)"));
+        assert_eq!(match_saved("Saved image: /a/foo (a(b))"), None);
+        assert_eq!(match_named("Saved image: /a/foo (a(b))"), Some("/a/foo"));
+        assert_eq!(match_saved("Saved image: /a/foo ()"), None);
+        assert_eq!(match_named("Saved image: /a/foo ()"), Some("/a/foo"));
+        assert_eq!(match_saved("Saved image: (m)"), None);
+        assert_eq!(match_named("Saved image: (m)"), None);
+        assert_eq!(match_saved("Saved image:  (m)"), None);
+        assert_eq!(match_named("Saved image:  (m)"), None);
+        assert_eq!(match_saved("Saved image: /a (m1\nm2)"), Some(("/a", "m1\nm2")));
+        assert_eq!(match_saved("Saved image: bad\u{2028}Saved image: /b (m)"), Some(("/b", "m")));
+        assert_eq!(match_saved("Saved image: bad\u{2029}Saved image: /c (m2)"), Some(("/c", "m2")));
+        assert_eq!(match_saved("Saved image: /a (unclosed\nSaved image: /b (m)"), Some(("/b", "m")));
     }
 }

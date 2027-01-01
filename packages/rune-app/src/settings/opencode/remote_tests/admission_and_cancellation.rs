@@ -14,15 +14,13 @@ fn shows_actionable_admission_states_and_recovers_on_retry() {
         let meta_replies = Arc::new(Mutex::new(VecDeque::from(vec![
             MockReply::json(503, json!({"error": "unreachable"})),
             MockReply::json(401, json!({"error": "auth"})),
-            MockReply::json(200, json!({"serverId": "server-a", "apiContract": 1}))
-                .with_proof(proof.clone()),
-            MockReply::json(426, json!({"error": "refused"})),
         ])));
         let meta_srv = meta_replies.clone();
 
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let replies = meta_srv.clone();
+                let proof = proof.clone();
                 tokio::spawn(async move {
                     let Some(req) = read_http_request(&mut stream).await else {
                         return;
@@ -35,11 +33,19 @@ fn shows_actionable_admission_states_and_recovers_on_retry() {
                         "/api/opencode/login-start" => {
                             MockReply::json(200, json!({"state": "off"}))
                         }
-                        "/api/backends/a/api/meta" | "/api/backends/b/api/meta" => replies
-                            .lock()
-                            .unwrap()
-                            .pop_front()
-                            .unwrap_or_else(|| MockReply::json(503, json!({}))),
+                        // Once admitted, A's preference watcher reads the meta route again.
+                        "/api/backends/a/api/meta" => {
+                            replies.lock().unwrap().pop_front().unwrap_or_else(|| {
+                                MockReply::json(
+                                    200,
+                                    json!({"serverId": "server-a", "apiContract": 1}),
+                                )
+                                .with_proof(proof)
+                            })
+                        }
+                        "/api/backends/b/api/meta" => {
+                            MockReply::json(426, json!({"error": "refused"}))
+                        }
                         "/api/backends/a/api/opencode/update" => MockReply::json(
                             200,
                             json!({"state": "ready", "serviceState": "ready", "currentVersion": "2.4.2", "daemonVersion": "2.4.1"}),

@@ -34,6 +34,76 @@ fn failed_native_preview_has_no_inert_navigation_and_can_close() {
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn the_next_load_recovers_from_a_failure_the_view_reported() {
+    use super::super::host_common::EmbeddedHostOwner;
+    use codenomad_desktop_webview::WebViewError;
+
+    fn fail(host: &mut PlatformHost) {
+        let failed = WebViewEvent::InitFailed(WebViewError::NavigationFailed);
+        host.embedded_mut().observe(&failed);
+        assert!(host.unavailable_key().is_some());
+    }
+    let mut host = PlatformHost::default();
+    fail(&mut host);
+    host.reload();
+    assert!(host.unavailable_key().is_none());
+    fail(&mut host);
+    host.navigate(DEFAULT_PREVIEW_URL).unwrap();
+    assert!(host.unavailable_key().is_none());
+    fail(&mut host);
+    host.embedded_mut()
+        .observe(&WebViewEvent::NavigationStarting(String::new()));
+    assert!(host.unavailable_key().is_none());
+
+    // A view that could not be created is tried again after a reload.
+    let wake = test_state().wake.clone();
+    let ensure = |host: &mut PlatformHost| {
+        host.ensure(
+            None,
+            (ViewKind::WebPreview, direct()),
+            DEFAULT_PREVIEW_URL,
+            false,
+            None,
+            Default::default(),
+            wake.clone(),
+        );
+    };
+    ensure(&mut host);
+    host.reload();
+    assert!(host.unavailable_key().is_none());
+    ensure(&mut host);
+    assert!(host.unavailable_key().is_some());
+
+    // A SideCar's own error goes with the reload too.
+    let sidecar = SideCar {
+        id: "docs".into(),
+        name: "Docs".into(),
+        port: 4000,
+        insecure: true,
+        prefix_mode: PrefixMode::Strip,
+        status: SideCarStatus::Running,
+        created_at: "t".into(),
+        updated_at: "t".into(),
+    };
+    let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+    let mut sidecar = SideCarPreview::new(sidecar, backend);
+    sidecar.error = Some("failed".into());
+    let mut s = test_state();
+    s.preview.active_sidecar = Some(sidecar);
+    sync(&mut s);
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
+    rt.update(reload);
+    assert!(
+        rt.state
+            .preview
+            .active_sidecar
+            .as_ref()
+            .is_some_and(|sidecar| sidecar.error.is_none())
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn unavailable_session_preview_offers_external_open_only_for_direct_urls() {
     let mut rt = Runtime::new(
         test_state(),

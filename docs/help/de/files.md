@@ -11,6 +11,8 @@ Um einen anderen Worktree zu lesen, wählen Sie ihn unter **Worktree ansehen**. 
 
 Dateien und Ordner haben Aktionen wie **Pfad kopieren**. In der Desktop-App können Sie sie bei einem Projekt auf diesem Computer auch mit Ihrem System öffnen.
 
+Eine Datei eines Projekts auf einem anderen Computer hat **Kopie öffnen**, im Browser **Kopie herunterladen**. Die Desktop-App speichert die Kopie unter **Downloads/CodeNomad**, ein Telefon öffnet das Teilen-Menü, und Änderungen an der Kopie lassen das Original unverändert.
+
 ### Details zur Dateiliste {#file-list-details}
 
 - Änderungen auf dem Datenträger erscheinen in geöffneten Ordnern von selbst, höchstens alle fünf Sekunden. **Aktualisieren** prüft sofort.
@@ -40,13 +42,16 @@ Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, b
 
 | Datei | Was Sie sehen |
 | --- | --- |
-| Markdown | Eine formatierte Seite. Links zu anderen Dateien öffnen sich im Lesebereich, Weblinks in Ihrem Browser. |
-| HTML | Auf dem Desktop und im Browser eine offline gerenderte Seite: Sie lädt keine weitere Datei, und ihre Links führen nicht aus ihr heraus. |
+| Markdown | Eine formatierte Seite. Wie in einer Unterhaltung können Sie [wählen, wo sich Links öffnen](browser-sidecars.md#links). |
+| HTML | Eine offline angezeigte Seite. Sie lädt keine weiteren Dateien. Links springen nur zu Stellen auf derselben Seite. |
 | Mermaid | Ein Diagramm mit [denselben Grenzen wie in Antworten](conversations.md#mermaid). |
 | Bild | **+** und **-** zoomen, Ziehen verschiebt, **An Fenster anpassen** setzt zurück. |
+| Video | Öffnen Sie die Datei in einer Antwort oder in der Dateiliste. Wählen Sie **Abspielen**, verschieben Sie den Regler oder schalten Sie den Ton aus. Die unterstützten Formate hängen vom Gerät ab. |
 | Andere Binärdatei | Keine Vorschau. |
 
-Dateien über 5 MiB lassen sich nicht in der Vorschau anzeigen.
+Videos werden während der Wiedergabe geladen, auch von einem anderen Computer. Nach einem Verbindungsabbruch öffnet sich das unveränderte Video pausiert an derselben Stelle. Für andere Vorschauen gilt eine Grenze von 5 MiB.
+
+Wenn die Wiedergabe fehlschlägt, wählen Sie **Aktualisieren** oder bei lokalen Dateien **Mit Standardanwendung öffnen**. Die Linux-App verwendet GStreamer. Installieren Sie für MP4 mit H.264 und AAC unter Ubuntu `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` und `gstreamer1.0-libav`.
 
 ## Änderungen prüfen und committen {#stage-commit}
 

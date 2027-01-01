@@ -101,8 +101,9 @@ test("hardcoded repository paths referenced in release and CI workflows exist", 
 })
 
 test("iOS Objective-C sources avoid Clang @available() (incompatible with Rust dist -nodefaultlibs)", () => {
-  const iosDir = path.join(REPO_ROOT, "packages/rune-app/ios")
-  const objcFiles = listFiles(iosDir, (p) => /\.(?:m|mm)$/.test(p))
+  const objcFiles = ["ios", "apple"].flatMap((dir) =>
+    listFiles(path.join(REPO_ROOT, "packages/rune-app", dir), (p) => /\.(?:m|mm)$/.test(p)),
+  )
   assert.ok(objcFiles.length > 0, "expected iOS Objective-C sources")
 
   const offenders = []

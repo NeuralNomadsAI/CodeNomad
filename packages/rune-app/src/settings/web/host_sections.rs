@@ -5,10 +5,9 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
-    settings as chrome,
 };
 
-fn approval_access(s: &mut State) -> Option<&mut remote::Remote> {
+fn remote_access(s: &mut State) -> Option<&mut remote::Remote> {
     if pairing_required(s) {
         return None;
     }
@@ -36,37 +35,33 @@ pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>
         layers,
         |s: &mut State| &mut s.settings.web.opencode,
     );
-    let mut body = col().full_width().children(selector);
-    if panel.opencode.is_local() || panel.opencode.remote_ready() {
-        body = body.child(opencode::view(
-            &panel.opencode,
-            prefs,
-            |s: &mut State| {
-                let panel = &mut s.settings.web;
-                let mut prefs = s.settings.shared.borrow_mut();
-                if panel.shown && panel.section == Section::OpenCode {
-                    panel.opencode.start(&mut prefs, Some(s.wake.clone()));
-                }
-            },
-            |s: &mut State| {
-                let panel = &mut s.settings.web;
-                let mut prefs = s.settings.shared.borrow_mut();
-                if panel.shown && panel.section == Section::OpenCode {
-                    panel.opencode.read(&mut prefs, Some(&s.wake), Some(true));
-                }
-            },
-            |s| &mut s.settings.web.opencode,
-        ));
-    } else {
-        body = body.child(opencode::remote_status_view(
+    let body = col().full_width().children(selector);
+    let Some(owner) = panel.opencode.owner(&s.settings.shared) else {
+        return body.child(opencode::remote_status_view(
             &panel.opencode,
             prefs,
             |s: &mut State| &mut s.settings.web.opencode,
         ));
-    }
-    if !panel.opencode.is_local() && !panel.opencode.remote_ready() {
-        return body;
-    }
+    };
+    let status = opencode::view(
+        &panel.opencode,
+        prefs,
+        |s: &mut State| {
+            let panel = &mut s.settings.web;
+            let mut prefs = s.settings.shared.borrow_mut();
+            if panel.shown && panel.section == Section::OpenCode {
+                panel.opencode.start(&mut prefs, Some(s.wake.clone()));
+            }
+        },
+        |s: &mut State| {
+            let panel = &mut s.settings.web;
+            let mut prefs = s.settings.shared.borrow_mut();
+            if panel.shown && panel.section == Section::OpenCode {
+                panel.opencode.read(&mut prefs, Some(&s.wake), Some(true));
+            }
+        },
+        |s| &mut s.settings.web.opencode,
+    );
     let logs_action = opencode::logs_action_view(
         &panel.opencode,
         prefs,
@@ -75,57 +70,40 @@ pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>
         layers,
         |s: &mut State| &mut s.settings.web.opencode,
     );
-    if panel.opencode.is_local() {
-        body =
-            body.child(opencode::executable_view(
-                &panel.opencode,
-                prefs,
-                &s.settings.shared,
-                wake.clone(),
-                |s: &mut State| &mut s.settings.web.opencode,
-            ))
-            .child(opencode::login_start_view(
-                &panel.opencode,
-                prefs,
-                &s.settings.shared,
-                wake,
-                |s: &mut State| &mut s.settings.web.opencode,
-            ))
-            .child(panel.logging.view(
-                &s.settings.shared,
-                layers,
-                logs_action,
-                |s: &mut State| &mut s.settings.web.logging,
-            ));
-    } else {
-        body = body
-            .child(opencode::login_start_view(
-                &panel.opencode,
-                prefs,
-                &s.settings.shared,
-                wake,
-                |s: &mut State| &mut s.settings.web.opencode,
-            ))
-            .child(chrome::card(logs_action).key("opencode-logs-card"));
-    }
-    body
+    body.child(status)
+        .child(opencode::executable_view(
+            &panel.opencode,
+            &owner.borrow(),
+            owner,
+            wake.clone(),
+            |s: &mut State| &mut s.settings.web.opencode,
+        ))
+        .child(opencode::login_start_view(
+            &panel.opencode,
+            prefs,
+            &s.settings.shared,
+            wake,
+            |s: &mut State| &mut s.settings.web.opencode,
+        ))
+        .child(
+            panel
+                .logging
+                .view(owner, layers, logs_action, |s: &mut State| {
+                    &mut s.settings.web.logging
+                }),
+        )
 }
 
-pub(super) fn remote_view(s: &State, layers: &mut Vec<El>) -> El {
+pub(super) fn remote_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> El {
     let panel = &s.settings.web;
     col()
         .full_width()
         .separate(Space::Sm)
-        .child(panel.remote.view_gated(
+        .child(panel.remote.view_with_servers(
             &s.settings.shared,
+            panel.servers_support(prefs),
             layers,
-            |s: &mut State| {
-                let paired = !pairing_required(s);
-                let panel = &mut s.settings.web;
-                (paired && panel.shown && panel.section == Section::Remote)
-                    .then_some(&mut panel.remote)
-            },
-            approval_access,
+            remote_access,
             |s: &mut State| &mut s.settings.web.remote,
         ))
 }

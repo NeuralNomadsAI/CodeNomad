@@ -1,7 +1,7 @@
-use crate::{kit, layout::dark, tokens};
+use crate::{kit, layout::dark};
 use rune::El;
 pub use rune_kit::markdown::ImageFrame;
-use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle, MissingImage};
+use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownRenderers, MarkdownStyle, MissingImage};
 
 pub mod bare_paths;
 mod blank_lines;
@@ -18,6 +18,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
+pub use normalize::escape_inline;
 pub(crate) use normalize::{file_markdown, literal_breaks};
 use normalize::{literal_breaks_with_images, push_escaped_image_fallback, push_escaped_markdown};
 pub use panes::{
@@ -121,14 +122,12 @@ type ProseHighlights = (
 #[inline(never)]
 fn prose_highlights(
     source: &str,
-    dark: bool,
     query: Option<crate::timeline::search::Query<'_>>,
     image_search_text: &dyn Fn(&str) -> ImageSearch,
 ) -> ProseHighlights {
     let Some(q) = query else {
         return (Vec::new(), None);
     };
-    let t = tokens(dark);
     let mut matches = Vec::new();
     let (ranges, first_image, _) = prose_ranges_with_images(source, q, 512, image_search_text);
     let active_image = if q.active
@@ -145,15 +144,9 @@ fn prose_highlights(
             && i == 0
             && q.claimed.is_none_or(|claimed| !claimed.replace(true))
         {
-            rune_kit::markdown::Highlight::current()
-                .bg(t.color("transcript-search-active"))
-                .fg(t.color("transcript-search-active-ink"))
-                .radius(0.0)
-                .key("history-search-match")
+            rune_kit::markdown::Highlight::current().key("history-search-match")
         } else {
             rune_kit::markdown::Highlight::new()
-                .bg(t.color("transcript-search-mark"))
-                .radius(0.0)
         };
         (spans, hl)
     }));
@@ -186,12 +179,12 @@ fn prose_markdown_flags(md: Box<Markdown>, streaming: bool) -> Box<Markdown> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkClick {
     Plain,
-    External,
+    Alternate,
     Other,
 }
 
 /// Classifies a Markdown link activation from `Tx`: plain left-click / keyboard activation,
-/// external open (Ctrl/Cmd-click or middle-click without Shift/Alt), or other modified clicks.
+/// alternate action (Ctrl/Cmd-click or middle-click without Shift/Alt), or other modified clicks.
 pub fn link_click(tx: &rune::Tx) -> LinkClick {
     if tx.by_keys() {
         return LinkClick::Plain;
@@ -201,8 +194,8 @@ pub fn link_click(tx: &rune::Tx) -> LinkClick {
         return LinkClick::Other;
     }
     match tx.button() {
-        rune::PointerButton::Middle => LinkClick::External,
-        rune::PointerButton::Primary if mods.ctrl || mods.cmd || mods.logo => LinkClick::External,
+        rune::PointerButton::Middle => LinkClick::Alternate,
+        rune::PointerButton::Primary if mods.ctrl || mods.cmd || mods.logo => LinkClick::Alternate,
         rune::PointerButton::Primary => LinkClick::Plain,
         _ => LinkClick::Other,
     }
@@ -269,6 +262,7 @@ pub(crate) fn render_document_markdown<S: 'static>(
     style: MarkdownStyle,
     diagram_label: &'static str,
     open: std::rc::Rc<impl Fn(&mut S, &str, &mut rune::Tx) + 'static>,
+    menu: std::rc::Rc<impl Fn(&mut S, &str, (f32, f32), &mut rune::Tx) + 'static>,
     wrap: std::rc::Rc<impl Fn(usize, &str) -> bool + 'static>,
     code_header: std::rc::Rc<impl Fn(&CodeFrame<'_>) -> El + 'static>,
     image: std::rc::Rc<impl Fn(&str) -> Option<rune::Image> + 'static>,
@@ -283,6 +277,7 @@ pub(crate) fn render_document_markdown<S: 'static>(
         .code_frame(move |body, code| rune::col().w_full().child(code_header(code)).child(body))
         .quote_frame(blockquote_frame(dark))
         .on_link_tx(move |state, href, tx| open(state, href, tx))
+        .on_link_secondary(move |state, href, press, tx| menu(state, href, (press.x, press.y), tx))
         .images(move |src| image(src))
         .diagram_renderer(|src, ctx| {
             let style = crate::document_reader::fit_diagram(ctx.style.clone(), ctx.available_width);
@@ -330,7 +325,7 @@ pub fn prose_with_images<S: 'static>(
     } else {
         source
     };
-    let (matches, active_image_key) = prose_highlights(&source, dark, query, image_search_text);
+    let (matches, active_image_key) = prose_highlights(&source, query, image_search_text);
     let md = prose_markdown_base(source, style, matches, streaming);
     let md = prose_markdown_links(md, link, secondary, help);
     let md = prose_markdown_media(md, image, image_frame, active_image_key, missing_image);
@@ -342,4 +337,36 @@ pub fn prose_with_images<S: 'static>(
     } else {
         el
     }
+}
+
+thread_local! {
+    static PREVIEW_RENDERERS: MarkdownRenderers =
+        MarkdownRenderers::new().with_diagram(|_, _| None);
+}
+
+/// Passive chat prose for bounded overlays: syntax-highlighted wrapped code, no media requests.
+/// Callers pass `source` already normalized with [`literal_breaks`].
+pub(crate) fn preview_prose(source: &str, width: f32) -> El {
+    let dark = dark();
+    let kit = &*kit(dark);
+    let mut style = prose_style(kit, dark, true);
+    *style = (*style).text_width(width);
+    let md = Box::new(
+        Markdown::new(source.to_owned())
+            .style(*style)
+            .tasks_read_only()
+            .scroll_wide(true)
+            .wrap_anywhere(true)
+            .renderers(PREVIEW_RENDERERS.with(Clone::clone))
+            .images(|_| None)
+            .missing_image(MissingImage::AltText),
+    );
+    prose_markdown_frames(
+        md,
+        dark,
+        |_, _| true,
+        |body, frame| crate::transcript::code_block_frame(frame.language, vec![], body),
+        |body, _| crate::transcript::code_block_frame(Some("diff"), vec![], body),
+        kit,
+    )
 }

@@ -19,6 +19,7 @@ use crate::settings::notification_routing::Category;
 type Notice = (Category, bool, String);
 
 pub(in crate::files) struct Actions {
+    pub(in crate::files) copies: Vec<crate::files::copies::Pending>,
     rows: HashMap<String, controls::State>,
     menu: action_menu::State<State>,
     open: Option<String>,
@@ -33,6 +34,7 @@ impl Default for Actions {
     fn default() -> Self {
         let (out, incoming) = codenomad_client::bounded(8);
         Self {
+            copies: Vec::new(),
             rows: HashMap::new(),
             menu: Default::default(),
             open: None,
@@ -148,6 +150,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
     let row_key = key(path);
     let folder = row.entry.kind == codenomad_client::files::EntryKind::Directory;
     let ready = ui.actions_ready();
+    let native = native_actions(s, ui, folder);
     let scope = &s.input_scope;
     let mut items = Vec::new();
     if !folder && !ui.tree.is_protected_git_path(path) {
@@ -198,9 +201,30 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         preview.disabled = !ready || !can_preview(s);
         preview.checked = Some(ui.previews(path));
         items.push(Rc::new(preview));
+        if ready && !native {
+            let (directory, path) = (directory.to_owned(), path.clone());
+            // A renewed connection can list the same path under a different owner.
+            let owner = Arc::downgrade(&ui.actions.owner);
+            items.push(Rc::new(item(
+                "open-copy",
+                t(crate::links::Kind::RemoteFile.outside_label()),
+                &EXTERNAL_LINK,
+                screen::action_tx(scope, move |s, _| {
+                    let Some(ui) = s.files.as_ref().filter(|ui| {
+                        owner.ptr_eq(&Arc::downgrade(&ui.actions.owner))
+                            && !crate::files::can_open_local_paths(s)
+                            && owns(ui, &directory, &path)
+                    }) else {
+                        return;
+                    };
+                    let backend = ui.backend.clone();
+                    crate::files::open_copy(s, &backend, directory.clone(), path.clone());
+                }),
+            )));
+        }
     }
     if ready
-        && native_actions(s, ui)
+        && native
         && let Some(slug) = crate::git::files_checkout(s, directory)
     {
         let specs = if folder {
@@ -241,7 +265,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                 t(&format!("instanceShell.filesShell.actions.{label}")),
                 glyph,
                 screen::action_tx(scope, move |s, _| {
-                    launch(s, &directory, &path, &slug, target)
+                    launch(s, &directory, &path, &slug, folder, target)
                 }),
             )));
         }
@@ -296,6 +320,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         *focus == format!("file-row-{path}") || focus.starts_with(&format!("{row_key}:"))
     });
     let reveal_at_rest = touch
+        || s.shell.touch()
         || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
         || crate::breakpoints::is_narrow_viewport(s.shell.width());
@@ -391,14 +416,14 @@ pub(in crate::files) fn finish_open_preview(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn launch(s: &mut State, directory: &str, path: &str, slug: &str, target: Target) {
+fn launch(s: &mut State, directory: &str, path: &str, slug: &str, folder: bool, target: Target) {
     if crate::git::files_checkout(s, directory).as_deref() != Some(slug) {
         return;
     }
     let Some(ui) = s
         .files
         .as_ref()
-        .filter(|ui| native_actions(s, ui) && owns(ui, directory, path))
+        .filter(|ui| native_actions(s, ui, folder) && owns(ui, directory, path))
     else {
         return;
     };
@@ -431,7 +456,10 @@ fn launch(s: &mut State, directory: &str, path: &str, slug: &str, target: Target
     });
 }
 
-fn native_actions(s: &State, ui: &Ui) -> bool {
+fn native_actions(s: &State, ui: &Ui, folder: bool) -> bool {
+    if !folder {
+        return crate::files::can_open_local_paths(s);
+    }
     workspace_open::AVAILABLE
         && ui.local
         && (cfg!(windows)

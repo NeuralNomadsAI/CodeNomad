@@ -35,6 +35,14 @@ pub(crate) struct SessionPreview {
     pub(crate) target_url: String,
     pub(crate) resolved_url: String,
     pub(crate) proxy_token: Option<String>,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "ios"
+    ))]
+    pub(super) proxy_site: Option<super::bridge::Site>,
     /// Released instead of the token when a saved server's host issued the preview.
     pub(super) proxy_capability: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +94,14 @@ impl SessionPreview {
             },
             target_url: url,
             proxy_token: None,
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "ios"
+            ))]
+            proxy_site: None,
             proxy_capability: None,
             #[cfg(not(target_arch = "wasm32"))]
             bridge: None,
@@ -123,6 +139,20 @@ impl SessionPreview {
         if current[..BeforePath] != next[..BeforePath] {
             return None;
         }
+        if self.resolved_url == self.target_url {
+            #[cfg(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            return self
+                .proxy_site
+                .as_ref()
+                .filter(|site| site.serves(target))
+                .map(|_| target.to_owned());
+        }
         let resolved = Url::parse(&self.resolved_url).ok()?;
         let prefix = format!("/previews/{}", self.proxy_token.as_deref()?);
         resolved.path().strip_prefix(&prefix)?.strip_prefix('/')?;
@@ -134,10 +164,9 @@ impl SessionPreview {
     }
 
     /// The site a proxied preview's content address stands for.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn site(&self) -> Option<super::bridge::Site> {
-        let token = self.proxy_token.as_deref().filter(|_| self.restricted)?;
-        super::bridge::Site::new(&self.resolved_url, &self.target_url, token)
+        self.proxy_site.clone()
     }
 
     pub(super) fn record_location(&mut self, url: String) {
@@ -383,17 +412,21 @@ impl SideCarPreview {
             Some((before, q)) => (before, Some(q)),
             None => (path_and_query, None),
         };
-        let normalized_slashes = raw_path.replace('\\', "/");
+        let normalized_slashes = if raw_path.contains('\\') {
+            std::borrow::Cow::Owned(raw_path.replace('\\', "/"))
+        } else {
+            std::borrow::Cow::Borrowed(raw_path)
+        };
         let mut segments: Vec<&str> = Vec::new();
         for segment in normalized_slashes.split('/') {
-            if segment.is_empty() {
+            if segment.is_empty() || segment == "." || segment.eq_ignore_ascii_case("%2e") {
                 continue;
             }
-            let lower = segment.to_ascii_lowercase();
-            if segment == "." || lower == "%2e" {
-                continue;
-            }
-            if segment == ".." || lower == "%2e%2e" || lower == ".%2e" || lower == "%2e." {
+            if segment == ".."
+                || segment.eq_ignore_ascii_case("%2e%2e")
+                || segment.eq_ignore_ascii_case(".%2e")
+                || segment.eq_ignore_ascii_case("%2e.")
+            {
                 segments.pop();
                 continue;
             }
@@ -402,7 +435,12 @@ impl SideCarPreview {
         let trailing_slash = normalized_slashes.ends_with('/') && !segments.is_empty();
         let mut out = self.base_url_prefix();
         out.push('/');
-        out.push_str(&segments.join("/"));
+        for (index, segment) in segments.iter().enumerate() {
+            if index > 0 {
+                out.push('/');
+            }
+            out.push_str(segment);
+        }
         if trailing_slash {
             out.push('/');
         }

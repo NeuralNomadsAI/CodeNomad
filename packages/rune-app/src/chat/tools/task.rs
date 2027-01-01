@@ -48,6 +48,39 @@ fn agent_label(tool: &Tool) -> Option<String> {
     bounded_meta_label(raw)
 }
 
+pub(in crate::chat) fn is_subagent_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    let canonical = match trimmed.as_bytes().get(..9) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(b"opencode_") => &trimmed[9..],
+        _ => trimmed,
+    };
+    canonical.eq_ignore_ascii_case("task") || canonical.eq_ignore_ascii_case("subagent")
+}
+
+impl Display {
+    pub(crate) fn is_subagent_name(name: &str) -> bool {
+        is_subagent_name(name)
+    }
+
+    pub(crate) fn subagent_preview<'a>(
+        s: &'a State,
+        message: &str,
+        tool: &'a Tool,
+    ) -> Option<(Option<String>, &'a str, &'a str)> {
+        if !is_subagent_name(&tool.name) {
+            return None;
+        }
+        let report = delivery(s, message, tool, &[]).and_then(|d| d.report);
+        let out = output(tool, report);
+        let result = if out.trim().is_empty() && tool.status == "error" {
+            tool.error.as_str()
+        } else {
+            out
+        };
+        Some((agent_label(tool), string(&tool.input, &["prompt"]), result))
+    }
+}
+
 fn model_label_from(value: &serde_json::Value) -> Option<String> {
     if let Some(raw) = value.as_str() {
         return bounded_meta_label(raw);

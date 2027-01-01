@@ -5,15 +5,17 @@ In einer Unterhaltung bitten Sie einen Agenten um etwas und verfolgen seine Arbe
 ## Eine Unterhaltung starten oder wieder öffnen {#navigate-conversations}
 
 - Um eine zu starten, wählen Sie **Neue Sitzung**. Sie beginnt mit Ihrem Standard-Agenten und Ihren Standard-Berechtigungen.
-- Um eine wieder zu öffnen, wählen Sie sie unter **Sitzungen**. Ist die Liste lang, verwenden Sie **Sitzungen suchen...**.
+- Um eine wieder zu öffnen, wählen Sie sie unter **Sitzungen**. Ist die Liste lang, verwenden Sie **Sitzungen suchen...**. Beim Zurückwechseln lesen Sie an derselben Stelle weiter.
 
-Eine Unterhaltung, die Sie nicht sehen, gehört vielleicht zu einem anderen Ordner oder Worktree oder ist [archiviert](#archive).
+Unterhaltungen, die eine Mission oder ein anderes Gerät in diesem Ordner startet, erscheinen automatisch in der Liste. Eine fehlende Unterhaltung gehört vielleicht zu einem anderen Ordner oder Worktree oder ist [archiviert](#archive).
+
+Ist **Vorherigen Zustand wiederherstellen** aktiviert, öffnet die App auf dem Computer und auf Mobilgeräten die Unterhaltung an der gespeicherten Leseposition. Fehlt die Nachricht, sehen Sie die neuesten Nachrichten.
 
 ## Schreiben und anhängen {#drafts-attachments}
 
 Schreiben Sie in das Eingabefeld und drücken Sie Enter, um zu senden. Mit Shift+Enter beginnen Sie eine neue Zeile. Beim Wechseln bleibt Ihr Entwurf bei seiner Unterhaltung.
 
-- **Dateien und Bilder von diesem Gerät**: Fügen Sie sie ein, ziehen Sie sie hinein oder wählen Sie **Weitere Aktionen → Datei anhängen…**. Bis zu 10 Dateien und insgesamt 20 MiB.
+- **Dateien und Bilder von diesem Gerät**: Fügen Sie sie ein, ziehen Sie sie auf das Nachrichtenfeld (auch im Browser) oder wählen Sie **Weitere Aktionen → Datei anhängen…**. Bis zu 10 Dateien und insgesamt 20 MiB.
 - **Dateien des Projekts**: Tippen Sie `@` und einen Teil des Namens. Mit `#10-25` hängen Sie nur diese Zeilen an.
 - **Ein Agent oder ein Skill**: Tippen Sie `@` und seinen Namen.
 - **Teil einer Nachricht**: Markieren Sie den Text, klicken Sie mit der rechten Maustaste und wählen Sie **Als Zitat hinzufügen** oder **Als Code hinzufügen**.
@@ -22,7 +24,7 @@ Prüfen Sie vor dem Senden die Anhänge über Ihrem Text. Wird eine Datei abgele
 
 ### Details zu Entwürfen und Dateien {#draft-details}
 
-- Entwürfe bleiben auf diesem Gerät. Ist **Vorherigen Zustand wiederherstellen** aktiviert, stellt die Desktop-App nach einem Neustart auch deren Dateien und Bilder wieder her.
+- Entwürfe bleiben auf diesem Gerät. Ist **Vorherigen Zustand wiederherstellen** aktiviert, sind auch deren Dateien und Bilder nach einem Neustart der App oder dem Neuladen des Browser-Tabs wieder da.
 - `@` findet auch die Bilder, Audio- und Videodateien, die schon am Entwurf hängen, und fügt eine Markierung wie `[Image #1]` ein, damit Sie sagen können, welche Sie meinen.
 - Nach `@file#10-25` vervollständigt **Tab** nur den Namen und **Shift+Enter** fügt den Pfad ohne den Text ein. Von einer Datei können bis zu 5 MiB gelesen werden.
 - Klicken Sie auf **Bild vergrößern**, um ein Bild zu vergrößern. Die Pfeiltasten zeigen das nächste, **Esc** schließt es.
@@ -30,7 +32,7 @@ Prüfen Sie vor dem Senden die Anhänge über Ihrem Text. Wird eine Datei abgele
 
 ## Agent, Modell oder Denken ändern {#agent-model-thinking}
 
-Verwenden Sie die Auswahlfelder unter dem Eingabefeld. Sie können sie jederzeit ändern: Die Wahl gilt ab Ihrer nächsten Nachricht, und die Unterhaltung läuft mit ihrem Verlauf weiter.
+Verwenden Sie die Auswahlfelder unter dem Eingabefeld, auch in einem Ordner noch ohne Unterhaltung. Sie können sie jederzeit ändern: Vor der ersten Nachricht gilt die Wahl für die neue Unterhaltung, in einer bestehenden Unterhaltung ab Ihrer nächsten Nachricht bei unverändertem Verlauf.
 
 - **Agent**: wie er arbeitet. Plan und Build sind zum Beispiel Agenten.
 - **Modell**: Es erscheinen nur die Modelle, die Sie unter [Anbieter](providers.md#models) sichtbar gelassen haben.
@@ -44,7 +46,7 @@ Soll sie erst nach der laufenden Arbeit behandelt werden, wählen Sie **Weitere 
 
 Solange eine Nachricht wartet, können Sie sie kopieren, bearbeiten oder entfernen oder zwischen den beiden Arten wechseln.
 
-Um den Agenten zu stoppen, drücken Sie zweimal Esc oder wählen Sie **Sitzung stoppen**. Was er bereits getan hat, bleibt bestehen.
+Um den Agenten zu stoppen, drücken Sie zweimal Esc oder wählen Sie **Sitzung stoppen**. Was er bereits getan hat, bleibt bestehen. Zeigt eine Nachricht noch **Wird eingeschoben** an, bearbeitet der Agent sie als Nächstes.
 
 ## Rückgängig machen, wiederherstellen oder abzweigen {#fork-errors}
 
@@ -112,7 +114,9 @@ Um einen Agenten zu befreien, der auf einen langen Befehl wartet, drücken Sie C
 
 ## Dateien öffnen, die ein Agent nennt {#open-files-from-replies}
 
-Klicken Sie in einer Antwort auf einen Dateinamen, um die Datei neben der Unterhaltung zu lesen. In der Desktop-App öffnet Ctrl+Klick (Cmd+Klick unter macOS) sie stattdessen mit Ihrem System, bei einem Projekt auf diesem Computer. Auch Ordner und Dateien, die CodeNomad nicht anzeigen kann, werden so geöffnet. Bei einem Projekt auf einem anderen Server oder im Browser wird auch eine Datei außerhalb des Projekts dort gelesen, schreibgeschützt.
+Klicken Sie in einer Antwort auf eine Datei, um sie in CodeNomad zu lesen. Dateien außerhalb des Projekts sind schreibgeschützt. Lokale Ordner und nicht darstellbare Dateien öffnet die Desktop-App über das System.
+
+[Extern öffnen](browser-sidecars.md#links) verwendet bei lokalen Dateien das Original. Bei entfernten Dateien entsteht nur dabei eine Kopie: auf dem Desktop unter **Downloads/CodeNomad**, auf dem Telefon über das Teilen-Menü oder im Browser über **Kopie herunterladen** im Menü des Links. Änderungen an der Kopie lassen das Original unverändert.
 
 ## Unterhaltungen organisieren {#organize}
 
@@ -127,7 +131,7 @@ Ein Agent kann einen Teil seiner Arbeit an einen Unteragenten weitergeben, der u
 
 Um viele Markierungen zu entfernen, ziehen Sie mit der Maus darüber oder klicken Sie mit der rechten Maustaste auf einen Pfeil und wählen Sie **Als gelesen markieren**.
 
-Sie können nach Worktree oder nach **Hauptsitzungen** und **Untersitzungen** filtern und nach **Aktivität**, **Name** oder **Worktree** sortieren. In Suchergebnissen ziehen Sie über die Kontrollkästchen, um mehrere Unterhaltungen auszuwählen. **Zurück** und **Vorwärts** führen zu den besuchten.
+Sie können nach Worktree oder nach **Hauptsitzungen** und **Untersitzungen** filtern und nach **Aktivität**, **Erstellt**, **Name** oder **Worktree** sortieren. Die gewählte Sortierung bleibt auch nach dem Schließen der Filterleiste aktiv. In Suchergebnissen ziehen Sie über die Kontrollkästchen, um mehrere Unterhaltungen auszuwählen. **Zurück** und **Vorwärts** führen zu den besuchten.
 
 Untersitzungen werden in der Liste aufgeklappt, sobald sie zu arbeiten beginnen. Damit sie geschlossen bleiben, deaktivieren Sie **Untersitzungen automatisch aufklappen** unter **Einstellungen → Allgemein**.
 
@@ -150,6 +154,8 @@ Wählen Sie in der Befehlspalette **Unterhaltung importieren…** und dann die e
 ## Was Nachrichten anzeigen {#message-display}
 
 Antworten zeigen formatierten Text, Code, Diffs, Bilder und Mathematik. Bei Denkschritten und Werkzeugen steht, wie lange sie gedauert haben. Für mehr oder weniger Details verwenden Sie **Nachrichteninhalt**: Er blendet nur aus und löscht nie. Seine Voreinstellung **Alles** ergänzt die Tokens und Kosten jeder Antwort.
+
+Wählen Sie eine Denk- oder Werkzeugzeile aus, um sie aufzuklappen; gruppierte Denkzeilen zeigen Gesamtdauer und Schrittanzahl. Auf dem Desktop ersetzt das Überfahren oder Fokussieren einer Werkzeugzeile Status und Dauer durch die Aktionsschaltflächen (bei laufenden Werkzeugen bleibt die Hintergrundaktion sichtbar). Auf Touchscreens, schmalen Bildschirmen oder bei schwebendem Bereich tippen Sie am Zeilenende auf **⋯** für Aktionen, während Status und Dauer sichtbar bleiben. Auf kompakten Bildschirmen zeigen abgeschlossene und laufende Werkzeugzeilen nur Symbol und Dauer; Fehler und ausstehende Zeilen behalten ihre Beschriftung.
 
 ### Diagramme {#mermaid}
 

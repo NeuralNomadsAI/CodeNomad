@@ -64,7 +64,6 @@ pub(super) fn has_composer_input(edit: &TextEdit, composer: &crate::composer::Ow
 }
 
 impl Cache {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_transcript_cache(&mut self) {
         if self
             .reader
@@ -208,7 +207,7 @@ impl Cache {
                 .is_some_and(crate::agent::Ui::is_scope_missing)
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn is_hold_suspended(&self) -> bool {
         self.stream_offline
     }
@@ -682,6 +681,9 @@ impl Cache {
         Self::park(s)
     }
     pub(super) fn park(s: &mut State) -> Self {
+        let voice_mode = s.composer.voice.mode;
+        let composer = std::mem::take(&mut s.composer);
+        s.composer.voice.mode = voice_mode;
         Self {
             agent: s.agent.take(),
             files: s.files.take(),
@@ -691,7 +693,7 @@ impl Cache {
             title: std::mem::take(&mut s.chat_title),
             messages: std::mem::take(&mut s.messages),
             draft: std::mem::replace(&mut s.draft, TextEdit::new("")),
-            composer: std::mem::take(&mut s.composer),
+            composer,
             incoming: s.incoming.take(),
             conversation_client_id: s.conversation_client_id.take(),
             conversation_stream_connected: std::mem::take(&mut s.conversation_stream_connected),
@@ -714,6 +716,7 @@ impl Cache {
         }
     }
     pub fn apply(self, s: &mut State) {
+        let voice_mode = s.composer.voice.mode;
         s.agent = self.agent;
         s.files = self.files;
         s.attachments = self.attachments;
@@ -724,6 +727,7 @@ impl Cache {
         s.messages = self.messages;
         s.draft = self.draft;
         s.composer = self.composer;
+        s.composer.voice.mode = voice_mode;
         s.incoming = self.incoming;
         s.conversation_client_id = self.conversation_client_id;
         s.conversation_stream_connected = self.conversation_stream_connected;

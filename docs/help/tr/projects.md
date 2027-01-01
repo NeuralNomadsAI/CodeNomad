@@ -16,6 +16,10 @@ Boş sekme açmak için **+** düğmesini seçin veya Ctrl+N'ye basın (macOS'ta
 
 **Gözat** altında bir sunucu seçtiğinizde cihazınızın değil, o sunucunun klasörlerini görürsünüz. Bkz. [Uzak bir projeyi sekmede açma](remote-access.md#remote-project-tabs). **Git Deposunu Klonla** ve **Geçici sekme** de bu durumda o sunucuda çalışır.
 
+### Taşınan konuşmayı bulun {#moved-conversation}
+
+Bir ajan konuşmayı açık bir projeye veya o projenin worktree’lerinden birine taşırsa projenin sekmesinde devam etmek için **Konuşmayı aç** seçeneğini kullanın. **Klasör seç** düğmesini görüyorsanız doğrudan hedef klasörü açıp konuşmayı seçin. Taslağınız ve ekleri ilk sekmede kalır.
+
 ### Depo klonlayın {#clone-repository}
 
 **Depo URL'si** alanını doldurun, CodeNomad'ın önerdiği **Hedef klasör** yolunu kontrol edin ve **Klonla** seçeneğini seçin.

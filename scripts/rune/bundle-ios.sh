@@ -64,6 +64,15 @@ cat > "$app/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>CodeNomad uses the microphone for dictation and voice calls.</string>
   <key>UIBackgroundModes</key><array><string>audio</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
+  <!-- The native preview bridge terminates pinned TLS for the web view on loopback. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>127.0.0.1</key>
+      <dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+    </dict>
+  </dict>
 </dict></plist>
 PLIST
 

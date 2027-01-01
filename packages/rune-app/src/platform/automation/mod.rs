@@ -1,17 +1,17 @@
 //! Live desktop automation bridge for CodeNomad Rune (`developer.targets`, `developer.status`,
 //! `developer.execute`, `developer.restartScope`, `developer.reconnect`), cohabiting cleanly with
-//! Tauri/Electron bridges via `automation-bridges/`.
+//! Tauri/Electron bridges via `automation-bridges/`. A phone answers `preview.*` only.
 mod actions;
 mod dispatch;
 mod driver;
 #[cfg(test)]
 mod driver_tests;
 mod frames;
-#[cfg(not(mobile))]
 pub(crate) mod http_channel;
 mod keys;
 #[cfg(test)]
 mod offscreen_tests;
+mod preview;
 mod protocol;
 pub(crate) mod restart;
 mod snapshot;
@@ -31,6 +31,7 @@ use driver::{automation_compositor, to_live_target};
 #[cfg(all(test, feature = "test-support"))]
 use driver::{to_live_pointer, wait_live_reply};
 use frames::{FrameState, SnapshotRequestError};
+pub(crate) use preview::PreviewHooks;
 pub(crate) use protocol::{ActiveWindow, HostIdentity, WindowContext};
 #[cfg(not(mobile))]
 pub(crate) use windows::{SETTINGS_WINDOW_ID, close_secondary, secondary};
@@ -162,6 +163,13 @@ pub(crate) fn global() -> Arc<AutomationBridge> {
         .clone()
 }
 
+/// The main window's incarnation, as `developer.targets` and `preview.targets` name it.
+pub(crate) fn window_instance() -> Option<String> {
+    global()
+        .active_window()
+        .map(|window| window.window_instance)
+}
+
 /// Capture any scoped automation relaunch handoff from process arguments and environment.
 /// Returns `true` only when this process was launched with a valid `developer.restartScope` handoff.
 pub(crate) fn init_startup_handoff() -> bool {
@@ -219,9 +227,8 @@ pub(crate) fn on_ready() {
     global().mark_ready(new_instance_token("win"), new_instance_token("doc"));
 }
 
-/// Called from `main.rs` when the main desktop window closes or quits.
+/// Called from `main.rs` when the main window closes or quits.
 pub(crate) fn on_close() {
-    #[cfg(not(mobile))]
     http_channel::detach();
     global().mark_closed();
 }
@@ -236,6 +243,14 @@ pub(crate) fn handle_native_request(
     expires: Instant,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Value, String> {
+    // A phone has no window a developer inspects or restarts.
+    if cfg!(mobile) && !method.starts_with("preview.") {
+        return Ok(if method == "developer.targets" {
+            json!({ "status": "ok", "windows": [] })
+        } else {
+            actions::action_error("Developer automation is not available on phones")
+        });
+    }
     windows::handle_native_request(&global(), method, params, identity, expires, cancelled)
 }
 

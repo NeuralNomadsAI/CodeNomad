@@ -1,10 +1,9 @@
 //! Session Web Preview and integrated SideCar host using Tauri's native child-webview technique.
-#[cfg(target_os = "android")]
-mod android;
 #[cfg(any(
     test,
     target_arch = "wasm32",
     target_os = "android",
+    target_os = "ios",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"
@@ -22,38 +21,37 @@ pub(crate) mod comment;
 pub(crate) mod detached;
 mod history;
 mod host_common;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) mod mobile;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod native_browser_bridge;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod native_browser_hold;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 mod native_browser_keys;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 mod native_browser_page;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 mod native_browser_snapshot;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 mod native_browser_upload;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native_browser_views;
 mod navigation;
 pub(crate) mod persistence;
 mod poll;
 mod session;
 mod sidecar;
-pub(crate) mod state;
-#[cfg(all(
-    not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    )),
-    not(target_arch = "wasm32")
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
 ))]
-mod stub;
+mod site_links;
+pub(crate) mod state;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -64,21 +62,11 @@ pub(crate) mod viewport_picker;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-#[cfg(target_os = "android")]
-use android::PlatformHost;
 use host_common::{PreviewHost, ViewKind, WebViewEvent};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use mobile::PlatformHost;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use native::PlatformHost;
-#[cfg(all(
-    not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    )),
-    not(target_arch = "wasm32")
-))]
-use stub::PlatformHost;
 #[cfg(target_arch = "wasm32")]
 use web::PlatformHost;
 
@@ -99,10 +87,10 @@ use codenomad_client::{
 };
 #[cfg(test)]
 use codenomad_client::{previews::DEFAULT_PREVIEW_URL, sidecars::SideCar};
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use detached::TabHoldState;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native_browser_hold::TabHoldState;
 pub(crate) use navigation::{go_back, go_forward, open_external, reload, submit_address};
-#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(any(test, not(target_arch = "wasm32")))]
 use poll::apply_session_events;
 #[cfg(test)]
 use poll::apply_sidecar_events;
@@ -114,12 +102,14 @@ pub(crate) use poll::poll;
 use poll::{needs_native_wake, should_wake_native};
 use rune::{Tx, WindowHandle};
 use session::navigate_session;
+#[cfg(not(target_arch = "wasm32"))]
+use session::open_docked_preview;
 pub(crate) use session::{
-    close_active, close_all, host_link, on_catalogue_session_deleted, on_session_deleted,
-    on_tab_closed, open_host_link, open_session_preview, toggle_active_session,
+    close_active, close_all, on_catalogue_session_deleted, on_session_deleted, on_tab_closed,
+    open_session_preview, toggle_active_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use session::{close_page, open_docked_preview, start_proxy_preview_on};
+use session::{close_page, start_proxy_preview_on};
 pub(crate) use sidecar::{
     close_sidecar_for_owner, close_sidecar_preview, on_sidecar_removed, on_sidecar_updated,
     open_sidecar, open_sidecar_with_backend, refresh_remote_sidecar, saved_remote_sidecar,
@@ -158,11 +148,10 @@ pub(crate) struct WorkspaceHooks {
 
 pub(crate) struct Host {
     pub(super) hooks: WorkspaceHooks,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) native_browser_hold: native_browser_hold::SessionHolds,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     native_browser_bridge: Option<native_browser_bridge::Bridge>,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     parked: native_browser_views::ParkedViews,
     /// The session preview shown in its own window, if any.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -202,6 +191,14 @@ pub(crate) struct Host {
     /// Set while the preview button opens a preview: see [`ProxyFlight::host_page`].
     host_page: bool,
     proxy_flights: HashMap<PreviewKey, ProxyFlight>,
+    #[cfg(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    site_links: HashMap<PreviewKey, site_links::Check>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
     platform: PlatformHost,
     #[cfg(test)]
@@ -212,11 +209,10 @@ impl Host {
     pub(crate) fn new(hooks: WorkspaceHooks) -> Self {
         Self {
             hooks,
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            #[cfg(not(target_arch = "wasm32"))]
             native_browser_hold: Default::default(),
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            #[cfg(not(target_arch = "wasm32"))]
             native_browser_bridge: None,
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             parked: Default::default(),
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             detached: None,
@@ -246,6 +242,14 @@ impl Host {
             proxy_seq: 0,
             host_page: false,
             proxy_flights: HashMap::new(),
+            #[cfg(any(
+                target_os = "android",
+                target_os = "ios",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            site_links: HashMap::new(),
             draining_proxy_flights: Vec::new(),
             platform: Default::default(),
             #[cfg(test)]
@@ -271,7 +275,6 @@ impl Host {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn attach_window(s: &mut State, window: WindowHandle) {
     s.preview.window = Some(window);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if s.preview.native_browser_bridge.is_none() {
         s.preview.native_browser_bridge =
             Some(native_browser_bridge::Bridge::attach(s.wake.clone()));
@@ -308,9 +311,9 @@ pub(crate) fn active_backend(s: &State) -> Option<Backend> {
         .or_else(|| crate::settings::bound_backend(s))
 }
 
-/// A saved server is reached through the local host's relay, so its loopback address still
-/// names another machine.
-fn needs_backend_proxy(backend: &Backend) -> bool {
+/// The server is another computer's: a phone's, over HTTPS, or a saved one, reached through the
+/// local host's relay, whose loopback address still names another machine.
+pub(crate) fn needs_backend_proxy(backend: &Backend) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = backend;
@@ -318,9 +321,7 @@ fn needs_backend_proxy(backend: &Backend) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        backend.client.relayed()
-            || backend.client.pinned_transport()
-            || !codenomad_client::http::is_loopback_http_url(&backend.base)
+        codenomad_client::native_browser::remote(backend)
     }
 }
 

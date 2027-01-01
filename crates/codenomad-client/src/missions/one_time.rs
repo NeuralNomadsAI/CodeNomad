@@ -7,8 +7,8 @@ mod settle;
 mod tests;
 
 pub(crate) use settle::{
-    parse_preferences_snapshot, settle_create, settle_creation_receipt, settle_delete,
-    settle_update,
+    parse_preferences_snapshot, parse_session_selection, settle_create, settle_creation_receipt,
+    settle_delete, settle_update,
 };
 
 use super::{
@@ -16,7 +16,10 @@ use super::{
     directory::panel_id,
     lifecycle::{LifecycleTarget, request_id, request_id_valid},
 };
-use crate::{history::Result, settings::missions::MissionProfileDefault};
+use crate::{
+    history::Result,
+    settings::missions::{MissionProfileDefault, ProfileChoices},
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -38,6 +41,8 @@ pub struct CreateMissionRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_choices: Option<ProfileChoices>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
@@ -54,13 +59,12 @@ impl CreateMissionRequest {
             return Err("invalid Mission parent ID".into());
         }
         if self.directory.as_deref().is_some_and(|directory| {
-            directory.encode_utf16().count() > 4096 || !crate::absolute_server_path(directory)
+            !crate::within_utf16_units(directory, 4096) || !crate::absolute_server_path(directory)
         }) {
             return Err("invalid Mission creation directory".into());
         }
         let objective = self.objective.trim();
-        let obj_len = objective.encode_utf16().count();
-        if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
+        if objective.is_empty() || !crate::within_utf16_units(objective, MISSION_OBJECTIVE_MAX) {
             return Err("invalid Mission objective".into());
         }
         if let Some(title) = &self.title {
@@ -133,6 +137,12 @@ pub struct UpdateMissionRequest {
     pub template: Option<Template>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_choices: Option<ProfileChoices>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_coordinator: Option<super::ExecutionProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_resolved_coordinator: Option<super::ExecutionProfile>,
     // Omit unchanged links and criteria; explicit null detaches or unschedules.
     #[serde(rename = "parentID", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<Option<String>>,
@@ -153,6 +163,9 @@ impl UpdateMissionRequest {
             title: None,
             template: None,
             profiles: None,
+            profile_choices: None,
+            expected_coordinator: None,
+            expected_resolved_coordinator: None,
             parent_id: None,
             launch: None,
             schedule_enabled: None,
@@ -170,7 +183,7 @@ impl UpdateMissionRequest {
             return Err("invalid Mission update identity".into());
         }
         if self.title.as_deref().is_some_and(|s| {
-            s.trim().is_empty() || s.encode_utf16().count() > 160 || s.contains(['\r', '\n'])
+            s.trim().is_empty() || !crate::within_utf16_units(s, 160) || s.contains(['\r', '\n'])
         }) || self
             .parent_id
             .as_ref()
@@ -186,8 +199,7 @@ impl UpdateMissionRequest {
             profiles.validate_for_template(template)?;
         }
         let objective = self.objective.trim();
-        let len = objective.encode_utf16().count();
-        if len == 0 || len > MISSION_OBJECTIVE_MAX {
+        if objective.is_empty() || !crate::within_utf16_units(objective, MISSION_OBJECTIVE_MAX) {
             return Err("invalid Mission objective".into());
         }
         if let Some(notes) = &self.notes
@@ -204,6 +216,8 @@ pub enum UpdateMissionOutcome {
     Saved { revision: u64 },
     Conflict,
     RequestConflict,
+    ProfilesStale,
+    SessionSelectionStale,
     Forbidden,
     AuthExpired,
     Failed,

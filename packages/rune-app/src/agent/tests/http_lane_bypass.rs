@@ -82,13 +82,13 @@ fn stop_bypasses_blocked_catalogue_read_on_its_own_lane() {
         assert!(ui.stopping);
         let interrupt = http.accept().await;
         assert!(
-            interrupt
-                .header
-                .starts_with("POST /workspaces/owned/instance/api/session/session/interrupt "),
+            interrupt.header.starts_with(
+                "POST /workspaces/owned/instance/api/session/session/interrupt?resume=true "
+            ),
             "{}",
             interrupt.header
         );
-        assert_eq!(interrupt.body, json!({"resume": true}));
+        assert_eq!(interrupt.body, json!({}));
         interrupt
             .reply(200, json!({"data":{"interrupted": true}}))
             .await;

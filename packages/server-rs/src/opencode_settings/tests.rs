@@ -245,6 +245,10 @@ impl Drop for Harness {
 
 impl Harness {
     async fn new(with_auth: bool) -> Self {
+        Self::new_with_version(with_auth, "").await
+    }
+
+    async fn new_with_version(with_auth: bool, version: &str) -> Self {
         let dir = TempDir::new("cn-opencode-settings");
         let root = dir.0.clone();
         let data = root.join("data");
@@ -314,7 +318,7 @@ impl Harness {
             true,
             settings_mgr,
             json!({}),
-            Native::test_connection(native_addr),
+            Native::test_connection_with_identity(native_addr, 0, version),
             "opencode".into(),
             devices,
             files::watch::Watches::new(watch_tx),

@@ -12,11 +12,22 @@ Unter Android erlauben Sie CodeNomad beim ersten Mal auf der Seite, die Android 
 
 Ein Desktop-Update schließt alle Fenster und startet den CodeNomad-Server neu. OpenCode läuft weiter.
 
+### Einen anderen Computer aktualisieren {#remote-update}
+
+Lassen Sie CodeNomad auf diesem Computer geöffnet. Öffnen Sie auf dem gekoppelten Gerät **Einstellungen → Info**. Wenn **Server** angezeigt wird, wählen Sie den Computer aus. Prüfen Sie seinen Namen und die angebotene Version und wählen Sie **CodeNomad aktualisieren**. Beim Neustart der Anwendung auf dem Computer wird die Verbindung kurz unterbrochen.
+
+Lassen Sie den Computer bei einer langsamen Verbindung den Download abschließen. Prüfen Sie nach einem Verbindungsabbruch die installierte Version, bevor Sie es erneut versuchen.
+
 ### Details und Grenzen {#update-details}
 
 - CodeNomad prüft die Signatur dessen, was es installiert.
 - Kann es das Update nicht selbst installieren, öffnet **Update herunterladen** die Release-Seite; unter Android heißt die Schaltfläche **APK herunterladen**.
+- Auf iPhone und iPad prüft die App den gewählten Kanal auf Releases mit dem unsignierten IPA und öffnet die Release-Seite für die manuelle Installation.
 - Unter Linux müssen das AppImage und sein Ordner beschreibbar sein und dürfen keine symbolischen Links sein.
+
+### Was die Update-Suche sendet {#update-privacy}
+
+Beim Start und danach höchstens einmal am Tag sucht CodeNomad über `updates.neuralnomadsai.org` nach einer neuen Version, einen Dienst von NeuralNomadsAI, der bei Cloudflare läuft. Gesendet werden die CodeNomad-Version, der Update-Kanal, das Betriebssystem und ob die App oder der Server fragt. Damit zählen wir nur die genutzten Versionen: Es werden keine Kennung, kein Cookie, kein Projekt und keine Unterhaltung gesendet, und der Dienst speichert Ihre IP-Adresse nicht, die Cloudflare wie bei jeder Website sieht. Andere Suchen, und diese, wenn der Dienst nicht antwortet, gehen direkt an GitHub.
 
 ## Den Release-Kanal wählen {#feed}
 

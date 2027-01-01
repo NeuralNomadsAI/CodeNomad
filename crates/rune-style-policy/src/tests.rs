@@ -182,6 +182,27 @@ fn inline_js_bindings_are_scoped_to_their_foreign_block() {
             async fn read_key() -> Result<JsValue, JsValue>;
         }"#;
     assert_eq!(check(binding).unwrap(), []);
+    let module = binding.replace(
+        "inline_js = \"export async function readKey() {}\"",
+        "module = \"/src/key.js\"",
+    );
+    for path in ["/src/key.js", "/src/platform/storage/web_draft_blobs.js"] {
+        let valid = module.replace("/src/key.js", path);
+        assert_eq!(check(&valid).unwrap(), [], "{path}");
+    }
+    for path in [
+        "key-package",
+        "/",
+        "/src/foo",
+        "/../outside.js",
+        "/src/../../outside.js",
+        "//evil.example/script.js",
+        r"/src\\..\\x.js",
+        "/c:/outside.js",
+    ] {
+        let invalid = module.replace("/src/key.js", path);
+        assert!(!check(&invalid).unwrap().is_empty(), "accepted {path}");
+    }
     for invalid in [
         binding.replace("extern \"C\"", "extern \"system\""),
         binding.replace(
@@ -204,6 +225,7 @@ fn native_notification_apis_keep_the_style_boundary() {
         "fn f() { rune::Taskbar::new().badge(2, description).progress(rune::TaskbarProgress::Busy); }",
         "fn f() { rune::taskbar::set_linux_multiprocess_aggregation(true); }",
         "objc2::declare_class!(struct Delegate;);",
+        "fn f() { objc2::msg_send![&*device, name]; }",
         "fn f() { objc2::msg_send_id![super(delegate), init]; }",
         "std::thread_local!(static DELEGATE: OnceCell<Delegate> = OnceCell::new(););",
     ] {
@@ -211,6 +233,9 @@ fn native_notification_apis_keep_the_style_boundary() {
     }
     for source in [
         "other::declare_class!(struct Delegate;);",
+        "fn f() { other::msg_send![device, name]; }",
+        "fn f() { objc2::msg_send![element.padding(8.), name]; }",
+        "fn f() { objc2::msg_send![device, setValue: custom!()]; }",
         "fn f() { objc2::msg_send_id![element.padding(8.), init]; }",
         "std::thread_local!(static DELEGATE: _ = element.fill(colour););",
     ] {
@@ -238,6 +263,16 @@ fn qualification_path_requires_exact_native_feature_gate() {
 }
 #[test]
 fn allows_local_values_named_like_builders() {
+    assert!(
+        check("fn share(){ rune::Share::new().file(rune::dirs::AppDirs::cache(&dirs)); }")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !check("fn styled(){ rune::El::cache(el); }")
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         check("fn endpoint(){ web_sys::Location::origin(&location); }")
             .unwrap()
@@ -392,6 +427,7 @@ fn pinned_visual_api_manifest_is_complete() {
         "spellcheck_skip",
         "spellcheck_skip_range",
         "secure",
+        "private_input",
         "input_mode",
         "autofill",
         "max_len",
@@ -599,6 +635,7 @@ fn pinned_visual_api_manifest_is_complete() {
         "reveal_caret_into",
         "freeze_while_selected",
         "retained",
+        "retained_erased",
         "large_content_spec",
         "aria_disabled_pressable",
         "lang",
@@ -643,6 +680,21 @@ fn pinned_visual_api_manifest_is_complete() {
         "modal_exempt",
         "indent_with_tab",
         "writing_tools",
+        "modal_primary_repost",
+        "claims_menu_keys",
+        "modal_accessory",
+        "keeps_press_from_within",
+        "claims_drag_axis_ratio",
+        "maintain_visible_content_position",
+        "set_maintain_visible_content_position",
+        "chain_scroll_offset_state",
+        "chain_scroll_offset_handler",
+        "scroll_keep_under_reduced_motion",
+        "set_scroll_keep_under_reduced_motion",
+        "word_at",
+        "preview_drop_uris",
+        "modal_escape_dismiss",
+        "modal_wheel_through",
     ];
     fn collect(root: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(root).unwrap() {
@@ -833,6 +885,18 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(mut el: rune::El) { let _ = el.cold_mut(); }",
         "fn v(el: rune::El) { let _ = el.layer_filter(filter); }",
         "fn v(el: rune::El) { let _ = el.layer_mips(true); }",
+        "fn v(el: rune::El) { let _ = el.origin(0.5, 0.5); }",
+        "fn v(el: rune::El) { let _ = el.render_effect(fx); }",
+        "fn v(el: rune::El) { let _ = el.text_wrap(w); }",
+        "fn v(el: rune::El) { let _ = el.span_hover(0..1, paint); }",
+        "fn v(el: rune::El) { let _ = el.contents(); }",
+        "fn v(el: rune::El) { let _ = el.self_center_clamped(); }",
+        "fn v(el: rune::El) { let _ = el.focus_reveal(spec); }",
+        "fn v(el: rune::El) { let _ = el.inline_code_box(box_); }",
+        "fn v(el: rune::El) { let _ = el.text_stroke_range(0..1, stroke); }",
+        "fn v(el: rune::El) { let _ = el.text_shadow_range(0..1, shadow); }",
+        "fn v(el: rune::El) { let _ = el.wrap_trailing_spaces(true); }",
+        "fn v(el: rune::El) { let _ = el.calibrate_baseline(true); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
@@ -840,7 +904,10 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.lang(\"fr\").focus_group_memory(true); }",
         "fn v(el: rune::El) { let _ = el.keyboard_dismiss_mode(mode); }",
         "fn v(el: rune::El) { let _ = el.modal_exempt(true).indent_with_tab(false).writing_tools(mode); }",
+        "fn v(el: rune::El) { let _ = el.modal_escape_dismiss(false).modal_wheel_through(true).preview_drop_uris(4096); }",
         "fn v(el: rune::El) { let _ = el.a11y_text_actions(&[]); }",
+        "fn v(el: rune::El) { let _ = el.private_input(true); }",
+        "fn v(url: &url::Url) { let _ = url.origin(); }",
         "fn v<'a>(change: &'a rune::SelectionChange, tx: &'a rune::Tx) -> Option<&'a rune::TextSelection> { change.selection().or_else(|| tx.text_selection()) }",
     ] {
         assert!(check(allowed).unwrap().is_empty(), "rejected {allowed}");

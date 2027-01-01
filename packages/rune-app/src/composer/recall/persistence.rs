@@ -1,4 +1,4 @@
-use super::{Entry, MAX_ENTRIES, Project, scope};
+use super::{Entry, MAX_ENTRIES, Project, project_scope, scope};
 use crate::{Phase, State, backend::Backend, platform};
 use codenomad_client::{Receiver, Sender, bounded, prompt_history};
 use rune::edit::TextEdit;
@@ -378,7 +378,7 @@ pub(crate) fn agent_model_selection(s: &State, agent_id: &str) -> Option<(String
     if agent_id.is_empty() {
         return None;
     }
-    let (project, _, _) = scope(s)?;
+    let project = project_scope(s)?;
     s.prompt_history
         .persistence
         .agent_models
@@ -415,6 +415,35 @@ fn set_agent_model_selection(s: &mut State, pick: &ModelPick, agent_id: String) 
             ),
             s.wake.clone(),
         );
+    }
+}
+
+impl super::History {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_pre_session_model_pick(
+        &mut self,
+        backend_id: Option<String>,
+        server_id: Option<String>,
+        folder: String,
+        backend: Option<Backend>,
+        settings_owner: Option<crate::settings::ServerOwner>,
+        input_scope: std::rc::Rc<()>,
+        provider_id: &str,
+        model_id: &str,
+        agent_id: Option<String>,
+        result: Receiver<bool>,
+    ) {
+        self.persistence.model_picks.push(ModelPick {
+            project: Project::Workspace(backend_id, server_id, folder),
+            session: String::new(),
+            input_scope,
+            backend,
+            settings_owner,
+            provider_id: provider_id.into(),
+            model_id: model_id.into(),
+            agent_id,
+            result: Some(result),
+        });
     }
 }
 

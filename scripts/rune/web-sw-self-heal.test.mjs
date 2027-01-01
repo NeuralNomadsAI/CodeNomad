@@ -70,6 +70,7 @@ async function boot({
   const state = {reloads: 0, unregistered: [], cleared: []}
   const storage = new Map(initialGuard === null ? [] : [['codenomadRuneSwHeal', initialGuard]])
   const sandbox = {
+    addEventListener() {},
     console: {error() {}},
     URL,
     navigator: {languages: ['en'], ...(serviceWorker ? {serviceWorker} : {})},

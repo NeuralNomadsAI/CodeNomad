@@ -1,6 +1,6 @@
 use super::{
-    Cx, El, Layout, Preferences, Section, Window, chrome, col, general, layout,
-    notification_settings, opencode, providers, t,
+    Cx, El, Layout, Preferences, Section, Window, col, general, layout, notification_settings,
+    opencode, providers, t,
 };
 use crate::settings::tab_server::Slot;
 use rune_theme_codenomad::Space;
@@ -51,8 +51,7 @@ pub(super) fn content(
                 |s: &mut Window| &mut *s.opencode,
             );
             let mut body = col().full_width().children(selector);
-            if s.opencode.is_local() || s.opencode.remote_ready() {
-                let is_local = s.opencode.is_local();
+            if let Some(owner) = s.opencode.owner(&s.shared) {
                 let logs_action = opencode::logs_action_view(
                     &s.opencode,
                     prefs,
@@ -61,23 +60,21 @@ pub(super) fn content(
                     layers,
                     |s: &mut Window| &mut *s.opencode,
                 );
-                body = body.child(opencode::view(
-                    &s.opencode,
-                    prefs,
-                    Window::start_opencode_install,
-                    |s: &mut Window| s.check_opencode(Some(true)),
-                    |s| &mut *s.opencode,
-                ));
-                if is_local {
-                    body = body.child(opencode::executable_view(
+                body = body
+                    .child(opencode::view(
                         &s.opencode,
                         prefs,
-                        &s.shared,
+                        Window::start_opencode_install,
+                        |s: &mut Window| s.check_opencode(Some(true)),
+                        |s| &mut *s.opencode,
+                    ))
+                    .child(opencode::executable_view(
+                        &s.opencode,
+                        &owner.borrow(),
+                        owner,
                         wake.clone(),
                         |s: &mut Window| &mut *s.opencode,
-                    ));
-                }
-                body = body
+                    ))
                     .child(opencode::login_start_view(
                         &s.opencode,
                         prefs,
@@ -85,14 +82,10 @@ pub(super) fn content(
                         wake,
                         |s: &mut Window| &mut *s.opencode,
                     ))
-                    .child(if is_local {
+                    .child(
                         s.logging
-                            .view(&s.shared, layers, logs_action, |s: &mut Window| {
-                                &mut *s.logging
-                            })
-                    } else {
-                        chrome::card(logs_action).key("opencode-logs-card")
-                    });
+                            .view(owner, layers, logs_action, |s: &mut Window| &mut *s.logging),
+                    );
             } else {
                 body = body.child(opencode::remote_status_view(
                     &s.opencode,
@@ -137,23 +130,27 @@ pub(super) fn content(
         ),
         Section::Voice => {
             let server = server_slot(s, prefs, layers);
+            let (shared, status) = match server.prefs {
+                Ok(owner) => (Some(owner), None),
+                Err(status) => (None, Some(status)),
+            };
             (
                 "voice",
                 col()
                     .full_width()
                     .separate(Space::Md)
-                    .children(server.page(|owner| {
-                        s.speech.view(
-                            owner,
-                            &s.shared,
-                            !s.closing && s.confirm_close.is_none(),
-                            layers,
-                            |s: &mut Window| &mut *s.speech,
-                            |s: &mut Window, tx| {
-                                s.select_nav_section(Section::Providers.nav_key(), Some(tx));
-                            },
-                        )
-                    })),
+                    .children(server.selector)
+                    .child(s.speech.view(
+                        shared.as_ref(),
+                        status,
+                        &s.shared,
+                        !s.closing && s.confirm_close.is_none(),
+                        layers,
+                        |s: &mut Window| &mut *s.speech,
+                        |s: &mut Window, tx| {
+                            s.select_nav_section(Section::Providers.nav_key(), Some(tx));
+                        },
+                    )),
             )
         }
         Section::Providers => {

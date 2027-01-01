@@ -4,6 +4,7 @@
 //! (`<storage_directory>/cookies`, `CookiePersistentStorage::Text`). When Rune runs on Wayland,
 //! `create()` returns `Err(WebViewError::UnsupportedPlatform)` cleanly without initializing GTK-X11
 //! or panicking.
+mod dialog;
 mod lifecycle;
 mod page;
 mod popup;
@@ -15,7 +16,7 @@ use crate::{
     Bounds, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin, sidecar_url_allowed,
     site_url_allowed,
 };
-use gtk::{glib, prelude::GtkWindowExt};
+use gtk::glib;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -29,24 +30,37 @@ use x11_dl::xlib::Xlib;
 struct Inner {
     kind: ViewKind,
     restricted: bool,
-    direct: bool,
     disposed: bool,
     allow_next_offline_load: bool,
     load_failed: bool,
+    agent_activation: Rc<Cell<bool>>,
     history_flags: (bool, bool),
     popup_pump: Rc<popup::Pump>,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
+    relay_prefix: Option<String>,
+    logical_origin: Option<String>,
     pending_initial_url: Option<String>,
     cookies_pending: usize,
     last_bounds: Option<(Bounds, i32, i32)>,
     last_visible: Option<bool>,
     events: VecDeque<WebViewEvent>,
-    popups: Vec<PlatformWebView>,
+    popups: Vec<(PlatformWebView, bool)>,
     wake: Wake,
 }
 
 impl Inner {
+    fn site_popups(&self) -> bool {
+        self.kind == ViewKind::WebPreview && self.allowed_sidecar_scope.is_none()
+    }
+
+    fn popup_title(&self, url: Option<&str>) -> String {
+        crate::policy::popup_display_origin(
+            url.unwrap_or_default(),
+            self.relay_prefix.as_deref(),
+            self.logical_origin.as_deref(),
+        )
+    }
     fn push_event(&mut self, event: WebViewEvent) {
         if let WebViewEvent::HistoryChanged {
             can_go_back,
@@ -78,6 +92,8 @@ struct X11Host {
     x11_display: *mut c_void,
     child_window: c_ulong,
     gtk_window: gtk::Window,
+    hidden_input: Cell<bool>,
+    dialog_clip: RefCell<Option<dialog::Clip>>,
 }
 
 pub(crate) struct PlatformWebView {
@@ -86,7 +102,7 @@ pub(crate) struct PlatformWebView {
     inner: Rc<RefCell<Inner>>,
     webview: Option<WebView>,
     x11: Option<X11Host>,
-    popup_window: Option<(gtk::Window, Rc<Cell<bool>>)>,
+    popup_window: Option<popup::Window>,
     _web_context: Option<WebContext>,
 }
 
@@ -184,9 +200,16 @@ impl PlatformWebView {
         }
     }
 
-    pub(crate) fn needs_popup_pump(&self) -> bool {
-        let state = self.inner.borrow();
-        !state.disposed && state.popup_pump.active()
+    pub(crate) fn needs_background_pump(&self) -> bool {
+        let Ok(state) = self.inner.try_borrow() else {
+            return true;
+        };
+        !state.disposed
+            && (state.popup_pump.active()
+                || self
+                    .x11
+                    .as_ref()
+                    .is_some_and(|host| host.hidden_input.get()))
     }
 
     pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
@@ -210,17 +233,28 @@ impl PlatformWebView {
             .unwrap_or_default()
     }
 
+    pub(crate) fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        if let Ok(mut guard) = self.inner.try_borrow_mut() {
+            guard.relay_prefix = relay_prefix.map(str::to_owned);
+            guard.logical_origin = logical_origin.map(str::to_owned);
+        }
+    }
+
     pub(crate) fn supports_popups(&self) -> bool {
         self.inner
             .try_borrow()
-            .is_ok_and(|g| !g.disposed && g.direct)
+            .is_ok_and(|g| !g.disposed && g.site_popups())
     }
 
     pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
         popup::open_agent_popup(self, url, focus)
     }
 
-    pub(crate) fn take_popups(&self) -> Vec<Self> {
+    pub(crate) fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .try_borrow_mut()
             .map(|mut g| std::mem::take(&mut g.popups))
@@ -231,12 +265,17 @@ impl PlatformWebView {
         self.inner.try_borrow().map_or(true, |g| g.disposed)
     }
 
-    pub(crate) fn focus_popup(&self) {
-        if let Some((window, destroyed)) = &self.popup_window
-            && !destroyed.get()
-        {
-            window.present();
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let (Some(popup), Some(view)) = (&self.popup_window, &self.webview) {
+            if let Ok(mut state) = self.inner.try_borrow_mut() {
+                state.last_visible = Some(true);
+            }
+            popup.show(view, activate);
         }
+    }
+
+    pub(crate) fn focus_popup(&self) {
+        self.show_popup(true);
     }
 }
 

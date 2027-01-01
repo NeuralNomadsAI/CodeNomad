@@ -1,6 +1,7 @@
 //! Lucide SVG icons for the Missions panel, lifecycle controls, briefing, and task rows.
 pub use crate::icons::{
-    BOOK_OPEN, CHECK, FLAG, HOURGLASS, LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE, PLAY, X_MARK,
+    BOOK_OPEN, CHECK, FLAG, HOURGLASS, LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, MINUS, PAUSE, PLAY,
+    X_MARK,
 };
 use rune::Icon;
 
@@ -98,4 +99,16 @@ pub static ARROW_DOWN: Icon = Icon {
     name: "lucide-arrow-down",
     view: 24.0,
     body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M19 12l-7 7-7-7"/>"#,
+};
+
+pub static MAXIMIZE_2: Icon = Icon {
+    name: "lucide-maximize-2",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></g>"#,
+};
+
+pub static SCAN: Icon = Icon {
+    name: "lucide-scan",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></g>"#,
 };

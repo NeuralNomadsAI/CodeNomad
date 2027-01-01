@@ -32,7 +32,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     s.sync_close_guard(&prefs);
     let system_dark = cx.system_dark();
     let system_more = cx.system_increased_contrast();
-    if prefs.awaiting_appearance() {
+    if prefs.awaiting_appearance() && !prefs.blank_over {
         let frame = rune::el().key("preferences-bootstrap");
         #[cfg(target_os = "windows")]
         let frame = render_with(cx, &prefs, system_more, false, |cx| {
@@ -44,7 +44,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .close_palette_on_slot_change(prefs.dark(system_dark));
     render_with(cx, &prefs, system_more, true, |cx| {
         let section = s.section.label();
-        let touch = cx.touch_controls();
+        let touch = layout::touch_sizes(cx.touch_controls());
         let narrow = s.is_narrow();
         let nav_items: Vec<_> = Section::ORDER
             .into_iter()

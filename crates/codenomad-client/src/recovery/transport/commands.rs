@@ -25,7 +25,10 @@ impl TransportLoop<'_> {
     pub(super) async fn handle_command_input(&mut self, input: Input) -> Step {
         match Some(input) {
             Some(Input::Command(
-                command @ (Command::Older | Command::Page(..) | Command::Anchor(_)),
+                command @ (Command::Older
+                | Command::Page(..)
+                | Command::BackfillOlder(..)
+                | Command::Anchor(_)),
             )) => {
                 let lane = Lane {
                     backend: &self.backend,
@@ -35,7 +38,7 @@ impl TransportLoop<'_> {
                     out: &self.out,
                     wake: &self.wake,
                 };
-                let (edge, cancellation) = match command {
+                let page_turn = match command {
                     Command::Anchor(jump) => {
                         if matches!(
                             self.reader.anchor(&lane, self.opened, jump).await,
@@ -56,14 +59,26 @@ impl TransportLoop<'_> {
                         }
                         return Step::Continue;
                     }
-                    Command::Page(edge, signal) => (edge, Some(signal)),
-                    _ => (crate::transport::HistoryEdge::Before, None),
+                    Command::BackfillOlder(signal) => {
+                        self.reader.backfill_older(&lane, self.opened, signal).await
+                    }
+                    Command::Page(edge, signal) => {
+                        self.reader
+                            .page(&lane, self.opened, edge, Some(&signal))
+                            .await
+                    }
+                    _ => {
+                        self.reader
+                            .page(
+                                &lane,
+                                self.opened,
+                                crate::transport::HistoryEdge::Before,
+                                None,
+                            )
+                            .await
+                    }
                 };
-                let page_turn = match self
-                    .reader
-                    .page(&lane, self.opened, edge, cancellation.as_ref())
-                    .await
-                {
+                let page_turn = match page_turn {
                     Ok(turn) => turn,
                     Err(err) => return Step::Return(Err(err)),
                 };
@@ -136,9 +151,14 @@ impl TransportLoop<'_> {
             .await
             {
                 receipts::SlashReceipt::Settled { unconfirmed } => {
+                    let had_flight = self.reader.has_sync_flight();
+                    self.reader.invalidate_sync_flight();
                     if unconfirmed {
                         self.reader.dirty = true;
                         self.reader.quiet = Instant::now();
+                    } else if had_flight && !self.reader.dirty {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now() + Duration::from_millis(100);
                     }
                 }
                 receipts::SlashReceipt::AuthenticationRequired { confirmed } => {
@@ -292,6 +312,7 @@ impl TransportLoop<'_> {
                     outcome,
                     PromptOutcome::Confirmed(_) | PromptOutcome::Unconfirmed
                 ) {
+                    self.reader.invalidate_sync_flight();
                     self.reader.dirty = true;
                     self.reader.quiet = Instant::now();
                 }
@@ -345,22 +366,23 @@ impl TransportLoop<'_> {
                         return Step::Return(Ok(()));
                     }
                 };
-                if !matches!(outcome, PromptOutcome::Rejected)
-                    && (self.reader.busy || prompt.delivery == Some(crate::prompt::Delivery::Queue))
-                {
-                    self.reader.schedule_inbox_sync(Duration::from_millis(50));
-                }
-                if !matches!(outcome, PromptOutcome::Rejected)
-                    && !self.reader.busy
-                    && prompt.delivery != Some(crate::prompt::Delivery::Queue)
-                {
-                    self.reader.busy = true;
-                    self.reader.last_repair_at = None;
-                    self.reader.settlement_reads = 0;
-                }
-                if matches!(outcome, PromptOutcome::Unconfirmed) {
-                    self.reader.dirty = true;
-                    self.reader.quiet = Instant::now();
+                if !matches!(outcome, PromptOutcome::Rejected) {
+                    let had_flight = self.reader.has_sync_flight();
+                    self.reader.invalidate_sync_flight();
+                    if prompt.delivery == Some(crate::prompt::Delivery::Queue) || self.reader.busy {
+                        self.reader.schedule_inbox_sync(Duration::from_millis(50));
+                    } else {
+                        self.reader.busy = true;
+                        self.reader.last_repair_at = None;
+                        self.reader.settlement_reads = 0;
+                    }
+                    if matches!(outcome, PromptOutcome::Unconfirmed) {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now();
+                    } else if had_flight && !self.reader.dirty {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now() + Duration::from_millis(100);
+                    }
                 }
                 publish(
                     &self.out,

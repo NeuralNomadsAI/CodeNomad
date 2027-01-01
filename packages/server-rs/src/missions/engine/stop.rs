@@ -53,7 +53,7 @@ pub(super) async fn send(app: &App, endpoint: &Arc<Endpoint>, method: Method, pa
 }
 
 impl Engine {
-    /// Interrupts the sub-Missions that stopped with their parent. One that fails is tried again at the next tick.
+    /// Interrupts the Missions that paused or stopped. One that fails is tried again at the next tick.
     pub(super) async fn halt(&self, app: &Shared, endpoint: &Arc<Endpoint>) {
         let halts = match self.record(|store| store.halts()).await {
             Ok(halts) => halts,

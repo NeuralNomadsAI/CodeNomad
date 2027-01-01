@@ -9,8 +9,9 @@ use rune::Tx;
 use serde_json::json;
 
 use super::{
-    LivePhase, TranscriptRole,
+    LivePhase, Owner, TranscriptRole,
     availability::{current_session_status, current_session_title, engine_origin, relayed},
+    memory::MemoryScope,
     session::dismiss_inner,
 };
 use crate::{State, platform};
@@ -202,8 +203,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .as_ref()
             .is_none_or(|ctx| !ctx.matches(s))
     {
+        s.composer.live_voice.clear_memory();
         dismiss_inner(s, Some(tx));
         return true;
+    }
+
+    if s.composer.live_voice.phase == LivePhase::Closed && s.composer.live_voice.last_call.is_some()
+    {
+        let scope = (!s.screen.is_launcher())
+            .then(|| s.composer.picker.backend())
+            .flatten()
+            .and_then(|backend| MemoryScope::for_call(Owner::Session, backend));
+        s.composer.live_voice.retain_memory(scope.as_ref());
     }
 
     let (moved, calls) = s.composer.live_voice.pump();

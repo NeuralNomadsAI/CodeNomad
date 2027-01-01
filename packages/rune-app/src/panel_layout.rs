@@ -241,13 +241,15 @@ pub(crate) fn read_solid_layout_value_from(
     default_paths: &[PathBuf],
     key: &str,
 ) -> Option<(SystemTime, Value)> {
-    let normalized = profile
-        .map(|raw| raw.trim().to_ascii_lowercase())
-        .filter(|raw| !raw.is_empty());
-    if normalized
-        .as_deref()
-        .is_some_and(|p| p.starts_with("trial-") || p.starts_with("compare-"))
-    {
+    let trimmed = profile.map(str::trim).filter(|raw| !raw.is_empty());
+    if trimmed.is_some_and(|p| {
+        p.as_bytes()
+            .get(..6)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"trial-"))
+            || p.as_bytes()
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"compare-"))
+    }) {
         return None;
     }
 
@@ -272,15 +274,16 @@ pub(crate) fn read_solid_layout_value_from(
         best
     };
 
-    match normalized.as_deref() {
-        Some("default" | "stable") => {
+    match trimmed {
+        Some(p) if p.eq_ignore_ascii_case("default") || p.eq_ignore_ascii_case("stable") => {
             if let Some(found) = newest_default() {
                 return Some(found);
             }
             scopes_root.and_then(|root| read_solid_layout_value_in_filtered(root, key, None))
         }
         Some(named) => {
-            let prefix = format!("{named}-");
+            let mut prefix = named.to_ascii_lowercase();
+            prefix.push('-');
             if let Some(found) = scopes_root
                 .and_then(|root| read_solid_layout_value_in_filtered(root, key, Some(&prefix)))
             {

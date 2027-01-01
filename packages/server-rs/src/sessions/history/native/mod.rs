@@ -19,6 +19,9 @@ pub(crate) mod parse;
 pub(crate) mod parse_fields;
 pub(crate) mod preview;
 pub(crate) mod preview_parse;
+mod preview_subagent;
+#[cfg(test)]
+mod preview_tests;
 pub(crate) mod project;
 mod proof;
 pub(crate) mod search;
@@ -57,7 +60,7 @@ use layout::{Cursor, KnownCheckpoint, OutlineRequest, OutlineResult};
 pub(crate) use lookup::SLOT_WAIT;
 pub(super) use lookup::attachment;
 pub(super) use lookup::fork_boundary;
-pub(crate) use lookup::{images, images_conversation, outline_preview};
+pub(crate) use lookup::{images, images_conversation, media_visible};
 use lookup::{proven, read_proven};
 use preview::{OutlinePreviewRequest, OutlinePreviewResult, read_outline_previews_in_tx};
 use project::{ReadError, read_outline_held};

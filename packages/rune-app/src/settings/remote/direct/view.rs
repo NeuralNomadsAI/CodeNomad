@@ -193,12 +193,42 @@ impl DirectAccess {
                     .build(),
             );
         }
-        if self.restart_needed() {
+        let restarting = self.restart_flight.is_some();
+        if restarting || self.restart_needed() {
             card = card.child(
-                text(t("remoteAccess.restart.errorManual"))
-                    .text_role(TextRole::Small)
-                    .role("status")
-                    .wrap(),
+                text(t(if restarting {
+                    "settings.info.server.restarting"
+                } else {
+                    "remoteAccess.restart.errorManual"
+                }))
+                .text_role(TextRole::Small)
+                .role("status")
+                .wrap(),
+            );
+        }
+        if !restarting
+            && self.restart_needed()
+            && self.meta.as_ref().is_some_and(|meta| meta.can_restart)
+        {
+            let restart_shared = shared.clone();
+            card = card.child(
+                layout::action_row().child(
+                    chrome::secondary_action(
+                        t("settings.info.server.restart"),
+                        !available || loading || applying,
+                        move |s: &mut S| {
+                            let Some(state) = access(s) else { return };
+                            let prefs = restart_shared.borrow();
+                            if let Some(backend) = state.active_backend(&prefs).cloned()
+                                && let Some(wake) =
+                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                            {
+                                state.direct.start_restart(&prefs, &backend, wake);
+                            }
+                        },
+                    )
+                    .key("remote-server-restart"),
+                ),
             );
         }
         if let Some(err) = &self.mode_error {

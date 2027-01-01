@@ -1,4 +1,7 @@
 //! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+mod alerts;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod alerts_tests;
 pub(crate) mod call;
 #[cfg(test)]
 mod call_tests;
@@ -13,6 +16,8 @@ pub(crate) mod forms;
 mod forms_tests;
 mod images;
 mod listen;
+#[cfg(test)]
+mod mobile_tests;
 mod prompt;
 mod push_conversation;
 #[cfg(test)]
@@ -66,7 +71,7 @@ use sync::{
 pub(crate) use view::{direct_entry, entry, layers, open_inbox};
 pub(crate) use window::shutdown;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum View {
     Inbox,
     Thread(String),
@@ -116,6 +121,7 @@ pub(crate) struct Host {
     pub(super) opened: bool,
     pub(super) view: View,
     pub(super) filter: theme::Filter,
+    pub(super) query: TextEdit,
     pub(super) viewport: (f32, f32),
     pub(super) floating: FloatingWindow,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -130,6 +136,7 @@ pub(crate) struct Host {
     pub(super) drafts: HashMap<String, TextEdit>,
     /// Replies being written for a server which is away, by its identity.
     kept: HashMap<String, HashMap<String, TextEdit>>,
+    kept_files: HashMap<String, HashMap<String, crate::composer::draft::Draft>>,
     files: files::Files,
     images: images::Images,
     pub(crate) forms: forms::Forms,
@@ -153,6 +160,7 @@ pub(crate) struct Host {
     pub(super) pending_retry_client_id: HashMap<String, PendingDraftRetry>,
     pub(super) pending_choice_client_id: HashMap<(String, String, String), String>,
     pub(super) read_in_flight: Option<InFlightRead>,
+    alerts: alerts::Alerts,
     pub(super) pending_push_route: Option<String>,
     pub(super) push_route_in_flight:
         Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
@@ -173,6 +181,7 @@ impl Default for Host {
             opened: false,
             view: View::Inbox,
             filter: theme::Filter::All,
+            query: TextEdit::new(""),
             viewport: (0.0, 0.0),
             floating: FloatingWindow::default(),
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -184,6 +193,7 @@ impl Default for Host {
             unread: HashSet::new(),
             thread_revisions: HashMap::new(),
             kept: HashMap::new(),
+            kept_files: HashMap::new(),
             drafts: HashMap::new(),
             files: files::Files::default(),
             images: images::Images::default(),
@@ -205,6 +215,7 @@ impl Default for Host {
             pending_retry_client_id: HashMap::new(),
             pending_choice_client_id: HashMap::new(),
             read_in_flight: None,
+            alerts: Default::default(),
             pending_push_route: None,
             push_route_in_flight: None,
             push_conversation: None,
@@ -241,13 +252,19 @@ pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {
-    blocks_shell_shortcuts(s)
-        && matches!(s.shell.direct.view, View::Thread(_))
-        && (s.shell.direct.forms.is_composing()
-            || s.shell
-                .direct
-                .active_draft()
-                .is_some_and(TextEdit::is_composing))
+    if !blocks_shell_shortcuts(s) {
+        return false;
+    }
+    match s.shell.direct.view {
+        View::Inbox => s.shell.direct.query.is_composing(),
+        View::Thread(_) => {
+            s.shell.direct.forms.is_composing()
+                || s.shell
+                    .direct
+                    .active_draft()
+                    .is_some_and(TextEdit::is_composing)
+        }
+    }
 }
 
 pub(crate) fn unread_count(s: &State) -> usize {
@@ -303,10 +320,24 @@ pub(crate) fn active_backend(s: &State) -> Option<Backend> {
         .or_else(|| crate::settings::bound_backend(s))
 }
 
+pub(super) fn bound_active_backend(s: &State) -> Option<Backend> {
+    let bound = s.shell.direct.bound.as_ref()?;
+    let active = active_backend(s)?;
+    bound
+        .client
+        .same_connection(&active.client)
+        .then_some(active)
+}
+
 impl Host {
     #[cfg(test)]
     pub(crate) fn kept_reply(&self, thread_id: &str) -> Option<&str> {
         self.drafts.get(thread_id).map(|draft| draft.text.as_str())
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn kept_files_count(&self, thread_id: &str) -> usize {
+        self.files.field(thread_id).len()
     }
 
     pub(super) fn active_draft(&self) -> Option<&TextEdit> {
@@ -375,22 +406,30 @@ impl Host {
         // A reply being written waits for its server, and is never offered to another one.
         let mut drafts = std::mem::take(&mut self.drafts);
         drafts.retain(|_, draft| !draft.text.is_empty());
+        let files = self.files.take_fields();
         // A connection keeps the identity it first proved, even once another server answers it.
-        if let Some(server) = self.bound.as_ref().and_then(|b| b.client.server_identity())
-            && !drafts.is_empty()
-        {
-            self.kept
-                .entry(server.to_owned())
-                .or_default()
-                .extend(drafts);
+        if let Some(server) = self.bound.as_ref().and_then(|b| b.client.server_identity()) {
+            if !drafts.is_empty() {
+                self.kept
+                    .entry(server.to_owned())
+                    .or_default()
+                    .extend(drafts);
+            }
+            if !files.is_empty() {
+                self.kept_files
+                    .entry(server.to_owned())
+                    .or_default()
+                    .extend(files);
+            }
         }
         self.bound = next;
+        self.files = files::Files::default();
         self.restore_kept();
+        self.query = TextEdit::new("");
         self.view = View::Inbox;
         self.threads.clear();
         self.details.clear();
         self.thread_revisions.clear();
-        self.files = files::Files::default();
         self.images.clear();
         self.forms = forms::Forms::default();
         self.call = call::Call::default();
@@ -421,9 +460,13 @@ impl Host {
     fn restore_kept(&mut self) {
         if let Some(bound) = self.bound.as_ref().filter(|b| b.same_server(b))
             && let Some(server) = bound.client.server_identity()
-            && let Some(kept) = self.kept.remove(server)
         {
-            self.drafts.extend(kept);
+            if let Some(kept) = self.kept.remove(server) {
+                self.drafts.extend(kept);
+            }
+            if let Some(kept_files) = self.kept_files.remove(server) {
+                self.files.restore_fields(kept_files);
+            }
         }
     }
 
@@ -634,25 +677,50 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
     }
 }
 
-fn follow_link(s: &mut State, href: &str, tx: &mut Tx) {
-    if !open_host_link(s, href, tx) {
-        crate::links::open_external(href, tx);
+fn link_kind(s: &State, href: &str) -> Option<crate::links::Kind> {
+    let direct = &s.shell.direct;
+    let has_thread = matches!(&direct.view, View::Thread(id) if direct.details.contains_key(id));
+    if let Some(url) = crate::links::openable_http(href) {
+        // The thread supplies its conversation even from the launcher.
+        return Some(crate::links::Kind::Web {
+            preview: has_thread && crate::links::previewable(s, &url),
+        });
     }
+    if !has_thread {
+        return None;
+    }
+    let local = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.local_connection() && !l.authentication_required);
+    crate::chat::links::file_kind(href, local)
 }
 
-/// Opens a page on the server's computer in the preview of the thread's conversation. Returns
-/// whether the link names one.
-fn open_host_link(s: &mut State, href: &str, tx: &mut Tx) -> bool {
-    let (Some(url), View::Thread(id)) = (crate::preview::host_link(s, href), &s.shell.direct.view)
-    else {
-        return false;
+fn follow_link(s: &mut State, href: &str, external: bool, tx: &mut Tx) {
+    let needs_conversation = match link_kind(s, href) {
+        Some(crate::links::Kind::Web { preview }) => preview && !external,
+        Some(_) => true,
+        None => false,
     };
-    let Some(target) = s.shell.direct.details.get(id).map(|d| d.target.clone()) else {
-        return false;
+    if !needs_conversation {
+        crate::links::open_external(href, tx);
+        return;
+    }
+    let direct = &s.shell.direct;
+    let View::Thread(id) = &direct.view else {
+        return;
     };
+    let Some(thread) = direct.details.get(id) else {
+        return;
+    };
+    let target = thread.target.clone();
     view::close(s, tx);
-    push_conversation::start(s, target.directory, target.session_id, Some(url));
-    true
+    push_conversation::start(
+        s,
+        target.directory,
+        target.session_id,
+        Some((href.into(), external)),
+    );
 }
 
 pub(super) fn open_thread(s: &mut State, thread_id: String, tx: &mut Tx) {

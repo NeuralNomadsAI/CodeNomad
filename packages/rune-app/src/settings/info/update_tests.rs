@@ -152,8 +152,7 @@ fn explicitly_unknown_feed_is_not_treated_as_the_default_feed() {
     let (cancel, _cancelled) = bounded(1);
     let (out, reply) = bounded(1);
     info.flight = Some((cancel, reply));
-    out.try_send(Some(json!({"updateFeed": "nightly"})))
-        .unwrap();
+    out.try_send(Ok(json!({"updateFeed": "nightly"}))).unwrap();
     let wake: Waker = Arc::new(|| {});
     assert!(info.poll(&prefs, &wake));
     assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("unknown feed")), None));
@@ -226,7 +225,8 @@ fn failed_feed_confirmation_does_not_restore_the_previous_feeds_offer() {
         let (cancel, _cancelled) = bounded(1);
         let (out, reply) = bounded(1);
         info.flight = Some((cancel, reply));
-        out.try_send(meta).unwrap();
+        out.try_send(meta.ok_or("settings.info.connectivity.loadFailed"))
+            .unwrap();
         assert!(info.poll(&prefs, &wake));
         assert_eq!(info.failed, failed);
         assert_eq!(info.feed_unconfirmed, !confirmed);
@@ -251,7 +251,8 @@ fn failed_metadata_refresh_does_not_recheck_the_cached_feed() {
     info.flight = Some((cancel, reply));
     let wake: Waker = Arc::new(|| {});
     assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read is pending")), None));
-    out.try_send(None).unwrap();
+    out.try_send(Err("settings.info.connectivity.loadFailed"))
+        .unwrap();
     assert!(info.poll(&prefs, &wake));
     assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read failed")), None));
     assert_eq!(release(&info).0, Some(t("releases.desktop.current")));
@@ -285,6 +286,55 @@ fn fresh_metadata_offer_is_visible_when_the_native_recheck_cannot_succeed() {
         finish_check(&mut info, out, result);
         assert_eq!(release(&info), (Some("2.0.0"), Some(url.into()), false));
     }
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn manual_ipa_offer_shows_download_update_without_install_or_apk_labels() {
+    struct Harness {
+        info: Info,
+        prefs: Rc<RefCell<Preferences>>,
+    }
+    fn view(state: &Harness, _: &mut rune::Cx<Harness>) -> El {
+        state.info.view(
+            &state.prefs,
+            &mut Vec::new(),
+            |s: &mut Harness| Some(&mut s.info),
+            None,
+        )
+    }
+
+    let mut prefs = Preferences::default();
+    prefs.backend = Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    let mut info = Info::default();
+    info.fixture_meta(&prefs, json!({"updateFeed": "stable"}));
+    let url = "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/rune-v2.0.0";
+    let out = start_check(&mut info, "stable");
+    finish_check(
+        &mut info,
+        out,
+        CheckResult::Available(VerifiedOffer {
+            version: "2.0.0".into(),
+            release_url: url.into(),
+            apk_url: None,
+            feed: UpdateFeed::Stable,
+            installable: None,
+        }),
+    );
+    assert_eq!(release(&info), (Some("2.0.0"), Some(url.into()), false));
+
+    let state = Harness {
+        info,
+        prefs: Rc::new(RefCell::new(prefs)),
+    };
+    let mut rt = Runtime::new(state, view, (1000.0, 1400.0), Env::new(false, 1.0));
+    crate::strings::with_locale("en", || {
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(t("settings.info.updates.download")));
+        assert!(!tree.contains(t("settings.info.updates.downloadApk")));
+        assert!(!tree.contains(t("releases.desktop.install")));
+    });
 }
 
 #[test]

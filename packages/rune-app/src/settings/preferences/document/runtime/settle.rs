@@ -159,7 +159,7 @@ impl Document {
                     self.write.failed.remove(&choice);
                     if choice == Choice::TranscriptPreset {
                         self.write.post_preset_rows.clear();
-                    } else if matches!(choice, Choice::TranscriptRow(_))
+                    } else if is_transcript(choice)
                         && self.write.failed.contains(&Choice::TranscriptPreset)
                     {
                         merge_transcript_row(

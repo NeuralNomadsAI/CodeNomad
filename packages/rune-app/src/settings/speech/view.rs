@@ -110,46 +110,58 @@ pub(in crate::settings::speech) fn voice_field<S: 'static>(
 }
 
 impl Speech {
-    /// `shared` is the page's server, `device` this computer: what this device plays and shows stays
-    /// its own.
+    /// `shared` is the page's server when reachable, `device` this computer: what this device
+    /// plays and shows stays its own.
+    #[allow(clippy::too_many_arguments)]
     pub fn view<S: 'static>(
         &self,
-        shared: &Rc<RefCell<Preferences>>,
+        shared: Option<&Rc<RefCell<Preferences>>>,
+        server_status: Option<El>,
         device: &Rc<RefCell<Preferences>>,
         active: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
         open_providers: fn(&mut S, &mut rune::Tx),
     ) -> El {
-        let prefs = shared.borrow();
-        // One retry for the whole page while the server cannot be read, this computer included.
-        let own_failed = !Rc::ptr_eq(shared, device) && device.borrow().speech_server_failed();
-        let failed = self.cap_failed() || prefs.speech_server_failed() || own_failed;
-        let unreachable = failed.then(|| {
-            let retry_shared = shared.clone();
-            let retry_device = own_failed.then(|| device.clone());
-            rune_theme_codenomad::feedback::retry_row(
-                t("settings.speech.status.error"),
-                chrome::secondary_action(
-                    t("settings.voice.retry"),
-                    !active || prefs.speech.saving() || !prefs.can_retry(),
-                    move |s: &mut S| {
-                        if let Some(device) = &retry_device {
-                            device.borrow_mut().refresh_speech_server();
-                        }
-                        let sp = access(s);
-                        sp.conversation.retry();
-                        sp.request_retry(&mut retry_shared.borrow_mut());
-                    },
+        let prefs = shared.map(|shared| shared.borrow());
+        let unreachable = if server_status.is_some() {
+            server_status
+        } else if let (Some(shared), Some(prefs)) = (shared, prefs.as_deref()) {
+            // One retry for the whole page while the server cannot be read, this computer included.
+            let own_failed = !Rc::ptr_eq(shared, device) && device.borrow().speech_server_failed();
+            let failed = self.cap_failed() || prefs.speech_server_failed() || own_failed;
+            failed.then(|| {
+                let retry_shared = shared.clone();
+                let retry_device = own_failed.then(|| device.clone());
+                rune_theme_codenomad::feedback::retry_row(
+                    t("settings.speech.status.error"),
+                    chrome::secondary_action(
+                        t("settings.voice.retry"),
+                        !active || prefs.speech.saving() || !prefs.can_retry(),
+                        move |s: &mut S| {
+                            if let Some(device) = &retry_device {
+                                device.borrow_mut().refresh_speech_server();
+                            }
+                            let sp = access(s);
+                            sp.conversation.retry();
+                            sp.request_retry(&mut retry_shared.borrow_mut());
+                        },
+                    )
+                    .key("speech-retry"),
                 )
-                .key("speech-retry"),
-            )
-        });
-        let add = |key| add_provider(key, access, open_providers);
+            })
+        } else {
+            None
+        };
+        let add = |key| {
+            shared
+                .is_some()
+                .then(|| add_provider(key, access, open_providers))
+        };
         let dictation_card = self.view_dictation_card(
             shared,
             device,
-            &prefs,
+            prefs.as_deref(),
             active,
             add("speech-add-dictation"),
             layers,
@@ -158,21 +170,24 @@ impl Speech {
         let playback_card = self.view_playback_card(
             shared,
             device,
-            &prefs,
+            prefs.as_deref(),
             active,
             add("speech-add-playback"),
             layers,
             access,
         );
-        let conversation_card = self.conversation.view(
-            self,
-            shared,
-            &prefs,
-            active,
-            add("speech-add-conversation"),
-            layers,
-            access,
-        );
+        let conversation_card = match (shared, prefs.as_deref()) {
+            (Some(shared), Some(prefs)) => Some(self.conversation.view(
+                self,
+                shared,
+                prefs,
+                active,
+                add_provider("speech-add-conversation", access, open_providers),
+                layers,
+                access,
+            )),
+            _ => None,
+        };
 
         col()
             .full_width()
@@ -180,6 +195,6 @@ impl Speech {
             .children(unreachable)
             .child(dictation_card)
             .child(playback_card)
-            .child(conversation_card)
+            .children(conversation_card)
     }
 }

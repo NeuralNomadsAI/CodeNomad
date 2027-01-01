@@ -166,11 +166,50 @@ pub(super) async fn wait_for_type(
     }
 }
 
-pub(super) async fn synthesize_realtime(
+/// The audio of a text, 24 kHz mono PCM16, as the provider makes it.
+pub(super) struct RealtimeAudio {
+    ws: UpstreamWs,
+    deadline: Instant,
+    received: usize,
+}
+
+impl RealtimeAudio {
+    /// The next audio, or `None` once the text was read to its end.
+    pub(super) async fn next(&mut self, cancel: &CancellationToken) -> Result<Option<Vec<u8>>, ProviderError> {
+        loop {
+            let event = next_event(&mut self.ws, self.deadline, cancel).await?;
+            match event.get("type").and_then(Value::as_str) {
+                Some("error") => return Err(ProviderError::Upstream),
+                Some("response.output_audio.delta") => {
+                    let delta = event.get("delta").and_then(Value::as_str).ok_or(ProviderError::Upstream)?;
+                    if delta.trim().is_empty() {
+                        continue;
+                    }
+                    let chunk = decode_audio_base64(delta).map_err(|_| ProviderError::Upstream)?;
+                    self.received = self.received.saturating_add(chunk.len());
+                    if self.received > MAX_SYNTHESIZED_PCM_BYTES {
+                        return Err(ProviderError::Upstream);
+                    }
+                    return Ok(Some(chunk));
+                }
+                Some("response.done") => {
+                    let status = event.get("response").and_then(|r| r.get("status")).and_then(Value::as_str);
+                    if status != Some("completed") || self.received == 0 {
+                        return Err(ProviderError::Upstream);
+                    }
+                    return Ok(None);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+pub(super) async fn start_realtime(
     settings: &NormalizedSpeechSettings,
     input: &SynthesizeInput,
     cancel: &CancellationToken,
-) -> Result<Vec<u8>, ProviderError> {
+) -> Result<RealtimeAudio, ProviderError> {
     if cancel.is_cancelled() {
         return Err(ProviderError::Cancelled);
     }
@@ -228,34 +267,21 @@ pub(super) async fn synthesize_realtime(
     )
     .await?;
 
+    Ok(RealtimeAudio { ws, deadline, received: 0 })
+}
+
+pub(super) async fn synthesize_realtime(
+    settings: &NormalizedSpeechSettings,
+    input: &SynthesizeInput,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, ProviderError> {
+    let mut audio = start_realtime(settings, input, cancel).await?;
     let mut pcm = Vec::new();
-    loop {
-        let event = next_event(&mut ws, deadline, cancel).await?;
-        match event.get("type").and_then(Value::as_str) {
-            Some("error") => return Err(ProviderError::Upstream),
-            Some("response.output_audio.delta") => {
-                let delta = event.get("delta").and_then(Value::as_str).ok_or(ProviderError::Upstream)?;
-                if delta.trim().is_empty() {
-                    continue;
-                }
-                let chunk = decode_audio_base64(delta).map_err(|_| ProviderError::Upstream)?;
-                if pcm.len().saturating_add(chunk.len()) > MAX_SYNTHESIZED_PCM_BYTES {
-                    return Err(ProviderError::Upstream);
-                }
-                pcm.extend_from_slice(&chunk);
-            }
-            Some("response.done") => {
-                let status = event.get("response").and_then(|r| r.get("status")).and_then(Value::as_str);
-                if status != Some("completed") {
-                    return Err(ProviderError::Upstream);
-                }
-                break;
-            }
-            _ => {}
-        }
+    while let Some(chunk) = audio.next(cancel).await? {
+        pcm.extend_from_slice(&chunk);
     }
 
-    let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), audio.ws.close(None)).await;
     if cancel.is_cancelled() {
         return Err(ProviderError::Cancelled);
     }

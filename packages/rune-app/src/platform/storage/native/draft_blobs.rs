@@ -2,27 +2,10 @@ use super::{
     Files, MAX_BYTES, MAX_DRAFT_BLOB_FILE, Result, fs, plain, sync_directory,
     valid_draft_blob_digest,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::ErrorKind,
-    path::PathBuf,
-    sync::Arc,
-};
+use crate::platform::storage::{DraftSnapshot, Payloads, admitted_payloads};
+use std::{io::ErrorKind, path::PathBuf, sync::Arc};
 
 const DIR: &str = "composer-draft-blobs";
-pub(crate) type Payloads = BTreeMap<String, Arc<[u8]>>;
-
-pub(crate) trait DraftSnapshot: Sized + Send + 'static {
-    fn decode_saved(bytes: &[u8]) -> Result<Self>;
-    fn draft_blob_payloads(&self) -> Payloads;
-    fn draft_blob_digests(&self) -> BTreeSet<String>;
-    fn admitted_draft_blobs(&self, read: impl FnMut(&str, usize) -> Option<Arc<[u8]>>) -> Payloads;
-    fn attach_draft_blob_bytes(&mut self, payloads: &Payloads);
-}
-
-pub(crate) fn payloads<S: DraftSnapshot>(snapshot: &S) -> Payloads {
-    snapshot.draft_blob_payloads()
-}
 
 fn blob_name(digest: &str) -> String {
     format!("{DIR}/{digest}")
@@ -115,12 +98,7 @@ impl Files {
         if payloads.is_empty() && self.blob_dir(false)?.is_none() {
             return self.save_file_if("state.json", MAX_BYTES, bytes, still_current);
         }
-        let next = S::decode_saved(bytes)?.admitted_draft_blobs(|digest, limit| {
-            payloads
-                .get(digest)
-                .filter(|bytes| bytes.len() <= limit)
-                .cloned()
-        });
+        let next = admitted_payloads(&S::decode_saved(bytes)?, payloads);
         let previous = self
             .load()?
             .as_deref()

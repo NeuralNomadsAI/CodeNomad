@@ -22,7 +22,7 @@ mod rail;
 mod saved;
 pub use anchor::AnchorWindow;
 pub use jump::{Admission, Jump};
-pub(crate) use jump::{JumpOffer, page_offer, until_cancelled};
+pub(crate) use jump::{JumpOffer, backfill_offer, page_offer, until_cancelled};
 pub use previews::{Excerpt, PREVIEW_BATCH};
 pub use rail::{Marker, MarkerKind, Resident, UnplacedWindow, WindowPosition, project};
 use saved::Identity;
@@ -468,7 +468,7 @@ impl Entry {
             && self
                 .tool_name
                 .as_ref()
-                .is_none_or(|s| s.encode_utf16().count() <= 256)
+                .is_none_or(|s| crate::within_utf16_units(s, 256))
             && self.tool_names.as_deref().is_none_or(|names| {
                 self.kind == Kind::Assistant
                     && self.tools > 1
@@ -477,7 +477,9 @@ impl Entry {
                     })
                     && names.len() as u64 <= self.tools
                     && (self.omitted.is_some() || names.len() as u64 == self.tools)
-                    && names.iter().all(|name| name.encode_utf16().count() <= 256)
+                    && names
+                        .iter()
+                        .all(|name| crate::within_utf16_units(name, 256))
             })
     }
 }

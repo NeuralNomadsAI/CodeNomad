@@ -13,18 +13,22 @@ struct Parent(HWND);
 
 impl Parent {
     fn new() -> Self {
-        // Two unshown top-level windows with a system-provided window class on this STA.
+        Self::create(None)
+    }
+
+    fn create(parent: Option<HWND>) -> Self {
+        // SAFETY: unshown windows with a system-provided window class on this thread.
         Self(unsafe {
             CreateWindowExW(
                 Default::default(),
                 w!("STATIC"),
                 w!(""),
-                WS_POPUP,
+                if parent.is_some() { WS_CHILD } else { WS_POPUP },
                 0,
                 0,
                 800,
                 600,
-                None,
+                parent,
                 None,
                 None,
                 None,
@@ -35,6 +39,24 @@ impl Parent {
 
     fn handle(&self) -> ParentWindow {
         ParentWindow::Win32(self.0.0 as isize)
+    }
+}
+
+#[test]
+fn a_press_in_the_host_reclaims_keyboard_focus_but_hover_does_not() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    let host = Parent::new();
+    let child = Parent::create(Some(host.0));
+    focus::watch(host.0);
+    // SAFETY: both handles are live on this thread, and these messages take scalar arguments.
+    unsafe {
+        for press in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_POINTERDOWN] {
+            let _ = SetFocus(Some(child.0));
+            let _ = SendMessageW(host.0, WM_MOUSEMOVE, None, None);
+            assert_eq!(GetFocus(), child.0);
+            let _ = SendMessageW(host.0, press, None, None);
+            assert_eq!(GetFocus(), host.0);
+        }
     }
 }
 
@@ -188,8 +210,19 @@ fn live_page_survives_round_trip_between_native_parents() {
     unsafe { controller.ParentWindow(&mut actual).unwrap() };
     assert_eq!(actual, main.0);
     for (parent, scale) in [(&floating, 1.5), (&main, 1.0)] {
+        let mut previous = RECT::default();
+        // SAFETY: the live STA controller writes to a stack-owned rectangle.
+        unsafe { controller.Bounds(&mut previous).unwrap() };
         guest.set_visible(false);
         guest.reparent(parent.handle()).unwrap();
+        guest.set_hidden_rendering(true).unwrap();
+        let mut hidden = RECT::default();
+        // SAFETY: the controller is still on its owning thread.
+        unsafe { controller.Bounds(&mut hidden).unwrap() };
+        assert!(hidden.right <= 0);
+        assert_eq!(hidden.right - hidden.left, previous.right - previous.left);
+        assert_eq!(hidden.bottom - hidden.top, previous.bottom - previous.top);
+        guest.set_hidden_rendering(false).unwrap();
         let bounds = Bounds::from_logical([10.0, 20.0, 400.0, 300.0], scale).unwrap();
         guest.set_bounds(bounds, scale).unwrap();
         guest.set_visible(true);

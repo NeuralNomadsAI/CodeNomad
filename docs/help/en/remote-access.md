@@ -8,15 +8,15 @@ A device connecting directly uses HTTPS and must be paired. Read [Security](secu
 
 1. On the computer running CodeNomad, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Under **Listening mode**, turn on **Allow connections from other IPs** and choose **Confirm**.
-3. Choose **File → Quit Completely** and reopen CodeNomad.
+3. Choose **Restart server** just below.
 4. [Pair your device](remote-control.md#direct-https) with one of the **Reachable addresses**.
 
 A paired browser reconnects by opening the same HTTPS address. **Show QR** displays that address, without a pairing code.
 
 ### Details and limits {#direct-access-details}
 
-- To stop, turn the switch off, quit completely and reopen: until then the server keeps listening. If you use a reverse proxy, also remove its route.
-- To change the HTTPS port, enter it in **Port** (1024 to 65535, empty for 9898), choose **Save**, quit completely and reopen. Devices paired over direct HTTPS must be paired again.
+- To stop, turn the switch off and choose **Restart server**: until then the server keeps listening. If you use a reverse proxy, also remove its route.
+- To change the HTTPS port, enter it in **Port** (1024 to 65535, empty for 9898), choose **Save**, then **Restart server**. Devices paired over direct HTTPS must be paired again.
 - If the port is busy at launch, CodeNomad uses a free one and shows it in **Reachable addresses**.
 - CodeNomad does not set up your firewall, port forwarding, DNS or VPN. Let only the devices you intend reach the port.
 
@@ -49,7 +49,7 @@ For ports, see [Addresses and ports](server.md#addresses).
 
 ## Administrator policy {#administrator-policy}
 
-To fix the listening address, set `CODENOMAD_LOCKED_HOST` for the whole machine and restart CodeNomad (on desktop, **File → Quit Completely** first). It overrides `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address, or `127.0.0.1` to allow this computer only.
+To fix the listening address, set `CODENOMAD_LOCKED_HOST` for the whole machine and restart CodeNomad (on desktop, choose **Settings → Info → Troubleshooting → Stop server**, quit, then reopen). It overrides `--host`, `CLI_HOST` and **Allow connections from other IPs**. Use an intranet address, or `127.0.0.1` to allow this computer only.
 
 To forbid Remote Control and pairing, see [Remote Control policy](remote-control.md#administrator-policy).
 
@@ -107,6 +107,8 @@ If a key may have leaked, delete `tls/server-key.pem` and `tls/ca-key.pem` and r
 
 Keep other CodeNomad servers at hand and open their projects. In **Settings → Servers**, paste an address or a pairing link into **Server address or link**. Paired devices share this list with the computer.
 
+To manage a saved server's remote access or chat apps, choose it under **Server** in **Settings → Remote Access** or **Settings → Chat**.
+
 **Edit server** changes its **URL** or **Name**. **Remove** closes its tabs in this window after you confirm; for temporary projects, **Discard** deletes their files and conversations, while **Keep** leaves them.
 
 For a server reached by SSH:
@@ -130,7 +132,7 @@ In the tab bar, a server icon marks a remote project.
 
 ### Details and limits {#remote-tabs-details}
 
-- **Recent tabs** keeps a separate history for each device. Choose a paired phone to see its recent and open tabs; opening one leaves it open on the phone.
+- On a paired device, **Browse** lists the device in use first, selected by default even when empty. Choose another paired device under its computer or server. **Recent tabs** shows its recent and open tabs. Opening one here leaves it open on that device.
 - Local folders use your system's folder picker on computers.
 - To get tabs back after a restart, see [Restore remote tabs](projects.md#restore-remote-tabs).
 

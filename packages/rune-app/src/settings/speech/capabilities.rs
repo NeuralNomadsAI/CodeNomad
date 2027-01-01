@@ -182,8 +182,7 @@ impl Speech {
             }
             self.cap_flight = Some((key, cancel, inbox));
             platform::spawn(async move {
-                // The first answer is slow, and kept: ask before the view does.
-                platform::speech::system_voice::available();
+                platform::speech::probe_engines().await;
                 if let Some(outcome) =
                     platform::reads::cancellable(&cancelled, read_speech_capabilities(&backend))
                         .await

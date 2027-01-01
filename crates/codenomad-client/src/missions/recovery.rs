@@ -29,7 +29,7 @@ impl Backend {
         let body = json!({"expectedRevision":expected_revision,"target":"coordinator"});
         if !valid_id(&self.workspace)
             || !panel_id(&mission.mission)
-            || mission.mission.encode_utf16().count() > 100
+            || !crate::within_utf16_units(&mission.mission, 100)
             || !(1..=MAX_REVISION).contains(&expected_revision)
         {
             return RecoveryOutcome::Conflict;

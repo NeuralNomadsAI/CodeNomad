@@ -11,8 +11,7 @@ function pickMessages() {
     const normalized = String(candidate).trim().replaceAll('_', '-').toLowerCase()
     const language = normalized.split('-')[0]
     return locales.find(tag => tag.toLowerCase() === normalized)
-      ?? locales.find(tag => tag === language)
-      ?? (language === 'zh' ? 'zh-Hans' : undefined)
+      ?? locales.find(tag => tag.split('-')[0] === language)
   }).find(Boolean) ?? 'en'
   return messages[locale] ?? messages.en
 }

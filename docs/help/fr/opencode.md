@@ -34,7 +34,7 @@ Si aucune des deux n’est possible, CodeNomad indique quelle commande ou quel d
 
 Rechargez quand un réglage enregistré ou un plugin installé n’apparaît pas. **Redémarrer le service OpenCode** et **Recharger la configuration OpenCode** démarrent tous deux dès le clic.
 
-Choisissez un serveur enregistré dans **Serveur** pour gérer son OpenCode d’ici. Pour changer son exécutable ou son niveau de journalisation, ouvrez CodeNomad sur cet ordinateur-là.
+Choisissez un serveur enregistré dans **Serveur** pour gérer son OpenCode d’ici.
 
 ## Versions requise, recommandée et non vérifiées {#versions}
 
@@ -68,7 +68,7 @@ Supprimer une variable rétablit la valeur propre à l’ordinateur. Les process
 
 ## Modifier les fichiers de configuration natifs {#configuration-files}
 
-1. Ouvrez **Paramètres → Fichiers de configuration** et choisissez un **Fichier** : le `opencode.json` ou `opencode.jsonc` global.
+1. Ouvrez **Paramètres → Fichiers de configuration** et choisissez un **Fichier** : le `opencode.json` ou `opencode.jsonc` global. Par défaut, CodeNomad sélectionne le fichier présent (`opencode.jsonc` si les deux existent ou si aucun n'existe encore) et mémorise le dernier fichier choisi.
 2. Vérifiez le chemin affiché, modifiez, puis choisissez **Enregistrer**.
 
 Gardez une copie avant de gros changements. Une erreur de syntaxe est signalée avec sa ligne mais n’empêche pas d’enregistrer, et les changements faits ailleurs ne sont pas fusionnés. Si un enregistrement signale un conflit ou une écriture partielle, votre brouillon reste : copiez vos modifications avant de choisir **Recharger**, qui relit le fichier sans recharger OpenCode.

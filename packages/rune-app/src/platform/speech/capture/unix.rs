@@ -1,6 +1,7 @@
 #[cfg(not(mobile))]
 mod native;
 
+use super::super::find_binary;
 use super::{
     CaptureError, CaptureHandle, Tail,
     pcm::{self, Mode, Pcm},
@@ -9,7 +10,6 @@ use codenomad_client::Wake;
 use std::{
     io::{self, Read},
     os::fd::AsRawFd,
-    os::unix::fs::PermissionsExt,
     process::{Child, Command, ExitStatus, Stdio},
     sync::Mutex,
     time::{Duration, Instant},
@@ -99,15 +99,6 @@ pub(super) fn start(
         collect(&mut fallback, false, &mut pcm, control, started)?;
         pcm.finish()
     })
-}
-
-fn find_binary(name: &str) -> Option<std::path::PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .map(|p| p.join(name))
-        .find(|p| {
-            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
 }
 
 fn command(rate: u32, control: &dyn Fn() -> Mode) -> Option<Command> {

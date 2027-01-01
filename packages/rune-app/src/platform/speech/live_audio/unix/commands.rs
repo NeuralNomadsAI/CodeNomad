@@ -1,14 +1,4 @@
-use std::os::unix::fs::PermissionsExt;
-
-fn has_binary(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| {
-        std::fs::metadata(dir.join(name))
-            .is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
-    })
-}
+use crate::platform::speech::has_binary;
 
 pub(super) fn record_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
     let rate_str = rate.to_string();

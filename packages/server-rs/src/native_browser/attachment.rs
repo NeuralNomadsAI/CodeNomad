@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -145,7 +145,7 @@ async fn attempt(
         return Attempt::Incompatible;
     }
     let connection = Connection { app, session, source, id: Uuid::new_v4(), directory: &directory };
-    let (entry, mut inbox) = Controls::new(source.clone());
+    let (entry, mut inbox) = Controls::new(session, source.clone());
     app.native_browser.connections.lock().unwrap().insert(connection.id, entry.clone());
     let _registration = Registration(&app.native_browser, connection.id);
     let mut live_holders = holders.clone();
@@ -175,7 +175,7 @@ async fn attempt(
             while let Some(control) = inbox.recv().await {
                 match control {
                     Control::Attached => {
-                        if let Some(owners) = connection.owners(&mut live_holders).await {
+                        if let Ok(owners) = connection.owners(&mut live_holders).await {
                             let _ = connection.publish(tab, &owners).await;
                         } else { break; }
                     }
@@ -187,6 +187,11 @@ async fn attempt(
                         };
                         entry.pending.lock().unwrap().active.remove(&id);
                         if !keep { break; }
+                    }
+                    Control::Explicit(request) => {
+                        if let Ok(owners) = connection.owners(&mut live_holders).await {
+                            connection.explicit(tab, &owners, request).await;
+                        } else { break; }
                     }
                 }
             }
@@ -204,7 +209,7 @@ pub(super) async fn directory(app: &App, source: &EventSource, session: &str) ->
     Some(place["directory"].as_str()?.to_owned())
 }
 
-async fn verified(app: &App, holders: &[String], directory: &str) -> Vec<String> {
+pub(super) async fn verified(app: &App, holders: &[String], directory: &str) -> Vec<String> {
     let mut owners = Vec::new();
     for holder in holders {
         if let Ok(workspace) = app.workspace(holder)
@@ -240,16 +245,20 @@ struct Connection<'a> {
 }
 
 impl Connection<'_> {
-    async fn owners(&self, holders: &mut watch::Receiver<Vec<String>>) -> Option<Vec<String>> {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            if directory(self.app, self.source, self.session).await.as_deref() != Some(self.directory) {
-                return None;
+    /// The verified owners, or why there are none, for the server log.
+    async fn owners(&self, holders: &mut watch::Receiver<Vec<String>>) -> Result<Vec<String>, &'static str> {
+        let mut late = "reading the conversation's directory timed out";
+        let read = tokio::time::timeout(Duration::from_secs(5), async {
+            match directory(self.app, self.source, self.session).await {
+                None => return Err("the conversation's directory was unreadable or remote"),
+                Some(directory) if directory != self.directory => return Err("the conversation moved"),
+                Some(_) => late = "checking the open projects timed out",
             }
-            Some(current(self.app, holders, self.directory).await).filter(|owners| !owners.is_empty())
+            let owners = current(self.app, holders, self.directory).await;
+            if owners.is_empty() { Err("no open project owns the directory") } else { Ok(owners) }
         })
-        .await
-        .ok()
-        .flatten()
+        .await;
+        read.unwrap_or(Err(late))
     }
 
     async fn rpc(&self, method: &str, mut input: Value) -> Result<Value, String> {
@@ -287,42 +296,76 @@ impl Connection<'_> {
         Ok(())
     }
 
+    /// `codenomad.preview`, serialized with the browser commands on the same pages.
+    async fn explicit(&self, tab: &mut Tab<'_>, owners: &[String], request: Explicit) {
+        // A cancelled call opens nothing.
+        if request.reply.is_closed() {
+            return;
+        }
+        let answer = match request.open {
+            Some((window, action)) => {
+                tab.refresh(owners).await;
+                if request.reply.is_closed() {
+                    return;
+                }
+                let outcome = tab.open_on(window, &json!({ "action": action }), owners).await;
+                let published = self.publish(tab, owners).await;
+                if outcome["type"] != "success" {
+                    Err(outcome["message"].as_str().unwrap_or("The preview did not open").to_owned())
+                } else if published.is_err() {
+                    Err("The preview opened, but the browser tabs could not be published. Call browser.tabs.list({})."
+                        .into())
+                } else {
+                    Ok(outcome["result"]["value"].clone())
+                }
+            }
+            None => self.publish(tab, owners).await.map(|()| {
+                let pages = tab.pages_by_window();
+                pages.map(|(window, page, capabilities)| json!([window, page, capabilities])).collect()
+            }),
+        };
+        let _ = request.reply.send(answer);
+    }
+
     async fn command(&self, tab: &mut Tab<'_>, id: &str, holders: &mut watch::Receiver<Vec<String>>) -> bool {
         let result = self.rpc("command", json!({ "requestID": id })).await;
         let mut keep = true;
         let outcome = match result {
             Ok(command) => {
-                if self.app.native_browser.view(self.session).await
-                    && let Some(owners) = self.owners(holders).await
-                {
-                    let mut outcome = tab.run(&command, &owners).await;
-                    let Some(owners) = self.owners(holders).await else {
-                        let failure = tab::failure(
-                            "operation_failed",
-                            "No connected project on this computer owns this conversation's browser.",
-                        );
-                        let _ = self.rpc("result", json!({ "requestID": id, "outcome": failure })).await;
-                        return false;
-                    };
-                    let claim = tab.claim(&command, &outcome);
-                    if self.publish(tab, &owners).await.is_err() && outcome["type"] == "success" {
-                        outcome = tab::failure(
-                            "operation_failed",
-                            "The action ran, but the browser tabs could not be published. Call browser.tabs.list({}).",
-                        );
-                    } else if claim.is_some_and(|claim| !tab.retains(claim)) {
-                        outcome = tab::failure(
-                            "document_changed",
-                            "The tab or its page changed while it was read. Call browser.tabs.list({}).",
-                        );
-                    }
-                    outcome
+                let owners = if self.app.native_browser.view(self.session).await {
+                    self.owners(holders).await
                 } else {
-                    keep = false;
-                    tab::failure(
-                        "operation_failed",
-                        "No connected project on this computer owns this conversation's browser.",
-                    )
+                    Err("no window shows the conversation")
+                };
+                match owners {
+                    Ok(owners) => {
+                        let mut outcome = tab.run(&command, &owners).await;
+                        let owners = match self.owners(holders).await {
+                            Ok(owners) => owners,
+                            Err(reason) => {
+                                let failure = unowned("after", reason);
+                                let _ = self.rpc("result", json!({ "requestID": id, "outcome": failure })).await;
+                                return false;
+                            }
+                        };
+                        let claim = tab.claim(&command, &outcome);
+                        if self.publish(tab, &owners).await.is_err() && outcome["type"] == "success" {
+                            outcome = tab::failure(
+                                "operation_failed",
+                                "The action ran, but the browser tabs could not be published. Call browser.tabs.list({}).",
+                            );
+                        } else if claim.is_some_and(|claim| !tab.retains(claim)) {
+                            outcome = tab::failure(
+                                "document_changed",
+                                "The tab or its page changed while it was read. Call browser.tabs.list({}).",
+                            );
+                        }
+                        outcome
+                    }
+                    Err(reason) => {
+                        keep = false;
+                        unowned("before", reason)
+                    }
                 }
             }
             Err(_) => tab::failure("operation_failed", "The browser command could not be read."),
@@ -335,6 +378,12 @@ impl Connection<'_> {
     }
 }
 
+/// One answer for every cause; the log tells them apart.
+fn unowned(when: &str, reason: &str) -> Value {
+    crate::host::log_file::warn("browser", &format!("Browser command refused {when} it ran: {reason}"));
+    tab::failure("operation_failed", "No connected project on this computer owns this conversation's browser.")
+}
+
 struct Registration<'a>(&'a super::Holds, Uuid);
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
@@ -345,6 +394,13 @@ impl Drop for Registration<'_> {
 enum Control {
     Attached,
     Command(String, CancellationToken),
+    Explicit(Explicit),
+}
+
+/// What `codenomad.preview` asks of a conversation's pages: to open one on a window, else to list them.
+pub(super) struct Explicit {
+    pub(super) open: Option<(Uuid, Value)>,
+    pub(super) reply: oneshot::Sender<Result<Value, String>>,
 }
 
 #[derive(Default)]
@@ -356,6 +412,7 @@ struct Pending {
 }
 
 pub(super) struct Controls {
+    session: String,
     pub(super) source: Arc<EventSource>,
     queue: mpsc::Sender<Control>,
     pending: Mutex<Pending>,
@@ -363,9 +420,19 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    fn new(source: Arc<EventSource>) -> (Arc<Self>, mpsc::Receiver<Control>) {
+    fn new(session: &str, source: Arc<EventSource>) -> (Arc<Self>, mpsc::Receiver<Control>) {
         let (queue, rx) = mpsc::channel(64);
-        (Arc::new(Self { source, queue, pending: Mutex::default(), overflow: CancellationToken::new() }), rx)
+        let (session, overflow) = (session.to_owned(), CancellationToken::new());
+        (Arc::new(Self { session, source, queue, pending: Mutex::default(), overflow }), rx)
+    }
+
+    /// Whether these are the attached pages of `session`.
+    pub(super) fn serves(&self, session: &str) -> bool {
+        self.session == session && !self.overflow.is_cancelled() && self.pending.lock().unwrap().attached
+    }
+
+    pub(super) fn explicit(&self, request: Explicit) -> bool {
+        self.queue.try_send(Control::Explicit(request)).is_ok()
     }
 
     pub(super) fn submit(&self, data: &Value) {

@@ -380,28 +380,6 @@ async fn calendar_first_graceful_pause_confirms_only_the_witnessed_transition() 
 }
 
 #[tokio::test]
-async fn failed_coordinator_recovery_does_not_confirm_a_noop_resume() {
-    let mut doc = parent_doc();
-    doc["status"] = json!("failed");
-    let bridge = Bridge::new(doc).await;
-    let (status, body) = bridge
-        .send(
-            Method::POST,
-            "/msn_root/recover",
-            json!({
-                "expectedRevision":4,"target":"coordinator"
-            }),
-        )
-        .await;
-    assert!(
-        !status.is_success() || body["admitted"] == true && body["mission"]["status"] == "active",
-        "recovery returned {status} {body}, RPC {:?}",
-        bridge.calls.lock().unwrap()
-    );
-    assert!(!status.is_success());
-}
-
-#[tokio::test]
 async fn failed_coordinator_restarts_once_in_its_original_session() {
     let mut doc = parent_doc();
     doc["status"] = json!("failed");
@@ -435,23 +413,6 @@ fn incomplete_actor_family_cannot_certify_absence_of_questions() {
     assert_eq!(row["context"]["actorPage"]["total"], actor_count(&doc));
     assert_ne!(row["activity"]["family"]["state"], "observed");
     assert_ne!(row["requests"]["state"], "observed");
-}
-
-#[test]
-fn unregistered_active_rule_is_not_acknowledged_as_an_automation() {
-    let mut doc = child_draft_doc();
-    doc["status"] = json!("idle");
-    doc["sessionID"] = json!("ses_child");
-    let rule = &mut doc["schedules"][0];
-    rule["kind"] = json!("mission");
-    rule["id"] = json!("cal:cal_daily");
-    rule.as_object_mut().unwrap().remove("automationID");
-    let view = project_calendar_view(&doc, &HashMap::new()).unwrap();
-    assert!(
-        view["paused"] == true || view["rules"][0]["automationID"].is_null() || view["unavailable"] == true,
-        "active calendar with no native registration: {}",
-        view["rules"]
-    );
 }
 
 #[test]

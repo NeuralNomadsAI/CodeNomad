@@ -562,11 +562,13 @@ fn interrupt_posts_resume_true() {
     let _ = handle.join();
     let (request_line, body) = captured.lock().unwrap().clone();
     assert!(
-        request_line.starts_with("POST /workspaces/ws1/instance/api/session/ses_stop/interrupt "),
+        request_line.starts_with(
+            "POST /workspaces/ws1/instance/api/session/ses_stop/interrupt?resume=true "
+        ),
         "unexpected request line: {request_line}"
     );
     let parsed: Value = serde_json::from_str(&body).expect("valid JSON body");
-    assert_eq!(parsed, json!({"resume": true}));
+    assert_eq!(parsed, json!({}));
 }
 
 #[test]

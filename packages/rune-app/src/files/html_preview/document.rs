@@ -1,6 +1,4 @@
 //! Sealed offline HTML document builder for workspace `.html`/`.htm` previews.
-//! Mirrors `packages/ui/src/lib/offline-html-frame.ts` and
-//! `packages/ui/src/lib/workspace-html-preview-document.ts` (`#1897`).
 
 pub(crate) const OFFLINE_FRAME_SANDBOX: &str = "allow-scripts";
 
@@ -77,15 +75,13 @@ pub(crate) fn preview_harness(inner_document: &str) -> String {
     )
 }
 
-/// Outer harness loaded into a native desktop WebView (WebView2 / WKWebView / WebKitGTK).
-/// Keeps the identical nested `sandbox="allow-scripts"` + `frame-src 'none'` isolation
-/// and forwards verified `pagehide` leaving notices to the host WebView bridge.
-#[allow(dead_code)]
-pub(crate) fn desktop_preview_harness(inner_document: &str, nonce: &str) -> String {
+/// Native views host the same sandbox. WebView2 also accepts a leaving notice.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub(crate) fn native_preview_harness(inner_document: &str, nonce: &str) -> String {
     let escaped = escape_attribute(inner_document);
     let nonce_js = json_string_for_script(nonce);
     format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{PREVIEW_HARNESS_CSP}\"><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;display:block;color-scheme:light dark;background:#fff;background:Canvas}}</style><script>(()=>{{const nonce={nonce_js};addEventListener('message',e=>{{if(e.source===window)return;const d=e.data;if(!d||d.type!=='{LEAVING_MESSAGE_TYPE}'||d.nonce!==nonce)return;window.chrome?.webview?.postMessage('{LEAVING_MESSAGE_TYPE}')}})}})();</script><iframe sandbox=\"{OFFLINE_FRAME_SANDBOX}\" referrerpolicy=\"no-referrer\" allow=\"{OFFLINE_FRAME_PERMISSIONS}\" srcdoc=\"{escaped}\"></iframe>"
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"{PREVIEW_HARNESS_CSP}\"><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;display:block;color-scheme:light dark;background:#fff;background:Canvas}}</style><script>(()=>{{const nonce={nonce_js};addEventListener('message',e=>{{if(e.source===window)return;const d=e.data;if(!d||d.type!=='{LEAVING_MESSAGE_TYPE}'||d.nonce!==nonce)return;window.chrome?.webview?.postMessage('{LEAVING_MESSAGE_TYPE}')}})}})();</script><iframe sandbox=\"{OFFLINE_FRAME_SANDBOX}\" referrerpolicy=\"no-referrer\" allow=\"{OFFLINE_FRAME_PERMISSIONS}\" srcdoc=\"{escaped}\"></iframe>"
     )
 }
 
@@ -125,8 +121,8 @@ mod tests {
         assert!(wasm_harness.contains(OFFLINE_FRAME_PERMISSIONS));
         assert!(wasm_harness.contains("srcdoc=\"&lt;!doctype html>"));
 
-        let desktop = desktop_preview_harness(&inner, "abc-123");
-        assert!(desktop.contains(LEAVING_MESSAGE_TYPE));
-        assert!(desktop.contains("sandbox=\"allow-scripts\""));
+        let native = native_preview_harness(&inner, "abc-123");
+        assert!(native.contains(LEAVING_MESSAGE_TYPE));
+        assert!(native.contains("sandbox=\"allow-scripts\""));
     }
 }

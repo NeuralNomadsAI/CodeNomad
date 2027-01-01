@@ -11,11 +11,13 @@ pub(super) enum TransferSelection {
     EditorFocus,
     Source {
         fold_generation: u64,
-        range: std::ops::Range<usize>,
+        anchor: usize,
+        focus: usize,
     },
+    /// Each end: a text's path below the viewport, and a byte in it.
     Rendered {
-        relative_path: String,
-        range: std::ops::Range<usize>,
+        anchor: (String, usize),
+        focus: (String, usize),
     },
 }
 
@@ -32,6 +34,7 @@ pub(super) struct WindowTransfer {
 pub enum Kind {
     Binary,
     Image,
+    Video,
     Text(Format),
 }
 

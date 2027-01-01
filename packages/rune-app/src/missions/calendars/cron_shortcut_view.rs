@@ -1,7 +1,7 @@
 //! Recurrence shortcut controls and cron/time-zone inputs for a Cron criterion card.
 //!
 //! `rune-kit` `DateField`, `DatePicker`, and `TimeField` are not dropped in here because
-//! `DateLabels::default()` ships English-only labels without a 10-locale catalogue mapping, and
+//! `DateLabels::default()` ships English-only labels without a catalogue mapping, and
 //! `DateField`/`TimeField` segments omit `Escape` cancel and clamp/revert invalid drafts (and
 //! reject invalid pastes) instead of preserving typed values (`"2026-02-30"`, `"25:99"`) for
 //! save-time validation errors. The monthly day field shares `tracked_cron_field` over `TextEdit`

@@ -17,7 +17,7 @@ The app is not on the App Store: you install it with a sideloading tool. It need
 2. Install it with a tool such as Sideloadly, which signs it with your Apple account. With a free account, do this again every 7 days.
 3. Turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) on the device, then open the app and [pair it](#connect).
 
-To update, install the newer file the same way.
+To update, the app checks the chosen feed for newer releases that include this IPA and opens the release page so you can install the newer file the same way.
 
 Dictation, playback, live voice and [voice calls](direct.md#voice-call) work in both apps.
 
@@ -32,7 +32,7 @@ To connect over your own network instead, use [direct HTTPS](remote-control.md#d
 
 To use a browser like an app, open CodeNomad over HTTPS and add it to the home screen. In Safari, use **Share → Add to Home Screen**. If the shortcut asks you to pair, pair from there.
 
-This is also how you get [phone alerts](settings.md#notifications): from the installed web app or a compatible browser, over HTTPS, on a paired device. The alerts never show message text. The Android app does not have them.
+This is also how you get [phone alerts](settings.md#notifications): from the installed web app or a compatible browser, over HTTPS, on a paired device. The alerts never show message text. The Android and iOS apps notify you only while connected.
 
 ### Secure context and certificates {#secure-context}
 
@@ -42,6 +42,7 @@ A browser needs trusted HTTPS, matching the exact name or IP address, for the mi
 
 - **Left panel** and **Right panel** open navigation and tools over the conversation, one at a time.
 - Actions that do not fit move into menus.
+- On phones, portrait tablets, and narrow screens, project tabs switch to a dropdown selector at the top while keeping **+** and tab actions.
 - Sending does not reopen the on-screen keyboard. Tap the message field to write again.
 - While an agent works, [**More actions**](conversations.md#follow-ups) lets you queue or steer your message.
 
@@ -49,11 +50,11 @@ A browser needs trusted HTTPS, matching the exact name or IP address, for the mi
 
 | | Android app | iPhone and iPad app | Mobile browser |
 | --- | --- | --- | --- |
-| [Web preview](browser-sidecars.md#session-browser) | Yes | No, use a browser | Yes, with limits |
-| Dictation | Provider or **System** | Provider | Provider, over HTTPS |
+| [Web preview](browser-sidecars.md#session-browser) | Yes | Yes | Yes, with limits |
+| Dictation | Provider or **System** | Provider | Provider or **System**, over HTTPS |
 | Notifications | In the app only | In the app | Phone alerts possible |
 
-- Nothing works offline: keep the computer [awake](settings.md#keep-computer-awake) and CodeNomad running. You can close its window. [Quitting completely](desktop.md#windows-tabs) cuts access.
+- Nothing works offline: keep the computer [awake](settings.md#keep-computer-awake) and CodeNomad running. You can close its window. [Stopping the server](desktop.md#windows-tabs) cuts access.
 - Files you attach come from the phone. Project files are read on the computer.
-- A browser tab brings back its projects and drafts when it reloads. A new tab starts empty.
+- With **Restore previous state** on, reloading the same browser tab brings back your projects, drafts and reading positions. A new tab starts empty.
 - After a lost connection, check whether an action happened before you do it again.

@@ -6,6 +6,10 @@ use crate::{
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::direct;
+#[cfg(not(target_arch = "wasm32"))]
 mod pinned;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pinned::Lease;
@@ -24,6 +28,9 @@ pub struct PreviewSession {
     pub created_at: String,
     /// The relay capability issued for a saved server's preview.
     pub capability: Option<String>,
+    /// The device can load the site itself after the project server admits the preview.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub direct: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub bridge: Option<Lease>,
 }
@@ -70,12 +77,9 @@ fn is_ipv4_loopback(host: &str) -> bool {
 }
 
 fn is_loopback_host(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    lower == "localhost"
-        || lower == "0.0.0.0"
-        || lower == "[::1]"
-        || lower == "::1"
-        || is_ipv4_loopback(&lower)
+    host.eq_ignore_ascii_case("localhost")
+        || matches!(host, "0.0.0.0" | "[::1]" | "::1")
+        || is_ipv4_loopback(host)
 }
 
 fn has_explicit_scheme(raw: &str) -> bool {
@@ -121,20 +125,29 @@ pub fn normalize_url(raw: &str) -> std::result::Result<String, &'static str> {
     if trimmed.is_empty() || trimmed.len() > MAX_URL_LEN {
         return Err("sessionPreview.open.invalidUrl");
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let explicit_http = lower.starts_with("http://") || lower.starts_with("https://");
+    let explicit_http = trimmed
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+        || trimmed
+            .as_bytes()
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"));
     if !explicit_http && (has_explicit_scheme(trimmed) || has_any_scheme_prefix(trimmed)) {
         return Err("sessionPreview.open.invalidUrl");
     }
-    let candidate = if explicit_http {
-        trimmed.to_owned()
+    let parsed = if explicit_http {
+        reqwest::Url::parse(trimmed).map_err(|_| "sessionPreview.open.invalidUrl")?
     } else {
         let probe = reqwest::Url::parse(&format!("http://{trimmed}"))
             .map_err(|_| "sessionPreview.open.invalidUrl")?;
-        let loopback = probe.host_str().is_some_and(is_loopback_host);
-        format!("{}://{trimmed}", if loopback { "http" } else { "https" })
+        if probe.host_str().is_some_and(is_loopback_host) {
+            probe
+        } else {
+            reqwest::Url::parse(&format!("https://{trimmed}"))
+                .map_err(|_| "sessionPreview.open.invalidUrl")?
+        }
     };
-    let parsed = reqwest::Url::parse(&candidate).map_err(|_| "sessionPreview.open.invalidUrl")?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("sessionPreview.open.invalidUrl");
     }
@@ -258,7 +271,9 @@ pub async fn create(
         (token.to_owned(), proxy_url.to_owned(), None)
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let (proxy_url, bridge) = if let Some(pin) = backend.client.tls_pin() {
+    let direct = native::direct(target_url).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    let (proxy_url, bridge) = if !direct && let Some(pin) = backend.client.tls_pin() {
         match pinned::start(&backend.base, pin, &token, &proxy_url).await {
             Some((url, lease)) => (url, Some(lease)),
             None => {
@@ -270,6 +285,8 @@ pub async fn create(
         (proxy_url, None)
     };
     Ok(PreviewSession {
+        #[cfg(not(target_arch = "wasm32"))]
+        direct,
         #[cfg(not(target_arch = "wasm32"))]
         bridge,
         token,

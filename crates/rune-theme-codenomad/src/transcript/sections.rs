@@ -1,8 +1,8 @@
 use super::{
-    tool_parts::{ToolStatus, tool_status},
+    tool_parts::{ToolStatus, tool_status_compact},
     typography::{
         HEADER_BAR_MIN_HEIGHT, duration_font, header_label_font, header_mono, header_title_font,
-        header_type_font,
+        header_type_font, reasoning_model_font,
     },
 };
 use crate::{
@@ -43,10 +43,11 @@ pub fn nested_tool_header<S: 'static>(
     expanded: bool,
     status: ToolStatus,
     status_label: &str,
+    compact_status: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let badge = tool_status(status, status_label);
+    let badge = tool_status_compact(status, status_label, compact_status);
     let Some(key) = toggle_key else {
         return row()
             .w_full()
@@ -111,7 +112,7 @@ pub fn group_header_with_actions<S: 'static>(
         .filter(|m| !m.is_empty())
         .map(|meta| {
             text(format!("· {meta}"))
-                .font(header_title_font())
+                .font(reasoning_model_font())
                 .color(t.color("text-muted"))
                 .truncate()
                 .shrink()
@@ -127,6 +128,11 @@ pub fn group_header_with_actions<S: 'static>(
             .font(duration_font())
             .color(t.color("text-muted"))
     });
+    let chevron = if disabled {
+        rune::el().size(12.0, 12.0).a11y_hidden()
+    } else {
+        crate::disclosure::transcript_chevron(expanded)
+    };
     crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .disabled(disabled)
@@ -134,11 +140,11 @@ pub fn group_header_with_actions<S: 'static>(
         .py(t.space(Space::Xs).px())
         .pr(t.space(Space::Sm).px())
         .hover(crate::disclosure::HoverFill::None)
-        .chevron(crate::disclosure::transcript_chevron(expanded))
+        .chevron(chevron)
         .maybe_child(spinner)
-        .maybe_child(agent_meta)
         .maybe_child(label_el)
         .maybe_child(detail)
+        .maybe_child(agent_meta)
         .children(meta_els)
         .row_pr(t.space(Space::Md).px())
         .row_hover(crate::disclosure::HoverFill::Overlay)

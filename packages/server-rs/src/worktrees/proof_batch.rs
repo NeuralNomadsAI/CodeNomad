@@ -245,6 +245,71 @@ pub(crate) async fn verify_session_list_batch(
         }
         return Ok(results);
     }
+    if inventory::warm_http_snapshot(app, workspace).is_none()
+        && linked_dirs.len() <= super::proof_targeted::MAX_TARGETED_DIRS
+    {
+        match super::proof_targeted::verify_registered_targets(
+            app,
+            workspace,
+            (!is_global).then_some(project_id),
+            &linked_dirs,
+            true,
+        )
+        .await
+        {
+            super::proof_targeted::TargetedBatch::Resolved { project, linked } => {
+                if !is_global && project != project_id {
+                    return Err(SessionListBatchError::ForeignProject);
+                }
+                let mut resolved_linked = Vec::with_capacity(linked.len());
+                let mut all_settled = true;
+                for (dir, outcome) in linked {
+                    match outcome {
+                        super::proof_targeted::TargetedDir::Owned => resolved_linked.push((dir, true)),
+                        super::proof_targeted::TargetedDir::Foreign => resolved_linked.push((dir, false)),
+                        super::proof_targeted::TargetedDir::Unresolved => {
+                            all_settled = false;
+                            break;
+                        }
+                    }
+                }
+                if all_settled {
+                    let root = if let Some(rdir) = root_dir.clone() {
+                        let expected = workspace.path.clone();
+                        let dir_check = rdir.clone();
+                        let ok = tokio::task::spawn_blocking(move || check_root_dir_sync(&dir_check, &expected))
+                            .await
+                            .map_err(|_| SessionListBatchError::Upstream)?
+                            .map_err(|_| SessionListBatchError::Upstream)?;
+                        Some((rdir, ok))
+                    } else {
+                        None
+                    };
+                    return Ok(commit_batch_results(results, root, resolved_linked));
+                }
+            }
+            super::proof_targeted::TargetedBatch::NonGit if !is_global => {
+                return Err(SessionListBatchError::ForeignProject);
+            }
+            super::proof_targeted::TargetedBatch::NonGit => {
+                let authority = ownership::DirectoryAuthority::capture(app, workspace);
+                match check_non_git_batch(app, workspace, authority, root_dir.as_deref(), &linked_dirs).await? {
+                    RefreshedBatch::Retry => {}
+                    RefreshedBatch::Resolved { root, linked } => {
+                        return Ok(commit_batch_results(results, root, linked));
+                    }
+                }
+            }
+            super::proof_targeted::TargetedBatch::MissingGit => {
+                return Err(if is_global {
+                    SessionListBatchError::Upstream
+                } else {
+                    SessionListBatchError::ForeignProject
+                });
+            }
+            super::proof_targeted::TargetedBatch::Unresolved => {}
+        }
+    }
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, workspace);
         let hit = match Box::pin(crate::diagnostics::suppress(inventory::http_read(
@@ -293,6 +358,7 @@ pub(crate) async fn verify_session_list_batch(
         let linked_candidates = linked_dirs.clone();
         let expected_project = project_id.to_owned();
         let check_root = hit.from_cache;
+        let check_admin = hit.from_cache && hit.refreshed_on_miss;
         let pass = tokio::task::spawn_blocking(move || {
             let root_live = !check_root || cat.root_live_for(&opened);
             if !root_live || (!is_global && cat.project != expected_project) {
@@ -321,14 +387,17 @@ pub(crate) async fn verify_session_list_batch(
                     (dir, outcome)
                 })
                 .collect();
-            Ok((root_res, linked_res))
+            let admin_changed = check_admin
+                && linked_res.iter().any(|(_, outcome)| matches!(outcome, BatchDirOutcome::Miss))
+                && cat.worktrees_admin_changed();
+            Ok((root_res, linked_res, admin_changed))
         })
         .await
         .map_err(|_| SessionListBatchError::Upstream)?;
         if !authority.current(app) {
             continue;
         }
-        let (root_res, linked_res) = match pass {
+        let (root_res, linked_res, admin_changed) = match pass {
             Ok(checked) => checked,
             Err(root_live) => {
                 if !hit.from_cache || (root_live && hit.refreshed_on_miss) {
@@ -387,7 +456,7 @@ pub(crate) async fn verify_session_list_batch(
         if !has_unresolved {
             return Ok(commit_batch_results(results, root_ok, pass1_linked));
         }
-        if hit.from_cache && (!hit.refreshed_on_miss || has_stale) {
+        if hit.from_cache && (!hit.refreshed_on_miss || admin_changed || has_stale) {
             let retry_mode =
                 if has_stale { inventory::ReadMode::Fresh } else { inventory::ReadMode::RefreshOnMiss(hit.generation) };
             match run_refreshed_batch(

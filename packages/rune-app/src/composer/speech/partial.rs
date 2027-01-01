@@ -61,14 +61,19 @@ impl Partial {
     pub(super) fn stop_local(&mut self) {
         self.local = None;
     }
+
+    /// What was heard of the dictation `occurrence`.
+    pub(super) fn of(&self, occurrence: &Rc<()>) -> Option<&str> {
+        let owned = self
+            .occurrence
+            .as_ref()
+            .is_some_and(|owner| Rc::ptr_eq(owner, occurrence));
+        (owned && !self.words.is_empty()).then_some(self.words.as_str())
+    }
 }
 
 pub(crate) fn heard_line(s: &State) -> Option<El> {
     let current = s.composer.voice.dictation_occurrence()?;
-    let partial = &s.composer.voice.partial;
-    let owned = partial
-        .occurrence
-        .as_ref()
-        .is_some_and(|occurrence| Rc::ptr_eq(occurrence, &current));
-    (owned && !partial.words.is_empty()).then(|| theme_composer::dictation_heard(&partial.words))
+    let words = s.composer.voice.partial.of(&current)?;
+    Some(theme_composer::dictation_heard(words))
 }
