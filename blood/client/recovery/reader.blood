@@ -10,6 +10,9 @@ namespace cn.client.recovery
 pub enum Event {
     /// What follows answers the `Command.Show` of this generation. Drop the rows' events before it.
     Reading { generation: u64 }
+    /// The last rows, while `Rows` is awaited: for the eye only, nothing follows them. At most once
+    /// per `Reading`.
+    Preview { rows: Vec<cn.client.Message>, has_older: bool }
     /// These rows replace all others. A row without `facts` keeps those it had.
     Rows { page: cn.client.history.Page, facts: Vec<std.json.Value> }
     /// The same, for the `Command.Page` or `Command.Jump` of this ticket. Show them even if the
@@ -87,6 +90,9 @@ pub struct Reader {
     /// The rows stop before the last message: live ones aren't added.
     historical: bool = false
     generation: u64 = 0
+    /// The last rows were asked for, to wait with, and are still wanted.
+    previewed: bool = false
+    previewing: bool = false
     /// What the server leaves out of its windows.
     filter: str = ""
     rows: Vec<cn.client.Message> = []
@@ -205,6 +211,7 @@ fn Reader.start_over(mut r: Reader, now: u64) {
 }
 
 fn Reader.replace(mut r: Reader, move rows: Vec<cn.client.Message>) {
+    r.previewing = false
     r.totals = cn.client.history.RowTotals.of_rows(rows)
     r.rows = rows
 }
@@ -215,6 +222,7 @@ fn Reader.push(mut r: Reader, row: cn.client.Message) -> bool {
     let next = r.totals.clone()
     next.add(cn.client.history.RowTotals.of_row(row))
     if next.excess().is_some() { return false }
+    r.previewing = false
     r.totals = next
     r.rows.push(row.clone())
     r.known.insert(row.id.clone())
@@ -310,6 +318,13 @@ pub fn Reader.show(mut r: Reader, now: u64, generation: u64, target: Option<cn.c
         fence: r.fence, caught_up: r.caught_up, dirty: active, quiet: now, queue_dirty: active, queue_quiet: now,
     }
     out.push(.Reading(generation))
+}
+
+/// Whether the screen would wait for the end of the history with nothing on it.
+fn Reader.start_preview(mut r: Reader) -> bool {
+    let due = r.active && !r.previewed && r.rows.is_empty() && !r.historical && (r.anchored == .Some(.Latest) || r.waits_for_end())
+    if due { r.previewed = true; r.previewing = true }
+    due
 }
 
 /// The rows are gone or outdated. `keep_start`: whoever asked for the first message still gets there.

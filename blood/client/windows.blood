@@ -1,6 +1,9 @@
 /// Windows of a conversation's history, as the server keeps them.
 namespace cn.client.windows
 
+/// The last messages shown while the window is read, and how many are read if an undo hides most.
+const FAST: u64 = 12
+const UNDONE: u64 = 100
 /// The messages an answer being written may span.
 const OPEN: u64 = 4
 const OPEN_MS: u64 = 2000
@@ -160,13 +163,39 @@ pub fn reach(b: cn.client.Backend, target: Target) -> Window needs { cn.client.A
     w
 }
 
+priv fn session(b: cn.client.Backend) -> std.json.Value needs { cn.client.Api } fails { Failure } {
+    let v = cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(b.session)}"))) catch { e => fail failure(b, e) }
+    if cn.client.at(v, "data") is .Some(x) { x.to_owned() } else { v }
+}
+
 /// Whether the agent works there. `.None`: the server doesn't say.
 pub fn running(b: cn.client.Backend) -> Option<bool> needs { cn.client.Api } fails { Failure } {
-    let v = cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(b.session)}"))) catch { e => fail failure(b, e) }
-    let none: std.json.Value = .Null
-    let state: view std.json.Value = cn.client.at(v, "data") ?? v
+    let state = session(b)?
     let .Some(busy) = cn.client.value.real(state, "time.busy") else { return .None }
     .Some(busy > (cn.client.value.real(state, "time.idle") ?? 0.0))
+}
+
+priv fn last(b: cn.client.Backend, limit: u64, ms: u64) -> Option<cn.client.history.Tail> needs { cn.client.Api } {
+    let r = cn.client.get(b.instance("session/${cn.client.seg(b.session)}/message")).query("limit", "$limit").query("order", "desc")
+    let .Ok(v) = try ask(b, r.timeout(ms)) else { return .None }
+    try cn.client.history.decode_tail_messages(v, limit)
+}
+
+/// The last messages, straight from OpenCode: something to show while the window is read. `.None`:
+/// nothing that is sure to stay.
+pub fn preview(b: cn.client.Backend) -> Option<cn.client.history.Tail> needs { cn.client.Api } {
+    for limit in [FAST, UNDONE] {
+        let .Some(t) = last(b, limit, cn.client.REQUEST_TIMEOUT_MS) else { return .None }
+        // Read after the rows: an undo in between then hides them.
+        let .Ok(state) = try session(b) else { return .None }
+        let .Some(first) = cn.client.str_at(state, "revert.messageID") else { return if t.rows.is_empty() { .None } else { .Some(t) } }
+        let cut = cn.client.recovery.find(t.rows, first.to_owned()) ?? 0
+        if cut < FAST / 2 && t.has_older && limit == FAST { continue }
+        if cut == 0 { return .None }
+        t.rows = t.rows[0..cut].to_vec()
+        return .Some(t)
+    }
+    .None
 }
 
 /// The window leaves out what OpenCode is still writing. Take it from the last messages, or leave
@@ -176,10 +205,7 @@ pub fn complete(b: cn.client.Backend, mut page: cn.client.history.Page) needs { 
     let i = page.rows.len()
     while i > 0 && page.rows[i - 1].role != "assistant" { i -= 1 }
     if i == 0 || page.rows[i - 1].completed { return () }
-    let r = cn.client.get(b.instance("session/${cn.client.seg(b.session)}/message")).query("limit", "$OPEN").query("order", "desc")
-    let .Ok(v) = try ask(b, r.timeout(OPEN_MS)) else { return () }
-    let tail: Option<cn.client.history.Tail> = try cn.client.history.decode_tail_messages(v, OPEN)
-    let .Some(tail) = tail else { return () }
+    let .Some(tail) = last(b, OPEN, OPEN_MS) else { return () }
     cn.client.content.merge_page_if_needed(tail.rows, mut page.rows)
 }
 

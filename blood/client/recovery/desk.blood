@@ -131,6 +131,7 @@ priv fn Desk.reply(d: Desk, l: cn.client.stream.Live, id: u64) -> Option<Reply> 
             let (outcome, signed_out) = dispatch(d.b, sent) { => l.with { mut h => h.wire(d.id) is .Some(w) && !w.placement_closed && !w.auth_expired } }
             Reply.Sent { sent, outcome, signed_out }
         },
+        .Preview { generation } => Reply.Preview { generation, got: cn.client.windows.preview(d.b) },
         .Shells(ids) => {
             let (epoch, history) = l.with { mut h => if h.wire(d.id) is .Some(w) { (w.epoch, w.history) } else { (0u64, 0u64) } }
             let seen: Vec<str> = []

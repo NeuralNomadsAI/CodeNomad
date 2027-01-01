@@ -63,7 +63,7 @@ fn Bench.status(mut b: Bench, state: str) {
 fn on(id: str) -> str { "\"assistantMessageID\":\"$id\"" }
 fn words(id: str, text: str) -> str { "\"assistantMessageID\":\"$id\",\"ordinal\":0,\"delta\":\"$text\"" }
 
-/// The reads asked for since the last call.
+/// The reads asked for since the last call, but for previews.
 fn Bench.asked(mut b: Bench) -> str {
     let said: Vec<str> = []
     let rest: Vec<Todo> = []
@@ -76,7 +76,7 @@ fn Bench.asked(mut b: Bench) -> str {
                 .Edge { edge, .. } => match edge { .Before => "before", .After => "after", .Oldest => "first" },
                 .Jump { id: m, .. } => "jump $m",
             })
-        } else { rest.push(x.clone()) }
+        } else if !(x is .Preview { .. }) { rest.push(x.clone()) }
     }
     b.todo = rest
     std.text.join(said, " ")
@@ -120,6 +120,7 @@ fn shown(row: cn.client.Message) -> str {
 fn told(e: Event) -> str {
     match e {
         .Reading { .. } => "",
+        .Preview { rows, .. } => "preview(${std.text.join([shown(r) for r in rows], " ")})",
         .Rows { page, .. } => "(${std.text.join([shown(r) for r in page.rows], " ")})",
         .Paged { page, .. } => "paged(${std.text.join([shown(r) for r in page.rows], " ")})",
         .PageFailed { .. } => "nopage",

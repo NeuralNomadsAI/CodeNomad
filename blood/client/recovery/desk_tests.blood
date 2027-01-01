@@ -112,7 +112,7 @@ test "the loop opens the stream, reads, sends and closes" {
             assert live.with { mut h => h.opened(stream) }
             assert until_told(desk, mut log, "idle (u1:hi)")
             desk.post(live, .Send(Dispatch { attempt: "msg_1", what: .Prompt(cn.client.prompt.Prompt { id: .Some("msg_1"), text: "go" }) }))
-            if !until_told(desk, mut log, "msg_1:sent") { same("$log ${paths()}", "") }
+            assert until_told(desk, mut log, "msg_1:sent")
             // A lost stream is opened again without being asked.
             live.with { mut h => h.finish(stream, false) }
             assert until_told(desk, mut log, "lost")
@@ -127,5 +127,26 @@ test "the loop opens the stream, reads, sends and closes" {
             std.tasks.Task.join_ok(move running)
         }
         assert until_told(desk, mut log, "closed")
+    }
+}
+
+test "the last messages are shown while the window is read, without what an undo hides" {
+    let m: [str] = ["m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12", "m13", "m14"]
+    // `undo`: the first message it hides. `reads`: how many lists were asked for.
+    for (undo, has, want, reads) in [
+        ("", 12u64, "m03-m14", 1u64), ("m10", 12, "m03-m09", 1), ("m05", 12, "m01-m04", 2), ("m01", 12, "", 2), ("gone", 12, "", 2), ("", 0, "", 1),
+    ] {
+        let newest: Vec<str> = []
+        for i in 0..has { newest.push(user(m[13 - i], "x")) }
+        let all: Vec<str> = []
+        for i in 0..14u64 { all.push(user(m[13 - i], "x")) }
+        let state = if undo.is_empty() { "{\"data\":{\"id\":\"ses\"}}" } else { "{\"data\":{\"id\":\"ses\",\"revert\":{\"messageID\":\"$undo\"}}}" }
+        provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            http.ClientStubCtrl.on(.Get, .Target("$SESSION/message?limit=12&order=desc"), 200, "{\"data\":[${std.text.join(newest, ",")}],\"cursor\":{\"next\":\"c\"}}")
+            http.ClientStubCtrl.on(.Get, .Target("$SESSION/message?limit=100&order=desc"), 200, "{\"data\":[${std.text.join(all, ",")}]}")
+            http.ClientStubCtrl.on_get(SESSION, 200, state)
+            let got = if cn.client.windows.preview(here()?) is .Some(t) { "${t.rows[0].id}-${t.rows[t.rows.len() - 1].id}" } else { "" }
+            same("$undo $has $got ${http.ClientStubCtrl.requests().len() / 2}", "$undo $has $want $reads")
+        }
     }
 }

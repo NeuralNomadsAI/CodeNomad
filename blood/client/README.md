@@ -12,6 +12,7 @@ fn rename(b: Backend, title: str) needs { Api } fails { Error } {
 
 - `Backend` (`backend.blood`) says where: connection, base address, workspace, session. It is plain data: clone it, hand it to a task. `b.api(rest)` builds CodeNomad's routes, `b.instance(rest)` OpenCode's.
 - `get`, `post`, `put`, `patch`, `delete` (`request.blood`) build a `Request`; `.query(k, v)`, `.header(k, v)`, `.json(text)`, `.timeout(ms)` and `.max(bytes)` refine it. Defaults: 30 s, 2 MiB. Use `seg(text)` for any path segment that isn't a constant. A full address under the backend's base, as `cn.client.apis.url` builds, is accepted too.
+- OpenCode's catalogues (models, providers, agents, skills...) are kept with their `ETag`, and read once for all who ask at the same time. `.header("Cache-Control", "no-store")` avoids it.
 - `Api.send` returns any answer; `ask` requires a 2xx; `ask_json` also parses it.
 - `Error` (`error.blood`) is the only error type. `e.status()`, `e.is_unauthorized()` and `e.message()` read it.
 
@@ -39,8 +40,10 @@ for e in desk.take() { ... }                                                    
 ```
 
 - `Event` (`recovery/reader.blood`) is what the window applies, in order. Ignore events of rows until the `Reading` of the last generation shown.
+- `Event.Preview` shows the last messages while the first `Rows` is read. Only draw them: the next `Rows` replaces them.
 - A `Send` is answered by exactly one `Sent`. `Unconfirmed` is never sent again: the rows tell.
 - `Event.Ended` is followed only by the `Sent` still awaited. Keep `run` going until it returns.
+- The steps of a subagent, live: `subagent(b, child, parent)` checks that the session belongs to this conversation and returns its backend, for another `Desk`.
 - `reader.blood` and `events.blood` decide, `talk.blood` adds the stream and the commands: none has a clock, a task or a request. Test them with `recovery/bench_tests.blood`.
 
 ## Which server answers

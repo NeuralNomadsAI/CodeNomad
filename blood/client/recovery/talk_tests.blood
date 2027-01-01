@@ -557,3 +557,18 @@ test "a Shell line is looked for when the screen shows older rows" {
     b.reply(.Shells { seen: ["sh"], history, epoch })
     b.says("idle (m4:here) sh:unsure shell:sh")
 }
+
+test "a preview waits for no stream, and never replaces rows" {
+    let tail = cn.client.history.Tail { rows: window([user("u1", "hi")], false).page.rows, has_older: true }
+    // `after`: what happens before it comes back.
+    for (after, shown) in [("", true), ("show", false), ("undo", false), ("window", false)] {
+        let b = bench(.Some(.Latest))
+        assert b.todo.view_of().any({ x => x is .Preview { generation: 1 } })
+        b.status("connected")
+        if after == "show" { b.tell(.Show { generation: 2, target: .Some(.Latest), older_page: false }) }
+        if after == "undo" { b.event("session.revert.staged", "\"revert\":{}") }
+        if after == "window" { b.expect(0, "latest"); b.answer(window([user("u2", "new")], false)) }
+        b.reply(.Preview { generation: 1, got: .Some(tail.clone()) })
+        assert b.said().contains("preview(u1:hi)") == shown
+    }
+}

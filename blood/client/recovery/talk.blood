@@ -47,6 +47,7 @@ pub enum Todo {
     Send(Dispatch)
     /// Whether the history has these Shell lines.
     Shells(Vec<str>)
+    Preview { generation: u64 }
 }
 
 pub enum Reply {
@@ -55,6 +56,7 @@ pub enum Reply {
     /// `signed_out`: the server refused this client.
     Sent { sent: Dispatch, outcome: Outcome, signed_out: bool }
     Shells { seen: Vec<str>, history: u64, epoch: u64 }
+    Preview { generation: u64, got: Option<cn.client.history.Tail> }
 }
 
 pub struct Talk {
@@ -160,6 +162,8 @@ pub fn Talk.turn(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, mut out: Ve
         return .Some(t.give_up)
     }
     let .Some(w) = h.wire(t.id) else { return .None }
+    // Without waiting for the stream.
+    if t.reader.start_preview() { todo.push(.Preview(t.reader.generation)) }
     while !t.reader.holds() && !t.pages.is_empty() {
         let started = match try t.pages.remove(0) {
             .Ok(.Page { ticket, edge }) => t.reader.page(w, t.opened, ticket, edge, mut out),
@@ -334,6 +338,10 @@ pub fn Talk.reply(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, r: Reply, 
                 t.shells.retain { s => s != id }
                 out.push(.ShellSeen(id.clone()))
             }
+        },
+        .Preview { generation, got } => {
+            if t.ended.is_some() || generation != t.reader.generation || !std.mem.replace(mut t.reader.previewing, false) { return true }
+            if got is .Some(tail) { out.push(.Preview { rows: tail.rows.clone(), has_older: tail.has_older }) }
         },
     }
     true

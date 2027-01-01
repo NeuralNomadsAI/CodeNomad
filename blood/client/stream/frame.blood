@@ -29,7 +29,6 @@ pub struct Route {
     pub session: Option<str>
     /// A piece of text or of a tool's input, which only those showing the conversation need.
     pub streaming: bool
-    pub tool: bool
 }
 
 /// What it changes for everyone on the connection, whoever listens.
@@ -61,11 +60,10 @@ pub fn Frame.read(kind: str, data: str) -> Frame {
 pub fn route_of(v: std.json.Value) -> Option<Route> {
     if !cn.client.is_at(v, "type", "instance.event") { return .None }
     let native = text_at(v, "event.type") ?? ""
-    let tool = native.starts_with("session.tool.input.") || native == "session.tool.progress"
-    let words = native.starts_with("session.text.") || native.starts_with("session.reasoning.")
+    let streaming = native == "session.tool.progress" || ["session.tool.input.", "session.text.", "session.reasoning."].any({ p => native.starts_with(p) })
     .Some(Route {
         workspace: text_at(v, "instanceId"), session: text_at(v, "event.data.sessionID"),
-        streaming: tool || words, tool, native,
+        streaming, native,
     })
 }
 

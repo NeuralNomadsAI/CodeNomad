@@ -45,17 +45,21 @@ pub struct Doors {
     priv errands: std.sync.Mutex<Errands>
     priv bells: Bells
     pub knocks: std.sync.Channel<u64>
+    /// Several places asking for the same catalogue at once share one answer. Here because `Api.Live`
+    /// can own a single value (blood/gaps/client-stream.md).
+    pub shared: std.sync.SingleFlight<str, Reply, Error>
 }
 
 pub fn Doors.new() -> Doors {
-    Doors { errands: std.sync.Mutex.new(Errands {}), bells: Bells.new(), knocks: std.sync.Channel.unbounded<u64>() }
+    Doors { errands: std.sync.Mutex.new(Errands {}), bells: Bells.new(), knocks: std.sync.Channel.unbounded<u64>(), shared: std.sync.SingleFlight.new<str, Reply, Error>() }
 }
 
 pub fn close_doors(move d: Doors) {
-    let Doors { errands, bells, knocks } = move d
+    let Doors { errands, bells, knocks, shared } = move d
     let _ = std.sync.Mutex.into_inner(move errands)
     bells.close()
     std.sync.Channel.release(move knocks)
+    std.sync.SingleFlight.release(move shared)
 }
 
 /// Has the request run behind the connection's door, and waits for its answer.

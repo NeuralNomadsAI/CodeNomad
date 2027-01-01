@@ -1,0 +1,76 @@
+/// Catalogues read again only if they changed, and once for everyone who asks at the same time.
+namespace cn.client
+
+priv const MODELS: str = "/workspaces/ws/instance/api/model"
+
+test "which requests are kept" {
+    for (path, want) in [
+        ("api/model", true), ("api/config/shell", true), ("workspaces/ws/instance/api/provider", true), ("api/backends/s/api/agent", true),
+        ("api/backends/s/workspaces/ws/instance/api/skill", true), ("api/model/", true), ("api/model?directory=/a", true),
+        ("api/models", false), ("api/meta", false), ("workspaces/ws/api/model", false), ("workspaces/ws/instance/api/session", false), ("x/api/model", false),
+    ] { assert kept_name(get(path), "http://127.0.0.1:4000/$path").is_some() == want }
+    let url = "http://127.0.0.1:4000/api/model"
+    for (name, value) in [("If-None-Match", "x"), ("Range", "bytes=0-"), ("Authorization", "x"), ("Cache-Control", "max-age=0, No-Store")] {
+        assert kept_name(get("api/model").header(name, value), url).is_none()
+    }
+    assert kept_name(post("api/model"), url).is_none() && kept_name(get("api/model").header("Cache-Control", "no-cache"), url).is_some()
+    assert kept_name(get("api/model").header("X-OpenCode-Directory", "/a"), url) != kept_name(get("api/model").header("x-opencode-directory", "/b"), url)
+}
+
+priv fn answer_of(status: u16, headers: [(str, str)], body: str) -> Reply {
+    let h = http.ClientHeaders.new()
+    for x in headers { h.set(x.0, x.1) catch { _ => {} } }
+    Reply { status, headers: h, body: std.bytes.of_str(body) }
+}
+
+test "only a whole, tagged and storable answer is kept, and a 304 gives it back" {
+    for (status, headers, want) in [
+        (200u16, [("ETag", "\"a\"")], true), (200, [("ETag", "W/\"a\"")], true), (200, [("ETag", "a")], false), (200, [("ETag", "\"a b\"")], false),
+        (200, [("X", "y")], false), (404, [("ETag", "\"a\"")], false),
+    ] {
+        let e = Etags {}
+        let got = answer_of(status, headers, "one")
+        assert e.settle(0, "k", mut got) && e.tag("k").is_some() == want
+    }
+    let e = Etags {}
+    let first = answer_of(200, [("ETag", "\"a\""), ("Content-Type", "application/json")], "one")
+    assert e.settle(0, "k", mut first)
+    let same = answer_of(304, [("ETag", "\"b\"")], "")
+    assert e.settle(0, "k", mut same) && same.status == 200 && same.text()? == "one" && same.headers.get("Content-Type") == .Some("application/json")
+    assert e.tag("k") == .Some("\"b\"")
+    // An answer which can't be kept any more is still given.
+    let last = answer_of(304, [("Cache-Control", "no-store")], "")
+    assert e.settle(0, "k", mut last) && last.text()? == "one" && e.tag("k").is_none()
+    // Forgotten while the question was under way.
+    let again = answer_of(200, [("ETag", "\"a\"")], "one")
+    assert e.settle(0, "k", mut again)
+    e.clear()
+    let late = answer_of(304, [], "")
+    assert !e.settle(0, "k", mut late)
+    assert e.settle(0, "k", mut again) && e.tag("k").is_none() && e.settle(1, "k", mut again) && e.tag("k").is_some()
+    // The least used leave first.
+    for i in 0..64u64 { let _ = e.tag("k"); let x = answer_of(200, [("ETag", "\"a\"")], "one"); let _ = e.settle(1, "n$i", mut x) }
+    assert e.tag("k").is_none() && e.tag("n0").is_some() && e.tag("n63").is_some()
+}
+
+test "the server is asked whether a catalogue changed" {
+    let h = http.ClientHeaders.new()
+    h.set("ETag", "\"v1\"")?
+    let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get, .Exact(MODELS.clone()), 200, move h, b"{\"n\":1}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?.in_workspace("ws")
+        let _ = ask(b, get(b.instance("model")))?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(MODELS, 304, "")
+        assert u64_at(ask_json(b, get(b.instance("model")))?, "n") == .Some(1)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[sent.len() - 1].headers.get("If-None-Match") == .Some("\"v1\"")
+        // Not for another connection, nor once another server may answer.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(MODELS, 200, "{\"n\":2}")
+        Known.linked(b, .Ended(true))
+        assert u64_at(ask_json(b, get(b.instance("model")))?, "n") == .Some(2)
+        let after = http.ClientStubCtrl.requests()
+        assert !after[after.len() - 1].headers.contains("If-None-Match")
+    }
+}

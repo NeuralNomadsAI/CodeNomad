@@ -95,8 +95,6 @@ pub struct Hub {
     priv streams: Vec<Stream> = []
     priv wires: Map<u64, Wire> = Map.new<u64, Wire>()
     pub revisions: Revisions = Revisions.new()
-    /// Child sessions whose tools a conversation shows live, as `workspace parent child`.
-    priv children: Map<str, u64> = Map.new<str, u64>()
     /// Listeners and streams to wake once the lock is released.
     priv rings: Vec<u64> = []
     /// Listeners waiting for a stream to end before they open theirs.
@@ -310,20 +308,9 @@ priv fn Hub.skips(h: Hub, w: Wire, frame: Frame) -> bool {
         .Conversation { workspace, session } => {
             if r.workspace is .Some(x) && x != workspace { return true }
             let .Some(from) = r.session else { return false }
-            r.streaming && from != session && !(r.tool && h.children.contains("$workspace $session $from"))
+            r.streaming && from != session
         },
     }
-}
-
-/// Shows the tools of a child session live, until `unwatch_child`.
-pub fn Hub.watch_child(mut h: Hub, workspace: str, parent: str, child: str) {
-    let _ = h.children.update_or_insert("$workspace $parent $child", { => 1u64 }) { mut n => n += 1 }
-}
-pub fn Hub.unwatch_child(mut h: Hub, workspace: str, parent: str, child: str) {
-    let key = "$workspace $parent $child"
-    let left: u64 = 0
-    let _ = h.children.modify(key) { mut n => n = n.saturating_sub(1); left = n }
-    if left == 0 { let _ = h.children.remove(key) }
 }
 
 /// A frame was dropped for its size.

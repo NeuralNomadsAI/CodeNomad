@@ -70,17 +70,6 @@ test "each listener receives what concerns it" {
         for id in ids { got.push(if take(mut h, id) == "-" { "." } else { "x" }) }
         assert got == want
     }
-    // A child whose tools are shown, by one conversation only and as long as it asks.
-    let tool = own("a", "session.tool.progress", "child")
-    h.watch_child("a", "one", "child")
-    h.watch_child("a", "one", "child")
-    h.unwatch_child("a", "one", "child")
-    send(mut h, s, tool)
-    send(mut h, s, own("a", "session.text.delta", "child"))
-    assert left(mut h, ids[0]) == "session.tool.progress" && left(mut h, ids[1]) == ""
-    h.unwatch_child("a", "one", "child")
-    send(mut h, s, tool)
-    assert left(mut h, ids[0]) == ""
 }
 
 test "a slow listener is closed without disturbing the others" {

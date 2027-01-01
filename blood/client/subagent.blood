@@ -1,0 +1,59 @@
+/// The session of a subagent, reached from the conversation which started it.
+namespace cn.client
+
+const MAX_ANCESTORS: u64 = 12
+const ANCESTOR_MS: u64 = 5_000
+const OWNERSHIP_MS: u64 = 10_000
+
+/// The child session, once its ancestors lead to `b.session`: open a `recovery.Desk` on it to show
+/// its steps live, like any conversation. `.None`: it isn't this conversation's, or is gone.
+/// `parent`: the session which must have started it.
+pub fn subagent(b: Backend, child: str, parent: Option<str>) -> Option<Backend> needs { Api, std.sys.Clock } fails { Error } {
+    let named = if parent is .Some(p) { cn.client.history.valid_id(p) } else { true }
+    if child == b.session || !cn.client.history.valid_id(child) || !named { fail invalid("invalid task child") }
+    let from = std.sys.Clock.now()
+    let seen: Vec<str> = []
+    let directory: Option<str> = .None
+    let current = child.clone()
+    while seen.len() < MAX_ANCESTORS && !seen.contains(current) {
+        let spent = (std.sys.Clock.now() - from) / 1_000_000
+        if spent >= OWNERSHIP_MS { fail .Timeout }
+        let reply = Api.send(b, get(b.instance("session/$current")).timeout(std.num.min<u64>(ANCESTOR_MS, OWNERSHIP_MS - spent)))?
+        if reply.status == 403 || reply.status == 404 || reply.status == 410 { return .None }
+        let v = reply.ok()?.json()?
+        let row: view std.json.Value = v.get_view("data") ?? v
+        let above = (str_at(row, "parentID") ?? "").to_owned()
+        if !is_at(row, "id", current) || !cn.client.history.valid_id(above) { return .None }
+        if seen.is_empty() {
+            if parent is .Some(p) && p != above { return .None }
+            if at(row, "location.workspaceID").is_none() && str_at(row, "location.directory") is .Some(d) { directory = .Some(d.to_owned()) }
+        }
+        if above == b.session { return .Some(b.in_session(child, directory)) }
+        seen.push(current)
+        current = above
+    }
+    .None
+}
+
+test "a child is reached only through the conversation which started it" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?.in_workspace("ws").in_session("ses_root", .None)
+        for (id, parent, place) in [
+            ("ses_mid", "ses_root", "\"directory\":\"/repo\""), ("ses_leaf", "ses_mid", "\"directory\":\"/repo/wt\""),
+            ("ses_cloud", "ses_root", "\"directory\":\"/x\",\"workspaceID\":\"w\""), ("ses_other", "ses_far", "\"directory\":\"/repo\""),
+            ("ses_far", "", "\"directory\":\"/repo\""), ("ses_a", "ses_b", "\"directory\":\"/repo\""), ("ses_b", "ses_a", "\"directory\":\"/repo\""),
+        ] {
+            http.ClientStubCtrl.on_get("/workspaces/ws/instance/api/session/$id", 200, "{\"data\":{\"id\":\"$id\",\"parentID\":\"$parent\",\"location\":{$place}}}")
+        }
+        http.ClientStubCtrl.on_get("/workspaces/ws/instance/api/session/ses_gone", 404, "{}")
+        for (child, parent, want) in [
+            ("ses_mid", "", "/repo"), ("ses_leaf", "", "/repo/wt"), ("ses_leaf", "ses_mid", "/repo/wt"), ("ses_cloud", "", "nowhere"),
+            ("ses_leaf", "ses_root", "-"), ("ses_other", "", "-"), ("ses_a", "", "-"), ("ses_gone", "", "-"),
+        ] {
+            let found = subagent(b, child, if parent.is_empty() { .None } else { .Some(parent.clone()) })?
+            let text = if found is .Some(c) { assert c.session == child && c.conn == b.conn; c.directory ?? "nowhere" } else { "-" }
+            assert text == want
+        }
+        assert (try subagent(b, "ses_root", .None)) is .Err(.Invalid { .. }) && (try subagent(b, "../x", .None)) is .Err(.Invalid { .. })
+    }
+}

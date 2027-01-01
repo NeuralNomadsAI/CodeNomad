@@ -1,0 +1,95 @@
+/// OpenCode's catalogues (models, providers, agents...), kept with their `ETag`: the server sends
+/// them again only if they changed. Callers of `Api.send` don't see it.
+namespace cn.client
+
+const MAX_KEPT: u64 = 64
+const MAX_KEPT_BYTES: u64 = 4_194_304
+const MAX_ONE_BYTES: u64 = 2_097_152
+const MAX_ETAG_BYTES: u64 = 512
+
+priv struct Kept { key: str, etag: str, headers: http.ClientHeaders, body: Vec<u8> }
+
+/// The last used at the end.
+struct Etags { priv all: Vec<Kept> = [], priv bytes: u64 = 0, epoch: u64 = 0 }
+
+/// The name of a request whose answer can be kept. Headers which change the answer are part of it.
+fn kept_name(r: Request, url: str) -> Option<str> {
+    if !(r.method is .Get) || !(r.body is .Empty) { return .None }
+    let name = url.clone()
+    for h in r.headers {
+        match std.text.ascii_lower_str(h.0) {
+            "if-none-match" | "if-modified-since" | "range" | "authorization" => return .None,
+            "cache-control" => if forbids_store(h.1) { return .None },
+            "accept" | "x-codenomad-backend-authority" | "x-codenomad-location" | "x-codenomad-session-directory"
+            | "x-opencode-directory" | "x-opencode-workspace" => name.push("\n${std.text.ascii_lower_str(h.0)}:${h.1}"),
+            _ => {},
+        }
+    }
+    let .Ok(u) = try std.url.parse(url) else { return .None }
+    if is_catalogue(u.path) { .Some(name) } else { .None }
+}
+
+/// Directly, through a workspace, or through the relay of a saved server.
+priv fn is_catalogue(path: str) -> bool {
+    let parts: Vec<str> = [p.clone() for p in path.split("/") if !p.is_empty()]
+    let i: u64 = 0
+    if parts.len() > 3 && parts[0] == "api" && parts[1] == "backends" { i = 3 }
+    if parts.len() > i + 3 && parts[i] == "workspaces" {
+        if parts[i + 2] != "instance" { return false }
+        i += 3
+    }
+    match std.text.join(parts[i..parts.len()].to_vec(), "/") {
+        "api/config" | "api/config/shell" | "api/model" | "api/provider" | "api/agent" | "api/skill" | "api/project" | "api/location" => true,
+        _ => false,
+    }
+}
+
+priv fn forbids_store(control: str) -> bool { control.split(",").any({ x => std.text.ascii_lower_str(x.trim()).starts_with("no-store") }) }
+
+/// One well-formed tag, weak or strong.
+priv fn etag_of(h: http.ClientHeaders) -> Option<str> {
+    let all = h.get_all("ETag")
+    if all.len() != 1 { return .None }
+    let tag = all[0].trim().clone()
+    let quoted = if tag.starts_with("W/") { tag[2..] } else { tag[..] }
+    if tag.len() > MAX_ETAG_BYTES || quoted.len() < 2 || !quoted.starts_with("\"") || !quoted.ends_with("\"") { return .None }
+    for i in 1..quoted.len() - 1 { if quoted.byte(i) <= 32 || quoted.byte(i) == '"' || quoted.byte(i) == 127 { return .None } }
+    .Some(tag)
+}
+
+fn Etags.clear(mut e: Etags) { e.all.clear(); e.bytes = 0; e.epoch += 1 }
+
+fn Etags.tag(e: Etags, name: str) -> Option<str> {
+    if e.all.find_index({ k => k.key == name }) is .Some(i) { .Some(e.all[i].etag.clone()) } else { .None }
+}
+
+priv fn Etags.take(mut e: Etags, name: str) -> Option<Kept> {
+    let .Some(i) = e.all.find_index({ k => k.key == name }) else { return .None }
+    let .Ok(k) = try e.all.remove(i) else { return .None }
+    e.bytes -= k.body.len()
+    .Some(k)
+}
+
+/// Puts the kept answer in place of one which says that nothing changed. `false`: it was forgotten
+/// meanwhile, ask again without a tag.
+fn Etags.settle(mut e: Etags, epoch: u64, name: str, mut got: Reply) -> bool {
+    let old = if e.epoch == epoch { e.take(name) } else { Option<Kept>.None }
+    if got.status == 304 {
+        let .Some(k) = old else { return false }
+        for h in ["ETag", "Cache-Control", "Vary"] {
+            if got.headers.get(h) is .Some(v) { k.headers.set(h, v) catch { _ => {} } }
+        }
+        got = Reply { status: 200, headers: k.headers.clone(), body: k.body.clone() }
+    }
+    let size = got.body.len()
+    let control = std.text.join(got.headers.get_all("Cache-Control"), ",")
+    if got.status == 200 && size <= MAX_ONE_BYTES && e.epoch == epoch && !forbids_store(control) && etag_of(got.headers) is .Some(etag) {
+        while e.all.len() >= MAX_KEPT || e.bytes + size > MAX_KEPT_BYTES {
+            let .Ok(k) = try e.all.remove(0) else { break }
+            e.bytes -= k.body.len()
+        }
+        e.bytes += size
+        e.all.push(Kept { key: name.clone(), etag, headers: got.headers.clone(), body: got.body.clone() })
+    }
+    true
+}

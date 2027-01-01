@@ -31,6 +31,7 @@ priv struct Conn {
     pin: Option<ServerPin> = .None
     /// By base address: the server itself, and those it relays.
     servers: Map<str, Identity> = Map.new<str, Identity>()
+    etags: Etags = Etags {}
 }
 
 priv struct Conns { all: Vec<Conn> = [] }
@@ -57,12 +58,25 @@ pub layer Api.Live: Api, Outgoing, Pins, Known needs { http.Client, std.sys.Cloc
     fn next(conn: u64) -> Option<u64> { doors.next(conn) }
     fn take(errand: u64) -> Option<http.ClientRequest> { doors.take(errand) }
     fn answer(errand: u64, move answer: std.Result<http.ClientResponse, http.ClientError>) { doors.answer(errand, answer) }
-    fn send(b: Backend, r: Request) -> Reply fails { Error } { send_live(conns, doors, b, r)? }
+    fn send(b: Backend, r: Request) -> Reply fails { Error } {
+        let q = wire(conns, b, r, now_secs())?
+        let .Some(name) = kept_name(r, q.url) else { return exchange(conns, doors, b, r, q)? }
+        let got = std.sync.SingleFlight.run_cloned(doors.shared, "${b.conn} ${r.timeout_ms} ${r.limit} $name") { => try read_catalogue(conns, doors, b, r, q, name) } catch { std.tasks.Cancelled { .. } => fail .Cancelled }
+        match move got { .Ok(a) => a, .Err(e) => fail e }
+    }
     fn prepare(b: Backend, r: Request) -> http.ClientRequest fails { Error } { wire(conns, b, r, now_secs())? }
     fn identity(b: Backend) -> Identity { conns.with { mut c => c.known(b) } }
     fn probe(b: Backend) -> Probe { conns.with { mut c => let i = c.known(b); let p = i.probe(); c.keep(b, i); p } }
     fn observe(b: Backend, p: Probe, meta: Option<ServerMeta>) -> bool { conns.with { mut c => let i = c.known(b); let kept = i.observe(p, meta); c.keep(b, i); kept } }
-    fn linked(b: Backend, now: Link) { conns.with { mut c => let i = c.known(b); i.linked(now); c.keep(b, i) } }
+    fn linked(b: Backend, now: Link) {
+        conns.with { mut c =>
+            let i = c.known(b)
+            i.linked(now)
+            c.keep(b, i)
+            // Another server may answer with the same tags.
+            if c.index(b.conn) is .Some(at) { c.all[at].etags.clear() }
+        }
+    }
     fn set_cookie(b: Backend, cookie: str) fails { Error } {
         let now = now_secs()
         conns.with { mut c =>
@@ -194,9 +208,18 @@ priv fn run(doors: Doors, conn: u64, pinned: bool, q: http.ClientRequest) -> std
     if pinned { doors.send(conn, q) } else { try http.Client.execute(q) }
 }
 
-priv fn send_live(conns: std.sync.Mutex<Conns>, doors: Doors, b: Backend, r: Request) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
+/// A catalogue, sent again by the server only if it changed.
+priv fn read_catalogue(conns: std.sync.Mutex<Conns>, doors: Doors, b: Backend, r: Request, q: http.ClientRequest, name: str) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
+    let (epoch, tag) = conns.with { mut c => if c.index(b.conn) is .Some(i) { (c.all[i].etags.epoch, c.all[i].etags.tag(name)) } else { (0u64, Option<str>.None) } }
+    let got = if tag is .Some(t) {
+        exchange(conns, doors, b, r, q.clone().with_header("If-None-Match", t) catch { _ => fail Error.NotSent("invalid header") })?
+    } else { exchange(conns, doors, b, r, q)? }
+    let settled = conns.with { mut c => if c.index(b.conn) is .Some(i) { c.all[i].etags.settle(epoch, name, mut got) } else { got.status != 304 } }
+    if settled { got } else { exchange(conns, doors, b, r, q)? }
+}
+
+priv fn exchange(conns: std.sync.Mutex<Conns>, doors: Doors, b: Backend, r: Request, q: http.ClientRequest) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
     let now = now_secs()
-    let q = wire(conns, b, r, now)?
     let pinned = conns.with({ mut c => pin_in(c, b.conn) }).is_some()
     let answer = run(doors, b.conn, pinned, q)
     // A kept connection the server closed meanwhile fails without an answer: reads may go again once.
