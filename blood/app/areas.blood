@@ -74,6 +74,7 @@ pub fn AreaJob.in_order(j: AreaJob) -> bool {
     match j {
         .State { job } => job is .Save { .. } || job is .Layout { .. }
         .Composer { job } => job is .Save { .. } || job is .Recall { .. }
+        .Timeline { job } => job is .Keep { .. }
         _ => false
     }
 }
@@ -276,6 +277,7 @@ priv fn take_commands<M>(mut out: Vec<Command<Msg>>, move own: Vec<Command<M>>, 
 /// Saves what a tab that closes holds.
 pub fn part_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) {
     let tab = t.project.tab
+    { let f = Fx.new<cn.app.timeline.Msg, cn.app.timeline.Job>(); t.timeline.keep(cx, mut f); out.take(move f, tab, t.project.backend, { move m => .Timeline { msg: m } }, { move j => .Timeline { job: j } }) }
     { let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>(); t.composer.settle_drafts(cx, t.project, mut f); t.composer.keep(cx, t.project, mut f); out.take(move f, tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } }) }
     { let f = Fx.new<cn.app.state.Msg, cn.app.state.Job>(); cn.app.state.keep_now(mut t.project, cx, mut f); out.take(move f, tab, t.project.backend, { move m => .State { msg: m } }, { move j => .State { job: j } }) }
 }

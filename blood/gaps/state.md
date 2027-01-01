@@ -1,6 +1,5 @@
 # State: what is missing
 
-- Timeline outlines are not kept with a conversation: `client/timeline/saved.blood` reads and writes them, no area calls it yet.
 - `Cx.memory` counts conversations only, not files, Git, Missions or drawings (Rust: `memory_budget.rs`, `Pool`).
 - Background shells, temporary workspaces and the import of the Tauri application's state are not ported here.
 - Nothing here has run against a real server: the reads are tested on canned answers.

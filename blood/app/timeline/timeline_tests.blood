@@ -79,7 +79,7 @@ test "each job reads in the scope of its conversation" {
         .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/outline"), 200, outline))
         .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/outlinePreview"), 200, "{\"status\":\"previews\",\"entries\":[{\"id\":\"msg_a\",\"text\":\"hi\",\"tools\":\"\"}]}"))
         .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/query"), 200, page))
-    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+    provide { std.sys.Host, http.Client.Stub(move fake), cn.client.Api.Live } {
         let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
         let got: Vec<cn.app.timeline.Msg> = []
         cn.app.timeline.work(.Outline { read: 1, session: "s1" }, b, { move m => got.push(move m) })
@@ -90,6 +90,60 @@ test "each job reads in the scope of its conversation" {
         assert got[2] is .Search { msg: .Found { found, .. } } && found.hits.len() == 1
     }
 }
+
+/// The server's side of an outline read: everything, or that nothing changed since `known`.
+priv fn outlining(changed: bool) -> http.ClientStubConfig {
+    let rows = if changed { row("msg_a", 1) } else { "" }
+    let digest = "a".repeat(64)
+    http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/ws1/instance/api/session/s1"), 200, "{\"data\":{\"id\":\"s1\",\"projectID\":\"p1\",\"location\":{\"directory\":\"/d\"}}}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/outline"), 200, "{\"status\":\"outline\",\"total\":1,\"entries\":[$rows],\"cursor\":null,\"checkpoints\":[{\"after\":-1,\"through\":1,\"digest\":\"$digest\",\"changed\":$changed}]}"))
+}
+
+test "the outline kept from the last visit shows first, and only what changed is read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-outline")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = cn.app.platform.storage.Store.open(dir.path())?
+        let known = cn.app.timeline.Known { server: .Some("srv_1"), root: "/repo", directory: .Some("/d"), store: .Some(store.clone()) }
+        let first: Vec<cn.app.timeline.Msg> = []
+        provide { http.Client.Stub(outlining(true)), cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
+            cn.app.timeline.work(.Outline { read: 1, session: "s1", known: known.clone() }, b, { move m => first.push(move m) })
+            assert first.len() == 1 && first[0] is .Loaded { .. }
+            if first[0].clone() is .Loaded { outline, .. } { cn.app.timeline.work(.Keep { store: store.clone(), generation: store.generation()?, outline: outline.clone() }, b, { move _ => }) }
+        }
+        provide { http.Client.Stub(outlining(false)), cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
+            let got: Vec<cn.app.timeline.Msg> = []
+            cn.app.timeline.work(.Outline { read: 1, session: "s1", known: known.clone() }, b, { move m => got.push(move m) })
+            assert got.len() == 2 && got[0] is .Kept { outline, .. } && outline.entries.len() == 1
+            // "Nothing changed" is refused unless what is known was sent.
+            assert got[1] is .Loaded { outline, .. } && outline.entries.len() == 1
+            // Another server's conversation of the same name has nothing.
+            known.server = .Some("srv_2")
+            got.clear()
+            cn.app.timeline.work(.Outline { read: 1, session: "s1", known }, b, { move m => got.push(move m) })
+            assert got.len() == 1 && got[0] is .Failed { .. }
+        }
+    }
+}
+
+test "an outline is kept when its conversation leaves the screen or its tab closes, once" {
+    for closes in [false, true] {
+        let r = loaded([])
+        let tab = r.tab().project.tab
+        r.app.cx.store = .Some(cn.app.platform.storage.Store { dir: "/none" })
+        let identity = cn.client.timeline.Identity { server: "srv_1", project: "p1", root: "/repo", directory: "/repo", session: "ses_1" }
+        let outline = cn.client.timeline.Outline { entries: users(2), total: 2, saved: .Some(cn.client.timeline.Metadata { identity, checkpoints: [] }) }
+        r.tell(tab, .Timeline { msg: .Refresh })
+        r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline } })
+        r.app.work.clear()
+        if closes { r.send(.CloseTab { tab }) } else { for id in ["ses_2", "ses_3"] { r.send(.In { tab, msg: .Sidebar { msg: .Open { id: id.clone() } } }) } }
+        assert r.app.work.count({ w => w.job is .Timeline { job: .Keep { .. } } }) == 1
+    }
+}
+
 priv fn loaded(move entries: Vec<cn.client.timeline.Entry>) -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     let tab = r.tab().project.tab

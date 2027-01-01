@@ -11,6 +11,8 @@ const REFRESH_MS: i64 = 1000
 pub struct State {
     session: Option<str> = .None
     pub outline: cn.client.timeline.Outline = cn.client.timeline.Outline {}
+    /// What the store has of it.
+    stored: cn.client.timeline.Outline = cn.client.timeline.Outline {}
     marks: Marks = Marks {}
     /// The resident messages laid over the index.
     live: Live = Live {}
@@ -42,6 +44,8 @@ pub struct State {
 
 pub enum Msg {
     Loaded { read: u64, outline: cn.client.timeline.Outline }
+    /// The one kept from an earlier visit: the same session, perhaps without its last messages.
+    Kept { read: u64, outline: cn.client.timeline.Outline }
     Failed { read: u64 }
     Refresh
     Scroll { dy: f32, h: f32 }
@@ -63,12 +67,29 @@ pub enum Msg {
 }
 
 pub enum Job {
-    Outline { read: u64, session: str }
+    Outline { read: u64, session: str, known: Known = Known {} }
+    /// For the next visit.
+    Keep { store: cn.app.platform.storage.Store, generation: u64, outline: cn.client.timeline.Outline }
     Excerpts { read: u64, session: str, ids: Vec<str> }
     Search { job: SearchJob }
 }
 
-priv fn load(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+/// What lets a read ask only for what changed: whose outline it is, and the last one, here or in the store.
+pub struct Known {
+    server: Option<str> = .None
+    root: str = ""
+    directory: Option<str> = .None
+    last: Option<cn.client.timeline.Outline> = .None
+    store: Option<cn.app.platform.storage.Store> = .None
+}
+
+/// The conversation leaves the screen.
+pub fn State.keep(s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.outline.saved is .None || s.outline == s.stored { return }
+    if cx.store is .Some(store) { fx.run(.Keep { store: store.clone(), generation: cx.generation, outline: s.outline.clone() }) }
+}
+
+priv fn load(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(open) = p.session else { return }
     let session: str = open.clone()
     if p.backend is .None { return }
@@ -79,7 +100,9 @@ priv fn load(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.read += 1
     s.reading = true
     s.failed = false
-    fx.run(.Outline { read: s.read, session })
+    let last: Option<cn.client.timeline.Outline> = if s.outline.saved is .Some(_) { .Some(s.outline.clone()) } else { .None }
+    let directory: Option<str> = if p.data.sessions.find(session) is .Some(row) { .Some(row.directory.clone()) } else { .None }
+    fx.run(.Outline { read: s.read, session, known: Known { server: p.data.server.clone(), root: p.path.clone(), directory, last, store: cx.store.clone() } })
 }
 
 priv fn unhover(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
@@ -176,6 +199,11 @@ priv fn wanted(s: State, at: u64) -> Vec<str> {
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
+        .Kept { read, outline } => if read == s.read && s.outline.entries.is_empty() {
+            s.stored = outline.clone()
+            s.outline = outline
+            reproject(mut s, cx, p, 0, mut fx)
+        }
         .Loaded { read, outline } => {
             if read != s.read { return }
             s.reading = false
@@ -191,7 +219,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             if s.stale {
                 s.stale = false
-                load(mut s, p, mut fx)
+                load(mut s, cx, p, mut fx)
             }
         }
         .Failed { read } => {
@@ -200,12 +228,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.failed = true
             if s.stale {
                 s.stale = false
-                load(mut s, p, mut fx)
+                load(mut s, cx, p, mut fx)
             }
         }
         .Refresh => {
             s.waiting = false
-            load(mut s, p, mut fx)
+            load(mut s, cx, p, mut fx)
         }
         .Scroll { dy, h } => {
             let most = max_offset(s.marks.len(), h)
@@ -285,12 +313,14 @@ priv fn about(data: std.json.Value, path: str, p: cn.app.Project) -> bool {
 
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
-        .Online | .Gap => load(mut s, p, mut fx)
+        .Online | .Gap => load(mut s, cx, p, mut fx)
         .Session => {
             if s.session == p.session { return }
             unhover(mut s, mut fx)
+            s.keep(cx, mut fx)
             s.session = p.session.clone()
             s.outline = cn.client.timeline.Outline {}
+            s.stored = cn.client.timeline.Outline {}
             s.marks = Marks {}
             s.live = Live {}
             // Answers about the previous conversation are no longer awaited.
@@ -304,7 +334,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.current = .None
             s.excerpts = Map.new<str, cn.client.timeline.Excerpt>()
             if !s.search.everywhere { s.search.reset() }
-            load(mut s, p, mut fx)
+            load(mut s, cx, p, mut fx)
         }
         .Prefs => reproject(mut s, cx, p, 0, mut fx)
         .Server { data, .. } => {
@@ -363,14 +393,35 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
     if name == "search" { draw_search(s.search, p, cx, mut v) } else { draw_peek(s, cx, mut v) }
 }
 
-/// The whole index. Read again in full: reusing it needs the server's identity, which the app does not keep.
-priv fn outline(b: cn.client.Backend) -> cn.client.timeline.Outline needs { cn.client.Api } fails { cn.client.timeline.OutlineError } {
-    cn.client.timeline.scan(b, cn.client.timeline.prepare(b, .None, .None, .None)?, { => true })?
+/// The whole index. Of one known already, the server sends only what changed.
+priv fn outline(b: cn.client.Backend, k: Known, read: u64, tell: |move Msg| -> ()) -> cn.client.timeline.Outline needs { cn.client.Api, std.sys.Fs } fails { cn.client.timeline.OutlineError } {
+    let last = k.last.clone()
+    if last is .None && k.store is .Some(store) && k.server is .Some(server) { last = stored(store, server, b.session) }
+    let start = cn.client.timeline.prepare(b, if k.server is .Some(_) { .Some(k.root.clone()) } else { .None }, k.server, last)?
+    if k.last is .None && start.seed is .Some(seed) { tell(.Kept { read, outline: seed.clone() }) }
+    cn.client.timeline.scan(b, start, { => true })?
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+priv fn stored(store: cn.app.platform.storage.Store, server: str, session: str) -> Option<cn.client.timeline.Outline> needs { std.sys.Fs } {
+    let .Ok(.Some(bytes)) = try store.load(cn.app.platform.storage.OUTLINES_FILE, cn.client.timeline.saved_bytes()) else { return .None }
+    let all = cn.client.timeline.decode_saved(std.text.from_utf8_lossy(bytes))
+    let i = all.find_index { o => o.belongs_to_session(server, session) } ?? return .None
+    .Some(all.remove(i) ?? return .None)
+}
+
+/// The last conversations left come first.
+priv fn keep(store: cn.app.platform.storage.Store, generation: u64, outline: cn.client.timeline.Outline) needs { std.sys.Fs } {
+    let _ = try store.merge(generation, cn.app.platform.storage.OUTLINES_FILE, cn.client.timeline.saved_bytes()) { old =>
+        let all: Vec<cn.client.timeline.Outline> = [outline.clone()]
+        if old is .Some(bytes) { for o in cn.client.timeline.decode_saved(std.text.from_utf8_lossy(bytes)) { if !o.same_saved_slot(outline) { all.push(o.clone()) } } }
+        std.bytes.of_str(cn.client.timeline.encode_saved(all))
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs } {
     match move job {
-        .Outline { read, session } => tell(try { .Loaded { read, outline: outline(b.in_session(session, .None))? } } catch { _ => .Failed { read } })
+        .Keep { store, generation, outline } => keep(store, generation, outline)
+        .Outline { read, session, known } => tell(try { .Loaded { read, outline: outline(b.in_session(session, known.directory), known, read, tell)? } } catch { _ => .Failed { read } })
         .Excerpts { read, session, ids } => {
             let rows = try { cn.client.timeline.previews(b.in_session(session, .None), ids)? } catch { _ => [] }
             tell(.Excerpts { read, asked: ids, rows })
