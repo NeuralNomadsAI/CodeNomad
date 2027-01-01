@@ -108,7 +108,7 @@ priv fn hits(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
                 let hit: view cn.client.files.ContentMatch = s.hits[i]
                 let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
                 v.col_at("hit", i, ui.Box { h: .Fixed(h), justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
-                    v.on_click(.Open { path: hit.path.clone() })
+                    v.on_click(.OpenAt { path: hit.path.clone(), line: hit.line })
                     v.describe_click_label(hit.path)
                     v.text_box("path", "${hit.path}:${hit.line}", .Fill, .Hug, l.muted)
                     v.text_box("text", hit.text.trim(), .Fill, .Hug, l.code)

@@ -13,11 +13,16 @@ pub struct State {
     host: u64 = 0
     /// Counts what the user did to cards, so `fit` lays them out again.
     version: u64 = 0
+    /// What a search looks for, in the card of this key, and the number of that search.
+    sought: Sought = Sought {}
+    search: u64 = 0
     /// What each call was last laid out from.
     fitted: Map<str, str> = Map.new()
     /// Too narrow for two columns.
     compact: bool = false
 }
+
+struct Sought { card: str = "", terms: Vec<str> = [] }
 
 pub enum Msg {
     Open { key: str, open: bool }

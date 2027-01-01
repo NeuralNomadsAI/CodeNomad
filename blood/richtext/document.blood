@@ -31,6 +31,25 @@ pub fn Block.diagram(mut b: Block, style: mermaid.Style) -> bool {
 
 fn rgba(c: color.Rgba) -> ui.Color { ui.Color { r: c.r, g: c.g, b: c.b, a: c.a } }
 
+/// Where line `n` of a source starts, from 1; `.None` on a page without line numbers.
+pub fn Page.line_start(p: Page, n: u64) -> Option<u64> {
+    if p.blocks.len() != 1u64 || !p.blocks[0].numbered { return .None }
+    let text: view str = p.blocks[0].text
+    let at = 0u64
+    let left = n.saturating_sub(1u64)
+    while left > 0u64 && at < text.len() {
+        at = std.num.min(std.text.find_byte_in(text, at, text.len(), 10u8) + 1u64, text.len())
+        left -= 1u64
+    }
+    .Some(at)
+}
+
+test "a line of a source is found by its number" {
+    let p = source_page("a\nbc\n\nd", "x.rs", true)
+    assert p.line_start(1u64) == .Some(0u64) && p.line_start(2u64) == .Some(2u64) && p.line_start(4u64) == .Some(6u64) && p.line_start(99u64) == .Some(7u64)
+    assert markdown("a").line_start(1u64) is .None
+}
+
 /// Strokes one canvas holds.
 const STROKES: u64 = 256u64
 

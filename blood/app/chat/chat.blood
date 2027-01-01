@@ -538,6 +538,8 @@ priv fn light(mut s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
     let at = if s.lit is .Some(g) { page_of(s, t, g) } else { Option<u64>.None }
     let terms: Vec<str> = if s.lit is .Some(g) { g.terms.clone() } else { [] }
     let none: Vec<str> = []
+    let card: str = if at is .Some(i) && s.items[i].show is .Tool { part } && row_at(t, s.items[i]) is .Some(r) && t.rows[r].parts[part] is .Tool(tool) { cn.app.chat.tools.key_of(t.rows[r].id, tool.id) } else { "" }
+    cn.app.chat.tools.seek(mut s.cards, card, if card.is_empty() { none } else { terms })
     let first: Option<(u64, u64)> = .None
     for i in 0..s.doc.pages.len() {
         if at == .Some(i) { first = s.doc.pages[i].mark(terms) } else { let _ = s.doc.pages[i].mark(none) }

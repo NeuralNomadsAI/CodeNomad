@@ -35,6 +35,8 @@ pub struct Pane {
     /// UTF-16 units the window leaves out.
     hidden: u64 = 0
     pub height: f32 = 0.0
+    /// The search its marks are from.
+    search: u64 = 0
 }
 
 /// What a window of `budget` units shows, ending at a line break in its last tenth when there is one.
@@ -116,6 +118,14 @@ fn wanted(s: State, prefs: std.json.Value, message: str, tool: cn.client.content
     out
 }
 
+/// Marks `terms` in the texts of a card; none removes the marks.
+pub fn seek(mut s: State, card: str, terms: Vec<str>) {
+    if terms == s.sought.terms && card == s.sought.card { return }
+    s.sought = Sought { card: card.clone(), terms: terms.clone() }
+    s.search += 1
+    s.version += 1
+}
+
 /// Lays out the panes of a call on screen, `width` wide. `rev` changes with the call. Says whether
 /// the picture has to be drawn again.
 pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32) -> bool needs { ui.WindowHost } {
@@ -165,6 +175,15 @@ fn State.lay(mut s: State, prefs: std.json.Value, move w: Want, width: f32, view
         let tall = std.f32.min(ui.engine.points(s.panes[i].doc.list.rows.total()), most)
         s.panes[i].height = tall
         let _ = s.panes[i].doc.layout(f, width, tall)
+        if s.panes[i].search != s.search || built {
+            s.panes[i].search = s.search
+            let none: Vec<str> = []
+            let here = s.panes[i].key.starts_with("${s.sought.card}/")
+            let first = s.panes[i].doc.pages[0].mark(if here { s.sought.terms } else { none })
+            // The first one comes in view, unless the text only grew.
+            if first is .Some((block, byte)) && !w.live { s.panes[i].doc.reveal(cn.richtext.Pos { page: 0, block, byte }) }
+            built = true
+        }
     }
     built || s.panes[i].height != before
 }

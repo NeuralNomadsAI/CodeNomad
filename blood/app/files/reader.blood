@@ -27,6 +27,8 @@ pub struct Reader {
     typed: Vec<ui.InputEvent> = []
     /// Asking whether the draft may be discarded.
     asking: bool = false
+    /// The line to bring on screen once it is read, from 1.
+    line: u64 = 0
     /// The page no longer matches what is above.
     dirty: bool = false
     pub doc: cn.richtext.Doc = cn.richtext.Doc.new([])
@@ -147,7 +149,19 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
         s.lay_field()
         changed = true
     }
-    if s.reader.fonts is .Some(f) { s.reader.doc.layout(f, room.w, room.h) }
+    if s.reader.fonts is .Some(f) {
+        let _ = s.reader.doc.layout(f, room.w, room.h)
+        if s.reader.line > 0 && !s.reader.loading && !s.reader.doc.pages.is_empty() {
+            // A third of the way down; a drawn file has no lines.
+            if s.reader.doc.pages[0].line_start(s.reader.line) is .Some(byte) {
+                let y = s.reader.doc.line_top(cn.richtext.Pos { page: 0, block: 0, byte })
+                let _ = s.reader.doc.scroll_by(y - room.h / 3.0)
+                let _ = s.reader.doc.layout(f, room.w, room.h)
+            }
+            s.reader.line = 0
+            changed = true
+        }
+    }
     if changed { .Some(.Reader { msg: .Laid }) } else { .None }
 }
 

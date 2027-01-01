@@ -130,9 +130,9 @@ fn follow(href: str, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     }
     match cn.app.chat.media.target(href, checkout(p)) {
         .Some(.Web { url }) => fx.act(.OpenUrl { url })
-        .Some(.File { path, .. }) => {
+        .Some(.File { path, line }) => {
             fx.act(.ShowPanel { area: .Files })
-            fx.act(.Tell { msg: .Files { msg: .Open { path } } })
+            fx.act(.Tell { msg: .Files { msg: .OpenAt { path, line: line ?? 0 } } })
         }
         .None => ()
     }
