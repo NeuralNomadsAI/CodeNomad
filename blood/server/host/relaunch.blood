@@ -4,14 +4,7 @@ namespace cn.server.host
 /// Tells the window of this program, before it reads its environment, that its server is this same program.
 pub fn is_its_own_server() needs { StartNative, std.sys.Env, std.sys.Process } {
     if !(std.sys.Env.var("CODENOMAD_BLOOD_SERVER") ?? "").is_empty() { return }
-    let _ = StartNative.set_env("CODENOMAD_BLOOD_SERVER", std.sys.Process.self_path() ?? "")
-}
-
-pub shareable extern service StartNative {
-    fn set_env(name: [u8], value: [u8]) -> i32 = "cn_set_env"
-    fn saved_path(machine: i32, mut out: [u8]) -> i64 = "cn_saved_path"
-    fn avx2() -> i32 = "cn_avx2"
-    fn os_facts(mut out: [u8]) -> i64 = "cn_os_facts"
+    let _ = set_env("CODENOMAD_BLOOD_SERVER", std.sys.Process.self_path() ?? "")
 }
 
 /// `<process>:<creation time>` of the server the new one replaces.
@@ -47,8 +40,8 @@ pub fn begin(args: [str], vars: Map<str, str>, cwd: str, temp: str) -> Start nee
         if name.upper() == SUPERVISED { s.supervised = value == "1"; continue }
         s.env.push((name.clone(), value.clone()))
     }
-    let _ = StartNative.set_env(PREDECESSOR, "")
-    let _ = StartNative.set_env(SUPERVISED, "")
+    let _ = set_env(PREDECESSOR, "")
+    let _ = set_env(SUPERVISED, "")
     let old = predecessor(token)
     if std.os.windows() && (s.supervised || old is .Some(_)) { s.refresh_path() }
     if std.os.windows() && old is .Some(o) && o.0 != std.sys.Process.pid() {
@@ -72,18 +65,13 @@ fn predecessor(token: str) -> Option<(u32, i64)> {
 
 /// A restarted server inherits the PATH of its first start, which lacks what was installed since.
 fn Start.refresh_path(mut s: Start) needs { StartNative } {
-    let raw = Vec.filled<u8>(98304, 0)
-    let all: Vec<str> = []
-    for machine in [1i32, 0] {
-        let n = StartNative.saved_path(machine, mut raw).to_u64()
-        all.push(raw.view_range(0, n).to_vec().into_str_lossy())
-    }
+    let all: Vec<str> = [saved_path(true), saved_path(false)]
     let at = s.env.len()
     for i in 0..s.env.len() { if s.env[i].0.upper() == "PATH" { at = i } }
     if at < s.env.len() { all.push(s.env[at].1.clone()) }
     let path = merged_path(all)
     // What Windows accepts in a variable.
-    if path.is_empty() || path.len() >= 32767 || StartNative.set_env("PATH", path) == 0 { return }
+    if path.is_empty() || path.len() >= 32767 || !set_env("PATH", path) { return }
     if at < s.env.len() { s.env[at].1 = path } else { s.env.push(("Path", path)) }
 }
 

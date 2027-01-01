@@ -30,12 +30,12 @@ Package {
             "GetFileAttributesW", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "SetFileSecurityW", "CreateFileW", "GetFileInformationByHandle",
             "GetFinalPathNameByHandleW", "LocalFree", "chmod", "realpath", "access",
             "OpenProcess", "GetExitCodeProcess", "GetProcessTimes", "GetEnvironmentVariableW", "kill", "gethostname",
-            "cn_set_env", "cn_saved_path", "cn_os_facts", "cn_avx2",
+            "SetEnvironmentVariableW", "RegGetValueW", "IsProcessorFeaturePresent", "setenv", "unsetenv", "uname", "sysctlbyname",
             "cn_replace_file", "cn_publish_new", "cn_keep_owner",
             "cn_dpapi", "cn_keychain",
         ]
         common: Link {
-            c_sources: ["host/native/start.c", "files/native/publish.c", "direct/native/vault.c"]
+            c_sources: ["files/native/publish.c", "direct/native/vault.c"]
         }
         windows: Link { libs: ["advapi32", "crypt32"] }
         macos: Link { frameworks: ["Security", "CoreFoundation"] }

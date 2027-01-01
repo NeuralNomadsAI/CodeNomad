@@ -223,7 +223,7 @@ fn Host.platform(h: Host) -> Platform needs { std.sys.Process, std.sys.Fs, cn.se
             ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "" }
         if "${said.stdout}${said.stderr}".lower().contains("musl") { musl = true }
     }
-    let old = cpu == "x64" && cn.server.host.StartNative.avx2() == 0
+    let old = cpu == "x64" && !cn.server.host.avx2()
     Platform { system, cpu, musl, old }
 }
 

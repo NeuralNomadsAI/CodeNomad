@@ -1,0 +1,72 @@
+/// The environment a server starts its children with, the PATH new programs get, and what the processor and system are.
+namespace cn.server.host
+
+pub shareable extern service StartNative {
+    @target(os: "windows") priv fn set_variable(@ptr name: [u16], @ptr value: Option<[u16]>) -> i32 = "SetEnvironmentVariableW"
+    @target(os: "windows") priv fn registry(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, got: u64, @ptr mut out: [u16], mut size: u32) -> i32 = "RegGetValueW"
+    @target(os: "windows") priv fn feature(which: i32) -> i32 = "IsProcessorFeaturePresent"
+    @target(os: "linux", os: "macos") priv fn setenv(@ptr name: [u8], @ptr value: [u8], overwrite: i32) -> i32 = "setenv"
+    @target(os: "linux", os: "macos") priv fn unsetenv(@ptr name: [u8]) -> i32 = "unsetenv"
+    @target(os: "linux", os: "macos") priv fn uname(mut out: std.os.UtsName) -> i32 = "uname"
+    @target(os: "macos") priv fn sysctl(@ptr name: [u8], mut out: u64, mut size: u64, new: u64, new_size: u64) -> i32 = "sysctlbyname"
+}
+
+/// An empty value removes the variable. Only before any other task starts.
+fn set_env(name: str, value: str) -> bool needs { StartNative } {
+    if std.os.target() is .Windows {
+        let wide = std.sys.utf8_to_utf16_nul(value)
+        return StartNative.set_variable(std.sys.utf8_to_utf16_nul(name), if value.is_empty() { .None } else { .Some(wide) }) != 0
+    }
+    let (key, text) = (cn.server.fs_util.terminated(name) ?? return false, std.bytes.of_str("$value\0"))
+    (if value.is_empty() { StartNative.unsetenv(key) } else { StartNative.setenv(key, text, 1) }) == 0
+}
+
+/// A text or a number (REG_SZ 2, REG_DWORD 16) of the registry, as units; none when it is absent.
+priv fn read(machine: bool, key: str, name: str, kind: u32, units: u64) -> Option<Vec<u16>> needs { StartNative } {
+    if !(std.os.target() is .Windows) { return .None }
+    let out = Vec.filled<u16>(units, 0)
+    let size = (units * 2).to_u32()
+    // HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER.
+    let root: u64 = if machine { 0xffff_ffff_8000_0002 } else { 0xffff_ffff_8000_0001 }
+    if StartNative.registry(root, std.sys.utf8_to_utf16_nul(key), std.sys.utf8_to_utf16_nul(name), kind, 0, mut out, mut size) != 0 { return .None }
+    out.truncate(size.to_u64() / 2)
+    .Some(out)
+}
+
+priv fn text(units: Option<Vec<u16>>) -> Option<str> {
+    let .Some(all) = units else { return .None }
+    let end: u64 = 0
+    while end < all.len() && all[end] != 0 { end += 1 }
+    .Some(std.sys.utf16_slice_to_utf8(all[0..end]) ?? "")
+}
+
+/// The PATH of the machine, or of the user, as set now.
+fn saved_path(machine: bool) -> str needs { StartNative } {
+    if !(std.os.target() is .Windows) { return "" }
+    text(read(machine, if machine { "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment" } else { "Environment" }, "Path", 2, 32_768)) ?? ""
+}
+
+/// Whether the processor has AVX2, which OpenCode's ordinary build needs.
+pub fn avx2() -> bool needs { StartNative, std.sys.Fs } {
+    if std.os.target() is .Windows { return StartNative.feature(40) != 0 }
+    if std.os.target() is .MacOs {
+        let (found, size): (u64, u64) = (0, 8)
+        return StartNative.sysctl(std.bytes.of_str("hw.optional.avx2_0\0"), mut found, mut size, 0, 0) == 0 && found & 0xffff_ffff != 0
+    }
+    (std.sys.Fs.read_text("/proc/cpuinfo") ?? "").contains(" avx2")
+}
+
+/// Windows' product, installation type and version, or the kernel's release; empty when unknown.
+fn os_facts() -> Vec<str> needs { StartNative } {
+    if !(std.os.target() is .Windows) {
+        let all = std.os.UtsName { bytes: [0u8; 1536] }
+        if StartNative.uname(mut all) < 0 { return [] }
+        // The third of fields of 65 bytes, or 256 on macOS.
+        let at: u64 = if std.os.target() is .MacOs { 512 } else { 130 }
+        return [std.text.from_utf8_lossy(all.bytes[at..std.bytes.find_byte(all.bytes, at, at + 64, 0)])]
+    }
+    let key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+    let (major, minor) = (read(true, key, "CurrentMajorVersionNumber", 16, 2) ?? return [], read(true, key, "CurrentMinorVersionNumber", 16, 2) ?? return [])
+    let build = text(read(true, key, "CurrentBuildNumber", 2, 32)) ?? return []
+    [text(read(true, key, "ProductName", 2, 256)) ?? "", text(read(true, key, "InstallationType", 2, 64)) ?? "", "${major[0]}.${minor[0]}.$build"]
+}

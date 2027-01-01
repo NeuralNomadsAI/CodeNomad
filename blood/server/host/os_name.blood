@@ -3,14 +3,12 @@ namespace cn.server.host
 
 /// Empty when unknown.
 pub fn os_name() -> str needs { StartNative, std.sys.Fs } {
-    let raw = Vec.filled<u8>(2048, 0)
-    let n = StartNative.os_facts(mut raw)
-    if n <= 0 { return "" }
-    let facts = raw.view_range(0, n.to_u64()).to_vec().into_str_lossy()
+    let facts = os_facts()
+    if facts.is_empty() { return "" }
     match std.os.target() {
-        .Windows => { let f = facts.split("\n"); if f.len() == 3 { windows_name(f[0].trim(), f[1] == "Client", f[2]) } else { "" } },
-        .MacOs => mac_name(facts),
-        _ => linux_name(std.sys.Fs.read_text("/etc/os-release") ?? "", facts),
+        .Windows => windows_name(facts[0].trim(), facts[1] == "Client", facts[2]),
+        .MacOs => mac_name(facts[0]),
+        _ => linux_name(std.sys.Fs.read_text("/etc/os-release") ?? "", facts[0]),
     }
 }
 
