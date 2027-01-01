@@ -207,6 +207,8 @@ pub enum Act {
     /// Opens the command palette.
     Palette
     ClosePreferences
+    /// Closes the application and starts it again, for the profile remembered as the next one.
+    Relaunch
     /// A merge patch of `ui.settings`: `Cx.prefs` shows it at once and it is saved on the server.
     PatchPrefs { patch: std.json.Value }
     /// Asks the user for the ZIP of a panel extension; the panels' area hears `Picked`.

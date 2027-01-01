@@ -1,0 +1,113 @@
+/// Signing in to a saved server through the host, which keeps that server's session for every page
+/// and tab: a password, or a pairing link (Rust `launcher/view/remote.rs`, `saved_server/connect.rs`).
+namespace cn.app.settings
+
+pub struct SignIn {
+    pub id: str
+    pub url: str
+    pub username: str = ""
+    pub password: str = ""
+    pub pairing: str = ""
+    pub busy: bool = false
+    /// A catalogue key.
+    pub error: Option<str> = .None
+}
+
+pub enum SignInMsg {
+    Username { text: str }
+    Password { text: str }
+    Pairing { text: str }
+    Submit
+}
+
+/// What one attempt sends. The typed secrets leave the form with it.
+pub struct Attempt {
+    pub id: str
+    pub login: Option<(str, str)> = .None
+    pub pairing: Option<str> = .None
+}
+
+pub fn SignIn.edit(mut f: SignIn, move msg: SignInMsg) -> Option<Attempt> {
+    match move msg {
+        .Username { text } => f.username = text
+        .Password { text } => f.password = text
+        .Pairing { text } => f.pairing = text
+        .Submit => {
+            if f.busy { return .None }
+            f.busy = true
+            f.error = .None
+            let password = std.mem.replace(mut f.password, "")
+            let typed = std.mem.replace(mut f.pairing, "")
+            let link: str = typed.trim()
+            let name: str = f.username.trim()
+            let user: str = if name.is_empty() { "codenomad" } else { name }
+            let login: Option<(str, str)> = if link.is_empty() && !password.is_empty() { .Some((user, password)) } else { .None }
+            let pairing: Option<str> = if link.is_empty() { .None } else { .Some(link) }
+            return .Some(Attempt { id: f.id.clone(), login, pairing })
+        }
+    }
+    .None
+}
+
+/// The host signs in and keeps the session; the key says why it could not.
+pub fn sign_in(host: cn.client.Backend, move a: Attempt) -> Option<str> needs { cn.client.Api, std.sys.Random } {
+    let read = try cn.app.settings.servers.read_state(host)
+    let .Ok(state) = move read else { return .Some("remoteBrowse.unreachable") }
+    for p in cn.client.settings.servers.parse_profiles(state) {
+        if p.id != a.id { continue }
+        let opened = try cn.client.settings.servers.open_profile(host, p, a.login.clone(), a.pairing.clone(), .None)
+        return match move opened {
+            .Ok(_) => .None
+            .Err(e) => .Some(e.error_key().clone())
+        }
+    }
+    .Some("settings.servers.saveConflict")
+}
+
+/// Secrets are typed only into a window that reaches its host over loopback or HTTPS.
+pub fn secrets_allowed(cx: cn.app.Cx) -> bool {
+    let .Some(b) = cx.backend else { return false }
+    cn.client.loopback_origin(b.base).is_some() || b.base.starts_with("https://")
+}
+
+/// Whether the server at `url` is reached through opentunnel, which takes no password.
+fn tunnelled(url: str) -> bool {
+    let lower = std.text.ascii_lower_str(url.trim())
+    if !lower.starts_with("https://") { return false }
+    let rest: str = lower[8..lower.len()]
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == ':' || c == '?' || c == '#' {
+            end = i
+            break
+        }
+    }
+    let host: str = rest[0..end]
+    host == "opentunnel.xyz" || host.ends_with(".opentunnel.xyz") || host.ends_with(".opentunnel.xyz.")
+}
+
+pub fn sign_in_form(f: SignIn, t: cn.theme.Theme, secrets: bool, mut v: ui.View<SignInMsg>) {
+    if !secrets {
+        problem(mut v, t, "forbidden", t.tr("remoteBrowse.secretEntryForbidden"))
+        return
+    }
+    let look = cn.theme.FieldLook { disabled: f.busy }
+    if std.text.ascii_lower_str(f.url.trim()).starts_with("https://") {
+        let label = t.tr("remoteBrowse.pairingLink")
+        line(mut v, t, "pairing-label", label)
+        cn.theme.password_field(mut v, t, "pairing", label, "", f.pairing, look, .Some(.Submit)) { move text => SignInMsg.Pairing { text } }
+    }
+    if !tunnelled(f.url) {
+        let user = t.tr("authRecovery.username")
+        let secret = t.tr("authRecovery.password")
+        line(mut v, t, "username-label", user)
+        cn.theme.text_field(mut v, t, "username", user, "codenomad", f.username, look) { move text => SignInMsg.Username { text } }
+        line(mut v, t, "password-label", secret)
+        cn.theme.password_field(mut v, t, "password", secret, "", f.password, look, .Some(.Submit)) { move text => SignInMsg.Password { text } }
+    }
+    if f.error is .Some(key) { problem(mut v, t, "error", t.tr(key)) }
+    v.row("connect", ui.Box {}) { mut v =>
+        button(mut v, t, "button", t.tr("folderSelection.servers.dialog.connect"), .Primary, !f.busy, .Submit)
+    }
+}

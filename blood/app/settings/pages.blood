@@ -176,7 +176,9 @@ pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut 
 /// The page goes off screen: its section was left or the window closed.
 pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Msg, Job>) {
     match page {
-        .Appearance | .Behavior | .Notifications | .Advanced | .Servers | .SideCars => ()
+        .Appearance | .Behavior | .Notifications | .Advanced | .SideCars => ()
+        // Forgets what was typed.
+        .Servers => s.pages.servers.form = .None
         // Stops its polling.
         .Remote => update_page(mut s, cx, .Remote { msg: .Leave }, mut out)
         .Bridges => cn.app.settings.bridges.hide(mut s.pages.bridges)
@@ -185,7 +187,7 @@ pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Ms
         .Info => ()
         .OpenCode => ()
         .Memory => ()
-        .Startup => ()
+        .Startup => s.pages.startup.confirm = ""
         // Its draft stays while the window is open.
         .ConfigFiles => ()
         .Stats => cn.app.settings.stats.leave(mut s.pages.stats)

@@ -1,0 +1,28 @@
+/// Starting this application again, for the profile remembered as the next one.
+namespace cn.app.platform.desktop
+
+/// The program to start: an AppImage is started by its file, its mount goes away with this process.
+fn program() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let own = try { std.sys.Process.self_path()? } catch { _ => return .None }
+    if !(std.os.target() is .Linux) { return .Some(own) }
+    let image = std.sys.Env.var("APPIMAGE") ?? ""
+    let mount = std.sys.Env.var("APPDIR") ?? ""
+    let inside = !mount.is_empty() && own.starts_with("$mount/")
+    let plain = cn.app.platform.is_abs(image) && try { std.sys.Fs.lstat(image)?.kind is .File } catch { _ => false }
+    .Some(if inside && plain { image } else { own })
+}
+
+/// Starts it, detached; `false` when it could not be started.
+pub fn relaunch() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(path) = program() else { return false }
+    let spawned = try cn.host.spawn_detached(std.sys.command(path))
+    let .Ok(child) = move spawned else { return false }
+    match move child.detach() {
+        .Ok(_) => ()
+        .Err(e) => {
+            let std.sys.IoDetachError { child, error: _ } = move e
+            let _ = try child.close_exit()
+        }
+    }
+    true
+}

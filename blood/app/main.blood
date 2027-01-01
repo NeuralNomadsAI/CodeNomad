@@ -15,8 +15,9 @@ pub fn main() -> u8 {
                 if cn.host.second_launch.try_focus_existing(claim) { return 0 }
                 owner = cn.host.second_launch.Owner.open(claim)
             }
+            let held: Option<std.sys.Fs.Lock> = if profile is .Some(p) { p.hold() } else { .None }
             let bus = cn.app.Bus.new()
-            let code = scope {
+            let (code, again) = scope {
                 let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..cn.app.WORKERS { workers.push_linear(fork { bus.serve() }) }
                 let lasting = fork { bus.serve_long() }
@@ -45,10 +46,14 @@ pub fn main() -> u8 {
                 bus.flush(mut a)
                 bus.close_ordered()
                 let _ = std.tasks.Task.join(move writer)
-                code
+                (code, a.relaunch)
             }
             if owner is .Some(o) { o.close() }
             bus.release()
+            if move held is .Some(lock) { lock.release() }
+            if again && code == 0 && !cn.app.platform.desktop.relaunch() {
+                std.sys.Stdio.eprintln("CodeNomad could not be started again")
+            }
             code
         } } }
     } }

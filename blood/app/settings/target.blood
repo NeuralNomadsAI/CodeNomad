@@ -11,6 +11,8 @@ pub struct Pick {
     pub on: Option<cn.client.Backend> = .None
     pub failed: Option<cn.client.settings.servers.RemoteAdmissionError> = .None
     pub turn: u64 = 0
+    /// Offered when the server wants a password or a new pairing.
+    pub form: Option<SignIn> = .None
 }
 
 pub struct Targets {
@@ -23,11 +25,14 @@ pub enum TargetMsg {
     Menu { page: Page, at: ui.Id }
     Aim { page: Page, id: str }
     Retry { page: Page }
+    Form { page: Page, msg: SignInMsg }
+    SignedIn { page: Page, turn: u64, error: Option<str> }
     Admitted { page: Page, turn: u64, on: Option<cn.client.Backend>, failed: Option<cn.client.settings.servers.RemoteAdmissionError> }
 }
 
 pub enum TargetJob {
     List
+    SignIn { page: Page, turn: u64, attempt: Attempt }
     Admit { page: Page, turn: u64, profile: cn.client.settings.servers.RemoteServerProfile }
 }
 
@@ -157,11 +162,35 @@ priv fn target(mut s: State, cx: cn.app.Cx, move msg: TargetMsg, mut fx: cn.app.
             let id: str = s.targets.picks[i].id.clone()
             aim(mut s, cx, page, move id, mut fx)
         }
+        .Form { page, msg } => {
+            let i = pick_at(s, page) ?? return
+            let .Some(f) = std.mem.replace(mut s.targets.picks[i].form, .None) else { return }
+            if f.edit(move msg) is .Some(attempt) { fx.run(.Target { job: .SignIn { page, turn: s.targets.picks[i].turn, attempt } }) }
+            s.targets.picks[i].form = .Some(f)
+        }
+        .SignedIn { page, turn, error } => {
+            let i = pick_at(s, page) ?? return
+            if s.targets.picks[i].turn != turn { return }
+            let .Some(f) = std.mem.replace(mut s.targets.picks[i].form, .None) else { return }
+            if error is .Some(key) {
+                f.busy = false
+                f.error = .Some(key)
+                s.targets.picks[i].form = .Some(f)
+            } else {
+                let id: str = s.targets.picks[i].id.clone()
+                aim(mut s, cx, page, move id, mut fx)
+            }
+        }
         .Admitted { page, turn, on, failed } => {
             let i = pick_at(s, page) ?? return
             if s.targets.picks[i].turn != turn { return }
             s.targets.picks[i].on = move on
             s.targets.picks[i].failed = failed
+            if failed == .Some(.Unauthorized) || failed == .Some(.PinMismatch) {
+                for server in s.targets.servers {
+                    if server.id == s.targets.picks[i].id { s.targets.picks[i].form = .Some(SignIn { id: server.id.clone(), url: server.base_url.clone() }) }
+                }
+            }
             if s.shown && s.section.pages().any({ p => p == page }) { page_event(mut s, cx, page, .Online, mut fx) }
         }
     }
@@ -177,6 +206,7 @@ priv fn work_target(move job: TargetJob, b: cn.client.Backend, tell: |move Msg| 
             let state = try cn.app.settings.servers.read_state(b)
             if move state is .Ok(v) { tell(.Target { msg: .Listed { servers: cn.client.settings.servers.parse_profiles(v) } }) }
         }
+        .SignIn { page, turn, attempt } => tell(.Target { msg: .SignedIn { page, turn, error: sign_in(b, move attempt) } })
         .Admit { page, turn, profile } => {
             let admitted = try cn.client.settings.servers.admit_profile(b, profile)
             match move admitted {
@@ -230,6 +260,9 @@ priv fn draw_aimed(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             .Some(.PinMismatch) => ("remoteBrowse.tlsPinMismatch", false)
         }
         if s.targets.picks[i].failed is .Some(_) { problem(mut v, t, "target-status", t.tr(key)) } else { note(mut v, t, "target-status", t.tr(key)) }
+        if s.targets.picks[i].form is .Some(f) {
+            v.scope("target-form", { (move m: SignInMsg) -> Msg => .Target { msg: .Form { page, msg: m } } }) { mut v => sign_in_form(f, t, secrets_allowed(cx), mut v) }
+        }
         if retry { button(mut v, t, "target-retry", t.tr("settings.opencode.update.retry"), .Plain, true, .Target { msg: .Retry { page } }) }
     }
 }

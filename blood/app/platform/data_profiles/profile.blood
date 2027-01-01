@@ -109,6 +109,18 @@ fn within(p: Profile, dir: str, name: str) -> str { std.path.join_in(flavor(p.os
 
 pub fn Profile.state_dir(p: Profile) -> str { within(p, p.data_dir, p.scope()) }
 
+/// Held, shared, by every window of the profile in `folder` for as long as it runs: a held profile
+/// is not deleted.
+pub fn window_lock(data_dir: str, folder: str) -> str { cn.app.platform.join(data_dir, "$folder.window.lock") }
+
+/// This window's share of that lock, kept until it closes.
+pub fn Profile.hold(p: Profile) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(p.data_dir)?
+        .Some(std.sys.Fs.lock_path(window_lock(p.data_dir, p.scope()), .Shared)?)
+    } catch { _ => .None }
+}
+
 /// `<data>/<scope>.<name>`: the locks that live beside a profile's folder.
 pub fn Profile.lock_file(p: Profile, name: str) -> str { within(p, p.data_dir, "${p.scope()}.$name") }
 

@@ -1,0 +1,49 @@
+/// Deleting a profile's folders, with the guards of Rust `platform/data_profiles/manage.rs`.
+namespace cn.app.settings.startup
+
+@derive(Copy, Eq, Show)
+pub enum Removal { Removed, InUse, Failed }
+
+/// The profile folder of `name` under this configuration.
+fn folder_of(p: cn.app.platform.data_profiles.Profile, name: str) -> str {
+    let s = cn.webview.profile_scope(name, p.config_identity, p.default_identity)
+    if s.scoped { s.scope_name } else { "default" }
+}
+
+/// Whether a window holds the profile of `folder`. What can't be told counts as held.
+fn held(p: cn.app.platform.data_profiles.Profile, folder: str) -> bool needs { std.sys.Fs } {
+    try {
+        let got = std.sys.Fs.try_lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder))?
+        if move got is .Some(lock) {
+            lock.release()
+            false
+        } else {
+            true
+        }
+    } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
+}
+
+/// Deletes what this application stored for `name`: never the default profile, the open one (`open` is
+/// its folder), one a window holds, or anything which is not a plain folder.
+pub fn remove_profile(p: cn.app.platform.data_profiles.Profile, name: str, open: str) -> Removal needs { std.sys.Fs } {
+    let parsed = try cn.webview.parse_profile_name(name)
+    if !(move parsed is .Ok(key) && key == name) { return .Failed }
+    let folder = folder_of(p, name)
+    if name == cn.webview.DEFAULT_PROFILE_KEY || folder == "default" || folder == open { return .Failed }
+    try {
+        let dir = cn.app.platform.join(p.data_dir, folder)
+        if !(std.sys.Fs.lstat(p.data_dir)?.kind is .Dir && std.sys.Fs.lstat(dir)?.kind is .Dir) { return .Failed }
+        let got = std.sys.Fs.try_lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder))?
+        let .Some(lock) = move got else { return .InUse }
+        defer lock.release()
+        // Links inside are removed, never followed.
+        std.sys.Fs.remove_tree(dir)?
+        // A deleted profile is not what the next launch opens.
+        let choices = p.choices_dir()
+        let key = cn.app.platform.data_profiles.choice_key(p.config_identity, p.os)
+        if cn.app.platform.data_profiles.remembered(cn.app.platform.data_profiles.read_choices(choices) ?? "", key) == .Some(name.clone()) {
+            let _ = cn.app.platform.data_profiles.write_choice(choices, key, "")
+        }
+        .Removed
+    } catch { _ => .Failed }
+}

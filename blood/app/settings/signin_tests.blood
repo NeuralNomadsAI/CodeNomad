@@ -1,0 +1,15 @@
+namespace cn.app.settings
+
+test "a pairing link goes instead of the password, and neither stays in the form" {
+    let f = SignIn { id: "srv-1", url: "https://host:9899" }
+    assert f.edit(.Password { text: "pw" }) is .None
+    assert f.edit(.Pairing { text: " https://host:9899/#pair " }) is .None
+    let first = f.edit(.Submit)
+    assert first is .Some(a) && a.login is .None && a.pairing == .Some("https://host:9899/#pair")
+    assert f.password.is_empty() && f.pairing.is_empty()
+    assert f.edit(.Submit) is .None
+    f.busy = false
+    assert f.edit(.Password { text: "pw" }) is .None
+    let second = f.edit(.Submit)
+    assert second is .Some(a) && a.pairing is .None && a.login == .Some(("codenomad", "pw"))
+}

@@ -10,6 +10,8 @@ pub struct Profiles {
     pub names: Vec<str>
     /// The environment chose it: nothing can be chosen here.
     pub pinned: bool
+    /// Those a window holds.
+    pub busy: Vec<str> = []
 }
 
 pub struct State {
@@ -23,6 +25,8 @@ pub struct State {
     pub creating: bool = false
     pub name: str = ""
     pub invalid: bool = false
+    /// The profile whose removal is asked for.
+    pub confirm: str = ""
 }
 
 pub enum Msg {
@@ -37,6 +41,10 @@ pub enum Msg {
     Create
     Choose { name: str }
     Done { said: Option<(str, bool)> }
+    AskRemove { name: str }
+    Keep
+    Remove
+    Restart
 }
 
 pub enum Job {
@@ -44,6 +52,7 @@ pub enum Job {
     Restore { store: cn.app.platform.storage.Store, on: bool }
     Clear { store: cn.app.platform.storage.Store }
     Choose { name: str }
+    Remove { store: cn.app.platform.storage.Store, name: str }
 }
 
 priv fn read(cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
@@ -95,6 +104,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             run(mut s, .Choose { name }, mut fx)
         }
         .Choose { name } => run(mut s, .Choose { name }, mut fx)
+        .AskRemove { name } => s.confirm = name
+        .Keep => s.confirm = ""
+        .Remove => if cx.store is .Some(store) && !s.confirm.is_empty() {
+            let name = std.mem.replace(mut s.confirm, "")
+            run(mut s, .Remove { store: store.clone(), name }, mut fx)
+        }
+        .Restart => fx.act(.Relaunch)
     }
 }
 
@@ -118,7 +134,8 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         cn.app.settings.button(mut v, t, "button", t.tr("settings.appearance.startup.clear.action"), .Plain, !s.busy, .Clear)
     }
     if s.said is .Some(said) {
-        if said.1 { cn.app.settings.problem(mut v, t, "said", t.tr(said.0)) } else { cn.app.settings.note(mut v, t, "said", t.tr(said.0)) }
+        let text = t.fill(said.0, [("count", "1")])
+        if said.1 { cn.app.settings.problem(mut v, t, "said", text) } else { cn.app.settings.note(mut v, t, "said", text) }
     }
     if s.profiles is .Some(p) { profiles(s, p, t, mut v) }
 }
@@ -131,9 +148,34 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
         cn.app.settings.note(mut v, t, "next", t.tr("settings.appearance.startup.profiles.nextLaunch"))
         for name in p.names {
             let label = profile_label(t, name)
-            let mark = if name == p.current { " (${t.tr("settings.appearance.startup.profiles.open")})" } else { "" }
+            let open = name == p.current
+            let used = p.busy.contains(name)
+            let mark = if open { " (${t.tr("settings.appearance.startup.profiles.open")})" }
+                else if used { " · ${t.tr("settings.appearance.startup.otherProfiles.status.inUse")}" }
+                else { "" }
             cn.theme.list_row(mut v, t, name, "$label$mark", cn.theme.RowLook { selected: name == p.next }, .Choose { name: name.clone() }) { mut v =>
                 cn.theme.row_text(mut v, t, "$label$mark", "")
+            }
+            if !open && name != cn.webview.DEFAULT_PROFILE_KEY {
+                v.row("delete-$name", ui.Box { justify: .End }) { mut v =>
+                    let remove = t.fill("settings.appearance.startup.profiles.delete", [("name", label.clone())])
+                    cn.app.settings.button(mut v, t, "button", remove, .Plain, !s.busy && !used, .AskRemove { name: name.clone() })
+                }
+            }
+        }
+        if !s.confirm.is_empty() {
+            let title = t.fill("settings.appearance.startup.profiles.confirmTitle", [("name", profile_label(t, s.confirm))])
+            cn.app.settings.note(mut v, t, "confirm-title", title)
+            cn.app.settings.note(mut v, t, "confirm-note", t.tr("settings.appearance.startup.otherProfiles.confirmNote"))
+            v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                cn.app.settings.button(mut v, t, "keep", t.tr("settings.appearance.startup.profiles.cancel"), .Plain, !s.busy, .Keep)
+                cn.app.settings.button(mut v, t, "remove", t.tr("settings.appearance.startup.profiles.confirmAction"), .Danger, !s.busy, .Remove)
+            }
+        }
+        if !p.pinned && p.next != p.current {
+            let label = t.fill("settings.appearance.startup.profiles.restart", [("name", profile_label(t, p.next))])
+            v.row("restart", ui.Box {}) { mut v =>
+                cn.app.settings.button(mut v, t, "button", label, .Plain, !s.busy, .Restart)
             }
         }
         if p.pinned {
@@ -152,12 +194,6 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
             }
         }
     }
-}
-
-/// The profile folder of `name` under this configuration.
-priv fn folder_of(p: cn.app.platform.data_profiles.Profile, name: str) -> str {
-    let s = cn.webview.profile_scope(name, p.config_identity, p.default_identity)
-    if s.scoped { s.scope_name } else { "default" }
 }
 
 /// The profile this launch chose for its next one, and the folders this configuration has.
@@ -183,7 +219,24 @@ priv fn read_profiles(store: cn.app.platform.storage.Store) -> Option<Profiles> 
         }
     }
     if !names.contains(next.key) { names.push(next.key.clone()) }
-    .Some(Profiles { current, next: next.key.clone(), names, pinned: next.pinned })
+    let busy: Vec<str> = []
+    for name in names {
+        let folder = folder_of(next, name)
+        if folder != open && held(next, folder) {
+            busy.push(name.clone())
+        }
+    }
+    .Some(Profiles { current, next: next.key.clone(), names, pinned: next.pinned, busy })
+}
+
+priv fn remove(store: cn.app.platform.storage.Store, name: str) -> Option<(str, bool)> needs { std.sys.Env, std.sys.Fs } {
+    let failed: Option<(str, bool)> = .Some(("settings.appearance.startup.otherProfiles.deleteError", true))
+    let .Some(home) = cn.app.platform.data_profiles.home_directory() else { return failed }
+    let launch = cn.app.platform.data_profiles.Launch.read(home, home)
+    let first = cn.app.platform.data_profiles.select(launch, "") catch { _ => return failed }
+    if remove_profile(first, name, cn.app.link.tail(store.dir).to_owned()) is .Removed {
+        .Some(("settings.appearance.startup.otherProfiles.result.success.one", false))
+    } else { failed }
 }
 
 priv fn choose(name: str) -> Option<(str, bool)> needs { std.sys.Env, std.sys.Fs } {
@@ -216,5 +269,6 @@ pub fn work(move job: Job, _b: cn.client.Backend, tell: |move Msg| -> ()) needs 
             })
         }
         .Choose { name } => tell(.Done { said: choose(name) })
+        .Remove { store, name } => tell(.Done { said: remove(store, name) })
     }
 }

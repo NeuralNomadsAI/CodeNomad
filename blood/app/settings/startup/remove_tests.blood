@@ -1,0 +1,30 @@
+namespace cn.app.settings.startup
+
+fn profile(root: str) -> cn.app.platform.data_profiles.Profile needs { std.sys.Fs } fails { cn.webview.InvalidProfile } {
+    let launch = cn.app.platform.data_profiles.Launch { home: root.clone(), cwd: root.clone(), os: std.os.target(), app_data: "$root/app", local_data: "$root/local" }
+    cn.app.platform.data_profiles.select(launch, "")?
+}
+
+fn folder(p: cn.app.platform.data_profiles.Profile, name: str) -> str { cn.app.platform.join(p.data_dir, folder_of(p, name)) }
+
+test "only a closed profile which is neither the default nor the open one is deleted, and it stops being the next" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-profile")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let p = profile(dir.path())?
+        for name in ["stable", "open", "work", "held"] { std.sys.Fs.make_dir_all(cn.app.platform.join(folder(p, name), "sub"))? }
+        let window = std.sys.Fs.lock_path(cn.app.platform.data_profiles.window_lock(p.data_dir, folder_of(p, "held")), .Shared)?
+        defer window.release()
+        let key = cn.app.platform.data_profiles.choice_key(p.config_identity, p.os)
+        assert cn.app.platform.data_profiles.write_choice(p.choices_dir(), key, "work")
+        let open = folder_of(p, "open")
+        for (name, outcome) in [
+            ("stable", Removal.Failed), ("open", .Failed), ("held", .InUse), ("../work", .Failed), ("missing", .Failed), ("work", .Removed),
+        ] {
+            assert remove_profile(p, name, open) == outcome
+        }
+        for name in ["stable", "open", "held"] { assert std.sys.Fs.exists(folder(p, name))? }
+        assert !std.sys.Fs.exists(folder(p, "work"))?
+        assert cn.app.platform.data_profiles.remembered(cn.app.platform.data_profiles.read_choices(p.choices_dir()) ?? "", key) is .None
+    }
+}
