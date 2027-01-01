@@ -282,7 +282,7 @@ priv fn pairing(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<C
             .Slack => "pair $code"
         }
         status_box(mut v, t, "code", "connecting", tr(t, key(k, "pairing.active")), command, true, { mut _v => }, { mut _v => })
-        if k == .Telegram && username_ok(s.bot) && cn.app.settings.remote.qr_encode("https://t.me/${s.bot}?start=$code") is .Some(qr) {
+        if k == .Telegram && username_ok(s.bot) && cn.qr.encode("https://t.me/${s.bot}?start=$code") is .Some(qr) {
             cn.app.settings.remote.qr_draw(mut v, "qr", tr(t, key(k, "pairing.qrAlt")), qr, 4.0)
         }
         v.row("copy-row", ui.Box { gap: 8.0 }) { mut v =>

@@ -54,7 +54,7 @@ priv fn Mutation.confirmed(m: Mutation, status: cn.client.settings.remote.Status
 pub struct Link {
     pub pairing: cn.client.settings.remote.Pairing
     pub direct: bool
-    pub qr: Option<Qr>
+    pub qr: Option<cn.qr.Qr>
 }
 
 pub struct State {
@@ -230,7 +230,7 @@ priv fn set_link(mut s: State, move pairing: cn.client.settings.remote.Pairing, 
         s.error = .Some(.Key(STATE_ERROR))
         return
     }
-    let qr = qr_encode(pairing.url)
+    let qr = cn.qr.encode(pairing.url)
     s.link = .Some(Link { pairing, direct, qr })
     fx.after(ttl_ms.to_i64(), .Expire { gen: s.link_gen })
 }

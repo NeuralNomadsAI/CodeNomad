@@ -124,7 +124,10 @@ pub fn start_at_launch(app: cn.server.App, config: str, usual: str) needs { cn.s
                 say(cn.server.pair.hint(config, usual))
             } else {
                 let link = std.json.Value.parse(link_json(app, url)?) ?? cn.server.settings.obj()
-                say("Remote Control pairing link (expires ${cn.server.settings.text_of(link, "expiresAt") ?? ""}):\n${cn.server.settings.text_of(link, "url") ?? ""}")
+                match try cn.server.pair.printed(link, cn.server.pair.pair_command(config, usual)) {
+                    .Ok(text) => say(text),
+                    .Err(e) => std.sys.Stdio.eprintln("Remote Control startup: ${e.text}"),
+                }
             }
         } catch {
             StartError.Disabled => std.sys.Stdio.eprintln("Remote Control startup: $DISABLED"),

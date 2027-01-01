@@ -11,25 +11,33 @@ pub fn command(config: str, usual: str, what: cn.server.host.Pairing, terminal: 
     let again = pair_command(config, usual)
     let answer = asked(std.path.parent(config) ?? "", what, terminal, again)?
     match what {
-        .Pair { .. } | .Invite { .. } => {
-            let url = cn.server.settings.text_of(answer, "url") ?? fail said("Missing pairing link")
-            let until = cn.server.settings.text_of(answer, "expiresAt") ?? fail said("Missing pairing expiry")
-            let direct = cn.server.settings.text_of(answer, "channel") == .Some("direct")
-            let out = "${if direct { "Direct HTTPS" } else { "Remote Control" }} pairing link (expires $until):\n$url"
-            let others = answer.get("otherOrigins") ?? std.json.Value.Null
-            if others.len() > 0 { out.push("\nOther direct HTTPS addresses:") }
-            for i in 0..others.len() {
-                let origin = (others.at(i) ?? continue).as_str() ?? continue
-                out.push(if origin.contains("[") { "\n  $again --address '$origin'" } else { "\n  $again --address $origin" })
-            }
-            out
-        },
+        .Pair { .. } | .Invite { .. } => printed(answer, again)?,
         .Invites => std.json.encode_pretty(answer),
         .Revoke { .. } => {
             let left = (answer.get("revokedDevices") ?? fail said("Missing revoked device count")).as_u64() ?? fail said("Missing revoked device count")
             "Invitation revoked. Devices revoked: $left."
         },
     }
+}
+
+/// A link as the terminal shows it: its address, its QR code, then the other addresses.
+pub fn printed(answer: std.json.Value, again: str) -> str fails { Said } {
+    let url = cn.server.settings.text_of(answer, "url") ?? fail said("Missing pairing link")
+    let until = cn.server.settings.text_of(answer, "expiresAt") ?? fail said("Missing pairing expiry")
+    let direct = cn.server.settings.text_of(answer, "channel") == .Some("direct")
+    let out = "${if direct { "Direct HTTPS" } else { "Remote Control" }} pairing link (expires $until):\n$url"
+    // Black modules on white, whatever the terminal's theme.
+    match cn.qr.encode(url) {
+        .Some(qr) => out.push("\n\u{1b}[30;107m${qr.text()}\u{1b}[0m"),
+        .None => out.push("\nCould not render the pairing QR code"),
+    }
+    let others = answer.get("otherOrigins") ?? std.json.Value.Null
+    if others.len() > 0 { out.push("\nOther direct HTTPS addresses:") }
+    for i in 0..others.len() {
+        let origin = (others.at(i) ?? continue).as_str() ?? continue
+        out.push(if origin.contains("[") { "\n  $again --address '$origin'" } else { "\n  $again --address $origin" })
+    }
+    out
 }
 
 fn pair_command(config: str, usual: str) -> str {

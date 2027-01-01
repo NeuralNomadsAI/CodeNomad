@@ -1,0 +1,374 @@
+/// QR code of a pairing link: byte mode, versions 1 to 10, error correction M, and L for the longest.
+namespace cn.qr
+
+pub struct Qr {
+    pub side: u64
+    /// Row by row; true is dark.
+    pub modules: Vec<bool>
+}
+
+@derive(Copy)
+priv struct Spec { version: u64, ec_format: u64, data: u64, ec: u64, g1: u64, d1: u64, g2: u64, d2: u64 }
+
+priv fn spec(i: u64) -> Spec {
+    let row: (u64, u64, u64, u64, u64, u64, u64, u64) = match i {
+        0 => (1, 0, 16, 10, 1, 16, 0, 0)
+        1 => (2, 0, 28, 16, 1, 28, 0, 0)
+        2 => (3, 0, 44, 26, 1, 44, 0, 0)
+        3 => (4, 0, 64, 18, 2, 32, 0, 0)
+        4 => (5, 0, 86, 24, 2, 43, 0, 0)
+        5 => (6, 0, 108, 16, 4, 27, 0, 0)
+        6 => (7, 0, 124, 18, 4, 31, 0, 0)
+        7 => (8, 0, 154, 22, 2, 38, 2, 39)
+        8 => (9, 0, 182, 22, 3, 36, 2, 37)
+        9 => (10, 0, 216, 26, 4, 43, 1, 44)
+        _ => (10, 1, 274, 18, 2, 68, 2, 69)
+    }
+    Spec { version: row.0, ec_format: row.1, data: row.2, ec: row.3, g1: row.4, d1: row.5, g2: row.6, d2: row.7 }
+}
+
+priv fn push_bits(mut out: Vec<bool>, value: u64, count: u64) {
+    for i in 0..count { out.push((value >> (count - 1 - i)) & 1 != 0) }
+}
+
+priv fn data_codewords(text: str, s: Spec) -> Vec<u64> {
+    let bits: Vec<bool> = []
+    push_bits(mut bits, 4, 4)
+    push_bits(mut bits, text.len(), if s.version <= 9 { 8 } else { 16 })
+    for i in 0..text.len() { push_bits(mut bits, text.byte(i).to_u64(), 8) }
+    push_bits(mut bits, 0, std.num.min<u64>(s.data * 8 - bits.len(), 4))
+    while bits.len() % 8 != 0 { bits.push(false) }
+    let words: Vec<u64> = []
+    for w in 0..bits.len() / 8 {
+        let byte = 0u64
+        for b in 0..8 { byte = (byte << 1) | (if bits[w * 8 + b] { 1u64 } else { 0u64 }) }
+        words.push(byte)
+    }
+    let pad = 0xECu64
+    while words.len() < s.data {
+        words.push(pad)
+        pad = if pad == 0xEC { 0x11 } else { 0xEC }
+    }
+    words
+}
+
+/// Product in GF(256) modulo x^8 + x^4 + x^3 + x^2 + 1.
+priv fn gf_mul(a: u64, b: u64) -> u64 {
+    let x = a
+    let y = b
+    let acc = 0u64
+    for _ in 0..8 {
+        if y & 1 != 0 { acc = acc ^ x }
+        let carry = x & 0x80 != 0
+        x = (x << 1) & 0xFF
+        if carry { x = x ^ 0x1D }
+        y = y >> 1
+    }
+    acc
+}
+
+priv fn generator(degree: u64) -> Vec<u64> {
+    let c: Vec<u64> = []
+    for i in 0..degree { c.push(if i == degree - 1 { 1 } else { 0 }) }
+    let root = 1u64
+    for _ in 0..degree {
+        for j in 0..degree {
+            c[j] = gf_mul(c[j], root)
+            if j + 1 < degree { c[j] = c[j] ^ c[j + 1] }
+        }
+        root = gf_mul(root, 2)
+    }
+    c
+}
+
+priv fn remainder(data: [u64], g: [u64]) -> Vec<u64> {
+    let n = g.len()
+    let rem: Vec<u64> = []
+    for _ in 0..n { rem.push(0) }
+    for byte in data {
+        let factor = byte ^ rem[0]
+        for i in 0..n - 1 { rem[i] = rem[i + 1] }
+        rem[n - 1] = 0
+        for i in 0..n { rem[i] = rem[i] ^ gf_mul(g[i], factor) }
+    }
+    rem
+}
+
+/// The data blocks and their correction words, interleaved.
+priv fn interleaved(data: [u64], s: Spec) -> Vec<u64> {
+    let g = generator(s.ec)
+    let blocks = s.g1 + s.g2
+    let starts: Vec<u64> = []
+    let lens: Vec<u64> = []
+    let ecs: Vec<Vec<u64>> = []
+    let offset = 0u64
+    for b in 0..blocks {
+        let len = if b < s.g1 { s.d1 } else { s.d2 }
+        let block: Vec<u64> = []
+        for i in 0..len { block.push(data[offset + i]) }
+        ecs.push(remainder(block, g))
+        starts.push(offset)
+        lens.push(len)
+        offset += len
+    }
+    let out: Vec<u64> = []
+    for i in 0..std.num.max<u64>(s.d1, s.d2) {
+        for b in 0..blocks { if i < lens[b] { out.push(data[starts[b] + i]) } }
+    }
+    for i in 0..s.ec {
+        for b in 0..blocks { out.push(ecs[b][i]) }
+    }
+    out
+}
+
+/// The modules under construction, and which of them carry no data.
+priv struct Grid { side: u64, dark: Vec<bool>, function: Vec<bool> }
+
+priv fn Grid.set(mut g: Grid, r: u64, c: u64, dark: bool) {
+    let i = r * g.side + c
+    g.dark[i] = dark
+    g.function[i] = true
+}
+
+priv fn distance(a: i64, b: i64) -> i64 {
+    let x = if a < 0 { 0 - a } else { a }
+    let y = if b < 0 { 0 - b } else { b }
+    if x > y { x } else { y }
+}
+
+/// A finder pattern and its light separator, whose top left corner is at (`top`, `left`).
+priv fn Grid.finder(mut g: Grid, top: u64, left: u64) {
+    let side = g.side.to_i64()
+    for i in 0..9u64 {
+        for j in 0..9u64 {
+            let dr = i.to_i64() - 1
+            let dc = j.to_i64() - 1
+            let r = top.to_i64() + dr
+            let c = left.to_i64() + dc
+            if r < 0 || c < 0 || r >= side || c >= side { continue }
+            let d = distance(dr - 3, dc - 3)
+            g.set(r.to_u64(), c.to_u64(), dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 && d != 2 && d <= 3)
+        }
+    }
+}
+
+priv fn Grid.functions(mut g: Grid, version: u64) {
+    let side = g.side
+    for i in 0..side {
+        g.set(6, i, i % 2 == 0)
+        g.set(i, 6, i % 2 == 0)
+    }
+    g.finder(0, 0)
+    g.finder(0, side - 7)
+    g.finder(side - 7, 0)
+    let centers: Vec<u64> = []
+    if version >= 2 {
+        centers.push(6)
+        if version >= 7 { centers.push(6 + (side - 13) / 2) }
+        centers.push(side - 7)
+    }
+    let n = centers.len()
+    for ri in 0..n {
+        for ci in 0..n {
+            if (ri == 0 && ci == 0) || (ri == 0 && ci == n - 1) || (ri == n - 1 && ci == 0) { continue }
+            for i in 0..5u64 {
+                for j in 0..5u64 {
+                    g.set(centers[ri] + i - 2, centers[ci] + j - 2, distance(i.to_i64() - 2, j.to_i64() - 2) != 1)
+                }
+            }
+        }
+    }
+    // Room for the format bits, the dark module and, from version 7, the version bits.
+    for i in 0..9u64 {
+        if i != 6 {
+            g.set(8, i, false)
+            g.set(i, 8, false)
+        }
+    }
+    for i in 0..8u64 {
+        g.set(8, side - 1 - i, false)
+        g.set(side - 1 - i, 8, false)
+    }
+    g.set(side - 8, 8, true)
+    if version >= 7 {
+        for i in 0..18u64 {
+            g.set(side - 11 + i % 3, i / 3, false)
+            g.set(i / 3, side - 11 + i % 3, false)
+        }
+    }
+}
+
+/// Lays the codewords in the free modules, in two-column zigzags from the right.
+priv fn Grid.data(mut g: Grid, words: [u64]) {
+    let side = g.side
+    let bit = 0u64
+    let total = words.len() * 8
+    let col = side - 1
+    let upward = true
+    while col > 0 {
+        if col == 6 { col -= 1 }
+        for step in 0..side {
+            let r = if upward { side - 1 - step } else { step }
+            for dx in 0..2u64 {
+                let i = r * side + col - dx
+                if g.function[i] { continue }
+                g.dark[i] = bit < total && (words[bit / 8] >> (7 - bit % 8)) & 1 != 0
+                bit += 1
+            }
+        }
+        upward = !upward
+        if col < 2 { break }
+        col -= 2
+    }
+}
+
+priv fn masked(mask: u64, r: u64, c: u64) -> bool {
+    match mask {
+        0 => (r + c) % 2 == 0
+        1 => r % 2 == 0
+        2 => c % 3 == 0
+        3 => (r + c) % 3 == 0
+        4 => (r / 2 + c / 3) % 2 == 0
+        5 => (r * c) % 2 + (r * c) % 3 == 0
+        6 => ((r * c) % 2 + (r * c) % 3) % 2 == 0
+        _ => ((r + c) % 2 + (r * c) % 3) % 2 == 0
+    }
+}
+
+/// `data` followed by its BCH remainder by `poly`, of degree `degree`.
+priv fn bch(data: u64, poly: u64, degree: u64) -> u64 {
+    let top = if degree == 10 { 15u64 } else { 18u64 }
+    let rem = data << degree
+    for i in 0..top - degree {
+        let bit = top - 1 - i
+        if (rem >> bit) & 1 != 0 { rem = rem ^ (poly << (bit - degree)) }
+    }
+    (data << degree) | rem
+}
+
+priv fn bit_at(bits: u64, i: u64) -> bool { (bits >> (14 - i)) & 1 != 0 }
+
+priv fn write_format(mut m: Vec<bool>, side: u64, ec_format: u64, mask: u64) {
+    let bits = bch((ec_format << 3) | mask, 0x537, 10) ^ 0x5412
+    for i in 0..6u64 { m[8 * side + i] = bit_at(bits, i) }
+    m[8 * side + 7] = bit_at(bits, 6)
+    m[8 * side + 8] = bit_at(bits, 7)
+    m[7 * side + 8] = bit_at(bits, 8)
+    for i in 9..15u64 { m[(14 - i) * side + 8] = bit_at(bits, i) }
+    for i in 0..7u64 { m[(side - 1 - i) * side + 8] = bit_at(bits, i) }
+    for i in 7..15u64 { m[8 * side + side + i - 15] = bit_at(bits, i) }
+}
+
+priv fn write_version(mut m: Vec<bool>, side: u64, version: u64) {
+    let bits = bch(version, 0x1F25, 12)
+    for i in 0..18u64 {
+        let dark = (bits >> i) & 1 != 0
+        let a = side - 11 + i % 3
+        let b = i / 3
+        m[a * side + b] = dark
+        m[b * side + a] = dark
+    }
+}
+
+/// The `n`th module of row or column `line`.
+priv fn along(m: [bool], side: u64, row: bool, line: u64, n: u64) -> bool {
+    if row { m[line * side + n] } else { m[n * side + line] }
+}
+
+priv fn penalty(m: [bool], side: u64) -> u64 {
+    let total = 0u64
+    for row in [true, false] {
+        for line in 0..side {
+            // Runs of five or more, and finder look-alikes with four light modules on a side.
+            let run = 1u64
+            let window = 0u64
+            for n in 0..side {
+                let dark = along(m, side, row, line, n)
+                if n > 0 {
+                    if dark == along(m, side, row, line, n - 1) {
+                        run += 1
+                        if run == 5 { total += 3 } else if run > 5 { total += 1 }
+                    } else {
+                        run = 1
+                    }
+                }
+                window = ((window << 1) | (if dark { 1u64 } else { 0u64 })) & 0x7FF
+                if n >= 10 && (window == 0x5D0 || window == 0x05D) { total += 40 }
+            }
+        }
+    }
+    for r in 0..side - 1 {
+        for c in 0..side - 1 {
+            let v = m[r * side + c]
+            if v == m[r * side + c + 1] && v == m[(r + 1) * side + c] && v == m[(r + 1) * side + c + 1] { total += 3 }
+        }
+    }
+    let dark = 0u64
+    for x in m { if x { dark += 1 } }
+    let percent = dark * 100 / m.len()
+    let off = if percent > 50 { percent - 50 } else { 50 - percent }
+    total + off / 5 * 10
+}
+
+/// `.None` when `text` is too long for version 10.
+pub fn encode(text: str) -> Option<Qr> {
+    let found: Option<Spec> = .None
+    for i in 0..11u64 {
+        let s = spec(i)
+        if text.len() <= (s.data * 8 - 4 - (if s.version <= 9 { 8u64 } else { 16u64 })) / 8 {
+            found = .Some(s)
+            break
+        }
+    }
+    let .Some(s) = found else { return .None }
+    let words = interleaved(data_codewords(text, s), s)
+    let side = s.version * 4 + 17
+    let g = Grid { side, dark: [], function: [] }
+    for _ in 0..side * side {
+        g.dark.push(false)
+        g.function.push(false)
+    }
+    g.functions(s.version)
+    g.data(words)
+    let best: Vec<bool> = []
+    let lowest = 0u64
+    for mask in 0..8u64 {
+        let m: Vec<bool> = []
+        for r in 0..side {
+            for c in 0..side {
+                let i = r * side + c
+                m.push(g.dark[i] != (!g.function[i] && masked(mask, r, c)))
+            }
+        }
+        write_format(mut m, side, s.ec_format, mask)
+        if s.version >= 7 { write_version(mut m, side, s.version) }
+        let score = penalty(m, side)
+        if mask == 0 || score < lowest {
+            lowest = score
+            best = m
+        }
+    }
+    .Some(Qr { side, modules: best })
+}
+
+/// The code for a terminal, two rows of modules a line, with its margin of four. Dark modules are
+/// drawn: show it black on white.
+pub fn Qr.text(qr: Qr) -> str {
+    let out = ""
+    let y = 0u64
+    while y < qr.side + 8 {
+        if y > 0 { out.push("\n") }
+        for x in 0..qr.side + 8 {
+            let top = qr.dark(y, x)
+            let bottom = qr.dark(y + 1, x)
+            out.push(if top && bottom { "█" } else if top { "▀" } else if bottom { "▄" } else { " " })
+        }
+        y += 2
+    }
+    out
+}
+
+/// Whether the module at (`y`, `x`), counted with the margin, is dark.
+priv fn Qr.dark(qr: Qr, y: u64, x: u64) -> bool {
+    y >= 4 && x >= 4 && y - 4 < qr.side && x - 4 < qr.side && qr.modules[(y - 4) * qr.side + x - 4]
+}

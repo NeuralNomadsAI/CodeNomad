@@ -368,7 +368,7 @@ priv fn remote(mut r: cn.app.testing.Rig) {
         url: "https://codenomad-sample.opentunnel.xyz/remote-pair#sample-pairing-code-0001", expires_at_rfc3339: "2026-01-01T12:05:00Z",
         id: .None, expires_at: std.time.Timestamp { ns: 0 },
     }
-    let qr = cn.app.settings.remote.qr_encode(link.url)
+    let qr = cn.qr.encode(link.url)
     r.app.own.settings.pages.remote = cn.app.settings.remote.State {
         online: true, shown: true, verified: true, devices_verified: true,
         status: .Some(status),

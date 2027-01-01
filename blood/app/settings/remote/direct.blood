@@ -26,7 +26,7 @@ pub struct Direct {
     pub password_error: Option<Text> = .None
     pub show_other: bool = false
     /// The addresses whose QR code is shown.
-    pub qrs: Vec<(str, Qr)> = []
+    pub qrs: Vec<(str, cn.qr.Qr)> = []
 }
 
 pub enum DirectMsg {
@@ -221,7 +221,7 @@ pub fn update_direct(mut d: Direct, epoch: u64, move msg: DirectMsg, mut fx: cn.
         .ToggleQr { url } => {
             if d.qrs.find_index({ q => q.0 == url }) is .Some(_) {
                 d.qrs.retain { q => q.0 != url }
-            } else if qr_encode(url) is .Some(qr) {
+            } else if cn.qr.encode(url) is .Some(qr) {
                 d.qrs.push((url, qr))
             }
         }

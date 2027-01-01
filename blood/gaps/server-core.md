@@ -1,6 +1,6 @@
 - One task per connection caps each listener at 110 connections (`std.tasks.PoolTasks` allows about 254 tasks), against 1,024 HTTPS connections in Rust, of which 64 anonymous per address and 96 in all (128 there). A reactor would lift it, but `http`'s cannot upgrade WebSockets over TLS.
 - `--upgrade`, `--remove-login-entry` and `/api/server/update` answer that they are not ported: there is no Blood server archive to install yet.
-- `codenomad pair` prints the link without a QR code: the generator is in the application (`app/settings/remote/qr.blood`), which the server cannot use. Unblocked by moving it to a package of its own. The command does not check the Windows owner of the registration it reads.
+- `codenomad pair` does not check the Windows owner of the registration it reads.
 - `/api/meta` lists only the capabilities whose routes work.
 - The computer stays awake for the setting only: `App.wake.observe` awaits the event stream. On Linux, an inhibitor that dies is not taken again before the next need.
 - `App.last_tabs` is never filled: the OpenCode proxy calls `set` when a message leaves a tab.

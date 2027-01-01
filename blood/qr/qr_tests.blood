@@ -1,4 +1,4 @@
-namespace cn.app.settings.remote
+namespace cn.qr
 
 priv fn checksum(q: Qr) -> u64 {
     let h = 0u64
@@ -17,7 +17,7 @@ test "the QR code matches the Rust encoder from version 2 to the long fallback" 
         ("https://codenomad.example.test/remote-pair?code=$tail", 57, 842103440),
     ]
     for row in table {
-        let .Some(q) = qr_encode(row.0) else {
+        let .Some(q) = encode(row.0) else {
             assert false
             return
         }
@@ -26,5 +26,24 @@ test "the QR code matches the Rust encoder from version 2 to the long fallback" 
     }
     let long = ""
     for _ in 0..300 { long = "${long}a" }
-    assert qr_encode(long) is .None
+    assert encode(long) is .None
+}
+
+test "the terminal code shows every module inside a light margin" {
+    let .Some(q) = encode("https://cn.test/p") else {
+        assert false
+        return
+    }
+    let lines = q.text().split("\n")
+    assert lines.len() == (q.side + 9) / 2
+    for y in 0..lines.len() * 2 {
+        let x = 0u64
+        for c in lines[y / 2].chars() {
+            let shown = if y % 2 == 0 { c == '▀' || c == '█' } else { c == '▄' || c == '█' }
+            let inside = y >= 4 && x >= 4 && y - 4 < q.side && x - 4 < q.side
+            assert shown == (inside && q.modules[(y - 4) * q.side + x - 4])
+            x += 1
+        }
+        assert x == q.side + 8
+    }
 }

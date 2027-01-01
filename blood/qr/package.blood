@@ -1,0 +1,5 @@
+/// QR codes of pairing links, for the Settings page and the command line.
+Package {
+    name: "cn.qr"
+    caps: []
+}
