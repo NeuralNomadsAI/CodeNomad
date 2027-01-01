@@ -12,7 +12,8 @@ Package {
         symbols: ["cn_js_*"]
         common: Link {
             c_sources: ["native.c", "vendor/quickjs-amalgam.c"]
-            c_flags: ["-std=gnu23", "-O2", "-w", "-D_GNU_SOURCE"]
+            // `__INTRIN_H`: clang knows the intrinsics QuickJS uses, and the inline assembly of intrin.h turns the test cache off, as does ``-w``.
+            c_flags: ["-std=gnu23", "-O2", "-Wno-everything", "-D_GNU_SOURCE", "-D__INTRIN_H"]
         }
         linux: Link { ld_flags: ["-pthread"], libs: ["m"] }
     }

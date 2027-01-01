@@ -8,7 +8,7 @@ Package {
         common: Link {
             c_sources: ["native.c", "vendor/sqlite3.c"]
             c_flags: [
-                "-std=c17", "-O2", "-w",
+                "-std=c17", "-O2", "-Wno-everything",
                 "-DSQLITE_CORE", "-DSQLITE_THREADSAFE=1", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1",
                 "-DSQLITE_ENABLE_API_ARMOR", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_STAT4",
                 "-DSQLITE_ENABLE_DBSTAT_VTAB", "-DSQLITE_OMIT_LOAD_EXTENSION",
