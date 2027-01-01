@@ -35,7 +35,8 @@ pub enum Msg {
     Clear
     Help
     Disclose
-    New
+    /// `field` is the name field about to appear, which takes the focus.
+    New { field: ui.Id }
     Cancel
     Name { text: str }
     Create
@@ -74,7 +75,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Help => s.help = !s.help
         .Disclose => s.open = !s.open
-        .New => s.creating = true
+        .New { field } => {
+            s.creating = true
+            fx.focus(field)
+        }
         .Cancel => {
             s.creating = false
             s.name = ""
@@ -191,8 +195,9 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
                 cn.app.settings.button(mut v, t, "cancel", t.tr("settings.appearance.startup.profiles.cancel"), .Plain, true, .Cancel)
             }
         } else {
+            let field = v.scope_id().child("name-box").child("name")
             v.row("actions", ui.Box {}) { mut v =>
-                cn.app.settings.button(mut v, t, "new", t.tr("settings.appearance.startup.profiles.new"), .Plain, !s.busy, .New)
+                cn.app.settings.button(mut v, t, "new", t.tr("settings.appearance.startup.profiles.new"), .Plain, !s.busy, .New { field })
             }
         }
     }
