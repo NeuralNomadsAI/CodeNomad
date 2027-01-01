@@ -10,7 +10,7 @@ enum Kind {
     /// outlives the app.
     #[cfg(any(target_os = "macos", mobile))]
     Tagged(String),
-    /// Dropping revokes its click; Windows and Web also close it.
+    /// Dropping revokes its click; Windows, Linux and Web also close it.
     #[cfg(not(any(target_os = "macos", mobile)))]
     Shown(super::Presented),
     #[cfg(test)]

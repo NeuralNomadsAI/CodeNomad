@@ -18,15 +18,40 @@ const RETAINED: usize = 128;
 type Action = Box<dyn FnOnce(Option<String>) + Send>;
 type WeakAction = Weak<Mutex<Option<Action>>>;
 
-pub(crate) struct Presented(Arc<Mutex<Option<Action>>>);
+pub(crate) struct Presented {
+    action: Option<Arc<Mutex<Option<Action>>>>,
+    #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
+    close: Option<(u64, tokio::sync::mpsc::UnboundedSender<u64>)>,
+}
 
 impl Presented {
     fn new(action: impl FnOnce(Option<String>) + Send + 'static) -> Self {
-        Self(Arc::new(Mutex::new(Some(Box::new(action)))))
+        Self {
+            action: Some(Arc::new(Mutex::new(Some(Box::new(action))))),
+            #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
+            close: None,
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
+    fn close_on_drop(&mut self, key: u64, close: tokio::sync::mpsc::UnboundedSender<u64>) {
+        self.close = Some((key, close));
     }
 
     fn route(&self) -> WeakAction {
-        Arc::downgrade(&self.0)
+        self.action.as_ref().map_or_else(Weak::new, Arc::downgrade)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
+impl Drop for Presented {
+    fn drop(&mut self) {
+        // Release the strong action before signaling close so an in-flight Notify sees the drop
+        // even if it finishes before Close is dequeued.
+        drop(self.action.take());
+        if let Some((key, close)) = self.close.take() {
+            let _ = close.send(key);
+        }
     }
 }
 
