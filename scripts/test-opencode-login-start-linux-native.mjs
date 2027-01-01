@@ -353,6 +353,33 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
       await proof()
     })
 
+    // A-3: toggling the entry off and back on re-installs it (write, daemon-reload,
+    // enable, reset-failed) without starting it: the re-installed unit stays enabled and
+    // inactive, and the cleared failure memory lets the start below begin cleanly. The
+    // running daemon is stopped first, so the re-install cannot strand it holding the port.
+    await cleanup.mutate(async () => {
+      await verifyManagerEnvironment()
+      await verifyOwnedUnit()
+      assert.equal((await show()).ActiveState, "active", "the A-1 revival left the login unit running")
+      daemon = await proof()
+      await stopAttested(daemon)
+      await stopped(daemon.restarts)
+      assert.equal(await route(false), "off")
+      await verifyAbsentUnit()
+      assert.equal(await route(true), "on")
+      state.proof = await unitProof()
+      assert.equal(state.proof?.digest, state.plannedUnit, "the re-installed unit must match the planned digest")
+      await verifyLocalProfilePath(receipt, true)
+      await writeLoginReceipt(receipt, state)
+      await verifyPlannedFile()
+      const task = await show()
+      assert.equal(task.UnitFileState, "enabled", "re-installing must enable the unit")
+      assert.equal(task.ActiveState, "inactive", "re-installing must not start the unit")
+      assert.equal(task.MainPID, "0", "no daemon may run under the re-installed unit")
+      assert.ok((await lstat(link)).isSymbolicLink(), "the default target must link to the re-installed unit")
+      await verifyWantsLink()
+    })
+
     await cleanup.mutate(() => unitMutation(["start", name]))
     daemon = await proof()
     await cleanup.mutate(async () => {

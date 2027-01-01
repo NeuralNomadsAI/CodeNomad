@@ -13,6 +13,8 @@ struct CountingOwner {
     installed_calls: AtomicUsize,
     installs: AtomicUsize,
     removes: AtomicUsize,
+    resets: AtomicUsize,
+    revives: AtomicUsize,
 }
 
 impl CountingOwner {
@@ -27,6 +29,8 @@ impl CountingOwner {
             installed_calls: AtomicUsize::new(0),
             installs: AtomicUsize::new(0),
             removes: AtomicUsize::new(0),
+            resets: AtomicUsize::new(0),
+            revives: AtomicUsize::new(0),
         }
     }
 }
@@ -53,6 +57,16 @@ impl LoginOwner for CountingOwner {
         *self.target.lock().unwrap() = None;
         self.installed.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    async fn reset_failed(&self) -> Result<(), Failure> {
+        self.resets.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn revive_failed(&self) -> Result<LoginUnitRevival, Failure> {
+        self.revives.fetch_add(1, Ordering::SeqCst);
+        Ok(LoginUnitRevival::Started)
     }
 }
 
@@ -515,4 +529,33 @@ async fn boot_revival_never_touches_the_host_login_unit_in_tests() {
     let data = crate::shared::test_dir("login-start-boot-revive");
     revive_login_entries(&Arc::new(fixture_app(&data))).await;
     let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn boot_revival_routes_reset_to_the_server_and_revival_to_the_legacy_entry() {
+    // 1. Server owner only: the boot hook clears its remembered failure and never starts,
+    //    reinstalls or removes it (this process is the server; the unit starts on the next boot).
+    let server = CountingOwner::new(true);
+    revive_login_entries_with(Some(&server), None::<&CountingOwner>).await;
+    assert_eq!(server.resets.load(Ordering::SeqCst), 1);
+    assert_eq!(server.revives.load(Ordering::SeqCst), 0);
+    assert_eq!(server.installs.load(Ordering::SeqCst), 0);
+    assert_eq!(server.removes.load(Ordering::SeqCst), 0);
+
+    // 2. Server plus a surviving legacy entry: the server's unit is only reset, while the
+    //    legacy entry is revived outright (its owner's revive_failed resets and starts it).
+    let server = CountingOwner::new(true);
+    let legacy = CountingOwner::new(true);
+    revive_login_entries_with(Some(&server), Some(&legacy)).await;
+    assert_eq!(server.resets.load(Ordering::SeqCst), 1);
+    assert_eq!(server.revives.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.resets.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.revives.load(Ordering::SeqCst), 1);
+
+    // 3. No server owner (an absent folder or test/bench isolation): nothing is touched,
+    //    not even a surviving legacy entry.
+    let legacy = CountingOwner::new(true);
+    revive_login_entries_with(None::<&CountingOwner>, Some(&legacy)).await;
+    assert_eq!(legacy.resets.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.revives.load(Ordering::SeqCst), 0);
 }
