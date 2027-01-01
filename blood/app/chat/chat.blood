@@ -23,6 +23,8 @@ pub struct State {
     all: bool = true
     filter: Filter = Filter {}
     pub cards: cn.app.chat.tools.State = cn.app.chat.tools.State {}
+    /// The reader opened or closed something in a card, whose top then stays.
+    acted: bool = false
     /// The items after those of the messages.
     tail: u64 = 0
     /// What is being done to a message or a waiting prompt.
@@ -128,6 +130,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             tick(mut s, t, mut fx)
         }
         .Tool { msg } => {
+            if !(msg is .Pane { .. }) && !(msg is .Drag { .. }) { s.acted = true }
             // A group shows or leaves out its calls.
             if msg is .Open { .. } { s.remade = true }
             match move cn.app.chat.tools.update(mut s.cards, p, move msg) {
@@ -425,6 +428,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
         s.held = s.items[s.held_at].key.clone()
     }
     if fit_cards(mut s, cx, t, host, room) { size = true }
+    if !size { s.acted = false }
     if size || lost(s, t) || near(s, t) is .Some(_) { .Some(.Laid) } else { .None }
 }
 
@@ -469,11 +473,19 @@ priv fn measure(mut s: State, rect: |ui.Id| -> Option<ui.Rect>) -> bool {
         let name: view str = match s.items[r].show { .Tool { .. } => "card", .Group => "group", .Answers => "answers", _ => continue }
         let .Some(card) = rect(pages.index(r).child("tool").child("call").child(name)) else { continue }
         if card.h <= 0.0 || card.h == s.items[r].tall { continue }
-
+        // A card that starts above the view and ends in it grows upwards when nobody touched it: what is
+        // read under it stays. One wholly above the anchor of the list moves nothing by itself.
+        let was = s.doc.pages[r].height()
+        let top = ui.engine.points(s.doc.list.rows.top(r)) - s.doc.offset()
+        let upwards = !s.acted && !s.doc.follow && s.goal is .None && s.doc.list.anchor.row == r && top < 0.0 && top + was <= s.doc.view_h
         s.items[r].tall = card.h
         s.doc.pages[r].pad = room_of(s.items[r], true)
         s.doc.pages[r].touch()
         let _ = s.doc.list.resize(r, s.doc.pages[r].height())
+        if upwards {
+            let _ = s.doc.list.scroll_by(s.doc.pages[r].height() - was)
+            if s.held_at == r { s.held = "" }
+        }
         changed = true
     }
     changed

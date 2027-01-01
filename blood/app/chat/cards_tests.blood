@@ -1,0 +1,90 @@
+namespace cn.app.chat.tests
+
+fn lines(n: u64) -> str {
+    let out = ""
+    for k in 0..n { out.push("line $k of the output\n") }
+    out
+}
+
+fn shell(i: u64, status: str, printed: u64) -> cn.client.Message {
+    let tool = cn.client.content.Tool { id: "call_$i", name: "shell", status: status.clone(), input: std.json.Value.parse(r#"{"command":"make"}"#) catch { _ => std.json.Value.Null } }
+    if status == "completed" { tool.output = lines(printed) } else { tool.metadata = std.json.Value.parse("{\"output\":\"${lines(printed).replace("\n", "\\n")}\"}") catch { _ => std.json.Value.Null } }
+    cn.client.Message { id: "msg_$i", role: "assistant", body: "", completed: status == "completed", usage: .None, parts: [.Tool(tool)] }
+}
+
+/// Sixty messages, every tenth a command; `msg_31` printed `printed` lines and runs on.
+fn commands(printed: u64) -> cn.app.state.Reading {
+    let rows = thread(0, 60)
+    for i in [11u64, 21, 41, 51] { rows[i] = shell(i, "completed", 40) }
+    rows[31] = shell(31, "running", printed)
+    cn.app.state.Reading { page: cn.client.history.Page { rows } }
+}
+
+/// The height a card has in the last picture, and that of its page.
+fn heights(r: cn.app.testing.Rig, key: str) -> (f32, f32) {
+    let s: view cn.app.chat.State = r.tab().chat
+    let i = s.items.find_index({ x => x.key == key }) ?? 0
+    let card = r.scene.rect_of(cn.app.chat.lane().child("doc").child("pages").index(i).child("tool").child("call").child("card"))
+    (if card is .Some(c) { c.h } else { 0.0 }, s.doc.pages[i].height())
+}
+
+fn show_card(mut r: cn.app.testing.Rig, message: str) needs { ui.WindowHost } {
+    tell(mut r, .Show { target: cn.app.Target { message: message.clone(), block: .Tool } })
+}
+
+test "a card takes the height of its text, and grows with it" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        put(mut r, commands(3))
+        show_card(mut r, "msg_31")
+        let (card, page) = heights(r, "msg_31/p0")
+        // Header, folded input, output head and three lines with the command.
+        assert card > 140.0 && std.f32.abs(page - card - 1.0) < 0.1
+        put(mut r, commands(12))
+        let (more, grown) = heights(r, "msg_31/p0")
+        assert more > card + 150.0 && std.f32.abs(grown - more - 1.0) < 0.1
+    }
+}
+
+test "a card that grows or is folded does not move what is read" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        put(mut r, commands(3))
+        show_card(mut r, "msg_31")
+        // The running card is under the top of the view: its header stays, and so does what is above.
+        wheel(mut r, -200.0)
+        let (key, y) = top(r)
+        let header = place(r, "msg_31/p0")
+        put(mut r, commands(12))
+        assert place(r, key) == y && place(r, "msg_31/p0") == header
+        tell(mut r, .Tool { msg: .Open { key: "msg_31/call_31", open: false } })
+        assert place(r, "msg_31/p0") == header
+        tell(mut r, .Tool { msg: .Open { key: "msg_31/call_31", open: true } })
+        assert place(r, "msg_31/p0") == header
+        // It is above the view: what is read stays.
+        wheel(mut r, 700.0)
+        let (key, y) = top(r)
+        put(mut r, commands(30))
+        assert place(r, key) == y
+    }
+}
+
+test "scrolling up onto a card never drawn moves what is read by the wheel alone" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        put(mut r, commands(3))
+        show_card(mut r, "msg_31")
+        // Land 10 points into the card of `msg_21`, far above and never measured.
+        let next = "msg_22"
+        let (d, y) = (place(r, "msg_21/p0") + 10.0, place(r, next))
+        assert d < -600.0
+        wheel(mut r, d)
+        assert std.f32.abs(place(r, next) - y + d) < 0.5
+    }
+}
