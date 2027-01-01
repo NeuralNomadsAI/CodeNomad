@@ -844,3 +844,20 @@ fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_w
         "expected camera bar aligned right: x={t_cam_x}"
     );
 }
+
+#[test]
+fn mermaid_svg_renders_flowchart_with_subgraph_and_rejects_invalid_or_oversized_input() {
+    let source = "flowchart TD\n    n0([\"Root\"])\n    subgraph n1[\"Sub\"]\n        n2[\"Task\"]\n    end\n    n0 -.-> n2\n";
+    let svg = mermaid_svg(source).expect("valid flowchart should render to SVG");
+    assert!(svg.contains("<svg"), "missing <svg> start: {svg}");
+    assert!(svg.contains("</svg>"), "missing </svg> end: {svg}");
+
+    assert_eq!(mermaid_svg(""), Err(MermaidSvgError::Failed));
+    assert_eq!(mermaid_svg("kanban\n  todo"), Err(MermaidSvgError::Failed));
+
+    let mut oversized = String::from("flowchart TD\n");
+    for i in 0..501 {
+        oversized.push_str(&format!("    a{i} --> b{i}\n"));
+    }
+    assert_eq!(mermaid_svg(&oversized), Err(MermaidSvgError::TooLarge));
+}

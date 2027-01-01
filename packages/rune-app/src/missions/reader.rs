@@ -125,6 +125,7 @@ impl Reader {
         if !graph {
             self.workflow.cancel_flights();
             self.workflow.step_edit.cancel();
+            self.workflow.export.reset();
         }
     }
 

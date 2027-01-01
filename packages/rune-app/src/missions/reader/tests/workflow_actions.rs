@@ -427,3 +427,101 @@ fn workflow_drawer_sends_coordinator_instruction_without_leaking_chat_directory(
         assert!(rt.state.reader.workflow.ask.input.text.is_empty());
     });
 }
+
+#[test]
+fn workflow_header_copies_mermaid_matching_active_loop_mode() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.workspace = "project".into();
+        let (wake_tx, _) = bounded(16);
+        let wake: Wake = Arc::new(move || {
+            let _ = wake_tx.try_send(());
+        });
+        let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
+
+        let r1 = serde_json::from_value(json!({
+            "id": "tsk_r1",
+            "key": "r1",
+            "title": "Review round 1",
+            "role": "reviewer",
+            "status": "completed",
+            "stage": "review",
+            "round": 1,
+            "blockedBy": [],
+            "order": 0,
+            "createdAt": 1,
+            "updatedAt": 1,
+            "dependents": 1,
+            "reportCount": 0,
+            "outstandingExecution": false
+        }))
+        .unwrap();
+        let r2 = serde_json::from_value(json!({
+            "id": "tsk_r2",
+            "key": "r2",
+            "title": "Review round 2",
+            "role": "reviewer",
+            "status": "ready",
+            "stage": "review",
+            "round": 2,
+            "blockedBy": ["r1"],
+            "order": 1,
+            "createdAt": 1,
+            "updatedAt": 2,
+            "dependents": 0,
+            "reportCount": 0,
+            "outstandingExecution": false
+        }))
+        .unwrap();
+        panel.detail.observe("msn_1", 5);
+        panel.detail.snapshot = Some(header_with("msn_1", 5, json!({}), vec![r1, r2]));
+        panel.selected = Some("msn_1".into());
+        panel.reader.open_overview("msn_1".into());
+
+        let mut rt = runtime(panel);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.frame(0.0);
+
+        click_node(&mut rt, "mission-reader-mode-1");
+        rt.update(|p, tx| {
+            crate::strings::with_locale("en", || {
+                p.sync_workflow_now();
+                p.reader.workflow.graph_mut().fit_graph(tx);
+            });
+        });
+        crate::strings::with_locale("en", || {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        });
+
+        click_node(&mut rt, "workflow-export-mermaid");
+        assert!(rt.find("workflow-export-notice").is_some());
+        let collapsed = clipboard.text().map(|s| s.to_string()).unwrap_or_default();
+        assert!(
+            collapsed.starts_with("flowchart TD\n"),
+            "unexpected collapsed Mermaid:\n{collapsed}"
+        );
+        assert!(collapsed.contains("#1 Review round 1"));
+
+        click_node(&mut rt, "mission-workflow-loop-mode-1");
+        rt.update(|p, tx| {
+            crate::strings::with_locale("en", || {
+                p.sync_workflow_now();
+                p.reader.workflow.graph_mut().fit_graph(tx);
+            });
+        });
+        crate::strings::with_locale("en", || {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        });
+        click_node(&mut rt, "workflow-export-mermaid");
+        let expanded = clipboard.text().map(|s| s.to_string()).unwrap_or_default();
+        assert!(expanded.starts_with("flowchart TD\n"));
+        assert_ne!(collapsed, expanded);
+        assert!(expanded.contains("Review round 2"));
+    });
+}

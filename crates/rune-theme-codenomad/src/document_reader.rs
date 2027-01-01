@@ -18,7 +18,8 @@ pub use details::DetailsState;
 pub use markdown_view::{code_copy, code_header, code_wrap, markdown, markdown_image_sources};
 pub(crate) use mermaid_view::{MERMAID_MAX_ITEMS, fit_diagram};
 pub use mermaid_view::{
-    MermaidFallback, mermaid, mermaid_fallback, mermaid_frame, streaming_mermaid,
+    MermaidFallback, MermaidSvgError, mermaid, mermaid_fallback, mermaid_frame, mermaid_svg,
+    mermaid_web_ready_generation, streaming_mermaid,
 };
 pub use source_code::{
     SearchHighlights, hold_source, source, source_font, source_view, source_width,
