@@ -354,7 +354,7 @@ pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) ne
         .State { job } => cn.app.state.work(move job, b, { move m => tell(.In { tab, msg: .State { msg: m } }) })
         .Link { job } => cn.app.link.work(move job, live, { move m => tell(.In { tab, msg: .Link { msg: m } }) })
         .Launcher { job } => cn.app.launcher.work(move job, b, { move m => tell(.In { tab, msg: .Launcher { msg: m } }) })
-        .Settings { job } => cn.app.settings.work(move job, b, { move m => tell(.In { tab, msg: .Settings { msg: m } }) })
+        .Settings { job } => cn.app.settings.work(move job, b, live, { move m => tell(.In { tab, msg: .Settings { msg: m } }) })
         .Status { job } => cn.app.status.work(move job, b, { move m => tell(.In { tab, msg: .Status { msg: m } }) })
         .Notifications { job } => cn.app.notifications.work(move job, b, { move m => tell(.In { tab, msg: .Notifications { msg: m } }) })
         .Sidebar { job } => cn.app.sidebar.work(move job, b, { move m => tell(.In { tab, msg: .Sidebar { msg: m } }) })

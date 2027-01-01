@@ -58,7 +58,7 @@ pub fn follow(b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Not
     defer live.forget(id)
     let notices = Notices.new()
     let failures = 0u32
-    let _ = live.connect(id, b)
+    while !std.tasks.scope_cancelled() && live.connect(id, b) is .None { live.wait(id, 1000) }
     while !std.tasks.scope_cancelled() {
         let news = false
         let ended = false

@@ -79,3 +79,14 @@ test "the first notification choice writes the whole table, so the older flags k
     let next = cn.app.settings.notifications.route_patch(saved, .Files, .History, false)
     assert next == doc(r#"{"notificationRouting":{"files":{"history":false}}}"#)
 }
+
+test "once connected the windows follow the server's preferences, and read what it says changed" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.tell(0, .Link { msg: .Stream { up: false } })
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Stream { up: true } })
+    assert r.app.work.any({ w => w.job is .Settings { job: .Store { job: .Follow } } })
+    r.app.work.clear()
+    r.tell(0, .Settings { msg: .Store { msg: .Noticed { config: false, state: true } } })
+    assert r.app.work.len() == 1 && r.app.work[0].job is .Settings { job: .Store { job: .Read { owner: .State, .. } } }
+}

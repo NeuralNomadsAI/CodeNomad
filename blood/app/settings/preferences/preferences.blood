@@ -25,9 +25,12 @@ pub enum Msg {
     Saved { owner: cn.client.settings.Owner, doc: std.json.Value }
     Failed { owner: cn.client.settings.Owner }
     Retry
+    /// What the server's stream says to read again.
+    Noticed { config: bool, state: bool }
 }
 
 pub enum Job {
+    Follow
     Read { owner: cn.client.settings.Owner, read: u64 }
     Write { owner: cn.client.settings.Owner, patch: std.json.Value }
 }
@@ -120,13 +123,19 @@ priv fn change(mut d: Doc, owner: cn.client.settings.Owner, move msg: Msg, mut f
             requeue(mut d)
             send(mut d, owner, mut fx)
         }
+        .Noticed { .. } => ()
     }
 }
 
 pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    if msg is .Noticed { config, state } {
+        if config { read(mut s.config, .Config, mut fx) }
+        if state { read(mut s.state, .State, mut fx) }
+        return
+    }
     let owner: Option<cn.client.settings.Owner> = match msg {
         .Patch { owner, .. } | .Loaded { owner, .. } | .Saved { owner, .. } | .Failed { owner } => .Some(owner)
-        .Retry => .None
+        .Retry | .Noticed { .. } => .None
     }
     match owner {
         .Some(o) => if o == .State { change(mut s.state, o, move msg, mut fx) } else { change(mut s.config, o, move msg, mut fx) }
@@ -171,20 +180,16 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             doc.push("settings", cx.prefs.clone())
             s.config.saved = doc.finish()
         }
-        .Online => {
-            if s.config.sent is .Some(_) { read(mut s.config, .Config, mut fx) }
-            read(mut s.state, .State, mut fx)
-        }
-        .Server { topic, .. } => {
-            if topic == "storage.configChanged" { read(mut s.config, .Config, mut fx) }
-            if topic == "storage.stateChanged" { read(mut s.state, .State, mut fx) }
-        }
+        // It asks for both documents when its stream opens, then after each change, gap or reconnection.
+        .Online => fx.follow("prefs", .Follow)
+        .Offline => fx.leave("prefs")
         _ => ()
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, std.tasks.Tasks } {
     match move job {
+        .Follow => cn.client.settings.watch.follow(b, live, { move n => if n.config || n.state { tell(.Noticed { config: n.config, state: n.state }) } })
         .Read { owner, read } => try {
             let doc = cn.client.ask_json(b, cn.client.get(owner.read_url(b.base)).max(owner.document_limit()))?
             tell(.Loaded { owner, read, doc })

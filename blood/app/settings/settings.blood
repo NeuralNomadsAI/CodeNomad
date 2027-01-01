@@ -10,7 +10,7 @@
 ///     pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>)
 ///     pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>)
 ///     pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>)
-///     pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { .. }
+///     pub fn work(move job: Job, b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { .. }
 ///
 /// Then add it to `pages.blood`: one entry or arm in each block there, and its `Section`. A section with no page
 /// is not listed. A page is told `Online` each time it comes on screen (read there), and hears events only while
@@ -208,9 +208,10 @@ priv fn store(mut s: State, cx: cn.app.Cx, move msg: cn.app.settings.preferences
 }
 
 priv fn keep(mut out: cn.app.Fx<Msg, Job>, move fx: cn.app.Fx<cn.app.settings.preferences.Msg, cn.app.settings.preferences.Job>) {
-    let cn.app.Fx { cmds, jobs, acts } = move fx
+    let cn.app.Fx { cmds, jobs, long, acts } = move fx
     cmds.drain { move e => out.cmds.push(e.map { move m => Msg.Store { msg: m } }) }
     for job in move jobs { out.jobs.push(.Store { job }) }
+    for (key, job) in move long { out.long.push((key, .Store { job })) }
     out.acts.append_move(move acts)
 }
 
@@ -301,7 +302,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     popup_aimed(s, cx, name, mut v)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+pub fn work(move job: Job, b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     match move job {
         .Page { job } => work_page(move job, b, { move m => tell(.Page { msg: m }) })
         .Aimed { page, turn, on, job } => {
@@ -310,6 +311,6 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         }
         .Target { job } => work_target(move job, b, tell)
         .WatchDevices => work_devices(b, tell)
-        .Store { job } => cn.app.settings.preferences.work(move job, b, { move m => tell(.Store { msg: m }) })
+        .Store { job } => cn.app.settings.preferences.work(move job, b, live, { move m => tell(.Store { msg: m }) })
     }
 }

@@ -1,2 +1,1 @@
-- `cn.client.settings.watch.follow` reads the preferences stream and opens it anew after a loss; no window runs it yet.
 - Markdown pictures: AVIF and SVG are refused, `image` decodes neither.
