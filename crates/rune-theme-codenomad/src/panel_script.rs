@@ -115,6 +115,19 @@ pub fn field<S: 'static>(
         .build(&crate::field_kit(layout::dark()))
 }
 
+/// Wraps a script's scrollable viewport (`scrollX`, `scrollY`, or `ui.virtualList`) with the
+/// shared overlay scrollbars in the active palette.
+pub fn scroll_wrap(viewport: El, axes: (bool, bool), dark: bool) -> El {
+    use rune_kit::ScrollBar;
+    let style = layout::scroll_bar_style_for(dark);
+    match axes {
+        (true, true) => viewport.scroll_bars_xy_styled(style, style.horizontal()),
+        (false, true) => viewport.scroll_bar_styled(style),
+        (true, false) => viewport.scroll_bar_styled(style.horizontal()),
+        (false, false) => viewport,
+    }
+}
+
 /// A script's colour role (`fill = "surface"`, `color = "muted"`) in the active palette.
 pub fn color(role: &str, dark: bool) -> Option<Color> {
     let token = match role {

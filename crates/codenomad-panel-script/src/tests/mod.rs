@@ -541,6 +541,121 @@ fn viewport_dispatches_drag_wheel_and_normalized_click() {
 }
 
 #[test]
+fn scrollable_script_containers_attach_scrollbars_and_dispatch_on_scroll() {
+    let src = r#"
+        const ui = require("@rune/ui");
+        const events = [];
+        module.exports = {
+            events() {
+                return events.join("|");
+            },
+            render() {
+                const tall = [];
+                const wide = [];
+                for (let i = 0; i < 6; i += 1) {
+                    tall.push(ui.box({ key: `y-${i}`, w: 120, h: 40 }, [ui.text(`y-${i}`)]));
+                    wide.push(ui.box({ key: `x-${i}`, w: 60, h: 40 }, [ui.text(`x-${i}`)]));
+                }
+                return ui.col({ w: 200, h: 480 }, [
+                    ui.col({ key: "plain", w: 120, h: 20 }, [ui.text("plain-item")]),
+                    ui.col({
+                        key: "list-y",
+                        w: 120,
+                        h: 60,
+                        scrollY: true,
+                        onScroll(e) { events.push(`y:${Math.round(e.y)}`); },
+                    }, tall),
+                    ui.row({
+                        key: "list-x",
+                        w: 120,
+                        h: 40,
+                        scrollX: true,
+                        onScroll(e) { events.push(`x:${Math.round(e.x)}`); },
+                    }, wide),
+                    ui.box({
+                        key: "list-xy",
+                        w: 120,
+                        h: 60,
+                        scrollX: true,
+                        scrollY: true,
+                        onScroll(e) { events.push(`xy:${Math.round(e.x)},${Math.round(e.y)}`); },
+                    }, [ui.box({ w: 300, h: 240 }, [ui.text("xy-item")])]),
+                    ui.virtualList({
+                        key: "vlist",
+                        w: 120,
+                        h: 60,
+                        count: 12,
+                        estimatedRowHeight: 24,
+                        renderRow(i) {
+                            return ui.box({ w: 120, h: 24 }, [ui.text(`v-${i}`)]);
+                        },
+                        onScroll(e) { events.push(`v:${Math.round(e.y)}`); },
+                    }),
+                ]);
+            },
+        };
+    "#;
+    let p = Panel::new::<Panel>(
+        "scroll-wrap",
+        Sources::single(src),
+        &[Permission::SessionContext],
+        Context::default(),
+        Rc::new(Lent::default()),
+    );
+    assert!(p.script().error().is_none(), "{:?}", p.script().error());
+    let mut rt = Runtime::new(
+        p,
+        |panel: &Panel, cx: &mut Cx<Panel>| panel.script().view(cx),
+        (200.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+    rt.frame(0.0);
+    let a11y = rt.accessibility_json().to_string();
+    for expected in ["plain-item", "y-0", "x-0", "xy-item", "v-0"] {
+        assert!(a11y.contains(expected), "missing {expected} in {a11y}");
+    }
+    let paths: Vec<_> = rt.elements().iter().map(|el| el.path.clone()).collect();
+    for suffix in [
+        "/list-y-scroll-area/scroll-bar",
+        "/list-x-scroll-area/scroll-bar",
+        "/list-xy-scroll-area/scroll-bar",
+        "/list-xy-scroll-area/scroll-bar-x",
+        "/vlist-scroll-area/scroll-bar",
+    ] {
+        assert!(
+            paths.iter().any(|p| p.ends_with(suffix)),
+            "missing scrollbar {suffix} in {paths:?}"
+        );
+    }
+    assert!(
+        !paths.iter().any(|p| p.ends_with("/plain-scroll-area")),
+        "non-scrollable container should not be wrapped: {paths:?}"
+    );
+    rt.update(|_, tx| {
+        tx.scroll_to_y("list-y", 40.0);
+        tx.scroll_to_x("list-x", 60.0);
+        tx.scroll_to_x("list-xy", 30.0);
+        tx.scroll_to_y("list-xy", 20.0);
+        tx.scroll_to_y("vlist", 48.0);
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let log = text(&rt, "events");
+    assert!(log.contains("y:40"), "expected y scroll event: {log}");
+    assert!(log.contains("x:60"), "expected x scroll event: {log}");
+    assert!(log.contains("xy:30,20"), "expected xy scroll event: {log}");
+    assert!(log.contains("v:48"), "expected vlist scroll event: {log}");
+    let _ = rt.state.script().render_uncached::<Panel>("render", false);
+    assert!(
+        rt.state.script().error().is_none(),
+        "{:?}",
+        rt.state.script().error()
+    );
+}
+
+#[test]
 fn a_permitted_call_reaches_the_application_and_answers_the_script() {
     let lent = Rc::new(Lent::default());
     let mut rt = panel(
