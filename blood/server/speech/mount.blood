@@ -1,6 +1,15 @@
-// What `dispatch` calls: `route` for the REST routes and dictation, `live_route` for voice calls, which also
+// What `dispatch` calls: `serve` for the REST routes and dictation, `live_route` for voice calls, which also
 // need Direct and its host.
 namespace cn.server.speech
+
+pub fn serve(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.path.starts_with("/api/speech/") { return false }
+    let taken = false
+    // A provider of the user's own may be on this computer or network, over plain HTTP, as with the Rust server.
+    let reach = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    provide { SpeechHost.Served(app), http.Client.Reactor(reach) } { taken = route(app, app.speech, mut ex)? }
+    taken
+}
 
 priv fn refusal(failure: cn.server.direct.Failure) -> cn.server.fs_util.Refusal {
     cn.server.fs_util.refusal(failure.status.to_u16(), failure.message)
@@ -20,26 +29,18 @@ priv fn parsed(mut ex: cn.server.Ex, status: u16, code: str, message: str) needs
 priv fn body(mut ex: cn.server.Ex) -> Option<std.json.Value> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let raw = ex.body(MAX_BODY_BYTES)?
     if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
-    let header = ex.header("content-type")
-    let media = (header.clone() ?? "").lower()
-    let kind = media[0..media.find(";") ?? media.len()].trim()
-    if header.is_none() && raw.is_empty() { return .Some(std.json.object().finish()) }
-    if kind == "text/plain" { return .Some(.Null) }
-    if kind != "application/json" {
-        parsed(mut ex, 415, "FST_ERR_CTP_INVALID_MEDIA_TYPE", "Unsupported Media Type")
-        return .None
-    }
-    if raw.is_empty() {
-        parsed(mut ex, 400, "FST_ERR_CTP_EMPTY_JSON_BODY", "Body cannot be empty when content-type is set to 'application/json'")
-        return .None
-    }
-    let view = raw.view_of()
-    let from: u64 = if view.len() >= 3 && view[0] == 0xEF && view[1] == 0xBB && view[2] == 0xBF { 3 } else { 0 }
     try {
-        .Some(std.json.Value.parse_bytes(view[from..view.len()])?)
+        match move cn.server.settings.parse_body(ex.header("content-type"), raw)? {
+            .Absent => .Some(std.json.object().finish()),
+            .Json(value) => .Some(value),
+            .Text(_) => .Some(.Null),
+        }
     } catch {
-        std.json.Bad { .. } => {
-            parsed(mut ex, 400, "FST_ERR_CTP_INVALID_JSON_BODY", "Body is not valid JSON but content-type is set to 'application/json'")
+        cn.server.fs_util.Refusal { status, message, .. } => {
+            let code = if status == 415 { "FST_ERR_CTP_INVALID_MEDIA_TYPE" }
+                else if message.starts_with("Body cannot be empty") { "FST_ERR_CTP_EMPTY_JSON_BODY" }
+                else { "FST_ERR_CTP_INVALID_JSON_BODY" }
+            parsed(mut ex, status, code, message)
             Option<std.json.Value>.None
         }
     }

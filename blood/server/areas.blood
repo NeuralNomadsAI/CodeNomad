@@ -26,6 +26,7 @@ pub struct App {
     /// `observe` each event of OpenCode's stream, `forget` when it is lost.
     pub wake: host.Wake
     pub pair: cn.server.pair.Desk
+    pub speech: cn.server.speech.Gateway
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
@@ -46,11 +47,13 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         git: cn.server.git_exec.Git.new(launch.env.clone()),
         worktrees: cn.server.worktrees.Inventory.new(),
         settings: cn.server.settings.Settings.new(cn.server.settings.Location.resolve(
-            if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root)),
+            if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root),
+            cn.server.speech.speech_env(launch.env, std.os.windows())),
         extensions: cn.server.extensions.Jobs.new(),
         last_tabs: LastTabs.new(),
         wake: host.Wake.new(),
         pair: cn.server.pair.Desk.new(),
+        speech: cn.server.speech.Gateway.new(),
     }
 }
 
@@ -76,7 +79,9 @@ pub fn App.close(move app: App) {
         wake,
         pair,
         extensions,
+        speech,
     } = move app
+    cn.server.speech.Gateway.close(move speech)
     cn.server.git_exec.Git.close(move git)
     cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
@@ -118,12 +123,14 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if settings.route(app, mut ex)? { return true }
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
+    if speech.serve(app, mut ex)? { return true }
     false
 }
 
 /// What this server can do, as `/api/meta` lists it. An area adds its own once its routes work.
 pub fn capabilities() -> Vec<str> {
     let all: Vec<str> = []
+    all.push("speech")
     all.push("server-shutdown")
     all
 }

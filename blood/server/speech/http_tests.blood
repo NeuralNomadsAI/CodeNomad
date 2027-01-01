@@ -1,0 +1,72 @@
+// The speech routes through the server's whole request path: gate, settings on disk, and a provider over HTTP.
+namespace cn.server
+
+priv fn vendor(mut ex: Ex) needs { Machine } {
+    let _ = ex.body(1_000_000) catch { fs_util.Refusal { .. } => return }
+    if ex.path == "/v1/audio/transcriptions" { ex.json(200, "{\"text\":\"Salut\"}") } else { ex.send(200, "audio/mpeg", "ID3-fake") }
+}
+
+test "speech routes read the saved provider and answer as the Rust server does" {
+    provide { Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-speech")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let far = listen_local(0)?
+        defer std.sys.Net.close_quiet(move far)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(far)?}/v1"
+        std.sys.Fs.write_atomic(std.path.join(temp.path(), "config.yaml"), std.bytes.of_str("{\"server\":{\"speech\":{\"sttProvider\":\"local\",\"ttsProvider\":\"local\"},\"soundProviders\":{\"local\":{\"baseUrl\":\"$base\",\"apiKey\":\"sk-local\",\"sttModel\":\"whisper-1\",\"ttsModel\":\"tts-1\"}}}}"))?
+        let app = App.new(.{ port: 9898, data: temp.path(), env: [("OPENAI_API_KEY", "sk-env")] })
+        defer app.close()
+        let json: [(str, str); 1] = [("content-type", "application/json")]
+
+        let shown = call(app, "GET", "/api/speech/capabilities", [], "")
+        assert shown.status == 200 && shown.body.contains("\"sttModel\":\"whisper-1\"") && shown.body.contains("\"key\":\"environment\"")
+        assert !shown.body.contains("sk-local") && !shown.body.contains("sk-env")
+        assert ask(app, "GET", "/api/speech/capabilities", [], "").status == 401
+
+        let rows: Vec<(str, str, str, u16, str)> = [
+            ("GET", "/api/speech/conversation/engine", "", 404, ""),
+            ("PATCH", "/api/speech/conversation/engine", "{\"engine\":\"classic\"}", 404, ""),
+            ("PATCH", "/api/speech/conversation/engine", "{\"engine\":\"x\"}", 400, "Invalid conversation engine"),
+            ("PUT", "/api/speech/conversation/consent", "{\"engine\":\"gemini-live\",\"version\":2}", 404, ""),
+            ("POST", "/api/speech/transcribe", "{}", 400, "Failed to transcribe audio"),
+            ("POST", "/api/speech/transcribe", "", 400, "FST_ERR_CTP_EMPTY_JSON_BODY"),
+            ("POST", "/api/speech/transcribe", "{\"__proto__\":1}", 400, "FST_ERR_CTP_INVALID_JSON_BODY"),
+            ("POST", "/api/speech/synthesize/stream", "{\"text\":\" \"}", 400, "Failed to stream synthesized audio"),
+        ]
+        for row in rows {
+            let got = call(app, row.0, row.1, json, row.2)
+            assert got.status == row.3 && got.body.contains(row.4)
+        }
+        assert call(app, "POST", "/api/speech/transcribe", [("content-type", "text/xml")], "<a/>").status == 415
+
+        scope {
+            let answering = fork {
+                for _ in 0..2u64 { once(app, far, { app, mut ex => vendor(mut ex) }) }
+            }
+            let heard = call(app, "POST", "/api/speech/transcribe", json, "{\"audioBase64\":\"AQID\",\"mimeType\":\"audio/webm\"}")
+            assert heard.status == 200 && heard.body.contains("\"text\":\"Salut\"")
+            let spoken = call(app, "POST", "/api/speech/synthesize/stream", json, "{\"text\":\"Salut\"}")
+            assert spoken.status == 200 && spoken.header("content-type") == "audio/mpeg" && spoken.header("cache-control") == "no-store"
+            assert spoken.body.contains("ID3-fake")
+            answering.join_ok()
+        }
+    }
+}
+
+test "the desktop saves its voice engine and consent under its profile" {
+    provide { Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-profile")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let config = std.path.join(temp.path(), "config.yaml")
+        let identity = if std.os.windows() { std.text.ascii_lower_str(config.replace("/", "\\")) } else { config.clone() }
+        let app = App.new(.{ port: 9898, data: temp.path(), env: [("CODENOMAD_PROFILE_CONFIG_IDENTITY", identity)] })
+        defer app.close()
+        let json: [(str, str); 1] = [("content-type", "application/json")]
+        assert call(app, "GET", "/api/speech/conversation/engine", [], "").body == "{\"engine\":\"classic\"}"
+        assert call(app, "PATCH", "/api/speech/conversation/engine", json, "{\"engine\":\"gemini-live\"}").status == 200
+        assert call(app, "PUT", "/api/speech/conversation/consent", json, "{\"engine\":\"gemini-live\",\"version\":2}").status == 204
+        assert call(app, "GET", "/api/speech/conversation/engine", [], "").body == "{\"engine\":\"gemini-live\"}"
+        let shown = call(app, "GET", "/api/speech/capabilities", [], "").body
+        assert shown.contains("\"desktopLiveVoiceConsent\":{\"gemini-live\":2}")
+    }
+}

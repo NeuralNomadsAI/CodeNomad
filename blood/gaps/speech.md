@@ -1,6 +1,5 @@
-- `/api/speech/*` and the live voice path are not mounted in `areas.blood`: nothing provides `cn.server.direct.Host` (OpenCode endpoint, ownership) nor `cn.server.speech.SpeechHost` (server settings, sound providers, desktop profile) yet.
-- `Gateway.observe` is not fed: the event hub has to hand it OpenCode's live events.
-- The upgrade's admission (`voice_source`, `preview_host`, subprotocol refusal, user or device identity) has no caller until the path is mounted.
+- Live voice calls (`engine=gemini-live|openai-realtime`) are not mounted: they need Direct's live `Host`, which needs the OpenCode connection. REST routes and dictation are.
+- `Gateway.observe` is not fed: the event feed has to hand it OpenCode's live events.
 - No server ping on a live voice socket: `cn.server.Ex` has no ping. A `pub fn Ex.ping` would lift it.
 - Client ping floods are not limited (Rust: 20 then 5 per second): `Ex.recv` answers pings itself.
 - A revoked session's socket is dropped without the `revoked` close frame: `Ex` sends nothing once the session is gone.

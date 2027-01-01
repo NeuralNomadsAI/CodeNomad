@@ -3,24 +3,18 @@ namespace cn.server.speech
 
 priv struct Profile {
     server: str
-    registry: Registry
     voice: VoiceDir
 }
 
 layer SpeechHost.Fixed(profile: Profile): SpeechHost {
     fn server_settings() -> std.json.Value { std.json.Value.parse(profile.server) ?? .Null }
-    fn registry() -> Registry { profile.registry.clone() }
+    fn speech_env() -> cn.server.settings.SpeechEnv { cn.server.settings.SpeechEnv {} }
     fn voice_dir() -> VoiceDir { profile.voice.clone() }
 }
 
-priv fn openai(stt: str) -> Registry {
-    Registry {
-        providers: [SoundProvider {
-            id: "openai", name: "OpenAI", key: .Some("sk-secret"), state: .Saved, base_url: "https://api.openai.com/v1",
-            stt_model: .Some(stt.clone()), tts_model: .Some("tts-1"), live_model: .Some("gpt-realtime"),
-        }],
-        stt: "openai", tts: "openai",
-    }
+/// `server` settings with a saved OpenAI key, and `speech` beside it.
+priv fn openai(stt: str, speech: str) -> str {
+    "{\"speech\":$speech,\"soundProviders\":{\"openai\":{\"apiKey\":\"sk-secret\",\"sttModel\":\"$stt\",\"ttsModel\":\"tts-1\",\"liveModel\":\"gpt-realtime\"}}}"
 }
 
 priv fn settings(model: str) -> SpeechSettings {
@@ -32,7 +26,7 @@ priv fn settings(model: str) -> SpeechSettings {
 
 test "capabilities name each direction's model and never a key" {
     provide { std.sys.Host, std.os.Libc } {
-        let profile = Profile { server: "{\"speech\":{\"ttsFormat\":\"wav\"}}", registry: openai("gpt-live-transcribe"), voice: .None }
+        let profile = Profile { server: openai("gpt-live-transcribe", "{\"ttsFormat\":\"wav\"}"), voice: .None }
         provide { SpeechHost.Fixed(profile) } {
             let shown = std.json.encode(capabilities()?)
             assert shown.contains("\"configured\":true") && shown.contains("\"supportsLiveStt\":true")
@@ -42,8 +36,8 @@ test "capabilities name each direction's model and never a key" {
             assert speech_settings(false)?.tts_format == "wav"
         }
     }
-    for bad in ["{\"speech\":1}", "{\"speech\":{\"ttsFormat\":\"flac\"}}", "{\"speech\":{\"apiKey\":7}}"] {
-        let profile = Profile { server: bad.clone(), registry: openai("m"), voice: .None }
+    for bad in ["1", "{\"ttsFormat\":\"flac\"}", "{\"apiKey\":7}"] {
+        let profile = Profile { server: openai("m", bad), voice: .None }
         provide { SpeechHost.Fixed(profile) } {
             assert (try speech_settings(true)) is .Err(_)
         }
@@ -55,7 +49,7 @@ test "the desktop keeps its engine and consents per profile" {
         let temp = std.r#test.TempDir.with_prefix("cn-voice")?
         defer std.r#test.TempDir.close_quiet(move temp)
         for name in ["one", "two"] {
-            let profile = Profile { server: "{}", registry: openai("m"), voice: .At(std.path.join(temp.path(), name)) }
+            let profile = Profile { server: openai("m", "{}"), voice: .At(std.path.join(temp.path(), name)) }
             provide { SpeechHost.Fixed(profile) } {
                 assert read_engine()? == .Some("classic")
                 if name == "one" {

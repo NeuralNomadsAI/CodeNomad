@@ -1,0 +1,31 @@
+// The running server's side of speech: its settings, its environment and the desktop profile.
+namespace cn.server.speech
+
+pub layer SpeechHost.Served(app: cn.server.App): SpeechHost needs { std.sys.Fs, std.sys.Clock } {
+    fn server_settings() -> std.json.Value { app.settings.owner(.Config, "server") }
+    fn speech_env() -> cn.server.settings.SpeechEnv { app.settings.env.clone() }
+    fn voice_dir() -> VoiceDir { desktop_voice_dir(app.launch.env, app.settings.location, std.os.windows()) }
+}
+
+/// A variable that is set and not empty; Windows ignores the case of names.
+priv fn variable(env: Vec<(str, str)>, name: str, windows: bool) -> Option<str> {
+    for pair in env {
+        if (pair.0 == name || windows && pair.0.eq_ignore_ascii_case(name)) && !pair.1.is_empty() { return .Some(pair.1.clone()) }
+    }
+    .None
+}
+
+pub fn speech_env(env: Vec<(str, str)>, windows: bool) -> cn.server.settings.SpeechEnv {
+    cn.server.settings.SpeechEnv { api_key: variable(env, "OPENAI_API_KEY", windows), base_url: variable(env, "OPENAI_BASE_URL", windows) }
+}
+
+/// Only the desktop names a profile: its voice choices are kept under the profile's key.
+pub fn desktop_voice_dir(env: Vec<(str, str)>, location: cn.server.settings.Location, windows: bool) -> VoiceDir {
+    let .Some(identity) = variable(env, "CODENOMAD_PROFILE_CONFIG_IDENTITY", windows) else { return .None }
+    let channel = variable(env, "CODENOMAD_UPDATE_CHANNEL", windows) ?? ""
+    let default = if variable(env, "CODENOMAD_DEV", windows) == .Some("1") { "dev" } else { "stable" }
+    let .Some(key) = cn.server.settings.profile_key(windows, location.config, channel, default, .Some(identity)) else {
+        return .Unavailable
+    }
+    .At(std.path.join(std.path.join(location.base, "voice"), key))
+}

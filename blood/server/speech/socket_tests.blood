@@ -3,16 +3,10 @@
 namespace cn.server
 
 layer cn.server.speech.SpeechHost.Local(base: str): cn.server.speech.SpeechHost {
-    fn server_settings() -> std.json.Value { std.json.object().finish() }
-    fn registry() -> cn.server.speech.Registry {
-        cn.server.speech.Registry {
-            providers: [cn.server.speech.SoundProvider {
-                id: "openai", name: "OpenAI", key: .Some("sk-local"), state: .Saved, base_url: base.clone(),
-                stt_model: .Some("gpt-live-transcribe"), live_model: .Some("gpt-realtime"),
-            }],
-            stt: "openai", tts: "openai",
-        }
+    fn server_settings() -> std.json.Value {
+        std.json.Value.parse("{\"speech\":{\"sttProvider\":\"local\"},\"soundProviders\":{\"local\":{\"baseUrl\":\"$base\",\"apiKey\":\"sk-local\",\"sttModel\":\"gpt-live-transcribe\"},\"openai\":{\"apiKey\":\"sk-local\",\"liveModel\":\"gpt-realtime\"},\"gemini\":{\"apiKey\":\"sk-local\",\"liveModel\":\"gemini-live\"}}}") ?? .Null
     }
+    fn speech_env() -> cn.server.settings.SpeechEnv { cn.server.settings.SpeechEnv {} }
     fn voice_dir() -> cn.server.speech.VoiceDir { .None }
 }
 

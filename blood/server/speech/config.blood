@@ -3,37 +3,8 @@
 namespace cn.server.speech
 
 pub const DEFAULT_PROVIDER: str = "openai-compatible"
-pub const DEFAULT_BASE_URL: str = "https://api.openai.com/v1"
-pub const DEFAULT_STT_MODEL: str = "gpt-transcribe"
-pub const DEFAULT_TTS_MODEL: str = "gpt-realtime-2.1-mini"
-pub const DEFAULT_TTS_VOICE: str = "alloy"
 const DEFAULT_TTS_FORMAT: str = "mp3"
 pub const NOTICE_VERSION: u64 = 2
-/// Sound provider IDs of the two live services.
-pub const OPENAI: str = "openai"
-pub const GEMINI: str = "gemini"
-
-pub enum KeyState { Saved, Environment, Missing }
-
-pub struct SoundProvider {
-    pub id: str
-    pub name: str
-    pub key: Option<str> = .None
-    pub state: KeyState = .Missing
-    pub base_url: str = ""
-    pub stt_model: Option<str> = .None
-    pub tts_model: Option<str> = .None
-    pub live_model: Option<str> = .None
-    pub tts_voice: Option<str> = .None
-    pub live_voice: Option<str> = .None
-}
-
-/// The sound providers of the settings, and the ones chosen for each direction.
-pub struct Registry {
-    pub providers: Vec<SoundProvider> = []
-    pub stt: str = ""
-    pub tts: str = ""
-}
 
 pub enum VoiceDir {
     /// Not a desktop profile.
@@ -46,7 +17,7 @@ pub enum VoiceDir {
 pub shareable service SpeechHost {
     /// The `server` section of the settings.
     fn server_settings() -> std.json.Value;
-    fn registry() -> Registry;
+    fn speech_env() -> cn.server.settings.SpeechEnv;
     /// The folder of this profile's voice choices.
     fn voice_dir() -> VoiceDir;
 }
@@ -114,21 +85,25 @@ priv fn parse_speech(server: std.json.Value) -> ParsedSpeech fails { InvalidConf
     ParsedSpeech { provider: optional_string(speech, "provider", false)?, tts_format: format, separate }
 }
 
-priv fn find_provider(registry: Registry, id: str) -> Option<u64> {
+priv fn find_provider(registry: cn.server.settings.Registry, id: str) -> Option<u64> {
     for i in 0..registry.providers.len() {
         if registry.providers[i].id == id { return .Some(i) }
     }
     .None
 }
 
+pub fn registry() -> cn.server.settings.Registry needs { SpeechHost } {
+    cn.server.settings.Registry.load(SpeechHost.speech_env(), SpeechHost.server_settings())
+}
+
 /// The chosen provider's key, URL, model and voice. An unknown ID gets no key.
-priv fn resolve(registry: Registry, speech: ParsedSpeech, stt: bool) -> SpeechSettings {
+priv fn resolve(registry: cn.server.settings.Registry, speech: ParsedSpeech, stt: bool) -> SpeechSettings {
     let provider = speech.provider.clone() ?? ""
     let trimmed = provider.trim()
     let out = SpeechSettings {
         provider: if trimmed.is_empty() { DEFAULT_PROVIDER } else { trimmed },
-        api_key: .None, base_url: .None, stt_model: DEFAULT_STT_MODEL, tts_model: DEFAULT_TTS_MODEL,
-        tts_voice: DEFAULT_TTS_VOICE, tts_format: speech.tts_format.clone() ?? DEFAULT_TTS_FORMAT,
+        api_key: .None, base_url: .None, stt_model: cn.server.settings.DEFAULT_STT_MODEL, tts_model: cn.server.settings.DEFAULT_TTS_MODEL,
+        tts_voice: cn.server.settings.DEFAULT_TTS_VOICE, tts_format: speech.tts_format.clone() ?? DEFAULT_TTS_FORMAT,
     }
     if find_provider(registry, if stt { registry.stt } else { registry.tts }) is .Some(at) {
         let model = if stt { registry.providers[at].stt_model.clone() } else { registry.providers[at].tts_model.clone() }
@@ -145,7 +120,7 @@ priv fn resolve(registry: Registry, speech: ParsedSpeech, stt: bool) -> SpeechSe
 
 pub fn speech_settings(stt: bool) -> SpeechSettings needs { SpeechHost } fails { InvalidConfig } {
     let speech = parse_speech(SpeechHost.server_settings())?
-    resolve(SpeechHost.registry(), speech, stt)
+    resolve(registry(), speech, stt)
 }
 
 pub enum LiveProvider { GeminiLive, OpenAiRealtime }
@@ -168,8 +143,8 @@ priv fn valid_name(value: str, max: u64, extra: str) -> bool {
 }
 
 /// Both live services have fixed URLs: only the OpenAI and Gemini entries serve them.
-pub fn live_settings(registry: Registry, provider: LiveProvider) -> Option<LiveSettings> {
-    let id = if provider is .GeminiLive { GEMINI } else { OPENAI }
+pub fn live_settings(registry: cn.server.settings.Registry, provider: LiveProvider) -> Option<LiveSettings> {
+    let id = if provider is .GeminiLive { cn.server.settings.GEMINI } else { cn.server.settings.OPENAI }
     let .Some(at) = find_provider(registry, id) else { return .None }
     let .Some(api_key) = registry.providers[at].key.clone() else { return .None }
     let model = (registry.providers[at].live_model.clone() ?? "").trim()
@@ -264,7 +239,7 @@ priv fn push_optional(mut out: std.json.ObjectBuilder, key: str, value: Option<s
 }
 
 /// What a client may know of each provider: never its key.
-priv fn public_providers(registry: Registry) -> std.json.Value {
+priv fn public_providers(registry: cn.server.settings.Registry) -> std.json.Value {
     let rows: Vec<std.json.Value> = []
     for provider in registry.providers {
         let out = std.json.object()
@@ -272,7 +247,7 @@ priv fn public_providers(registry: Registry) -> std.json.Value {
         out.push("name", cn.server.direct.js(provider.name))
         let state = match provider.state { .Saved => "saved", .Environment => "environment", .Missing => "missing" }
         out.push("key", cn.server.direct.js(state))
-        if provider.id != OPENAI && !provider.base_url.is_empty() { out.push("baseUrl", cn.server.direct.js(provider.base_url)) }
+        if provider.id != cn.server.settings.OPENAI && !provider.base_url.is_empty() { out.push("baseUrl", cn.server.direct.js(provider.base_url)) }
         push_optional(mut out, "sttModel", provider.stt_model)
         push_optional(mut out, "ttsModel", provider.tts_model)
         push_optional(mut out, "liveModel", provider.live_model)
@@ -291,7 +266,7 @@ priv fn formats() -> std.json.Value {
     cn.server.direct.json_list(rows)
 }
 
-priv fn configured_live(registry: Registry, provider: LiveProvider) -> std.json.Value {
+priv fn configured_live(registry: cn.server.settings.Registry, provider: LiveProvider) -> std.json.Value {
     let out = std.json.object()
     out.push("configured", flag(live_settings(registry, provider).is_some()))
     out.finish()
@@ -300,7 +275,7 @@ priv fn configured_live(registry: Registry, provider: LiveProvider) -> std.json.
 /// `GET /api/speech/capabilities`
 pub fn capabilities() -> std.json.Value needs { SpeechHost, std.sys.Fs } fails { InvalidConfig, StoreFailed } {
     let speech = parse_speech(SpeechHost.server_settings())?
-    let registry = SpeechHost.registry()
+    let registry = registry()
     let stt = resolve(registry, speech, true)
     let tts = resolve(registry, speech, false)
     let stt_ready = stt.api_key.is_some()

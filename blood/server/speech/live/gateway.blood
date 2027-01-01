@@ -227,7 +227,7 @@ priv fn gone(app: cn.server.App, ex: cn.server.Ex) -> EndReason {
 
 /// One live call on an upgraded socket. `identity` is the user or device it belongs to.
 pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut ex: cn.server.Ex, engine: Engine, caller: cn.server.direct.Caller, identity: str, device: Option<str>, timing: Timing) needs { cn.server.Machine, cn.server.direct.Host, SpeechHost } {
-    let .Some(settings) = live_settings(SpeechHost.registry(), engine.provider()) else {
+    let .Some(settings) = live_settings(registry(), engine.provider()) else {
         hang(mut ex, .Unconfigured)
         return
     }

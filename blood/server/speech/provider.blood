@@ -43,7 +43,7 @@ pub fn decode_audio(raw: str) -> Option<Vec<u8>> {
 }
 
 pub fn endpoint_url(base_url: Option<str>, path: str) -> Option<str> {
-    let base = base_url.clone() ?? DEFAULT_BASE_URL
+    let base = base_url.clone() ?? cn.server.settings.OPENAI_BASE_URL
     if !base.starts_with("http://") && !base.starts_with("https://") { return .None }
     let slash = if base.ends_with("/") { "" } else { "/" }
     .Some("$base$slash$path")
@@ -198,7 +198,7 @@ pub fn transcribe(settings: SpeechSettings, input: TranscribeInput) -> std.json.
     let .Some(api_key) = settings.api_key.clone() else { fail ProviderError.NotConfigured }
     // The live model is for live dictation only. The file endpoint refuses it, and its live session drops
     // words fed faster than real time, so a finished recording goes here with the default model.
-    let model = if uses_live_transcription(settings.stt_model) { DEFAULT_STT_MODEL.clone() } else { settings.stt_model.clone() }
+    let model = if uses_live_transcription(settings.stt_model) { cn.server.settings.DEFAULT_STT_MODEL.clone() } else { settings.stt_model.clone() }
     let .Some(url) = endpoint_url(settings.base_url, "audio/transcriptions") else { fail ProviderError.Upstream }
     let started = cn.server.direct.now_ms()
     let name = (input.filename.clone() ?? "").trim()
