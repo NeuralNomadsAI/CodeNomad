@@ -26,6 +26,8 @@ pub struct Reader {
     pub split: bool = false
     /// Unchanged lines are shown too.
     pub full: bool = false
+    /// Or only the stretches from these lines of the new file.
+    unfolded: Vec<u32> = []
     pub wrap: bool = true
     /// The pages no longer match the content or the choices above.
     dirty: bool = false
@@ -48,6 +50,8 @@ pub enum ReaderMsg {
     Text { ev: ui.InputEvent }
     DragOn
     Laid
+    /// Writes the place of the selected lines in the message.
+    Insert
 }
 
 pub struct ReaderJob { read: u64, tree: cn.client.git.Worktree, target: Preview }
@@ -103,6 +107,7 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
             }
             s.close_preview()
             fx.act(.Tell { msg: .Files { msg: .CloseFile } })
+            s.reader.unfolded = []
             s.reader.doc.follow = false
             let _ = s.reader.doc.scroll_by(-s.reader.doc.offset())
             s.reader.target = .Some(move target)
@@ -136,6 +141,7 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
         .Text { ev } => {
             match s.reader.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
+                .Unfold { line } => { s.reader.unfolded.push(line); s.reader.dirty = true }
                 _ => ()
             }
             if ev.kind is .Down { .. } && s.reader.doc.dragging { fx.after(DRAG_MS, .Reader { msg: .DragOn }) }
@@ -145,7 +151,17 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
             fx.after(DRAG_MS, .Reader { msg: .DragOn })
         }
         .Laid => ()
+        .Insert => if lines_place(s) is .Some(text) { fx.act(.Tell { msg: .Composer { msg: .Insert { text } } }) }
     }
+}
+
+/// Where the selected lines of the new file are, as the agent reads it.
+fn lines_place(s: State) -> Option<str> {
+    let .Some((a, b)) = s.reader.doc.new_lines() else { return .None }
+    let .Some(target) = s.reader.target else { return .None }
+    let .Some(tree) = s.tree() else { return .None }
+    let commit: str = if target.source is .Commit { id, .. } { "Commit: $id : " } else { "" }
+    .Some("Git Diff: ${commit}Worktree: ${tree.directory} : File: ${target.path} : $a-$b\n")
 }
 
 /// `\r\n` and lone `\r` as `\n`, without a byte order mark.
@@ -174,12 +190,12 @@ fn blank_ends(old: str, new: str) -> bool {
 }
 
 /// The page of a diff, and why it shows no changed line when the texts differ.
-fn diff_page(before: str, after: str, path: str, split: bool, full: bool, wrap: bool, skipped: str) -> (cn.richtext.Page, str) {
+fn diff_page(before: str, after: str, path: str, split: bool, full: bool, unfolded: [u32], wrap: bool, skipped: str) -> (cn.richtext.Page, str) {
     let (old, new) = (model(before), model(after))
     let notice = if before == after { "" } else if old == new { "instanceShell.diff.lineEndingsOnly" } else if blank_ends(old, new) { "instanceShell.diff.whitespaceOnly" } else { "" }
-    let context = if full || old == new { MAX_LINES } else { 3u64 }
     // Equal texts have no hunk: a marked copy gives one to read, and the mark is dropped again.
-    let file = if old == new { plain(new, path) } else { cn.richtext.compare(old, new, path, context) }
+    let file = if old == new { plain(new, path) } else { cn.richtext.compare(old, new, path, MAX_LINES * 2) }
+    if !full && old != new { file = file.fold(3, unfolded) }
     (file.page(split, wrap, skipped), notice)
 }
 
@@ -197,14 +213,14 @@ priv fn plain(text: str, path: str) -> cn.richtext.FileDiff {
     files.try_pop() ?? cn.richtext.FileDiff { path: path.clone(), old_path: path.clone() }
 }
 
-fn State.rebuild(mut s: State, t: cn.theme.Theme) {
+fn State.rebuild(mut s: State, f: cn.richtext.Fonts) needs { ui.WindowHost } {
     s.reader.dirty = false
     s.reader.notice = ""
     let pages: Vec<cn.richtext.Page> = []
     if s.reader.target is .Some(target) && s.reader.content is .Some(content) {
         match content {
             .Text { before, after } => if fits(before) && fits(after) {
-                let built = diff_page(before, after, target.path, s.reader.split, s.reader.full, s.reader.wrap, "⋯ {}")
+                let built = diff_page(before, after, target.path, s.reader.split, s.reader.full, s.reader.unfolded, s.reader.wrap, "⋯ {}")
                 s.reader.notice = built.1.clone()
                 pages.push(built.0.clone())
             } else {
@@ -214,7 +230,8 @@ fn State.rebuild(mut s: State, t: cn.theme.Theme) {
         }
     }
     let shown = s.reader.doc.pages.len()
-    s.reader.doc.splice(0, shown, move pages)
+    if shown == 1 && pages.len() == 1 && pages.try_pop() is .Some(page) { s.reader.doc.renew(f, 0, page) }
+    else { s.reader.doc.splice(0, shown, move pages) }
 }
 
 /// Lays the diff out for the room it has, between two pictures.
@@ -226,11 +243,14 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
         s.reader.doc.refont()
         changed = true
     }
-    if s.reader.dirty {
-        s.rebuild(cx.theme)
-        changed = true
+    let fonts = s.reader.fonts.clone()
+    if fonts is .Some(f) {
+        if s.reader.dirty {
+            s.rebuild(f)
+            changed = true
+        }
+        let _ = s.reader.doc.layout(f, room.w, room.h)
     }
-    if s.reader.fonts is .Some(f) { s.reader.doc.layout(f, room.w, room.h) }
     if changed { .Some(.Reader { msg: .Laid }) } else { .None }
 }
 
@@ -270,6 +290,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
         }
         v.row("options", ui.Box { h: .Hug, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            if s.reader.doc.new_lines() is .Some(_) { button(cx, mut v, "insert", t.tr("instanceShell.gitChanges.actions.insertContext"), false, true, .Reader { msg: .Insert }) }
             button(cx, mut v, "split", t.tr(if s.reader.split { "instanceShell.diff.switchToUnified" } else { "instanceShell.diff.switchToSplit" }), false, true, .Reader { msg: .Split })
             button(cx, mut v, "full", t.tr(if s.reader.full { "instanceShell.diff.hideUnchanged" } else { "instanceShell.diff.showFull" }), false, true, .Reader { msg: .Full })
             button(cx, mut v, "wrap", t.tr(if s.reader.wrap { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), false, !s.reader.split, .Reader { msg: .Wrap })

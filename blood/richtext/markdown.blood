@@ -319,7 +319,7 @@ fn Reader.event(mut r: Reader, mut p: Page, batch: md.Batch, mut inlines: md.Inl
         .Rule => r.put(mut p, Block { rule: true }, k.rule, k.rule),
         .Raw { text } => {
             let s = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
-            if s.starts_with("<!--") && s.ends_with("-->") { return }
+            if s.starts_with("<!--") && s.ends_with("-->") || r.html(mut p, s) { return }
             r.put(mut p, Block.plain(.Body, s), 0.0, k.para)
         }
         .Code { info, text } => {
@@ -357,7 +357,7 @@ fn Reader.formula(mut r: Reader, mut p: Page, tex: str) {
 
 fn typeset(tex: str, display: bool) -> Option<math.tex.MathBox> {
     let opts = if display { math.tex.LayoutOptions.display(1.0) } else { math.tex.LayoutOptions.inline(1.0) }
-    let m = math.tex.typeset(tex, opts) catch { _ => return .None }
+    let m = math.tex.typeset_with(tex, opts, Tall {}) catch { _ => return .None }
     .Some(m)
 }
 

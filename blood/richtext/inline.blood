@@ -16,6 +16,8 @@ struct Writer {
     /// The address and the start of the description of the picture being read.
     picture: Option<str> = .None
     start: u64 = 0u64
+    /// How long the text was after the picture it starts with.
+    alone: u64 = 0u64
 }
 
 fn Writer.flags(w: Writer) -> u8 {
@@ -99,6 +101,7 @@ fn Writer.event(mut w: Writer, ev: md.Inline, maths: Vec<str>, src: [u8], breaks
             let bare = w.b.text.len() == w.start
             let dest = w.picture.clone()
             if bare && dest is .Some(s) { w.add(s) }
+            if w.start == 0u64 && dest is .Some(s) { w.b.source = s.clone(); w.alone = w.b.text.len() }
             w.picture = .None
             w.link = 0u32
         }
@@ -114,6 +117,7 @@ fn inline_block(role: Role, bytes: [u8], mut inlines: md.Inlines, breaks: bool, 
     if in_cell { inlines.parse_cell(src, |ev| { w.event(ev, maths, src, breaks) }) }
     else { inlines.parse(src, |ev| { w.event(ev, maths, src, breaks) }) }
     if w.b.runs.len() == 0u64 { w.b.runs.push(Run { end: 0u32 }) }
+    if in_cell || w.b.text.len() != w.alone { w.b.source = "" }
     w.b
 }
 
@@ -125,6 +129,8 @@ fn Writer.html(mut w: Writer, tag: str, src: [u8]) {
     while end < tag.len() && std.text.is_ascii_alnum(tag.byte(end)) { end += 1u64 }
     let name = std.text.ascii_lower_str(tag[from..end].clone())
     if name == "br" { w.add("\n"); return }
+    // The end of a block `Reader.html` opened.
+    if close && name == "details" { return }
     let n: u8 = match name {
         "b" | "strong" => w.strong, "i" | "em" => w.em, "s" | "del" => w.strike, "code" | "kbd" => w.code,
         "u" | "ins" => w.under, "sub" => if w.sub { 1u8 } else { 0u8 }, "sup" => if w.sup { 1u8 } else { 0u8 }, _ => 255u8,

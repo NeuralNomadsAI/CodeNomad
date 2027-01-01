@@ -142,3 +142,19 @@ test "a Mermaid block becomes a drawing once closed, and still copies its source
         assert p.blocks[0].h > 60.0 && p.blocks[2].scene is .None
     }
 }
+
+test "unchanged lines are left out far from a change, and come back when opened" {
+    let old = ""
+    for i in 1u64..31u64 { old.push("line $i\n") }
+    let all = compare(old, old.replace("line 15\n", "changed\n"), "a.txt", 1_000u64)
+    let none: Vec<u32> = []
+    let d = all.fold(3u64, none)
+    assert d.lines.len() == 10u64 && d.added == 1u64
+    assert d.lines[0].row == Row { old: 11u32, new: 1u32, kind: .Skip } && d.lines[9].row == Row { old: 12u32, new: 19u32, kind: .Skip }
+    assert all.fold(3u64, [1u32]).lines.len() == 20u64 && all.fold(3u64, [1u32, 19u32]).lines.len() == 31u64
+    let doc = Doc.new([d.page(false, true, "{}")])
+    let from = doc.pages[0].blocks[0].text.find("line 15") ?? 0u64
+    let to = doc.pages[0].blocks[0].text.find("line 17") ?? 0u64
+    doc.sel = .Some(Sel { anchor: Pos { page: 0u64, block: 0u64, byte: from }, head: Pos { page: 0u64, block: 0u64, byte: to } })
+    assert doc.new_lines() == .Some((15u32, 16u32))
+}

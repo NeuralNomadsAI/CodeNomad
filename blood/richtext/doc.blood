@@ -35,6 +35,8 @@ pub enum Act {
     Open { href: str, button: ui.Button, mods: ui.Mods }
     /// Open a menu there; `href` is the link under the pointer.
     Menu { x: f32, y: f32, href: Option<str> }
+    /// Show the unchanged lines from this one of the new file: give it to `FileDiff.fold`.
+    Unfold { line: u32 }
 }
 
 @derive(Copy, Eq)
@@ -154,8 +156,19 @@ pub fn Doc.splice(mut d: Doc, at: u64, cut: u64, move pages: Vec<Page>) {
     d.kept = (0u64, d.pages.len())
 }
 
+/// Gives page `i` another content, without moving the view from where it stands in it.
+pub fn Doc.renew(mut d: Doc, f: Fonts, i: u64, move p: Page) needs { ui.WindowHost } {
+    let a = d.list.anchor
+    if d.width > 0.0 { let _ = p.layout(f, d.space, d.width) }
+    d.splice(i, 1u64, [p])
+    if a.row == i {
+        d.list.anchor = a
+        let _ = d.list.scroll_by(0.0)
+    }
+}
+
 /// How far under the top of the view the line of `at` starts.
-fn Doc.line_top(d: Doc, at: Pos) -> f32 {
+pub fn Doc.line_top(d: Doc, at: Pos) -> f32 {
     let top = ui.engine.points(d.list.rows.top(at.page)) + d.pages[at.page].pad.top - d.offset()
     if d.block(at) is .Some(b) {
         let (_, k) = b.caret(at.byte)
@@ -256,6 +269,38 @@ pub fn Doc.link_at(d: Doc, x: f32, y: f32) -> Option<str> {
     d.pages[page].link_at(px, py)
 }
 
+/// The line of the new file the unchanged lines left out there start at, or 0.
+fn Doc.fold_at(d: Doc, x: f32, y: f32) -> u32 {
+    if d.pages.len() == 0u64 { return 0u32 }
+    let (page, px, py) = d.locate(x, y)
+    if d.pages[page].blocks.len() == 0u64 { return 0u32 }
+    let i = d.pages[page].block_at(px, py)
+    let .Some(b) = d.pages[page].blocks.get_view(i) else { return 0u32 }
+    let down = py - b.y
+    if b.rows.len() == 0u64 || b.lines.len() == 0u64 || down < 0.0 || down > b.h { return 0u32 }
+    let row = b.rows[b.lines[b.line_at_y(down)].row.to_u64()]
+    if row.kind is .Skip { row.new } else { 0u32 }
+}
+
+/// The first and last lines of the new file that the selection touches in a diff.
+pub fn Doc.new_lines(d: Doc) -> Option<(u32, u32)> {
+    let .Some(s) = d.sel else { return .None }
+    let (lo, hi) = (s.lo(), s.hi())
+    if lo == hi || lo.page != hi.page || lo.block != hi.block || lo.page >= d.pages.len() { return .None }
+    let .Some(b) = d.pages[lo.page].blocks.get_view(lo.block) else { return .None }
+    let found: Option<(u32, u32)> = .None
+    let at = 0u64
+    for r in b.rows {
+        let end = std.text.find_byte_in(b.text, at, b.text.len(), 10u8)
+        // A selection that stops where a line starts leaves it out.
+        if at < hi.byte && end >= lo.byte && (r.kind is .Same || r.kind is .Added) && r.new > 0u32 {
+            found = .Some((if found is .Some(f) { f.0 } else { r.new }, r.new))
+        }
+        at = end + 1u64
+    }
+    found
+}
+
 pub fn Doc.selected(d: Doc) -> str {
     let out = ""
     let .Some(s) = d.sel else { return out }
@@ -343,7 +388,7 @@ pub fn Doc.input(mut d: Doc, ev: ui.InputEvent) -> Act {
             .None
         }
         .Move => {
-            d.over_link = d.link_at(ev.x, ev.y).is_some()
+            d.over_link = d.link_at(ev.x, ev.y).is_some() || d.fold_at(ev.x, ev.y) > 0u32
             if d.dragging {
                 d.drag_x = ev.x
                 d.drag_y = ev.y
@@ -359,6 +404,8 @@ pub fn Doc.input(mut d: Doc, ev: ui.InputEvent) -> Act {
             if d.sel is .None && press is .Some(href) && d.link_at(ev.x, ev.y) == .Some(href.clone()) {
                 return .Open { href, button, mods: ev.mods }
             }
+            let line = d.fold_at(ev.x, ev.y)
+            if d.sel is .None && button is .Left && line > 0u32 { return .Unfold { line } }
             .None
         }
         .Cancel => { d.dragging = false; d.press = .None; .None }

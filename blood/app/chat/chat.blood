@@ -71,6 +71,7 @@ pub struct State {
     /// The edge last asked for, and the `shape` then: the same one is not asked twice.
     asked: Option<(u64, Edge)> = .None
     fonts: Option<cn.richtext.Fonts> = .None
+    places: Places = Places {}
     host: u64 = 0
 }
 
@@ -107,6 +108,7 @@ pub enum Msg {
     /// Once a second while the agent works, for the durations.
     Tick
     Zones { found: Vec<(u64, i64)> }
+    Folders { root: str, now: u64, found: Vec<(str, Vec<str>)> }
     /// The view stopped moving.
     Rested
     Answers { session: str, message: str, more: bool, found: Option<cn.client.interruption_receipts.ReceiptPage> }
@@ -126,6 +128,8 @@ pub enum Job {
     /// Lets the running command go on while the conversation continues.
     Background { session: str }
     Zones { days: Vec<u64> }
+    /// The files of these folders of the project.
+    List { root: str, folders: Vec<str>, now: u64 }
     Answers { session: str, message: str, next: Option<str> }
     Media { session: str, job: cn.app.chat.media.Job }
 }
@@ -166,6 +170,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             _ => fx.act(.ClosePopup)
         }
         .Zones { found } => for (day, off) in move found { s.zones.insert(day, off) }
+        .Folders { root, now, found } => take_folders(mut s, root, now, move found)
         .Rested => {
             read_answers(mut s, cx, t, mut fx)
             tell_place(mut s, t, mut fx)
@@ -173,6 +178,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found) }
         .MoreAnswers { message } => more_answers(mut s, t.session, message, mut fx)
         .Laid => {
+            list_wanted(mut s, cx.now, mut fx)
             if !s.days.is_empty() { fx.run(.Zones { days: std.mem.replace(mut s.days, []) }) }
             if lost(s, t) {
                 if !s.sought && s.goal is .Some(g) {
@@ -193,7 +199,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if ev.kind is .Wheel { .. } || ev.kind is .Down { .. } { s.pinned = false }
             match s.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
-                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("mailto:") { fx.act(.OpenUrl { url: href }) }
+                .Open { href, .. } => follow(href, p, mut fx)
                 .Menu { x, y, .. } => if !s.doc.selected().trim().is_empty() {
                     s.menu_x = x
                     s.menu_y = y
@@ -296,6 +302,10 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         let found: Vec<(u64, i64)> = []
         for day in days { found.push((day, std.sys.Clock.zone_offset(std.time.Timestamp { ns: (day * DAY_MS).to_i64() * 1_000_000 }) catch { _ => 0 })) }
         tell(.Zones { found })
+        return
+    }
+    if job is .List { root, folders, now } {
+        tell(.Folders { root: root.clone(), now, found: list_folders(b, root, folders) })
         return
     }
     carry_out(move job, b, tell)
@@ -487,6 +497,9 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     }
     if fit_cards(mut s, cx, t, host, room) || unseen(s, t) { again = true }
     if !again { s.acted = false }
+    // After the place is noted: what they change is laid out in the next turn.
+    let linked = link_shown(mut s, cx, p)
+    if picture_shown(mut s, cx, p) || linked { again = true }
     want_pictures(mut s, cx, p)
     if again || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() { .Some(.Laid) } else { .None }
 }
@@ -753,6 +766,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
             now[k].sig = s.items[at].sig
             now[k].tall = s.items[at].tall
             now[k].seen = s.items[at].seen
+            now[k].asked = s.items[at].asked
             now[k].md = std.mem.replace(mut s.items[at].md, cn.richtext.Markdown {})
             // Its message did not change.
             if own && !s.all && s.items[at].rev == now[k].rev {

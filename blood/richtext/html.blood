@@ -1,0 +1,167 @@
+/// Blocks of HTML the Markdown of an agent holds: tables and `<details>`. Others stay as written.
+namespace cn.richtext
+
+const MAX_CELLS: u64 = 4_096
+const MAX_COLS: u64 = 128
+
+struct HtmlTag { name: str, close: bool, start: u64, end: u64 }
+
+/// The first tag of `s` from byte `from`.
+fn next_tag(s: str, from: u64) -> Option<HtmlTag> {
+    let i = from
+    while i < s.len() {
+        i = std.text.find_byte_in(s, i, s.len(), 60u8)
+        if i >= s.len() { return .None }
+        let close = i + 1u64 < s.len() && s.byte(i + 1u64) == 47u8
+        let a = if close { i + 2u64 } else { i + 1u64 }
+        let z = a
+        while z < s.len() && std.text.is_ascii_alnum(s.byte(z)) { z += 1u64 }
+        if z > a {
+            let quote = 0u8
+            let end = z
+            while end < s.len() {
+                let c = s.byte(end)
+                if quote > 0u8 { if c == quote { quote = 0u8 } }
+                else if c == 34u8 || c == 39u8 { quote = c }
+                else if c == 62u8 { return .Some(HtmlTag { name: std.text.ascii_lower_str(s[a..z].clone()), close, start: i, end: end + 1u64 }) }
+                end += 1u64
+            }
+            return .None
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// What a cell holds, on one line of a Markdown table: its tags stay, its text is literal.
+fn cell_source(s: str) -> str {
+    let out = ""
+    let at = 0u64
+    let s = s.trim()
+    while at < s.len() {
+        let tag = next_tag(s, at)
+        let (end, next) = if tag is .Some(t) { (t.start, t.end) } else { (s.len(), s.len()) }
+        for i in at..end {
+            let c = s.byte(i)
+            if c == 10u8 || c == 13u8 { out.push(" "); continue }
+            if c == 42u8 || c == 95u8 || c == 96u8 || c == 91u8 || c == 92u8 || c == 124u8 || c == 126u8 || c == 36u8 { out.push("\\") }
+            std.text.push_byte(mut out, c)
+        }
+        let tag_text: str = s[end..next].clone()
+        out.push(tag_text.replace("\n", " ").replace("|", "\\|"))
+        at = next
+    }
+    out
+}
+
+/// A `<table>` with the same number of cells on every row, as a Markdown table, and where it ends.
+fn html_table(s: str) -> Option<(str, u64)> {
+    let out = ""
+    let row = ""
+    let (cols, cells, rows, n) = (0u64, 0u64, 0u64, 0u64)
+    let head = false
+    let open = false
+    let at = 0u64
+    while next_tag(s, at) is .Some(t) {
+        if s[at..t.start].trim().len() > 0u64 { return .None }
+        at = t.end
+        match t.name {
+            "table" => if t.close { return if rows > 0u64 && !open { .Some((out, at)) } else { .None } },
+            "thead" | "tbody" | "tfoot" => (),
+            "tr" => if !t.close {
+                if open { return .None }
+                open = true
+                head = false
+                n = 0u64
+                row = "|"
+            } else {
+                if !open || n == 0u64 || rows > 0u64 && n != cols { return .None }
+                open = false
+                cols = n
+                // A Markdown table starts with its heads, empty when there is none.
+                if rows == 0u64 && !head { out.push("|${" |".repeat(cols)}\n|${" --- |".repeat(cols)}\n") }
+                out.push(row)
+                out.push("\n")
+                if rows == 0u64 && head { out.push("|${" --- |".repeat(cols)}\n") }
+                rows += 1u64
+            },
+            "td" | "th" => {
+                if t.close || !open || n == MAX_COLS || cells == MAX_CELLS { return .None }
+                let from = at
+                let end = from
+                loop {
+                    let .Some(c) = next_tag(s, at) else { return .None }
+                    at = c.end
+                    if c.name == "table" || c.name == "tr" || !c.close && (c.name == "td" || c.name == "th") { return .None }
+                    if c.close && c.name == t.name { end = c.start; break }
+                }
+                if t.name == "th" { head = true }
+                row.push(" ${cell_source(s[from..end])} |")
+                n += 1u64
+                cells += 1u64
+            },
+            _ => return .None,
+        }
+    }
+    .None
+}
+
+/// A block of HTML; `false` when it has to be shown as written.
+fn Reader.html(mut r: Reader, mut p: Page, s: str) -> bool {
+    let .Some(t) = next_tag(s, 0u64) else { return false }
+    if t.start > 0u64 { return false }
+    let end = t.end
+    match t.name {
+        "table" => {
+            if t.close { return false }
+            let .Some((rows, after)) = html_table(s) else { return false }
+            r.again(mut p, rows)
+            end = after
+        }
+        // Open, as there is nothing to fold it with.
+        "details" => (),
+        "summary" => {
+            if t.close { return false }
+            let close = next_tag(s, end)
+            while close is .Some(c) && !(c.close && c.name == "summary") { close = next_tag(s, c.end) }
+            let .Some(c) = close else { return false }
+            let first = p.blocks.len()
+            r.again(mut p, s[end..c.start].trim())
+            for i in first..p.blocks.len() { for k in 0u64..p.blocks[i].runs.len() { p.blocks[i].runs[k].flags |= HEAD } }
+            end = c.end
+        }
+        _ => return false,
+    }
+    let rest = s[end..s.len()].trim()
+    if rest.len() > 0u64 && !r.html(mut p, rest) { r.again(mut p, rest) }
+    true
+}
+
+/// Reads Markdown found inside a block.
+fn Reader.again(mut r: Reader, mut p: Page, src: str) {
+    md.parse_events(src, .Document, |batch, mut inlines| {
+        for i in 0u64..batch.events.len {
+            // What is still HTML here was not understood.
+            if batch.events[i] is .Raw { text } { r.put(mut p, Block.plain(.Body, std.text.from_utf8_lossy(text.slice(batch.text)).trim()), 0.0, r.look.para) }
+            else { r.event(mut p, batch, mut inlines, i, src) }
+        }
+    })
+}
+
+test "an HTML table becomes a table, and one that is not regular stays as written" {
+    let p = markdown("<table>\n<thead><tr><th>Name</th><th align=\"right\">a|b</th></tr></thead>\n<tr><td><b>x</b>*y*</td><td><code>1</code><br>2</td></tr>\n</table>\n\nAfter")
+    assert p.tables.len() == 1u64 && p.tables[0].cols == 2u64 && p.tables[0].rows == 2u64
+    assert p.blocks[1].text == "a|b" && p.blocks[2].text == "x*y*" && p.blocks[3].text == "1\n2" && p.blocks[4].text == "After"
+    let bare = markdown("<table><tr><td>1</td></tr></table>")
+    assert bare.tables[0].rows == 2u64 && bare.blocks[0].text == "" && bare.blocks[1].text == "1"
+    let odd = "<table><tr><td>1</td></tr><tr><td>1</td><td>2</td></tr></table>"
+    let q = markdown(odd)
+    assert q.tables.len() == 0u64 && q.blocks[0].text == odd
+}
+
+test "details show their summary and what they hold, without their tags" {
+    let p = markdown("<details>\n<summary>The <b>log</b></summary>\n\n- one\n\n</details>\n\nAfter")
+    assert p.blocks.len() == 3u64 && p.blocks[0].text == "The log" && p.blocks[1].text == "one" && p.blocks[2].text == "After"
+    assert p.blocks[0].runs[0].flags & HEAD != 0u8
+    assert markdown("<details open><summary>S</summary>inside</details>").text() == "S\n\ninside"
+}

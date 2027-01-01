@@ -195,7 +195,7 @@ fn paint_math<Msg>(mut v: ui.View<Msg>, m: math.tex.MathBox, cut: Cut, color: ui
     let em = cut.font.effective_pt()
     for i in 0u64..m.items.len() {
         match m.items[i] {
-            .Glyph { x: gx, y: gy, size, codepoint, .. } => paint_at(mut v, std.text.from_scalar(codepoint), cut, color, size, x + gx * em, y - gy * em),
+            .Glyph { x: gx, y: gy, size, codepoint, glyph_id } => if glyph_id >= DRAWN { let h = drawn_h(glyph_id) * size * em; paint_tall(mut v, codepoint, color, x + gx * em, y - gy * em - h * 0.75, h, size * em) } else { paint_at(mut v, std.text.from_scalar(codepoint), cut, color, size, x + gx * em, y - gy * em) },
             .Text { x: gx, y: gy, size, byte_off, byte_len } => {
                 let from = byte_off.to_u64()
                 paint_at(mut v, m.text[from..from + byte_len.to_u64()], cut, color, size, x + gx * em, y - gy * em)
@@ -249,7 +249,7 @@ fn Block.paint_rows<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, left:
             let x = ox - b.gutter
             let font = ui.Font { align: ui.TextAlign.Right, ..cut.font }
             if r.old > 0u32 && !(r.kind is .Skip) { let _ = v.paint_text("${r.old}", ui.PaintText { at: ui.Rect.new(x, top, num - 8.0, cut.line), color: number, font }) }
-            if r.new > 0u32 { let _ = v.paint_text("${r.new}", ui.PaintText { at: ui.Rect.new(x + num * (n - 1.0), top, num - 8.0, cut.line), color: number, font }) }
+            if r.new > 0u32 && !(r.kind is .Skip) { let _ = v.paint_text("${r.new}", ui.PaintText { at: ui.Rect.new(x + num * (n - 1.0), top, num - 8.0, cut.line), color: number, font }) }
         }
         i += 1u64
     }
@@ -332,6 +332,13 @@ fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
             let _ = v.paint_text(b.marker, ui.PaintText { at: ui.Rect.new(right - 60.0, b.y - at, 60.0, cut.line), color: k.marker, font: ui.Font { align: ui.TextAlign.Right, ..cut.font } })
         }
     }
+    if b.picture is .Some(pic) {
+        v.stack("picture", ui.Box { h: .Fill, pad: ui.Insets { left: b.x, top: b.y - at } }, |mut v| {
+            v.image("image", pic.size(b.w), pic.id)
+            v.describe_image(b.text)
+        })
+        return
+    }
     if !b.panel {
         if b.numbered || b.rows.len() > 0u64 {
             let clip = Clip { x0: b.scroll, x1: b.scroll + b.w, y0: y0 - b.y, y1: y1 - b.y }
@@ -364,7 +371,8 @@ fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
                 })
             }
             if beside { b.paint_beside(mut v, f, k, ox, s.panel_head + s.panel_y, b.w + s.panel_x, clip, part) }
-            over(page, i, mut v)
+            // Inside the line around the panel.
+            v.col("over", ui.Box { h: .Fill, pad: ui.Insets.all(1.0) }, |mut v| over(page, i, mut v))
         })
     })
 }
@@ -386,7 +394,7 @@ fn Page.draw_table<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.xs[1], 0.0, 1.0, t.h), fill: k.table_line })
                 return
             }
-            if t.rows > 0u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, t.w, t.ys[1]), fill: k.table_head }) }
+            if t.rows > 0u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0, 1.0, t.w - 2.0, t.ys[1] - 1.0), fill: k.table_head }) }
             for r in 1u64..t.rows { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, t.ys[r], t.w, 1.0), fill: k.table_line }) }
             for c in 1u64..t.cols { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.xs[c] - t.scroll, 0.0, 1.0, t.h), fill: k.table_line }) }
             for r in 0u64..t.rows {

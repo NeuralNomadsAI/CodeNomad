@@ -139,3 +139,15 @@ test "a long text shows its start, and the rest on demand" {
     assert m.hidden() == 0u64 && p.text().ends_with("more")
     assert clip("é😀é", 2u64) == 2u64 && clip("é😀é", 3u64) == 6u64 && units("é😀é") == 4u64
 }
+
+test "a picture alone in its paragraph can be shown, and stays when text follows" {
+    let m = Markdown {}
+    let p = Page {}
+    m.push(mut p, "![A chart](out/chart.png)")
+    assert p.blocks[0].source == "out/chart.png" && p.blocks[0].text == "A chart"
+    let pic: Picture = Picture { id: ui.ImageId.none(), w: 2000.0, h: 1000.0 }
+    assert p.show_picture(0u64, .Some(pic)) && !p.show_picture(0u64, .Some(pic))
+    assert pic.size(600.0) == ui.Size { w: 600.0, h: 300.0 } && pic.size(4000.0) == ui.Size { w: 1024.0, h: 512.0 }
+    m.push(mut p, "\n\nSee ![one](a.png) here")
+    assert p.blocks[0].picture == .Some(pic) && p.blocks[1].source == ""
+}

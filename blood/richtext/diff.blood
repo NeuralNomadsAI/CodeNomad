@@ -93,6 +93,30 @@ pub fn compare(old: str, new: str, path: str, context: u64 = 3u64) -> FileDiff {
     files.try_pop() ?? FileDiff { path: path.clone(), old_path: path.clone() }
 }
 
+/// Leaves out the unchanged lines more than `context` away from a change, but for the stretches
+/// starting at the lines `open` of the new file. Clicking what stands for one is `Act.Unfold`.
+pub fn FileDiff.fold(d: FileDiff, context: u64, open: [u32]) -> FileDiff {
+    let out = FileDiff { path: d.path.clone(), old_path: d.old_path.clone(), added: d.added, removed: d.removed }
+    let n = d.lines.len()
+    let i = 0u64
+    while i < n {
+        let end = i
+        while end < n && d.lines[end].row.kind is .Same { end += 1u64 }
+        if end == i { out.lines.push(d.lines[i].clone()); i += 1u64; continue }
+        let from = if i == 0u64 { 0u64 } else { i + context }
+        let to = if end == n { n } else { end.saturating_sub(context) }
+        let hide = end - i < n && to > from
+        if hide { for line in open { if line == d.lines[from].row.new { hide = false } } }
+        for k in i..(if hide { from } else { end }) { out.lines.push(d.lines[k].clone()) }
+        if hide {
+            out.lines.push(DiffLine { row: Row { old: (to - from).to_u32(), new: d.lines[from].row.new, kind: .Skip }, text: "" })
+            for k in to..end { out.lines.push(d.lines[k].clone()) }
+        }
+        i = end
+    }
+    out
+}
+
 /// `a/src/x.rs` and `src/x.rs<tab>date` are `src/x.rs`; `/dev/null` is nothing.
 fn file_name(label: str) -> str {
     let end = std.text.find_byte_in(label, 0u64, label.len(), 9u8)
@@ -278,8 +302,8 @@ pub fn FileDiff.page(d: FileDiff, split: bool, wrap: bool, skipped: str) -> Page
             let text = if row.old > 0u32 { skipped.replace("{}", "${row.old}") } else { "" }
             if text.len() > 0u64 && d.lines[i].text.len() > 0u64 { text.push("  ") }
             text.push(d.lines[i].text)
-            left.add(Row { kind: .Skip }, text, none)
-            if split { right.add(Row { kind: .Skip }, "", none) }
+            left.add(Row { new: row.new, kind: .Skip }, text, none)
+            if split { right.add(Row { new: row.new, kind: .Skip }, "", none) }
             i += 1u64
         } else if !split {
             left.add(row, d.lines[i].text, d.lines[i].words)

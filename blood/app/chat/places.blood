@@ -1,0 +1,154 @@
+/// Which of the paths a conversation mentions are files of its project: their folders are listed once,
+/// and again after a while.
+namespace cn.app.chat
+
+const LISTED_MS: u64 = 30_000
+const MAX_FOLDERS: u64 = 512
+/// Folders asked for at once.
+const MAX_ASKED: u64 = 64
+
+/// A folder of the project, by its path in it, and the names of its files.
+pub struct Folder { path: str, files: Set<str> = Set.new<str>(), at: u64 = 0, reading: bool = false }
+
+pub struct Places {
+    /// The checkout they are in.
+    root: str = ""
+    folders: Vec<Folder> = []
+    wanted: Vec<str> = []
+    /// Changes when a listing arrives.
+    rev: u64 = 0
+}
+
+/// Where the open conversation works.
+pub fn checkout(p: cn.app.Project) -> str {
+    if p.session is .Some(id) && p.data.sessions.find(id) is .Some(s) && !s.directory.is_empty() { return s.directory.clone() }
+    p.path.clone()
+}
+
+fn split(path: str) -> (str, str) {
+    let .Ok(at) = try path.rfind("/") else { return (".", path.clone()) }
+    (path[..at].clone(), path[at + 1..].clone())
+}
+
+/// Whether `href` is a file there. Not knowing asks for its folder.
+fn Places.ask(mut s: Places, href: str, now: u64) -> cn.richtext.Known {
+    let .Some(.File { path, .. }) = cn.app.chat.media.target(href, s.root) else { return .No }
+    let (folder, name) = split(path)
+    let .Some(i) = s.folders.find_index({ f => f.path == folder }) else {
+        if s.wanted.len() < MAX_ASKED && !s.wanted.contains(folder) { s.wanted.push(folder) }
+        return .NotYet
+    }
+    if s.folders[i].files.contains(name) { return .Yes }
+    if s.folders[i].reading { return .NotYet }
+    // A file may have been written since.
+    if now > s.folders[i].at + LISTED_MS && s.wanted.len() < MAX_ASKED && !s.wanted.contains(folder) { s.wanted.push(folder) }
+    .No
+}
+
+/// Links what is known to be there in the pages on screen. Says whether one changed.
+fn link_shown(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
+    let root = checkout(p)
+    if s.places.root != root { s.places = Places { root, rev: s.places.rev + 1 } }
+    let changed = false
+    let at = s.doc.list.shown()
+    for i in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        if !(s.items[i].show is .Words { .. }) { continue }
+        // Asked again when its text or a listing changed, and from time to time.
+        let now = Asked { text: s.items[i].sig, listing: s.places.rev, at: cx.now / LISTED_MS }
+        if s.items[i].asked == now { continue }
+        s.items[i].asked = now
+        let places = std.mem.replace(mut s.places, Places {})
+        if s.doc.pages[i].link_paths(s.items[i].md.live, { href => places.ask(href, cx.now) }) { changed = true }
+        s.places = places
+    }
+    changed || !s.places.wanted.is_empty()
+}
+
+fn picture_key(root: str, path: str) -> str { "file:$root/$path" }
+
+/// Shows the project's pictures in the pages on screen, and asks for the others. Says whether one changed.
+fn picture_shown(mut s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
+    let changed = false
+    let at = s.doc.list.shown()
+    for i in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        if !(s.items[i].show is .Words { .. }) { continue }
+        for k in 0..s.doc.pages[i].blocks.len() {
+            if s.doc.pages[i].blocks[k].source.is_empty() { continue }
+            let .Some(.File { path, .. }) = cn.app.chat.media.target(s.doc.pages[i].blocks[k].source, s.places.root) else { continue }
+            let key = picture_key(s.places.root, path)
+            let found = cx.images.get(p.win, key)
+            let shown: Option<cn.richtext.Picture> = if found is .Some(u) && !u.id.is_none() { .Some(cn.richtext.Picture { id: u.id, w: u.w.to_f32(), h: u.h.to_f32() }) } else { .None }
+            if s.doc.pages[i].show_picture(k, shown) { changed = true }
+            s.pictures.need_file(cx.images, p.win, key, s.places.root, path)
+        }
+    }
+    changed
+}
+
+/// Asks the server for the folders wanted.
+fn list_wanted(mut s: State, now: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.places.wanted.is_empty() { return }
+    let folders = std.mem.replace(mut s.places.wanted, [])
+    for f in folders {
+        if s.places.folders.find_index({ x => x.path == f }) is .Some(i) { s.places.folders[i].reading = true }
+        else { s.places.folders.push(Folder { path: f.clone(), reading: true }) }
+    }
+    while s.places.folders.len() > MAX_FOLDERS { let _ = try s.places.folders.remove(0) }
+    fx.run(.List { root: s.places.root.clone(), folders, now })
+}
+
+fn take_folders(mut s: State, root: str, now: u64, move found: Vec<(str, Vec<str>)>) {
+    if root != s.places.root { return }
+    for (path, names) in move found {
+        let .Some(i) = s.places.folders.find_index({ x => x.path == path }) else { continue }
+        let files = Set.new<str>()
+        for n in names { let _ = files.insert(n.clone()) }
+        s.places.folders[i].files = files
+        s.places.folders[i].at = now
+        s.places.folders[i].reading = false
+    }
+    s.places.rev += 1
+}
+
+/// The files of each folder; none for one that cannot be read.
+fn list_folders(b: cn.client.Backend, root: str, folders: Vec<str>) -> Vec<(str, Vec<str>)> needs { cn.client.Api } {
+    let out: Vec<(str, Vec<str>)> = []
+    for folder in folders {
+        let names: Vec<str> = []
+        let got = try cn.client.files.list(b, root, folder)
+        if got is .Ok(entries) { for e in entries { if e.kind == .File { names.push(e.name.clone()) } } }
+        out.push((folder.clone(), names))
+    }
+    out
+}
+
+/// Follows a link: a page in the browser, a file in the Files panel.
+fn follow(href: str, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if href.starts_with("mailto:") {
+        fx.act(.OpenUrl { url: href.clone() })
+        return
+    }
+    match cn.app.chat.media.target(href, checkout(p)) {
+        .Some(.Web { url }) => fx.act(.OpenUrl { url })
+        .Some(.File { path, .. }) => {
+            fx.act(.ShowPanel { area: .Files })
+            fx.act(.Tell { msg: .Files { msg: .Open { path } } })
+        }
+        .None => ()
+    }
+}
+
+test "a mentioned path waits for its folder, and is asked again once the listing is old" {
+    let s = Places { root: "/repo" }
+    assert s.ask("src/app.rs:12", 0) is .NotYet && s.wanted == ["src"]
+    assert s.ask("/repo/src/lib.rs", 0) is .NotYet && s.wanted.len() == 1
+    assert s.ask("/etc/passwd", 0) is .No && s.ask("../x/y", 0) is .No && s.wanted.len() == 1
+    let files = Set.new<str>()
+    let _ = files.insert("app.rs")
+    s.wanted = []
+    s.folders = [Folder { path: "src", files, at: 1000 }]
+    assert s.ask("src/app.rs:12", 1000) is .Yes && s.ask("./src/app.rs", 1000) is .Yes
+    assert s.ask("src/gone.rs", 1000) is .No && s.wanted.is_empty()
+    assert s.ask("src/gone.rs", 1000 + LISTED_MS + 1) is .No && s.wanted == ["src"]
+    assert s.ask("README.md", 1000) is .NotYet && s.wanted == ["src", "."]
+}

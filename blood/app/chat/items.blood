@@ -58,6 +58,9 @@ pub fn Filter.of(prefs: std.json.Value) -> Filter {
     }
 }
 
+@derive(Copy, Eq)
+pub struct Asked { text: u64 = 0, listing: u64 = 0, at: u64 = 0 }
+
 pub struct Item {
     /// The same for as long as the page shows the same thing.
     pub key: str
@@ -77,6 +80,8 @@ pub struct Item {
     sig: u64 = 0
     /// Reads the text of `Words` as it comes.
     md: cn.richtext.Markdown = cn.richtext.Markdown {}
+    /// For which text, listing and moment its paths were looked up.
+    asked: Asked = Asked {}
     /// How high `ui` made its card in the last picture that showed it.
     tall: f32 = 0.0
     /// The attachments drawn under the text of `Words`.

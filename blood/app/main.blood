@@ -148,6 +148,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
     let first = true
+    // The windows that have their italic face.
+    let faced: Vec<u64> = []
     while r.next(
         mut a,
         { a, mut sh =>
@@ -214,6 +216,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
             let scale = if r.window(id) is .Some(info) { info.scale.to_f64() } else { 1.0 }
             let taken = r.take_slot(i)
             if move taken is .Some(slot) {
+                let host = slot.sh.host_text().handle
+                if !faced.contains(host) { faced.push(host); cn.app.rich.load(mut slot.sh) }
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))

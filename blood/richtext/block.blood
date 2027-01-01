@@ -97,6 +97,18 @@ pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
     0x0100_0000u32 | (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32()
 }
 
+/// A picture on the graphics card and its size in points.
+@derive(Copy, Eq)
+pub struct Picture { id: ui.ImageId, w: f32, h: f32 }
+
+/// The tallest a picture is shown.
+const PICTURE_H: f32 = 512.0
+
+fn Picture.size(p: Picture, width: f32) -> ui.Size {
+    let k = std.f32.min(1.0, std.f32.min(width / std.f32.max(p.w, 1.0), PICTURE_H / std.f32.max(p.h, 1.0)))
+    ui.Size { w: p.w * k, h: p.h * k }
+}
+
 /// Text up to byte `end`, from the end of the run before it.
 @derive(Copy, Eq, Show)
 pub struct Run {
@@ -149,6 +161,12 @@ pub struct Block {
     scene: Option<mermaid.Scene> = .None
     /// What a search found in it: see `Page.mark`.
     found: Vec<(u64, u64)> = []
+    /// The address of the picture it is, alone in its paragraph, and that picture once the caller has it.
+    source: str = ""
+    picture: Option<Picture> = .None
+    /// The paths it mentions, once `link_paths` has read them.
+    mentions: Vec<Mention> = []
+    read: bool = false
 
     // Set by layout, in page points.
     x: f32 = 0.0
@@ -320,6 +338,13 @@ pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } 
     let i = 0u64
     let last = 0u64
     let row = 0u32
+    if b.picture is .Some(p) {
+        let size = p.size(width)
+        b.push_line(f, 0u64, n, 0.0, 0u32)
+        b.lines[0].h = size.h
+        b.h = size.h
+        return
+    }
     if b.scene is .Some(s) {
         let size = std.f32.min(1.0, width / std.f32.max(s.width, 1.0))
         b.push_line(f, 0u64, n, 0.0, 0u32)
@@ -436,6 +461,7 @@ fn Block.measured(mut b: Block, f: Fonts) needs { ui.WindowHost } {
 /// measures of the whole lines both start with.
 fn Block.adopt(mut b: Block, move old: Block) {
     b.scroll = old.scroll
+    if b.source.len() > 0u64 && b.source == old.source { b.picture = old.picture }
     if old.stops.len() != old.text.len() + 1u64 || b.role != old.role || b.maths.len() + old.maths.len() > 0u64 { return }
     let most = std.num.min(b.text.len(), old.text.len())
     let same = 0u64

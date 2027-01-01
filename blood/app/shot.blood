@@ -12,6 +12,7 @@ pub fn main() -> u8 {
         let sh = ui.Window.open(w.to_f32(), h.to_f32(), cn.app.TITLE, .Dark, .Headless { scale: if look.split(",").contains("2x") { .Retina2x } else { .Scale1x } })
         defer sh.close()
         if !sh.is_open() { return 2 }
+        cn.app.rich.load(mut sh)
         let r = sample(w.to_f32(), h.to_f32(), std.sys.Env.arg(3) ?? "")
         // Before the screen opens, or its colours would be caught on their way from the first palette.
         dress(mut r, look)

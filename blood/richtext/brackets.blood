@@ -1,0 +1,121 @@
+/// Brackets and roots as tall as what they hold, drawn here: no font has to have their pieces.
+namespace cn.richtext
+
+/// What stretches, by its character.
+const TALL: [u32; 16] = [
+    0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D, 0x7C, 0x2016, 0x2225, 0x2308, 0x2309, 0x230A, 0x230B, 0x27E8, 0x27E9, 0x221A,
+]
+/// A drawn bracket's glyph is `DRAWN + STEPS * its place in TALL + its height in STEP, over one em`.
+const DRAWN: u16 = 0xE000u16
+const STEPS: u16 = 96u16
+const STEP: f32 = 0.15
+
+fn tall_at(cp: u32) -> Option<u16> {
+    for i in 0u64..TALL.len() { if TALL[i] == cp { return .Some(i.to_u16()) } }
+    .None
+}
+
+fn drawn_h(glyph: u16) -> f32 { 1.0 + STEP * ((glyph - DRAWN) % STEPS + 1u16).to_f32() }
+
+struct Tall {}
+
+impl math.tex.MathMetrics for Tall {
+    fn constants(_m: Tall) -> math.tex.MathConstants { math.tex.MathConstants.default() }
+    fn glyph_metrics(_m: Tall, codepoint: u32) -> math.tex.GlyphMetrics {
+        let g = math.tex.fallback_glyph_metrics(codepoint)
+        if tall_at(codepoint) is .Some(i) { math.tex.GlyphMetrics { glyph_id: i + 1u16, ..g } } else { math.tex.GlyphMetrics { glyph_id: 0u16, ..g } }
+    }
+    fn glyph_metrics_by_id(m: Tall, glyph_id: u16, fallback_cp: u32) -> math.tex.GlyphMetrics {
+        let g = math.tex.fallback_glyph_metrics(fallback_cp)
+        if glyph_id < DRAWN { return math.tex.GlyphMetrics { glyph_id, ..g } }
+        let h = drawn_h(glyph_id)
+        math.tex.GlyphMetrics { glyph_id, ascent: h * 0.75, descent: h * 0.25, advance: if fallback_cp == 0x221Au32 { 0.72 } else { std.f32.min(g.advance + h * 0.03, 0.62) }, ..g }
+    }
+    fn text_metrics(_m: Tall, text: str) -> math.tex.TextMetrics { math.tex.MathMetrics.text_metrics(math.tex.FallbackMetrics.new(), text) }
+    fn min_connector_overlap(_m: Tall) -> f32 { 0.0 }
+    fn variant_count(_m: Tall, axis: math.tex.MathMetrics.Axis, glyph_id: u16) -> u64 {
+        // The first is the font's own.
+        if axis is .Vertical && glyph_id > 0u16 && glyph_id < DRAWN { STEPS.to_u64() + 1u64 } else { 0u64 }
+    }
+    fn variant(_m: Tall, _axis: math.tex.MathMetrics.Axis, glyph_id: u16, index: u64) -> Option<math.tex.GlyphVariantRecord> {
+        if index == 0u64 { return .Some(math.tex.GlyphVariantRecord { variant_glyph: glyph_id, advance_measurement: 1.0 }) }
+        let variant_glyph = DRAWN + STEPS * (glyph_id - 1u16) + index.to_u16() - 1u16
+        .Some(math.tex.GlyphVariantRecord { variant_glyph, advance_measurement: drawn_h(variant_glyph) })
+    }
+    fn assembly_info(_m: Tall, _axis: math.tex.MathMetrics.Axis, _glyph_id: u16) -> Option<math.tex.AssemblyInfo> { .None }
+    fn assembly_part(_m: Tall, _axis: math.tex.MathMetrics.Axis, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphPartRecord> { .None }
+}
+
+fn bar<Msg>(mut v: ui.View<Msg>, fill: ui.Color, x: f32, y: f32, w: f32, h: f32) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill }) }
+
+/// Draws the bracket `cp` in a box `h` high from (`x`, `y`), `em` being the size of its text.
+fn paint_tall<Msg>(mut v: ui.View<Msg>, cp: u32, color: ui.Color, x: f32, y: f32, h: f32, em: f32) {
+    let wide = em * (if cp == 0x221Au32 { 0.72 } else { std.f32.min(0.38 + h / em * 0.03, 0.62) })
+    let pen = std.f32.max(em * 0.07, 1.0)
+    let root = cp == 0x221Au32
+    // A root reaches the line over what it holds.
+    let (l, r) = if root { (x + wide * 0.1, x + wide + pen) } else { (x + wide * 0.22, x + wide * 0.78) }
+    let w = r - l - pen
+    match cp {
+        0x5Bu32 | 0x5Du32 | 0x2308u32 | 0x2309u32 | 0x230Au32 | 0x230Bu32 => {
+            let left = cp == 0x5Bu32 || cp == 0x2308u32 || cp == 0x230Au32
+            bar(mut v, color, if left { l } else { r - pen }, y, pen, h)
+            if cp != 0x230Au32 && cp != 0x230Bu32 { bar(mut v, color, l, y, r - l, pen) }
+            if cp != 0x2308u32 && cp != 0x2309u32 { bar(mut v, color, l, y + h - pen, r - l, pen) }
+        }
+        0x7Cu32 => bar(mut v, color, (l + r - pen) / 2.0, y, pen, h),
+        0x2016u32 | 0x2225u32 => { bar(mut v, color, l, y, pen, h); bar(mut v, color, r - pen, y, pen, h) }
+        _ => {
+            // Curves, one point of height at a time.
+            let n = std.num.max((h * 2.0).to_u64(), 2u64)
+            let step = h / n.to_f32()
+            if root {
+                // Its hook: from the bottom back up to the left.
+                for i in n * 3u64 / 5u64..n { let t = i.to_f32() / n.to_f32(); bar(mut v, color, l + w * (0.4 - (1.0 - t)), y + step * i.to_f32(), pen, step) }
+            }
+            let before = tall_x(cp, 0.0)
+            for i in 0u64..n {
+                let next = tall_x(cp, (i + 1u64).to_f32() / n.to_f32())
+                let a = l + w * std.f32.min(before, next)
+                bar(mut v, color, a, y + step * i.to_f32(), pen + w * std.f32.abs(next - before), step)
+                before = next
+            }
+        }
+    }
+}
+
+/// How far across a curved bracket is at `t` of its height, both from 0 to 1.
+fn tall_x(cp: u32, t: f32) -> f32 {
+    let u = t * 2.0 - 1.0
+    match cp {
+        0x28u32 => u * u,
+        0x29u32 => 1.0 - u * u,
+        0x27E8u32 => std.f32.abs(u),
+        0x27E9u32 => 1.0 - std.f32.abs(u),
+        0x7Bu32 => brace(std.f32.abs(u)),
+        0x7Du32 => 1.0 - brace(std.f32.abs(u)),
+        // The long leg of the root.
+        _ => 1.0 - t * 0.6,
+    }
+}
+
+/// A left brace from its middle point, 0, to its end, 1.
+fn brace(u: f32) -> f32 {
+    if u < 0.12 { let k = 1.0 - u / 0.12; 0.5 - 0.5 * k * k }
+    else if u > 0.88 { let k = (u - 0.88) / 0.12; 0.5 + 0.5 * k * k }
+    else { 0.5 }
+}
+
+fn drawn_in(tex: str) -> u64 {
+    let n = 0u64
+    let .Some(m) = typeset(tex, true) else { return 99u64 }
+    for i in m.items { if i is .Glyph { glyph_id, .. } && glyph_id >= DRAWN { n += 1u64 } }
+    n
+}
+
+test "brackets grow with what they hold, and short ones stay letters" {
+    assert drawn_in("(x)") == 0u64 && drawn_in("\\left(x\\right)") == 0u64
+    assert drawn_in("\\left(\\frac{a}{b}\\right)") == 2u64
+    assert drawn_in("\\begin{pmatrix} a & b \\\\ c & d \\\\ e & f \\end{pmatrix}") == 2u64
+    for cp in TALL { if tall_at(cp) is .Some(i) { assert drawn_h(DRAWN + STEPS * i) > 1.0 } }
+}

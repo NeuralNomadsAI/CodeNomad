@@ -12,6 +12,7 @@ pub fn main() -> u8 {
         let sh = ui.Window.open(w, h, "cards", if dark { .Dark } else { .Light }, .Headless { scale: .Scale1x })
         defer sh.close()
         if !sh.is_open() { return 2 }
+        cn.app.rich.load(mut sh)
         let all = samples(page)
         let half = (all.len() + 1) / 2
         let prefs = std.json.Value.parse(r#"{"toolCallExpansionDefaults":{"preset":"everything"}}"#) ?? .Null

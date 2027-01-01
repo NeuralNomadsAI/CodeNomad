@@ -55,6 +55,15 @@ pub fn Page.height(p: Page) -> f32 { p.pad.top + p.h + p.pad.bottom }
 /// the same width keep their lines.
 pub fn Page.touch(mut p: Page) { p.at_w = -1.0 }
 
+/// Puts a picture in place of the description of block `i`, or the description back. Says whether that changed it.
+pub fn Page.show_picture(mut p: Page, i: u64, picture: Option<Picture>) -> bool {
+    if p.blocks[i].picture == picture { return false }
+    p.blocks[i].picture = picture
+    p.blocks[i].at_w = -1.0
+    p.touch()
+    true
+}
+
 /// Lays the page out at `width`, `pad` included; true when that changed its height.
 pub fn Page.layout(mut p: Page, f: Fonts, s: Space, width: f32) -> bool needs { ui.WindowHost } {
     if p.at_w == width { return false }

@@ -8,6 +8,7 @@ pub fn main() -> u8 {
         let sh = ui.Window.open(1280.0, 800.0, cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
         defer sh.close()
         if !sh.is_open() { return 2 }
+        cn.app.rich.load(mut sh)
         let host = sh.host_text().handle
         let r = cn.app.testing.Rig.new(1280.0, 800.0)
         let tab = r.tab().project.tab

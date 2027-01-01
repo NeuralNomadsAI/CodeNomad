@@ -1,0 +1,309 @@
+/// File paths a text mentions without linking them. The caller says which ones are there.
+namespace cn.richtext
+
+/// Mentions read in one block.
+const MAX_MENTIONS: u64 = 64
+
+/// A path in the text of a block.
+pub struct Mention {
+    start: u32
+    end: u32
+    /// As written, with its `:12` or `#L12`.
+    href: str
+    /// A stretch of the mention before it, to try when that one is not there: a path set against
+    /// words of a script that puts no spaces.
+    part: bool = false
+    linked: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Known { Yes, No, NotYet }
+
+/// Links the paths `ask` knows; `live` leaves the last block, still being written. Says whether it did.
+pub fn Page.link_paths(mut p: Page, live: bool, ask: |str| -> Known) -> bool {
+    let any = false
+    let n = p.blocks.len()
+    for k in 0u64..if live { n.saturating_sub(1u64) } else { n } {
+        if p.blocks[k].panel || p.blocks[k].role is .Code || p.blocks[k].role is .Small { continue }
+        if !p.blocks[k].read {
+            p.blocks[k].mentions = mentions(p.blocks[k])
+            p.blocks[k].read = true
+        }
+        let before: Known = .No
+        for i in 0u64..p.blocks[k].mentions.len() {
+            let (part, linked) = (p.blocks[k].mentions[i].part, p.blocks[k].mentions[i].linked)
+            if part && !(before is .No) { continue }
+            let found: Known = if linked { .Yes } else { ask(p.blocks[k].mentions[i].href) }
+            if !part { before = found }
+            if found is .Yes && !linked {
+                p.blocks[k].mentions[i].linked = true
+                let (from, to) = (p.blocks[k].mentions[i].start, p.blocks[k].mentions[i].end)
+                let href = p.blocks[k].mentions[i].href.clone()
+                p.blocks[k].link(from, to, href)
+                any = true
+            }
+        }
+    }
+    any
+}
+
+fn Block.link(mut b: Block, from: u32, to: u32, move href: str) {
+    b.links.push(href)
+    let link = b.links.len().to_u32()
+    let out: Vec<Run> = []
+    let start = 0u32
+    for r in b.runs {
+        if r.end <= from || start >= to { out.push(r) }
+        else {
+            if start < from { out.push(Run { end: from, ..r }) }
+            out.push(Run { end: std.num.min(r.end, to), link, ..r })
+            if r.end > to { out.push(r) }
+        }
+        start = r.end
+    }
+    if b.runs.len() == 0u64 {
+        if from > 0u32 { out.push(Run { end: from }) }
+        out.push(Run { end: to, link })
+        if to.to_u64() < b.text.len() { out.push(Run { end: b.text.len().to_u32() }) }
+    }
+    b.runs = out
+}
+
+fn mentions(b: Block) -> Vec<Mention> {
+    let out: Vec<Mention> = []
+    if !b.text.contains(".") && !b.text.contains("/") && !b.text.contains("\\") { return out }
+    // Words with no link, formula or code between them are read as one.
+    let start = 0u64
+    let from = 0u64
+    for r in b.runs {
+        let end = r.end.to_u64()
+        let code = r.flags & INLINE_CODE != 0u8
+        if code || r.link > 0u32 || r.flags & ATOM != 0u8 {
+            words(b.text, from, start, mut out)
+            if code && r.link == 0u32 && code_path(b.text[start..end]) { out.push(Mention { start: start.to_u32(), end: r.end, href: b.text[start..end].clone() }) }
+            from = end
+        }
+        start = end
+    }
+    words(b.text, from, b.text.len(), mut out)
+    out.truncate(std.num.min(out.len(), MAX_MENTIONS))
+    out
+}
+
+fn separator(c: u8) -> bool { c == 47u8 || c == 92u8 }
+fn scheme_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == 43u8 || c == 45u8 || c == 46u8 }
+
+/// What a path in a sentence is made of, besides the letters of other scripts.
+fn path_byte(c: u8) -> bool {
+    std.text.is_ascii_alnum(c) || separator(c) || c == 46u8 || c == 95u8 || c == 126u8 || c == 43u8 || c == 61u8 || c == 64u8 || c == 37u8 || c == 45u8
+}
+
+fn drive(s: str) -> bool { s.len() > 2u64 && std.text.is_ascii_alpha(s.byte(0u64)) && s.byte(1u64) == 58u8 && separator(s.byte(2u64)) }
+
+/// Where the digits from byte `i` end.
+fn digits(s: str, i: u64) -> u64 {
+    let end = i
+    while end < s.len() && std.text.is_ascii_digit(s.byte(end)) { end += 1u64 }
+    end
+}
+
+/// The length of `#L12`, `#L10-L20`, `:12` or `:10:5` at the start of `s`, or 0.
+fn anchor_len(s: str) -> u64 {
+    if s.starts_with("#L") {
+        let end = digits(s, 2u64)
+        if end == 2u64 { return 0u64 }
+        if end < s.len() && s.byte(end) == 45u8 {
+            let next = if end + 1u64 < s.len() && s.byte(end + 1u64) == 76u8 { end + 2u64 } else { end + 1u64 }
+            let last = digits(s, next)
+            if last > next { return last }
+        }
+        return end
+    }
+    if !s.starts_with(":") { return 0u64 }
+    let end = digits(s, 1u64)
+    if end == 1u64 { return 0u64 }
+    if end < s.len() && s.byte(end) == 58u8 {
+        let last = digits(s, end + 1u64)
+        if last > end + 1u64 { return last }
+    }
+    end
+}
+
+/// Where the address starting at `s` ends, or 0: paths inside one are not files.
+fn url_len(s: str, glued: bool) -> u64 {
+    if !(s.len() > 1u64 && separator(s.byte(0u64)) && separator(s.byte(1u64))) {
+        if glued || s.len() == 0u64 || !std.text.is_ascii_alpha(s.byte(0u64)) { return 0u64 }
+        let n = 0u64
+        while n < s.len() && scheme_byte(s.byte(n)) { n += 1u64 }
+        let rest = s[n..s.len()]
+        if !rest.starts_with("://") && !(rest.starts_with(":") && (s.starts_with("mailto:") || s.starts_with("data:") || s.starts_with("javascript:"))) { return 0u64 }
+    }
+    let i = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        if c <= 32u8 || c == 60u8 || c == 62u8 || c == 34u8 || c == 39u8 || c == 41u8 || c == 93u8 || c == 125u8 { break }
+        i += 1u64
+    }
+    i
+}
+
+/// Reads the paths of the words `text[from..to]`.
+fn words(text: str, from: u64, to: u64, mut out: Vec<Mention>) {
+    let i = from
+    while i < to {
+        let rest = text[i..to]
+        let glued = i > from && scheme_byte(text.byte(i - 1u64))
+        let skip = url_len(rest, glued)
+        if skip > 0u64 { i += skip; continue }
+        let end = i
+        if !glued && drive(rest) { end += 3u64 }
+        let anchored = false
+        while end < to {
+            let c = text.byte(end)
+            if c < 128u8 {
+                if !path_byte(c) { break }
+                end += 1u64
+            } else {
+                let d = std.text.decode_char(text, end)
+                if !std.text.is_alphanumeric(d.c) { break }
+                end += d.len
+            }
+            let n = anchor_len(text[end..to])
+            if n > 0u64 { end += n; anchored = true; break }
+        }
+        if end == i {
+            i += if text.byte(i) < 128u8 { 1u64 } else { std.text.decode_char(text, i).len }
+            continue
+        }
+        // `issue#42.md` is not the file `42.md`.
+        if !anchored && end < to && text.byte(end) == 35u8 {
+            end += 1u64
+            while end < to && path_byte(text.byte(end)) { end += 1u64 }
+            i = end
+            continue
+        }
+        mention(text, i, end, false, mut out)
+        // The stretches between letters of other scripts.
+        if !std.text.is_ascii(text[i..end].clone()) {
+            let a = i
+            while a < end {
+                if text.byte(a) >= 128u8 { a += 1u64; continue }
+                let z = a
+                while z < end && text.byte(z) < 128u8 { z += 1u64 }
+                mention(text, a, z, true, mut out)
+                a = z
+            }
+        }
+        i = end
+    }
+}
+
+fn mention(text: str, from: u64, end: u64, part: bool, mut out: Vec<Mention>) {
+    let to = end
+    while to > from {
+        let c = text.byte(to - 1u64)
+        if c == 46u8 || c == 44u8 || c == 58u8 || c == 59u8 { to -= 1u64 } else { break }
+    }
+    if to == from || !prose_path(text[from..to]) { return }
+    out.push(Mention { start: from.to_u32(), end: to.to_u32(), href: text[from..to].clone(), part })
+}
+
+/// `s` without its line.
+fn base_of(s: str) -> u64 {
+    for i in 1u64..s.len() {
+        let c = s.byte(i)
+        if (c == 35u8 || c == 58u8) && anchor_len(s[i..s.len()]) == s.len() - i { return i }
+    }
+    s.len()
+}
+
+/// A name with an extension of one to eight letters or digits after at least two characters.
+fn named_file(s: str) -> bool {
+    let dot = s.len()
+    while dot > 0u64 && s.byte(dot - 1u64) != 46u8 { dot -= 1u64 }
+    if dot < 3u64 || s.len() - dot < 1u64 || s.len() - dot > 8u64 { return false }
+    for i in dot..s.len() { if !std.text.is_ascii_alnum(s.byte(i)) { return false } }
+    true
+}
+
+/// The parts of a path; `.None` when one is empty other than at its ends.
+fn parts_of(s: str) -> Option<(u64, bool)> {
+    let n = 0u64
+    let numbers = true
+    let i = if drive(s) { 3u64 } else if s.len() > 0u64 && separator(s.byte(0u64)) { 1u64 } else { 0u64 }
+    let size = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        if separator(c) {
+            if size == 0u64 { return .None }
+            n += 1u64
+            size = 0u64
+        } else {
+            size += 1u64
+            numbers = numbers && std.text.is_ascii_digit(c)
+        }
+        i += 1u64
+    }
+    if size > 0u64 { n += 1u64 }
+    if n == 0u64 { .None } else { .Some((n, numbers)) }
+}
+
+fn prose_path(s: str) -> bool {
+    let base = s[0u64..base_of(s)]
+    if base.contains("@") || base.contains(":") && !drive(base) { return false }
+    let .Some((n, numbers)) = parts_of(base) else { return false }
+    // `3/4` is a fraction and `and/or` is asked for: the caller knows its files.
+    if numbers && n > 1u64 { return false }
+    base.contains("/") || base.contains("\\") || named_file(base)
+}
+
+fn code_path(s: str) -> bool {
+    for i in 0u64..s.len() { if s.byte(i) <= 32u8 || s.byte(i) == 127u8 { return false } }
+    let base = s[0u64..base_of(s)]
+    if base.len() == 0u64 || !prose_path(s) { return false }
+    let from = if drive(base) { 3u64 } else { 0u64 }
+    for i in from..base.len() {
+        let c = base.byte(i)
+        if c < 128u8 && (!path_byte(c) || c == 37u8) { return false }
+    }
+    true
+}
+
+test "the paths a sentence mentions are found, and what only looks like one is not" {
+    let cases: [(str, str); 14] = [
+        ("See src/app.rs:12 and docs/notes.md.", "src/app.rs:12|docs/notes.md")
+        ("In `src/app.rs#L10-L20`, or `lib.rs:4:2`.", "src/app.rs#L10-L20|lib.rs:4:2")
+        ("Open C:\\work\\a.txt, then ../b/c.", "C:\\work\\a.txt|../b/c")
+        ("At https://example.com/a/b.html and //host/x.js", "")
+        ("[linked](src/a.rs) stays", "")
+        ("3/4 of me@host.com/x and 1.5", "")
+        ("issue#42.md", "")
+        ("`cargo test a/b`", "")
+        ("`and`, e.g. this", "")
+        ("README.md", "README.md")
+        ("A folder: packages/rune-app/", "packages/rune-app/")
+        ("看src/app.ts吧", "看src/app.ts吧|src/app.ts")
+        ("docs/été.md", "docs/été.md|docs/")
+        ("```\nsrc/a.rs\n```", "")
+    ]
+    for (text, want) in cases {
+        let p = markdown(text)
+        let got = ""
+        let _ = p.link_paths(false, { href => if got.len() > 0u64 { got.push("|") }; got.push(href); Known.No })
+        assert got == want
+    }
+}
+
+test "a path the caller knows becomes a link, whole before in part, and once" {
+    let p = markdown("See **src/app.rs:12** now, `lib.rs` too")
+    let n = p.text()
+    assert p.link_paths(false, { href => if href == "src/app.rs:12" { Known.Yes } else { Known.NotYet } })
+    assert p.text() == n && p.blocks[0].links == ["src/app.rs:12"]
+    let linked = p.blocks[0].runs.find_index({ r => r.link > 0u32 }) ?? 99u64
+    assert p.blocks[0].runs[linked].flags == STRONG && p.blocks[0].runs[linked].end == 17u32
+    assert !p.link_paths(false, { href => if href == "src/app.rs:12" { Known.Yes } else { Known.NotYet } })
+    assert p.link_paths(false, { _ => Known.Yes }) && p.blocks[0].links.len() == 2u64
+    let q = markdown("看src/app.ts吧")
+    assert q.link_paths(false, { href => if href == "src/app.ts" { Known.Yes } else { Known.No } })
+    assert q.blocks[0].links == ["src/app.ts"]
+}

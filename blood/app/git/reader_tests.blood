@@ -60,7 +60,7 @@ test "texts that differ without a visible line say why and stay readable" {
         ("  a\nb", "a\nb  ", "instanceShell.diff.whitespaceOnly")
         ("same", "same", "")
     ] {
-        let (page, notice) = cn.app.git.diff_page(row.0, row.1, "f.txt", false, false, true, "{}")
+        let (page, notice) = cn.app.git.diff_page(row.0, row.1, "f.txt", false, false, [], true, "{}")
         assert notice == row.2
         assert page.blocks.len() == 1 && page.blocks[0].text.contains("b") != (row.0 == "same")
     }

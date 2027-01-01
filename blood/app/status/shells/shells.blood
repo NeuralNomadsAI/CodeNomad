@@ -9,6 +9,9 @@ const PAGE_BYTES: u64 = 1_048_576
 const KEPT_BYTES: u64 = 4_194_304
 const REFRESH_MS: i64 = 10_000
 const TAIL_MS: i64 = 1_000
+const DRAG_MS: i64 = 16
+/// Only the end is laid out: a full buffer would be a very long frame.
+const SHOWN_BYTES: u64 = 65_536
 
 pub struct Shell {
     id: str
@@ -27,6 +30,21 @@ pub struct Output {
     /// The shell left the list: read what is left, then stop.
     gone: bool = false
     failed: bool = false
+    doc: cn.richtext.Doc = cn.richtext.Doc.new([])
+    term: cn.richtext.Terminal = cn.richtext.Terminal {}
+}
+
+/// Adds output to what is shown.
+fn Output.show(mut o: Output, piece: str) {
+    if o.doc.pages.is_empty() || o.doc.pages[0].blocks[0].text.len() > SHOWN_BYTES * 2 {
+        let page = cn.richtext.terminal_page(false, true)
+        page.pad = ui.Insets.all(8.0)
+        o.term = cn.richtext.Terminal {}
+        o.term.push(mut page, cn.app.status.ansi.tail(o.text, SHOWN_BYTES))
+        o.doc.splice(0, o.doc.pages.len(), [page])
+        return
+    }
+    o.term.push(mut o.doc.pages[0], piece)
 }
 
 pub struct State {
@@ -40,6 +58,8 @@ pub struct State {
     timer: u64 = 0
     open: Option<Output> = .None
     stopping: Vec<str> = []
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
 }
 
 pub enum Msg {
@@ -53,6 +73,10 @@ pub enum Msg {
     Chunk { id: str, output: str, cursor: u64, size: u64 }
     ChunkFailed { id: str }
     Copy
+    Text { ev: ui.InputEvent }
+    DragOn
+    /// The output was laid out again.
+    Laid
     Stop { id: str }
     Stopped { id: str, ok: bool }
 }
@@ -93,7 +117,9 @@ pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: M
         }
         .Open { id } => {
             let .Some(at) = s.rows.find_index { r => r.id == id } else { return }
-            s.open = .Some(Output { id: id.clone(), command: s.rows[at].command.clone() })
+            let o = Output { id: id.clone(), command: s.rows[at].command.clone() }
+            o.doc.follow = true
+            s.open = .Some(o)
             tail(mut s, t, mut fx)
             fx.popup("shells", .Dialog)
         }
@@ -114,6 +140,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: M
             o.cursor = cursor
             o.text.push(output)
             if o.text.len() > KEPT_BYTES { o.text = cn.app.status.ansi.tail(o.text, KEPT_BYTES).to_owned() }
+            o.show(output)
             // More is waiting, or the shell still runs.
             if advanced && cursor < size { fx.after(0, .Tail) } else if !o.gone { fx.after(TAIL_MS, .Tail) }
             s.open = .Some(o)
@@ -127,6 +154,21 @@ pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: M
             s.open = .Some(o)
         }
         .Copy => if s.open is .Some(o) { fx.act(.CopyText { text: cn.app.status.ansi.strip(o.text) }) }
+        .Text { ev } => {
+            let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+            if o.doc.input(ev) is .Copy { text } { fx.act(.CopyText { text }) }
+            if ev.kind is .Down { .. } && o.doc.dragging { fx.after(DRAG_MS, .DragOn) }
+            s.open = .Some(o)
+        }
+        .DragOn => {
+            let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+            if o.doc.dragging {
+                let _ = o.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
+                fx.after(DRAG_MS, .DragOn)
+            }
+            s.open = .Some(o)
+        }
+        .Laid => ()
         .Stop { id } => {
             if s.stopping.contains(id) { return }
             s.stopping.push(id.clone())
@@ -214,7 +256,6 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(o) = s.open else { return }
     let c = cx.theme.c
     let head = cn.app.status.label(cx, mut v)
-    let code = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_primary), pad: ui.Insets.all(8.0) })
     let w = std.num.min<f32>(720.0, v.width() - 64.0)
     v.col("output", ui.Box { w: .Fixed(w), h: .Fixed(std.num.min<f32>(480.0, v.height() - 96.0)), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -231,13 +272,26 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         }
         let back = v.style(ui.Style { bg: .Some(c.surface_code), clip_children: true })
         v.col("frame", ui.Box { h: .Fill, style: back }) { mut v =>
-            v.scroll("text", ui.Box { h: .Fill }) { mut v =>
-                // Only the end is laid out: a full buffer would be a very long frame.
-                let shown = cn.app.status.ansi.strip(cn.app.status.ansi.tail(o.text, 65_536))
-                v.text_box("body", shown, .Fill, .Hug, code)
+            if s.fonts is .Some(f) {
+                o.doc.draw(mut v, "text", f, cn.app.rich.inks(cx.theme), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Text { ev } })
             }
         }
     }
+}
+
+/// Lays the output out for the room it has, between two pictures. Says whether it changed.
+pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.WindowHost } {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return false }
+    let changed = o.doc.width != room.w || o.doc.view_h != room.h
+    if s.fonts is .None || s.host != host {
+        s.host = host
+        s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces(18.0)))
+        o.doc.refont()
+        changed = true
+    }
+    if s.fonts is .Some(f) && o.doc.layout(f, room.w, room.h) { changed = true }
+    s.open = .Some(o)
+    changed
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {

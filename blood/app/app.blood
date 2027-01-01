@@ -394,6 +394,10 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
         if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
     }
     if cn.app.missions.arrange_fields(mut a.tabs[i].missions, host, { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Missions { msg: .Nothing } }) }
+    for k in 0..a.wins[w].popups.len() {
+        let at = ui.key("window").child("popup").index(k).child("place").child("panel").child("status").child("shells").child("output").child("frame")
+        if scene.rect_of(at) is .Some(room) && cn.app.status.shells.arrange(mut a.tabs[i].status.shells, host, room) { out.push(.In { tab, msg: .Status { msg: .Shells { number: a.tabs[i].status.number, msg: .Laid } } }) }
+    }
     out
 }
 

@@ -13,6 +13,12 @@ pub const CODE_HEAD: f32 = 26.0
 
 pub fn space() -> cn.richtext.Space { cn.richtext.Space { panel_x: 8.0, panel_y: 8.0, panel_head: CODE_HEAD } }
 
+/// Gives a window the italic face, which `ui` has none of. Once, before its text is measured.
+pub fn load(mut sh: ui.Window) needs { ui.WindowHost } {
+    let file = match std.os.target() { .Windows => "C:/Windows/Fonts/segoeuii.ttf", .MacOs => "/System/Library/Fonts/SFNSItalic.ttf", _ => "sans-serif:italic" }
+    let _ = sh.font(ui.FACE_USER, file, 0)
+}
+
 priv fn face(size: f32, slot: u8, line: f32) -> ui.Font { ui.Font { size_pt: size, face: slot, explicit_face: true, line_height: line } }
 
 /// `code_line` is the height of a line of code: 18 in a diff and in a tool's card.
@@ -23,7 +29,7 @@ pub fn faces(code_line: f32 = 19.0) -> cn.richtext.Faces {
     let bold = ui.FACE_SEMIBOLD
     cn.richtext.Faces {
         // Strong words stand out by their colour, not by their weight.
-        body, strong: body, em: face(13.35, ui.FACE_MEDIUM, 20.0), strong_em: face(13.35, ui.FACE_MEDIUM, 20.0), head: face(13.0, bold, 19.5)
+        body, strong: body, em: face(13.35, ui.FACE_USER, 20.0), strong_em: face(13.35, ui.FACE_USER, 20.0), head: face(13.0, bold, 19.5)
         inline: face(12.0, ui.FACE_MONO, 20.0), small: face(11.0, ui.FACE_MONO, 14.0), code, code_strong: code
         h1: face(16.0, bold, 20.8), h2: face(15.5, bold, 20.15), h3: face(15.0, bold, 19.5)
         h4: face(14.5, bold, 18.85), h5: face(14.0, bold, 18.2), h6: face(13.5, bold, 17.55)
@@ -133,10 +139,11 @@ fn of_lab(p: (f32, f32, f32)) -> ui.Color {
 /// The language of a code block and the button that copies it, over its panel.
 pub fn code_head<Msg>(mut v: ui.View<Msg>, t: cn.theme.Theme, lang: str, move copy: Msg) {
     let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
-    v.row("head", ui.Box { h: .Fixed(CODE_HEAD), align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, right: 4.0 }, style: bar }) { mut v =>
+    v.row("head", ui.Box { h: .Fixed(CODE_HEAD - 2.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, right: 4.0 }, style: bar }) { mut v =>
         v.text_box("lang", std.text.upper(lang), .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(t.c.text_primary) }))
-        cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeBlock.copy.label"), .Copy, cn.theme.IconButtonLook { side: 24.0 }, move copy)
+        cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeBlock.copy.label"), .Copy, cn.theme.IconButtonLook { side: 22.0 }, move copy)
     }
+    v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.c.border_base) }) })
 }
 
 fn far(a: ui.Color, b: ui.Color) -> f32 {

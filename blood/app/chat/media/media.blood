@@ -79,8 +79,13 @@ pub struct State {
 
 pub enum Job {
     Load { key: str, mime: str, source: cn.client.content.PictureSource }
+    /// A file of the project.
+    File { key: str, directory: str, path: str }
     Save { item: Item }
 }
+
+/// The largest file fetched to be shown.
+const FILE_BYTES: u64 = 32 * 1024 * 1024
 
 pub enum Msg {
     Loaded { key: str, rgba: Vec<u8>, w: u64, h: u64 }
@@ -104,6 +109,13 @@ pub enum Reply {
     /// Give `find(rows, key)` to `State.save`.
     Find { key: str }
     Saved { path: Option<str> }
+}
+
+/// The same as `need` for a file of the project.
+pub fn State.need_file(mut s: State, images: Images, win: u64, key: str, directory: str, path: str) {
+    if images.get(win, key) is .Some(_) || images.waiting(win, key) || s.asked.contains(key) { return }
+    let _ = s.asked.insert(key.clone())
+    s.pending.push(.File { key: key.clone(), directory: directory.clone(), path: path.clone() })
 }
 
 /// Asks for a picture unless it is there or on its way.
@@ -168,17 +180,35 @@ priv fn within(v: f32, most: f32) -> f32 { std.f32.max(std.f32.min(v, most), 0.0
 pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     match move job {
         .Load { key, mime, source } => {
-            let answer: Msg = try {
-                let bytes = source.bytes(b, mime)?
-                match decode(bytes) {
-                    .Some(picture) => .Loaded { key: key.clone(), rgba: picture.0, w: picture.1, h: picture.2 }
-                    .None => .Failed { key: key.clone() }
-                }
-            } catch { _ => .Failed { key: key.clone() } }
+            let answer: Msg = try { loaded(key, source.bytes(b, mime)?) } catch { _ => .Failed { key: key.clone() } }
+            tell(move answer)
+        }
+        .File { key, directory, path } => {
+            let answer: Msg = try { loaded(key, file_bytes(b, directory, path)?) } catch { _ => .Failed { key: key.clone() } }
             tell(move answer)
         }
         .Save { item } => tell(.Saved { path: save(b, item) })
     }
+}
+
+priv fn loaded(key: str, bytes: Vec<u8>) -> Msg {
+    match decode(bytes) {
+        .Some(picture) => .Loaded { key: key.clone(), rgba: picture.0, w: picture.1, h: picture.2 }
+        .None => .Failed { key: key.clone() }
+    }
+}
+
+priv fn file_bytes(b: Option<cn.client.Backend>, directory: str, path: str) -> Vec<u8> needs { cn.client.Api } fails { cn.client.Error, cn.client.files.FileError } {
+    let .Some(b) = b else { fail cn.client.invalid("attachment connection unavailable") }
+    let .Some(m) = cn.client.files.open_media(b, directory, path, .None)? else { return [] }
+    if m.length > FILE_BYTES { fail cn.client.invalid("oversized image") }
+    let out = m.first.clone()
+    while out.len() < m.length {
+        let next = m.block_at(b, out.len())?
+        if next.is_empty() { break }
+        out.append_move(move next)
+    }
+    out
 }
 
 /// Straight RGBA no larger than `SIDE`.
