@@ -1,0 +1,2 @@
+- `check` accepts an indexed read of a list holding `std.sys.Poller` values, then `build` and `test` refuse the definition (`invalid_bir`, rule 33): move the values in one pass instead (`server/listen.blood`). Validate a Blood upgrade by building and testing, not by `check` alone.
+- `blood rewrite` runs on Linux and macOS only: run it in the WSL distro `blood-build` on a copy of the tree and apply the diff.
