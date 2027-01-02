@@ -34,6 +34,7 @@ pub enum AppsMsg {
     Detach { id: str }
     /// `said`: the key of what to tell, empty for nothing.
     Done { said: str }
+    Docs { url: str }
 }
 
 pub enum AppsJob {
@@ -52,6 +53,7 @@ priv fn read_apps(mut a: Apps, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, J
 priv fn apps_update(mut a: Apps, cx: cn.app.Cx, t: cn.app.status.Target, move msg: AppsMsg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Read => read_apps(mut a, t, mut fx)
+        .Docs { url } => fx.act(.OpenUrl { url })
         .Listed { snapshot, links } => {
             a.reading = false
             a.failed = false
@@ -111,6 +113,7 @@ priv fn apps_row(a: Apps, cx: cn.app.Cx, e: view cn.client.settings.integrations
     let named: Vec<(str, str)> = [("app", app.clone())]
     v.col(id, ui.Box { gap: 2.0 }) { mut v =>
         v.text_box("name", e.display_name, .Fill, .Hug, label)
+        if e.docs is .Some(url) { cn.app.status.button(cx, mut v, "docs", t.tr("integrations.docs"), true, .Apps { msg: .Docs { url: url.clone() } }) }
         if e.state != .Ok {
             let key = match e.state {
                 .Inactive => "integrations.line.inactive"

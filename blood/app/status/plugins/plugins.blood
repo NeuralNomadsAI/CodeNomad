@@ -1,5 +1,5 @@
-/// The plugins of the project's folder, each switched for this project or removed, and the application
-/// integrations. Adding a plugin source and updates are done elsewhere.
+/// The plugins of the project's folder, each switched for all projects or this one, added, updated or removed, and
+/// the application integrations.
 namespace cn.app.status.plugins
 
 pub struct State {
@@ -16,15 +16,29 @@ pub struct State {
     removing: bool = false
     /// A read was wanted while one was out.
     again: bool = false
+    form: Option<AddForm> = .None
+    /// The packages being checked or updated.
+    packages: Vec<str> = []
 }
+
+/// The plugin being added.
+pub struct AddForm { spec: str = "", project: bool = false, busy: bool = false }
 
 pub enum Msg {
     Read
     Listed { snapshot: cn.client.plugins.Snapshot }
     ListFailed
     Unsupported
-    Toggle { id: str, enabled: bool }
-    Toggled { id: str, error: str }
+    Toggle { id: str, scope: cn.client.plugins.Scope, enabled: bool }
+    /// Shows or hides the form that adds a plugin.
+    Form
+    Spec { text: str }
+    FormScope { project: bool }
+    Add
+    Added { error: str }
+    Package { target: str, update: bool }
+    Packaged { target: str, error: str }
+    Toggled { id: str, scope: cn.client.plugins.Scope, error: str }
     Apps { msg: AppsMsg }
     AskRemove { removal: cn.client.plugins.Removal }
     Arm { serial: u64, on: bool }
@@ -35,7 +49,9 @@ pub enum Msg {
 
 pub enum Job {
     Read { directory: str }
-    Toggle { directory: str, id: str, enabled: bool }
+    Toggle { directory: str, id: str, scope: cn.client.plugins.Scope, enabled: bool }
+    Add { directory: str, scope: cn.client.plugins.Scope, spec: str }
+    Package { directory: str, target: str, update: bool }
     Apps { job: AppsJob }
     Remove { directory: str, removal: cn.client.plugins.Removal }
 }
@@ -68,16 +84,46 @@ pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Ms
             s.reading = false
             s.unsupported = true
         }
-        .Toggle { id, enabled } => {
+        .Form => s.form = if s.form is .None { .Some(AddForm {}) } else { .None }
+        .Spec { text } => if s.form is .Some(f) { s.form = .Some(AddForm { spec: text, project: f.project, busy: f.busy }) }
+        .FormScope { project } => if s.form is .Some(f) { s.form = .Some(AddForm { spec: f.spec.clone(), project, busy: f.busy }) }
+        .Add => {
+            let .Some(x) = s.snapshot else { return }
+            let .Some(f) = s.form else { return }
+            if f.busy || f.spec.trim().is_empty() { return }
+            s.error = ""
+            fx.run(.Add { directory: x.directory.clone(), scope: if f.project { .Project } else { .Global }, spec: f.spec.clone() })
+            s.form = .Some(AddForm { spec: f.spec.clone(), project: f.project, busy: true })
+        }
+        .Added { error } => {
+            if error.is_empty() { s.form = .None } else {
+                if s.form is .Some(f) { s.form = .Some(AddForm { spec: f.spec.clone(), project: f.project, busy: false }) }
+                s.error = cx.theme.tr(error).to_owned()
+            }
+            read(mut s, t, mut fx)
+        }
+        .Package { target, update } => {
+            let .Some(x) = s.snapshot else { return }
+            if s.packages.contains(target) { return }
+            s.packages.push(target.clone())
+            s.error = ""
+            fx.run(.Package { directory: x.directory.clone(), target, update })
+        }
+        .Packaged { target, error } => {
+            s.packages.retain { p => p != target }
+            if !error.is_empty() { s.error = cx.theme.fill(error, [("name", target)]) }
+            read(mut s, t, mut fx)
+        }
+        .Toggle { id, scope, enabled } => {
             let .Some(x) = s.snapshot else { return }
             if !x.controls_available || s.reading || s.removing || s.busy.contains(id) { return }
-            fx.run(.Toggle { directory: x.directory.clone(), id: id.clone(), enabled })
+            fx.run(.Toggle { directory: x.directory.clone(), id: id.clone(), scope, enabled })
             s.busy.push(id)
             s.error = ""
         }
-        .Toggled { id, error } => {
+        .Toggled { id, scope: at, error } => {
             s.busy.retain { x => x != id }
-            let scope: str = cx.theme.tr("instanceServiceStatus.plugins.scope.project").to_owned()
+            let scope: str = cx.theme.tr(at.label_key()).to_owned()
             if !error.is_empty() { s.error = cx.theme.fill(error, [("name", id), ("scope", scope)]) }
             read(mut s, t, mut fx)
         }
@@ -121,7 +167,11 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let bad = cn.app.status.warn(cx, mut v)
     if s.failed { v.text("failed", cx.theme.tr("instanceServiceStatus.plugins.errors.load"), bad) }
     if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, bad) }
-    cn.app.status.button(cx, mut v, "refresh", cx.theme.tr("instanceServiceStatus.plugins.refresh"), !s.reading, .Read)
+    v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        cn.app.status.button(cx, mut v, "refresh", cx.theme.tr("instanceServiceStatus.plugins.refresh"), !s.reading, .Read)
+        cn.app.status.button(cx, mut v, "add", cx.theme.tr("instanceServiceStatus.plugins.sources.addPlugin"), s.snapshot is .Some(_), .Form)
+    }
+    if s.form is .Some(f) && s.snapshot is .Some(x) { form(f, x, cx, mut v) }
     apps_draw(s.apps, cx, mut v)
     let .Some(x) = s.snapshot else { return }
     let controls = x.visible_controls()
@@ -129,26 +179,47 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let waiting = x.unmatched_sources()
     let may = x.controls_available
     if controls.is_empty() && others.is_empty() && waiting.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
+    if !controls.is_empty() {
+        v.row("scopes", ui.Box { gap: 8.0 }) { mut v =>
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            let scopes: [cn.client.plugins.Scope; 2] = [.Global, .Project]
+            for at in 0..scopes.len() {
+                v.col_at("scope", at, ui.Box { w: .Fixed(SCOPE_W), align: .Center }) { mut v => v.text("name", cx.theme.tr(scopes[at].label_key()), muted) }
+            }
+        }
+    }
     for i in 0..others.len() {
         let name: str = if others[i].id is .Some(id) { id.clone() } else { others[i].key.clone() }
         let removals: Vec<cn.client.plugins.Removal> = []
         if may && others[i].source is .Package { target, .. } { removals = x.removable_for_target(target) }
-        v.row(others[i].key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.text_box("name", name, .Fill, .Hug, label)
-            removal_buttons(s, cx, removals, mut v)
+        v.col(others[i].key, ui.Box { gap: 2.0 }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("name", name, .Fill, .Hug, label)
+                removal_buttons(s, cx, removals, mut v)
+            }
+            package_button(s, cx, others[i].source, mut v)
         }
     }
     for i in 0..controls.len() {
         let c: view cn.client.plugins.Control = controls[i]
         let removals: Vec<cn.client.plugins.Removal> = []
         if may { removals = x.removable_for_control(c) }
-        v.row(c.id, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.text_box("name", c.id, .Fill, .Hug, label)
-            removal_buttons(s, cx, removals, mut v)
-            let on = c.checked(.Project)
-            let name = cx.theme.fill("instanceServiceStatus.plugins.toggleAriaLabel", [("name", c.id.clone())])
-            let look = cn.theme.ChoiceLook { text: false, compact: true, disabled: !may || s.removing || s.busy.contains(c.id) }
-            cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { id: c.id.clone(), enabled: !on })
+        v.col(c.id, ui.Box { gap: 2.0 }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("name", c.id, .Fill, .Hug, label)
+                removal_buttons(s, cx, removals, mut v)
+                let scopes: [cn.client.plugins.Scope; 2] = [.Global, .Project]
+                for at in 0..scopes.len() {
+                    let scope = scopes[at]
+                    let on = c.checked(scope)
+                    let named = "${cx.theme.fill("instanceServiceStatus.plugins.toggleAriaLabel", [("name", c.id.clone())])} · ${cx.theme.tr(scope.label_key())}"
+                    let off = !may || s.removing || s.busy.contains(c.id) || !x.scope_available(scope)
+                    v.col_at("scope", at, ui.Box { w: .Fixed(SCOPE_W), align: .Center }) { mut v =>
+                        cn.theme.switch(mut v, cx.theme, "switch", named, on, cn.theme.ChoiceLook { text: false, compact: true, disabled: off }, .Toggle { id: c.id.clone(), scope, enabled: !on })
+                    }
+                }
+            }
+            if c.runtime is .Some(r) { package_button(s, cx, r.source, mut v) }
         }
     }
     // Configured, and neither loaded nor switchable: one row for each, whatever declares it.
@@ -164,6 +235,30 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
             v.text_box("state", cx.theme.tr("instanceServiceStatus.plugins.sources.unconfirmedLabel"), .Fill, .Hug, muted)
         }
+    }
+}
+
+const SCOPE_W: f32 = 52.0
+
+priv fn package_button(s: State, cx: cn.app.Cx, source: cn.client.plugins.Source, mut v: ui.View<Msg>) {
+    let .Package { target, outdated, updating, .. } = source else { return }
+    let name = cx.theme.fill(if outdated { "settings.pluginPackages.update" } else { "settings.pluginPackages.check" }, [("target", target.clone())])
+    cn.app.status.button(cx, mut v, "package", name, !updating && !s.packages.contains(target), .Package { target: target.clone(), update: outdated })
+}
+
+priv fn form(f: AddForm, x: cn.client.plugins.Snapshot, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let muted = cn.app.status.muted(cx, mut v)
+    v.col("form", ui.Box { gap: 6.0 }) { mut v =>
+        cn.theme.text_field(mut v, t, "spec", t.tr("instanceServiceStatus.plugins.sources.spec"), t.tr("instanceServiceStatus.plugins.sources.specPlaceholder"), f.spec, cn.theme.FieldLook {}, { move text => .Spec { text } })
+        v.on_key(.Enter, ui.Mods {}, .Add)
+        if x.scope_available(.Project) {
+            let labels = [t.tr("instanceServiceStatus.plugins.scope.global").to_owned(), t.tr("instanceServiceStatus.plugins.scope.project").to_owned()]
+            cn.theme.segmented(mut v, t, "where", t.tr("instanceServiceStatus.plugins.sources.scope"), labels, if f.project { 1 } else { 0 }, { i => .FormScope { project: i == 1 } })
+        }
+        v.text_box("trust", t.tr("instanceServiceStatus.plugins.sources.trust"), .Fill, .Hug, muted)
+        if f.project { v.text_box("warning", t.tr("instanceServiceStatus.plugins.sources.projectWarning"), .Fill, .Hug, muted) }
+        cn.app.status.button(cx, mut v, "send", t.tr(if f.busy { "instanceServiceStatus.plugins.sources.adding" } else { "instanceServiceStatus.plugins.sources.add" }), !f.busy && !f.spec.trim().is_empty(), .Add)
     }
 }
 
@@ -191,12 +286,26 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             } catch { e => refusal(e) }
             tell(.Removed { removal, error })
         }
-        .Toggle { directory, id, enabled } => {
+        .Add { directory, scope, spec } => {
             let error = try {
-                let _ = cn.client.plugins.set_activation(b, directory, id, .Project, enabled, false)?
+                let _ = cn.client.plugins.add_source(b, directory, scope, spec)?
+                ""
+            } catch { e => e.add_source_label_key() }
+            tell(.Added { error })
+        }
+        .Package { directory, target, update } => {
+            let error = try {
+                cn.client.plugins.run_package_action(b, directory, target, update)?
                 ""
             } catch { e => e.activation_label_key() }
-            tell(.Toggled { id, error })
+            tell(.Packaged { target, error })
+        }
+        .Toggle { directory, id, scope, enabled } => {
+            let error = try {
+                let _ = cn.client.plugins.set_activation(b, directory, id, scope, enabled, false)?
+                ""
+            } catch { e => e.activation_label_key() }
+            tell(.Toggled { id, scope, error })
         }
     }
 }
