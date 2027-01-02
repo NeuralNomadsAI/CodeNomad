@@ -105,8 +105,10 @@ test "the menu of a session opens on it, copies its ID and closes; Escape closes
     assert r.shows(copy)
     r.key(.Escape, ui.Mods {})
     assert !r.shows(copy)
+    // By keyboard: the arrows walk its lines, Enter picks one.
     r.click(more)
-    r.click(copy)
+    for _ in 0..12 { if r.scene.focused() != copy { r.key(.Down, ui.Mods {}) } }
+    r.key(.Enter, ui.Mods {})
     assert !r.shows(copy) && r.app.clip == .Some("ses_b")
 }
 

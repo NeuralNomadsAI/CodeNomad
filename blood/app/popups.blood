@@ -1,4 +1,4 @@
-/// What floats over a window: closing it, following the node it hangs from, and the focus ring.
+/// What floats over a window: closing it and following the node it hangs from.
 namespace cn.app
 
 fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {

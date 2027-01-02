@@ -41,6 +41,7 @@ priv fn float_box<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, 
             let w: ui.Sizing = if width > 0.0 { .Fixed { pt: width } } else { .Hug }
             v.col("box", ui.Box { style: st, w, max_w: if width > 0.0 { width } else { POPUP_MAX_W }, max_h: vp.h - 2.0 * SPACE_SM }) { mut v =>
                 v.describe_label(name)
+                v.arrows()
                 body(mut v)
             }
         }

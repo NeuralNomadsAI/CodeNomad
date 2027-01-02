@@ -269,6 +269,7 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
             })
             v.col("panel", ui.Box { w: .Hug, max_h: vp.h - pad.top - pad.bottom, style: panel }) { mut v =>
                 if dialog { v.describe_dialog() }
+                if p.place is .At { .. } { v.arrows() }
                 if p.area == .Shell { shell_popup(a, w, p.name, p.tab, mut v) } else { draw_popup(a, p, mut v) }
             }
         }
