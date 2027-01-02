@@ -143,9 +143,13 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if s.issue is .Some(issue) {
         v.text_box("issue", cx.theme.tr(if issue == .Unverified { "permissions.blockUnverified" } else { "permissions.changeFailed" }), .Fill, .Hug, bad)
     }
-    let mode_info = if s.mode == .Some(.Autonomous) { "permissions.info.autonomous" } else { "permissions.info.supervised" }
-    v.text_box("info", cx.theme.tr(mode_info), .Fill, .Hug, muted)
-    cn.app.status.button(cx, mut v, "saved", cx.theme.tr("permissions.saved.title"), true, .ToggleRules)
+    let count: Option<u64> = if s.rules_open && s.rules is .Some(x) { .Some(x.len()) } else { .None }
+    let reload = s.rules_open && s.rules is .Some(_)
+    cn.theme.disclosure(mut v, cx.theme, "saved", cx.theme.tr("permissions.saved.title"), s.rules_open, .ToggleRules) { mut v =>
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        if count is .Some(n) { cn.theme.chip(mut v, cx.theme, "count", "$n", .Neutral) }
+        if reload { cn.theme.icon_button(mut v, cx.theme, "reload", cx.theme.tr("permissions.saved.reload"), .RefreshCw, cn.theme.IconButtonLook { disabled: s.rules_reading }, .ReadRules) }
+    }
     if !s.rules_open { return }
     if !s.rules_error.is_empty() {
         v.text_box("saved-error", cx.theme.tr(s.rules_error), .Fill, .Hug, bad)
@@ -156,7 +160,6 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         return
     }
     if rules.is_empty() { v.text("saved-empty", cx.theme.tr("permissions.saved.empty"), muted) }
-    cn.app.status.button(cx, mut v, "reload", cx.theme.tr("permissions.saved.reload"), !s.rules_reading, .ReadRules)
     for i in 0..std.num.min<u64>(rules.len(), 200) {
         let r: view Rule = rules[i]
         v.col_at("rule", i, ui.Box { pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>

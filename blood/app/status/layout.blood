@@ -58,6 +58,7 @@ fn tip_key(id: str) -> Option<str> {
         "plugins" => .Some("instanceShell.rightPanel.sections.plugins.tooltip")
         _ => .None
     }
+        "permissions" => .Some("permissions.info.label")
 }
 
 /// The saved order first, then what it doesn't name.
@@ -138,7 +139,13 @@ fn tip_popup(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let text = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_secondary) })
     v.col("tip", ui.Box { w: .Fixed(300.0), gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
         v.text("name", t.tr(title_key(l.tip)), head)
-        v.text_box("text", t.tr(key), .Fill, .Hug, text)
+        let help: str = if l.tip == "permissions" {
+            // What each mode does, and what the choice covers.
+            "${t.tr("permissions.mode.autonomous")}: ${t.tr("permissions.info.autonomous")}\n\n${t.tr("permissions.mode.supervised")}: ${t.tr("permissions.info.supervised")}\n\n${t.tr("permissions.info.scope")}"
+        } else {
+            t.tr(key).to_owned()
+        }
+        v.text_box("text", help, .Fill, .Hug, text)
     }
 }
 
