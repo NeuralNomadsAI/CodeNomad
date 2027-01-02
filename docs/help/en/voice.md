@@ -72,7 +72,7 @@ Hex works offline. Choose **Activate Hex** after checking the download size show
 
 Choose **Speak message** on an agent's reply, and **Stop playback** to end it.
 
-The server's provider reads, when it can. Otherwise the desktop and mobile apps use the device's voice. To always use the device's voice, choose **System** under **Settings → Voice → Playback**. On Linux, that voice is [espeak-ng](https://github.com/espeak-ng/espeak-ng): install it first, for example with `sudo apt install espeak-ng`.
+The server's provider reads, when it can. Otherwise the desktop and mobile apps use the device's voice. To always use the device's voice, choose **System** under **Settings → Voice → Playback**. On Linux, that voice is [espeak-ng](https://github.com/espeak-ng/espeak-ng): install it first, for example with `sudo apt install espeak-ng`. To let system voice and system dictation follow your system or browser instead of the interface language, turn on **Settings → Advanced → Use system regional settings**.
 
 For a provider you can also set the **Voice**, **Playback mode** (**Streaming**, the default, starts as audio arrives; **Buffered** waits for all of it) and **Output format** (MP3, the default, WAV, Opus or AAC).
 

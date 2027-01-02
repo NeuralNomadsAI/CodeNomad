@@ -1,11 +1,11 @@
 use super::{
     Dashboard, dates,
     state::{
-        LIST_PAGE_SIZE, PageNav, PageSlice, format_duration, page_slice, scope_from_index,
+        LIST_PAGE_SIZE, PageNav, PageSlice, format_duration_with, page_slice, scope_from_index,
         scope_index, tool_mode_from_index, tool_mode_index,
     },
 };
-use crate::strings::{locale, t};
+use crate::strings::{format_locale, locale, t};
 use codenomad_client::settings::stats::{PERIODS, Stats, StatsScope, Tools};
 use rune::{Cx, El, col};
 use rune_theme_codenomad::{
@@ -117,7 +117,7 @@ pub(in crate::settings) fn view<S: 'static>(
         "settings.usage.days"
     };
     let labels = PERIODS.map(|days| {
-        let count = numbers::exact(loc, days.into());
+        let count = numbers::exact(format_locale(), days.into());
         catalogue::format(loc, day_key, &[("count", &count)])
     });
     let options = labels.each_ref().map(String::as_str);
@@ -205,8 +205,9 @@ pub(in crate::settings) fn view<S: 'static>(
 
     let timezone = stats.zone.as_deref().unwrap_or("UTC");
     if let Some((from_ms, to_ms)) = stats.active_range_preview() {
-        let from = dates::date_time(from_ms, loc, timezone);
-        let to = dates::date_time(to_ms, loc, timezone);
+        let fmt_loc = format_locale();
+        let from = dates::date_time(from_ms, fmt_loc, timezone);
+        let to = dates::date_time(to_ms, fmt_loc, timezone);
         body = body.child(style::caption(format!("{from} – {to} · {timezone}")));
     }
     if stats.busy && stats.snapshot.is_none() {
@@ -256,7 +257,7 @@ fn contents<S: 'static>(
     tools_page: usize,
     access: fn(&mut S) -> Option<&mut Dashboard>,
 ) -> Vec<El> {
-    let loc = locale();
+    let loc = format_locale();
     let number = |value| numbers::exact(loc, value);
     let money = |value| numbers::dashboard_usd(loc, value);
     let labels = |key: &str| t(&format!("settings.usage.{key}"));
@@ -296,7 +297,8 @@ fn tools_section<S: 'static>(
     let tools = stats.tools.as_ref()?;
     let totals = tools.totals()?;
     let loc = locale();
-    let number = |value| numbers::exact(loc, value);
+    let fmt_loc = format_locale();
+    let number = |value| numbers::exact(fmt_loc, value);
     let summary_metrics = [
         ("settings.usage.toolCalls", totals.calls),
         ("settings.usage.toolSucceeded", totals.succeeded),
@@ -329,7 +331,8 @@ fn tools_section<S: 'static>(
             ]
             .map(|key| t(key).to_owned());
             let rows = usage[slice.start..slice.end].iter().map(|row| {
-                let (duration, accessible) = format_duration(loc, row.duration_p50_ms);
+                let (duration, accessible) =
+                    format_duration_with(loc, fmt_loc, row.duration_p50_ms);
                 style::tool_row(
                     [
                         row.name.clone(),
@@ -363,7 +366,7 @@ fn models_section<S: 'static>(
     page: usize,
     access: fn(&mut S) -> Option<&mut Dashboard>,
 ) -> El {
-    let loc = locale();
+    let loc = format_locale();
     let number = |value| numbers::exact(loc, value);
     let money = |value| numbers::dashboard_usd(loc, value);
     let labels = |key: &str| t(&format!("settings.usage.{key}"));
@@ -406,7 +409,7 @@ fn models_section<S: 'static>(
 }
 
 fn activity_section(stats: &Stats) -> El {
-    let loc = locale();
+    let loc = format_locale();
     let number = |value| numbers::exact(loc, value);
     let steps_label = t("settings.usage.steps");
     let max = stats
@@ -442,9 +445,10 @@ fn pagination_footer<S: 'static>(
         return None;
     }
     let loc = locale();
-    let start_text = numbers::exact(loc, (slice.start + 1) as u64);
-    let end_text = numbers::exact(loc, slice.end as u64);
-    let total_text = numbers::exact(loc, total as u64);
+    let fmt_loc = format_locale();
+    let start_text = numbers::exact(fmt_loc, (slice.start + 1) as u64);
+    let end_text = numbers::exact(fmt_loc, slice.end as u64);
+    let total_text = numbers::exact(fmt_loc, total as u64);
     let summary = catalogue::format(
         loc,
         "settings.usage.listRange",

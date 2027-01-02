@@ -218,42 +218,55 @@ pub(super) fn tool_mode_from_index(index: usize) -> Option<ToolMode> {
 
 /// Formats a tool median duration (`duration_p50_ms`), distinguishing `Some(0.0)` (`0 ms`)
 /// from `None` (`–` with localized `Unavailable` accessible label).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn format_duration(locale: &str, ms: Option<f64>) -> (String, Option<String>) {
+    format_duration_with(locale, locale, ms)
+}
+
+pub(super) fn format_duration_with(
+    ui_locale: &str,
+    format_locale: &str,
+    ms: Option<f64>,
+) -> (String, Option<String>) {
     let Some(ms) = ms.filter(|value| value.is_finite() && *value >= 0.0) else {
-        let label = catalogue::message(locale, "settings.usage.durationUnavailable")
+        let label = catalogue::message(ui_locale, "settings.usage.durationUnavailable")
             .unwrap_or("Unavailable")
             .to_owned();
         return ("–".to_owned(), Some(label));
     };
     if ms < 10.0 {
         let rounded = (ms * 10.0).round() / 10.0;
-        let value = numbers::decimal(locale, rounded);
+        let value = numbers::decimal(format_locale, rounded);
         return (
-            catalogue::format(locale, "settings.usage.durationMs", &[("value", &value)]),
+            catalogue::format(ui_locale, "settings.usage.durationMs", &[("value", &value)]),
             None,
         );
     }
     if ms < 999.5 {
-        let value = numbers::exact(locale, ms.round() as u64);
+        let value = numbers::exact(format_locale, ms.round() as u64);
         return (
-            catalogue::format(locale, "settings.usage.durationMs", &[("value", &value)]),
+            catalogue::format(ui_locale, "settings.usage.durationMs", &[("value", &value)]),
             None,
         );
     }
     if ms < 59_950.0 {
         let secs = (ms / 100.0).round() / 10.0;
-        let value = numbers::decimal(locale, secs);
+        let value = numbers::decimal(format_locale, secs);
         return (
-            catalogue::format(locale, "settings.usage.durationSec", &[("value", &value)]),
+            catalogue::format(
+                ui_locale,
+                "settings.usage.durationSec",
+                &[("value", &value)],
+            ),
             None,
         );
     }
     let total_secs = (ms / 1000.0).round() as u64;
-    let min = numbers::exact(locale, total_secs / 60);
-    let sec = numbers::exact(locale, total_secs % 60);
+    let min = numbers::exact(format_locale, total_secs / 60);
+    let sec = numbers::exact(format_locale, total_secs % 60);
     (
         catalogue::format(
-            locale,
+            ui_locale,
             "settings.usage.durationMinSec",
             &[("min", &min), ("sec", &sec)],
         ),

@@ -266,13 +266,23 @@ pub(crate) fn describe_rule_trigger(trigger: &CalendarTrigger, locale: &str) -> 
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn format_history_entry(
     entry: &CalendarLaunchHistoryEntry,
     locale: &str,
     zone: &str,
 ) -> String {
-    let outcome = history_outcome_label(&entry.outcome, locale);
-    let stamp = format_epoch_ms(entry.at, locale, zone);
+    format_history_entry_with_date_locale(entry, locale, locale, zone)
+}
+
+pub(crate) fn format_history_entry_with_date_locale(
+    entry: &CalendarLaunchHistoryEntry,
+    ui_locale: &str,
+    date_locale: &str,
+    zone: &str,
+) -> String {
+    let outcome = history_outcome_label(&entry.outcome, ui_locale);
+    let stamp = format_epoch_ms(entry.at, date_locale, zone);
     if stamp.is_empty() {
         outcome.to_owned()
     } else {

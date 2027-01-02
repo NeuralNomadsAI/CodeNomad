@@ -49,7 +49,11 @@ pub(crate) fn run_app() {
             setup: Some(setup),
             poll: Some(poll),
             on_key: Some(|s, event, tx| {
-                strings::with_locale(settings::app_locale(s), || shell::keys(s, event, tx))
+                strings::with_locales(
+                    settings::app_locale(s),
+                    s.settings.format_locale_override(),
+                    || shell::keys(s, event, tx),
+                )
             }),
             #[cfg(feature = "test-support")]
             scenes: &[

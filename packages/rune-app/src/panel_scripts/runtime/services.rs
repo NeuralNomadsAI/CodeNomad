@@ -388,7 +388,7 @@ impl Services for Lent {
             "date" => format!("{day:02}/{month:02}/{year:04}"),
             _ => crate::chat::transcript::format_message_timestamp(
                 ms as f64,
-                crate::strings::locale(),
+                crate::strings::format_locale(),
             )
             .unwrap_or_default(),
         }

@@ -72,7 +72,7 @@ Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la t
 
 Choisissez **Lire le message** sur une réponse d’agent, et **Arrêter la lecture** pour terminer.
 
-C’est le fournisseur du serveur qui lit, quand il le peut. Sinon, les applications de bureau et mobiles utilisent la voix de l’appareil. Pour toujours utiliser la voix de l’appareil, choisissez **Système** sous **Paramètres → Voix → Lecture**. Sous Linux, cette voix est [espeak-ng](https://github.com/espeak-ng/espeak-ng) : installez-le d’abord, par exemple avec `sudo apt install espeak-ng`.
+C’est le fournisseur du serveur qui lit, quand il le peut. Sinon, les applications de bureau et mobiles utilisent la voix de l’appareil. Pour toujours utiliser la voix de l’appareil, choisissez **Système** sous **Paramètres → Voix → Lecture**. Sous Linux, cette voix est [espeak-ng](https://github.com/espeak-ng/espeak-ng) : installez-le d’abord, par exemple avec `sudo apt install espeak-ng`. Pour que la voix et la dictée système suivent les réglages du système ou du navigateur plutôt que la langue de l’interface, activez **Paramètres → Avancé → Suivre les réglages régionaux du système**.
 
 Pour un fournisseur, vous pouvez aussi régler la **Voix**, le **Mode de lecture** (**Flux continu**, par défaut, démarre à l’arrivée de l’audio ; **Mis en mémoire tampon** attend le tout) et le **Format de sortie** (MP3, par défaut, WAV, Opus ou AAC).
 

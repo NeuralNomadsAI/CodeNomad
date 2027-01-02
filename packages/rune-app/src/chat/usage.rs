@@ -383,7 +383,7 @@ fn money(label: &'static str, cost: f64, session: bool) -> (&'static str, String
 }
 
 fn counter(label: &'static str, count: u64) -> (&'static str, String, String) {
-    let locale = crate::strings::locale();
+    let locale = crate::strings::format_locale();
     (
         label,
         theme::numbers::compact(locale, count),

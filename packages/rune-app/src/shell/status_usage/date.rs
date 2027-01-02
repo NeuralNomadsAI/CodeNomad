@@ -5,7 +5,7 @@ pub(crate) fn short_local(millis: f64, locale: &str) -> Option<String> {
 
 pub(super) fn reset(millis: Option<f64>) -> Option<String> {
     let millis = millis.filter(|ms| *ms != 0.0 && ms.abs() <= 8.64e15)?;
-    let date = short(millis, crate::strings::locale())?;
+    let date = short(millis, crate::strings::format_locale())?;
     Some(crate::strings::t("providerUsage.resets").replace("{time}", &date))
 }
 
@@ -34,6 +34,7 @@ fn short(millis: f64, locale: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn short_civil(local: (i32, i32, i32, i32, i32), locale: &str) -> String {
     let (year, month, day, hour, minute) = local;
+    let locale = crate::strings::civil_date_locale(locale);
     let date = match locale {
         "en" => format!("{month}/{day}/{:02}", year.rem_euclid(100)),
         "de" => format!("{day:02}.{month:02}.{:02}", year.rem_euclid(100)),
@@ -105,4 +106,34 @@ fn protocol_resets_use_the_app_locale_and_hide_missing_dates() {
     let fr = crate::strings::with_locale("fr", || reset(stamp)).unwrap();
     let en = crate::strings::with_locale("en", || reset(stamp)).unwrap();
     assert_ne!(fr.split_once(' ').unwrap().1, en.split_once(' ').unwrap().1);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn bcp47_and_format_locale_override_work_with_english_ui() {
+    assert_eq!(
+        short_civil((2026, 3, 4, 17, 42), "fr-FR"),
+        "04/03/2026 17:42"
+    );
+    assert_eq!(
+        short_civil((2026, 3, 4, 17, 42), "de-DE"),
+        "04.03.26, 17:42"
+    );
+    assert_eq!(
+        short_civil((2026, 3, 4, 17, 42), "en-US"),
+        "3/4/26, 5:42 PM"
+    );
+    assert_eq!(short_civil((2026, 3, 4, 17, 42), "en-GB"), "4/3/2026 17:42");
+    let stamp = Some(1_800_000_000_000.0);
+    let en = crate::strings::with_locale("en", || reset(stamp)).unwrap();
+    let mixed = crate::strings::with_locales("en", Some("fr-FR"), || reset(stamp)).unwrap();
+    let fr = crate::strings::with_locale("fr", || reset(stamp)).unwrap();
+    assert_eq!(
+        mixed.split_once(' ').unwrap().0,
+        en.split_once(' ').unwrap().0
+    );
+    assert_eq!(
+        mixed.split_once(' ').unwrap().1,
+        fr.split_once(' ').unwrap().1
+    );
 }

@@ -42,7 +42,8 @@ pub(super) fn mission_relative_time(at_ms: u64, now_ms: u64, locale: &str, zone:
     };
     let absolute = seconds.unsigned_abs();
     if absolute >= u128::from(WEEK_SECS) {
-        return cal_summary::format_date_medium_ms(at_ms, locale, zone);
+        let date_locale = crate::strings::format_locale_override().unwrap_or(locale);
+        return cal_summary::format_date_medium_ms(at_ms, date_locale, zone);
     }
     let (value, unit) = if absolute < u128::from(MINUTE_SECS) {
         (0_i64, Unit::Second)

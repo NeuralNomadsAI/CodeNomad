@@ -242,7 +242,7 @@ pub(super) fn last_seen(stamp: &str) -> String {
         let date = Date::new(&stamp.into());
         if date.get_time().is_finite()
             && let Some(value) = date
-                .to_locale_string(crate::strings::locale(), &Object::new())
+                .to_locale_string(crate::strings::format_locale(), &Object::new())
                 .as_string()
         {
             return value;
@@ -251,7 +251,11 @@ pub(super) fn last_seen(stamp: &str) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(millis) = parse_rfc3339_millis(stamp) {
         let zone = crate::settings::stats::dates::timezone();
-        return crate::settings::stats::dates::date_time(millis, crate::strings::locale(), &zone);
+        return crate::settings::stats::dates::date_time(
+            millis,
+            crate::strings::format_locale(),
+            &zone,
+        );
     }
     stamp.to_owned()
 }
@@ -263,7 +267,7 @@ fn expiry_time(stamp: &str) -> String {
         let date = Date::new(&stamp.into());
         if date.get_time().is_finite()
             && let Some(value) = date
-                .to_locale_time_string(crate::strings::locale())
+                .to_locale_time_string(crate::strings::format_locale())
                 .as_string()
         {
             let _ = Object::new();
@@ -273,7 +277,11 @@ fn expiry_time(stamp: &str) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(millis) = parse_rfc3339_millis(stamp) {
         let zone = crate::settings::stats::dates::timezone();
-        return crate::settings::stats::dates::date_time(millis, crate::strings::locale(), &zone);
+        return crate::settings::stats::dates::date_time(
+            millis,
+            crate::strings::format_locale(),
+            &zone,
+        );
     }
     stamp.to_owned()
 }

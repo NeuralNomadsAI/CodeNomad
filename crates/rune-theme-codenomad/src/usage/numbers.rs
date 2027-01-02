@@ -3,7 +3,31 @@ pub fn exact(locale: &str, count: u64) -> String {
     localized(locale, &count.to_string())
 }
 
+/// Map a BCP-47 tag to the number formatting key used by this module.
+fn number_locale(locale: &str) -> &str {
+    let lang = locale
+        .trim()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match lang.as_str() {
+        "de" => "de",
+        "es" => "es",
+        "fr" => "fr",
+        "he" | "iw" => "he",
+        "ja" => "ja",
+        "ne" => "ne",
+        "pt" => "pt-BR",
+        "ru" => "ru",
+        "tr" => "tr",
+        "zh" => "zh-Hans",
+        _ => "en",
+    }
+}
+
 pub fn plain(locale: &str, count: u64, min_digits: usize) -> String {
+    let locale = number_locale(locale);
     let ascii = format!("{count:0min_digits$}");
     if locale != "ne" {
         return ascii;
@@ -113,6 +137,7 @@ fn fixed(amount: f64, places: usize) -> String {
 }
 
 fn currency(locale: &str, raw: &str, negative: bool) -> String {
+    let locale = number_locale(locale);
     let amount = localized(locale, raw);
     let sign = if negative { "-" } else { "" };
     match locale {
@@ -130,6 +155,7 @@ fn currency(locale: &str, raw: &str, negative: bool) -> String {
 }
 
 fn localized(locale: &str, ascii: &str) -> String {
+    let locale = number_locale(locale);
     if let Some(magnitude) = ascii.strip_prefix('-') {
         return format!("-{}", localized(locale, magnitude));
     }
@@ -223,4 +249,17 @@ fn usd_matches_intl_half_expand_for_all_app_locales() {
     }
     assert_eq!(usd("en", 1.005, false), "$1.01");
     assert_eq!(usd("en", 9.995, false), "$10.00");
+}
+
+#[cfg(test)]
+#[test]
+fn bcp47_tags_use_matching_locale_number_rules() {
+    assert_eq!(exact("fr-FR", 1_234_567), "1\u{202f}234\u{202f}567");
+    assert_eq!(decimal("de-DE", 1234.5), "1.234,5");
+    assert_eq!(usd("pt-PT", 1024.125, false), "US$\u{a0}1.024,13");
+    assert_eq!(usd("zh-CN", 1024.125, false), "US$1,024.13");
+    assert_eq!(usd("en-GB", 1024.125, false), "$1,024.13");
+    assert_eq!(usd("en-US", 1024.125, false), "$1,024.13");
+    assert_eq!(exact("ne-NP", 12345678), "१,२३,४५,६७८");
+    assert_eq!(plain("ne-NP", 5, 2), "०५");
 }

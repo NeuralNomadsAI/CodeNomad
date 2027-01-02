@@ -2,7 +2,7 @@ use super::{cancel_read, close, is_empty_usage, is_open, refresh};
 use crate::{
     State, screen,
     shell::blocked_by_higher_modal,
-    strings::{locale, t},
+    strings::{format_locale, locale, t},
 };
 use codenomad_client::context_usage::{CacheTokens, ContextUsageError, SessionContextUsage};
 use rune::{El, Key, KeyEvent, Mods, Tx};
@@ -69,9 +69,9 @@ fn bucket_label(id: &str) -> (String, bool) {
     }
 }
 
-fn format_signed_exact(render_locale: &str, delta: i64) -> String {
+fn format_signed_exact(delta: i64) -> String {
     let abs = delta.unsigned_abs();
-    let formatted = exact(render_locale, abs);
+    let formatted = exact(format_locale(), abs);
     if delta > 0 {
         format!("+{formatted}")
     } else if delta < 0 {
@@ -82,9 +82,9 @@ fn format_signed_exact(render_locale: &str, delta: i64) -> String {
 }
 
 fn format_cache_summary(render_locale: &str, tokens: &CacheTokens) -> String {
-    let read = exact(render_locale, tokens.cache_read);
-    let write = exact(render_locale, tokens.cache_write);
-    let input = exact(render_locale, tokens.input);
+    let read = exact(format_locale(), tokens.cache_read);
+    let write = exact(format_locale(), tokens.cache_write);
+    let input = exact(format_locale(), tokens.input);
     let summary = catalogue::format(
         render_locale,
         "contextUsage.cache.tokensSummary",
@@ -98,7 +98,7 @@ fn format_cache_summary(render_locale: &str, tokens: &CacheTokens) -> String {
         return summary;
     }
     let pct = ((tokens.cache_read as f64 / total as f64) * 100.0).round() as u64;
-    let pct_text = exact(render_locale, pct);
+    let pct_text = exact(format_locale(), pct);
     let hit_rate = catalogue::format(
         render_locale,
         "contextUsage.cache.hitRate",
@@ -126,14 +126,14 @@ fn error_copy(err: &ContextUsageError) -> (&'static str, bool) {
     }
 }
 
-fn project_window(usage: &SessionContextUsage, render_locale: &str) -> WindowSummaryView<'static> {
+fn project_window(usage: &SessionContextUsage) -> WindowSummaryView<'static> {
     let limit_known = usage.window.limit > 0;
     let (ratio, progress_value_text) = if limit_known {
         let raw = usage.window.measured as f64 / usage.window.limit as f64;
         let pct = (raw * 100.0).round() as u64;
         (
             Some(raw.min(1.0) as f32),
-            Some(format!("{}%", exact(render_locale, pct))),
+            Some(format!("{}%", exact(format_locale(), pct))),
         )
     } else {
         (None, None)
@@ -141,37 +141,37 @@ fn project_window(usage: &SessionContextUsage, render_locale: &str) -> WindowSum
     let mut rows = vec![
         (
             t("contextUsage.window.measured"),
-            exact(render_locale, usage.window.measured),
+            exact(format_locale(), usage.window.measured),
         ),
         (
             t("contextUsage.window.limit"),
             if limit_known {
-                exact(render_locale, usage.window.limit)
+                exact(format_locale(), usage.window.limit)
             } else {
                 t("contextUsage.window.limitUnknown").to_owned()
             },
         ),
         (
             t("contextUsage.window.lastOutput"),
-            exact(render_locale, usage.window.last_output),
+            exact(format_locale(), usage.window.last_output),
         ),
     ];
     if usage.window.last_reasoning > 0 {
         rows.push((
             t("contextUsage.window.lastReasoning"),
-            exact(render_locale, usage.window.last_reasoning),
+            exact(format_locale(), usage.window.last_reasoning),
         ));
     }
     if let Some(trigger) = usage.window.compaction_trigger {
         rows.push((
             t("contextUsage.window.compactionTrigger"),
-            exact(render_locale, trigger),
+            exact(format_locale(), trigger),
         ));
     }
     if let Some(reserve) = usage.window.reserve {
         rows.push((
             t("contextUsage.window.reserve"),
-            exact(render_locale, reserve),
+            exact(format_locale(), reserve),
         ));
     }
     WindowSummaryView {
@@ -188,7 +188,7 @@ fn project_breakdown(
     render_locale: &str,
     info_open: bool,
 ) -> BreakdownView<'static> {
-    let estimated_text = exact(render_locale, usage.estimated_total);
+    let estimated_text = exact(format_locale(), usage.estimated_total);
     let estimated_total_chip = catalogue::format(
         render_locale,
         "contextUsage.breakdown.estimatedTotal",
@@ -204,7 +204,7 @@ fn project_breakdown(
         .iter()
         .map(|bucket| {
             let (label, literal_label) = bucket_label(&bucket.id);
-            let count_text = exact(render_locale, bucket.count);
+            let count_text = exact(format_locale(), bucket.count);
             let count_key = if bucket.count == 1 {
                 "contextUsage.bucket.count.one"
             } else {
@@ -212,13 +212,13 @@ fn project_breakdown(
             };
             let count_label =
                 catalogue::format(render_locale, count_key, &[("count", &count_text)]);
-            let tokens_label = exact(render_locale, bucket.tokens);
+            let tokens_label = exact(format_locale(), bucket.tokens);
             let (share, share_label) = if denom > 0 {
                 let raw = bucket.tokens as f64 / denom as f64;
                 let pct = (raw * 100.0).round() as u64;
                 (
                     Some(raw.clamp(0.0, 1.0) as f32),
-                    Some(format!("{}%", exact(render_locale, pct))),
+                    Some(format!("{}%", exact(format_locale(), pct))),
                 )
             } else {
                 (None, None)
@@ -250,7 +250,7 @@ fn project_cache_compaction(
 ) -> CacheCompactionView<'static> {
     let compacted = usage.compacted || usage.compaction_count > 0;
     let compaction_badge = if usage.compaction_count > 0 {
-        let count_text = exact(render_locale, usage.compaction_count);
+        let count_text = exact(format_locale(), usage.compaction_count);
         let key = if usage.compaction_count == 1 {
             "contextUsage.compaction.count.one"
         } else {
@@ -258,7 +258,7 @@ fn project_cache_compaction(
         };
         catalogue::format(render_locale, key, &[("count", &count_text)])
     } else if usage.compacted {
-        let count_text = exact(render_locale, 1);
+        let count_text = exact(format_locale(), 1);
         catalogue::format(
             render_locale,
             "contextUsage.compaction.count.one",
@@ -269,7 +269,7 @@ fn project_cache_compaction(
     };
 
     let compaction_status = if usage.through_seq > 0 {
-        let seq_text = exact(render_locale, usage.through_seq);
+        let seq_text = exact(format_locale(), usage.through_seq);
         let through = catalogue::format(
             render_locale,
             "contextUsage.compaction.throughSeq",
@@ -291,7 +291,7 @@ fn project_cache_compaction(
         ),
         (
             t("contextUsage.cache.misses"),
-            exact(render_locale, usage.cache.misses),
+            exact(format_locale(), usage.cache.misses),
         ),
         (t("contextUsage.compaction.status"), compaction_status),
     ];
@@ -314,8 +314,8 @@ fn project_steps(
     let start = total.saturating_sub(MAX_CHART_STEPS);
     let slice = &usage.steps[start..];
     let tail_note = (start > 0).then(|| {
-        let shown_text = exact(render_locale, slice.len() as u64);
-        let total_text = exact(render_locale, total as u64);
+        let shown_text = exact(format_locale(), slice.len() as u64);
+        let total_text = exact(format_locale(), total as u64);
         catalogue::format(
             render_locale,
             "contextUsage.steps.showingTail",
@@ -323,8 +323,8 @@ fn project_steps(
         )
     });
     let latest_summary = slice.last().map(|last| {
-        let prompt = exact(render_locale, last.prompt);
-        let delta = format_signed_exact(render_locale, last.delta);
+        let prompt = exact(format_locale(), last.prompt);
+        let delta = format_signed_exact(last.delta);
         catalogue::format(
             render_locale,
             "contextUsage.steps.latest",
@@ -334,7 +334,7 @@ fn project_steps(
     let points = slice
         .iter()
         .map(|step| StepPointView {
-            label: format!("#{}", exact(render_locale, step.seq)),
+            label: format!("#{}", exact(format_locale(), step.seq)),
             prompt: step.prompt as f32,
             delta: step.delta as f32,
         })
@@ -349,7 +349,7 @@ fn project_steps(
         points,
         hovered_prompt,
         hovered_delta,
-        locale: render_locale,
+        locale: format_locale(),
     }
 }
 
@@ -377,7 +377,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         InspectorBody::Ready {
             loading_banner: loading.then(|| t("contextUsage.loading")),
             error_banner,
-            window: project_window(usage, render_locale),
+            window: project_window(usage),
             breakdown: project_breakdown(usage, render_locale, host.info_open),
             cache_compaction: project_cache_compaction(usage, render_locale),
             steps: project_steps(

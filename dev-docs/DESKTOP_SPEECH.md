@@ -135,6 +135,8 @@ before the client applies a late result.
 
 ## Qualification
 
+System TTS and system dictation receive `speech_locale` (`packages/rune-app/src/settings/appearance.rs`), which passes the selected interface language unless **Settings → Advanced → Use system regional settings** (`useSystemRegionalSettings`) is enabled, in which case `None` lets the OS or browser pick its own default voice and language.
+
 Record the OS release/distribution and architecture, engine, input language, and whether the check used simulated replies, a local audio clip or a live microphone. Run EN and FR separately. For a prepared local Hex engine, verify offline inference, cancellation and idle shutdown; for live voice, qualify with real provider keys and a physical microphone separately from simulated tests.
 
 Unit test sources:

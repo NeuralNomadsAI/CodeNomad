@@ -188,7 +188,8 @@ export function openSpeechRecognition(language, limitMs, report) {
     const recognition = new Recognition()
     recognition.continuous = true
     recognition.interimResults = true
-    if (language) recognition.lang = language
+    const resolved = language || navigator.languages?.[0] || navigator.language || ''
+    if (resolved) recognition.lang = resolved
     recognition.onstart = () => report('start', '', '')
     recognition.onresult = event => {
         const finals = []

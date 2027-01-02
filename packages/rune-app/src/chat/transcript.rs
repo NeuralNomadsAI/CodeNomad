@@ -168,6 +168,7 @@ fn note_test_row_build(nonempty: bool) {
 
 pub fn rows(s: &State, touch: bool) -> El {
     let locale = locale();
+    let fmt_locale = crate::strings::format_locale();
     let groups = Groups::project(s);
     let visible = s.transcript_display.messages.visible(&s.messages);
     let estimated_height = estimate_row_height(s, visible);
@@ -243,7 +244,7 @@ pub fn rows(s: &State, touch: bool) -> El {
         },
         estimates_version,
         move |s: &State, i| {
-            crate::strings::with_locale(locale, || {
+            crate::strings::with_locales(locale, Some(fmt_locale), || {
                 if i < committed {
                     let pictures = &s.transcript_display.pictures;
                     pictures.drawing(Some(&s.messages[i].id));
@@ -282,6 +283,7 @@ pub fn rows_for_preview(
     touch: bool,
 ) -> El {
     let locale = locale();
+    let fmt_locale = crate::strings::format_locale();
     let preview_rows = &warm.messages;
     let place = warm
         .bookmark
@@ -325,7 +327,7 @@ pub fn rows_for_preview(
         },
         (estimates_version, place),
         move |s: &State, i| {
-            crate::strings::with_locale(locale, || {
+            crate::strings::with_locales(locale, Some(fmt_locale), || {
                 let Some((snap, _)) = crate::launcher::pending_warm_preview(s) else {
                     return col();
                 };

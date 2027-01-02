@@ -90,7 +90,7 @@ impl Talk {
         let Some(mut pcm) = self.utterances.pop_front() else {
             return changed;
         };
-        let language = crate::settings::selected_locale(s);
+        let language = crate::settings::speech_locale(s);
         let Some(transcriber) = self
             .listener
             .zip(active_backend(s))

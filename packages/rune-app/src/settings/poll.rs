@@ -318,6 +318,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         shared.revision != std::mem::replace(&mut s.settings.last_revision, shared.revision);
     let (reconnected, missions) = shared.mission_changes();
     let locale = shared.locale().unwrap_or_else(strings::locale);
+    let regional = Some(shared.use_system_regional_settings());
+    let format_override = shared.format_locale_override();
+    let regional_changed = s.settings.last_regional != regional;
+    let regional_switched = regional_changed && s.settings.last_regional.is_some();
+    if regional_changed {
+        s.settings.last_regional = regional;
+        if regional_switched {
+            s.revision += 1;
+        }
+    }
     let notify_failure = shared.take_notification_failure();
     let split_diff = shared.general_toggle(preferences::behavior::GeneralToggle::DiffViewMode);
     let update = shared.notification_update.take();
@@ -346,7 +356,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let startup_changed = startup_state::StartupState::poll_main(s);
     let startup_notice =
         startup_notice.or_else(|| s.settings.shared.borrow_mut().startup.take_notice());
-    strings::with_locale(locale, || {
+    strings::with_locales(locale, format_override, || {
         use super::notification_routing::Category;
         let emit_outcome =
             |s: &mut State, category, title: Option<String>, body: String, error: bool| {
@@ -478,6 +488,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | timeline_changed
         | diff_changed
         | display_changed
+        | regional_changed
         | fonts_changed
         | previous_exit_unconfirmed
 }

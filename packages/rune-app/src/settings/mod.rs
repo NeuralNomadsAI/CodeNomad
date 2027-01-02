@@ -95,7 +95,7 @@ use appearance::effective_contrast;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use appearance::render_with;
 pub(crate) use appearance::{
-    app_dark, app_locale, limit_blank, render, render_with_toasts, selected_locale,
+    app_dark, app_locale, limit_blank, render, render_with_toasts, speech_locale,
 };
 #[cfg(test)]
 pub(crate) use connection::connection_event;
@@ -321,6 +321,7 @@ pub(crate) struct Host {
     #[cfg(target_arch = "wasm32")]
     last_contrast: bool,
     last_display: Option<([&'static str; 3], String, String, bool, bool, bool)>,
+    last_regional: Option<bool>,
     /// See `appearance::limit_blank`.
     blank: appearance::Blank,
     last_fonts: Option<(String, String)>,
@@ -357,6 +358,7 @@ impl Host {
             #[cfg(target_arch = "wasm32")]
             last_contrast: false,
             last_display: None,
+            last_regional: None,
             blank: Default::default(),
             last_fonts: None,
             last_revision: 0,

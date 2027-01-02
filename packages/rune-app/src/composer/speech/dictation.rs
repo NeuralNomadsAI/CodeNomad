@@ -139,7 +139,7 @@ pub(super) fn start_recording(s: &mut State) -> bool {
     };
     let tail = Tail::default();
     let capture = if listener == Listener::System(SystemDictation::Recognizer) {
-        let language = crate::settings::selected_locale(s);
+        let language = crate::settings::speech_locale(s);
         platform::speech::start_recognition(language, s.wake.clone())
     } else {
         platform::speech::start_tailed_capture(

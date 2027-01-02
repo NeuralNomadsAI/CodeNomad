@@ -132,6 +132,7 @@ In **Notifications**, choose for each kind of event where it appears: **On scree
 | **Hide whitespace-only changes** | On | Unstaged files with only [whitespace changes](files.md#whitespace-line-endings) leave **Changes**, and its bulk actions skip them. |
 | **Respect .gitignore files** | Off | Hides ignored files from the Files panel and `@` file search. |
 | **Hold long assistant replies** | On | Stops following a reply that grows taller than the view. |
+| **Use system regional settings** | Off | Keeps the interface in the selected language while dates, times, numbers and system voice follow your system or browser settings. |
 | **Environment Variables** | Empty | [Applied](opencode.md#session-environment) before each prompt or command you send. |
 
 Restoring the previous state and desktop data profiles are in [Desktop windows and data](desktop.md#preferences-startup).

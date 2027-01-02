@@ -301,7 +301,7 @@ fn start_synthesis(
             s.wake.clone(),
         ),
         None => {
-            playback::synthesize_device(text, crate::settings::selected_locale(s), s.wake.clone())
+            playback::synthesize_device(text, crate::settings::speech_locale(s), s.wake.clone())
         }
     };
     let scope = Rc::downgrade(&s.input_scope);

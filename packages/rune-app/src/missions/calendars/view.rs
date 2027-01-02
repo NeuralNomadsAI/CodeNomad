@@ -5,13 +5,13 @@ use super::{
     editor::is_retained_policy,
     editor_view::editor_view,
     summary::{
-        describe_criteria, describe_rule_trigger, format_epoch_ms, format_history_entry,
-        next_due_label_key, next_due_millis, primary_zone,
+        describe_criteria, describe_rule_trigger, format_epoch_ms,
+        format_history_entry_with_date_locale, next_due_label_key, next_due_millis, primary_zone,
     },
 };
 use crate::{
     missions::{directory::Panel, view::Scoped},
-    strings::{locale, t},
+    strings::{format_locale, locale, t},
 };
 use codenomad_client::missions::{CalendarLaunch, CalendarView};
 use rune::{El, Tx};
@@ -91,6 +91,7 @@ pub(crate) fn inline_detail<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let loc = locale();
+    let fmt_loc = format_locale();
     let zone = primary_zone(calendar);
     let criteria = criteria_text(calendar, loc);
     let desired_state = t(if calendar.paused {
@@ -99,7 +100,7 @@ pub(crate) fn inline_detail<S: 'static>(
         "missions.scheduleList.state.running"
     });
     let next_due = next_due_millis(calendar)
-        .map(|ms| format_epoch_ms(ms, loc, zone))
+        .map(|ms| format_epoch_ms(ms, fmt_loc, zone))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| t("missions.scheduleList.none").to_owned());
     let launches = calendar
@@ -145,7 +146,10 @@ pub(crate) fn inline_detail<S: 'static>(
                     .filter(|d| !d.is_empty())
             })
             .flatten();
-            (format_history_entry(entry, loc, zone), failure_detail)
+            (
+                format_history_entry_with_date_locale(entry, loc, fmt_loc, zone),
+                failure_detail,
+            )
         })
         .collect();
     let runs: Vec<mtheme::PastRunRow<'_>> = formatted

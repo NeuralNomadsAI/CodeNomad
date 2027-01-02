@@ -76,7 +76,11 @@ pub fn action(scope: &Rc<()>, run: impl Fn(&mut State) + 'static) -> impl Fn(&mu
     let scope = scope.clone();
     move |s| {
         if s.current_scope(&scope) {
-            crate::strings::with_locale(s.settings.app_locale(), || run(s));
+            crate::strings::with_locales(
+                s.settings.app_locale(),
+                s.settings.format_locale_override(),
+                || run(s),
+            );
         }
     }
 }
@@ -87,7 +91,11 @@ pub fn action_tx(
     let scope = scope.clone();
     move |s, tx| {
         if s.current_scope(&scope) {
-            crate::strings::with_locale(s.settings.app_locale(), || run(s, tx));
+            crate::strings::with_locales(
+                s.settings.app_locale(),
+                s.settings.format_locale_override(),
+                || run(s, tx),
+            );
         }
     }
 }

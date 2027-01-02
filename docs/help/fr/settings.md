@@ -132,6 +132,7 @@ Dans **Notifications**, choisissez pour chaque type d’événement où il appar
 | **Masquer les changements d’espaces** | Activé | Les fichiers non indexés qui n’ont que des [changements d’espaces](files.md#whitespace-line-endings) sortent de **Changements**, et ses actions groupées les ignorent. |
 | **Respecter les fichiers .gitignore** | Désactivé | Masque les fichiers ignorés dans le panneau Fichiers et la recherche de fichiers avec `@`. |
 | **Suspendre le suivi des longues réponses** | Activé | Cesse de suivre une réponse qui devient plus haute que la vue. |
+| **Suivre les réglages régionaux du système** | Désactivé | Garde l’interface dans la langue choisie tandis que les dates, heures, nombres et la voix système suivent les réglages du système ou du navigateur. |
 | **Variables d’environnement** | Vide | [Appliquées](opencode.md#session-environment) avant chaque prompt ou commande que vous envoyez. |
 
 La restauration de l’état précédent et les profils de données sont dans [Fenêtres et données sur ordinateur](desktop.md#preferences-startup).

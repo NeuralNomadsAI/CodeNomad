@@ -132,13 +132,13 @@ impl Speech {
         if !platform::speech::playback_available() {
             return;
         }
-        let sample_text = crate::strings::t("settings.speech.testPlayback.sample").to_owned();
         let (cancel, replies) = if self.reads_with_system() {
             self.stop_test_input();
             self.test_playback_error = None;
-            let language = Some(crate::strings::locale());
+            let (sample_text, language) = system_test_playback_request(device);
             platform::speech::playback::synthesize_device(sample_text, language, wake)
         } else {
+            let sample_text = crate::strings::t("settings.speech.testPlayback.sample").to_owned();
             let Some(backend) = prefs.and_then(|prefs| prefs.backend.clone()) else {
                 return;
             };
@@ -302,4 +302,48 @@ impl Speech {
 
         changed
     }
+}
+
+fn system_test_playback_request(device: &Preferences) -> (String, Option<&'static str>) {
+    let language = device.speech_locale();
+    let sample = if device.use_system_regional_settings() {
+        rune_theme_codenomad::catalogue::message(
+            crate::strings::system_locale(),
+            "settings.speech.testPlayback.sample",
+        )
+        .unwrap_or_else(|| crate::strings::t("settings.speech.testPlayback.sample"))
+    } else {
+        crate::strings::t("settings.speech.testPlayback.sample")
+    };
+    (sample.to_owned(), language)
+}
+
+#[cfg(test)]
+#[test]
+fn system_test_playback_follows_regional_settings_toggle() {
+    let mut prefs = Preferences::default();
+    prefs.fixture();
+    prefs.fixture_locale("en");
+    let (sample_off, lang_off) =
+        crate::strings::with_locale("en", || system_test_playback_request(&prefs));
+    assert_eq!(lang_off, Some("en"));
+    assert_eq!(
+        sample_off,
+        crate::strings::with_locale("en", || crate::strings::t(
+            "settings.speech.testPlayback.sample"
+        ))
+    );
+    prefs.fixture_settings(serde_json::json!({
+        "locale": "en",
+        "useSystemRegionalSettings": true,
+    }));
+    let (sample_on, lang_on) =
+        crate::strings::with_locale("en", || system_test_playback_request(&prefs));
+    assert_eq!(lang_on, None);
+    let expected_on = rune_theme_codenomad::catalogue::message(
+        crate::strings::system_locale(),
+        "settings.speech.testPlayback.sample",
+    )
+    .unwrap();
+    assert_eq!(sample_on, expected_on);
 }

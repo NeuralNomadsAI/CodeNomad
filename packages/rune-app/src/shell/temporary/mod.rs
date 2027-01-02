@@ -220,7 +220,8 @@ impl Host {
 pub(crate) fn base_name() -> String {
     let now = platform::storage::unix_millis() as f64;
     let lang = locale();
-    let stamp = status_usage::date::short_local(now, lang).unwrap_or_default();
+    let stamp =
+        status_usage::date::short_local(now, crate::strings::format_locale()).unwrap_or_default();
     if stamp.is_empty() {
         catalogue::message(lang, "instanceTab.temporary.title")
             .unwrap_or("Temporary")

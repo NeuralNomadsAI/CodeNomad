@@ -2497,6 +2497,8 @@
   "settings.behavior.toolOutputsDefault.title": "Выводы инструментов по умолчанию",
   "settings.behavior.usageMetrics.subtitle": "Показывать или скрывать статистику токенов и стоимости в сообщениях ассистента.",
   "settings.behavior.usageMetrics.title": "Токены",
+  "settings.behavior.useSystemRegionalSettings.subtitle": "Оставляет интерфейс на выбранном языке, а даты, время, числа и системный голос следуют настройкам системы или браузера.",
+  "settings.behavior.useSystemRegionalSettings.title": "Использовать региональные настройки системы",
   "settings.chat.bridgesUnavailable": "Telegram, Discord и Slack недоступны на этом сервере.",
   "settings.close": "Закрыть настройки",
   "settings.configFiles.actions.reload": "Перезагрузить",

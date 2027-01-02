@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     State, screen,
-    strings::{locale, t},
+    strings::{format_locale, t},
 };
 use codenomad_client::automations::{
     Action, AutomationOutcome, AutomationStatus, SessionAutomation,
@@ -42,7 +42,7 @@ fn render_row(
     item: &SessionAutomation,
     show_divider: bool,
 ) -> El {
-    let loc = locale();
+    let loc = format_locale();
     let id = item.id.clone();
     let busy = panel.is_busy(&id);
     let name = bounded_text(&item.name, NAME_DISPLAY_LIMIT);
@@ -175,7 +175,7 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
 }
 
 fn detail_card(s: &State, item: &SessionAutomation) -> El {
-    let rows = detail_rows(item, locale());
+    let rows = detail_rows(item, format_locale());
     rune_theme_codenomad::card::Card::inset()
         .key("automation-detail-card")
         .separate(Space::Xs)

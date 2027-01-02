@@ -324,7 +324,11 @@ pub(super) fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) ->
             }
         }
         panel.sync_fields(&mut state.fields);
-        let (script_changed, next_badge) = strings::with_locale(locale, || {
+        let format_override = state
+            .shared
+            .as_ref()
+            .and_then(|shared| shared.borrow().format_locale_override());
+        let (script_changed, next_badge) = strings::with_locales(locale, format_override, || {
             let script_changed = panel.script().poll(now, tx);
             let next_badge = panel.tab_badge();
             (script_changed, next_badge)
