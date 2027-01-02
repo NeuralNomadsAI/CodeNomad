@@ -4,7 +4,7 @@ namespace cn.host.window
 test "AZERTY's unshifted characters are digit keys in an AZERTY layout only" {
     provide { WindowSys } {
         // French, then US, whose ' and - are their own keys.
-        assert WindowSys.layout_digit_row(std.bytes.of_str("0000040C")) == 0x1FF
-        assert WindowSys.layout_digit_row(std.bytes.of_str("00000409")) == 0
+        assert digit_row_of("0000040C") == 0x1ff
+        assert digit_row_of("00000409") == 0
     }
 }

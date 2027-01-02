@@ -21,7 +21,6 @@ Package {
                 "gen/toast.c",
                 "gen/install.c",
                 "gen/speech.c",
-                "gen/window_posix.c",
                 "gen/look.c",
                 "gen/hwnd_posix.c",
             ]

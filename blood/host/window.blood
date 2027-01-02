@@ -1,16 +1,107 @@
 /// This process's windows, each named by its native handle. Windows only: elsewhere every call says it did nothing.
 namespace cn.host.window
 
-pub shareable extern service WindowSys {
-    fn prefer_x11() = "cnh_window_prefer_x11"
-    fn digit_row() -> u32 = "cnh_window_digit_row"
-    fn layout_digit_row(id: [u8]) -> u32 = "cnh_layout_digit_row"
-    fn raise(window: u64) -> bool = "cnh_window_raise"
-    fn badge(window: u64, count: u32, label: [u8]) -> bool = "cnh_window_badge"
-    fn frame(window: u64, rects: [i32]) -> bool = "cnh_window_frame"
-    fn command(window: u64, command: u32) -> bool = "cnh_window_command"
-    fn maximized(window: u64) -> bool = "cnh_window_maximized"
-    fn pointed(mut at: [i32]) -> u64 = "cnh_window_pointed"
+pub layer WindowSys = { WindowOps, cn.host.win32.Win32 }
+
+@derive(Copy)
+@repr(C)
+pub struct Point { x: i32, y: i32 }
+
+@derive(Copy)
+@repr(C)
+pub struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+
+pub shareable extern service WindowOps {
+    @target(os: "linux", os: "macos")
+    fn forget(@ptr name: [u8]) -> i32 = "unsetenv"
+    @target(os: "windows")
+    fn after(parent: u64, window: u64, @ptr class: Option<[u16]>, @ptr title: Option<[u16]>) -> u64 = "FindWindowExW"
+    @target(os: "windows")
+    fn visible(window: u64) -> i32 = "IsWindowVisible"
+    @target(os: "windows")
+    fn related(window: u64, how: u32) -> u64 = "GetWindow"
+    @target(os: "windows")
+    fn layout(thread: u32) -> u64 = "GetKeyboardLayout"
+    @target(os: "windows")
+    fn layouts(room: i32, @ptr mut out: [u64]) -> i32 = "GetKeyboardLayoutList"
+    @target(os: "windows")
+    fn load_layout(@ptr id: [u16], flags: u32) -> u64 = "LoadKeyboardLayoutW"
+    @target(os: "windows")
+    fn unload_layout(layout: u64) -> i32 = "UnloadKeyboardLayout"
+    @target(os: "windows")
+    fn key_of(unit: u16, layout: u64) -> i16 = "VkKeyScanExW"
+    @target(os: "windows")
+    fn minimized(window: u64) -> i32 = "IsIconic"
+    @target(os: "windows")
+    fn maximized(window: u64) -> i32 = "IsZoomed"
+    @target(os: "windows")
+    fn show(window: u64, how: i32) -> i32 = "ShowWindowAsync"
+    @target(os: "windows")
+    fn bring_forward(window: u64) -> i32 = "SetForegroundWindow"
+    @target(os: "windows")
+    fn exists(window: u64) -> i32 = "IsWindow"
+    @target(os: "windows")
+    fn post(window: u64, message: u32, w: u64, l: i64) -> i32 = "PostMessageW"
+    @target(os: "windows")
+    fn send(window: u64, message: u32, w: u64, l: i64) -> i64 = "SendMessageW"
+    @target(os: "windows")
+    fn style(window: u64, index: i32) -> i32 = "GetWindowLongW"
+    @target(os: "windows")
+    fn pointer(window: u64, index: i32) -> u64 = "GetWindowLongPtrW"
+    @target(os: "windows")
+    fn set_pointer(window: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrW"
+    @target(os: "windows")
+    fn place(window: u64, above: u64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32 = "SetWindowPos"
+    @target(os: "windows")
+    fn note(window: u64, @ptr name: [u16]) -> u64 = "GetPropW"
+    @target(os: "windows")
+    fn set_note(window: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW"
+    @target(os: "windows")
+    fn drop_note(window: u64, @ptr name: [u16]) -> u64 = "RemovePropW"
+    @target(os: "windows")
+    fn next(procedure: u64, window: u64, message: u32, w: u64, l: i64) -> i64 = "CallWindowProcW"
+    @target(os: "windows")
+    @c_symbol("cn_host_framed") fn framed() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+    @target(os: "windows")
+    fn dpi(window: u64) -> u32 = "GetDpiForWindow"
+    @target(os: "windows")
+    fn metric(which: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi"
+    @target(os: "windows")
+    fn cursor(mut at: Point) -> i32 = "GetCursorPos"
+    @target(os: "windows")
+    fn to_client(window: u64, mut at: Point) -> i32 = "ScreenToClient"
+    @target(os: "windows")
+    fn client(window: u64, mut out: Rect) -> i32 = "GetClientRect"
+    @target(os: "windows")
+    fn under(move at: Point) -> u64 = "WindowFromPoint"
+    @target(os: "windows")
+    fn ancestor(window: u64, which: u32) -> u64 = "GetAncestor"
+    @target(os: "windows")
+    fn memory_dc(like: u64) -> u64 = "CreateCompatibleDC"
+    @target(os: "windows")
+    fn drop_dc(dc: u64) -> i32 = "DeleteDC"
+    @target(os: "windows")
+    fn pixels(dc: u64, @ptr info: [u8], usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection"
+    @target(os: "windows")
+    fn bitmap(width: i32, height: i32, planes: u32, depth: u32, bits: u64) -> u64 = "CreateBitmap"
+    @target(os: "windows")
+    fn select(dc: u64, object: u64) -> u64 = "SelectObject"
+    @target(os: "windows")
+    fn drop_object(object: u64) -> i32 = "DeleteObject"
+    @target(os: "windows")
+    fn font(height: i32, width: i32, slope: i32, turn: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, family: u32, @ptr face: [u16]) -> u64 = "CreateFontW"
+    @target(os: "windows")
+    fn background(dc: u64, mode: i32) -> i32 = "SetBkMode"
+    @target(os: "windows")
+    fn ink(dc: u64, color: u32) -> u32 = "SetTextColor"
+    @target(os: "windows")
+    fn text(dc: u64, @ptr text: [u16], len: i32, mut room: Rect, flags: u32) -> i32 = "DrawTextW"
+    @target(os: "windows")
+    fn finish() -> i32 = "GdiFlush"
+    @target(os: "windows")
+    fn icon(@ptr parts: [u64]) -> u64 = "CreateIconIndirect"
+    @target(os: "windows")
+    fn drop_icon(icon: u64) -> i32 = "DestroyIcon"
 }
 
 /// A rectangle of a window, in the application's units.
@@ -25,39 +116,167 @@ pub struct Area {
 @derive(Copy, Eq)
 pub enum Command { Minimize, Maximize, Close }
 
+/// The thread of this process's first main window.
+priv fn window_thread() -> Option<u32> needs { WindowSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let window: u64 = 0
+    loop {
+        window = WindowOps.after(0, window, .None, .None)
+        if window == 0 { return .None }
+        let owner: u32 = 0
+        let thread = cn.host.win32.Win32.window_process(window, mut owner)
+        // 4: the window which owns it.
+        if owner == cn.host.win32.Win32.this_process() && WindowOps.visible(window) != 0 && WindowOps.related(window, 4) == 0 { return .Some(thread) }
+    }
+}
+/// `v` in the window's pixels, `width` being the whole of it in the application's units.
+priv fn scaled(v: i32, pixels: i32, width: i32) -> i32 { ((v.to_i64() * pixels.to_i64() + width.to_i64() / 2) / width.to_i64()).to_i32() }
+
 /// Replaces the system's caption of `window` (its native handle) with the application's: `drag`
-/// moves the window, `maximize` is its maximize button, both within a window `width` wide.
+/// moves the window, `maximize` is its maximize button, both within a window `width` wide. Called on
+/// the window's own thread, again whenever they change.
 pub fn set_frame(window: u64, drag: Area, maximize: Area, width: i32) -> bool needs { WindowSys } {
-    let rects: Vec<i32> = [drag.x, drag.y, drag.width, drag.height, maximize.x, maximize.y, maximize.width, maximize.height, width]
-    WindowSys.frame(window, rects.view_of())
+    if !(std.os.target() is .Windows) { return false }
+    let client = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if width <= 0 || WindowOps.exists(window) == 0 || WindowOps.client(window, mut client) == 0 || client.right == 0 { return false }
+    for (area, from, to) in [(drag, DRAG, DRAG_END), (maximize, BUTTON, BUTTON_END)] {
+        if WindowOps.set_note(window, from, packed(scaled(area.x, client.right, width), scaled(area.y, client.right, width))) == 0 { return false }
+        if WindowOps.set_note(window, to, packed(scaled(area.x + area.width, client.right, width), scaled(area.y + area.height, client.right, width))) == 0 { return false }
+    }
+    if WindowOps.note(window, NEXT) == 0 {
+        // GWLP_WNDPROC.
+        if WindowOps.set_note(window, NEXT, WindowOps.pointer(window, -4)) == 0 { return false }
+        let _ = WindowOps.set_pointer(window, -4, WindowOps.framed().raw())
+        // Its frame changed; nothing else does.
+        let _ = WindowOps.place(window, 0, 0, 0, 0, 0, 0x37)
+    }
+    true
 }
 
 /// What a caption button asks; `Maximize` restores a maximized window.
 pub fn command(window: u64, ask: Command) -> bool needs { WindowSys } {
-    WindowSys.command(window, match ask { .Minimize => 0, .Maximize => 1, .Close => 2 })
+    if !(std.os.target() is .Windows) || WindowOps.exists(window) == 0 { return false }
+    WindowOps.post(window, 0x112, match ask { .Minimize => 0xf020, .Maximize => if is_maximized(window) { 0xf120 } else { 0xf030 }, .Close => 0xf060 }, 0) != 0
 }
 
-pub fn is_maximized(window: u64) -> bool needs { WindowSys } { WindowSys.maximized(window) }
+pub fn is_maximized(window: u64) -> bool needs { WindowSys } { std.os.target() is .Windows && WindowOps.maximized(window) != 0 }
 
-/// Before the first window of a Linux desktop with an X11 display, XWayland included. The process loses
+/// Before the first window of a Linux desktop with an X11 display, XWayland included: `ui` prefers
+/// Wayland, where GNOME draws no title bar and a page has no parent window. The process loses
 /// `WAYLAND_DISPLAY`; `std.sys.Env.Snapshot` taken before keeps it for the programs started from it.
-pub fn prefer_x11() needs { WindowSys } { WindowSys.prefer_x11() }
+pub fn prefer_x11() needs { WindowSys, std.sys.Env } {
+    if std.os.target() is .Windows || (std.sys.Env.var("DISPLAY") ?? "").is_empty() { return }
+    let _ = WindowOps.forget(std.bytes.of_str("WAYLAND_DISPLAY\0"))
+}
 
-/// The digit keys (bit `n - 1` for key `n`) which type AZERTY's `&é"'(-è_ç` unshifted in the
-/// window's keyboard layout: none in QWERTY, and none outside Windows. It changes with the layout.
-pub fn digit_row() -> u32 needs { WindowSys } { WindowSys.digit_row() }
+/// AZERTY's digit row without Shift.
+const AZERTY: [u16; 9] = [0x26, 0xe9, 0x22, 0x27, 0x28, 0x2d, 0xe8, 0x5f, 0xe7]
+
+priv fn digits_of(layout: u64) -> u32 needs { WindowSys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let keys: u32 = 0
+    // The key is in the low byte and its modifiers above, so a bare digit is unshifted.
+    for i in 0..9 { if WindowOps.key_of(AZERTY[i], layout).to_u64() == 49 + i { keys = keys | (1 << i.to_u32()) } }
+    keys
+}
+
+/// The digit keys (bit `n - 1` for key `n`) which type AZERTY's row unshifted in the window's keyboard
+/// layout: none in QWERTY, and none outside Windows. It changes with the layout.
+pub fn digit_row() -> u32 needs { WindowSys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    // A layout belongs to a thread: the window's, whoever asks.
+    if window_thread() is .Some(thread) { digits_of(WindowOps.layout(thread)) } else { 0 }
+}
+
+/// The same for the layout named `id`, such as 0000040C, loaded without making it the current one.
+priv fn digit_row_of(id: str) -> u32 needs { WindowSys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let held: Vec<u64> = Vec.filled(64, 0)
+    let n = WindowOps.layouts(64, mut held)
+    let layout = WindowOps.load_layout(std.sys.utf8_to_utf16_nul(id).view_of(), 0x80)
+    if layout == 0 { return 0 }
+    let keys = digits_of(layout)
+    for i in 0..n.to_u64() { if held[i] == layout { return keys } }
+    let _ = WindowOps.unload_layout(layout)
+    keys
+}
 
 /// Where the pointer is on the displays, and the window of this process under it, else 0. `.None` when unknown.
 pub fn pointed() -> Option<(i32, i32, u64)> needs { WindowSys } {
-    let at: Vec<i32> = [0, 0, 0]
-    let window = WindowSys.pointed(mut at)
-    if at[2] != 0 { .Some((at[0], at[1], window)) } else { .None }
+    if !(std.os.target() is .Windows) { return .None }
+    let at = Point { x: 0, y: 0 }
+    if WindowOps.cursor(mut at) == 0 { return .None }
+    let window = WindowOps.ancestor(WindowOps.under(at), 2)
+    let owner: u32 = 0
+    let _ = cn.host.win32.Win32.window_process(window, mut owner)
+    .Some((at.x, at.y, if owner == cn.host.win32.Win32.this_process() { window } else { 0 }))
 }
 
 /// Brings the window to the front, restoring it when minimized.
-pub fn raise_window(window: u64) -> bool needs { WindowSys } { WindowSys.raise(window) }
+pub fn raise_window(window: u64) -> bool needs { WindowSys } {
+    if !(std.os.target() is .Windows) || WindowOps.exists(window) == 0 { return false }
+    if WindowOps.minimized(window) != 0 { let _ = WindowOps.show(window, 9) }
+    WindowOps.bring_forward(window) != 0
+}
 
 /// The count over the taskbar icon, which zero removes; `label` is what a screen reader says.
 pub fn set_badge(window: u64, count: u32, label: str) -> bool needs { WindowSys } {
-    WindowSys.badge(window, count, std.bytes.of_str(label))
+    if !(std.os.target() is .Windows) || WindowOps.exists(window) == 0 { return false }
+    let com = cn.host.win32.Win32.com_start(0, 2) >= 0
+    let bar = cn.host.win32.make("56fdf344-fd6d-11d0-958a-006097c9a090", "ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf")
+    let done = bar != 0 && {
+        let icon = if count > 0 { disc(count) } else { 0 }
+        let said = cn.host.win32.hold(cn.host.win32.wide(label).view_of(), 0)
+        // ITaskbarList3: HrInit, then SetOverlayIcon.
+        let set = cn.host.win32.call(bar, 3, []) >= 0 && (count == 0 || icon != 0) && cn.host.win32.call(bar, 18, [window, icon, said]) >= 0
+        let _ = cn.host.win32.Win32.local_free(said)
+        if icon != 0 { let _ = WindowOps.drop_icon(icon) }
+        set
+    }
+    cn.host.win32.release(bar)
+    if com { cn.host.win32.Win32.com_stop() }
+    done
+}
+
+/// Whether a pixel of a square `side` wide is in its disc.
+priv fn inside(i: i64, side: i64) -> bool {
+    let (dx, dy) = (2 * (i % side) + 1 - side, 2 * (i / side) + 1 - side)
+    dx * dx + dy * dy <= side * side
+}
+
+/// A red disc of 32 pixels with the count, "9+" beyond one digit.
+priv fn disc(count: u32) -> u64 needs { WindowSys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let side: i64 = 32
+    let dc = WindowOps.memory_dc(0)
+    defer { let _ = WindowOps.drop_dc(dc) }
+    // BITMAPINFO: rows from the top, 32 bits.
+    let info: Vec<u8> = []
+    for v in [40u32, 32, 0xffff_ffe0, 0x20_0001, 0, 0, 0, 0, 0, 0, 0] { info.push_u32_le(v) }
+    let bits: u64 = 0
+    let color = WindowOps.pixels(dc, info.view_of(), 0, mut bits, 0, 0)
+    defer { let _ = WindowOps.drop_object(color) }
+    let mask = WindowOps.bitmap(32, 32, 1, 1, 0)
+    defer { let _ = WindowOps.drop_object(mask) }
+    if dc == 0 || color == 0 || mask == 0 { return 0 }
+    let red: Vec<u8> = []
+    for i in 0..side * side { red.push_u32_le(if inside(i, side) { 0xc6_2828 } else { 0 }) }
+    cn.host.win32.Win32.copy_in(bits, red.view_of(), red.len())
+    let font = WindowOps.font(if count > 9 { -18 } else { -22 }, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 4, 0, std.sys.utf8_to_utf16_nul("Segoe UI").view_of())
+    let (canvas, plain) = (WindowOps.select(dc, color), WindowOps.select(dc, font))
+    let _ = WindowOps.background(dc, 1)
+    let _ = WindowOps.ink(dc, 0xff_ffff)
+    let room = Rect { left: 0, top: 0, right: 32, bottom: 32 }
+    // Centred both ways, on one line.
+    let _ = WindowOps.text(dc, std.sys.utf8_to_utf16_nul(if count > 9 { "9+" } else { "$count" }).view_of(), -1, mut room, 0x25)
+    let _ = WindowOps.finish()
+    // GDI leaves the opacity at zero.
+    let drawn = cn.host.win32.bytes_at(bits, red.len())
+    for i in 0..side * side { if inside(i, side) { drawn[i.to_u64() * 4 + 3] = 0xff } }
+    cn.host.win32.Win32.copy_in(bits, drawn.view_of(), drawn.len())
+    for (kept, made) in [(plain, font), (canvas, 0)] {
+        let _ = WindowOps.select(dc, kept)
+        if made != 0 { let _ = WindowOps.drop_object(made) }
+    }
+    WindowOps.icon([1, 0, mask, color])
 }
