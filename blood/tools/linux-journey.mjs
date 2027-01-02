@@ -1,7 +1,9 @@
 // The whole user journey through the single Linux program, with a real OpenCode and the scripted model, in a throwaway home on a
 // screen nobody sees. Each step is checked in the window's elements and in what OpenCode, the server, Git or the disk recorded,
 // prints one line and leaves a picture. Exit code 1 when a step failed. On Windows: journey.ps1.
-// Usage: node tools/linux-journey.mjs <codenomad> <opencode> <pictures folder> [--gnome] [--beside <codenomad-rs>] [--only <words>]
+// Usage: node tools/linux-journey.mjs <codenomad> <opencode> <pictures folder> [--gnome] [--beside <codenomad-rs>] [--scale <seconds>] [--only <words>]
+// With --scale, a project of 19,200 conversations and 212 worktrees (try-scale.mjs) instead of the daily steps: how long each thing
+// takes to show, and what ten agents cost during these seconds.
 // Needs Node 20.11, Xvfb, openbox, xdotool, xclip, ImageMagick's import, git, dbus-daemon and python3 with gi. With --gnome, a real GNOME on Wayland
 // instead of Xvfb and openbox, without a screen either (gnome-shell 46 and gjs), and the notifications are its own.
 import { spawn, execFileSync } from "node:child_process"
@@ -12,7 +14,7 @@ import path from "node:path"
 
 const words = process.argv.slice(2)
 const option = (name) => { const i = words.indexOf(name); return i < 0 ? undefined : words.splice(i, 2)[1] }
-const rust = option("--beside"), only = option("--only"), gnome = words.includes("--gnome") && words.splice(words.indexOf("--gnome"), 1)
+const rust = option("--beside"), only = option("--only"), scale = option("--scale"), gnome = words.includes("--gnome") && words.splice(words.indexOf("--gnome"), 1)
 const [program, opencode, pictures] = words.map((p) => path.resolve(p))
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "journey-")), at = (...p) => path.join(home, ...p)
@@ -24,7 +26,7 @@ let display = 95
 while (fs.existsSync(`/tmp/.X11-unix/X${display}`)) display++
 // Nothing inherited: a PATH with Windows folders would find the OpenCode of the user.
 const env = { HOME: home, USER: "trial", LANG: "C.UTF-8", PATH: `${at("bin")}:/usr/bin:/bin`, DISPLAY: `:${display}`, XDG_RUNTIME_DIR: at("run"),
-  GDK_BACKEND: "x11", BLOOD_UI_TREE: trees, OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", CODENOMAD_REMOTE_CONTROL: "disabled", CODENOMAD_DRAW_TWICE: "1" }
+  GDK_BACKEND: "x11", BLOOD_UI_TREE: trees, OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", CODENOMAD_REMOTE_CONTROL: "disabled", ...(!scale && { CODENOMAD_DRAW_TWICE: "1" }) }
 
 // Alone, this server runs the Missions, as it will once it replaces the Rust one.
 if (!rust) env.CODENOMAD_MISSIONS_ENGINE = "server"
@@ -49,7 +51,7 @@ async function until(what, test, seconds = 60) {
 
 // The window: its elements from BLOOD_UI_TREE, the pointer and the keyboard from the X server.
 const x = (...args) => gnome && by_gnome(...args) || execFileSync("xdotool", args, { env, stdio: ["ignore", "pipe", "pipe"] }).toString().trim()
-let app
+let app, acted = 0, hurried = false
 function tree(title = "CodeNomad") {
   for (const f of fs.readdirSync(trees).filter((f) => f.startsWith(`${app.pid}-`) && f.endsWith(".tree")).sort()) {
     const [name, ...lines] = fs.readFileSync(path.join(trees, f), "utf8").split("\n")
@@ -79,7 +81,7 @@ async function press(name, { nth = 0, title = "CodeNomad", last = false, over, o
       return false
     }
     x("mousemove", "--window", focus(title), String(Math.round(n.x + Math.min(n.w / 2, 60))), String(Math.round(n.y + n.h / 2)))
-    await pause(250); if (!only_go) { x("click", "1"); await pause(250) }
+    await pause(250); if (!only_go) { acted = performance.now(); x("click", "1"); if (!hurried) await pause(250) }
     return true
   })
 }
@@ -156,10 +158,10 @@ async function wait_end(title, prompt, outcome) {
 const spent = (pid) => { const f = fs.readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1].split(" "); return (+f[11] + +f[12]) * 10 }
 const memory = (pid) => Math.round(+/^Pss:\s+(\d+)/m.exec(fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"))[1] / 1024)
 
-let failed = 0
+let failed = 0, skipped = false
 const first = "First trial session", second = "Second trial session"
 async function step(name, run, needed = false) {
-  if (only && !needed && !name.includes(only)) return
+  if (skipped || only && !needed && !name.includes(only)) return
   const from = Date.now()
   try { const note = await run(); console.log(`ok    ${name}${typeof note === "string" ? ` (${note})` : ""}, ${Math.round((Date.now() - from) / 1000)} s`) }
   catch (e) {
@@ -210,6 +212,13 @@ try {
     await pause(5000); left = theirs()
   }, true)
 
+  if (scale) await step("19,200 conversations in 212 worktrees", async () => {
+    start(opencode, ["serve", "--service"], "opencode.log"); await until("OpenCode", () => service().url, 30)
+    const folder = at(".local", "share", "opencode"), base = fs.readdirSync(folder).find((f) => /^opencode.*\.db$/.test(f))
+    if (base !== "opencode.db") throw new Error(`its database is ${base}`)
+    const { url, password } = service()
+    return execFileSync(process.execPath, [path.join(import.meta.dirname, "try-scale.mjs"), "fill", "-", repository], { env: { ...env, TRY_ROOT: folder, TRY_OPENCODE: url.replace(/\/$/, ""), TRY_AUTH: `Basic ${btoa(`opencode:${password}`)}` } }).toString().trim()
+  }, true)
   await step("first start", async () => { const took = await open(); await seen("Browse for a folder"); shot("start"); return took }, true)
   await step("open the repository", async () => {
     await press("Browse for a folder"); await press("trial-repository"); await press("Open")
@@ -221,6 +230,33 @@ try {
     for (const title of [first, second]) await api("/api/session", { location: { directory: repository }, title })
     await seen(first); await seen(second); shot("sidebar")
   }, true)
+  if (scale) {
+    // From the click or the last key to what it shows, looked at every 20 ms.
+    const takes = async (act, shown) => {
+      hurried = true
+      try { await act() } finally { hurried = false }
+      while (!shown()) { if (performance.now() - acted > 30_000) throw new Error("nothing after 30 s"); await pause(20) }
+      return `${Math.round(performance.now() - acted)} ms`
+    }
+    await step("start again on the project", async () => { await close(); const from = Date.now(), took = await open(); await seen(first); return `${took}, its conversations in ${Date.now() - from} ms` })
+    await step(`${scale} s with ten agents`, async () => {
+      const cost = () => [spent(app.pid), spent(record().pid), spent(service().pid)], before = cost(), from = Date.now()
+      const agents = start(process.execPath, [path.join(import.meta.dirname, "try-scale.mjs"), "work", at(".local", "state", "opencode", "service.json"), repository, scale], "agents.log")
+      await until("end of the agents", () => ended(agents), +scale + 90)
+      const part = cost().map((c, i) => `${((c - before[i]) / (Date.now() - from) * 100).toFixed(1)} %`), said = fs.readFileSync(at("agents.log"), "utf8").trim()
+      if (agents.exitCode) throw new Error(said.slice(0, 300))
+      shot("agents"); return `${said}; of one core: window ${part[0]}, server ${part[1]}, OpenCode ${part[2]}; ${memory(app.pid)} MB and ${memory(record().pid)} MB`
+    })
+    for (const [name, act, shown] of [
+      ["Files", () => press("Files"), () => has("README.md")],
+      ["Git", () => press("Changes"), () => has("Staged Changes")],
+      ["212 worktrees to choose from", () => press("Worktree to browse"), () => has("feature-1")],
+      ["Missions", async () => { await key("Escape"); await press("Missions") }, () => has("Filter missions")],
+      ["a conversation", async () => { await press("Status"); await press(first) }, () => has("Permissions")],
+      ["a search among the conversations", async () => { await press("Search sessions"); await pause(500); acted = performance.now(); type("queries 1") }, () => has("Look for slow queries")],
+    ]) await step(name, async () => { const took = await takes(act, shown); shot(name.replace(/\W+/g, "-")); return took })
+    skipped = true
+  }
   await step("send a prompt and see the answer stream", async () => {
     await press(first); await send(first, "a long answer")
     await until("part of the answer while it runs", () => has("Working") && has("RUST")); shot("streaming")
@@ -307,6 +343,10 @@ try {
       await until("the window in front", () => x("getactivewindow", "getwindowname") === "CodeNomad", 10)
     } finally { cover.kill() }
   })
+  await step("a program that ends while it is written to ends neither the window nor the server", async () => {
+    const pids = [app.pid, record().pid]; for (const pid of pids) process.kill(pid, "SIGPIPE")
+    await pause(1000); if (!pids.every(alive)) throw new Error(pids.map(alive).join(", "))
+  })
   await step("a server that dies is started again", async () => {
     const { pid } = record(); process.kill(pid, "SIGKILL"); const from = Date.now()
     await until("another server", () => record().pid !== pid && alive(record().pid), 30)
@@ -318,6 +358,7 @@ try {
     await press(first); await seen("shell Read the history"); await close()
     const took = await open(); await seen("shell Read the history"); shot("reopened"); return took
   })
+  skipped = false
   await step("idle", async () => {
     await pause(20_000)
     const { pid } = record(), before = [spent(app.pid), spent(pid)]
