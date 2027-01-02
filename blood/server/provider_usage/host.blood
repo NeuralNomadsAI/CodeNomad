@@ -9,6 +9,8 @@ pub service ClaudeHost {
     fn read_file(path: str) -> Option<str>;
     /// The macOS keychain item of that service, within ten seconds; `None` elsewhere.
     fn keychain(service: str) -> Option<str>;
+    /// `text` in Unicode's composed form (NFC), as Claude Code names its keychain item; as given where there is none.
+    fn composed(text: str) -> str;
     fn windows() -> bool;
 }
 
@@ -77,7 +79,8 @@ pub fn claude_host() -> std.json.Value needs { ClaudeHost } fails { Failed } {
     }
     let service = "Claude Code-credentials"
     if !from_default {
-        let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(dir).view_of()))
+        let named = ClaudeHost.composed(dir)
+        let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(named).view_of()))
         service = "Claude Code-credentials-${digest[0..8]}"
     }
     if ClaudeHost.keychain(service) is .Some(data) && claude_entry(data) is .Some(entry) { return entry.clone() }

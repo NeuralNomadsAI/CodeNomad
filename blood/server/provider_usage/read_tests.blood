@@ -83,6 +83,23 @@ priv layer NoClaude: ClaudeHost {
         .Some("{\"claudeAiOauth\":{\"accessToken\":\"synthetic-claude\",\"expiresAt\":1800000000000}}")
     }
     fn keychain(service: str) -> Option<str> { .None }
+    fn composed(text: str) -> str { text.clone() }
+    fn windows() -> bool { false }
+}
+
+/// A macOS host whose configured folder is written decomposed, and whose keychain item is named after it composed.
+priv layer Decomposed: ClaudeHost {
+    fn configured_environment() -> std.json.Value { .Null }
+    fn environment(name: str) -> Option<str> {
+        if name == "CLAUDE_CONFIG_DIR" { .Some("/Cafe\u{301}/.claude") } else { .None }
+    }
+    fn read_file(path: str) -> Option<str> { .None }
+    fn keychain(service: str) -> Option<str> {
+        let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("/Caf\u{e9}/.claude").view_of()))
+        if service != "Claude Code-credentials-${digest[0..8]}" { return .None }
+        .Some("{\"claudeAiOauth\":{\"accessToken\":\"synthetic-keychain\",\"expiresAt\":1800000000000}}")
+    }
+    fn composed(text: str) -> str { text.replace("e\u{301}", "\u{e9}") }
     fn windows() -> bool { false }
 }
 
@@ -232,6 +249,16 @@ test "a reading whose provider outlives the 15 seconds says Usage is unavailable
         match answer {
             .Ok(_) => assert false,
             .Err(error) => assert status_of(error) == 503,
+        }
+    }
+}
+
+test "the Claude Code keychain item of a folder is named after its composed form" {
+    provide { Decomposed } {
+        let held = try claude_host()
+        match held {
+            .Ok(found) => assert path(found, "access").encode() == "\"synthetic-keychain\"",
+            .Err(_) => assert false,
         }
     }
 }

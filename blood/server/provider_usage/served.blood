@@ -165,6 +165,17 @@ layer ThisHost(app: cn.server.App): ClaudeHost needs { cn.server.Machine } {
         if done.timed_out || !succeeded { return .None }
         .Some(done.stdout.clone())
     }
+    // The standard library has no normalisation; the file system finds either form, the keychain name does not.
+    fn composed(text: str) -> str {
+        if !(std.os.target() is .MacOs) { return text.clone() }
+        let command = std.sys.command("/bin/sh")
+        command.args = ["-c", "printf %s \"$$1\" | /usr/bin/iconv -f UTF-8-MAC -t UTF-8", "sh", text.clone()]
+        std.sys.timeout(mut command, 10_000_000_000)
+        let .Ok(done) = move try std.sys.Process.run_status(command) else { return text.clone() }
+        let succeeded = match done.status { .Code { code } => code == 0u8, _ => false }
+        if done.timed_out || !succeeded { return text.clone() }
+        done.stdout.clone()
+    }
     fn windows() -> bool { std.os.windows() }
 }
 

@@ -4,7 +4,6 @@ Readers, display registry, plugin replies and the status read are in `server/pro
 
 ## Differences from the Rust server
 
-- A Console read runs on its request's thread: the caller cannot stop waiting and leave it running, so a free-model read may answer at 15 s instead of 12 s.
-- A caller signed out is answered 503 at the next check rather than at once. A read cut at its deadline answers a failed reading, not 503.
-- The Claude Code configuration directory is not NFC-normalized.
-- The body of a refused upstream answer is not cut off after two seconds; the request budget bounds it.
+- A Console read runs on its request's thread and is cut with it: Rust leaves it running, and a later read finds it cached.
+- A caller signed out during a reading is answered 503 at the next check rather than at once; no reading reaches them either way.
+- The body of a refused upstream answer has the request's budget, not two seconds of its own: the HTTP client has one bound for every body.
