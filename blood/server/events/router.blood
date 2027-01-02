@@ -581,6 +581,12 @@ priv fn Router.next_deadline(r: Router) -> Option<u64> {
     next
 }
 
+/// How many jobs wait, and for how long the oldest has.
+pub fn Router.backlog(r: Router, now: u64) -> (u64, u64) {
+    let since = match r.next_deadline() { .Some(at) => at - DEADLINE_NS, .None => now }
+    (r.jobs, now - std.num.min(since, now))
+}
+
 /// When `tick` has something to do.
 pub fn Router.next_tick(r: Router) -> Option<u64> {
     let next = r.next_deadline()

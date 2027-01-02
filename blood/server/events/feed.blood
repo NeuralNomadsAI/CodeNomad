@@ -6,11 +6,15 @@ const SECOND_NS: u64 = 1_000_000_000
 /// Reads for the router that may run together; each holds a task.
 const READS: u64 = 8
 
-/// The answers about owners kept, and for how long.
+/// The answers about owners kept, and for how long. One past `OWNER_NS` still serves while it is asked
+/// again behind: they all come of age together, and a slow disk would hold every event up.
 const OWNERS: u64 = 512
 const OWNER_NS: u64 = 10 * SECOND_NS
+const OWNER_LAST_NS: u64 = 60 * SECOND_NS
+/// The `read` of a question the router did not ask: it ignores the answer.
+const BEHIND: u64 = 0
 
-priv struct Owner { serial: u64, at: u64, found: cn.server.events.bridge.Ownership }
+priv struct Owner { serial: u64, at: u64, found: cn.server.events.bridge.Ownership, asked: bool = false }
 
 priv struct Both {
     router: cn.server.events.bridge.Router
@@ -171,7 +175,11 @@ fn Feed.report(f: Feed, status: str, reason: Option<str>) {
 /// Which OpenCode greeted last, and the token the UI knows it by.
 struct Known { source: str, token: str }
 
-const LATE: str = "OpenCode events arrive faster than they are handled"
+priv fn Feed.late(f: Feed) -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let (jobs, oldest) = f.both.with({ mut b => b.router.backlog(now) })
+    "OpenCode events arrive faster than they are handled: $jobs wait, the oldest for ${oldest / 1_000_000} ms"
+}
 
 /// Why a subscription ended. `keep`: OpenCode is well, only what was read of it was lost.
 struct End { reason: str = "Shared OpenCode event stream ended", keep: bool = false }
@@ -207,10 +215,11 @@ priv fn Feed.listen(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, 
     if app.stops() { stop.cancel() }
     let end = f.subscribe(app, link, stop, mut known)
     app.opencode.unwatch(watch)
+    let late = f.late()
     let (ours, lost) = f.both.with({ mut b => (std.mem.replace(mut b.stop, .None), b.router.failed) })
     if move ours is .Some(s) { s.close() }
     stop.close()
-    if lost { End { reason: LATE, keep: true } } else { end }
+    if lost { End { reason: late, keep: true } } else { end }
 }
 
 priv fn Feed.subscribe(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, stop: std.tasks.CancelSource, mut known: Known) -> End needs { cn.server.Machine } {
@@ -281,7 +290,7 @@ fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, payload
     match got {
         .Queued => .None
         .TooLarge => .Some(End {})
-        .Full => .Some(End { reason: LATE, keep: true })
+        .Full => .Some(End { reason: f.late(), keep: true })
     }
 }
 
@@ -298,7 +307,8 @@ priv fn Feed.read(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
                 f.answer(app)
             }
             .Own { read, workspace, directory, .. } => {
-                let found = f.own(app, workspace, directory)
+                let known: Option<cn.server.events.bridge.Ownership> = if read == BEHIND { .None } else { f.known(app, workspace, directory) }
+                let found = known ?? f.own(app, workspace, directory)
                 let now = std.sys.Clock.now()
                 f.both.with({ mut b => b.router.owned(mut b.hub, read, found, now) })
                 f.answer(app)
@@ -328,13 +338,27 @@ priv fn Feed.known(f: Feed, app: cn.server.App, workspace: str, directory: str) 
     let path = app.open.state.with({ mut tabs => match tabs.store.index(workspace) { .Some(i) => tabs.store.workspaces[i].path.clone(), .None => "" } })
     if path.is_empty() { return .Some(.NotOwned) }
     if cn.server.worktrees.fence_key(path) == cn.server.worktrees.fence_key(directory) { return .Some(.Owned) }
-    let kept = f.owners.with({ mut o => o.get_cloned("$workspace\0$directory") })
-    if kept is .Some(k) && k.serial == app.worktrees.serial() && std.sys.Clock.now() < k.at + OWNER_NS { .Some(k.found) } else { .None }
+    let key = "$workspace\0$directory"
+    let serial = app.worktrees.serial()
+    let now = std.sys.Clock.now()
+    let ask = false
+    let found = f.owners.with({ mut o =>
+        let found: Option<cn.server.events.bridge.Ownership> = .None
+        if o.get_cloned(key) is .Some(k) && k.serial == serial && now < k.at + OWNER_LAST_NS {
+            found = .Some(k.found)
+            if now >= k.at + OWNER_NS && !k.asked {
+                ask = true
+                o.insert(key.clone(), Owner { serial, at: k.at, found: k.found, asked: true })
+            }
+        }
+        found
+    })
+    if ask { let _ = f.reads.send(.Own { read: BEHIND, workspace: workspace.clone(), directory: directory.clone(), loaded: false }) }
+    found
 }
 
-/// Whether `directory` is the folder of `workspace` or one of its worktrees.
+/// Whether `directory` is the folder of `workspace` or one of its worktrees, as the disk has it now.
 priv fn Feed.own(f: Feed, app: cn.server.App, workspace: str, directory: str) -> cn.server.events.bridge.Ownership needs { cn.server.Machine } {
-    if f.known(app, workspace, directory) is .Some(found) { return found }
     let serial = app.worktrees.serial()
     let now = std.sys.Clock.now()
     let e = cn.server.worktrees.attached_now(app)

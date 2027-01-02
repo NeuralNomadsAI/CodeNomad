@@ -102,13 +102,19 @@ test "an event whose owner is known goes out without waiting for a read" {
         app.feed.owners.with({ mut o =>
             o.insert("w1\0/tree", Owner { serial, at: now, found: .Owned })
             o.insert("w1\0/other", Owner { serial, at: now, found: .NotOwned })
+            o.insert("w1\0/aged", Owner { serial, at: now - std.num.min(now, 2 * OWNER_NS), found: .Owned })
         })
         // Nobody runs the feed's reads here: what needs one stays behind.
-        for at in ["other", "unknown", "repo", "tree"] {
+        for at in ["other", "unknown", "aged", "aged", "repo", "tree"] {
             let _ = app.feed.hear(app, link, "{\"id\":\"in-$at\",\"type\":\"session.text.delta\",\"location\":{\"directory\":\"/$at\"},\"data\":{\"sessionID\":\"ses_$at\"}}", mut known, mut greeted)
         }
         let out = heard(app, id, "in-tree")
         assert out.contains("in-repo") && out.contains("in-tree") && !out.contains("in-other") && !out.contains("in-unknown")
+        // An answer that came of age served both events, and is asked again once.
+        assert std.text.split(out, "in-aged").len() == 3
+        let behind: Vec<str> = []
+        while app.feed.reads.recv_timeout(50_000_000) is .Ok(asked) { if asked is .Own { read, directory, .. } && read == BEHIND { behind.push(directory.clone()) } }
+        assert behind == ["/aged"]
     }
 }
 
