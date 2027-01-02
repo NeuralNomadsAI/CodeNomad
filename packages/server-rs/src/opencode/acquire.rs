@@ -310,14 +310,19 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
     Err(Refusal::Failed("OpenCode connection was invalidated during discovery".into()))
 }
 
+/// The revival may not consume the whole acquisition window: slow systemctl calls and
+/// the settling wait must leave the lazy spawn time to start a daemon of its own.
+const REVIVE_BUDGET: Duration = Duration::from_secs(20);
+
 /// The lazy spawn is the moment the server would start OpenCode itself; just before
 /// it, revive a failed login unit (a systemd start-limit lock-out) and adopt the
 /// daemon systemd started — a unit this call started (`Started`) or one already
 /// active but possibly not yet registered (`Registering`). The whole revival — the
 /// systemctl calls, the settling wait and the discoveries — is bounded by `deadline`
-/// (an already-expired one skips it entirely) and abandoned (`None`) when the
-/// acquisition flight is superseded or the binary switched, as well as on timeout
-/// (a dropped `systemctl` child dies via `kill_on_drop`).
+/// and by `REVIVE_BUDGET` within it (an already-expired one skips it entirely) and
+/// abandoned (`None`) when the acquisition flight is superseded or the binary
+/// switched — before anything starts and at every wait — as well as on timeout (a
+/// dropped `systemctl` child dies via `kill_on_drop`).
 async fn revive_login_unit(
     inner: &NativeInner,
     flight_id: u64,
@@ -329,8 +334,11 @@ async fn revive_login_unit(
     if Instant::now() >= deadline {
         return None;
     }
+    // Never the whole window: the lazy spawn that follows keeps time to register a
+    // daemon of its own.
+    let revive_by = deadline.min(Instant::now() + REVIVE_BUDGET);
     let still_current = || is_active_flight(inner, flight_id) && inner.generation.load(Ordering::SeqCst) == generation;
-    tokio::time::timeout_at(deadline, async {
+    tokio::time::timeout_at(revive_by, async {
         match super::login_start::revive_opencode_login(lifecycle, environment, &still_current).await {
             super::login_start::LoginUnitRevival::Idle => return None,
             // `systemctl start` returns when systemd forks the unit's daemon, before it
@@ -340,6 +348,10 @@ async fn revive_login_unit(
                 for attempt in 0..3 {
                     if attempt > 0 {
                         tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    // A superseded flight stops waiting for the daemon systemd started for it.
+                    if !still_current() {
+                        return None;
                     }
                     if let Some(found) = lifecycle.discover(deadline).await.ok().flatten() {
                         return Some(found);

@@ -204,7 +204,9 @@ impl Owner {
                 ReviveAction::Start => {
                     // Clearing the remembered failure is idempotent state cleanup, so it
                     // precedes the claim: a supersede during this call abandons the
-                    // revival without spending the claim.
+                    // revival without spending the claim — the failure is already
+                    // cleared, though, so the unit sits `inactive` and the next flight
+                    // skips revival and falls back to the lazy spawn.
                     let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
                     // `reset-failed` can take a whole systemctl timeout: a stale
                     // acquisition must not start the unit after all.
@@ -228,6 +230,10 @@ impl Owner {
                         return Ok(LoginUnitRevival::Idle);
                     }
                     tokio::time::sleep(REVIVE_POLL).await;
+                    // A supersede during the poll must not pay another systemctl call.
+                    if !still_current() {
+                        return Ok(LoginUnitRevival::Idle);
+                    }
                     state = self.active_state().await;
                 }
                 ReviveAction::Nothing => return Ok(LoginUnitRevival::Idle),
