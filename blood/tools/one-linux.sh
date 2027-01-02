@@ -23,7 +23,8 @@ data="$home/.config/codenomad-blood" other="$home/.config/codenomad"
 record() { sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p" "$data/runtime.json" 2>/dev/null; }
 serves() { [ -n "$(record pid)" ] && kill -0 "$(record pid)" 2>/dev/null; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
-restarted() { serves && [ "$(record startId)" != "$1" ]; }
+# The record is empty for a moment while a server leaves its place to the next.
+restarted() { local id; id=$(record startId); [ -n "$id" ] && [ "$id" != "$1" ] && serves; }
 open_window() { run "$program" >"$home/window.log" 2>&1 & window=$!; until_true 300 serves; }
 
 mkdir -p "$other"
