@@ -200,3 +200,13 @@ test "a certificate of its own is refused, pinned by a pairing link and then use
         let _ = seen.into_inner()
     }
 }
+
+test "a line logged by another thread a moment later is no fault" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let o = Owners.new()
+        assert o.fresh("GET /a", 2000, 1000)
+        assert o.fresh("GET /b", 1999, 1000) && !o.fresh("GET /a", 1999, 1000)
+        assert o.fresh("GET /a", 3001, 1000)
+        o.close()
+    }
+}

@@ -367,7 +367,7 @@ priv fn carry(bridge: Bridge, shared: Shared, mut w: Wire, mut channels: Vec<Cha
             let .Some(ch) = take_channel(mut channels, conn) else { break }
             let ok = ch.drain()
             let waiting = ch.upstream.len() - ch.sent
-            if !ok || (waiting > 0 && now - ch.progress_ns > STALL_NS) {
+            if !ok || (waiting > 0 && now.saturating_sub(ch.progress_ns) > STALL_NS) {
                 w.end(move ch, .Failed)?
                 continue
             }

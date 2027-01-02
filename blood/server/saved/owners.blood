@@ -194,10 +194,10 @@ fn Owners.moved(o: Owners, serial: u64, way: Way, cookie: str) {
     })
 }
 
-/// Whether a line was not logged in the last `quiet` nanoseconds; remembers it.
+/// Whether a line was not logged in the last `quiet` nanoseconds; remembers it. Another thread may have logged after `now`.
 fn Owners.fresh(o: Owners, line: str, now: u64, quiet: u64) -> bool {
     o.table.with({ mut t =>
-        t.logged.retain({ e => now - e.1 < quiet })
+        t.logged.retain({ e => now.saturating_sub(e.1) < quiet })
         if t.logged.any({ e => e.0 == line }) { return false }
         t.logged.push((line.clone(), now))
         true

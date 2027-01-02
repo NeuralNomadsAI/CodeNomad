@@ -453,7 +453,7 @@ fn sweep(app: cn.server.App) needs { cn.server.Machine } {
         let old: Option<Kept> = app.saved.forwards.kept.with({ mut all =>
             let at = all.len_linear()
             for i in 0..all.len_linear() {
-                if !app.saved.forwards.holds(all.view_linear()[i].serial) || now - all.view_linear()[i].since > SSH_IDLE_NS { at = i }
+                if !app.saved.forwards.holds(all.view_linear()[i].serial) || now.saturating_sub(all.view_linear()[i].since) > SSH_IDLE_NS { at = i }
             }
             match move (try all.remove(at)) { .Ok(k) => .Some(k), .Err(_) => .None }
         })

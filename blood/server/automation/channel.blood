@@ -66,7 +66,7 @@ pub fn Desk.seen(d: Desk) -> bool { d.attached.with({ a => !a.windows.is_empty()
 pub fn Desk.follow(d: Desk, session: str) { d.choices.with({ mut c => c.selections.follow(session) }) }
 
 fn Window.attached(w: Window, now: u64) -> bool {
-    !w.detached && (w.polls > 0 || (w.seen is .Some(at) && now - at < ATTACH_NS))
+    !w.detached && (w.polls > 0 || (w.seen is .Some(at) && now.saturating_sub(at) < ATTACH_NS))
 }
 
 fn Attached.at(a: Attached, run: Option<str>) -> Option<u64> {

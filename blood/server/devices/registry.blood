@@ -472,7 +472,7 @@ pub fn admit(app: cn.server.App, token: str, origin: Option<str>, peer: u64) -> 
         let id = ""
         for one in mut s.doc.devices { if one.holds(hash, origin, now) { one.last_seen_at = iso(now); id = one.id.clone() } }
         if id.is_empty() { return .None }
-        let stale = match s.written.get_cloned(id) { .Some(at) => clock - at >= TOUCH, .None => true }
+        let stale = match s.written.get_cloned(id) { .Some(at) => clock.saturating_sub(at) >= TOUCH, .None => true }
         .Some((id, stale))
     }
     let (id, stale) = found?
@@ -493,7 +493,7 @@ fn touch(app: cn.server.App, id: str, hash: str, origin: Option<str>) -> bool ne
     let t = begin(app, false) ?? return false
     let clock = std.sys.Clock.now()
     // Requests that waited together write once.
-    let recent = app.devices.state.with({ s => match s.written.get_cloned(id) { .Some(at) => clock - at < TOUCH, .None => false } })
+    let recent = app.devices.state.with({ s => match s.written.get_cloned(id) { .Some(at) => clock.saturating_sub(at) < TOUCH, .None => false } })
     if recent { t.leave(app); return true }
     if t.vanished { t.leave(app); sync(app, true); return false }
     let now = wall()
