@@ -28,7 +28,9 @@ pub fn history_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { c
             if ex.header("x-codenomad-window-filter") is .Some(raw) { WindowFilter.from_header(raw) } else { .None })
     }
     let deadline = std.sys.Clock.now() + ANSWER_NS
-    let done = navigate(app, tab, session, asked ?? fail invalid_read(), action == "window", deadline) catch {
+    // The app reads the window this way only as it opens a conversation or reads it again after a lost connection.
+    let opened = action == "window" && ex.header("x-codenomad-history-placement").is_some()
+    let done = navigate(app, tab, session, asked ?? fail invalid_read(), action == "window", opened, deadline) catch {
         Stop.Blocked { reason } => {
             ex.json(200, "{\"status\":\"blocked\",\"reason\":${json_str(reason)}}")
             return true
@@ -52,7 +54,7 @@ pub fn history_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { c
 }
 
 /// The answer and the stamp of the conversation's place.
-fn navigate(app: cn.server.App, tab: str, session: str, req: HistoryRequest, window: bool, deadline: u64) -> (std.bytes.Bytes, str)
+fn navigate(app: cn.server.App, tab: str, session: str, req: HistoryRequest, window: bool, opened: bool, deadline: u64) -> (std.bytes.Bytes, str)
     needs { cn.server.Machine } fails { Stop, cn.server.fs_util.Refusal } {
     app.sessions.history.take_slot(window, deadline)?
     let held = true
@@ -63,6 +65,8 @@ fn navigate(app: cn.server.App, tab: str, session: str, req: HistoryRequest, win
             fail Stop.Fallback("placement_unavailable")
         }
     }
+    // Its folder is linked before the next send.
+    if opened { cn.server.tool_link.shown(app, p.directory) }
     if !is_located(app, p.link) {
         // A proof can take the whole request: no slot is held while one is made.
         app.sessions.history.give_slot(window)

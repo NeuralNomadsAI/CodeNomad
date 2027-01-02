@@ -149,8 +149,7 @@ pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
         else { .Some("target session directory or checkout changed before delivery") }
     }
     fn environment() -> Option<Environment> { environment_of(app) }
-    // No tool link yet: gaps/direct.md.
-    fn await_tools(directory: str) {}
+    fn await_tools(directory: str) { cn.server.tool_link.before_send(app, directory, std.sys.Clock.now() + cn.server.tool_link.WAIT_NS) }
     fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) { cn.server.session_instructions.before_turn(app, endpoint, session_id, memory_enabled) }
     fn permissions_stale(record: std.json.Value) -> bool { supervised(json_at(record, "permissions")) }
     fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str {
