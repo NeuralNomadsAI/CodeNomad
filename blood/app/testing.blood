@@ -104,7 +104,7 @@ pub fn Rig.list(mut r: Rig, tab: u64, move rows: Vec<cn.app.state.Session>) {
 pub fn Rig.hears(mut r: Rig, native: str, data: str) {
     r.heard += 1
     let text = "{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_${r.heard}\",\"type\":\"$native\",\"created\":${r.heard},\"data\":$data}}"
-    r.send(.Event { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", text)) })
+    r.tell(0, .Link { msg: .Heard { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", text)) } })
 }
 
 /// Sends an area one of its messages, `tab` 0 for the areas that exist once.

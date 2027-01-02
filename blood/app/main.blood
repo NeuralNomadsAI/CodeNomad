@@ -304,6 +304,12 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
             a.gathering = true
             more = bus.exchange(mut a) { mut a, move m =>
                 pause = turn + cn.app.PACE_NS
+                if a.is_unseen(m) {
+                    let asked = ui.Cmds.new<cn.app.Msg>()
+                    step(mut a, move m, mut asked)
+                    if !asked.is_empty() { let _ = r.send(mut a, front, .Woke) { mut _a, move _m, mut cmds => asked.drain { move e => cmds.push(move e) } } }
+                    return
+                }
                 let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
             }
             a.gathered()

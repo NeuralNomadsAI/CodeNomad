@@ -18,3 +18,28 @@ test "a part no count says changed is not drawn again, and the second drawing fi
     r.draw()
     assert cn.app.difference(r.scene.slab.v.decl, w.decl) is .None
 }
+
+priv fn word(id: str) -> cn.app.Msg {
+    let text = "{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_$id\",\"type\":\"session.text.delta\",\"created\":1,\"data\":{\"sessionID\":\"$id\",\"assistantMessageID\":\"msg_2\",\"ordinal\":0,\"delta\":\"word\"}}}"
+    .In { tab: 0, msg: .Link { msg: .Heard { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", text)) } } }
+}
+
+test "a word of a conversation nobody looks at changes nothing on screen" {
+    let r = cn.app.testing.Rig.new(1280.0, 800.0)
+    let tab = r.tab().project.tab
+    r.list(tab, [cn.app.state.Session { id: "ses_1", title: "First", updated: 2 }, cn.app.state.Session { id: "ses_2", title: "Other", updated: 1 }])
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_1" } })
+
+    assert !r.app.is_unseen(word("ses_1"))
+    assert r.app.is_unseen(word("ses_2"))
+    let win = r.app.wins[0].id
+    let before = ui.View.new<cn.app.Msg>(256, 1280.0, 800.0)
+    cn.app.picture(win, r.app, mut before)
+    let seen = r.app.seen
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    cn.app.update(mut r.app, word("ses_2"), mut cmds)
+    assert cmds.is_empty() && r.app.seen == seen
+    let after = ui.View.new<cn.app.Msg>(256, 1280.0, 800.0)
+    cn.app.picture(win, r.app, mut after)
+    assert cn.app.difference(before.decl, after.decl) is .None
+}

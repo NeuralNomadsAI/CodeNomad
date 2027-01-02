@@ -678,7 +678,9 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) { tell_on(mut a, .
 
 /// The same for what one server said: only its tabs hear it, and the areas of the shell when it is the window's own.
 priv fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds<Msg>) {
-    if server is .None || server is .Some(s) && s.is_empty() {
+    if is_word(event) {
+        // Only the tabs listen to these.
+    } else if server is .None || server is .Some(s) && s.is_empty() {
         let out = Fx.new<Msg, Work>()
         a.cx.open = a.open_tabs(false)
         tell_own(mut a.own, a.cx, event, mut out)
@@ -781,7 +783,7 @@ priv fn restyle(mut a: App) {
 priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {
     let w = if area == .Settings { a.wins.find_index { w => w.settings } ?? 0 } else { a.win_of(tab) }
     // A message counts where it arrives.
-    if !(act is .Tell { .. } || act is .Share { .. }) { a.seen += 1 }
+    if !(act is .Tell { .. } || act is .Share { .. } || act is .Announce { event, .. } && is_word(event)) { a.seen += 1 }
     match move act {
         .Popup { name, place } => {
             drop_preview(mut a, w)

@@ -36,10 +36,30 @@ fn is_word(e: Event) -> bool { e is .Server { data, .. } && cn.client.stream.rou
 /// Whether `update` counts a message in the tab it is for, and not for the whole window.
 fn Msg.in_tab(m: Msg) -> bool {
     match m {
-        .In { msg, .. } => !msg.area().shared()
+        .In { msg, .. } => if msg.heard() is .Some(e) { is_word(e) } else { !msg.area().shared() }
         .Event { event } => is_word(event)
         _ => false
     }
+}
+
+/// What the server said, when `m` brings it.
+fn AreaMsg.heard(m: AreaMsg) -> Option<view Event> {
+    match m {
+        .Link { msg } => match msg { .Heard { event, .. } => .Some(event), _ => .None }
+        _ => .None
+    }
+}
+
+/// Whether `m` is a word of a conversation no window shows: no picture is needed for it.
+pub fn App.is_unseen(a: App, m: Msg) -> bool {
+    let .In { msg, .. } = m else { return false }
+    let .Some(e) = msg.heard() else { return false }
+    let .Server { data, .. } = e else { return false }
+    let .Some(r) = cn.client.stream.route_of(data) else { return false }
+    let .Some(said) = r.session else { return false }
+    if !r.streaming { return false }
+    for i in 0..a.tabs.len() { if !a.is_hidden(i) && a.tabs[i].project.data.talk.session == said { return false } }
+    true
 }
 
 /// What the picture of an area of a tab depends on.
