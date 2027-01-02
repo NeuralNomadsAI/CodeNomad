@@ -114,7 +114,13 @@ has a [separate WinGet publication check](#winget-still-lists-the-previous-versi
 For Google Play, `scripts/rune/bundle-android.mjs --play --release` requires
 `--version`, `--version-code`, `--abi arm64-v8a` and `--lib` pointing to the
 compiled ARM64 library. It stages an unsigned AAB under `target/rune-play`
-with application ID `org.neuralnomadsai.codenomad`. The Play activity uses
+with application ID `org.neuralnomadsai.codenomad`. Stable releases package
+the Play AAB and native debug symbols from the same library inside
+`build-rune-android` and submit them to Google Play Production through
+[Publish Google Play](../.github/workflows/publish-google-play.yml) using
+keyless OIDC (`PLAY_WORKLOAD_IDENTITY_PROVIDER`, `PLAY_SERVICE_ACCOUNT_EMAIL`)
+and upload signing secrets (`PLAY_UPLOAD_KEYSTORE_*`, `PLAY_UPLOAD_KEY_ALIAS`),
+skipping cleanly when unconfigured. The Play activity uses
 Rune directly (`packages/rune-app/android/src/play/kotlin/DistributionActivity.kt`),
 and store builds skip the GitHub updater (`packages/rune-app/src/platform/updater/check.rs`,
 `packages/rune-app/src/settings/info.rs`, `packages/rune-app/src/launcher/desktop_updates/poll.rs`). Only direct APK builds include the

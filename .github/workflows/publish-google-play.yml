@@ -1,0 +1,439 @@
+name: Publish Google Play
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "Stable release tag to publish"
+        required: true
+        type: string
+      release_id:
+        description: "Optional numeric GitHub release id"
+        required: false
+        default: ""
+        type: string
+      play_bundle_artifact_id:
+        description: "Artifact ID of rune-play-bundle-a* produced in this workflow run"
+        required: true
+        type: string
+      play_aab_sha256:
+        description: "Expected SHA-256 of the unsigned Play AAB"
+        required: true
+        type: string
+      play_symbols_sha256:
+        description: "Optional expected SHA-256 of the native debug symbols zip"
+        required: false
+        default: ""
+        type: string
+      play_version_code:
+        description: "Expected Google Play versionCode"
+        required: true
+        type: string
+      track:
+        description: "Google Play track"
+        required: false
+        default: "production"
+        type: string
+      changes_not_sent_for_review:
+        description: "Hold committed changes until sent for review in Play Console"
+        required: false
+        default: false
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Stable release tag to publish"
+        required: true
+        type: string
+      source_run_id:
+        description: "Actions run ID containing the rune-play-bundle-a* artifact"
+        required: true
+        type: string
+      release_id:
+        description: "Optional numeric GitHub release id"
+        required: false
+        default: ""
+        type: string
+      track:
+        description: "Google Play track"
+        required: false
+        default: "production"
+        type: choice
+        options:
+          - production
+          - internal
+          - alpha
+          - beta
+      changes_not_sent_for_review:
+        description: "Hold committed changes until sent for review in Play Console"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+jobs:
+  publish-google-play:
+    name: Sign and submit Google Play AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Check Google Play publishing configuration
+        id: config
+        shell: bash
+        env:
+          HAS_KEYSTORE: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 != '' }}
+          HAS_KEYSTORE_PASS: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS != '' }}
+          HAS_PROVIDER: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER != '' }}
+          HAS_SA: ${{ vars.PLAY_SERVICE_ACCOUNT_EMAIL != '' }}
+        run: |
+          set -euo pipefail
+          set_count=0
+          for flag in "$HAS_KEYSTORE" "$HAS_KEYSTORE_PASS" "$HAS_KEY_ALIAS" "$HAS_PROVIDER" "$HAS_SA"; do
+            if [[ "$flag" == true ]]; then
+              set_count=$((set_count + 1))
+            fi
+          done
+          if (( set_count == 0 )); then
+            echo "::notice::Google Play publishing is not configured; skipping."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if (( set_count < 5 )); then
+            echo "Partial Google Play configuration: set PLAY_UPLOAD_KEYSTORE_BASE64, PLAY_UPLOAD_KEYSTORE_PASSWORD, PLAY_UPLOAD_KEY_ALIAS (secrets) and PLAY_WORKLOAD_IDENTITY_PROVIDER, PLAY_SERVICE_ACCOUNT_EMAIL (variables), or leave all five unset." >&2
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted Play publisher script
+        if: ${{ steps.config.outputs.enabled == 'true' }}
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts/publish-google-play.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup Java 21
+        if: ${{ steps.config.outputs.enabled == 'true' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Resolve published stable release and notes
+        id: release
+        if: ${{ steps.config.outputs.enabled == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_ID_INPUT: ${{ inputs.release_id }}
+          PLAY_VERSION_CODE_INPUT: ${{ inputs.play_version_code }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_ID_INPUT" ]]; then
+            [[ "$RELEASE_ID_INPUT" =~ ^[0-9]+$ ]]
+            release_api="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID_INPUT}"
+          else
+            encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
+            release_api="repos/${GITHUB_REPOSITORY}/releases/tags/${encoded_tag}"
+          fi
+          release=$(gh api "$release_api")
+          jq -e --arg tag "$RELEASE_TAG" '.tag_name == $tag and (.draft | type == "boolean") and (.prerelease | type == "boolean")' <<< "$release" >/dev/null
+          draft=$(jq -r '.draft' <<< "$release")
+          prerelease=$(jq -r '.prerelease' <<< "$release")
+          if [[ "$draft" == true || "$prerelease" == true ]]; then
+            echo "::notice::Release ${RELEASE_TAG} is draft=${draft}, prerelease=${prerelease}; skipping Google Play submission."
+            echo "publishable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="${RELEASE_TAG#rune-v}"
+          version="${version#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag ${RELEASE_TAG} does not yield a stable semver version (${version})." >&2
+            exit 1
+          fi
+          expected_code=$(node .github/scripts/publish-google-play.mjs --print-version-code "$version")
+          if [[ -n "$PLAY_VERSION_CODE_INPUT" && "$PLAY_VERSION_CODE_INPUT" != "$expected_code" ]]; then
+            echo "play_version_code input (${PLAY_VERSION_CODE_INPUT}) does not match semver allocation (${expected_code})." >&2
+            exit 1
+          fi
+          jq -r '.body // ""' <<< "$release" > "${RUNNER_TEMP}/release-notes.md"
+          echo "publishable=true" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "play_version_code=${expected_code}" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify unsigned Play AAB and native symbols
+        id: bundle
+        if: ${{ steps.config.outputs.enabled == 'true' && steps.release.outputs.publishable == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PLAY_VERSION_CODE: ${{ steps.release.outputs.play_version_code }}
+          ARTIFACT_ID_INPUT: ${{ inputs.play_bundle_artifact_id }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          EXPECTED_AAB_SHA256: ${{ inputs.play_aab_sha256 }}
+          EXPECTED_SYMBOLS_SHA256: ${{ inputs.play_symbols_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$ARTIFACT_ID_INPUT" ]]; then
+            [[ "$ARTIFACT_ID_INPUT" =~ ^[0-9]+$ ]]
+            META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID_INPUT}")
+            jq -e --argjson id "$ARTIFACT_ID_INPUT" --argjson run_id "$GITHUB_RUN_ID" \
+              '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-play-bundle-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+              <<< "$META" >/dev/null
+          else
+            [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+            META=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}/artifacts?per_page=100" | jq -ce '
+              [ .[].artifacts[] | select(.expired == false and (.name | test("^rune-play-bundle-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))) ]
+              | sort_by(.created_at) | last // error("No non-expired rune-play-bundle artifact found for run")
+            ')
+          fi
+          ARTIFACT_ID=$(jq -r '.id' <<< "$META")
+          EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
+          ZIP_PATH=$(mktemp --suffix=.zip "${RUNNER_TEMP}/rune-play-bundle-XXXXXX")
+          trap 'rm -f "$ZIP_PATH"' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+          read -r ZIP_SHA256 _ < <(sha256sum "$ZIP_PATH")
+          if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+            echo "Play bundle artifact zip digest mismatch (got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST})" >&2
+            exit 1
+          fi
+          OUT_DIR="${RUNNER_TEMP}/play-bundle"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          EXPECTED_AAB="CodeNomad-play-arm64-${VERSION}.aab"
+          EXPECTED_SYM="CodeNomad-play-arm64-${VERSION}-symbols.zip"
+          python3 - "$ZIP_PATH" "$OUT_DIR" "$EXPECTED_AAB" "$EXPECTED_SYM" "$PLAY_VERSION_CODE" "$VERSION" <<'PY'
+          import os, shutil, stat, sys, zipfile
+
+          def read_varint(buf, pos):
+              val = 0
+              shift = 0
+              while True:
+                  b = buf[pos]
+                  pos += 1
+                  val |= (b & 0x7F) << shift
+                  if not (b & 0x80):
+                      return val, pos
+                  shift += 7
+
+          def iter_fields(buf):
+              pos = 0
+              end = len(buf)
+              while pos < end:
+                  tag, pos = read_varint(buf, pos)
+                  field = tag >> 3
+                  wire = tag & 0x7
+                  if wire == 0:
+                      val, pos = read_varint(buf, pos)
+                      yield field, wire, val
+                  elif wire == 1:
+                      yield field, wire, buf[pos:pos + 8]
+                      pos += 8
+                  elif wire == 2:
+                      length, pos = read_varint(buf, pos)
+                      yield field, wire, buf[pos:pos + length]
+                      pos += length
+                  elif wire == 5:
+                      yield field, wire, buf[pos:pos + 4]
+                      pos += 4
+                  else:
+                      raise SystemExit(f"Unsupported protobuf wire type {wire}")
+
+          def parse_attr(data):
+              ns, name, value = "", "", ""
+              prim_int = None
+              prim_bool = None
+              for field, wire, payload in iter_fields(data):
+                  if wire == 2 and field == 1:
+                      ns = payload.decode("utf-8")
+                  elif wire == 2 and field == 2:
+                      name = payload.decode("utf-8")
+                  elif wire == 2 and field == 3:
+                      value = payload.decode("utf-8")
+                  elif wire == 2 and field == 6:
+                      for ifield, iwire, ipayload in iter_fields(payload):
+                          if iwire == 2 and ifield == 7:
+                              for pfield, pwire, ppayload in iter_fields(ipayload):
+                                  if pwire == 0 and pfield == 6:
+                                      prim_int = ppayload
+                                  elif pwire == 0 and pfield == 8:
+                                      prim_bool = bool(ppayload)
+              return ns, name, value, prim_int, prim_bool
+
+          def verify_aab_manifest(aab_path, exp_pkg, exp_code, exp_ver):
+              ANDROID_NS = "http://schemas.android.com/apk/res/android"
+              with zipfile.ZipFile(aab_path) as aab:
+                  names = set(aab.namelist())
+                  if "base/manifest/AndroidManifest.xml" not in names:
+                      raise SystemExit("AAB missing base/manifest/AndroidManifest.xml")
+                  if "base/lib/arm64-v8a/libmain.so" not in names:
+                      raise SystemExit("AAB missing base/lib/arm64-v8a/libmain.so")
+                  xml_bytes = aab.read("base/manifest/AndroidManifest.xml")
+              root_el = None
+              for field, wire, payload in iter_fields(xml_bytes):
+                  if wire == 2 and field == 1:
+                      root_el = payload
+                      break
+              if root_el is None:
+                  raise SystemExit("AAB AndroidManifest.xml missing root XmlElement")
+              el_name = ""
+              attrs = {}
+              children = []
+              for field, wire, payload in iter_fields(root_el):
+                  if wire == 2 and field == 3:
+                      el_name = payload.decode("utf-8")
+                  elif wire == 2 and field == 4:
+                      ns, name, value, prim_int, prim_bool = parse_attr(payload)
+                      attrs[(ns, name)] = (value, prim_int, prim_bool)
+                  elif wire == 2 and field == 5:
+                      children.append(payload)
+              if el_name != "manifest":
+                  raise SystemExit(f"Expected <manifest>, got <{el_name}>")
+              pkg = attrs.get(("", "package"), ("", None, None))[0]
+              vc_raw, vc_int, _ = attrs.get((ANDROID_NS, "versionCode"), ("", None, None))
+              vn = attrs.get((ANDROID_NS, "versionName"), ("", None, None))[0]
+              vc = vc_int if vc_int is not None else (int(vc_raw) if vc_raw.isdigit() else None)
+              if pkg != exp_pkg:
+                  raise SystemExit(f"AAB package mismatch: got {pkg!r}, expected {exp_pkg!r}")
+              if vc != exp_code:
+                  raise SystemExit(f"AAB versionCode mismatch: got {vc!r}, expected {exp_code!r}")
+              if vn != exp_ver:
+                  raise SystemExit(f"AAB versionName mismatch: got {vn!r}, expected {exp_ver!r}")
+              for child_node in children:
+                  for field, wire, payload in iter_fields(child_node):
+                      if wire == 2 and field == 1:
+                          cname = ""
+                          cattrs = {}
+                          for cf, cw, cp in iter_fields(payload):
+                              if cw == 2 and cf == 3:
+                                  cname = cp.decode("utf-8")
+                              elif cw == 2 and cf == 4:
+                                  ns, name, value, prim_int, prim_bool = parse_attr(cp)
+                                  cattrs[(ns, name)] = (value, prim_int, prim_bool)
+                          if cname == "application":
+                              dbg_val, _, dbg_bool = cattrs.get((ANDROID_NS, "debuggable"), ("", None, None))
+                              if dbg_bool is True or dbg_val.lower() == "true":
+                                  raise SystemExit("Refusing debuggable Google Play AAB")
+
+          zip_path, out_dir, exp_aab, exp_sym, exp_code_str, exp_ver = sys.argv[1:7]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              names = [i.filename for i in infos]
+              if sorted(names) != sorted([exp_aab, exp_sym]):
+                  raise SystemExit(f"Unexpected Play bundle artifact entries: {names}")
+              for info in infos:
+                  if "/" in info.filename or "\\" in info.filename or ".." in info.filename:
+                      raise SystemExit(f"Refusing unsafe entry path: {info.filename}")
+                  if stat.S_ISLNK(info.external_attr >> 16):
+                      raise SystemExit(f"Refusing symlink entry: {info.filename}")
+                  dest = os.path.join(out_dir, info.filename)
+                  with zf.open(info, "r") as src, open(dest, "wb") as dst:
+                      shutil.copyfileobj(src, dst)
+          aab_out = os.path.join(out_dir, exp_aab)
+          sym_out = os.path.join(out_dir, exp_sym)
+          verify_aab_manifest(aab_out, "org.neuralnomadsai.codenomad", int(exp_code_str), exp_ver)
+          with zipfile.ZipFile(sym_out) as sz:
+              sym_names = sz.namelist()
+              if "arm64-v8a/libmain.so" not in sym_names:
+                  raise SystemExit(f"Symbols zip missing arm64-v8a/libmain.so: {sym_names}")
+          PY
+          AAB_PATH="${OUT_DIR}/${EXPECTED_AAB}"
+          SYM_PATH="${OUT_DIR}/${EXPECTED_SYM}"
+          read -r ACTUAL_AAB_SHA256 _ < <(sha256sum "$AAB_PATH")
+          read -r ACTUAL_SYM_SHA256 _ < <(sha256sum "$SYM_PATH")
+          if [[ -n "$EXPECTED_AAB_SHA256" && "$ACTUAL_AAB_SHA256" != "$EXPECTED_AAB_SHA256" ]]; then
+            echo "Play AAB SHA-256 mismatch (got ${ACTUAL_AAB_SHA256}, expected ${EXPECTED_AAB_SHA256})" >&2
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_SYMBOLS_SHA256" && "$ACTUAL_SYM_SHA256" != "$EXPECTED_SYMBOLS_SHA256" ]]; then
+            echo "Play symbols zip SHA-256 mismatch (got ${ACTUAL_SYM_SHA256}, expected ${EXPECTED_SYMBOLS_SHA256})" >&2
+            exit 1
+          fi
+          echo "aab_path=${AAB_PATH}" >> "$GITHUB_OUTPUT"
+          echo "symbols_path=${SYM_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and verify Play AAB
+        if: ${{ steps.config.outputs.enabled == 'true' && steps.release.outputs.publishable == 'true' }}
+        shell: bash
+        env:
+          AAB_PATH: ${{ steps.bundle.outputs.aab_path }}
+          PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="${RUNNER_TEMP}/play-upload.jks"
+          STOREPASS_FILE="${RUNNER_TEMP}/play-upload.pass"
+          KEYPASS_FILE="${RUNNER_TEMP}/play-upload-key.pass"
+          CERT_DER="${RUNNER_TEMP}/play-upload-cert.der"
+          trap 'rm -f "$KEYSTORE" "$STOREPASS_FILE" "$KEYPASS_FILE" "$CERT_DER"' EXIT
+          printf '%s' "$PLAY_UPLOAD_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          printf '%s' "$PLAY_UPLOAD_KEYSTORE_PASSWORD" > "$STOREPASS_FILE"
+          chmod 600 "$STOREPASS_FILE"
+          keytool -exportcert \
+            -keystore "$KEYSTORE" \
+            -storetype PKCS12 \
+            -storepass:file "$STOREPASS_FILE" \
+            -alias "$PLAY_UPLOAD_KEY_ALIAS" \
+            -file "$CERT_DER" >/dev/null
+          read -r EXPECTED_CERT_SHA256 _ < <(sha256sum "$CERT_DER")
+          sign_args=(
+            -keystore "$KEYSTORE"
+            -storetype PKCS12
+            -storepass:file "$STOREPASS_FILE"
+            -sigalg SHA256withRSA
+            -digestalg SHA-256
+          )
+          if [[ -n "$PLAY_UPLOAD_KEY_PASSWORD" ]]; then
+            printf '%s' "$PLAY_UPLOAD_KEY_PASSWORD" > "$KEYPASS_FILE"
+            chmod 600 "$KEYPASS_FILE"
+            sign_args+=(-keypass:file "$KEYPASS_FILE")
+          fi
+          jarsigner "${sign_args[@]}" "$AAB_PATH" "$PLAY_UPLOAD_KEY_ALIAS" >/dev/null
+          jarsigner -verify -strict "$AAB_PATH" >/dev/null
+          ACTUAL_CERT_SHA256=$(keytool -printcert -jarfile "$AAB_PATH" | grep -oE 'SHA-?256:[[:space:]]*([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n1 | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | tr -d ':' | tr 'A-F' 'a-f')
+          if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ || "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "Signed AAB certificate SHA-256 mismatch (got '${ACTUAL_CERT_SHA256}', expected '${EXPECTED_CERT_SHA256}')" >&2
+            exit 1
+          fi
+
+      - name: Submit signed AAB and native symbols to Google Play
+        if: ${{ steps.config.outputs.enabled == 'true' && steps.release.outputs.publishable == 'true' }}
+        shell: bash
+        env:
+          AAB_PATH: ${{ steps.bundle.outputs.aab_path }}
+          SYMBOLS_PATH: ${{ steps.bundle.outputs.symbols_path }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PLAY_VERSION_CODE: ${{ steps.release.outputs.play_version_code }}
+          TRACK: ${{ inputs.track || 'production' }}
+          CHANGES_NOT_SENT_FOR_REVIEW: ${{ inputs.changes_not_sent_for_review }}
+          PLAY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          PLAY_SERVICE_ACCOUNT_EMAIL: ${{ vars.PLAY_SERVICE_ACCOUNT_EMAIL }}
+        run: |
+          set -euo pipefail
+          args=(
+            --aab "$AAB_PATH"
+            --symbols "$SYMBOLS_PATH"
+            --package org.neuralnomadsai.codenomad
+            --version "$VERSION"
+            --version-code "$PLAY_VERSION_CODE"
+            --track "$TRACK"
+            --release-notes-file "${RUNNER_TEMP}/release-notes.md"
+            --provider "$PLAY_WORKLOAD_IDENTITY_PROVIDER"
+            --service-account "$PLAY_SERVICE_ACCOUNT_EMAIL"
+          )
+          if [[ "$CHANGES_NOT_SENT_FOR_REVIEW" == true ]]; then
+            args+=(--changes-not-sent-for-review)
+          fi
+          node .github/scripts/publish-google-play.mjs "${args[@]}"

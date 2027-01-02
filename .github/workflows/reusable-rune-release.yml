@@ -53,6 +53,18 @@ on:
       win_release_signed:
         description: "Whether the Windows Rune installer was release-signed"
         value: ${{ jobs.gate.outputs.already_published == 'true' && jobs.gate.outputs.published_win_release_signed || jobs.sign-rune-windows.outputs.release_signed }}
+      play_bundle_artifact_id:
+        description: "Artifact ID of the unsigned Google Play AAB and native symbols bundle"
+        value: ${{ jobs.build-rune-android.outputs.play_bundle_artifact_id }}
+      play_aab_sha256:
+        description: "SHA-256 of the unsigned Google Play AAB"
+        value: ${{ jobs.build-rune-android.outputs.play_aab_sha256 }}
+      play_symbols_sha256:
+        description: "SHA-256 of the Google Play native debug symbols zip"
+        value: ${{ jobs.build-rune-android.outputs.play_symbols_sha256 }}
+      play_version_code:
+        description: "Google Play versionCode allocated for this stable release"
+        value: ${{ jobs.build-rune-android.outputs.play_version_code }}
 
 permissions: {}
 
@@ -2903,6 +2915,10 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.build-apk.outputs.sha256 }}
+      play_bundle_artifact_id: ${{ steps.upload-play.outputs.artifact-id }}
+      play_aab_sha256: ${{ steps.build-apk.outputs.play_aab_sha256 }}
+      play_symbols_sha256: ${{ steps.build-apk.outputs.play_symbols_sha256 }}
+      play_version_code: ${{ steps.build-apk.outputs.play_version_code }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
@@ -2981,6 +2997,7 @@ jobs:
         id: build-apk
         shell: bash
         env:
+          CHANNEL: ${{ inputs.channel }}
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
@@ -3023,6 +3040,16 @@ jobs:
               --require-symbol JNI_OnLoad \
               --max-tls-keys 64
           fi
+          mkdir -p target/rune-release
+          PLAY_SYM="target/rune-release/CodeNomad-play-arm64-${VERSION}-symbols.zip"
+          if [[ "$CHANNEL" == stable && "$ANDROID_RELEASE" == true ]]; then
+            python3 - "$LIB" "$PLAY_SYM" <<'PY'
+          import sys, zipfile
+          lib_path, sym_path = sys.argv[1:3]
+          with zipfile.ZipFile(sym_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              zf.write(lib_path, "arm64-v8a/libmain.so")
+          PY
+          fi
           "${NDK_BIN}/llvm-strip" --strip-all "$LIB"
           args=(--abi arm64-v8a --lib "$LIB" --out target/rune-android)
           if [[ "$ANDROID_RELEASE" == true ]]; then
@@ -3052,11 +3079,30 @@ jobs:
               bun scripts/rune/bundle-android.mjs "${args[@]}"
             APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           fi
-          mkdir -p target/rune-release
           OUT_APK="target/rune-release/CodeNomad-android-arm64-${VERSION}.apk"
           cp "$APK" "$OUT_APK"
           read -r APK_SHA256 _ < <(sha256sum "$OUT_APK")
           echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          if [[ "$CHANNEL" == stable && "$ANDROID_RELEASE" == true ]] && grep -Fq -- '--play' scripts/rune/bundle-android.mjs; then
+            if [[ -f .github/scripts/publish-google-play.mjs ]]; then
+              PLAY_VERSION_CODE=$(node .github/scripts/publish-google-play.mjs --print-version-code "$VERSION")
+            else
+              IFS='.' read -r MAJ MIN PAT <<< "$VERSION"
+              if [[ ! "$MAJ" =~ ^[0-9]+$ || ! "$MIN" =~ ^[0-9]+$ || ! "$PAT" =~ ^[0-9]+$ ]] || (( MIN > 99 || PAT > 99 )); then
+                echo "Cannot derive Play versionCode from version ${VERSION}" >&2
+                exit 1
+              fi
+              PLAY_VERSION_CODE=$(( MAJ * 1000000 + MIN * 10000 + PAT * 100 + 1 ))
+            fi
+            bun scripts/rune/bundle-android.mjs --play --release --version "$VERSION" --version-code "$PLAY_VERSION_CODE" --abi arm64-v8a --lib "$LIB" --out target/rune-play
+            PLAY_AAB="target/rune-release/CodeNomad-play-arm64-${VERSION}.aab"
+            cp "target/rune-play/build/outputs/bundle/release/codenomad-rune-android-release.aab" "$PLAY_AAB"
+            read -r PLAY_AAB_SHA256 _ < <(sha256sum "$PLAY_AAB")
+            read -r PLAY_SYM_SHA256 _ < <(sha256sum "$PLAY_SYM")
+            echo "play_version_code=${PLAY_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+            echo "play_aab_sha256=${PLAY_AAB_SHA256}" >> "$GITHUB_OUTPUT"
+            echo "play_symbols_sha256=${PLAY_SYM_SHA256}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Retain the Android APK for signing
         id: upload
@@ -3064,6 +3110,19 @@ jobs:
         with:
           name: rune-android-apk-a${{ github.run_attempt }}
           path: target/rune-release/CodeNomad-android-arm64-${{ env.VERSION }}.apk
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+
+      - name: Retain the Google Play bundle for publishing
+        id: upload-play
+        if: ${{ inputs.channel == 'stable' && needs.gate.outputs.android_release == 'true' && steps.build-apk.outputs.play_version_code != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-play-bundle-a${{ github.run_attempt }}
+          path: |
+            target/rune-release/CodeNomad-play-arm64-${{ env.VERSION }}.aab
+            target/rune-release/CodeNomad-play-arm64-${{ env.VERSION }}-symbols.zip
           if-no-files-found: error
           overwrite: false
           retention-days: 7
@@ -4617,4 +4676,29 @@ jobs:
       asset_name_template: CodeNomad-windows-x64-{version}-setup.exe
       package_identifier: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
       verify_signature: ${{ needs.gate.outputs.already_published == 'true' && needs.gate.outputs.published_win_release_signed == 'true' || needs.sign-rune-windows.outputs.release_signed == 'true' }}
+    secrets: inherit
+
+  publish-google-play:
+    needs: [gate, prepare-release, build-rune-android, publish-rune-updater]
+    if: >-
+      ${{ !cancelled()
+      && inputs.channel == 'stable'
+      && inputs.publish_release != false
+      && inputs.include_android != false
+      && needs.gate.result == 'success'
+      && needs.gate.outputs.run == 'true'
+      && needs.publish-rune-updater.result == 'success'
+      && needs.build-rune-android.outputs.play_bundle_artifact_id != '' }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish-google-play.yml
+    with:
+      release_tag: ${{ needs.gate.outputs.tag }}
+      release_id: ${{ needs.prepare-release.outputs.release_id }}
+      play_bundle_artifact_id: ${{ needs.build-rune-android.outputs.play_bundle_artifact_id }}
+      play_aab_sha256: ${{ needs.build-rune-android.outputs.play_aab_sha256 }}
+      play_symbols_sha256: ${{ needs.build-rune-android.outputs.play_symbols_sha256 }}
+      play_version_code: ${{ needs.build-rune-android.outputs.play_version_code }}
     secrets: inherit
