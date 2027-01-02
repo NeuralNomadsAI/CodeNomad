@@ -22,6 +22,9 @@ struct Owed { row: str, call: str, ordinal: u64 = 0, tries: u64 = 0 }
 struct Report { row: str, tries: u64 = 0, before: u64 }
 struct Frozen { row: str, call: str, at: u64 }
 
+/// The first characters of a text, by which the timeline names it.
+pub const HEAD: u64 = 220
+
 pub struct Talk {
     pub session: str = ""
     pub phase: Phase = .Closed
@@ -29,6 +32,8 @@ pub struct Talk {
     /// For each row, the value of `rev` when it last changed: compare to redraw only what did.
     pub revs: Vec<u64> = []
     pub rev: u64 = 0
+    /// How many of them changed the `HEAD` of no text: words far in an answer, and reasoning.
+    pub tails: u64 = 0
     /// Changes when rows are added, removed or replaced, not when one grows.
     pub shape: u64 = 0
     /// Earlier rows exist: ask for them with `.Older`.
@@ -307,6 +312,7 @@ fn Talk.hear_text(mut t: Talk, what: str, e: std.json.Value, mut fx: cn.app.Fx<M
         _ => return
     }
     let ends = event.is_end()
+    let tail = what == "delta" && is_past_head(t.rows[i], place)
     let change = cn.client.content.apply_text_checked(mut t.rows, mut t.totals, i, event) catch { _ => { t.mend(mut fx); return } }
     if !change.fits { t.owe(id, "", place); t.soon(100, mut fx); t.touch(i); return }
     match change.fit {
@@ -316,6 +322,19 @@ fn Talk.hear_text(mut t: Talk, what: str, e: std.json.Value, mut fx: cn.app.Fx<M
         .Drop => return
     }
     t.touch(i)
+    if tail { t.tails += 1 }
+}
+
+/// Whether the `n`th text already says more than its `HEAD`: a character takes four bytes at most.
+fn is_past_head(row: cn.client.Message, n: u64) -> bool {
+    let seen: u64 = 0
+    for p in row.parts {
+        if p is .Text(x) {
+            if seen == n { return x.text.trim().len() > 4 * HEAD }
+            seen += 1
+        }
+    }
+    false
 }
 
 fn Talk.hear_reasoning(mut t: Talk, what: str, e: std.json.Value, created: Option<u64>, mut fx: cn.app.Fx<Msg, Job>) {
@@ -345,7 +364,10 @@ fn Talk.hear_reasoning(mut t: Talk, what: str, e: std.json.Value, created: Optio
     let change = cn.client.content.apply_reasoning_checked(mut t.rows, mut t.totals, i, event)
     if !change.fits { t.soon(100, mut fx); t.touch(i); return }
     match change.fit {
-        .Applied | .Settlement => t.touch(i)
+        .Applied | .Settlement => {
+            t.touch(i)
+            if what == "delta" { t.tails += 1 }
+        }
         .Repair => t.mend(mut fx)
         .Drop => ()
     }

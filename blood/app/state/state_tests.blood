@@ -112,6 +112,18 @@ test "only the rows that changed get a new revision" {
     assert b.d.talk.revs == was && b.body() == "Help"
 }
 
+test "only the start of a text counts for the name the timeline gives it" {
+    let b = talking()
+    let named = b.d.talk.rev - b.d.talk.tails
+    b.delta("p")
+    assert b.d.talk.rev - b.d.talk.tails > named
+    b.delta("x".repeat(4 * HEAD))
+    named = b.d.talk.rev - b.d.talk.tails
+    let rev = b.d.talk.rev
+    b.delta("far")
+    assert b.d.talk.rev > rev && b.d.talk.rev - b.d.talk.tails == named
+}
+
 test "a page read before the conversation was rewritten is thrown away" {
     let b = talking()
     b.d.talk.soon(0, mut b.fx)
