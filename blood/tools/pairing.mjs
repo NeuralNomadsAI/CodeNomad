@@ -4,7 +4,9 @@
 //   node blood/tools/pairing.mjs --server <blood server> [--before <blood server>] [--rust <codenomad-rs>]
 //        [--app <blood app>] [--before-app <blood app>] [--rust-app <codenomad-rune>]
 //        [--lan <address of this computer>] [--minutes 5] [--edge] [--android] [--safari <ssh host>]
-//        [--remote <ssh host> --remote-server <server there> --remote-lan <its address>] [--only a,b]
+//        [--remote <ssh host> --remote-server <server there> --remote-lan <its address>] [--only a,b] [--ui <public folder>]
+//
+// Browsers need the web interface: a `public` folder beside the server, or --ui.
 //
 // Parts: pairing, ten, stream, before, changed, sleep, browsers, remote, apps. Everything lives in a throwaway
 // folder; no server of the user is read. The network address is a relay of this script (node.exe), which the
@@ -24,7 +26,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ALIAS = 'https://codenomad.test' // 127.0.0.1 behind a name: direct pairing refuses loopback itself.
 const windows = process.platform === 'win32'
 const { values: opt, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(
-  ['server', 'before', 'rust', 'app', 'before-app', 'rust-app', 'lan', 'minutes', 'safari', 'remote', 'remote-server', 'remote-lan', 'only']
+  ['server', 'before', 'rust', 'app', 'before-app', 'rust-app', 'lan', 'minutes', 'safari', 'remote', 'remote-server', 'remote-lan', 'only', 'ui']
     .map((k) => [k, { type: 'string' }]).concat([['edge', { type: 'boolean' }], ['android', { type: 'boolean' }]])) })
 const wanted = (part) => !opt.only || opt.only.split(',').includes(part)
 const lan = opt.lan ?? Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && /^(192\.168|10)\./.test(a.address))?.address
@@ -98,7 +100,7 @@ async function place(name, address = lan) {
 
 async function start(p, exe, sans = p.sans) {
   const child = spawn(exe, ['serve', '--config', path.join(p.dir, 'config.json'), '--workspace-root', path.join(p.dir, 'files'), '--dangerously-skip-auth',
-    '--host', '127.0.0.1', '--http', 'true', '--http-port', `${p.http}`, '--https', 'true', '--https-port', `${p.https}`, ...(sans.length ? ['--tlsSANs', sans.join(',')] : [])],
+    '--host', '127.0.0.1', '--http', 'true', '--http-port', `${p.http}`, '--https', 'true', '--https-port', `${p.https}`, ...(sans.length ? ['--tlsSANs', sans.join(',')] : []), ...(opt.ui ? ['--ui-dir', path.resolve(opt.ui)] : [])],
   { env: { ...profile(p.dir), CODENOMAD_ALLOWED_ORIGINS: Object.values(p.origins).join(',') }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const s = { child, said: '', ended: new Promise((done) => child.once('exit', done)) }
   for (const pipe of [child.stdout, child.stderr]) pipe.on('data', (b) => { s.said = (s.said + b).slice(-6000) })
