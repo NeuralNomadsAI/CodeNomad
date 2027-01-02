@@ -56,16 +56,13 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             }
             v.row("side", ui.Box { h: .Fill, justify: .End }) { mut v => cn.theme.scroll_bar(mut v, t, "bar", scrolled(s.doc), s.bar is .Some(_), { move ev => .Bar { ev } }) }
             // The timeline's corner has this button when it is asked to.
-            if !cn.app.timeline.corner(cx, s.doc.width) && (talk.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0)) {
-                v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
-                    let round = v.style(ui.Style { bg: .Some(t.c.surface_overlay), hover_bg: .Some(t.c.surface_hover), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle })
-                    let side = t.target(cn.theme.CONTROL_H)
-                    let name = t.tr("messageSection.scroll.toLatestAriaLabel")
-                    v.row("latest", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: round }) { mut v =>
-                        v.on_click(.Latest)
-                        v.describe_click_label(name)
-                        cn.theme.icon(mut v, "icon", .ScrollToLatest, 16.0, t.c.text_secondary)
-                        cn.theme.tip(mut v, t, name)
+            let up = talk.older is .Some(_) || s.doc.offset() >= 1.0
+            let down = talk.newer is .Some(_) || (!s.doc.follow && below(s) >= 1.0)
+            if !cn.app.timeline.corner(cx, s.doc.width) && (up || down) {
+                v.col("jump", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
+                    v.row("arrows", ui.Box { justify: .Center, gap: 8.0 }) { mut v =>
+                        if up { arrow(t, "first", "messageSection.scroll.toFirstAriaLabel", .ArrowUp, .First, mut v) }
+                        if down { arrow(t, "latest", "messageSection.scroll.toLatestAriaLabel", .ArrowDown, .Latest, mut v) }
                     }
                 }
             }
@@ -77,6 +74,19 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let .Some((text, held)) = wait_line(s, cx, p, id) else { return }
     cn.theme.note(mut v, t, "wait", text, .Warning, .Banner) { mut v =>
         if held { cn.theme.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), cn.theme.ButtonLook {}, .NoWait { session: id.clone() }) }
+    }
+}
+
+/// A round button over the text, which shows through it.
+priv fn arrow(t: cn.theme.Theme, key: str, label: str, glyph: cn.theme.Icon, move msg: Msg, mut v: ui.View<Msg>) {
+    let round = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.24 })
+    let side = t.target(cn.theme.CONTROL_H)
+    let name = t.tr(label)
+    v.row(key, ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: round }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(name)
+        cn.theme.icon(mut v, "icon", glyph, cn.theme.ICON, t.c.text_muted)
+        cn.theme.tip(mut v, t, name)
     }
 }
 
@@ -184,13 +194,19 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
         let who = if !user && i.first { speaker(known) } else { "" }
         if who.is_empty() { who.push(t.tr(if user { "messageItem.speaker.you" } else { "messageItem.speaker.assistant" })) }
         v.row("head", ui.Box { h: .Fixed(page.pad.top - 4.0), align: .Center, gap: 8.0, pad: ui.Insets { left: page.pad.left, right: 8.0, top: 4.0 } }) { mut v =>
-            v.text_box("who", who, .Hug, .Hug, name)
+            v.row("author", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                cn.theme.icon(mut v, "icon", if user { .User } else { .Bot }, cn.theme.ICON, accent)
+                v.text_box("who", who, .Hug, .Hug, name)
+            }
             if !when.is_empty() { v.text_box("when", when, .Hug, .Hug, quiet) }
             if i.show is .Queued && talk.queue.get_view(i.row) is .Some(q) {
                 cn.theme.chip(mut v, t, "state", t.tr(if q.delivery is .Queue { "messageItem.status.queued" } else { "promptQueue.delivery.steer" }), .Accent)
             }
             v.col("space", ui.Box {}) { mut v => let _ = v.is_probe }
             let list = actions(s, cx, talk, i)
+            // Under the pointer anywhere on the message; touch has no pointer to wait for.
+            let pointed = s.doc.over is .Some(at) && s.items.get_view(at) is .Some(x) && x.id == i.id
+            let away = !t.touch && !pointed
             v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
                 if s.voice && !user && i.first && i.show is .Words { .. } && row_at(talk, i) is .Some(r) && talk.rows[r].completed {
                     let (icon, name): (cn.theme.Icon, str) = match s.pictures.speech(i.id) {
@@ -198,10 +214,11 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
                         .Loading => (.LoaderCircle, "messageItem.actions.stopSpeech")
                         .Playing => (.Square, "messageItem.actions.stopSpeech")
                     }
-                    cn.theme.icon_button(mut v, t, "speak", t.tr(name), icon, cn.theme.IconButtonLook { side: t.target(24.0) }, .Media { msg: .Speak { message: i.id.clone() } })
+                    // Stays in sight while it speaks.
+                    cn.theme.icon_button(mut v, t, "speak", t.tr(name), icon, cn.theme.IconButtonLook { side: t.target(24.0), away: away && s.pictures.speech(i.id) is .Idle }, .Media { msg: .Speak { message: i.id.clone() } })
                 }
                 for a in list {
-                    let look = cn.theme.IconButtonLook { side: t.target(24.0), kind: if a.danger { .Danger } else { .Action }, disabled: a.off }
+                    let look = cn.theme.IconButtonLook { side: t.target(24.0), kind: if a.danger { .Danger } else { .Action }, disabled: a.off, away }
                     cn.theme.icon_button(mut v, t, "${a.what}", t.tr(a.name), a.icon, look, .Do { id: i.id.clone(), what: a.what })
                 }
             }

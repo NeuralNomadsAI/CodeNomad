@@ -113,6 +113,8 @@ pub enum Msg {
     Bar { ev: ui.InputEvent }
     /// The pointer drags a selection past an edge.
     DragOn
+    /// To the first message.
+    First
     Latest
     Retry
     Palette
@@ -290,6 +292,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             let _ = s.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
             fx.after(DRAG_MS, .DragOn)
         }
+        // The timeline knows where the first message is, loaded or not.
+        .First => fx.act(.Tell { msg: .Timeline { msg: .First } })
         .Latest => {
             s.doc.follow = true
             s.goal = .None

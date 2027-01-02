@@ -57,6 +57,8 @@ pub struct Doc {
     dragging: bool = false
     /// The pointer is over a link.
     over_link: bool = false
+    /// The page under the pointer, as it last moved.
+    over: Option<u64> = .None
     space: Space = Space {}
     width: f32 = 0.0
     view_h: f32 = 0.0
@@ -289,6 +291,10 @@ fn Doc.row_at(d: Doc, y: f32) -> (u64, f32) {
     (s.row, ui.engine.points(s.top))
 }
 
+priv fn Doc.page_at(d: Doc, y: f32) -> Option<u64> {
+    if d.pages.len() == 0u64 { .None } else { .Some(d.row_at(y).0) }
+}
+
 pub fn Doc.hit(d: Doc, x: f32, y: f32) -> Pos {
     if d.pages.len() == 0u64 { return START }
     let y = std.f32.clamp(y, 0.0, std.f32.max(d.view_h, 0.0))
@@ -384,8 +390,8 @@ fn Doc.drag_to(mut d: Doc, x: f32, y: f32) {
 pub fn Doc.wants(d: Doc, ev: ui.InputEvent) -> bool {
     match ev.kind {
         .Down { .. } | .Up { .. } | .Cancel => true,
-        .Move => d.dragging || d.link_at(ev.x, ev.y).is_some() != d.over_link,
-        .Leave => d.over_link,
+        .Move => d.dragging || d.link_at(ev.x, ev.y).is_some() != d.over_link || d.page_at(ev.y) != d.over,
+        .Leave => d.over_link || d.over is .Some(_),
         // A wheel with nothing left to scroll goes to what holds the document.
         .Wheel { dx, dy, .. } => dx != 0.0 || ev.mods.shift || d.list.offset() > 0i64 && dy < 0.0 || d.list.offset() < d.list.rows.total().saturating_sub(d.list.view) && dy > 0.0,
         .Key { key, .. } => match ui.edit_key(key, ev.mods) {
@@ -423,6 +429,7 @@ pub fn Doc.input(mut d: Doc, ev: ui.InputEvent) -> Act {
         }
         .Move => {
             d.over_link = d.link_at(ev.x, ev.y).is_some() || d.fold_at(ev.x, ev.y) > 0u32
+            d.over = d.page_at(ev.y)
             if d.dragging {
                 d.drag_x = ev.x
                 d.drag_y = ev.y
@@ -443,7 +450,7 @@ pub fn Doc.input(mut d: Doc, ev: ui.InputEvent) -> Act {
             .None
         }
         .Cancel => { d.dragging = false; d.press = .None; .None }
-        .Leave => { d.over_link = false; .None }
+        .Leave => { d.over_link = false; d.over = .None; .None }
         .Wheel { dx, dy, precise } => {
             let aside = ev.mods.shift && dx == 0.0
             let sx = if aside { dy } else { dx }

@@ -136,6 +136,8 @@ pub struct IconButtonLook {
     /// Set on a button that opens something.
     open: Option<bool> = .None
     disabled: bool = false
+    /// Out of sight until the pointer or the keyboard is on it.
+    away: bool = false
     /// Its rest ink, instead of the quiet one.
     ink: Option<ui.Color> = .None
     turn: f32 = 0.0
@@ -155,7 +157,10 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, glyp
 fn icon_plate(look: IconButtonLook) -> f32 { if look.side > 26.0 { std.f32.max(look.side - 4.0, 26.0) } else { look.side } }
 
 fn icon_box<Msg>(mut v: ui.View<Msg>, look: IconButtonLook) -> ui.Box {
-    let style = v.style(ui.Style { pad: ui.Insets.all((look.side - icon_plate(look)) * 0.5), opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 } })
+    let full: f32 = if look.disabled { DISABLED_OPACITY } else { 1.0 }
+    // `ui` counts focus as a press. At 0 a node takes no pointer and Tab passes it by.
+    let back: Option<f32> = if look.away { .Some(full) } else { .None }
+    let style = v.style(ui.Style { pad: ui.Insets.all((look.side - icon_plate(look)) * 0.5), opacity: if look.away { 0.002 } else { full }, hover_opacity: back, pressed_opacity: back })
     ui.Box { style, w: .Fixed { pt: look.side }, h: .Fixed { pt: look.side } }
 }
 

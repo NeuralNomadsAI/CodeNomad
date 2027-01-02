@@ -1,7 +1,7 @@
 /// Who wrote a message and when, for its header.
 namespace cn.app.chat
 
-/// `Build  openai/gpt-5  high`, or empty when nothing is known.
+/// `Build • gpt-5 • high`, or empty when nothing is known.
 pub fn speaker(m: cn.client.Meta) -> str {
     let out = ""
     if !m.agent.is_empty() {
@@ -11,10 +11,10 @@ pub fn speaker(m: cn.client.Meta) -> str {
         out.push(m.agent[one..m.agent.len()])
     }
     if m.model.is_empty() { return out }
-    if !out.is_empty() { out.push("  ") }
-    if !m.provider.is_empty() { out.push("${m.provider}/") }
+    if !out.is_empty() { out.push(" • ") }
+    // The Rust application writes the model's name from the catalogue, which the composer holds: its id stands here.
     out.push(m.model)
-    if !m.variant.is_empty() { out.push("  ${m.variant}") }
+    if !m.variant.is_empty() { out.push(" • ${m.variant}") }
     out
 }
 

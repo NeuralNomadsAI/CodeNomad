@@ -202,7 +202,7 @@ test "the end stays in view while the agent writes, and a reader further up is l
         let (key, y) = top(r)
         for i in 0..80 { live(mut r, "session.text.delta", "\"assistantMessageID\":\"msg_new\",\"ordinal\":0,\"delta\":\"${words(i, 12)}\\n\\n\"") }
         assert place(r, key) == y && !at_end(r)
-        let jump = cn.app.testing.at(.Chat).child("lane").child("jump").child("latest")
+        let jump = cn.app.testing.at(.Chat).child("lane").child("jump").child("arrows").child("latest")
         assert r.shows(jump)
         r.click(jump)
         r.lay()
@@ -288,7 +288,7 @@ test "a search match opens what hides it and stands in the middle" {
 }
 test "the header names who wrote and when, as the language writes it" {
     let m = cn.client.Meta { agent: "build", provider: "openai", model: "gpt-5", variant: "high" }
-    assert cn.app.chat.speaker(m) == "Build  openai/gpt-5  high" && cn.app.chat.speaker(cn.client.Meta {}) == ""
+    assert cn.app.chat.speaker(m) == "Build • gpt-5 • high" && cn.app.chat.speaker(cn.client.Meta {}) == ""
     // 28 November 2026, 17:37.
     let at: u64 = 1_795_887_420_000
     assert cn.app.chat.stamp(at, .En) == "11/28/2026, 05:37 PM"

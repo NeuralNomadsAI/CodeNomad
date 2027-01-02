@@ -290,7 +290,7 @@ test "the current mark follows the reading place, and a clicked one stays until 
 test "First and Latest stand under the rail when asked, in place of the transcript's button" {
     provide { ui.WindowHost } {
         let r = cn.app.chat.tests.open(0, 80)
-        let floating = cn.app.chat.lane().child("jump").child("latest")
+        let floating = cn.app.chat.lane().child("jump").child("arrows").child("latest")
         let corner = cn.app.testing.at(.Timeline).child("column").child("corner")
         scroll(mut r, -6000.0)
         assert r.shows(floating) && !r.shows(corner)
