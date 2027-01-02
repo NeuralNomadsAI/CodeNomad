@@ -34,14 +34,14 @@ function normalizer(side) {
     s = s.replace(/worktree-[0-9a-f]{18,}/g, 'worktree-<hash>').replace(/\b\d{8}-\d{6}-[0-9a-f]{8}\b/g, '<temporary>')
     for (const port of side.ports) s = s.replaceAll(`:${port}`, ':<port>')
     return s
-      .replace(/\b(ses|msg|prt|evt|per|que|frm|msn|dth|dmsg|aut|job|wks|cal|pty|cmd)_[0-9A-Za-z]{12,}/g, (m, kind) => name(kind, m))
+      .replace(/\b(ses|msg|prt|evt|per|que|frm|msn|run|pas|stp|dth|dmsg|aut|job|wks|cal|pty|cmd)_[0-9A-Za-z]{12,}/g, (m, kind) => name(kind, m))
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (m) => name('uuid', m))
       // A date of this run keeps its shape only.
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?/g, (m) => recent(Date.parse(m)) ? m.replace(/\d/g, '0') : m)
   }
   // What each server derives from its own folder, ids or secrets: equal values keep one name. The takeover compares
   // the two servers on one folder, where they must be the very same.
-  const OWN = /^(revision|owner|identity|scopeKey|expectation|vapidPublicKey)$/
+  const OWN = /^(revision|owner|identity|directoryIdentity|scopeKey|expectation|vapidPublicKey)$/
   // Made anew at each start: only that it is there.
   const PER_START = /^(startId|connection|source)$/
   // A cursor is base64 JSON that names the folder and an id.
@@ -50,6 +50,8 @@ function normalizer(side) {
     try { return { cursor: walk(JSON.parse(Buffer.from(s, 'base64url').toString())) } } catch {}
   }
   const walk = (v, key = '') => {
+    // Each build names itself, and each server has its port.
+    if (key === 'serverVersion' || key === 'localPort') return `<${key}>`
     if (typeof v === 'string') return PER_START.test(key) && /^[0-9a-f-]{36}$/.test(v) ? '<per start>' : OWN.test(key) ? name(key, v) : cursor(v) ?? text(v)
     if (typeof v === 'number') return recent(v) ? '<ms>' : recent(v * 1000) && Number.isInteger(v) ? '<s>' : v
     // The order of the capabilities says nothing.
@@ -203,7 +205,25 @@ const tally = { same: 0, differ: 0 }
 const asked = []
 const found = []
 
+// Differences which are decided: which steps, which lines, why. `gaps/server-parity.md` tells them.
+const KNOWN = [
+  [/worktrees/, /^body\.defaultDirectory/, 'Rust mixes the slashes'],
+  [/api\/meta/, /^body\.serverSelfUpdate\.reason/, 'neither test build updates itself'],
+  [/api\/(server|desktop)\/update/, /./, 'not ported'],
+  [/panel-scripts\/catalog|workspaces\/\{w\}\/integrations/, /./, 'Blood ignores the proxy which keeps these offline'],
+  [/opencode\/service/, /^body\.checkError/, 'the same'],
+  [/login-start/, /^body\.state/, 'a test build of Blood has no start entry'],
+  [/^folder of .*files\?/, /directoryIdentity/, 'each server writes it its own way'],
+  [/previews\//, /^(body\.(error|message)|Rust|Blood)/, 'no interface bundle here'],
+  [/remote-servers\/probe/, /^headers\.cache-control/, 'Blood lets no cache keep the refusal'],
+  [/binary that is none/, /^(body\.error|Rust|Blood)/, 'each system words the spawn error'],
+  [/OpenCode stopped: (GET .*(worktrees|git-status|pending-requests|subagent-depth)|reply|favorite|open a workspace)/, /./, 'Blood answers, and says why'],
+]
+
 function judge(title, lines) {
+  lines = lines.filter((line) => !KNOWN.some(([step, what]) => step.test(title) && what.test(line.trim().replace(/^\./, ''))))
+  // Both answers, shown under the lines of a refusal.
+  if (lines.every((line) => /^(Rust|Blood) /.test(line))) lines = []
   if (!lines.length) { tally.same++; return }
   tally.differ++
   found.push(title)
@@ -269,7 +289,10 @@ async function step(sides, part, [title, method, path, body, extra = {}]) {
   if (lines.length && answers.some((x) => x.status >= 300)) lines.push(`Rust ${answers[0].status} ${answers[0].raw.slice(0, 200)}`, `Blood ${answers[1].status} ${answers[1].raw.slice(0, 200)}`)
   judge(label, lines)
   if (process.env.CN_REPLAY_VERBOSE) console.log(`     ${label} -> ${answers.map((x) => x.status).join('/')} ${answers[0].raw.slice(0, 160)}`)
-  if (method !== 'GET') await settle(sides)
+  // A Stats read saves its cache, and tells it.
+  if (method !== 'GET' || path.includes('service-usage')) await settle(sides)
+  // Reconnecting to OpenCode pauses before its last events.
+  if (path === 'api/opencode/service') await sleep(4000)
   compareEvents(label, sides)
   return shown
 }

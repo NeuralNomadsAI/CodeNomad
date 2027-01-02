@@ -77,7 +77,7 @@ const reads = [
   get(`${T}/git-diff?path=README.md&scope=unstaged`), get(`${T}/git-diff?path=new.txt&scope=unstaged`), get(`${T}/git-history?offset=0`), get(`${T}/git-history/{commit}`),
   get(`${W}/session-favorites`), get(`${W}/pending-requests?directories={d}`), get(`${W}/permission/saved?directory={d}`), get(`${W}/background-shells?directory={d}`),
   get(`${S}/permission-mode?directory={d}`), get(`${S}/permission-receipts?unanchored=true`),
-  get(`${S}/goal?directory={d}`), get(`${S}/context/usage`), get(`${S}/jobs`), get(`${S}/automations`), get(`${S}/export`, { pick: ({ exportedAt, ...rest }) => rest }),
+  get(`${S}/goal?directory={d}`), get(`${S}/context/usage`, { pick: ({ estimatedTotal, buckets, ...rest }) => ({ ...rest, buckets: buckets.map((b) => b.id) }) }), get(`${S}/jobs`), get(`${S}/automations`), get(`${S}/export`, { pick: ({ exportedAt, ...rest }) => rest }),
   get(`${I}/api/session?limit=20&directory={d}`), get(`${I}/api/session/{s}`), get(`${I}/api/session/{s}/message?limit=20`), get(`${I}/api/session/active`),
   get(`${I}/api/agent?location%5Bdirectory%5D={d}`, { pick: (b) => b.data?.map((a) => a.id).sort() }),
   get('api/config-files'), get('api/config-files/opencode-global/content'),
@@ -199,6 +199,8 @@ const writes = [
   ['memory: delete unknown', 'POST', 'api/memory', { operation: { action: 'delete', scope: 'global', id: 'absent', revision: '1' }, context: { workspaceId: '{w}', directory: '{D}' } }],
   // Missions
   ['missions: create', 'POST', `${W}/missions/v3`, { title: 'Trial mission', objective: 'Do nothing', directory: '{D}', requestId: 'replay-mission' }, { timeout: 60_000, save: { m: (b) => b.mission?.id ?? b.id } }],
+  // Each server makes the conversation of the coordinator in its own time.
+  () => new Promise((done) => setTimeout(done, 5000)),
   get(`${W}/missions/v3`), get(`${W}/missions/v3/{m}`), ['missions: stop', 'POST', `${W}/missions/v3/{m}/control`, { action: 'pause' }], get(`${W}/missions/v3/{m}/map`), get(`${W}/missions/v3/{m}/text?field=objective`),
   ['missions: delete', 'DELETE', `${W}/missions/v3/{m}`],
   ['missions: calendar create', 'POST', `${W}/missions/calendars`, { title: 'Weekly', objective: 'x' }], get(`${W}/missions/calendars`),
