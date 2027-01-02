@@ -9,7 +9,7 @@ for (const page of ['index.html', 'remote-pair.html']) if (!fs.existsSync(path.j
 let lines = ''
 for (const entry of fs.readdirSync(folder, { recursive: true, withFileTypes: true })) {
   if (!entry.isFile()) continue
-  const file = path.join(entry.parentPath, entry.name)
+  const file = path.join(entry.parentPath ?? entry.path, entry.name)
   const bytes = fs.readFileSync(file)
   fs.appendFileSync(program, bytes)
   lines += `${path.relative(folder, file).replaceAll('\\', '/')}\t${bytes.length}\n`
