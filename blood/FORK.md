@@ -12,7 +12,7 @@ What Blood lacks is built in the fork, in Blood, or the feature is left out: no 
 - A branch brings a test, in a file of its own, that fails without it. Borrowed code keeps its author in the commit.
 - Try it: `pwsh -NoProfile -File blood\tools\fork.ps1 <branch>`, then `bl.ps1` as usual.
 - A test that writes to the clipboard runs through `R:\cn-blood\blood-fork\station.ps1`: a hidden desktop shares the user's clipboard.
-- Ship it, test passing and application tried: merge it with `--no-ff` in `join-<version>`, run `fork.ps1`, then land the lock with the application's tests and `journey.ps1` passing.
+- Ship it: rebased on `join-<version>`, test passing and application tried, hand the branch to the session that runs the merge train. It alone merges with `--no-ff` into `join-<version>`, tests, pushes the join and the merged branches to `published` (never with force), then lands the lock with the application's tests and `journey.ps1` passing.
 - Windows shaders are compiled ahead: after editing `shaders.hlsl`, `pkg/ui/win/build-dxil.sh` regenerates them (`dxc` is in the Windows SDK).
 
 ## Moving to a release
