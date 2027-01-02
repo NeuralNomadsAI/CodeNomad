@@ -62,7 +62,7 @@ CodeNomad 2.2.0 adds **visual** Missions — see [docs](https://example.com).
 
 - **Workflow canvas:** ${longLine}
 
-<!-- play-notes-fr
+<!-- play-notes-fr:
 CodeNomad 2.2.0 : canevas visuel des Missions — voir la doc.
 -->
 <!-- ignored comment -->`;

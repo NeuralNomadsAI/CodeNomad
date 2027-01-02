@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 const DEFAULT_PACKAGE = "org.neuralnomadsai.codenomad";
 const DEFAULT_TRACK = "production";
 const MAX_NOTE_LENGTH = 500;
+const API_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 300_000;
 const PROVIDER_RE =
   /^projects\/[0-9]+\/locations\/[^/]+\/workloadIdentityPools\/[^/]+\/providers\/[^/]+$/;
@@ -92,7 +93,7 @@ function extractEnglishSummary(markdownBody) {
 
 export function formatReleaseNotes(version, markdownBody = "") {
   const raw = String(markdownBody ?? "");
-  const frMatch = /<!--\s*play-notes-fr\b([\s\S]*?)-->/i.exec(raw);
+  const frMatch = /<!--\s*play-notes-fr\b\s*:?([\s\S]*?)-->/i.exec(raw);
   const enCandidate = extractEnglishSummary(raw);
   const enText = truncateCodePoints(
     enCandidate || `CodeNomad ${version} stable release.`,
@@ -158,6 +159,7 @@ export async function exchangeGitHubOidcForGoogleToken({
   const oidcEndpoint = `${requestUrl}${requestUrl.includes("?") ? "&" : "?"}audience=${encodeURIComponent(audienceUrl)}`;
   const oidcRes = await fetchImpl(oidcEndpoint, {
     headers: { Authorization: `Bearer ${requestToken}` },
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   const oidcData = await readJsonOrThrow(oidcRes, "GitHub OIDC token request");
   if (!oidcData.value) {
@@ -175,6 +177,7 @@ export async function exchangeGitHubOidcForGoogleToken({
       subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
       subjectToken: oidcData.value,
     }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   const stsData = await readJsonOrThrow(stsRes, "GCP STS token exchange");
   if (!stsData.access_token) {
@@ -193,6 +196,7 @@ export async function exchangeGitHubOidcForGoogleToken({
       scope: ["https://www.googleapis.com/auth/androidpublisher"],
       lifetime: "900s",
     }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   const iamData = await readJsonOrThrow(iamRes, "GCP IAM generateAccessToken");
   if (!iamData.accessToken) {
@@ -228,6 +232,7 @@ export async function publishBundleToGooglePlay({
     method: "POST",
     headers: { ...auth, "Content-Type": "application/json" },
     body: JSON.stringify({}),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   const edit = await readJsonOrThrow(editRes, "Play edits.insert");
   const editId = edit.id;
@@ -238,7 +243,7 @@ export async function publishBundleToGooglePlay({
     try {
       await fetchImpl(
         `${base}/androidpublisher/v3/applications/${pkg}/edits/${encodedEdit}`,
-        { method: "DELETE", headers: auth },
+        { method: "DELETE", headers: auth, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
       );
     } catch {
       // Best-effort cleanup only.
@@ -248,7 +253,7 @@ export async function publishBundleToGooglePlay({
   try {
     const trackRes = await fetchImpl(
       `${base}/androidpublisher/v3/applications/${pkg}/edits/${encodedEdit}/tracks/${encodedTrack}`,
-      { headers: auth },
+      { headers: auth, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
     );
     if (trackRes.ok) {
       const existing = await trackRes.json();
@@ -322,6 +327,7 @@ export async function publishBundleToGooglePlay({
             },
           ],
         }),
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
       },
     );
     await readJsonOrThrow(updateRes, `Play edits.tracks.update (${track})`);
@@ -329,7 +335,7 @@ export async function publishBundleToGooglePlay({
     const commitQuery = changesNotSentForReview ? "?changesNotSentForReview=true" : "";
     const commitRes = await fetchImpl(
       `${base}/androidpublisher/v3/applications/${pkg}/edits/${encodedEdit}:commit${commitQuery}`,
-      { method: "POST", headers: auth },
+      { method: "POST", headers: auth, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
     );
     await readJsonOrThrow(commitRes, "Play edits.commit");
     return { status: "committed", editId, versionCode: expectedCode, track };

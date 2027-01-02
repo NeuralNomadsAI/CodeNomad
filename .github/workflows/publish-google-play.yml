@@ -185,6 +185,10 @@ jobs:
           set -euo pipefail
           if [[ -n "$ARTIFACT_ID_INPUT" ]]; then
             [[ "$ARTIFACT_ID_INPUT" =~ ^[0-9]+$ ]]
+            if [[ ! "$EXPECTED_AAB_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Missing or invalid play_aab_sha256 for workflow_call artifact verification." >&2
+              exit 1
+            fi
             META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID_INPUT}")
             jq -e --argjson id "$ARTIFACT_ID_INPUT" --argjson run_id "$GITHUB_RUN_ID" \
               '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-play-bundle-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
@@ -236,13 +240,19 @@ jobs:
                       val, pos = read_varint(buf, pos)
                       yield field, wire, val
                   elif wire == 1:
+                      if pos + 8 > end:
+                          raise SystemExit("Truncated protobuf 64-bit field")
                       yield field, wire, buf[pos:pos + 8]
                       pos += 8
                   elif wire == 2:
                       length, pos = read_varint(buf, pos)
+                      if pos + length > end:
+                          raise SystemExit("Truncated protobuf length-delimited field")
                       yield field, wire, buf[pos:pos + length]
                       pos += length
                   elif wire == 5:
+                      if pos + 4 > end:
+                          raise SystemExit("Truncated protobuf 32-bit field")
                       yield field, wire, buf[pos:pos + 4]
                       pos += 4
                   else:
@@ -372,6 +382,7 @@ jobs:
           PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          umask 077
           KEYSTORE="${RUNNER_TEMP}/play-upload.jks"
           STOREPASS_FILE="${RUNNER_TEMP}/play-upload.pass"
           KEYPASS_FILE="${RUNNER_TEMP}/play-upload-key.pass"
@@ -401,8 +412,16 @@ jobs:
             sign_args+=(-keypass:file "$KEYPASS_FILE")
           fi
           jarsigner "${sign_args[@]}" "$AAB_PATH" "$PLAY_UPLOAD_KEY_ALIAS" >/dev/null
-          jarsigner -verify -strict "$AAB_PATH" >/dev/null
-          ACTUAL_CERT_SHA256=$(keytool -printcert -jarfile "$AAB_PATH" | grep -oE 'SHA-?256:[[:space:]]*([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n1 | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | tr -d ':' | tr 'A-F' 'a-f')
+          if ! VERIFY_OUT=$(jarsigner -verify -strict \
+            -keystore "$KEYSTORE" \
+            -storetype PKCS12 \
+            -storepass:file "$STOREPASS_FILE" \
+            "$AAB_PATH" "$PLAY_UPLOAD_KEY_ALIAS" 2>&1); then
+            echo "$VERIFY_OUT" >&2
+            exit 1
+          fi
+          CERT_OUT=$(LC_ALL=C keytool -J-Duser.language=en -printcert -jarfile "$AAB_PATH")
+          ACTUAL_CERT_SHA256=$(grep -oE 'SHA-?256:[[:space:]]*([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' <<< "$CERT_OUT" | head -n1 | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | tr -d ':' | tr 'A-F' 'a-f' || true)
           if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ || "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
             echo "Signed AAB certificate SHA-256 mismatch (got '${ACTUAL_CERT_SHA256}', expected '${EXPECTED_CERT_SHA256}')" >&2
             exit 1
