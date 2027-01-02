@@ -22,6 +22,18 @@ test "past 200 folders the least recently opened leave" {
     assert rows.len() == 200 && paths(rows)[0] == "/new" && !paths(rows).any { p => p == "/p0" }
 }
 
+priv fn refusal(t: cn.theme.Theme, body: str) -> str {
+    cn.app.launcher.open_failure(t, cn.client.Error.Status { status: 426, body: body.clone() })
+}
+
+test "a folder refused for OpenCode says which, with its versions" {
+    let t = cn.theme.Theme.built_in("", true, false, false, .En)
+    assert refusal(t, r#"{"reason":"missing"}"#) == t.tr("settings.opencode.setup.missing")
+    assert refusal(t, r#"{"reason":"crash","actualVersion":"1.0","minimumVersion":"2.0"}"#) == t.tr("settings.opencode.setup.update_required")
+    let old = refusal(t, r#"{"reason":"native_contract","actualVersion":"2.6.6","minimumVersion":"2.6.7"}"#)
+    assert old.contains("2.6.6") && old.contains("2.6.7")
+}
+
 test "a home folder reads ~" {
     for (path, want) in [("/home/sam/code", "~/code"), ("/Users/sam", "~"), ("C:\\Users\\sam\\x", "~\\x"), ("/srv/home/sam", "/srv/home/sam"), ("/home/", "/home/")] {
         assert cn.app.launcher.display_path(path) == want

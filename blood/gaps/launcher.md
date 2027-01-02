@@ -1,8 +1,9 @@
 # launcher
 
 - Settings stays about the window's own server. A saved server that signs this window out stays offline until
-  it is picked again. SSH profiles have not been tried, nor "forget"
-  after a server changed identity.
+  it is picked again.
+- A folder refused for OpenCode says why, without Rust's buttons (OpenCode settings, Retry) or its retry once
+  OpenCode is installed.
 - A QR code is scanned on Android and iOS only, as in Rust; those hosts do not have it.
 - Saved servers' SideCars are not listed.
 - On hold, to be decided: the `+` popover (right click or Alt+Down) lists the recent tabs and the temporary
