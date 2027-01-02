@@ -13,7 +13,7 @@ use super::{
         Ask, SnapshotReset, announced_delay, decide_retry, extract_reset_from_snapshot, is_quota_refusal,
         schedule_retry,
     },
-    quota_wait::Wait,
+    quota_wait::{Wait, Waits},
     read_snapshot_for_session,
     selection::{
         Checked, ConnectionState, PendingGuard, adapter_for_provider, before_restart, native_provider, native_session,
@@ -88,7 +88,7 @@ pub(super) fn observe(app: &Shared, endpoint: &Arc<Endpoint>, state: &Arc<Connec
                 match (decision["decision"].as_str(), decision["delayMs"].as_u64()) {
                     (Some("retry"), _) => {
                         // Put off: the timer tries it, and the notice shows it, with Cancel.
-                        if !restart(&app, &endpoint, &session_id, false, &noted, since).await {
+                        if !restart(&app, &endpoint, &session_id, noted.waited(), &noted, since).await {
                             let put_off = Wait { tries: 1, ..noted.clone() };
                             let _ = waits.replace(&app, &session_id, &noted, Some(put_off)).await;
                             return;
@@ -131,24 +131,31 @@ async fn change_account(
     let announced = if usage_only { announced_delay(session_id, error, now) } else { None };
     // Else later than the checks below take: the timer only sees to it if they end without an answer.
     let at = now + announced.unwrap_or(AGAIN_MS);
-    // A restart already owed at a reset keeps that standing: a server killed now may still follow an immediate one.
-    let owed_at_reset = app.provider_usage.waits.get(session_id).is_some_and(|wait| !wait.immediate);
-    let immediate = announced.is_none() && !owed_at_reset;
+    let immediate = announced.is_none();
     let mut noted = Wait { at, due: at, tries: 0, integration, usage_only, provider, model, immediate, write: 0 };
     let mut previous = None;
     let driven = crate::missions::engine::drives(app, session_id).await;
-    let owed =
-        !excluded(&session, driven) && (usage_only || app.provider_usage.accounts.is_enabled(app, &noted.integration));
-    if ask == Ask::Stopped && owed {
+    let never = excluded(&session, driven);
+    if ask == Ask::Stopped && !never && (usage_only || app.provider_usage.accounts.is_enabled(app, &noted.integration))
+    {
+        // A restart already owed at a reset keeps that standing: a server killed now may still follow an
+        // immediate one. The file alone may hold it, and one that cannot be read is not "nothing owed".
+        let read = Waits::take_in(app).await;
+        if !read || app.provider_usage.waits.get(session_id).is_some_and(|wait| !wait.immediate) {
+            noted.immediate = false;
+        }
         let (replaced, saved) = app.provider_usage.waits.set(app, session_id, &mut noted, since);
-        previous = replaced;
+        // What may be owed unseen: this row then stays when the refusal comes to nothing.
+        previous = if read { replaced } else { Some(noted.clone()) };
         // The account changes even when this cannot be written: holding it back would lose the restart for
         // sure, going on loses it only if the server is also killed before a later write succeeds.
         let _ = saved.await;
     }
     let body = json!({ "error": error });
     let http = app.provider_usage.http();
-    Some((decide_retry(app, endpoint, session_id, &session, &body, http, ask).await, noted, previous))
+    let decision = decide_retry(app, endpoint, session_id, &session, &body, http, ask).await;
+    // The account changes for a conversation that is never restarted, nothing else follows.
+    (!never).then_some((decision, noted, previous))
 }
 
 /// Keeps the restart of a turn no account can serve yet, unless it was cancelled meanwhile. A conversation
@@ -182,8 +189,7 @@ pub(super) async fn resume(app: &Shared, session_id: &str, wait: &Wait, now: u64
     let later = || Some(Wait { at: now + again, tries: wait.tries.saturating_add(1), ..wait.clone() });
     let deadline = tokio::time::Instant::now() + app.provider_usage.accounts.preflight_timeout;
     let Ok(endpoint) = app.native.acquire(deadline).await else { return later() };
-    // A provider without accounts only ever restarts at a reset.
-    let waited = wait.usage_only || !wait.immediate;
+    let waited = wait.waited();
     match point(app, &endpoint, session_id, waited).await {
         Ok(Some((_, model))) if wait.is_on(&model) => {}
         Ok(_) => return None,

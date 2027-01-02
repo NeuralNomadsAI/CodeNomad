@@ -60,6 +60,11 @@ struct MockState {
     fail_synthetic: bool,
     /// An earlier restart at once, refused again, precedes the failed turn.
     restarted_once: bool,
+    /// Conversations are a subagent's.
+    subagent: bool,
+    fail_inbox: bool,
+    /// The next quota call says it arrived, then waits to be released.
+    quota_hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 fn codex_entry(id: &str, active: bool, label: &str) -> Value {
@@ -226,6 +231,7 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         .into_response(),
         (Method::GET, "/api/worktree") => Json(json!([{"directory": s.directory}])).into_response(),
         (Method::PUT, p) if p.ends_with("/environment") => Status::NO_CONTENT.into_response(),
+        (Method::GET, p) if p.ends_with("/inbox") && s.fail_inbox => Status::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, p) if p.ends_with("/inbox") => Json(json!({"data": []})).into_response(),
         (Method::GET, p) if p.ends_with("/message") => {
             let mut data = vec![json!({"id": "msg_2", "type": "assistant", "error": {"type": "provider.quota"}})];
@@ -239,6 +245,7 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         (Method::GET, p) if p.starts_with("/api/session/") => Json(json!({
             "data": {
                 "id": p.trim_start_matches("/api/session/"),
+                "parentID": s.subagent.then_some("ses_parent"),
                 "projectID": "prj_test",
                 "location": {"directory": s.directory},
                 "model": {"providerID": s.provider, "id": s.model},
@@ -287,12 +294,16 @@ async fn fake_quota_upstream(State(state): State<Arc<Mutex<MockState>>>, req: Re
     let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let account = req.headers().get("chatgpt-account-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let key = if !account.is_empty() { account } else { auth.strip_prefix("Bearer ").unwrap_or(&auth).to_owned() };
-    let (delay, result) = {
+    let (delay, result, hold) = {
         let mut s = state.lock().unwrap();
         s.quota_calls.push(key.clone());
         let delay = if s.quota_hang.contains(&key) { Duration::from_secs(3600) } else { s.quota_delay };
-        (delay, s.quota_responses.get(&key).cloned())
+        (delay, s.quota_responses.get(&key).cloned(), s.quota_hold.take())
     };
+    if let Some((seen, release)) = hold {
+        seen.notify_one();
+        release.notified().await;
+    }
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
     }
@@ -353,6 +364,9 @@ async fn setup_harness_with_timeout(
         synthetics: Vec::new(),
         fail_synthetic: false,
         restarted_once: false,
+        subagent: false,
+        fail_inbox: false,
+        quota_hold: None,
     }));
     let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native_addr = native_listener.local_addr().unwrap();

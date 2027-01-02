@@ -53,6 +53,11 @@ impl Wait {
     pub(super) fn is_on(&self, model: &serde_json::Value) -> bool {
         model["providerID"] == self.provider && model["id"] == self.model
     }
+
+    /// Whether its restart follows a wait: a provider without accounts only ever restarts at a reset.
+    pub(super) fn waited(&self) -> bool {
+        self.usage_only || !self.immediate
+    }
 }
 
 /// By conversation.
@@ -136,6 +141,17 @@ impl Waits {
         let _file = self.file.lock().unwrap();
         let path = data.join(FILE);
         self.load(&path) && self.store(&path)
+    }
+
+    /// Takes in the file before a row is looked up. False when it cannot be read: what is owed is then unknown.
+    pub(super) async fn take_in(app: &Shared) -> bool {
+        let app = app.clone();
+        let read = move || {
+            let waits = &app.provider_usage.waits;
+            let _file = waits.file.lock().unwrap();
+            waits.load(&app.data.join(FILE))
+        };
+        tokio::task::spawn_blocking(read).await.unwrap_or(false)
     }
 
     /// Once. A file that could not be read is read again at the next change or turn of the timer, and nothing

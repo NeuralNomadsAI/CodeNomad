@@ -536,26 +536,17 @@ async fn a_cancellation_of_a_file_that_cannot_be_read_changes_nothing() {
 #[tokio::test]
 async fn a_second_refusal_killed_midway_keeps_the_restart_owed_at_the_reset() {
     let (h, _) = all_full("evt_first").await;
-    let calls = {
-        let mut s = h.state.lock().unwrap();
-        s.restarted_once = true;
-        s.quota_delay = Duration::from_millis(500);
-        s.quota_calls.len()
-    };
+    let (seen, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    h.state.lock().unwrap().restarted_once = true;
+    h.state.lock().unwrap().quota_hold = Some((seen.clone(), release.clone()));
     let refused_at = now_ms();
     refused(&h);
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while h.state.lock().unwrap().quota_calls.len() == calls {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
+    seen.notified().await;
     // What a server killed now leaves behind.
     let file = h.app.data.join("quota-waits.json");
     let left = std::fs::read(&file).unwrap();
+    release.notify_one();
     settled(&h).await;
-    h.state.lock().unwrap().quota_delay = Duration::ZERO;
     std::fs::write(&file, left).unwrap();
     meter(&h, "one", 5.0);
     h.app.provider_usage.waits.restart_server(&h.app.data);
@@ -572,4 +563,54 @@ async fn an_event_of_a_conversation_without_a_wait_wakes_nothing() {
     assert!(!waits.woken().await);
     event(&h, "evt_gone", "session.archived", json!({"sessionID": SESSION}));
     assert!(waits.woken().await);
+}
+
+#[tokio::test]
+async fn a_second_refusal_an_account_can_serve_restarts_after_an_immediate_restart_got_nowhere() {
+    let (h, _) = all_full("evt_first").await;
+    h.state.lock().unwrap().restarted_once = true;
+    meter(&h, "two", 5.0);
+    refused(&h);
+    settled(&h).await;
+    assert_eq!(sent(&h), 1);
+}
+
+#[tokio::test]
+async fn a_row_the_server_has_not_read_yet_is_still_owed() {
+    // The file is readable again when the refusal arrives, or still not.
+    for readable in [true, false] {
+        let (h, wait) = all_full("evt_first").await;
+        let file = h.app.data.join("quota-waits.json");
+        let kept = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        h.app.provider_usage.waits.restart_server(&h.app.data);
+        let restore = || {
+            std::fs::remove_dir(&file).unwrap();
+            std::fs::write(&file, &kept).unwrap();
+        };
+        if readable {
+            restore();
+        }
+        // Nothing comes of this refusal.
+        h.state.lock().unwrap().needs_auth.insert("one".into());
+        refused(&h);
+        settled(&h).await;
+        let owed = h.app.provider_usage.waits.get(SESSION).expect("the owed restart is gone");
+        assert!(!owed.immediate);
+        if readable {
+            assert_eq!(owed.at, wait.at);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_never_restarted_gets_no_wait_when_it_cannot_be_checked() {
+    let h = accounts([100.0, 100.0, 100.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    h.state.lock().unwrap().subagent = true;
+    h.state.lock().unwrap().fail_inbox = true;
+    refused(&h);
+    settled(&h).await;
+    assert_eq!(h.app.provider_usage.waits.get(SESSION), None);
 }
