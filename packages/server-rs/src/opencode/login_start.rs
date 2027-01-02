@@ -337,8 +337,8 @@ trait LoginOwner {
     }
 
     /// The variables the installed unit's `Environment=` lines pin: the part systemd
-    /// hands the daemon outside the login session. `None` when the unit pins its
-    /// environment in a form this build does not write (not covered).
+    /// hands the daemon outside the login session. `None` when an environment
+    /// directive is not the form this build writes (not covered).
     async fn pinned_environment(&self) -> Option<Vec<(String, String)>> {
         Some(Vec::new())
     }
@@ -349,10 +349,10 @@ trait LoginOwner {
     /// state, has become — active (a unit still `activating` after the settle
     /// window yields `Idle`), `Idle` when there is nothing to wait for. Only a
     /// unit whose installed target is `expected_binary` is considered, and
-    /// `claim` is swapped only at the last moment before the reset — one
-    /// revival per process. Never touches foreign artifacts. The revival is
+    /// `claim` is swapped only at the last moment before the start — one
+    /// start per process. Never touches foreign artifacts. The revival is
     /// abandoned (`Idle`) without starting anything when `still_current()`
-    /// turns false.
+    /// turns false, checked before the reset and again right before the start.
     async fn revive_failed(
         &self,
         _expected_binary: &std::path::Path,

@@ -83,7 +83,11 @@ impl LoginOwner for CountingOwner {
     ) -> Result<LoginUnitRevival, Failure> {
         self.revives.fetch_add(1, Ordering::SeqCst);
         // Mirrors the owner contract: a superseded acquisition is abandoned before the
-        // claim; only a revival that would start the unit spends it.
+        // reset and again right before the start (the fake performs no reset);
+        // only a revival that starts the unit spends the claim.
+        if !still_current() {
+            return Ok(LoginUnitRevival::Idle);
+        }
         if !still_current() {
             return Ok(LoginUnitRevival::Idle);
         }
@@ -635,6 +639,23 @@ async fn acquire_revival_is_abandoned_when_the_flight_is_no_longer_current() {
     let owner = CountingOwner::new(true);
     assert_eq!(
         revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim, &|| false).await,
+        LoginUnitRevival::Idle
+    );
+    assert_eq!(owner.starts.load(Ordering::SeqCst), 0);
+    assert!(!claim.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn acquire_revival_is_abandoned_when_superseded_before_the_start() {
+    let binary = std::path::Path::new("/fixture/opencode");
+    let claim = AtomicBool::new(false);
+    let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
+    let owner = CountingOwner::new(true);
+    // Current at the first check, superseded by the time the owner would start the unit.
+    let checks = std::sync::atomic::AtomicU32::new(0);
+    let still_current = || checks.fetch_add(1, Ordering::SeqCst) == 0;
+    assert_eq!(
+        revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim, &still_current).await,
         LoginUnitRevival::Idle
     );
     assert_eq!(owner.starts.load(Ordering::SeqCst), 0);

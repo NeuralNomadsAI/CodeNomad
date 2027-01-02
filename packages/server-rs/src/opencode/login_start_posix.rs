@@ -154,8 +154,8 @@ impl Owner {
         Ok(())
     }
 
-    /// The `Environment=` variables the installed unit pins, or `None` when a line is
-    /// not the form `unit_for` writes (not covered).
+    /// The `Environment=` variables the installed unit pins, or `None` when an
+    /// environment directive is not the form `unit_for` writes (not covered).
     pub async fn pinned_environment(&self) -> Option<Vec<(String, String)>> {
         if self.wanted.is_none() || !matches!(self.entry().await, Ok(InstalledEntry::Owned { .. })) {
             return Some(Vec::new());
@@ -202,10 +202,18 @@ impl Owner {
             }
             match revive_action(state.as_deref(), claim.load(std::sync::atomic::Ordering::SeqCst)) {
                 ReviveAction::Start => {
+                    // Clearing the remembered failure is idempotent state cleanup, so it
+                    // precedes the claim: a supersede during this call abandons the
+                    // revival without spending the claim.
+                    let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
+                    // `reset-failed` can take a whole systemctl timeout: a stale
+                    // acquisition must not start the unit after all.
+                    if !still_current() {
+                        return Ok(LoginUnitRevival::Idle);
+                    }
                     if claim.swap(true, std::sync::atomic::Ordering::SeqCst) {
                         return Ok(LoginUnitRevival::Idle);
                     }
-                    let _ = systemctl(&["reset-failed", self.spec.systemd_unit]).await;
                     return match systemctl(&["start", self.spec.systemd_unit]).await {
                         Ok(_) => Ok(LoginUnitRevival::Started),
                         Err(err) => {
@@ -388,18 +396,25 @@ fn unit_exec_start(text: &str) -> Option<PathBuf> {
 
 /// The variables the unit's `Environment=` lines pin, unescaped the way `unit_for`
 /// wrote them (`\\`, `\"`, `%%`; names are never escaped), or `None` when any
-/// `Environment=`/`EnvironmentFile=` line is not the exact form `unit_for` writes.
+/// environment directive — `Environment=` in another form, `EnvironmentFile=`,
+/// `UnsetEnvironment=`, … — is not the exact form `unit_for` writes.
 fn unit_pinned_environment(text: &str) -> Option<Vec<(String, String)>> {
     let unescape = |s: &str| s.replace("\\\\", "\u{0}").replace("\\\"", "\"").replace("%%", "%").replace('\u{0}', "\\");
     let mut pinned = Vec::new();
     for line in text.lines() {
-        if !line.starts_with("Environment=") && !line.starts_with("EnvironmentFile=") {
+        // systemd strips leading whitespace from every line, so an indented
+        // assignment pins like any other; a line without `=` it ignores.
+        let line = line.trim_start();
+        let Some((key, _)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.contains("Environment") {
             continue;
         }
         // Exactly one quoted assignment, the only form the writer emits: an
         // `Environment="NAME=value"` line with the closing quote at line end, a
         // non-empty name and a value the writer could have written — unquoted,
-        // multi-assignment and `EnvironmentFile=` lines never match.
+        // multi-assignment and every other environment directive never match.
         let assignment = line.strip_prefix("Environment=\"")?.strip_suffix('"')?;
         let (name, value) = assignment.split_once('=')?;
         if name.is_empty() || !writer_escaped_value(value) {
@@ -698,6 +713,16 @@ fn unit_environment_lines_reject_forms_the_unit_writer_never_emits() {
     // An `EnvironmentFile=` the guard does not read.
     let file = unit.replacen(quoted, "EnvironmentFile=/etc/opencode/env", 1);
     assert_eq!(unit_pinned_environment(&file), None);
+    // Other environment directives systemd honours and this build never writes.
+    for directive in ["EnvironmentSet=PATH=/usr/bin", "UnsetEnvironment=PATH", "PassEnvironment=PATH"] {
+        assert_eq!(unit_pinned_environment(&unit.replacen(quoted, directive, 1)), None, "{directive}");
+    }
+    // systemd strips leading whitespace, so an indented assignment pins like any
+    // other: the guard reads it instead of skipping it.
+    let indented = unit.replacen(quoted, "  Environment=\"EXTRA=1\"", 1);
+    assert_eq!(unit_pinned_environment(&indented), Some(vec![("EXTRA".to_owned(), "1".to_owned())]));
+    let indented_other = unit.replacen(quoted, "  UnsetEnvironment=PATH", 1);
+    assert_eq!(unit_pinned_environment(&indented_other), None);
 }
 
 #[cfg(target_os = "linux")]
