@@ -248,7 +248,7 @@ priv fn words(t: cn.theme.Theme, key: str) -> str { t.tr(key).to_owned() }
 pub fn Shop.draw(s: Shop, t: cn.theme.Theme, installed: [cn.client.panel_scripts.Package], ready: bool, failed: bool, mut v: ui.View<ShopMsg>) {
     let quiet = v.style(ui.Style { pad: ui.Insets.all(cn.theme.SPACE_MD) })
     let locked = !ready || s.busy()
-    v.scroll("shop", ui.Box { w: .Fixed { pt: std.f32.min(400.0, v.vp().w - 32.0) }, h: .Hug, max_h: v.vp().h - 80.0, gap: cn.theme.SPACE_SM, style: quiet }) { mut v =>
+    v.scroll("shop", ui.Box { w: .Fixed { pt: std.f32.min(400.0, v.vp().w - 32.0) }, h: .Fill, gap: cn.theme.SPACE_SM, style: quiet }) { mut v =>
         cn.theme.label(mut v, "title", words(t, "panelExtensions.section"), .Heading, t.c.text_primary)
         v.describe_heading()
         let error: str = if !s.error.is_empty() { s.error.clone() } else if failed { "panelExtensions.error" } else { "" }
