@@ -151,6 +151,11 @@ priv fn centre<M>(scene: ui.Scene<M>, id: u64) -> Option<(f32, f32)> {
     .Some((x, y))
 }
 
+/// Puts an agent's click or key in the window's queue, as the user's own would be.
+pub shareable extern service Bell {
+    fn post(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
 priv fn post(host: u64, kind: u32, mods: u32, a: i64, b: i64) needs { Bell } {
     let _ = Bell.post(host, kind.to_u64(), mods.to_u64(), a, b)
 }

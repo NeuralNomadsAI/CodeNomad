@@ -1,10 +1,6 @@
 /// The way out of the window's thread and back: jobs go to other threads, messages come back, and the window wakes.
 namespace cn.app
 
-pub shareable extern service Bell {
-    fn post(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
-}
-
 pub const WORKERS: u64 = 8
 /// Messages taken between two frames, and how long that may last; the rest wait for the next one.
 const PER_FRAME: u64 = 256
@@ -77,25 +73,24 @@ pub fn Bus.release(move b: Bus) {
 }
 
 /// Hands a message to the window's thread and wakes it.
-pub fn Bus.say(b: Bus, move m: Msg) needs { Bell } {
+pub fn Bus.say(b: Bus, move m: Msg) needs { ui.WindowWake } {
     let _ = b.back.try_send(move m)
-    let host = b.host.load(.Acquire)
-    if host != 0 { let _ = Bell.post(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+    let _ = ui.wake_window(b.host.load(.Acquire))
 }
 
 pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
-pub fn Bus.serve(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.speech.Device.Host, cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_reads() }
 }
 
 /// The one that writes to the profile's folder.
-pub fn Bus.serve_ordered(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve_ordered(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.speech.Device.Host, cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
 }
 
-priv fn Bus.take_reads(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.take_reads(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     while true {
         let _ = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
         let next: Option<Work> = b.queued.with { mut q => q.take() }
@@ -103,7 +98,7 @@ priv fn Bus.take_reads(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.
     }
 }
 
-priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     while true {
         let w = from.recv() catch { std.sync.ChannelClosed {} => return }
         run(move w, b.live) { move m => b.say(move m) }
@@ -111,11 +106,11 @@ priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.client.Lo
 }
 
 /// Gives each job that lasts a task of its own.
-pub fn Bus.serve_long(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
+pub fn Bus.serve_long(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.speech.Device.Host, cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_longs() }
 }
 
-priv fn Bus.take_longs(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.take_longs(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     scope {
         let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
@@ -129,7 +124,7 @@ priv fn Bus.take_longs(b: Bus) needs { cn.client.Loopback, cn.ws.Native, cn.tls.
     }
 }
 
-priv fn Bus.last(b: Bus, id: u64) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+priv fn Bus.last(b: Bus, id: u64) needs { cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, std.sys.Net, std.sys.Poll, tls.Tls, cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, ui.WindowWake, cn.client.Api, http.Client, cn.client.Pins, cn.host.collate.CollateSys, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let found: Option<(Work, std.tasks.CancelSource)> = b.longs.with { mut all =>
         for l in all { if l.id == id { return .Some((l.work.clone(), l.stop.share())) } }
         .None
