@@ -156,7 +156,7 @@ Everyone gone for 30 seconds: 230 MB private, 64 in RAM.
 | After 250 requests at once | 1,069 (66) | **166** (72) |
 | a minute or two later | 1,008 (64) | **157** (69) |
 
-Thirty minutes of the two hours' streaming: 55 MB at minute 5, 60 at minute 25; no event missed or doubled. Speed, the same request to both servers in turn so that both see the same PC: processor time 1.00 and 0.99 times for the two searches, 1.06 for the literal search, 0.86 for the sessions, 1.07 for the worktrees read afresh; the Missions overlap. Threads do not change: 86, of which 32 are the pool's, one per processor.
+Thirty minutes of the two hours' streaming: 50 to 60 MB private, against 211 to 226 with the official `std`, for the same 3.4 ms of processor per event; no event missed or doubled on either. Speed, the same request to both servers in turn so that both see the same PC: processor time 1.00 and 0.99 times for the two searches, 1.06 for the literal search, 0.86 for the sessions, 1.07 for the worktrees read afresh; the Missions overlap. Threads do not change: 86, of which 32 are the pool's, one per processor.
 
 ## Method
 
