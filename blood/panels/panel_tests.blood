@@ -191,6 +191,7 @@ test "timers and promises run when they are due" {
     provide { std.sys.Host, std.tasks.PoolTasks, QuickJs } {
         let p = start(r#"
             const got = [];
+            setTimeout(() => got.push("c"), 90);
             setTimeout(() => got.push("b"), 30);
             setTimeout(() => got.push("a"), 1);
             const gone = setTimeout(() => got.push("never"), 5); clearTimeout(gone);
@@ -198,15 +199,17 @@ test "timers and promises run when they are due" {
         "#, [.SessionContext])?
         defer p.close()
         assert said(mut p, "got")? == ""
+        // A busy application looks late: a and b are both due, and run in the order they were due.
+        std.tasks.sleep(std.time.millis(40)) ?? ()
         let turns: u64 = 0
         loop () {
             let .Some(wait) = p.poll() else { break }
-            assert wait <= 30
+            assert wait <= 90
             std.tasks.sleep(std.time.millis(wait.to_i64() + 1)) ?? ()
             turns += 1
             if turns < 50 { continue() }
         }
-        assert said(mut p, "got")? == "ab"
+        assert said(mut p, "got")? == "abc"
     }
 }
 

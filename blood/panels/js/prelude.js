@@ -235,7 +235,7 @@ const ops = {
   ranges(m) { Object.assign(ranges, m.value); dirty = true; },
   signal(m) { const s = signals.get(m.name); if (s) { dirty = true; s.fire(...m.args); } },
   tick() {
-    for (const [id, t] of [...sched]) if (t.at <= now && sched.delete(id)) { dirty = true; t.wait ? t.fn((now - t.from) / 1000) : t.fn(); }
+    for (const [id, t] of [...sched].sort((a, b) => a[1].at - b[1].at)) if (t.at <= now && sched.delete(id)) { dirty = true; t.wait ? t.fn((now - t.from) / 1000) : t.fn(); }
   },
 };
 return {
