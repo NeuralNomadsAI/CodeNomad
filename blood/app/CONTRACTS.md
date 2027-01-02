@@ -34,6 +34,18 @@ An area is a folder of `app/`: `State` (all fields with a default), `Msg`, `Job`
 - `fx.run(job)` uses one of eight workers; a job that lasts is `fx.follow("key", job)`, looping on `!std.tasks.scope_cancelled()` until replaced, `fx.leave` or the tab closes.
 - Number each read (`serial` in `agent`) and drop a late answer.
 
+## The application
+
+| File (`cn.app`) | Holds |
+|---|---|
+| `app.blood` | state, messages, `update` |
+| `acts.blood` | a message reaching its area, and what the area asks for (`Act`) |
+| `events.blood` | which tabs hear an event |
+| `popups.blood` | closing and anchoring popups, the focus ring |
+| `arrange.blood` | between two pictures, catching up, leaving |
+| `areas.blood` | the list of areas |
+| `frame.blood` | the window |
+
 ## Controls
 
 - Call `theme` with a `Look`. Do not wrap a control in a function of your own or build one with `v.row` and `on_click`: add the control or the variant to `theme`.
@@ -88,4 +100,4 @@ One job per file: `<area>.blood` (state, messages, `update`, `event`), `view.blo
 
 ## Sharing files
 
-Edit your folder freely. `contract.blood`, `areas.blood`, `app.blood`, `frame.blood` and `shot.blood` are shared: small changes, landed soon. Before moving a file, ask who holds it.
+Edit your folder freely. `contract.blood`, `shot.blood` and the files of `cn.app` above are shared: small changes, landed soon. Before moving a file, ask who holds it.

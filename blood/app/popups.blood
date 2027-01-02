@@ -1,0 +1,60 @@
+/// What floats over a window: closing it, following the node it hangs from, and the focus ring.
+namespace cn.app
+
+fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
+    let n = a.wins[w].popups.len()
+    if n == 0 { return }
+    if a.wins[w].popups[n - 1].place is .At { id } { cmds.focus(id) }
+    let p: view Popup = a.wins[w].popups[n - 1]
+    if p.area == .Timeline && a.tab_at(p.tab) is .Some(i) { cn.app.timeline.closed(mut a.tabs[i].timeline, p.name) }
+    if p.area == .Settings && p.name == "servers/server" { cmds.send(.In { tab: 0, msg: .Settings { msg: .Page { msg: .Servers { msg: .Closed } } } }) }
+    if p.area == .Panels { cmds.send(.In { tab: p.tab, msg: .Panels { msg: .Dismissed { name: p.name.clone() } } }) }
+    a.wins[w].popups.truncate(n - 1)
+}
+
+fn Place.anchor(p: Place) -> Option<ui.Id> {
+    match p {
+        .At { id } | .Hover { id } => .Some(id)
+        .Dialog | .Alert | .Float => .None
+    }
+}
+
+/// Reads what a window just drew. Says whether it must be drawn again.
+pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
+    let moved = a.follow(win, scene)
+    if moved { a.seen += 1 }
+    moved
+}
+
+fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
+    let moved = false
+    let .Some(w) = a.win_at(win) else { return moved }
+    let editing = scene.can_edit(.Paste)
+    if editing != a.wins[w].editing {
+        a.wins[w].editing = editing
+        if !a.wins[w].popups.is_empty() { moved = true }
+    }
+    let open = a.tabs_in(win)
+    let chosen: Option<u64> = if a.wins[w].tab == 0 { .Some(open.len()) } else { open.find_index { t => t == a.wins[w].tab } }
+    if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
+    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("top").child("head").child("tabs")
+    let panel = a.wins[w].panel
+    if a.wins[w].panel_strip.follow(scene, side, a.shown_panels().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
+    // The dock's shortcuts step aside while a field has the keyboard.
+    if a.tab_at(a.wins[w].tab) is .Some(i) {
+        let typing = scene.field_route(scene.focused()) is .Some
+        if a.tabs[i].agent.typing != typing {
+            a.tabs[i].agent.typing = typing
+            moved = true
+        }
+    }
+    let all = scene.rect_of(ui.key("window")) ?? return moved
+    if a.wins[w].panels.resize(all.w) { moved = true }
+    if a.tab_at(a.wins[w].tab) is .Some(i) {
+        let list = (if a.wins[w].panels.over == .Some(.Left) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("left").child("sidebar").child("rows")
+        if a.tabs[i].sidebar.scrolled(a.cx, scene.scroll_of(list), all.h) { moved = true }
+        let files = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("files").child("tree").child("panel")
+        if panel == .Files && a.tabs[i].files.scrolled(a.cx, scene.scroll_of(files.child(if a.tabs[i].files.finds() { "hits" } else { "list" })), all.h) { moved = true }
+    }
+    moved
+}

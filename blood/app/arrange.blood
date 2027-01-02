@@ -1,0 +1,130 @@
+/// What is done between the pictures and when tabs or the application go: arranging, catching up, leaving.
+namespace cn.app
+
+/// Lays out the measured text of the tab a window shows, between two pictures. `host` is the window's
+/// text host. Messages back ask for another picture.
+pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
+    let out: Vec<Msg> = []
+    let .Some(w) = a.win_at(win) else { return out }
+    if a.wins[w].settings { return out }
+    if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
+    if a.panel_in(win) is .Some((t, id)) {
+        let i = a.tab_at(t) ?? return out
+        if cn.app.panels.arrange(mut a.tabs[i].panels, id, panel_room(a.wins[w]), scene) is .Some(m) { out.push(.In { tab: t, msg: .Panels { msg: m } }) }
+    }
+    let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
+    let tab = a.tabs[i].project.tab
+    if scene.rect_of(talk_id().child("rail")) is .Some(room) && cn.app.timeline.arrange(mut a.tabs[i].timeline, host, room.h) {
+        out.push(.In { tab, msg: .Timeline { msg: .Sized } })
+    }
+    if scene.rect_of(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
+    if scene.rect_of(centre_id().child("chat")) is .Some(room) {
+        a.tabs[i].chat.frame_ns = scene.now_ns
+        if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
+        if cn.app.chat.words_due(a.tabs[i].chat) is .Some(due) { a.words_due = .Some(std.num.min<u64>(due, a.words_due ?? due)) }
+    }
+    if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
+        if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
+    }
+    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
+    let seen = a.tabs[i].status.in_view(side.child("status"), { id => scene.rect_of(id) })
+    if !seen.is_empty() { out.push(.In { tab, msg: .Status { msg: .InView { ids: seen } } }) }
+    if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
+        if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
+    }
+    if scene.rect_of(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
+        if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
+    }
+    if cn.app.agent.arrange(mut a.tabs[i].agent, host, centre_id().child("dock").child("agent"), { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Agent { msg: .Laid } }) }
+    for k in 0..a.wins[w].popups.len() {
+        let at = ui.key("window").child("popup").index(k).child("place").child("panel").child("status").child("shells").child("output").child("frame")
+        if scene.rect_of(at) is .Some(room) && cn.app.status.shells.arrange(mut a.tabs[i].status.shells, host, room) { out.push(.In { tab, msg: .Status { msg: .Shells { number: a.tabs[i].status.number, msg: .Laid } } }) }
+    }
+    out
+}
+
+priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
+    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, glides, rect)
+}
+
+/// Keeps the conversations not on screen within `Cx.memory`: the oldest leave first, then the earlier
+/// rows of the tabs nobody sees.
+fn trim(mut a: App) {
+    let stamp = a.fresh()
+    let bytes: u64 = 0
+    for i in 0..a.tabs.len() {
+        a.tabs[i].project.data.stamp(stamp)
+        bytes += a.tabs[i].project.data.spare_bytes(a.is_hidden(i))
+    }
+    while bytes > a.cx.memory {
+        let last: Option<(u64, u64)> = .None
+        for i in 0..a.tabs.len() {
+            if a.tabs[i].project.data.oldest() is .Some(at) && (last is .None || (last is .Some(l) && at < l.1)) { last = .Some((i, at)) }
+        }
+        let .Some((i, _)) = last else { break }
+        let was = a.tabs[i].project.data.spare_bytes(false)
+        a.tabs[i].project.data.drop_oldest()
+        bytes = bytes.saturating_sub(was - a.tabs[i].project.data.spare_bytes(false))
+    }
+    if bytes <= a.cx.memory { return }
+    for i in 0..a.tabs.len() { if a.is_hidden(i) { a.tabs[i].project.data.shrink() } }
+}
+
+fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i].project.tab }) }
+
+/// Applies what was typed, which takes the window's text measures. Follows every `update`, before the picture.
+pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    catch_up_own(mut a.own)
+    for i in 0..a.tabs.len() {
+        let out = Fx.new<Msg, Work>()
+        let tab = a.tabs[i].project.tab
+        let shown = a.wins.any { w => w.tab == tab }
+        if a.tabs[i].project.shown != shown {
+            a.tabs[i].project.shown = shown
+            a.tabs[i].seen.touch(.State)
+        }
+        if !a.tabs[i].project.sidecar.is_empty() { continue }
+        let own = a.aim(i)
+        catch_up_tab(mut a.tabs[i], a.cx, mut out)
+        a.cx.link = own
+        let unsent = a.tabs[i].composer.unsent()
+        let home: Option<str> = if a.tabs[i].git.inventory is .Some(w) { w.default_directory.clone() } else { .None }
+        if unsent != a.tabs[i].project.unsent || home != a.tabs[i].project.worktree_home { a.tabs[i].seen.touch(.State) }
+        a.tabs[i].project.unsent = unsent
+        a.tabs[i].project.worktree_home = home
+        settle(mut a, tab, .Composer, move out, mut cmds)
+    }
+}
+
+/// A tab closes. What it holds is saved.
+fn part(mut a: App, i: u64) {
+    let t = a.tabs.remove(i) ?? return
+    save_leaving(mut a, t)
+}
+
+priv fn save_leaving(mut a: App, move t: Tab) {
+    let out = Fx.new<Msg, Work>()
+    part_tab(mut t, a.cx, mut out)
+    let Fx { jobs, .. } = move out
+    for w in move jobs { if w.job.in_order() { a.work.push(w) } }
+    if t.composer.is_sending() { a.leaving.push(t) }
+    a.cx.keys = [t.project.key.clone() for t in a.tabs]
+    for t in a.leaving { a.cx.keys.push(t.project.key.clone()) }
+}
+
+/// An answer for a tab that is closed already. Only what it changes in the saved state matters.
+pub fn App.late(mut a: App, move msg: Msg) {
+    let .In { tab, msg: said } = move msg else { return }
+    let i = a.leaving.find_index { t => t.project.tab == tab } ?? return
+    let t = a.leaving.remove(i) ?? return
+    let out = Fx.new<Msg, Work>()
+    update_tab(mut t, a.cx, move said, mut out)
+    save_leaving(mut a, t)
+}
+
+/// The application stops: every tab closes.
+pub fn App.stop(mut a: App) {
+    let _ = a.moved()
+    a.keep_layout()
+    while !a.tabs.is_empty() { part(mut a, 0) }
+}

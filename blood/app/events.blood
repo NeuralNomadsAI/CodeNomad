@@ -1,0 +1,62 @@
+/// Telling the areas what happened: which tabs hear an event.
+namespace cn.app
+
+/// Tells an event to every area, or to those of the project it is about.
+pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) { tell_on(mut a, .None, event, mut cmds) }
+
+/// The same for what one server said: only its tabs hear it, and the areas of the shell when it is the window's own.
+fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds<Msg>) {
+    if is_word(event) {
+        // Only the tabs listen to these.
+    } else if server is .None || server is .Some(s) && s.is_empty() {
+        let out = Fx.new<Msg, Work>()
+        a.cx.open = a.open_tabs(false)
+        tell_own(mut a.own, a.cx, event, mut out)
+        settle(mut a, 0, .Shell, move out, mut cmds)
+    } else if event is .Server { topic, .. } && topic == "instance.event" {
+        let out = Fx.new<Msg, Work>()
+        a.cx.open = a.open_tabs(true)
+        tell_notifications(mut a.own, a.cx, event, mut out)
+        settle(mut a, 0, .Shell, move out, mut cmds)
+    }
+    // A project on screen whose workspace stopped says so.
+    if event is .Server { topic, workspace, .. } && topic == "workspace.stopped" {
+        for t in a.tabs {
+            if server is .Some(s) && s != t.project.server || t.project.workspace != workspace || t.status.temporary.leaving() || !a.wins.any({ w => w.tab == t.project.tab }) { continue }
+            cmds.send(.In { tab: t.project.win, msg: .Launcher { msg: .Stopped { tab: t.project.tab, folder: t.project.path.clone() } } })
+            break
+        }
+    }
+    // A deleted SideCar takes its tabs with it.
+    if event is .Server { topic, data, .. } && topic == "sidecar.removed" && (server is .None || server is .Some(s) && s.is_empty()) {
+        let gone = cn.client.str_at(data, "sidecarId") ?? ""
+        for t in a.tabs { if !gone.is_empty() && t.project.sidecar == gone { cmds.send(.CloseTab { tab: t.project.tab }) } }
+    }
+    for i in 0..a.tabs.len() {
+        // It hears of it once it has a workspace.
+        if event is .Online && a.tabs[i].project.away { continue }
+        if server is .Some(s) && s != a.tabs[i].project.server { continue }
+        if event is .Server { workspace, .. } && !workspace.is_empty() && workspace != a.tabs[i].project.workspace { continue }
+        tell_one(mut a, i, event, mut cmds)
+    }
+}
+
+/// The rail shows what the conversation and the transcript hold after what just happened.
+fn mark_rail(mut t: Tab, cx: Cx) { cn.app.timeline.sync(mut t.timeline, cx, t.project, t.chat) }
+
+fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
+    // A SideCar has no folder to read.
+    if !a.tabs[i].project.sidecar.is_empty() { return }
+    let out = Fx.new<Msg, Work>()
+    let tab = a.tabs[i].project.tab
+    let own = a.aim(i)
+    // The panels read nothing for a tab nobody sees; `catch_up_tab` reads what they missed once it is seen.
+    let shown = !a.is_hidden(i)
+    a.tabs[i].project.shown = shown
+    tell_tab(mut a.tabs[i], a.cx, event, mut out)
+    if !is_word(event) { a.tabs[i].seen.touch(.State) }
+    if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
+    mark_rail(mut a.tabs[i], a.cx)
+    a.cx.link = own
+    settle(mut a, tab, .Shell, move out, mut cmds)
+}

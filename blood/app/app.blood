@@ -202,7 +202,7 @@ pub fn App.fresh(mut a: App) -> u64 {
 pub fn App.tab_at(a: App, tab: u64) -> Option<u64> { a.tabs.find_index { t => t.project.tab == tab } }
 pub fn App.win_at(a: App, win: u64) -> Option<u64> { a.wins.find_index { w => w.id == win } }
 
-priv fn App.held_in(a: App, workspace: str) -> Vec<str> {
+fn App.held_in(a: App, workspace: str) -> Vec<str> {
     let out: Vec<str> = []
     for t in a.tabs {
         if t.project.workspace != workspace { continue }
@@ -228,7 +228,7 @@ priv fn close_hidden_mics(a: App, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// `saved`: with the tabs of saved servers, which only the notifications list.
-priv fn App.open_tabs(a: App, saved: bool) -> Vec<OpenTab> {
+fn App.open_tabs(a: App, saved: bool) -> Vec<OpenTab> {
     let out: Vec<OpenTab> = []
     for t in a.tabs {
         let p: view Project = t.project
@@ -252,13 +252,13 @@ fn App.backend_of(a: App, server: str, workspace: str) -> Option<cn.client.Backe
 }
 
 /// Puts the link of a tab's server in `cx` for its areas; returns the window's, to put back.
-priv fn App.aim(mut a: App, i: u64) -> Link {
+fn App.aim(mut a: App, i: u64) -> Link {
     let link = a.link_of(a.tabs[i].project.server)
     std.mem.replace(mut a.cx.link, link)
 }
 
 /// The window an area's requests are about: its tab's, the one a shared area was used in, or the first one.
-priv fn App.win_of(a: App, tab: u64) -> u64 {
+fn App.win_of(a: App, tab: u64) -> u64 {
     let id = if a.tab_at(tab) is .Some(t) { a.tabs[t].project.win } else { tab }
     a.win_at(id) ?? 0
 }
@@ -422,7 +422,7 @@ fn App.settings_at(mut a: App, win: u64, section: cn.app.settings.Section, mut c
     cmds.send(.In { tab: 0, msg: .Settings { msg: .Select { section } } })
 }
 
-priv fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
+fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
     if a.wins.find_index({ w => w.settings }) is .Some(_) {
         cmds.send(.In { tab: 0, msg: .Settings { msg: .Close } })
         return
@@ -445,74 +445,16 @@ priv fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
     cmds.send(.In { tab: 0, msg: .Settings { msg: .Opened { server, front: there } } })
 }
 
-priv fn drop_preview(mut a: App, w: u64) { a.wins[w].popups.retain { p => !(p.place is .Hover) } }
+fn drop_preview(mut a: App, w: u64) { a.wins[w].popups.retain { p => !(p.place is .Hover) } }
 
 /// Tells the tab on screen which panel it shows.
-priv fn shown(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
+fn shown(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     if !a.wins[w].panels.is_shown(.Right) { return }
     if a.tab_at(a.wins[w].tab) is .Some(i) { tell_one(mut a, i, .Shown { area: a.wins[w].panel }, mut cmds) }
 }
 
 /// Where the palette is drawn.
 fn palette_id() -> ui.Id { ui.key("window").child("palette").child("place").child("panel") }
-
-priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
-    let n = a.wins[w].popups.len()
-    if n == 0 { return }
-    if a.wins[w].popups[n - 1].place is .At { id } { cmds.focus(id) }
-    let p: view Popup = a.wins[w].popups[n - 1]
-    if p.area == .Timeline && a.tab_at(p.tab) is .Some(i) { cn.app.timeline.closed(mut a.tabs[i].timeline, p.name) }
-    if p.area == .Settings && p.name == "servers/server" { cmds.send(.In { tab: 0, msg: .Settings { msg: .Page { msg: .Servers { msg: .Closed } } } }) }
-    if p.area == .Panels { cmds.send(.In { tab: p.tab, msg: .Panels { msg: .Dismissed { name: p.name.clone() } } }) }
-    a.wins[w].popups.truncate(n - 1)
-}
-
-fn Place.anchor(p: Place) -> Option<ui.Id> {
-    match p {
-        .At { id } | .Hover { id } => .Some(id)
-        .Dialog | .Alert | .Float => .None
-    }
-}
-
-/// Reads what a window just drew. Says whether it must be drawn again.
-pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
-    let moved = a.follow(win, scene)
-    if moved { a.seen += 1 }
-    moved
-}
-
-priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
-    let moved = false
-    let .Some(w) = a.win_at(win) else { return moved }
-    let editing = scene.can_edit(.Paste)
-    if editing != a.wins[w].editing {
-        a.wins[w].editing = editing
-        if !a.wins[w].popups.is_empty() { moved = true }
-    }
-    let open = a.tabs_in(win)
-    let chosen: Option<u64> = if a.wins[w].tab == 0 { .Some(open.len()) } else { open.find_index { t => t == a.wins[w].tab } }
-    if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
-    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("top").child("head").child("tabs")
-    let panel = a.wins[w].panel
-    if a.wins[w].panel_strip.follow(scene, side, a.shown_panels().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
-    // The dock's shortcuts step aside while a field has the keyboard.
-    if a.tab_at(a.wins[w].tab) is .Some(i) {
-        let typing = scene.field_route(scene.focused()) is .Some
-        if a.tabs[i].agent.typing != typing {
-            a.tabs[i].agent.typing = typing
-            moved = true
-        }
-    }
-    let all = scene.rect_of(ui.key("window")) ?? return moved
-    if a.wins[w].panels.resize(all.w) { moved = true }
-    if a.tab_at(a.wins[w].tab) is .Some(i) {
-        let list = (if a.wins[w].panels.over == .Some(.Left) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("left").child("sidebar").child("rows")
-        if a.tabs[i].sidebar.scrolled(a.cx, scene.scroll_of(list), all.h) { moved = true }
-        let files = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("files").child("tree").child("panel")
-        if panel == .Files && a.tabs[i].files.scrolled(a.cx, scene.scroll_of(files.child(if a.tabs[i].files.finds() { "hits" } else { "list" })), all.h) { moved = true }
-    }
-    moved
-}
 
 /// The tab and the id of the panel extension a window shows.
 pub fn App.panel_in(a: App, win: u64) -> Option<(u64, str)> {
@@ -525,52 +467,10 @@ pub fn App.panel_in(a: App, win: u64) -> Option<(u64, str)> {
 }
 
 /// The node an extension fills.
-priv fn panel_room(w: Win) -> ui.Id {
+fn panel_room(w: Win) -> ui.Id {
     let window = ui.key("window")
     let side = if w.float is .Some(_) { window.child("frame") } else if w.panels.over == .Some(.Right) { window.child("over").child("right") } else { window.child("frame").child("body").child("right") }
     side.child("panels").child("body")
-}
-
-/// Lays out the measured text of the tab a window shows, between two pictures. `host` is the window's
-/// text host. Messages back ask for another picture.
-pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
-    let out: Vec<Msg> = []
-    let .Some(w) = a.win_at(win) else { return out }
-    if a.wins[w].settings { return out }
-    if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
-    if a.panel_in(win) is .Some((t, id)) {
-        let i = a.tab_at(t) ?? return out
-        if cn.app.panels.arrange(mut a.tabs[i].panels, id, panel_room(a.wins[w]), scene) is .Some(m) { out.push(.In { tab: t, msg: .Panels { msg: m } }) }
-    }
-    let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
-    let tab = a.tabs[i].project.tab
-    if scene.rect_of(talk_id().child("rail")) is .Some(room) && cn.app.timeline.arrange(mut a.tabs[i].timeline, host, room.h) {
-        out.push(.In { tab, msg: .Timeline { msg: .Sized } })
-    }
-    if scene.rect_of(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
-    if scene.rect_of(centre_id().child("chat")) is .Some(room) {
-        a.tabs[i].chat.frame_ns = scene.now_ns
-        if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
-        if cn.app.chat.words_due(a.tabs[i].chat) is .Some(due) { a.words_due = .Some(std.num.min<u64>(due, a.words_due ?? due)) }
-    }
-    if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
-        if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
-    }
-    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
-    let seen = a.tabs[i].status.in_view(side.child("status"), { id => scene.rect_of(id) })
-    if !seen.is_empty() { out.push(.In { tab, msg: .Status { msg: .InView { ids: seen } } }) }
-    if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
-        if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
-    }
-    if scene.rect_of(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
-        if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
-    }
-    if cn.app.agent.arrange(mut a.tabs[i].agent, host, centre_id().child("dock").child("agent"), { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Agent { msg: .Laid } }) }
-    for k in 0..a.wins[w].popups.len() {
-        let at = ui.key("window").child("popup").index(k).child("place").child("panel").child("status").child("shells").child("output").child("frame")
-        if scene.rect_of(at) is .Some(room) && cn.app.status.shells.arrange(mut a.tabs[i].status.shells, host, room) { out.push(.In { tab, msg: .Status { msg: .Shells { number: a.tabs[i].status.number, msg: .Laid } } }) }
-    }
-    out
 }
 
 /// The fonts changed: the areas that measure their own text do it again at their next `arrange`.
@@ -584,455 +484,5 @@ pub fn App.refont(mut a: App) {
         cn.app.agent.refont(mut a.tabs[i].agent)
         cn.app.timeline.refont(mut a.tabs[i].timeline)
         cn.app.status.shells.refont(mut a.tabs[i].status.shells)
-    }
-}
-
-priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
-    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, glides, rect)
-}
-
-/// Keeps the conversations not on screen within `Cx.memory`: the oldest leave first, then the earlier
-/// rows of the tabs nobody sees.
-priv fn trim(mut a: App) {
-    let stamp = a.fresh()
-    let bytes: u64 = 0
-    for i in 0..a.tabs.len() {
-        a.tabs[i].project.data.stamp(stamp)
-        bytes += a.tabs[i].project.data.spare_bytes(a.is_hidden(i))
-    }
-    while bytes > a.cx.memory {
-        let last: Option<(u64, u64)> = .None
-        for i in 0..a.tabs.len() {
-            if a.tabs[i].project.data.oldest() is .Some(at) && (last is .None || (last is .Some(l) && at < l.1)) { last = .Some((i, at)) }
-        }
-        let .Some((i, _)) = last else { break }
-        let was = a.tabs[i].project.data.spare_bytes(false)
-        a.tabs[i].project.data.drop_oldest()
-        bytes = bytes.saturating_sub(was - a.tabs[i].project.data.spare_bytes(false))
-    }
-    if bytes <= a.cx.memory { return }
-    for i in 0..a.tabs.len() { if a.is_hidden(i) { a.tabs[i].project.data.shrink() } }
-}
-
-fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i].project.tab }) }
-
-/// Applies what was typed, which takes the window's text measures. Follows every `update`, before the picture.
-pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
-    catch_up_own(mut a.own)
-    for i in 0..a.tabs.len() {
-        let out = Fx.new<Msg, Work>()
-        let tab = a.tabs[i].project.tab
-        let shown = a.wins.any { w => w.tab == tab }
-        if a.tabs[i].project.shown != shown {
-            a.tabs[i].project.shown = shown
-            a.tabs[i].seen.touch(.State)
-        }
-        if !a.tabs[i].project.sidecar.is_empty() { continue }
-        let own = a.aim(i)
-        catch_up_tab(mut a.tabs[i], a.cx, mut out)
-        a.cx.link = own
-        let unsent = a.tabs[i].composer.unsent()
-        let home: Option<str> = if a.tabs[i].git.inventory is .Some(w) { w.default_directory.clone() } else { .None }
-        if unsent != a.tabs[i].project.unsent || home != a.tabs[i].project.worktree_home { a.tabs[i].seen.touch(.State) }
-        a.tabs[i].project.unsent = unsent
-        a.tabs[i].project.worktree_home = home
-        settle(mut a, tab, .Composer, move out, mut cmds)
-    }
-}
-
-/// A tab closes. What it holds is saved.
-fn part(mut a: App, i: u64) {
-    let t = a.tabs.remove(i) ?? return
-    save_leaving(mut a, t)
-}
-
-priv fn save_leaving(mut a: App, move t: Tab) {
-    let out = Fx.new<Msg, Work>()
-    part_tab(mut t, a.cx, mut out)
-    let Fx { jobs, .. } = move out
-    for w in move jobs { if w.job.in_order() { a.work.push(w) } }
-    if t.composer.is_sending() { a.leaving.push(t) }
-    a.cx.keys = [t.project.key.clone() for t in a.tabs]
-    for t in a.leaving { a.cx.keys.push(t.project.key.clone()) }
-}
-
-/// An answer for a tab that is closed already. Only what it changes in the saved state matters.
-pub fn App.late(mut a: App, move msg: Msg) {
-    let .In { tab, msg: said } = move msg else { return }
-    let i = a.leaving.find_index { t => t.project.tab == tab } ?? return
-    let t = a.leaving.remove(i) ?? return
-    let out = Fx.new<Msg, Work>()
-    update_tab(mut t, a.cx, move said, mut out)
-    save_leaving(mut a, t)
-}
-
-/// The application stops: every tab closes.
-pub fn App.stop(mut a: App) {
-    let _ = a.moved()
-    a.keep_layout()
-    while !a.tabs.is_empty() { part(mut a, 0) }
-}
-
-/// Tells an event to every area, or to those of the project it is about.
-pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) { tell_on(mut a, .None, event, mut cmds) }
-
-/// The same for what one server said: only its tabs hear it, and the areas of the shell when it is the window's own.
-priv fn tell_on(mut a: App, server: Option<str>, event: Event, mut cmds: ui.Cmds<Msg>) {
-    if is_word(event) {
-        // Only the tabs listen to these.
-    } else if server is .None || server is .Some(s) && s.is_empty() {
-        let out = Fx.new<Msg, Work>()
-        a.cx.open = a.open_tabs(false)
-        tell_own(mut a.own, a.cx, event, mut out)
-        settle(mut a, 0, .Shell, move out, mut cmds)
-    } else if event is .Server { topic, .. } && topic == "instance.event" {
-        let out = Fx.new<Msg, Work>()
-        a.cx.open = a.open_tabs(true)
-        tell_notifications(mut a.own, a.cx, event, mut out)
-        settle(mut a, 0, .Shell, move out, mut cmds)
-    }
-    // A project on screen whose workspace stopped says so.
-    if event is .Server { topic, workspace, .. } && topic == "workspace.stopped" {
-        for t in a.tabs {
-            if server is .Some(s) && s != t.project.server || t.project.workspace != workspace || t.status.temporary.leaving() || !a.wins.any({ w => w.tab == t.project.tab }) { continue }
-            cmds.send(.In { tab: t.project.win, msg: .Launcher { msg: .Stopped { tab: t.project.tab, folder: t.project.path.clone() } } })
-            break
-        }
-    }
-    // A deleted SideCar takes its tabs with it.
-    if event is .Server { topic, data, .. } && topic == "sidecar.removed" && (server is .None || server is .Some(s) && s.is_empty()) {
-        let gone = cn.client.str_at(data, "sidecarId") ?? ""
-        for t in a.tabs { if !gone.is_empty() && t.project.sidecar == gone { cmds.send(.CloseTab { tab: t.project.tab }) } }
-    }
-    for i in 0..a.tabs.len() {
-        // It hears of it once it has a workspace.
-        if event is .Online && a.tabs[i].project.away { continue }
-        if server is .Some(s) && s != a.tabs[i].project.server { continue }
-        if event is .Server { workspace, .. } && !workspace.is_empty() && workspace != a.tabs[i].project.workspace { continue }
-        tell_one(mut a, i, event, mut cmds)
-    }
-}
-
-/// The rail shows what the conversation and the transcript hold after what just happened.
-priv fn mark_rail(mut t: Tab, cx: Cx) { cn.app.timeline.sync(mut t.timeline, cx, t.project, t.chat) }
-
-fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
-    // A SideCar has no folder to read.
-    if !a.tabs[i].project.sidecar.is_empty() { return }
-    let out = Fx.new<Msg, Work>()
-    let tab = a.tabs[i].project.tab
-    let own = a.aim(i)
-    // The panels read nothing for a tab nobody sees; `catch_up_tab` reads what they missed once it is seen.
-    let shown = !a.is_hidden(i)
-    a.tabs[i].project.shown = shown
-    tell_tab(mut a.tabs[i], a.cx, event, mut out)
-    if !is_word(event) { a.tabs[i].seen.touch(.State) }
-    if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
-    mark_rail(mut a.tabs[i], a.cx)
-    a.cx.link = own
-    settle(mut a, tab, .Shell, move out, mut cmds)
-}
-
-fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
-    let out = Fx.new<Msg, Work>()
-    let area = msg.area()
-    if area.shared() {
-        if area == .Notifications || area == .Link { a.cx.open = a.open_tabs(area == .Notifications) }
-        update_own(mut a.own, a.cx, tab, move msg, mut out)
-    } else {
-        let .Some(i) = a.tab_at(tab) else {
-            a.late(.In { tab, msg })
-            return
-        }
-        if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
-        let own = a.aim(i)
-        // Where the conversation is being read is kept, and nothing shows it. It changes as it scrolls.
-        let shown = !(msg is .State { msg: .At { .. } })
-        update_tab(mut a.tabs[i], a.cx, move msg, mut out)
-        if shown { a.tabs[i].seen.touch(area) }
-        if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
-        mark_rail(mut a.tabs[i], a.cx)
-        a.cx.link = own
-        if area == .Status {
-            a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden()
-            a.tabs[i].seen.touch(.State)
-        }
-    }
-    settle(mut a, tab, area, move out, mut cmds)
-}
-
-/// The session lists catch up with all that was heard between two pictures.
-pub fn App.gathered(mut a: App) {
-    a.gathering = false
-    for i in 0..a.tabs.len() { a.tabs[i].sidebar.follow(a.tabs[i].project) }
-}
-
-/// Carries out what an update asked for.
-priv fn settle(mut a: App, tab: u64, area: Area, move out: Fx<Msg, Work>, mut cmds: ui.Cmds<Msg>) {
-    let Fx { cmds: own, jobs, acts, .. } = move out
-    own.drain { move e => cmds.push(move e) }
-    a.work.append_move(move jobs)
-    for act in move acts { perform(mut a, tab, area, move act, mut cmds) }
-}
-
-priv fn restyle(mut a: App) {
-    let shown = if a.preview.is_null() { a.cx.appearance.clone() } else { a.preview.clone() }
-    a.cx.theme = cn.app.settings.appearance.theme(a.cx.prefs, shown, a.cx.look, a.cx.theme.touch)
-}
-
-priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {
-    let w = if area == .Settings { a.wins.find_index { w => w.settings } ?? 0 } else { a.win_of(tab) }
-    // A message counts where it arrives.
-    if !(act is .Tell { .. } || act is .Share { .. } || act is .Announce { event, .. } && is_word(event)) { a.seen += 1 }
-    match move act {
-        .Popup { name, place } => {
-            drop_preview(mut a, w)
-            // Asking again for a floating panel moves it to the top instead of stacking a second one.
-            if place is .Float { a.wins[w].popups.retain { p => !(p.tab == tab && p.area == area && p.name == name) } }
-            a.wins[w].popups.push(Popup { tab, area, name, place })
-        }
-        .ClosePreview => drop_preview(mut a, w)
-        .ClosePopup => close_popup(mut a, w, mut cmds)
-        // What answers an event is carried out as the shell's, whichever area asked.
-        .Dismiss { name } => for i in 0..a.wins.len() { a.wins[i].popups.retain { p => (p.area != area && area != .Shell) || (p.tab != tab && !area.shared()) || p.name != name } }
-        .Focus { id } => cmds.after(std.time.millis(0), .Focus { id })
-        .FocusPopup { name, path } => {
-            let level = a.wins[w].popups.find_index { p => p.area == area && p.tab == tab && p.name == name }
-            if level is .Some(i) {
-                // The area's scope is its own name in small letters; the derived one is `Area.Git`.
-                let full = std.text.ascii_lower_str("$area")
-                let id = ui.key("window").child("popup").index(i).child("place").child("panel").child(full[(full.rfind(".") ?? 0) + 1..].clone())
-                for step in path { id = id.child(step) }
-                // The popup is drawn by the time this comes back.
-                cmds.after(std.time.millis(0), .Focus { id })
-            }
-        }
-        .OpenProject { workspace, name, path, server } => {
-            let win = a.wins[w].id
-            let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.server == server && t.project.win == win }
-            if found is .None { found = a.tabs.find_index { t => t.project.away && t.project.server == server && t.project.win == win && cn.client.server_path.same(t.project.path, path) } }
-            if found is .Some(i) {
-                if a.tabs[i].project.away { a.attach(i, workspace, name, path, mut cmds) }
-                a.wins[w].tab = a.tabs[i].project.tab
-                return
-            }
-            let id = a.fresh()
-            let backend = a.backend_of(server, workspace)
-            let online = a.link_of(server) == .Online
-            let identity: str = if a.away.find_index({ s => s.server == server }) is .Some(k) { a.away[k].identity.clone() } else { "" }
-            a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace, name, path, backend, server, identity } })
-            a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
-            a.wins[w].tab = id
-            if online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
-        }
-        .NameProject { path, name, server } => for i in 0..a.tabs.len() { if a.tabs[i].project.path == path && a.tabs[i].project.server == server { a.tabs[i].project.name = name.clone() } }
-        // A tab of its own, or the one the window already has. Settings asks for the window it was opened from.
-        .OpenServer { id } => {
-            let k = a.win_of(a.opener)
-            let win = a.wins[k].id
-            a.wins[k].tab = 0
-            a.raise = .Some(win)
-            a.wins.retain { w => !w.settings }
-            cmds.send(.In { tab: win, msg: .Launcher { msg: .Computer { id } } })
-        }
-        .OpenSideCar { car } => {
-            let k = a.win_of(if area == .Settings { a.opener } else { tab })
-            let win = a.wins[k].id
-            let id = if a.tabs.find_index({ t => t.project.sidecar == car.id && t.project.win == win }) is .Some(i) { a.tabs[i].project.tab } else {
-                let id = a.fresh()
-                // `fetch_away` shows the page.
-                a.tabs.push(Tab { project: Project { tab: id, key: "${a.launch}-$id", win, workspace: "", name: car.name.clone(), path: "", sidecar: car.id.clone(), away: true } })
-                a.cx.keys.push(a.tabs[a.tabs.len() - 1].project.key.clone())
-                id
-            }
-            a.wins[k].tab = id
-            a.raise = .Some(win)
-            cmds.send(.In { tab: win, msg: .Launcher { msg: .SideCarOpened { car } } })
-        }
-        .CloseTab { tab: gone } => {
-            let .Some(i) = a.tab_at(gone) else { return }
-            // A temporary folder first says whether it stays.
-            if a.link_of(a.tabs[i].project.server) == .Online && a.tabs[i].status.temporary.holds() {
-                cmds.send(.In { tab: gone, msg: .Status { msg: .Temporary { msg: .Close } } })
-                return
-            }
-            // The tab's own window: whoever asks may have no tab.
-            let w = a.win_at(a.tabs[i].project.win) ?? w
-            let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0
-            // The server forgets the workspace with its tab; the folder stays. A temporary one which was not
-            // asked about keeps its record.
-            let p: view Project = a.tabs[i].project
-            if !p.away && !p.workspace.is_empty() && !a.tabs[i].status.temporary.holds() && a.backend_of(p.server, p.workspace) is .Some(backend) {
-                cmds.send(.In { tab: 0, msg: .Link { msg: .Release { backend, workspace: p.workspace.clone() } } })
-            }
-            part(mut a, i)
-            let win = a.wins[w].id
-            a.wins.retain { w => !(w.float is .Some(f) && f.0 == gone) }
-            a.vacate(win, gone, place)
-        }
-        .OpenSession { tab: target, session } => {
-            let .Some(i) = a.tab_at(target) else { return }
-            // The list covers the conversation chosen in it.
-            if a.win_at(a.tabs[i].project.win) is .Some(k) { a.wins[k].panels.over = .None }
-            if a.tabs[i].project.session == session { return }
-            // A session whose deletion is on its way can't be opened.
-            if session is .Some(id) && (a.tabs[i].status.cleanup.deleting(id) || a.tabs[i].status.sessions.deleting(id)) { return }
-            a.tabs[i].project.session = session
-            tell_one(mut a, i, .Session, mut cmds)
-        }
-        .ShowPanel { area: panel } => {
-            a.wins[w].panel = panel
-            a.wins[w].panels.show(.Right)
-            shown(mut a, w, mut cmds)
-        }
-        .Tell { msg } => cmds.send(.In { tab, msg })
-        .Share { msg } => if a.tab_at(tab) is .Some(i) {
-            for t in a.tabs {
-                if t.project.tab != tab && t.project.server == a.tabs[i].project.server && cn.client.server_path.same(t.project.path, a.tabs[i].project.path) {
-                    cmds.send(.In { tab: t.project.tab, msg: msg.clone() })
-                }
-            }
-        }
-        .Notify { text, category, failed } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text, category, failed } } })
-        // A shared area's lasting jobs are filed under no tab, whichever tab the request came from.
-        .Leave { key } => a.left.push(Left { tab: if area.shared() { 0 } else { tab }, area, key })
-        .CopyText { text } => {
-            a.clip = .Some(text)
-            a.copied = .None
-            // A text replaced before it was written never gets there.
-            if std.mem.take(mut a.uncopied) is .Some(m) { cmds.send(m) }
-        }
-        .CopyThen { text, done, lost } => {
-            perform(mut a, tab, area, .CopyText { text }, mut cmds)
-            a.copied = .Some(.In { tab, msg: done })
-            if move lost is .Some(m) { a.uncopied = .Some(.In { tab, msg: m }) }
-        }
-        .Upload { win, key, rgba, w: width, h } => a.cx.images.push(win, key, move rgba, width, h)
-        .TogglePreferences => {
-            let win = a.wins[w].id
-            toggle_preferences(mut a, win, mut cmds)
-        }
-        .ShowSettings { section } => {
-            let win = a.wins[w].id
-            a.settings_at(win, section, mut cmds)
-        }
-        .Palette => cmds.send(.Palette { win: a.wins[w].id })
-        .ClosePreferences => a.wins.retain { w => !w.settings }
-        .Relaunch => {
-            a.relaunch = true
-            cmds.quit()
-        }
-        .PatchPrefs { patch } => cmds.send(.In { tab: 0, msg: save_prefs(patch) })
-        .OpenUrl { url } => {
-            a.url = .Some(url)
-            if std.mem.take(mut a.visited) is .Some(m) { cmds.send(m.1.clone()) }
-        }
-        .Follow { url } => {
-            let web = url.starts_with("http://") || url.starts_with("https://")
-            if web && !a.cx.pref_bool("openLinksExternally", false) && a.tab_at(tab) is .Some(i) && a.tabs[i].project.session is .Some(_) {
-                perform(mut a, tab, area, .ShowPanel { area: .Preview }, mut cmds)
-                cmds.send(.In { tab, msg: .Preview { msg: .Open { url } } })
-            } else {
-                perform(mut a, tab, area, .OpenUrl { url }, mut cmds)
-            }
-        }
-        .VisitThen { url, done, lost } => {
-            perform(mut a, tab, area, .OpenUrl { url }, mut cmds)
-            a.visited = .Some((.In { tab, msg: done }, .In { tab, msg: lost }))
-        }
-        .Toast { id, title, body } => a.toasts.push(SystemToast { id, title, body })
-        .Alert { thread, title } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Direct { thread, title } } })
-        .OpenDirect { thread } => {
-            a.raise = .Some(cn.app.direct.WINDOW)
-            cmds.send(.In { tab: 0, msg: .Direct { msg: .Reveal { thread } } })
-        }
-        .Reveal { tab: target, session } => {
-            let k = a.win_of(target)
-            a.raise = .Some(a.wins[k].id)
-            if a.tab_at(target) is .None { return }
-            a.wins[k].tab = target
-            shown(mut a, k, mut cmds)
-            if session is .Some(_) { perform(mut a, target, area, .OpenSession { tab: target, session: session.clone() }, mut cmds) }
-        }
-        .Admit { generation } => a.cx.generation = generation
-        .PickExtension => a.pick = .Some(tab)
-        .FloatPanel { id } => {
-            let win = a.fresh()
-            a.wins.push(Win { id: win, float: .Some((tab, id)) })
-        }
-        .DockPanel { id } => a.wins.retain { w => !(w.float is .Some(f) && f.0 == tab && f.1 == id) }
-        .OpenConversation { directory, session } => {
-            // From Settings, the conversation is of the project it was opened from.
-            if area == .Settings {
-                perform(mut a, a.opener, .Shell, .Reveal { tab: a.opener, session: .Some(session) }, mut cmds)
-                return
-            }
-            // ponytail: the folder itself or one above it; a worktree elsewhere needs the server's ownership.
-            // The same folder on another server is another project.
-            let server: str = if a.tab_at(tab) is .Some(i) { a.tabs[i].project.server.clone() } else { "" }
-            let .Some(i) = a.tabs.find_index { t => t.project.server == server && (directory == t.project.path || directory.starts_with("${t.project.path}/") || directory.starts_with("${t.project.path}\\")) } else { return }
-            let target = a.tabs[i].project.tab
-            if a.win_at(a.tabs[i].project.win) is .Some(k) { a.wins[k].tab = target }
-            cmds.send(.In { tab: 0, msg: .Direct { msg: .Close } })
-            perform(mut a, target, area, .OpenSession { tab: target, session: .Some(session) }, mut cmds)
-        }
-        .Prefill { text } => if a.tab_at(tab) is .Some(i) { tell_one(mut a, i, .Prefill { text }, mut cmds) }
-        .SetLink { link, backend, server, identity } => {
-            let was = a.link_of(server) == .Online
-            if server.is_empty() {
-                a.cx.link = link
-                a.cx.backend = backend
-            } else if a.away.find_index({ s => s.server == server }) is .Some(i) {
-                a.away[i].link = link
-                if backend is .Some(b) { a.away[i].backend = b }
-                if !identity.is_empty() { a.away[i].identity = identity }
-            } else {
-                let .Some(b) = backend else { return }
-                a.away.push(Away { server: server.clone(), backend: b, link, identity })
-            }
-            for i in 0..a.tabs.len() {
-                if a.tabs[i].project.server != server { continue }
-                let backend: Option<cn.client.Backend> = if a.tabs[i].project.away { .None } else { a.backend_of(server, a.tabs[i].project.workspace) }
-                a.tabs[i].project.backend = backend
-            }
-            let is = a.link_of(server) == .Online
-            if was != is { tell_on(mut a, .Some(server), if is { .Online } else { .Offline }, mut cmds) }
-        }
-        .Meet { server, projects } => a.meet(server, projects, mut cmds)
-        .Attach { tab: target, opened, why, again, opencode } => if a.tab_at(target) is .Some(i) {
-            if opened is .Some(o) { a.attach(i, o.workspace, o.name, o.path, mut cmds) } else {
-                a.tabs[i].project.opening = false
-                a.tabs[i].project.why = why.clone()
-                a.tabs[i].project.opencode = opencode
-                if again { cmds.after(std.time.millis(REOPEN_MS), .Reopen { tab: target }) }
-            }
-        }
-        .Trim => trim(mut a)
-        .Announce { event, server } => tell_on(mut a, .Some(server), event, mut cmds)
-        .PatchAppearance { patch } => {
-            let body = std.json.object()
-            body.push("appearancePreferences", patch)
-            cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .State, patch: body.finish() } } } })
-        }
-        .PreviewAppearance { appearance } => {
-            a.preview = appearance
-            restyle(mut a)
-        }
-        .SetRelease { release } => a.cx.release = move release
-        .Restart { prepared } => {
-            a.install = .Some(move prepared)
-            cmds.quit()
-        }
-        .PatchState { patch } => cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .State, patch } } } })
-        .SetState { state } => a.cx.ui_state = state
-        .SetPrefs { prefs } => {
-            a.cx.prefs = prefs
-            restyle(mut a)
-            tell(mut a, .Prefs, mut cmds)
-        }
-        .SetAppearance { appearance } => {
-            a.cx.appearance = appearance
-            restyle(mut a)
-        }
     }
 }
