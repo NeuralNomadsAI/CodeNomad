@@ -64,6 +64,16 @@ test "an interruption shows until its session is opened, and does not come back 
     assert status(r, "ses_a") == .Quiet
 }
 
+test "Escape leaves a deletion to be answered, and deleting the open session goes to the next row" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    r.tell(tab, .Status { msg: .Sessions { msg: .AskDelete { id: "ses_a", title: "First", favorite: false } } })
+    r.key(.Escape, ui.Mods {})
+    r.click(cn.app.testing.popup(0, "status").child("sessions").child("dialog").child("footer").child("delete"))
+    assert r.tab().project.session == .Some("ses_b")
+}
+
 test "a long list draws only what is near the screen, and follows the scroll" {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     let many: Vec<cn.app.state.Session> = []

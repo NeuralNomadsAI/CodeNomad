@@ -84,7 +84,7 @@ pub fn blocks(p: cn.app.Project, id: str) -> bool {
 
 /// Hides what is confirmed and leaves the conversation on screen when it goes.
 priv fn State.take(mut s: State, p: cn.app.Project, id: str, mut fx: cn.app.Fx<Msg, Job>) {
-    if p.session is .Some(open) && p.data.sessions.above(open).contains(id) { fx.act(.OpenSession { tab: p.tab, session: .None }) }
+    if p.session is .Some(open) && p.data.sessions.above(open).contains(id) { fx.act(.Tell { msg: .Sidebar { msg: .Leave } }) }
     let _ = s.pending.insert(id.clone())
     let children = Set.new<str>()
     for child in p.data.sessions.under(id) { if child != id { let _ = children.insert(child.clone()) } }
@@ -117,14 +117,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .AskDelete { id, title, favorite } => if !s.deleting(id) && !blocks(p, id) {
             s.asking = .Delete { id, title, favorite }
-            fx.popup("delete-session", .Dialog)
+            fx.popup("delete-session", .Alert)
         }
         .AskDeleteMany { targets, favorite } => {
             let free: Vec<Target> = []
             for t in targets { if !s.deleting(t.id) && !blocks(p, t.id) { free.push(t.clone()) } }
             if !free.is_empty() {
                 s.asking = .DeleteMany { targets: free, favorite }
-                fx.popup("delete-session", .Dialog)
+                fx.popup("delete-session", .Alert)
             }
         }
         .Archive { id, archived } => fx.run(.Archive { id, archived })
@@ -144,7 +144,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.asking = .Rename { id, title, name, saving, error }
                 return
             }
-            fx.run(.Rename { id: id.clone(), title: name.value.clone() })
+            fx.run(.Rename { id: id.clone(), title: name.value.trim().clone() })
             s.asking = .Rename { id, title, name, saving: true, error: "" }
         }
         .Renamed { id: of, ok } => {

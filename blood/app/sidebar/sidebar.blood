@@ -50,6 +50,8 @@ pub enum Msg {
     Rename
     Archive
     Delete
+    /// The open session is being deleted.
+    Leave
     /// This session's state was seen.
     Clear { id: str }
     /// Every session under the one of the menu was seen.
@@ -84,7 +86,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .CopyId => {
             fx.act(.ClosePopup)
             fx.act(.CopyText { text: s.menu.clone() })
+            fx.act(.Notify { text: cx.theme.tr("sessionList.copyId.success").to_owned() })
         }
+        .Leave => s.leave(p, mut fx)
         .Reload => {
             fx.act(.ClosePopup)
             fx.act(.Tell { msg: .State { msg: .Reload } })
@@ -365,7 +369,17 @@ priv fn star(s: State, t: cn.theme.Theme, id: str, favorite: bool, mut v: ui.Vie
     cn.theme.icon_button(mut v, t, "star", t.tr(if favorite { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }), if favorite { .StarFilled } else { .Star }, look, .Tools { msg: .Favorite { id: id.clone() } })
 }
 
-priv fn item(cx: cn.app.Cx, label: str, glyph: cn.theme.Icon) -> cn.theme.MenuItem { cn.theme.MenuItem { label: cx.theme.tr(label).to_owned(), icon: .Some(glyph) } }
+priv fn item(cx: cn.app.Cx, label: str, glyph: cn.theme.Icon, off: bool = false) -> cn.theme.MenuItem { cn.theme.MenuItem { label: cx.theme.tr(label).to_owned(), icon: .Some(glyph), disabled: off } }
+
+/// The conversation on screen is going: to the row after it which stays, else the one before.
+priv fn State.leave(s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(open) = p.session else { return }
+    let at = s.lines.find_index({ l => l.id == open }) ?? 0
+    let next: Option<str> = .None
+    for i in at..s.lines.len() { if next is .None && !p.deleting.contains(s.lines[i].id) { next = .Some(s.lines[i].id.clone()) } }
+    for i in 0..at { if next is .None && !p.deleting.contains(s.lines[at - 1 - i].id) { next = .Some(s.lines[at - 1 - i].id.clone()) } }
+    fx.act(.OpenSession { tab: p.tab, session: next })
+}
 
 pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
     if name != "session" { return choices(s, cx, p, name, mut v) }
@@ -385,7 +399,7 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
         let keep = if archived(s, p) { item(cx, "sessionList.actions.restore.title", .ArchiveRestore) } else { item(cx, "sessionList.actions.archive.title", .Archive) }
         cn.theme.menu_item(mut v, t, "archive", keep, false, .Archive)
         // Not the conversation at work on screen, nor one above it.
-        if !cn.app.status.sessions.blocks(p, s.menu) { cn.theme.menu_item(mut v, t, "delete", item(cx, "sessionList.actions.delete.title", .Trash), false, .Delete) }
+        cn.theme.menu_item(mut v, t, "delete", item(cx, "sessionList.actions.delete.title", .Trash, cn.app.status.sessions.blocks(p, s.menu)), false, .Delete)
     }
 }
 
