@@ -314,7 +314,8 @@ fn changed(mut r: cn.app.testing.Rig) {
 priv fn git_sample(mut r: cn.app.testing.Rig) {
     let tab = r.tab().project.tab
     let win = r.app.wins[0].id
-    r.send(.Panel { win, area: .Git })
+    r.send(.Panel { win, area: .Files })
+    r.tell(tab, .Git { msg: .Show { mode: .Changes } })
     r.key(.Escape, ui.Mods {})
     let main = cn.client.git.Worktree { slug: "root", label: .None, directory: "/repo/demo", service_directory: .None, branch: .Some("main"), head: .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), missing: false }
     let trees = cn.client.git.Worktrees { repository: .Git, trees: [main], default_directory: .None, non_removable: Set.new<str>() }
@@ -371,7 +372,7 @@ priv fn find_sample(mut r: cn.app.testing.Rig) {
 
 priv fn diff_sample(mut r: cn.app.testing.Rig) {
     let tab = r.tab().project.tab
-    r.tell(tab, .Git { msg: .Select { id: "unstaged:blood/app/contract.blood", toggle: false, range: false } })
+    r.tell(tab, .Git { msg: .View { id: "unstaged:blood/app/contract.blood" } })
     let before = "pub enum Act {\n    ClosePopup\n    CopyText { text: str }\n}\n"
     let after = "pub enum Act {\n    ClosePopup\n    /// Closes a popup by name.\n    Dismiss { name: str }\n    CopyText { text: str, quiet: bool }\n}\n"
     r.tell(tab, .Git { msg: .Reader { msg: .Content { read: r.tab().git.reader.read, diff: .Text { before, after } } } })
@@ -380,13 +381,13 @@ priv fn diff_sample(mut r: cn.app.testing.Rig) {
 priv fn image_diff_sample(mut r: cn.app.testing.Rig) {
     let tab = r.tab().project.tab
     r.tell(tab, .Git { msg: .Draft { text: "feat(blood): port the Git panel\n\nThe commit message takes several lines." } })
-    r.tell(tab, .Git { msg: .Select { id: "unstaged:blood/app/contract.blood", toggle: false, range: false } })
+    r.tell(tab, .Git { msg: .View { id: "unstaged:blood/app/contract.blood" } })
     r.tell(tab, .Git { msg: .Reader { msg: .Pictures { read: r.tab().git.reader.read, before: .Some(cn.app.git.Picture.solid("git:before", 200u8)), after: .Some(cn.app.git.Picture.solid("git:after", 90u8)) } } })
 }
 
 priv fn history_sample(mut r: cn.app.testing.Rig) {
     let tab = r.tab().project.tab
-    r.tell(tab, .Git { msg: .Past { on: true } })
+    r.tell(tab, .Git { msg: .Show { mode: .Commits } })
     let commits: Vec<cn.client.git.Commit> = [
         cn.client.git.Commit { id: "37936dfeba11", subject: "feat(blood): port the Git panel, worktree dialogs and the file tree", author: "Demo", date: "2027-01-01T10:00:00Z", refs: "HEAD -> dev" }
         cn.client.git.Commit { id: "54f653b11522", subject: "feat(blood): prove who owns a folder of a repository", author: "Demo", date: "2026-12-31T18:00:00Z", refs: "" }

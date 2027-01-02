@@ -339,6 +339,8 @@ priv fn decode_win(v: std.json.Value) -> SavedWin {
     w.wanted = [cn.client.bool_at(v, "left") ?? true, cn.client.bool_at(v, "right") ?? true]
     let panel = cn.client.value.text(v, "panel")
     for a in PANELS { if panel_name(a) == panel { w.panel = a } }
+    // Git was a tab of its own: it is inside Files.
+    if panel == "instanceShell.rightPanel.tabs.gitChanges" { w.panel = .Files }
     let at = cn.client.u64_at(v, "at") ?? 0
     w.at = MAX_TABS
     if v.get_view("tabs") is .Some(.List { items }) {

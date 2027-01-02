@@ -332,8 +332,11 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
                 .Chat => v.scope("chat", { (move m: cn.app.chat.Msg) -> Msg => .In { tab, msg: .Chat { msg: m } } }) { mut v => cn.app.chat.draw(t.chat, cx, t.project, mut v) }
                 .Composer => v.scope("composer", { (move m: cn.app.composer.Msg) -> Msg => .In { tab, msg: .Composer { msg: m } } }) { mut v => cn.app.composer.draw(t.composer, cx, t.project, mut v) }
                 .Timeline => v.scope("timeline", { (move m: cn.app.timeline.Msg) -> Msg => .In { tab, msg: .Timeline { msg: m } } }) { mut v => cn.app.timeline.draw(t.timeline, cx, t.project, mut v) }
-                .Files => v.scope("files", { (move m: cn.app.files.Msg) -> Msg => .In { tab, msg: .Files { msg: m } } }) { mut v => cn.app.files.draw(t.files, cx, t.project, mut v) }
-                .Git => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.draw(t.git, cx, t.project, mut v) }
+                // Git draws the checkout, and its changes or commits; the tree of the workspace goes under it.
+                .Files => v.col("files", ui.Box.fill()) { mut v =>
+                    v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.draw(t.git, cx, t.project, mut v) }
+                    if t.git.mode == .Workspace { v.scope("tree", { (move m: cn.app.files.Msg) -> Msg => .In { tab, msg: .Files { msg: m } } }) { mut v => cn.app.files.draw(t.files, cx, t.project, mut v) } }
+                }
                 .Missions => v.scope("missions", { (move m: cn.app.missions.Msg) -> Msg => .In { tab, msg: .Missions { msg: m } } }) { mut v => cn.app.missions.draw(t.missions, cx, t.project, mut v) }
                 .Preview => v.scope("preview", { (move m: cn.app.preview.Msg) -> Msg => .In { tab, msg: .Preview { msg: m } } }) { mut v => cn.app.preview.draw(t.preview, cx, t.project, mut v) }
                 .Panels => v.scope("panels", { (move m: cn.app.panels.Msg) -> Msg => .In { tab, msg: .Panels { msg: m } } }) { mut v => cn.app.panels.draw(t.panels, cx, t.project, mut v) }

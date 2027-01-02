@@ -1,7 +1,11 @@
-/// The Git panel: the changes of one checkout, staging, discarding, committing, its history.
+/// Git in the Files panel: the checkout on screen, its changes, staging, discarding, committing, its history.
 namespace cn.app.git
 
 pub const READY: bool = true
+
+/// What the Files panel shows of the checkout.
+@derive(Copy, Eq, Show)
+pub enum Mode { Workspace, Changes, Commits }
 
 /// Passive refreshes after the first are this far apart.
 priv const COOL_MS: i64 = 5000
@@ -78,8 +82,7 @@ pub struct State {
     /// The row whose menu is open.
     pub menu: str = ""
     pub dialogs: cn.app.git.Dialogs = cn.app.git.Dialogs {}
-    /// The history is on screen rather than the changes.
-    pub past: bool = false
+    pub mode: Mode = .Workspace
     pub history: cn.app.git.History = cn.app.git.History {}
     pub reader: cn.app.git.Reader = cn.app.git.Reader {}
 }
@@ -94,6 +97,9 @@ pub enum Msg {
     /// A wait after a file change is over.
     Due
     Select { id: str, toggle: bool, range: bool }
+    /// Opens or closes the row's diff.
+    View { id: str }
+    Fold { section: cn.client.git.Section }
     ClearBulk
     More { section: cn.client.git.Section }
     /// Stages or unstages the row, with the selection it is part of.
@@ -119,7 +125,7 @@ pub enum Msg {
     Menu { id: str, at: ui.Id }
     CopyPath
     Dialog { msg: cn.app.git.DialogMsg }
-    Past { on: bool }
+    Show { mode: Mode }
     History { msg: cn.app.git.HistoryMsg }
     Reader { msg: cn.app.git.ReaderMsg }
 }
@@ -239,6 +245,19 @@ fn State.switch(mut s: State, cx: cn.app.Cx, slug: str, mut fx: cn.app.Fx<Msg, J
     s.checked = false
     s.status_read += 1
     s.read_status(cx, mut fx)
+    s.point_files(mut fx)
+}
+
+/// The tree lists the checkout on screen: the conversation's own folder when that is its checkout.
+fn State.point_files(s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let directory: str = if s.slug == s.session_slug && !s.session_directory.is_empty() {
+        s.session_directory.clone()
+    } else if s.tree() is .Some(tree) {
+        tree.directory.clone()
+    } else {
+        return
+    }
+    fx.act(.Tell { msg: .Files { msg: .SessionAt { directory } } })
 }
 
 /// The checkout holding the conversation's directory.
@@ -261,6 +280,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Refresh => {
             s.read_trees(true, mut fx)
             s.invalidate(cx, mut fx)
+            if s.mode == .Workspace { fx.act(.Tell { msg: .Files { msg: .Refresh } }) }
         }
         .Trees { read, trees } => if read == s.trees_read {
             s.trees_loading = false
@@ -275,12 +295,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             let same = if before is .Some(a) && s.tree() is .Some(b) { a.directory == b.directory && a.head == b.head } else { false }
             if !same || !s.changes.loaded { s.invalidate(cx, mut fx) }
-            if !same && (s.past || s.history.loaded) { s.read_history(mut fx) }
+            if !same && (s.mode == .Commits || s.history.loaded) { s.read_history(mut fx) }
         }
         .SessionAt { directory } => {
             fx.act(.Tell { msg: .Files { msg: .SessionAt { directory: directory.clone() } } })
             s.session_directory = directory
             s.follow_session(cx, mut fx)
+            // A half-written message keeps another checkout on screen.
+            if s.slug != s.session_slug { s.point_files(mut fx) }
         }
         .Status { read, status } => if read == s.status_read {
             s.reading = false
@@ -335,10 +357,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.cooling = false
             }
         }
-        .Select { id, toggle, range } => {
-            s.changes.select(id, toggle, range)
-            // A plain click also reads the file.
-            if !toggle && !range && s.changes.find(id) is .Some(i) {
+        .Select { id, toggle, range } => s.changes.select(id, toggle, range)
+        .Fold { section } => {
+            let i = cn.app.git.index_of(section)
+            s.changes.folded[i] = !s.changes.folded[i]
+        }
+        .View { id } => {
+            if s.changes.find(id) is .Some(i) {
                 let row: view cn.app.git.Row = s.changes.rows[i]
                 let original: Option<str> = if row.original is .Some(o) { .Some(o.clone()) } else { .None }
                 let target = cn.app.git.Preview { source: .Local { section: row.section }, path: row.path.clone(), original }
@@ -348,6 +373,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .ClearBulk => { let _ = s.changes.clear_bulk() }
         .More { section } => { let _ = s.changes.show_more(section) }
         .Stage { id } => {
+            fx.act(.Dismiss { name: "row" })
             if !s.can_change_index(p) { return }
             let rows = s.changes.targets(id)
             if rows.is_empty() { return }
@@ -356,6 +382,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.write(.Move { from, paths, revision: s.changes.revision }, mut fx)
         }
         .AskDiscard { id } => {
+            fx.act(.Dismiss { name: "row" })
             if !s.can_use_checked_index(p) { return }
             s.discard = s.changes.discard_of(id, s.epoch)
             if s.discard is .None { return }
@@ -423,9 +450,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.changes.find(s.menu) is .Some(i) { fx.act(.CopyText { text: s.changes.rows[i].path.clone() }) }
         }
         .Dialog { msg } => cn.app.git.dialog_update(mut s, cx, p, move msg, mut fx)
-        .Past { on } => {
-            s.past = on
-            if on && !s.history.loaded && s.history.reading == 0 { s.read_history(mut fx) }
+        .Show { mode } => {
+            s.mode = mode
+            if mode == .Commits && !s.history.loaded && s.history.reading == 0 { s.read_history(mut fx) }
+            // The list kept while the files were on screen may be old.
+            if mode == .Changes && s.online {
+                s.read_trees(false, mut fx)
+                s.invalidate(cx, mut fx)
+            }
         }
         .History { msg } => cn.app.git.history_update(mut s, move msg, mut fx)
         .Reader { msg } => {
@@ -473,11 +505,11 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             }
             if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
         }
-        .Shown { area: .Git } => {
+        .Shown { area: .Files } => {
             s.wanted = true
             if s.online {
                 s.read_trees(false, mut fx)
-                s.invalidate(cx, mut fx)
+                if s.mode != .Workspace { s.invalidate(cx, mut fx) }
             }
         }
         .Offline => {

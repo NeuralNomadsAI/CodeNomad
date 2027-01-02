@@ -2,7 +2,7 @@
 namespace cn.app
 
 /// The right panel's tabs, in their first order.
-const PANELS: [Area; 4] = [.Status, .Files, .Git, .Missions]
+const PANELS: [Area; 3] = [.Status, .Files, .Missions]
 
 /// The column of the conversation: `chat`, `dock` and `prompt` are in it, and the timeline's `rail` beside it.
 pub fn centre_id() -> ui.Id { talk_id().child("centre") }
@@ -162,7 +162,6 @@ fn panel_areas() -> Vec<Area> {
 fn panel_name(area: Area) -> str {
     match area {
         .Files => "instanceShell.rightPanel.tabs.files"
-        .Git => "instanceShell.rightPanel.tabs.gitChanges"
         .Missions => "instanceShell.rightPanel.tabs.missions"
         _ => "instanceShell.rightPanel.tabs.status"
     }

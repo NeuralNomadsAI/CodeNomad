@@ -46,11 +46,11 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let c = t.c
     let l = look(cx, mut v)
     v.col("panel", ui.Box.fill()) { mut v =>
-        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             let hint = t.tr("files.contentSearch.placeholder")
             cn.theme.text_field(mut v, t, "search", hint, hint, s.query, cn.theme.FieldLook {}, { move text => .Query { text: text.clone() } })
             v.on_key(.Enter, ui.Mods {}, .Search)
-            cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, cn.theme.IconButtonLook { side: t.target(26.0) }, .Refresh)
+            cn.theme.icon_button(mut v, t, "find", hint, .Search, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON) }, .Search)
         }
         if s.finds() {
             hits(s, cx, l, mut v)
@@ -64,11 +64,19 @@ priv fn tree(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
     let h = t.target(ROW_H)
-    rows(s, s.tree.lines.len(), h, mut v) { i, mut v =>
-        let line: view cn.app.files.Line = s.tree.lines[i]
+    // The first row is the folder itself.
+    rows(s, s.tree.lines.len() + 1, h, mut v) { i, mut v =>
+        if i == 0 {
+            v.row("folder", ui.Box { h: .Fixed(h), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                cn.theme.icon(mut v, "icon", .FolderOpen, cn.theme.ICON, c.text_secondary)
+                cn.theme.cut_label(mut v, "name", cn.app.files.folder_name(s.directory), .Button, c.text_primary)
+            }
+            return
+        }
+        let line: view cn.app.files.Line = s.tree.lines[i - 1]
         let on = line.path == s.selected
         let st = v.style(ui.Style { bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(if on { c.session_active } else { c.surface_hover }) })
-        let indent = 8.0 + line.depth.to_f32() * 14.0
+        let indent = 24.0 + line.depth.to_f32() * 14.0
         let key: str = if line.kind == .Loading || line.kind == .Failed { "state:${line.path}" } else { line.path.clone() }
         v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
             match line.kind {

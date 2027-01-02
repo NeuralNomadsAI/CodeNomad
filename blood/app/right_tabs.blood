@@ -12,7 +12,6 @@ pub struct RightTabs {
 priv fn tab_id(area: Area) -> str {
     match area {
         .Files => "files"
-        .Git => "git"
         .Missions => "missions"
         _ => "status"
     }
@@ -61,14 +60,25 @@ fn RightTabs.show(mut l: RightTabs, id: str, on: bool) {
 }
 fn RightTabs.reset(mut l: RightTabs) {
     l.order.clear()
-    l.hidden.clear()
+    l.hidden = ["git"]
     l.unsaved = true
+}
+
+/// Git, once a tab, is inside Files: a file that hid Files and not Git gets Files back. `git` among
+/// the hidden tabs says this was done.
+fn RightTabs.absorb_git(mut l: RightTabs) {
+    if l.hidden.contains("git") { return }
+    let back = l.hidden.contains("files")
+    l.hidden.retain { x => x != "files" }
+    l.hidden.push("git")
+    if back { l.unsaved = true }
 }
 
 pub fn RightTabs.load(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
     let saved = cn.app.status.saved_layout()
     l.order = cn.app.status.strings(saved, "tabOrder")
     l.hidden = cn.app.status.strings(saved, "hiddenTabIds")
+    l.absorb_git()
 }
 
 /// Writes a change. A file that cannot be written is tried again at the next one.

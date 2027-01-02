@@ -15,6 +15,13 @@ pub enum Kind { Folder, Open, File, Loading, Failed }
 
 pub struct Line { pub path: str, pub name: str, pub depth: u64, pub kind: Kind }
 
+/// The last name of a folder's path, written either way.
+pub fn folder_name(path: str) -> str {
+    let out: str = path.clone()
+    for part in path.replace("\\", "/").split("/") { if !part.is_empty() { out = part.clone() } }
+    out
+}
+
 pub fn parent_of(path: str) -> str {
     let at = path.rfind("/") ?? return "."
     path[0..at].clone()

@@ -4,7 +4,7 @@ namespace cn.app.files
 pub const READY: bool = true
 
 /// The height of a tree row; a search hit takes two.
-pub const ROW_H: f32 = 24.0
+pub const ROW_H: f32 = 30.0
 /// Hits one search asks for.
 priv const HITS: u64 = 200
 

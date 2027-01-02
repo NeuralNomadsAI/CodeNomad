@@ -54,29 +54,32 @@ pub fn catch_up(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) ne
     if stale { lay(mut s.message) }
 }
 
-/// Lays the field out for a panel of this width. Says whether to draw again.
-pub fn arrange_message(mut s: State, host: u64, panel: f32) -> bool needs { ui.WindowHost } {
+/// Lays the field out for the room it has. Says whether to draw again.
+pub fn arrange_message(mut s: State, host: u64, width: f32) -> bool needs { ui.WindowHost } {
     let first = s.message.fonts is .None || s.message.host != host
     if first {
         s.message.host = host
         s.message.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
     }
-    // The box's padding and the field's borders.
-    let width = panel - 26.0
     if !follow(mut s.message, s.draft) && !first && s.message.input.width == width { return false }
     s.message.input.width = width
     lay(mut s.message)
     true
 }
 
-fn message_field(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+/// The message and, inside the same frame, the button `submit` draws at its end.
+fn message_field(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, submit: |mut ui.View<Msg>| -> ()) {
     let t: view cn.theme.Theme = cx.theme
     let hint: view str = t.tr("instanceShell.gitChanges.commit.placeholder")
     let edge = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(if s.message.input.focused { t.c.accent } else { t.c.border_base }) })
-    v.col("message", ui.Box { style: edge, h: .Hug, min_h: t.target(cn.theme.CONTROL_H), pad: ui.Insets.all(1.0) }) { mut v =>
-        if s.message.fonts is .Some(f) {
-            s.message.input.draw(mut v, "field", hint, hint, f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("message", ui.Box { style: edge, h: .Hug, min_h: t.target(cn.theme.CONTROL_H), gap: 8.0, align: .End, pad: ui.Insets { left: 1.0, top: 1.0, right: 6.0, bottom: 1.0 } }) { mut v =>
+        v.col("text", ui.Box { w: .Fill, h: .Hug, style: clip }) { mut v =>
+            if s.message.fonts is .Some(f) {
+                s.message.input.draw(mut v, "field", hint, hint, f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+            }
         }
+        v.col("submit", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(0.0, 5.0) }) { mut v => submit(mut v) }
     }
 }
 

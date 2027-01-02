@@ -255,7 +255,7 @@ test "a dragged tab of the right panel keeps its place, and the names of other a
     r.app.right_tabs.order = ["files", "acme.notes", "status"]
     r.send(.PanelStrip { win, e: .Move { from: 0, to: 2 } })
     let all = r.app.right_tabs.order.clone()
-    assert all.len() == 5 && all[2] == "files" && all.contains("acme.notes")
+    assert all.len() == 4 && all[2] == "files" && all.contains("acme.notes")
     r.send(.PanelStrip { win, e: .Pick { at: 2, keys: false } })
     assert r.app.wins[0].panel == .Files
 }

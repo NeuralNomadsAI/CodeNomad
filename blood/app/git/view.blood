@@ -4,7 +4,7 @@ namespace cn.app.git
 const DIALOG_W: f32 = 420.0
 
 /// The looks of one draw.
-struct Look { title: ui.StyleId, text: ui.StyleId, muted: ui.StyleId, note: ui.StyleId, bad: ui.StyleId, plus: ui.StyleId, minus: ui.StyleId }
+struct Look { title: ui.StyleId, text: ui.StyleId, muted: ui.StyleId, note: ui.StyleId, bad: ui.StyleId, kind: ui.StyleId, plus: ui.StyleId, minus: ui.StyleId }
 
 priv fn line(color: ui.Color, role: cn.theme.Role) -> ui.Style { ui.Style { font: cn.theme.font(role), color: .Some(color) } }
 
@@ -16,6 +16,7 @@ priv fn look(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Look {
         muted: v.style(line(c.text_muted, .Small))
         note: v.style(ui.Style { pad: ui.Insets.all(12.0), ..line(c.text_muted, .Small) })
         bad: v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0), ..line(c.error, .Small) })
+        kind: v.style(line(c.text_muted, .MonoSmall))
         plus: v.style(line(c.success, .MonoSmall))
         minus: v.style(line(c.error, .MonoSmall))
     }
@@ -41,52 +42,79 @@ priv fn item(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: str, icon: Opt
     cn.theme.menu_item(mut v, cx.theme, key, cn.theme.MenuItem { label: label.clone(), icon, checked }, false, move msg)
 }
 
-fn name_of(path: str) -> str {
-    let end = path.rfind("/") ?? return path.clone()
-    path[end + 1..].clone()
+/// A checkout in the list of them: its folder, then its branch where there is a repository.
+fn State.choice(s: State, t: cn.theme.Theme, tree: cn.client.git.Worktree) -> str {
+    let folder = cn.app.files.folder_name(tree.directory)
+    if s.repository() != .Git { return folder }
+    "$folder · ${tree.branch ?? t.tr("gitPanel.detached").to_owned()}"
 }
 
-/// What tells two files of the same name apart: the folder of `path`, empty at the root.
-fn folder_of(path: str) -> str {
-    let end = path.rfind("/") ?? return ""
-    path[..end].clone()
+/// The field of the commit message, whose width the application measures; `side` is the right panel's node.
+pub fn message_id(side: ui.Id) -> ui.Id {
+    side.child("files").child("git").child("panel").child("list").child("staged").child("commit").child("message").child("text")
 }
 
+/// The top of the Files panel, and under it the changes or the commits. The tree of the workspace is
+/// drawn by the files area, below.
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
-    let t: view cn.theme.Theme = cx.theme
     let l = look(cx, mut v)
-    v.col("panel", ui.Box.fill()) { mut v =>
-        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-            let tree = s.tree()
-            let label: str = if tree is .Some(at) {
-                if at.branch is .Some(b) && b != label(at) { "${label(at)} · $b" } else { label(at) }
+    v.col("panel", if s.mode == .Workspace { ui.Box { h: .Hug } } else { ui.Box.fill() }) { mut v =>
+        context(s, cx, l, mut v)
+        cn.theme.divider(mut v, cx.theme, "under-context")
+        tools(s, cx, l, mut v)
+        cn.theme.divider(mut v, cx.theme, "under-tools")
+        if s.mode != .Workspace { body(s, cx, p, l, mut v) }
+    }
+}
+
+/// The checkout on screen.
+priv fn context(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let tree = s.tree()
+    v.col("context", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("branch", ui.Box { h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            cn.theme.icon(mut v, "icon", .GitBranch, cn.theme.ICON, t.c.text_secondary)
+            let branch: str = if tree is .Some(at) {
+                if s.repository() != .Git { cn.app.files.folder_name(at.directory) } else { at.branch ?? t.tr("gitPanel.detached").to_owned() }
             } else {
-                t.tr("gitPanel.worktree").to_owned()
+                ""
             }
-            let at = v.scope_id().child("tree")
-            cn.theme.button(mut v, t, "tree", label, cn.theme.ButtonLook { size: t.sized(.Regular), icon: .Some(.GitBranch), trailing: .Some(.ChevronDown), disabled: s.inventory is .None }, .Browse { at })
-            v.spacer("gap", .Fill, .Fixed(1.0))
+            cn.theme.cut_label(mut v, "name", branch, .BodySemibold, t.c.text_primary)
             glyph(cx, mut v, "refresh", .RefreshCw, t.tr("instanceShell.rightPanel.actions.refresh"), s.online, .Refresh)
         }
+        let value: str = if tree is .Some(at) { s.choice(t, at) } else { "" }
+        let at = v.scope_id().child("tree")
+        cn.theme.picker(mut v, t, "tree", t.tr("gitPanel.worktree"), value, t.tr("gitPanel.worktree"), cn.theme.SelectLook { disabled: s.inventory is .None }, false, .Browse { at })
         if s.trees_failed is .Some(why) { v.text("trees-failed", why.text(cx.theme), l.bad) }
-        match s.repository() {
-            .NoGit => v.text("no-git", t.tr("filesPanel.gitInit.gitRequired"), l.note)
-            .Uninitialized => {
-                v.text("not-repository", t.tr("filesPanel.gitInit.notRepository"), l.note)
-                if s.error is .Some(why) { v.text("error", why.text(cx.theme), l.bad) }
-                v.row("init-row", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                    button(cx, mut v, "init", t.tr(if s.busy { "filesPanel.gitInit.pending" } else { "filesPanel.gitInit.action" }), true, s.online && !s.busy, .Init)
-                }
-            }
-            .Unknown => if s.trees_failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
-            .Git => {
-                v.row("modes", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(12.0, 2.0) }) { mut v =>
-                    button(cx, mut v, "changes", t.tr("gitPanel.changes"), !s.past, true, .Past { on: false })
-                    button(cx, mut v, "history", t.tr("filesPanel.commits"), s.past, true, .Past { on: true })
-                }
-                if s.past { history_view(s, cx, l, mut v) } else { changes(s, cx, p, l, mut v) }
+    }
+}
+
+/// What of the checkout is shown.
+priv fn tools(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    v.col("tools", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        let labels: Vec<str> = [t.tr("filesPanel.workspace").to_owned(), t.tr("gitPanel.changes").to_owned(), t.tr("filesPanel.commits").to_owned()]
+        let chosen: u64 = match s.mode { .Workspace => 0, .Changes => 1, .Commits => 2 }
+        cn.theme.segmented(mut v, t, "modes", t.tr("instanceShell.rightPanel.tabs.files"), labels.view_of(), chosen) { i =>
+            .Show { mode: if i == 0 { Mode.Workspace } else if i == 1 { Mode.Changes } else { Mode.Commits } }
+        }
+        if s.mode == .Changes && s.changes.loaded { v.text_box("count", t.count("gitPanel.files", s.changes.count), .Fill, .Hug, l.muted) }
+    }
+}
+
+priv fn body(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    match s.repository() {
+        .NoGit => v.text("no-git", t.tr("filesPanel.gitInit.gitRequired"), l.note)
+        .Uninitialized => {
+            v.text("not-repository", t.tr("filesPanel.gitInit.notRepository"), l.note)
+            if s.error is .Some(why) { v.text("error", why.text(cx.theme), l.bad) }
+            v.row("init-row", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                button(cx, mut v, "init", t.tr(if s.busy { "filesPanel.gitInit.pending" } else { "filesPanel.gitInit.action" }), true, s.online && !s.busy, .Init)
             }
         }
+        .Unknown => if s.trees_failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+        .Git => if s.mode == .Commits { history_view(s, cx, l, mut v) } else { changes(s, cx, p, l, mut v) }
     }
 }
 
@@ -105,6 +133,7 @@ priv fn changes(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.V
     }
     v.scroll("list", ui.Box { h: .Fill }) { mut v =>
         section(s, cx, p, l, .Staged, mut v)
+        cn.theme.divider(mut v, cx.theme, "between")
         section(s, cx, p, l, .Unstaged, mut v)
     }
 }
@@ -114,24 +143,28 @@ priv fn section(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, section: cn
     let c: view cn.app.git.Changes = s.changes
     let staged = section == .Staged
     let count = c.section_len(section)
+    let open = !c.folded[cn.app.git.index_of(section)]
     v.col(section.key(), ui.Box { h: .Hug }) { mut v =>
-        v.row("head", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            v.text_box("name", t.tr(if staged { "instanceShell.gitChanges.sections.staged" } else { "instanceShell.gitChanges.sections.unstaged" }), .Fill, .Hug, l.title)
-            v.text_box("count", "$count", .Hug, .Hug, l.muted)
-        }
-        if staged { commit_box(s, cx, p, l, mut v) }
+        let name = section_name(t, section)
+        // Capitals only where they can all be made.
+        let title: str = if name.is_ascii() { std.text.ascii_upper_str(name) } else { name }
+        cn.theme.disclosure(mut v, t, "head", title, open, .Fold { section }) { mut v => cn.theme.chip(mut v, t, "count", "$count", .Metadata) }
+        if !open { return }
+        cn.theme.divider(mut v, cx.theme, "under-head")
         let chosen = c.selected(section)
         if !chosen.is_empty() && (chosen.len() > 1 || c.rows[chosen[0]].id == c.current) {
             let id = c.rows[chosen[0]].id.clone()
             let label: str = if chosen.len() > 1 {
                 t.fill(if staged { "instanceShell.gitChanges.actions.unstageSelected" } else { "instanceShell.gitChanges.actions.stageSelected" }, [("count", "${chosen.len()}")])
             } else {
-                "${t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" })} · ${name_of(c.rows[chosen[0]].path)}"
+                "${t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" })} · ${c.rows[chosen[0]].path}"
             }
-            v.row("bulk", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 2.0) }) { mut v =>
-                button(cx, mut v, "act", label, false, s.can_change_index(p), .Stage { id })
+            v.row("bulk", ui.Box { h: .Hug, pad: ui.Insets.all(8.0) }) { mut v =>
+                cn.theme.button(mut v, t, "act", label, cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Regular), muted: true, wide: true, disabled: !s.can_change_index(p) }, .Stage { id })
             }
+            cn.theme.divider(mut v, cx.theme, "under-bulk")
         }
+        if staged { commit_box(s, cx, p, mut v) }
         let shown = c.visible(section)
         for i in shown { row(s, cx, p, l, c.rows[i], mut v) }
         let hidden = count - shown.len()
@@ -150,7 +183,8 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, r: cn.app.git.R
     let on = s.changes.is_selected(r.id)
     let st = v.style(ui.Style { bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(if on { c.session_active } else { c.surface_hover }) })
     let staged = r.section == .Staged
-    v.row(r.id, ui.Box { h: .Fixed(t.target(28.0)), align: .Center, gap: 6.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
+    let read = s.reading_row(r)
+    v.row(r.id, ui.Box { h: .Fixed(t.target(32.0)), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
         let id = r.id.clone()
         v.on_click(.Select { id: id.clone(), toggle: false, range: false })
         v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
@@ -164,22 +198,29 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, r: cn.app.git.R
         }
         v.describe_click_label(r.path)
         let kind: view str = if r.kind == "untracked" { "U" } else if r.kind == "added" { "A" } else if r.kind == "deleted" { "D" } else if r.kind == "renamed" { "R" } else if r.kind == "copied" { "C" } else if r.kind == "unmerged" { "!" } else { "M" }
-        v.text_box("kind", kind, .Fixed(10.0), .Hug, if r.kind == "deleted" || r.kind == "unmerged" { l.minus } else if r.kind == "added" || r.kind == "untracked" { l.plus } else { l.muted })
-        v.text_box("name", name_of(r.path), .Hug, .Fixed { pt: cn.theme.font(.Label).line_height }, l.text)
-        cn.theme.cut_label(mut v, "folder", folder_of(r.path), .Small, c.text_muted)
-        if r.additions > 0 { v.text_box("plus", "+${r.additions}", .Hug, .Hug, l.plus) }
-        if r.deletions > 0 { v.text_box("minus", "-${r.deletions}", .Hug, .Hug, l.minus) }
-        glyph(cx, mut v, "stage", if staged { .Minus } else { .Plus }, "${t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" })} · ${r.path}", s.can_change_index(p), .Stage { id: r.id.clone() })
-        glyph(cx, mut v, "discard", .Undo, "${t.tr("instanceShell.gitChanges.discard.title")} · ${r.path}", s.can_use_checked_index(p), .AskDiscard { id: r.id.clone() })
-        let more = v.scope_id().child("more")
-        glyph(cx, mut v, "more", .MoreHorizontal, t.tr("gitPanel.actions"), true, .Menu { id: r.id.clone(), at: more })
+        v.text_box("kind", kind, .Fixed(14.0), .Hug, l.kind)
+        cn.theme.cut_label(mut v, "name", r.path, .Label, c.text_primary)
+        v.text_box("plus", "+${r.additions}", .Hug, .Hug, l.plus)
+        v.text_box("minus", "−${r.deletions}", .Hug, .Hug, l.minus)
+        cn.theme.row_actions(mut v, t, on || read) { mut v =>
+            cn.theme.icon_button(mut v, t, "view", "${t.tr("filesPanel.viewer")} · ${r.path}", .Eye, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_SMALL_H), on: .Some(read) }, .View { id: r.id.clone() })
+            glyph(cx, mut v, "stage", if staged { .Minus } else { .Plus }, "${t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" })} · ${r.path}", s.can_change_index(p), .Stage { id: r.id.clone() })
+            let more = v.scope_id().child("more")
+            glyph(cx, mut v, "more", .MoreHorizontal, t.tr("gitPanel.actions"), true, .Menu { id: r.id.clone(), at: more })
+        }
     }
 }
 
-priv fn commit_box(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
+/// Whether the row's diff is on screen.
+fn State.reading_row(s: State, r: cn.app.git.Row) -> bool {
+    let .Some(target) = s.reader.target else { return false }
+    let .Local { section } = target.source else { return false }
+    section == r.section && target.path == r.path
+}
+
+priv fn commit_box(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    let c = t.c
-    v.col("commit", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+    v.col("commit", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(8.0) }) { mut v =>
         if s.changes.section_len(.Staged) > 0 || s.amend {
             let replace: str = t.tr("missions.models.replace").to_owned()
             let label: str = if s.amend_target() is .Some(target) {
@@ -191,10 +232,12 @@ priv fn commit_box(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: u
             let on = s.can_change_index(p) && (s.amend || s.amend_target() is .Some(_))
             cn.theme.checkbox(mut v, t, "amend", label, s.amend, cn.theme.ChoiceLook { disabled: !on }, .ToggleAmend)
         }
-        message_field(s, cx, mut v)
-        let key = if s.busy { "instanceShell.gitChanges.commit.submitting" } else if s.amend { "missions.models.replace" } else { "instanceShell.gitChanges.commit.submit" }
-        button(cx, mut v, "submit", t.tr(key), true, s.can_commit(p), .Commit)
+        message_field(s, cx, mut v) { mut v =>
+            let key = if s.busy { "instanceShell.gitChanges.commit.submitting" } else if s.amend { "missions.models.replace" } else { "instanceShell.gitChanges.commit.submit" }
+            cn.theme.button(mut v, t, "submit", t.tr(key), cn.theme.ButtonLook { size: t.sized(.Small), disabled: !s.can_commit(p) }, .Commit)
+        }
     }
+    cn.theme.divider(mut v, cx.theme, "under-commit")
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
@@ -202,11 +245,23 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
     match name[..] {
         "discard" => discard_dialog(s, cx, p, l, mut v)
         "trees" => tree_menu(s, cx, p, l, mut v)
-        "row" => item(cx, mut v, "copy", cx.theme.tr("instanceShell.filesShell.actions.copyPath"), .Some(.Copy), false, .CopyPath)
+        "row" => row_menu(s, cx, p, mut v)
         "create-tree" => create_dialog(s, cx, l, mut v)
         "remove-tree" => remove_dialog(s, cx, l, mut v)
         _ => ()
     }
+}
+
+/// What else can be done with a changed file.
+priv fn row_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(i) = s.changes.find(s.menu) else { return }
+    let r: view cn.app.git.Row = s.changes.rows[i]
+    let staged = r.section == .Staged
+    let stage = t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" }).to_owned()
+    cn.theme.menu_item(mut v, t, "stage", cn.theme.MenuItem { label: stage, icon: .Some(if staged { .Minus } else { .Plus }), disabled: !s.can_change_index(p) }, false, .Stage { id: r.id.clone() })
+    cn.theme.menu_item(mut v, t, "drop", cn.theme.MenuItem { label: t.tr("instanceShell.gitChanges.discard.title").to_owned(), icon: .Some(.Undo), disabled: !s.can_use_checked_index(p) }, false, .AskDiscard { id: r.id.clone() })
+    item(cx, mut v, "copy", t.tr("instanceShell.filesShell.actions.copyPath"), .Some(.Copy), false, .CopyPath)
 }
 
 priv fn section_name(t: cn.theme.Theme, section: cn.client.git.Section) -> str {
@@ -249,7 +304,7 @@ priv fn tree_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui
     v.col("trees", ui.Box { w: .Fixed(300.0), h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
         v.scroll("list", ui.Box { h: .Hug, max_h: 320.0 }) { mut v =>
             for tree in list.trees {
-                let name = label(tree)
+                let name = s.choice(t, tree)
                 v.row(tree.slug, ui.Box { h: .Hug, align: .Center }) { mut v =>
                     v.col("open", ui.Box { w: .Fill }) { mut v =>
                         if tree.missing {

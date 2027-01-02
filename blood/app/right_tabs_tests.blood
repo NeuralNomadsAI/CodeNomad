@@ -14,6 +14,19 @@ test "a tab moves and hides, the others' tabs keep their names and Status stays"
     assert l.shows("status") && !l.shows("pkg.other")
 }
 
+test "Files comes back once to whoever had hidden it and kept the Git tab" {
+    let l = RightTabs { hidden: ["files"] }
+    l.absorb_git()
+    assert l.shows("files")
+    l.show("files", false)
+    l.absorb_git()
+    assert !l.shows("files")
+    // Both tabs hidden: neither comes back.
+    let both = RightTabs { hidden: ["files", "git"] }
+    both.absorb_git()
+    assert !both.shows("files")
+}
+
 test "one page hides tabs and sections of Status, and one button brings all back" {
     let r = cn.app.testing.Rig.new(1400.0, 800.0)
     let win = r.app.wins[0].id

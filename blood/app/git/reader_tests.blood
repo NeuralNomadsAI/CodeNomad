@@ -17,24 +17,27 @@ priv fn content(mut r: cn.app.testing.Rig, before: str, after: str) {
     git(mut r, .Reader { msg: .Content { read, diff: .Text { before: before.clone(), after: after.clone() } } })
 }
 
-test "a clicked change is read where the conversation was, and its diff goes with its row" {
+test "the eye of a change reads it where the conversation was, and its diff goes with its row" {
     let r = loaded()
     r.click(row("unstaged", "src/a.rs"))
+    assert reads(r) == 0 && r.shows(centre("chat"))
+    let eye = row("unstaged", "src/a.rs").child("actions").child("view")
+    r.click(eye)
     assert reads(r) == 1 && r.shows(centre("reader")) && !r.shows(centre("chat"))
     content(mut r, "a\nb\n", "a\nc\n")
     provide { ui.WindowHost } { r.lay() }
     assert r.tab().git.reader.doc.pages.len() == 1
-    r.click(row("unstaged", "src/a.rs"))
+    r.click(eye)
     assert r.tab().git.reader.target is .None && r.shows(centre("chat"))
 
-    r.click(row("unstaged", "src/a.rs"))
+    r.click(eye)
     answer(mut r, [entry("new.txt", "", "untracked")], false)
     assert r.tab().git.reader.target is .None
 }
 
 test "older commits are added below, a commit's file opens its diff, and another checkout starts over" {
     let r = loaded()
-    git(mut r, .Past { on: true })
+    git(mut r, .Show { mode: .Commits })
     let read = r.tab().git.history.reading
     git(mut r, .History { msg: .Page { read, page: cn.client.git.Page { head: .Some("h"), commits: [commit("1111111")], has_more: true }, more: false } })
     git(mut r, .History { msg: .More })

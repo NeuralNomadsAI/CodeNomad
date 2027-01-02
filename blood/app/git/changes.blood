@@ -29,6 +29,7 @@ pub struct Changes {
     anchor: str = ""
     pins: Set<str> = Set.new<str>()
     shown: [u64; 2] = [ROW_LIMIT, ROW_LIMIT]
+    pub folded: [bool; 2] = [false, false]
 }
 
 pub fn row_id(section: cn.client.git.Section, path: str) -> str { "${section.key()}:$path" }

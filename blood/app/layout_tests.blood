@@ -43,7 +43,7 @@ fn busy() -> cn.app.testing.Rig {
     r.app.wins[1].tab = r.app.tabs[3].project.tab
     r.app.wins[1].stands = .Some(cn.webview.Standing { x: -1600, y: 20, width: 1280, height: 800, maximized: true })
     r.app.wins[1].size = .Some(ui.Size { w: 1000.0, h: 700.0 })
-    r.send(.Panel { win: r.app.wins[0].id, area: .Git })
+    r.send(.Panel { win: r.app.wins[0].id, area: .Files })
     r.send(.TogglePanel { win: second, side: .Left })
     r.app.cx.store = .Some(cn.app.platform.storage.Store { dir: "/none" })
     let _ = r.app.moved()

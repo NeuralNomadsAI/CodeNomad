@@ -478,7 +478,7 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     if a.tab_at(a.wins[w].tab) is .Some(i) {
         let list = (if a.wins[w].panels.over == .Some(.Left) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("left").child("sidebar").child("rows")
         if a.tabs[i].sidebar.scrolled(a.cx, scene.scroll_of(list), all.h) { moved = true }
-        let files = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("files").child("panel")
+        let files = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("files").child("tree").child("panel")
         if panel == .Files && a.tabs[i].files.scrolled(a.cx, scene.scroll_of(files.child(if a.tabs[i].files.finds() { "hits" } else { "list" })), all.h) { moved = true }
     }
     moved
@@ -542,7 +542,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
-    if a.wins[w].panel == .Git && scene.rect_of(side.child("git").child("panel")) is .Some(room) {
+    if a.wins[w].panel == .Files && scene.rect_of(cn.app.git.message_id(side)) is .Some(room) {
         if cn.app.git.arrange_message(mut a.tabs[i].git, host, room.w) { out.push(.In { tab, msg: .Git { msg: .Arranged } }) }
     }
     if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {

@@ -376,22 +376,32 @@ pub fn reader_view(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let l = look(cx, mut v)
     let .Some(target) = s.reader.target else { return }
     v.col("reader", ui.Box.fill()) { mut v =>
-        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
-            button(cx, mut v, "back", t.tr("gitPanel.backChat"), false, true, .Reader { msg: .Close })
-            v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                v.text_box("path", target.path, .Fill, .Hug, l.title)
+        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+            v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                cn.theme.cut_label(mut v, "path", target.path, .BodySemibold, c.text_primary)
                 let from: str = match target.source {
                     .Local { section } => section_name(t, section)
                     .Commit { id, subject } => "${id[0..std.num.min(8, id.len())]} · $subject · ${t.tr("gitPanel.parentDiff")}"
                 }
-                v.text_box("source", "${s.label_of(s.slug)} · $from", .Fill, .Hug, l.muted)
+                let checkout: str = if s.slug == "root" { t.tr("sessionList.worktree.workspace").to_owned() } else { s.label_of(s.slug) }
+                cn.theme.cut_label(mut v, "source", "$checkout · $from", .Small, c.text_muted)
             }
+            let side = t.target(cn.theme.ICON_BUTTON)
+            let split = t.tr(if s.reader.split { "instanceShell.diff.switchToUnified" } else { "instanceShell.diff.switchToSplit" })
+            cn.theme.icon_button(mut v, t, "split", split, if s.reader.split { .Columns } else { .Rows }, cn.theme.IconButtonLook { side }, .Reader { msg: .Split })
+            if s.reader.pictures is .None {
+                let full = t.tr(if s.reader.full { "instanceShell.diff.hideUnchanged" } else { "instanceShell.diff.showFull" })
+                cn.theme.icon_button(mut v, t, "full", full, if s.reader.full { .FoldVertical } else { .UnfoldVertical }, cn.theme.IconButtonLook { side, on: .Some(s.reader.full) }, .Reader { msg: .Full })
+                let wrap = t.tr(if s.reader.wrap { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" })
+                cn.theme.icon_button(mut v, t, "wrap", wrap, .WrapText, cn.theme.IconButtonLook { side, on: .Some(s.reader.wrap), disabled: s.reader.split }, .Reader { msg: .Wrap })
+            }
+            cn.theme.close_button(mut v, t, "close", t.tr("gitPanel.backChat"), .Reader { msg: .Close })
         }
-        v.row("options", ui.Box { h: .Hug, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            if s.reader.doc.new_lines() is .Some(_) { button(cx, mut v, "insert", t.tr("instanceShell.gitChanges.actions.insertContext"), false, true, .Reader { msg: .Insert }) }
-            button(cx, mut v, "split", t.tr(if s.reader.split { "instanceShell.diff.switchToUnified" } else { "instanceShell.diff.switchToSplit" }), false, true, .Reader { msg: .Split })
-            button(cx, mut v, "full", t.tr(if s.reader.full { "instanceShell.diff.hideUnchanged" } else { "instanceShell.diff.showFull" }), false, true, .Reader { msg: .Full })
-            button(cx, mut v, "wrap", t.tr(if s.reader.wrap { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), false, !s.reader.split, .Reader { msg: .Wrap })
+        cn.theme.divider(mut v, t, "under-head")
+        if s.reader.doc.new_lines() is .Some(_) {
+            v.row("options", ui.Box { h: .Hug, justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+                button(cx, mut v, "insert", t.tr("instanceShell.gitChanges.actions.insertContext"), false, true, .Reader { msg: .Insert })
+            }
         }
         if s.reader.failed is .Some(why) { v.text("failed", why.text(cx.theme), l.bad) }
         if !s.reader.notice.is_empty() { v.text("notice", t.tr(s.reader.notice), l.note) }

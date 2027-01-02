@@ -39,13 +39,14 @@ priv fn answer(mut r: cn.app.testing.Rig, move rows: Vec<cn.client.git.Status>, 
     git(mut r, .Status { read, status: cn.client.git.StatusInventory { rows, truncated } })
 }
 
-/// The Git panel of a conversation, with the list read.
+/// The changes of a conversation in the Files panel, with the list read.
 priv fn loaded() -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(1200.0, 900.0)
     let tab = r.tab().project.tab
     let win = r.app.wins[0].id
     r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
-    r.send(.Panel { win, area: .Git })
+    r.send(.Panel { win, area: .Files })
+    git(mut r, .Show { mode: .Changes })
     git(mut r, .Trees { read: r.tab().git.trees_read, trees: inventory() })
     answer(mut r, files(), false)
     r.app.work.clear()
@@ -55,6 +56,14 @@ priv fn loaded() -> cn.app.testing.Rig {
 priv fn panel() -> ui.Id { cn.app.testing.at(.Git).child("panel") }
 priv fn row(section: str, path: str) -> ui.Id { panel().child("list").child(section).child("$section:$path") }
 priv fn dialog(name: str) -> ui.Id { cn.app.testing.popup(0, "git").child(name) }
+
+/// Through the menu of `src/a.rs`, as a hand would.
+priv fn ask_discard(mut r: cn.app.testing.Rig) {
+    // Choosing the row shows its buttons, as the pointer over it does.
+    r.click(row("unstaged", "src/a.rs"))
+    r.click(row("unstaged", "src/a.rs").child("actions").child("more"))
+    r.click(dialog("drop"))
+}
 
 priv fn list(items: Vec<str>) -> str {
     let out: str = ""
@@ -88,7 +97,7 @@ test "a discard only runs once confirmed: Cancel, Escape and Enter keep the file
     let cases: [str; 3] = ["cancel", "escape", "enter"]
     for i in 0..3 {
         let r = loaded()
-        r.click(row("unstaged", "src/a.rs").child("discard"))
+        ask_discard(mut r)
         settle(mut r)
         assert r.scene.focused() == dialog("discard").child("buttons").child("cancel") && writes(r).is_empty()
         match cases[i] {
@@ -99,7 +108,7 @@ test "a discard only runs once confirmed: Cancel, Escape and Enter keep the file
         assert writes(r).is_empty()
     }
     let r = loaded()
-    r.click(row("unstaged", "src/a.rs").child("discard"))
+    ask_discard(mut r)
     r.click(dialog("discard").child("buttons").child("confirm"))
     assert writes(r) == ["discard unstaged src/a.rs also="] && !r.shows(dialog("discard"))
 }
@@ -118,7 +127,7 @@ test "a confirmation never outlives what it described" {
     let cases: [(str, bool); 7] = [("same", true), ("other file", true), ("row gone", false), ("now staged too", true), ("truncated", false), ("file changed", false), ("offline", false)]
     for i in 0..7 {
         let r = loaded()
-        r.click(row("unstaged", "src/a.rs").child("discard"))
+        ask_discard(mut r)
         let tab = r.tab().project.tab
         git(mut r, .Refresh)
         match cases[i].0 {
@@ -136,7 +145,7 @@ test "a confirmation never outlives what it described" {
     // A read that was not asked for by hand keeps it only while its rows are unchanged.
     for i in 0..4 {
         let r = loaded()
-        r.click(row("unstaged", "src/a.rs").child("discard"))
+        ask_discard(mut r)
         match cases[i].0 {
             "same" => answer(mut r, files(), false)
             "other file" => answer(mut r, [entry("src/a.rs", "", "modified")], false)
@@ -149,7 +158,7 @@ test "a confirmation never outlives what it described" {
 
 test "a file changing on disk closes the confirmation and its backdrop" {
     let r = loaded()
-    r.click(row("unstaged", "src/a.rs").child("discard"))
+    ask_discard(mut r)
     r.send(.Event { event: .Server { topic: "workspace.nativeFilesystemChanged", workspace: "ws1", data: .Null } })
     assert r.tab().git.discard is .None && r.app.wins[0].popups.is_empty()
 }
@@ -173,11 +182,11 @@ test "staging takes the selection of its section, and a commit needs staged file
     let r = loaded()
     git(mut r, .Select { id: "unstaged:new.txt", toggle: false, range: false })
     git(mut r, .Select { id: "unstaged:src/a.rs", toggle: true, range: false })
-    r.click(row("unstaged", "src/a.rs").child("stage"))
+    r.click(row("unstaged", "src/a.rs").child("actions").child("stage"))
     assert writes(r) == ["unstaged new.txt,src/a.rs"]
 
     let r = loaded()
-    let submit = panel().child("list").child("staged").child("commit").child("submit")
+    let submit = panel().child("list").child("staged").child("commit").child("message").child("submit").child("submit")
     git(mut r, .Commit)
     assert writes(r).is_empty()
     git(mut r, .Draft { text: "  fix: it  " })
