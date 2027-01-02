@@ -118,7 +118,7 @@ const registration = async state => {
 }
 assert.equal(await linger(), "no")
 
-await withLoginStartRoutes(account, cli, async (route, http, root) => {
+await withLoginStartRoutes(account, cli, async (route, _http, _root) => {
   let state, removed = false, portEdited = false
   const verifyOwnedUnit = async () => {
     assert.ok(state.proof, "The fixture receipt must identify its unit")
@@ -331,16 +331,18 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
     await unitMutation(["kill", "--signal=KILL", "--kill-whom=main", name])
     await stopped(daemon.restarts)
 
-    // A-1: the server's acquisition revives the failed unit. SIGKILL left it failed with no
-    // daemon running; opening a workspace makes the server acquire, which resets the unit
-    // and starts it instead of spawning its own child daemon.
-    await cleanup.mutate(async () => {
+    // A-1: a dedicated fixture server's acquisition revives the failed unit. SIGKILL left
+    // it failed with no daemon running; opening a workspace makes that server acquire,
+    // which resets the unit and starts it instead of spawning its own child daemon. The
+    // server is stopped before A-3, so no surviving events::bridge respawns the daemon
+    // while A-3's SIGKILL settles the unit into its failed state.
+    await cleanup.mutate(() => withLoginStartRoutes(account, cli, async (_route, reviveHttp, reviveRoot) => {
       await verifyManagerEnvironment()
       await verifyOwnedUnit()
       assert.equal((await show()).ActiveState, "failed", "SIGKILL leaves the login unit failed")
-      const workspace = path.join(root, "revive")
+      const workspace = path.join(reviveRoot, "revive")
       await mkdir(workspace)
-      const response = await http.fetch("/api/workspaces", {
+      const response = await reviveHttp.fetch("/api/workspaces", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: workspace }),
@@ -351,7 +353,7 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
       await until(async () => (await show()).ActiveState === "active",
         "the server acquisition revives the failed login unit", 60_000)
       await proof()
-    })
+    }))
 
     // A-3: the toggle starts from a real pending failure: the daemon is SIGKILLed so
     // the unit sits failed with nothing holding the port. Enabling against the real
@@ -376,8 +378,13 @@ await withLoginStartRoutes(account, cli, async (route, http, root) => {
       assert.equal(cleared.MainPID, "0", "no daemon may run after enabling against a failed unit")
       await verifyWantsLink()
       await removeUnit()
-      assert.equal(await route(true), "on")
+      // Reset before the re-install so a failure inside it (a route(true) error after the
+      // unit file was written, or a unitProof() error) still lets dispose stop and remove
+      // the written unit: !removed selects the planned-file branch and a missing proof
+      // skips the inode comparison.
       removed = false // The re-install makes the unit file present again for dispose.
+      state.proof = undefined
+      assert.equal(await route(true), "on")
       state.proof = await unitProof()
       assert.equal(state.proof?.digest, state.plannedUnit, "the re-installed unit must match the planned digest")
       await verifyLocalProfilePath(receipt, true)
