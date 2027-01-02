@@ -54,7 +54,7 @@ priv struct Out {
     dirty: bool = false
 }
 
-priv fn now_ms() -> u64 { std.perf.now_ns() / 1000000 }
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 priv fn text(s: str) -> std.json.Value { .Str(s.clone()) }
 priv fn list(items: [std.json.Value]) -> std.json.Value {
     let out = std.buf.new<std.json.Value>()
@@ -118,7 +118,8 @@ pub fn Panel.open(modules: [Module], permissions: [Permission], move context: Co
     o.push("nodes", list(nodes))
     o.push("context", context.json())
     o.push("words", spoken.finish())
-    let .Some(vm) = Vm.open(0, MEMORY_LIMIT) else { fail Broken { message: "no memory for the script" } }
+    let vm = Vm.open(MEMORY_LIMIT)?
+    for m in ready { vm.add(m) }
     let p = Panel {
         vm, permissions: permissions.to_vec(), context, asked: [], log: [], tree: [], gen: 0, stale: true, wake: .None
         error: .None, has_badge: true
@@ -142,7 +143,7 @@ priv fn admits(permissions: [Permission], kind: str) -> bool {
     true
 }
 
-priv fn message(op: str) -> std.json.ObjectBuilder {
+priv fn message(op: str) -> std.json.ObjectBuilder needs { std.sys.Clock } {
     let o = std.json.object()
     o.push("op", text(op))
     o.push("now", std.json.Value.from_u64(now_ms()))
@@ -152,7 +153,7 @@ priv fn message(op: str) -> std.json.ObjectBuilder {
 /// Sends one message and takes in what the script left: calls, logs, its next wake. Nothing the script says is trusted:
 /// a call is checked here against the manifest and the limits.
 priv fn Panel.enter(mut p: Panel, move o: std.json.ObjectBuilder) -> std.json.Value needs { Engine } fails { Broken } {
-    let answered = p.vm.enter(std.json.encode(o.finish()), "", TIME_LIMIT_MS)
+    let answered = p.vm.enter(std.json.encode(o.finish()))
     let out: Out = match move answered {
         .Ok(s) => try { std.json.decode<Out>(s)? } catch { _ => fail Broken { message: "the script's answer is unreadable" } }
         .Err(message) => fail Broken { message }
@@ -170,7 +171,10 @@ priv fn Panel.enter(mut p: Panel, move o: std.json.ObjectBuilder) -> std.json.Va
         if why is .None && method is .Some(m) { p.asked.push(Call { id: c.id, method: m, input: c.input.clone() }); continue }
         p.settle(c.id, .Err(why ?? "this call is not available"))
     }
-    if drawn is .Some(d) { p.gen = d.gen; p.tree = d.tree.clone() }
+    match move drawn {
+        .Some(d) => { let Drawn { gen, tree } = move d; p.gen = gen; p.tree = tree }
+        .None => ()
+    }
     if error is .Some(message) { fail Broken { message: message.clone() } }
     answer
 }
@@ -209,7 +213,7 @@ pub fn Panel.take_calls(mut p: Panel) -> Vec<Call> { std.mem.take(mut p.asked) }
 pub fn Panel.take_log(mut p: Panel) -> Vec<(str, str)> { std.mem.take(mut p.log) }
 /// The last failure of a task or a render.
 pub fn Panel.error(p: Panel) -> view Option<str> { p.error }
-pub fn Panel.memory(p: Panel) -> u64 needs { Engine } { Engine.memory(p.vm.ptr) }
+pub fn Panel.memory(p: Panel) -> u64 needs { Engine } { p.vm.memory() }
 
 /// Runs the timers that are due. Milliseconds until the next one, if any.
 pub fn Panel.poll(mut p: Panel) -> Option<u64> needs { Engine } {

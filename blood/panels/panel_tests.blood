@@ -1,5 +1,8 @@
 namespace cn.panels
 
+/// `Engine` without what reads the machine, its clock and the lock of its code store, so that Blood keeps the verdict of an unchanged test.
+priv layer Still = { ps.NoCodeStore, ps.NoOs, ps.InternalSecrets, std.sys.Clock.Fixed }
+
 priv fn start(source: str, permissions: [Permission]) -> Panel needs { Engine } fails { Broken } {
     let words = Words { now: "just now", minutes: "{count}m ago", hours: "{count}h ago", days: "{count}d ago" }
     Panel.open([Module { path: "init.tsx", source: source.clone() }], permissions, Context { session: .Some("s1"), locale: "fr", dark: true }, words)?
@@ -54,7 +57,7 @@ priv const PROBE: str = r#"
 "#
 
 test "a script has no way to files, processes, the network or code made from text" {
-    provide { Engine } {
+    provide { Still } {
         let p = start(PROBE, [.SessionContext])?
         defer p.close()
         assert said(mut p, "reach")? == ""
@@ -62,7 +65,7 @@ test "a script has no way to files, processes, the network or code made from tex
 }
 
 test "a panel holds only the services its permissions name" {
-    provide { Engine } {
+    provide { Still } {
         let every = [p for (p, _) in PERMISSIONS]
         let cases: Vec<(Vec<Permission>, str)> = [
             ([.SessionContext], "")
@@ -78,7 +81,7 @@ test "a panel holds only the services its permissions name" {
 }
 
 test "a call the script forges is refused by the host" {
-    provide { Engine } {
+    provide { Still } {
         let p = start(r#"
             const codenomad = require("@codenomad");
             const push = Array.prototype.push;
@@ -99,7 +102,7 @@ test "a call the script forges is refused by the host" {
 }
 
 test "a permitted call reaches the application and answers the script" {
-    provide { Engine } {
+    provide { Still } {
         let p = start(PROBE, [.SessionContext, .SessionImagesRead])?
         defer p.close()
         p.call("load", [])
@@ -111,7 +114,7 @@ test "a permitted call reaches the application and answers the script" {
 }
 
 test "a panel follows the displayed session" {
-    provide { Engine } {
+    provide { Still } {
         let p = start(PROBE, [.SessionContext])?
         defer p.close()
         assert said(mut p, "session")? == "s1"
@@ -121,7 +124,7 @@ test "a panel follows the displayed session" {
 }
 
 test "a call's input is refused past its size, values or depth" {
-    provide { Engine } {
+    provide { Still } {
         let p = start(r#"
             const codenomad = require("@codenomad");
             const failed = [];
@@ -132,7 +135,8 @@ test "a call's input is refused past its size, values or depth" {
                     ask(Array(5000).fill(1));
                     let deep = 1; for (let i = 0; i < 17; i++) deep = [deep];
                     ask(deep);
-                    const loop = {}; loop.self = loop; ask(loop);
+                    // A value that holds itself cannot even be made.
+                    const loop = {}; try { loop.self = loop; } catch { ask({ fine: false }); }
                     ask({ fine: true });
                 },
                 failed() { return String(failed); },
@@ -140,14 +144,14 @@ test "a call's input is refused past its size, values or depth" {
         "#, [.SessionImagesRead])?
         defer p.close()
         p.call("bomb", [])
-        assert p.take_calls().len() == 1
+        assert p.take_calls().len() == 2
         let why = said(mut p, "failed")?
         assert why.contains("byte") && why.contains("value") && why.contains("depth")
     }
 }
 
 test "signals reach the panels allowed to hear them" {
-    provide { Engine } {
+    provide { Still } {
         let source = r#"
             const codenomad = require("@codenomad");
             const heard = [];
@@ -187,8 +191,18 @@ test "a script that loops or hoards is stopped, and the panel goes on" {
     }
 }
 
+test "a task that waits since the panel opened goes on with its answer" {
+    provide { Still } {
+        let p = start("const c = require('@codenomad'); let text = 'waiting'; task.spawn(async () => { text = (await c.notes.get()).note; }); module.exports = { text: () => text };", [.PanelNotes])?
+        defer p.close()
+        assert said(mut p, "text")? == "waiting"
+        for c in p.take_calls() { p.settle(c.id, .Ok(std.json.Value.parse("{\"note\":\"here\"}")?)) }
+        assert said(mut p, "text")? == "here"
+    }
+}
+
 test "timers and promises run when they are due" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Engine } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Engine } {
         let p = start(r#"
             const got = [];
             setTimeout(() => got.push("c"), 90);
@@ -210,11 +224,11 @@ test "timers and promises run when they are due" {
             if turns < 50 { continue() }
         }
         assert said(mut p, "got")? == "abc"
-    }
+    } }
 }
 
 test "a panel is drawn, its section folds and its badge is short" {
-    provide { Engine } {
+    provide { Still } {
         let p = start(r#"
             const ui = require("@rune/ui");
             let open = true, count = 3;
@@ -245,7 +259,7 @@ test "a panel is drawn, its section folds and its badge is short" {
 }
 
 test "an error names its file and line, and a later render clears it" {
-    provide { Engine } {
+    provide { Still } {
         let p = start("let bad = true;\nmodule.exports = {\n  render() {\n    if (bad) { bad = false; throw new Error(\"no\"); }\n    return null;\n  } };", [.SessionContext])?
         defer p.close()
         assert p.render()
@@ -255,8 +269,60 @@ test "an error names its file and line, and a later render clears it" {
     }
 }
 
+test "a panel in several files, with types, JSX and imports" {
+    provide { Still } {
+        let words = Words { now: "", minutes: "", hours: "", days: "" }
+        let modules = [
+            Module { path: "card.tsx", source: r#"
+import { suffix } from "./words";
+export interface CardProps { title: string; children?: unknown }
+export function Badge({ children }: { children: string }) { return <text>{children.toUpperCase()}</text>; }
+export default function Card({ title, children }: CardProps) {
+  const base = { gap: 4 } as const;
+  return (
+    <col {...base} key="card">
+      <text weight="bold">{title}: {suffix as string}</text>
+      {children}
+    </col>
+  );
+}
+"# }
+            Module { path: "words.json", source: "{ \"suffix\": \"ok\" }" }
+            Module { path: "init.tsx", source: r#"
+import Card, {
+  Badge,
+} from "./card";
+let clicks: number = 0;
+const items: { id: string }[] = [{ id: "a" }, { id: "b" }];
+export function badge() { return String(clicks); }
+export default {
+  render() {
+    if (clicks > 1) throw new Error("no");
+    return <row onPress={(): void => { clicks += 1; }}>
+      <Card title="One &amp; two"><Badge>live</Badge></Card>
+      <>{items.map((i) => <text key={i.id}>{i.id}</text>)}{false && <text>never</text>}</>
+    </row>;
+  },
+};
+"# }
+        ]
+        let p = Panel.open(modules, [.SessionContext], Context {}, words)?
+        defer p.close()
+        for _ in 0..2 {
+            assert p.render() && p.error() is .None
+            let seen = ""
+            texts(p.tree.view_of(), mut seen)
+            assert seen == "[One & two: ok][LIVE][a][b]"
+            p.event(handler(p.tree.view_of(), "onPress") ?? 9999, .Null)
+        }
+        assert p.badge() == .Some("2")
+        assert p.render()
+        assert p.error() is .Some(e) && e.contains("init.tsx:10")
+    }
+}
+
 test "the example panel of the repository runs" {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host } { provide { Engine } {
         let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
         let p = start(source, [.SessionContext, .PanelClipboard, .PanelLinks])?
         defer p.close()
@@ -274,21 +340,21 @@ test "the example panel of the repository runs" {
         seen = ""
         texts(p.tree.view_of(), mut seen)
         assert seen.contains("[Copied]")
-    }
+    } }
 }
 
 test "TypeScript that is more than types is refused, as in PsychoScript" {
-    provide { Engine } {
+    provide { Still } {
         for (source, why) in [
-            ("enum A { B }", "enums are not supported"), ("namespace A { export const x = 1 }", "namespaces with runtime values")
-            ("class A { constructor(private x: number) {} }", "parameter properties"), ("import a = require('x')", "'import ='")
+            ("enum A { B }", "enums are not supported"), ("namespace A { export const x = 1 }", "namespaces with runtime code")
+            ("class A { constructor(private x: number) {} }", "parameter properties"), ("import a = require('x')", "import =")
             ("const a = <any>1", "Angle-bracket"), ("@dec class A {}", "Decorators")
         ] {
             let words = Words { now: "", minutes: "", hours: "", days: "" }
             let opened = try Panel.open([Module { path: "init.ts", source: source.clone() }], [.SessionContext], Context {}, words)
             match move opened {
                 .Ok(p) => { p.close(); assert false }
-                .Err(e) => { assert e.message.contains(why) && e.message.contains("init.ts") }
+                .Err(e) => { assert e.message.contains(why) && e.message.contains("init.ts:1") }
             }
         }
         let p = start("declare enum A { B }\nnamespace N { export type X = 1 }\nexport const f = <T,>(x: T) => x;", [.SessionContext])?

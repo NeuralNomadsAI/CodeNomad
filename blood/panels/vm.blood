@@ -1,57 +1,90 @@
 /// The JavaScript engine: text in, text out.
 namespace cn.panels
 
-@derive(Copy) @repr(transparent) priv struct VmPtr { priv raw: u64 }
+/// What the engine needs, given once by the program's root: it keeps the compiled scripts from one panel to the next.
+pub layer Engine = { ps.CodeStoreMem, ps.NoOs, ps.InternalSecrets, std.sys.Clock.Live }
 
-/// The C library. The program's root provides it; every operation here needs it.
-pub shareable extern service Engine {
-    priv fn open(kind: u32, memory: u64) -> VmPtr = "cn_js_open"
-    priv fn close(vm: VmPtr) = "cn_js_close"
-    priv fn enter(vm: VmPtr, a: [u8], b: [u8], budget_ms: u32) -> i32 = "cn_js_enter"
-    priv fn len(vm: VmPtr) -> u64 = "cn_js_len"
-    priv fn read(vm: VmPtr, mut out: [u8]) = "cn_js_read"
-    priv fn memory(vm: VmPtr) -> u64 = "cn_js_memory"
-}
-
+/// The engine's own scripts are compiled first, on slow phones too.
+priv const START_LIMIT_MS: u64 = 5000
 /// One entry into a script may run this long, and a script may hold this much.
 pub const TIME_LIMIT_MS: u32 = 250
 pub const MEMORY_LIMIT: u64 = 64 * 1024 * 1024
 
 /// Used by one thread at a time.
-linear struct Vm { priv ptr: VmPtr }
+linear struct Vm { priv rt: ps.Runtime, priv files: Vec<Module> }
 
-fn Vm.open(kind: u32, memory: u64) -> Option<Vm> needs { Engine } {
-    let ptr = Engine.open(kind, memory)
-    if ptr.raw == 0 { .None } else { .Some(Vm { ptr }) }
+/// The modules a script may load, by name.
+priv layer Files(files: Vec<Module>): ps.Host {
+    fn module(name: str) -> ps.ModuleSource {
+        for m in files { if m.path == name { return .Code { name: m.path.clone(), code: m.source.clone() } } }
+        .Missing { failure: ps.failure("ModuleNotFound", "module not found: $name") }
+    }
+    fn call(name: str, _args: Vec<ps.Value>) -> ps.Return { .Fail { failure: ps.failure("HostFailure", name) } }
+    fn decide(_d: ps.Decision) -> ps.Verdict { .Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { .Allow }
+    fn resolve(_ns: str, _path: Vec<str>) -> ps.Resolved { .Missing { failure: ps.failure("NotFound", "none") } }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { .Unhandled }
 }
 
-fn Vm.close(move vm: Vm) needs { Engine } {
-    let Vm { ptr } = move vm
-    Engine.close(ptr)
+priv const START: str = r#"const load = __ps_module; globalThis.__ps_module = undefined;
+const panel = load("codenomad")(load);
+return { async enter(text) { panel.enter(text); }, flush(error) { return panel.flush(error ?? undefined); } };"#
+fn Vm.open(memory: u64) -> Vm needs { Engine } fails { Broken } {
+    let files: Vec<Module> = [Module { path: "codenomad", source: "return (${PRELUDE}\n)" }, Module { path: "rune.js", source: "return (function () {${RUNE}\n})" }]
+    let rt = ps.rt_new()
+    ps.rt_use_host(mut rt)
+    let limits = ps.diag_limits_default()
+    limits.has_timeout_ms = true
+    limits.timeout_ms = START_LIMIT_MS
+    limits.has_max_heap_bytes = true
+    limits.max_heap_bytes = memory
+    if ps.rt_set_limits(mut rt, limits) is .Some(why) { fail Broken { message: why } }
+    let started = provide { Files(files) } { ps.rt_session_start(mut rt, START) }
+    if !started.ok { fail Broken { message: started.error.message.clone() } }
+    ps.rt_session_set_timeout(mut rt, TIME_LIMIT_MS.to_u64())
+    Vm { rt, files }
+}
+
+fn Vm.close(move vm: Vm) { let Vm { .. } = move vm }
+
+/// Adds a module, whose function `compile` then returns.
+fn Vm.add(mut vm: Vm, m: Module) {
+    vm.files.push(Module { path: m.path.clone(), source: "return (function (require, module, exports, __rune_jsx, __rune_frag) {${m.source}\n})" })
+}
+
+priv fn Vm.call(mut vm: Vm, name: str, args: Vec<str>) -> Result<str, str> needs { Engine } {
+    let done = provide { Files(vm.files) } { ps.rt_session_call(mut vm.rt, name, std.json.encode(args)) }
+    if !done.ok {
+        // A limit stopped the call: what it was doing is lost, what the panel holds is not.
+        if ps.rt_session_recover(mut vm.rt) && done.error.kind == ps.DIAG_TIMEOUT_EXCEEDED { return .Err("the script ran too long") }
+        return .Err(done.error.message.clone())
+    }
+    .Ok(std.json.decode<str>(done.value_json) ?? "")
 }
 
 /// The engine's answer, or the text of the error it stopped on.
-fn Vm.enter(vm: Vm, a: str, b: str, budget_ms: u32) -> Result<str, str> needs { Engine } {
-    let bad = Engine.enter(vm.ptr, a, b, budget_ms) != 0
-    let out = Vec.filled<u8>(Engine.len(vm.ptr), 0)
-    Engine.read(vm.ptr, mut out)
-    let text = std.text.from_utf8_lossy(out)
-    if bad { .Err(text) } else { .Ok(text) }
+fn Vm.enter(mut vm: Vm, move text: str) -> Result<str, str> needs { Engine } {
+    let entered = vm.call("enter", [move text])
+    match move entered {
+        .Ok(_) => vm.call("flush", [])
+        .Err(why) => vm.call("flush", [why])
+    }
 }
 
+fn Vm.memory(vm: Vm) -> u64 { ps.abi_heap_bytes(vm.rt) }
 pub struct Module { path: str, source: str }
 
 /// The same modules as plain JavaScript. `.js` too: they may use `import`.
-fn transpile(modules: [Module]) -> Vec<Module> needs { Engine } fails { Broken } {
-    let .Some(vm) = Vm.open(1, 256 * 1024 * 1024) else { fail Broken { message: "no memory for the script" } }
-    defer vm.close()
+fn transpile(modules: [Module]) -> Vec<Module> fails { Broken } {
     let out: Vec<Module> = []
     for m in modules {
         if m.path.ends_with(".json") || m.path.ends_with(".d.ts") { out.push(m.clone()); continue }
-        match vm.enter(m.path, m.source, 5000) {
-            .Ok(source) => out.push(Module { path: m.path.clone(), source })
-            .Err(message) => fail Broken { message: "${m.path}: $message" }
-        }
+        let typed = m.path.ends_with(".ts") || m.path.ends_with(".tsx")
+        let source = if m.path.ends_with(".tsx") || m.path.ends_with(".jsx") { ps.ps_lower_jsx(m.source, "__rune_jsx", "__rune_frag") } else { m.source.clone() }
+        let made = ps.ps_lower_esm_to_cjs(source, typed, 0)
+        let line = if made.line > 0 { ":${made.line}" } else { "" }
+        if !made.ok { fail Broken { message: "${m.path}$line: ${made.error}" } }
+        out.push(Module { path: m.path.clone(), source: made.code })
     }
     out
 }

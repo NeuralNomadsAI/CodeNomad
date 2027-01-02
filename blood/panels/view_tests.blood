@@ -33,7 +33,7 @@ priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.Fake
 }
 
 test "the example panel is drawn inside its width, and its sections fold when pressed" {
-    provide { std.sys.Host, Engine, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost } { provide { Engine } {
         let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
         let held: Vec<Permission> = [.SessionContext, .PanelClipboard, .PanelLinks]
         let p = start(source, held)?
@@ -52,11 +52,11 @@ test "the example panel is drawn inside its width, and its sections fold when pr
         input(mut p, mut s, mut w, mut sh, .Activate { id: body.child("0").child("head") })
         let .Some(folded) = w.rect_of(body.child("0")) else { assert false; return }
         assert folded.h < 40.0 && p.error() is .None
-    }
+    } }
 }
 
 test "buttons, choices and fields tell the script what the user did" {
-    provide { Engine, ui.WindowHost } {
+    provide { Still, ui.WindowHost } {
         let p = start(r#"
             const ui = require("@rune/ui");
             const heard = [];
@@ -87,7 +87,7 @@ test "buttons, choices and fields tell the script what the user did" {
 }
 
 test "a viewport is drawn, dragged and pressed only with its permission" {
-    provide { Engine, ui.WindowHost } {
+    provide { Still, ui.WindowHost } {
         let source = r#"
             const ui = require("@rune/ui");
             const heard = [];
@@ -131,7 +131,7 @@ test "colours are the theme's roles or a hexadecimal value" {
 }
 
 test "a list of 100,000 rows asks the script only for those on screen" {
-    provide { Engine, ui.WindowHost } {
+    provide { Still, ui.WindowHost } {
         let p = start(r#"
             const ui = require("@rune/ui");
             let built = 0, seen = "", to;
@@ -178,7 +178,7 @@ test "a row that wraps breaks where its width ends, and shares follow the panel"
 }
 
 test "a picture fits its panel, and one to see whole fits its frame" {
-    provide { Engine, ui.WindowHost } {
+    provide { Still, ui.WindowHost } {
         let source = r#"
             const ui = require("@rune/ui");
             const shown = (digest, contain) => ui.image({ target: { digest }, contain }, []);

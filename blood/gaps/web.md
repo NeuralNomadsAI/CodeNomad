@@ -74,7 +74,6 @@ What a browser lacks, by size (lines of the `cn.app` files that use it, out of 7
 | Window, OS look, second launch | 3,019 | `Intl` for sorting; the rest not checked |
 | Dialogs | 3,013 | Browser file picker; server lists folders |
 | Updater | 2,409 | A release link |
-| QuickJS panels | 2,321 | Rune's own script engine, inside the wasm |
 
 ## Size
 

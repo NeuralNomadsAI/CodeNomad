@@ -33,4 +33,4 @@ Checked with the linker map of a Windows `--dev` build (`_LINK_=/MAP:<file>`, as
 
 ## Not listed
 
-Replaced elsewhere: SQLite, QuickJS and its bridge (`panels/native.c`), AWS-LC (prebuilt libraries), `webview`, `host`, `server`. The application's only other C is `app/platform/desktop/hwnd_win.c` (4 lines) and `hwnd_posix.c` (3), which hand over `ui`'s window handle and go with its window. macOS was not looked at.
+Replaced elsewhere: SQLite, AWS-LC (prebuilt libraries), `webview`, `host`, `server`. The application's only other C is `app/platform/desktop/hwnd_win.c` (4 lines) and `hwnd_posix.c` (3), which hand over `ui`'s window handle and go with its window. macOS was not looked at.

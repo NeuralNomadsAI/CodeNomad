@@ -4,7 +4,7 @@
 namespace cn.app.shot
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, cn.panels.Engine } {
+    provide { std.sys.Host, ui.WindowHost } { provide { cn.panels.Engine } {
         let out = std.sys.Env.arg(0) ?? "shot.png"
         let w = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 1280
         let h = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 800
@@ -82,7 +82,7 @@ pub fn main() -> u8 {
         }
         scripts.close()
         if sh.screenshot(out) { 0 } else { 3 }
-    }
+    } }
 }
 
 priv fn info(mut r: cn.app.testing.Rig) {

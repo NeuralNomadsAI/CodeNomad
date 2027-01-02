@@ -5,13 +5,13 @@ namespace cn.panels.preview
 struct Shown { live: cn.panels.Live, painter: cn.panels.Painter<cn.panels.Did> }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, cn.panels.Engine } {
+    provide { std.sys.Host, ui.WindowHost } { provide { cn.panels.Engine } {
         let .Some(folder) = std.sys.Env.arg(0) else { std.sys.Stdio.eprintln("preview FOLDER OUT.png [WIDTH HEIGHT] [light]"); return 2 }
         let w = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 360
         let h = std.num.parse_u64(std.sys.Env.arg(3) ?? "") ?? 640
         let done = try draw(folder, std.sys.Env.arg(1) ?? "panel.png", w.to_f32(), h.to_f32(), std.sys.Env.arg(4) != .Some("light"))
         match done { .Ok(_) => 0, .Err(e) => { std.sys.Stdio.eprintln(e.message); 1 } }
-    }
+    } }
 }
 
 priv fn read(path: str) -> str needs { std.sys.Fs } fails { cn.panels.Broken } {

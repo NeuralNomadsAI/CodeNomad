@@ -21,15 +21,6 @@ function host(op, a, b) {
 }
 Object.assign(rt, compile("rune.js", runeSource)().__rune_prelude_init(host));
 
-// As in PsychoScript, no text becomes code: `eval` and every function constructor refuse.
-const refuse = function Function() { throw new TypeError("code from text is not available"); };
-refuse.prototype = Function.prototype;
-for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) {
-  Object.defineProperty(Object.getPrototypeOf(f), "constructor", { value: refuse, writable: false, configurable: false });
-}
-Object.defineProperty(globalThis, "Function", { value: refuse, writable: false, configurable: false });
-delete globalThis.eval;
-
 // ---- @rune/ui: nodes are plain records, written out after the render ----
 class Node { constructor(k, p, c, t) { this.k = k; this.p = p; this.c = c; this.t = t; } }
 const props = (v) => v !== null && typeof v === "object" && !isArray(v) && !(v instanceof Node);
@@ -217,7 +208,10 @@ function boot(m) {
   builtin.set("@codenomad", api); builtin.set("@rune/ui", ui); builtin.set("@rune/signal", { new: rt.scriptSignal });
   for (const k of ["task", "console", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "AbortController", "AbortSignal"]) globalThis[k] = rt[k];
   const jsx = rt.makeJsx(ui, null, true); ui.h = jsx.h; ui.Fragment = jsx.Fragment;
-  rt.exports = load(m.entry);
+  const own = load(m.entry);
+  // As in Rune: a default export offers its functions next to the named ones, and a lone function is `render`.
+  const main = own?.__esModule && own.default !== undefined ? own.default : own;
+  rt.exports = main === own && typeof own !== "function" ? own : { ...(own?.__esModule ? own : {}), ...(typeof main === "function" ? { render: main } : main) };
 }
 
 const ops = {

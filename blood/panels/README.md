@@ -19,15 +19,13 @@ p.close()
 
 `preview/` draws a panel folder to a picture, with the answers of its `preview.json`: `bl.ps1 build cn.panels.preview.main -o preview.exe`, then `preview.exe FOLDER OUT.png [WIDTH HEIGHT] [light]`.
 
-- `native.c` is a text pipe to QuickJS: no file, socket, process or environment on the script's side. `js/prelude.js` builds `require`, `@rune/ui`, `@rune/signal` and `@codenomad`.
+- `vm.blood` is a text pipe to PsychoScript, the `ps` package of our Blood fork (`pkg/psychoscript`, same engine as the Rust application): no file, socket, process or environment on the script's side. `js/prelude.js` builds `require`, `@rune/ui`, `@rune/signal` and `@codenomad`; `js/embed.ps1` puts it and `vendor/rune.js` in `scripts.blood`, run it after changing either.
+- PsychoScript strips the types, lowers JSX and turns `import` into `require` before the script starts.
 - The barrier is `Panel.enter`, not the prelude: a script can tamper with what it shares a realm with. Each call is checked again there against the manifest and the input limits (depth 16, 4,096 values, 256 KiB).
-- One entry runs 250 ms at most, a script holds 64 MiB at most. `eval` and the function constructors refuse, as in PsychoScript.
+- One entry runs 250 ms at most, a script holds 64 MiB at most; a script stopped by either goes on at its next entry.
+- PsychoScript is narrower than a browser's JavaScript: no `eval`, `new Function`, `Proxy`, `Reflect`, `Symbol()`, `#private` members, static blocks or changed prototypes, and no object that contains itself.
 - One thread at a time per panel.
-
-QuickJS rather than blood-browser's engine: the latter lives in the same package as its browser (`js.Runtime` holds a `web.Host`) and cannot be taken alone.
 
 | `vendor/` | From | Licence |
 |---|---|---|
-| `quickjs-amalgam.c`, `quickjs.h` | QuickJS-ng 0.19.0, `quickjs-amalgam.zip` | MIT, in the file |
-| `sucrase.js` | sucrase 3.35.1, bundled by esbuild from `js/sucrase.entry.mjs`: TypeScript, JSX and `import` to plain JavaScript | MIT, `sucrase.LICENSE` |
 | `rune.js` | Rune's `rune-psychoscript` prelude: tasks, timers, signals, JSX | MIT, in the file |

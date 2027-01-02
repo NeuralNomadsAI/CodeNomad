@@ -1,5 +1,4 @@
 // From https://github.com/anomalyco/rune (crates/rune-psychoscript/src/prelude.js), MIT License, Copyright (c) 2026 Anomaly.
-// Changed here: a reported error carries its message before its stack, which QuickJS leaves out.
 return {
   __rune_prelude_init(host) {
   const PromiseCtor = Promise;
@@ -35,7 +34,7 @@ return {
       if (err && typeof err === "object") {
         const stack = err.stack;
         if (typeof stack === "string" && stack.length > 0) {
-          msg = err.name + ": " + err.message + "\n" + stack;
+          msg = stack;
         } else {
           const message = err.message;
           if (typeof message === "string") {
