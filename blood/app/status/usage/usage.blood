@@ -10,15 +10,44 @@ pub struct Window {
     used: Option<f64> = .None
     reset_at: Option<f64> = .None
     value: str = ""
+    limit_usd: Option<f64> = .None
+    /// What is left, and the total when there is one.
+    balance: Option<(f64, Option<f64>)> = .None
+    /// The words of a count, credits or "unlimited" that replace the percentage.
+    spent: Option<Spent> = .None
+}
+
+pub enum Spent {
+    Count { used: f64, limit: Option<f64> }
+    Credits { used: f64 }
+    Unlimited
+}
+
+pub struct Budget { name: str, spent: f64, limit: f64, reset_at: f64 }
+
+/// OpenCode Console: requests instead of windows.
+pub struct Console {
+    /// Today, seven days, thirty days.
+    requests: [Option<u64>; 3] = [.None; 3]
+    /// `(label, count)`.
+    models: Vec<(str, u64)> = []
+    budgets_known: bool = true
+    budgets: Vec<Budget> = []
 }
 
 pub struct Usage {
     provider: str
+    plan: str = ""
     supported: bool = true
     configured: bool = true
     ok: bool = true
     error_code: str = ""
+    reason: str = ""
+    action: str = ""
     windows: Vec<Window> = []
+    /// `(requests left, reference)` of a free allowance.
+    free: Option<(u64, u64)> = .None
+    console: Option<Console> = .None
 }
 
 pub struct State {
@@ -33,12 +62,47 @@ pub enum Msg {
     Tick { timer: u64 }
     Read { usage: Usage }
     Failed
+    Link { url: str }
+    Settings
 }
 
 pub enum Job { Read { session: str, provider: str, model: str } }
 
+/// The message key of why there is nothing to show.
+priv fn why(reason: str) -> Option<str> {
+    match reason {
+        "openai-token-sharing-unsupported" => .Some("providerUsage.openaiTokenSharingUnsupported")
+        "opencode-go-key-expired" => .Some("providerUsage.openCodeGoKeyExpired")
+        "minimax-limits-not-shared" => .Some("providerUsage.minimaxLimitsNotShared")
+        "invalid-base-url" => .Some("providerUsage.invalidBaseURL")
+        "cursor-token-expired" => .Some("providerUsage.cursorTokenExpired")
+        "cursor-team-unavailable" => .Some("providerUsage.cursorTeamUnavailable")
+        "cursor-access-denied" => .Some("providerUsage.cursorAccessDenied")
+        "cursor-usage-unavailable" => .Some("providerUsage.cursorUsageUnavailable")
+        "opencode-console-missing-credential" => .Some("providerUsage.console.missingCredential")
+        "opencode-console-access-denied" => .Some("providerUsage.console.accessDenied")
+        "opencode-console-invalid-credential" => .Some("providerUsage.console.invalidCredential")
+        "opencode-console-invalid-response" => .Some("providerUsage.console.malformed")
+        "opencode-console-network-error" => .Some("providerUsage.console.network")
+        "provider-error" => .Some("providerUsage.unavailable")
+        _ => .None
+    }
+}
+
+/// The page that puts the reason right, and what its link says.
+priv fn way_out(u: Usage) -> Option<(str, str)> {
+    if u.reason == "openai-token-sharing-unsupported" && u.action == "chatgpt-usage" { return .Some(("providerUsage.viewChatGPTUsage", "https://chatgpt.com/settings/usage")) }
+    if u.reason == "opencode-go-key-expired" && u.action == "opencode-go-new-key" { return .Some(("providerUsage.createOpenCodeGoKey", "https://opencode.ai/console/login")) }
+    .None
+}
+
 /// As the Rust application, nothing for a provider that tells no usage.
-pub fn visible(s: State) -> bool { s.usage is .Some(u) && u.supported && u.configured && !(u.ok && u.windows.is_empty()) }
+pub fn visible(s: State) -> bool {
+    let .Some(u) = s.usage else { return false }
+    if !u.supported { return false }
+    if why(u.reason) is .Some(_) { return way_out(u) is .Some(_) || (u.reason != "openai-token-sharing-unsupported" && u.reason != "minimax-limits-not-shared") }
+    u.configured && u.ok && (u.console is .Some(_) || !u.windows.is_empty())
+}
 
 pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
@@ -58,6 +122,8 @@ pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: M
             s.failures += 1
             schedule(mut s, mut fx)
         }
+        .Link { url } => fx.act(.OpenUrl { url })
+        .Settings => fx.act(.ShowSettings { section: .Providers })
     }
 }
 
@@ -86,58 +152,187 @@ pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, 
     if shown && (name == "integration.updated" || name == "session.idle") { read(mut s, t, mut fx) }
 }
 
-/// Folded, the fullest window speaks for all.
-pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
-    let .Some(u) = s.usage else { return .None }
-    let top: Option<f64> = .None
-    for w in u.windows { if !hidden(cx, w.name) && w.used is .Some(x) && x > (top ?? -1.0) { top = .Some(x) } }
-    let .Some(x) = top else { return .None }
-    .Some(percent(cx, x))
+/// The key of a window without the scope after its colon.
+priv fn base(key: str) -> str { std.text.split(key, ":")[0].clone() }
+
+/// The credit balance shows only when Settings > Advanced asks for it.
+priv fn hidden(cx: cn.app.Cx, key: str) -> bool {
+    base(key) == "credits_balance" && !cx.pref_bool("showProviderUsageCreditBalance", false)
+}
+
+/// The windows shown, quotas before the credit balance and the credits.
+priv fn shown_windows(s: Usage, cx: cn.app.Cx) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for rank in 0..3 {
+        for i in 0..s.windows.len() {
+            let w: view Window = s.windows[i]
+            let kind = base(w.name)
+            let of: u64 = if kind == "credits_balance" { 1 } else if kind == "credits" { 2 } else { 0 }
+            if of == rank && !hidden(cx, w.name) { out.push(i) }
+        }
+    }
+    out
+}
+
+pub fn window_name(cx: cn.app.Cx, key: str) -> str {
+    let kind = base(key)
+    if kind.len() < key.len() { return "${window_name(cx, kind)} · ${key[kind.len() + 1..key.len()]}" }
+    let suffix: str = match kind {
+        "5h" => "fiveHours"
+        "7d" => "sevenDays"
+        "7d-sonnet" => "sevenDaysSonnet"
+        "7d-opus" => "sevenDaysOpus"
+        "input_tokens" => "inputTokens"
+        "output_tokens" => "outputTokens"
+        "monthly-code" => "monthlyCode"
+        "key_limit" => "keyLimit"
+        "per_user_limit" => "perUserLimit"
+        "team_limit" => "teamLimit"
+        "credits_balance" => "credits"
+        "billing_cycle" => "billingCycle"
+        "mcp-tools" => "mcpTools"
+        "weekly" | "daily" | "monthly" | "tokens" | "usage" | "credits" | "requests" | "session" | "premium" | "chat" | "completions" => kind.clone()
+        _ => return key.clone()
+    }
+    cx.theme.tr("providerUsage.windows.$suffix").to_owned()
+}
+
+/// `x` to `places` decimals.
+priv fn fixed(x: f64, places: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..places { scale *= 10 }
+    let n = (x.abs() * scale.to_f64() + 0.5).to_u64()
+    let out = "${n / scale}"
+    if places > 0 {
+        let part = "${n % scale}"
+        out.push(".")
+        for _ in part.len()..places { out.push("0") }
+        out.push(part)
+    }
+    if x < 0.0 && n > 0 { "-$out" } else { out }
+}
+
+/// A figure without its idle zeros.
+priv fn decimal(x: f64) -> str {
+    let text = fixed(x, if x.abs() > 1.0e9 { 0 } else { 8 })
+    if !text.contains(".") { return text }
+    let end = text.len()
+    while text[end - 1..end] == "0" { end -= 1 }
+    if text[end - 1..end] == "." { end -= 1 }
+    text[0..end].clone()
+}
+
+priv fn money(x: f64) -> str {
+    let text = fixed(x, 2)
+    if text.starts_with("-") { "-$$${text[1..text.len()]}" } else { "$$$text" }
 }
 
 priv fn percent(cx: cn.app.Cx, x: f64) -> str { cx.theme.fill("providerUsage.usedPercent", [("percent", "${x.round().to_i64()}")]) }
 
-/// The credit balance shows only when Settings > Advanced asks for it.
-priv fn hidden(cx: cn.app.Cx, key: str) -> bool {
-    (key == "credits_balance" || key.starts_with("credits_balance:")) && !cx.pref_bool("showProviderUsageCreditBalance", false)
+priv fn ratio(used: str, limit: Option<str>) -> str { if limit is .Some(l) { "$used / $l" } else { used.clone() } }
+
+priv fn sum(n: f64, credits: bool) -> str { if credits { decimal((n * 100.0).round() / 100.0 + 0.0) } else { money(n) } }
+
+/// What a window says was used or is left.
+pub fn amount(cx: cn.app.Cx, u: Usage, w: Window) -> str {
+    if w.spent is .Some(spent) {
+        match spent {
+            .Count { used, limit } => return cx.theme.fill("providerUsage.usedCountOnly", [("used", ratio(decimal(used), if limit is .Some(l) { .Some(decimal(l)) } else { .None }))])
+            .Credits { used } => return cx.theme.fill("providerUsage.creditsUsed", [("used", decimal(used))])
+            .Unlimited => return cx.theme.tr("providerUsage.unlimited").to_owned()
+        }
+    }
+    if w.limit_usd is .Some(l) { return money(l) }
+    if w.balance is .Some(balance) {
+        // Credits read as credits, not as money.
+        let credits = base(w.name) == "credits" || base(w.name) == "credits_balance"
+        return ratio(sum(balance.0, credits), if balance.1 is .Some(total) { .Some(sum(total, credits)) } else { .None })
+    }
+    if !w.value.is_empty() {
+        if u.free is .Some(free) { return "${free.0} / ${free.1}" }
+        return w.value.clone()
+    }
+    if w.used is .Some(x) { percent(cx, x) } else { cx.theme.tr("providerUsage.unavailableValue").to_owned() }
 }
 
-priv fn window_name(cx: cn.app.Cx, key: str) -> str {
-    let id = "providerUsage.windows.$key"
-    let text = cx.theme.tr(id)
-    if text == id { key.clone() } else { text.to_owned() }
+/// Folded, the first window speaks for all.
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
+    let .Some(u) = s.usage else { return .None }
+    if why(u.reason) is .Some(_) || !u.ok { return .None }
+    let windows = shown_windows(u, cx)
+    for i in windows {
+        if u.windows[i].used is .Some(x) { return .Some(percent(cx, x)) }
+    }
+    if !windows.is_empty() { return .Some(amount(cx, u, u.windows[windows[0]])) }
+    if u.console is .Some(c) && c.requests[0] is .Some(n) { return .Some("${cx.theme.tr("providerUsage.console.today")}: $n") }
+    .None
+}
+
+priv fn figure(mut v: ui.View<Msg>, name: str, value: str, label: ui.StyleId, muted: ui.StyleId) {
+    v.row("head", ui.Box { gap: 8.0 }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, label)
+        v.text("amount", value, muted)
+    }
+}
+
+priv fn console(c: Console, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    v.text("requests", t.tr("providerUsage.console.requests"), label)
+    v.text_box("about", t.tr("providerUsage.console.info"), .Fill, .Hug, muted)
+    let ranges = ["providerUsage.console.today", "providerUsage.console.sevenDays", "providerUsage.console.thirtyDays"]
+    for i in 0..ranges.len() {
+        if c.requests[i] is .Some(n) { v.col_at("range", i, ui.Box {}) { mut v => figure(mut v, t.tr(ranges[i]).to_owned(), "$n", muted, label) } }
+    }
+    v.text("models", t.tr("providerUsage.console.models"), label)
+    if c.models.is_empty() { v.text("none", t.tr("providerUsage.console.noRequests"), muted) }
+    for i in 0..c.models.len() {
+        v.col_at("model", i, ui.Box {}) { mut v => figure(mut v, c.models[i].0.clone(), "${c.models[i].1}", muted, label) }
+    }
+    if c.budgets_known && c.budgets.is_empty() { return }
+    v.text("budgets", t.tr("providerUsage.console.budgets"), label)
+    if !c.budgets_known {
+        v.text_box("unknown", t.tr("providerUsage.console.budgetsUnavailable"), .Fill, .Hug, muted)
+        return
+    }
+    for i in 0..c.budgets.len() {
+        let b: view Budget = c.budgets[i]
+        v.col_at("budget", i, ui.Box { gap: 2.0 }) { mut v =>
+            figure(mut v, b.name.clone(), "${money(b.spent)} / ${money(b.limit)}", label, muted)
+            if b.reset_at > 0.0 { v.text("reset", t.fill("providerUsage.resets", [("time", cn.app.status.when(cx, b.reset_at.to_i64()))]), muted) }
+        }
+    }
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(u) = s.usage else { return }
+    let t: view cn.theme.Theme = cx.theme
     let muted = cn.app.status.muted(cx, mut v)
     let label = cn.app.status.label(cx, mut v)
-    v.text("provider", u.provider, label)
-    let trouble = if !u.ok { "providerUsage.unavailable" } else { "" }
-    if !trouble.is_empty() {
-        let text = if trouble == "providerUsage.unavailable" && !u.error_code.is_empty() {
-            cx.theme.fill("providerUsage.providerErrorCode", [("code", u.error_code.clone())])
-        } else {
-            cx.theme.tr(trouble).to_owned()
+    if why(u.reason) is .Some(key) {
+        let text = if u.reason == "provider-error" && !u.error_code.is_empty() { t.fill("providerUsage.providerErrorCode", [("code", u.error_code.clone())]) } else { t.tr(key).to_owned() }
+        v.text_box("why", text, .Fill, .Hug, muted)
+        if way_out(u) is .Some(out) { cn.app.status.button(cx, mut v, "link", t.tr(out.0), true, .Link { url: out.1.clone() }) }
+        if u.reason.starts_with("opencode-console-") && u.reason.contains("credential") || u.reason == "opencode-console-access-denied" {
+            cn.app.status.button(cx, mut v, "settings", t.tr("providerUsage.console.settings"), true, .Settings)
         }
-        v.text_box("trouble", text, .Fill, .Hug, muted)
+        return
     }
-    for i in 0..u.windows.len() {
+    if u.console is .Some(c) { console(c, cx, mut v) }
+    for i in shown_windows(u, cx) {
         let w: view Window = u.windows[i]
-        if hidden(cx, w.name) { continue }
         v.col_at("window", i, ui.Box { gap: 2.0 }) { mut v =>
-            let name = window_name(cx, w.name)
-            let amount = if !w.value.is_empty() { w.value.clone() } else if w.used is .Some(x) { percent(cx, x) } else { cx.theme.tr("providerUsage.unavailableValue").to_owned() }
-            v.row("head", ui.Box { gap: 8.0 }) { mut v =>
-                v.text_box("name", name, .Fill, .Hug, label)
-                v.text("amount", amount, muted)
-            }
+            figure(mut v, window_name(cx, w.name), amount(cx, u, w), label, muted)
             if w.used is .Some(x) { cn.app.status.meter(cx, mut v, "bar", std.num.clamp<f64>(x / 100.0, 0.0, 1.0).to_f32(), "") }
             if w.reset_at is .Some(ms) && ms > 0.0 {
-                v.text("reset", cx.theme.fill("providerUsage.resets", [("time", cn.app.status.when(cx, ms.to_i64()))]), muted)
+                v.text("reset", t.fill("providerUsage.resets", [("time", cn.app.status.when(cx, ms.to_i64()))]), muted)
             }
         }
     }
+    let plans: Vec<str> = ["business", "enterprise", "free", "max", "pro", "proPlus", "student"]
+    let plan = if plans.contains(u.plan) { " · ${t.tr("providerUsage.copilotPlans.${u.plan}")}" } else { "" }
+    v.text("provider", "${u.provider}$plan", muted)
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
@@ -150,33 +345,87 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
     } catch { _ => .Failed })
 }
 
+priv fn num(v: std.json.Value, key: str) -> Option<f64> { if v.get_view(key) is .Some(n) { n.as_f64() } else { .None } }
+
+priv fn text(v: std.json.Value, key: str) -> str { (cn.client.str_at(v, key) ?? "").to_owned() }
+
+priv fn spent_of(v: std.json.Value) -> Option<Spent> {
+    let .Some(c) = v.get_view("consumption") else { return .None }
+    if num(c, "used") is .Some(used) { return .Some(.Count { used, limit: num(c, "limit") }) }
+    if num(c, "creditsUsed") is .Some(used) { return .Some(.Credits { used }) }
+    if cn.client.bool_at(c, "unlimited") ?? false { return .Some(.Unlimited) }
+    .None
+}
+
+priv fn console_of(v: std.json.Value) -> Console {
+    let c = Console {}
+    let ranges = ["24h", "7d", "30d"]
+    for i in 0..ranges.len() { c.requests[i] = cn.client.u64_at(v, "requests.${ranges[i]}") }
+    if v.get_view("models") is .Some(list) {
+        for i in 0..std.num.min<u64>(list.len(), 128) {
+            let .Some(x) = list.at_view(i) else { continue }
+            c.models.push(("${text(x, "model")} · ${text(x, "provider")}", cn.client.u64_at(x, "requests") ?? 0))
+        }
+    }
+    c.budgets_known = (cn.client.str_at(v, "budgets.status") ?? "") != "unavailable"
+    if cn.client.at(v, "budgets.items") is .Some(list) {
+        for i in 0..std.num.min<u64>(list.len(), 128) {
+            let .Some(x) = list.at_view(i) else { continue }
+            c.budgets.push(Budget { name: text(x, "name"), spent: num(x, "spentUsd") ?? 0.0, limit: num(x, "limitUsd") ?? 0.0, reset_at: num(x, "resetAt") ?? 0.0 })
+        }
+    }
+    c
+}
+
 pub fn parse(v: std.json.Value, provider: str, model: str) -> Usage fails { cn.client.Error } {
     if !cn.client.is_at(v, "requestedProviderId", provider) || (cn.client.str_at(v, "modelId") ?? "") != model {
         fail cn.client.invalid("another provider's usage")
     }
     let u = Usage {
         provider: (cn.client.str_at(v, "providerName") ?? provider).to_owned()
+        plan: text(v, "copilotPlan")
         supported: cn.client.bool_at(v, "supported") ?? false
         configured: cn.client.bool_at(v, "configured") ?? false
         ok: cn.client.bool_at(v, "ok") ?? false
-        error_code: (cn.client.str_at(v, "providerErrorCode") ?? "").to_owned()
+        error_code: text(v, "providerErrorCode")
+        reason: text(v, "unavailableReason")
+        action: text(v, "unavailableAction")
     }
     if v.get_view("windows") is .Some(map) && map is .Object { keys, values } {
         if keys.len() > 128 { fail cn.client.invalid("too many usage windows") }
         for i in 0..keys.len() {
             let x: view std.json.Value = values[i]
+            let balance: Option<(f64, Option<f64>)> = .None
+            if x.get_view("balanceUSD") is .Some(b) && num(b, "remaining") is .Some(left) { balance = .Some((left, num(b, "total"))) }
             u.windows.push(Window {
                 name: keys[i].clone()
-                used: if x.get_view("usedPercent") is .Some(n) { n.as_f64() } else { .None }
-                reset_at: if x.get_view("resetAt") is .Some(n) { n.as_f64() } else { .None }
-                value: (cn.client.str_at(x, "valueLabel") ?? "").to_owned()
+                used: num(x, "usedPercent")
+                reset_at: num(x, "resetAt")
+                value: text(x, "valueLabel")
+                limit_usd: num(x, "limitUSD")
+                balance
+                spent: spent_of(x)
             })
         }
     }
+    if v.get_view("freeEstimate") is .Some(free) && cn.client.u64_at(free, "requests") is .Some(n) { u.free = .Some((n, cn.client.u64_at(free, "reference") ?? 0)) }
+    if v.get_view("console") is .Some(c) && c is .Object { .. } { u.console = .Some(console_of(c)) }
     u
 }
 
 test "failed reads back off from one minute up to a quarter of an hour" {
     let cases: [(u64, i64); 4] = [(0, 60_000), (1, 120_000), (3, 480_000), (9, 900_000)]
     for c in cases { assert wait_ms(c.0) == c.1 }
+}
+
+test "a window is named and read as the server means it" {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let v = std.json.Value.parse(r#"{"requestedProviderId":"p","supported":true,"configured":true,"ok":true,"windows":{
+        "credits":{"balanceUSD":{"remaining":12.5,"total":20}},
+        "7d-opus":{"usedPercent":41.6},
+        "5h:Team":{"consumption":{"used":3,"limit":50}},
+        "key_limit":{"limitUSD":5}}}"#)?
+    let u = parse(v, "p", "")?
+    let said = shown_windows(u, cx).map({ i => "${window_name(cx, u.windows[i].name)}=${amount(cx, u, u.windows[i])}" })
+    assert said.len() == 4 && said[0].ends_with("=42% used") && said[1].starts_with("5 hours") && said[1].contains("3 / 50") && said[2].ends_with("=$$5.00") && said[3].ends_with("=12.5 / 20")
 }
