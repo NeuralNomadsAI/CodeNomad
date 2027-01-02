@@ -1,7 +1,7 @@
 // Writes icon_data.blood from the SVG icons of the Rust sources. Not needed at build time:
 //   node blood/theme/icons.generate.mjs
-// Each icon becomes lines, curves and circles for `ui.canvas`, and triangles for its filled shapes,
-// on a 24 x 24 box in hundredths.
+// Each icon becomes the path of a `ui` path icon: absolute M, L, C and Z on a 24 x 24 box, with its
+// stroke width and whether it is filled.
 import fs from "node:fs"
 import path from "node:path"
 
@@ -129,88 +129,22 @@ function roundedRect(x, y, w, h, r) {
   return parsePath(`M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`)
 }
 
-// ---------------------------------------------------------------- filled shapes to triangles
-
-const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-const area = (p) => p.reduce((s, a, i) => s + a[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * a[1], 0) / 2
-
-function flatten(sub, steps) {
-  const pts = [sub.from]
-  for (const s of sub.segs) {
-    const p = pts.at(-1)
-    if (s.length === 2) pts.push(s)
-    else
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps
-        const u = 1 - t
-        pts.push([0, 1].map((k) => u ** 3 * p[k] + 3 * u * u * t * s[k] + 3 * u * t * t * s[2 + k] + t ** 3 * s[4 + k]))
-      }
-  }
-  return pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-4).filter((p, i, a) => i === 0 || i < a.length - 1 || Math.hypot(p[0] - a[0][0], p[1] - a[0][1]) > 1e-4)
-}
-
-const inside = (p, poly) => {
-  let hit = false
-  poly.forEach((a, i) => {
-    const b = poly[(i + 1) % poly.length]
-    if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) hit = !hit
-  })
-  return hit
-}
-
-function triangulate(subs, steps) {
-  const polys = subs.map((s) => flatten(s, steps)).filter((p) => p.length > 2)
-  const depth = polys.map((p) => polys.filter((q) => q !== p && inside(p[0], q)).length)
-  const tris = []
-  polys.forEach((outer, i) => {
-    if (depth[i] % 2) return
-    let ring = area(outer) < 0 ? outer.toReversed() : outer
-    const holes = polys.filter((h, j) => depth[j] === depth[i] + 1 && inside(h[0], outer)).map((h) => (area(h) > 0 ? h.toReversed() : h))
-    holes.sort((a, b) => Math.max(...b.map((p) => p[0])) - Math.max(...a.map((p) => p[0])))
-    for (const hole of holes) {
-      // Bridge the hole's rightmost point to the nearest corner it can see.
-      const h = hole.reduce((best, p, k) => (p[0] > hole[best][0] ? k : best), 0)
-      const blocked = (a, b) => ring.some((p, k) => { const q = ring[(k + 1) % ring.length]; return cross(a, b, p) * cross(a, b, q) < -1e-9 && cross(p, q, a) * cross(p, q, b) < -1e-9 })
-      const at = ring.map((p, k) => [Math.hypot(p[0] - hole[h][0], p[1] - hole[h][1]), k]).sort((a, b) => a[0] - b[0]).find(([, k]) => !blocked(hole[h], ring[k]))[1]
-      ring = [...ring.slice(0, at + 1), ...hole.slice(h), ...hole.slice(0, h + 1), ...ring.slice(at)]
-    }
-    while (ring.length > 3) {
-      const k = ring.findIndex((b, k) => {
-        const a = ring[(k + ring.length - 1) % ring.length]
-        const c = ring[(k + 1) % ring.length]
-        if (cross(a, b, c) < 1e-9) return false
-        return !ring.some((p) => p !== a && p !== b && p !== c && cross(a, b, p) > 1e-9 && cross(b, c, p) > 1e-9 && cross(c, a, p) > 1e-9)
-      })
-      if (k < 0) {
-        const flat = ring.findIndex((b, k) => Math.abs(cross(ring[(k + ring.length - 1) % ring.length], b, ring[(k + 1) % ring.length])) < 1e-6)
-        if (flat < 0) throw new Error("no ear")
-        ring.splice(flat, 1)
-        continue
-      }
-      tris.push([ring[(k + ring.length - 1) % ring.length], ring[k], ring[(k + 1) % ring.length]])
-      ring.splice(k, 1)
-    }
-    if (cross(...ring) > 1e-9) tris.push(ring)
-  })
-  return tris
-}
-
 // ---------------------------------------------------------------- output
 
-const LINE = 0, CURVE = 1, CIRCLE = 2, TRIANGLE = 3
-const same = (a, b) => a[0] === b[0] && a[1] === b[1]
 function encode({ body, view }) {
-  const out = []
-  const k = 2400 / view
-  const q = (v) => Math.round(v * k)
+  const k = 24 / view
+  const n = (v) => String(Math.round(v * k * 100) / 100)
   const stack = [{}]
+  let d = ""
+  let line = 0
+  const filled = []
   for (const [, close, tag, raw, self] of body.matchAll(/<(\/?)(\w+)((?:"[^"]*"|[^>"])*?)(\/?)>/g)) {
     if (close) { stack.pop(); continue }
     const a = { ...stack.at(-1), ...Object.fromEntries([...raw.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]])) }
     if (!self) stack.push(a)
     if (tag === "g") continue
-    const num = (n) => Number(a[n] ?? 0)
-    const pairs = () => (a.points.match(/-?[\d.]+/g)).join(" ")
+    const num = (name) => Number(a[name] ?? 0)
+    const pairs = () => a.points.match(/-?[\d.]+/g).join(" ")
     let subs
     if (tag === "path") subs = parsePath(a.d)
     else if (tag === "line") subs = parsePath(`M${num("x1")} ${num("y1")}L${num("x2")} ${num("y2")}`)
@@ -228,44 +162,33 @@ function encode({ body, view }) {
       const r = (turned[0] * Math.PI) / 180
       return [turned[1] + (x - turned[1]) * Math.cos(r) - (y - turned[2]) * Math.sin(r), turned[2] + (x - turned[1]) * Math.sin(r) + (y - turned[2]) * Math.cos(r)]
     }
-    subs = subs.map((s) => ({ ...s, from: move(...s.from), segs: s.segs.map((g) => Array.from({ length: g.length / 2 }, (_, i) => move(g[2 * i], g[2 * i + 1])).flat()) }))
-    if (a.fill !== "none") {
-      let tris
-      for (const steps of [8, 6, 4, 3]) if ((tris = triangulate(subs, steps)).length <= 128) break
-      const edges = {}
-      const key = (p, r) => [p, r].map((c) => c.map(q).join()).sort().join(" ")
-      for (const t of tris) for (let e = 0; e < 3; e++) edges[key(t[e], t[(e + 1) % 3])] = (edges[key(t[e], t[(e + 1) % 3])] ?? 0) + 1
-      for (const t of tris) {
-        // Edges two triangles share must not be softened, or the seam shows.
-        const flags = [0, 1, 2].reduce((f, e) => f | (edges[key(t[e], t[(e + 1) % 3])] > 1 ? 1 << e : 0), 0)
-        out.push(TRIANGLE, flags, ...t.flatMap((p) => p.map(q)))
-      }
+    const point = (x, y) => move(x, y).map(n).join(" ")
+    const fill = a.fill !== "none"
+    const stroke = (a.stroke ?? "none") !== "none"
+    if (!fill && !stroke) continue
+    // One icon, one stroke width, and it is filled whole or not at all.
+    filled.push(fill)
+    if (stroke) {
+      const width = Math.round(Number(a["stroke-width"] ?? 1) * k * 100) / 100
+      if (line && line !== width) throw new Error(`two stroke widths: ${line} and ${width}`)
+      line = width
     }
-    if ((a.stroke ?? "none") !== "none") {
-      const width = Math.round(Number(a["stroke-width"] ?? 1) * k)
-      if (tag === "circle") out.push(CIRCLE, width, q(num("cx")), q(num("cy")), q(num("r")))
-      else
-        for (const s of subs) {
-          let p = s.from
-          if (!s.segs.length) out.push(LINE, width, q(p[0]), q(p[1]), q(p[0]) + 1, q(p[1]))
-          for (const g of s.segs) {
-            const end = g.slice(-2)
-            if (!same(p, end)) out.push(g.length === 2 ? LINE : CURVE, width, q(p[0]), q(p[1]), ...g.map(q))
-            p = end
-          }
-        }
+    for (const s of subs) {
+      d += `M${point(...s.from)}`
+      // A lone point still shows as a dot of the stroke's width.
+      if (!s.segs.length) d += `L${point(...s.from)}`
+      for (const g of s.segs) d += (g.length === 2 ? "L" : "C") + Array.from({ length: g.length / 2 }, (_, i) => point(g[2 * i], g[2 * i + 1])).join(" ")
+      if (s.closed) d += "Z"
     }
   }
-  return out
+  if (filled.some((f) => f !== filled[0])) throw new Error("filled and unfilled shapes in one icon")
+  return { d, line, fill: filled[0] ?? false }
 }
 
 const names = [...icons.keys()].sort()
-const data = []
-const at = [0]
-for (const n of names) {
-  try { data.push(...encode(icons.get(n))) } catch (e) { throw new Error(`${n}: ${e.message}`, { cause: e }) }
-  at.push(data.length)
-}
+const drawn = names.map((name) => {
+  try { return encode(icons.get(name)) } catch (e) { throw new Error(`${name}: ${e.message}`, { cause: e }) }
+})
 const variant = (n) => n.toLowerCase().replace(/(^|_)([a-z0-9])/g, (_, __, c) => c.toUpperCase())
 const wrap = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => "    " + xs.slice(i * n, (i + 1) * n).join(", ")).join(",\n")
 fs.writeFileSync(
@@ -284,14 +207,19 @@ pub const ICONS: [Icon; ${names.length}] = [
 ${wrap(names.map((n) => "." + variant(n)), 8)}
 ]
 
-/// Where each icon starts in \`ICON_DATA\`.
-const ICON_AT: [u16; ${at.length}] = [
-${wrap(at, 24)}
+/// Each icon's path, on a 24 by 24 box.
+const ICON_PATHS: [str; ${names.length}] = [
+${wrap(drawn.map((x) => JSON.stringify(x.d)), 1)}
 ]
 
-const ICON_DATA: [i16; ${data.length}] = [
-${wrap(data, 32)}
+/// Each icon's stroke width on that box; 0 for a filled shape without an outline.
+const ICON_LINES: [f32; ${names.length}] = [
+${wrap(drawn.map((x) => (Number.isInteger(x.line) ? x.line + ".0" : String(x.line))), 16)}
+]
+
+const ICON_FILLS: [bool; ${names.length}] = [
+${wrap(drawn.map((x) => String(x.fill)), 16)}
 ]
 `,
 )
-console.log(names.length, "icons,", data.length, "numbers")
+console.log(names.length, "icons,", drawn.reduce((n, x) => n + x.d.length, 0), "bytes of paths")

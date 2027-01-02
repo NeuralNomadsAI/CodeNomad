@@ -1,9 +1,5 @@
-/// Line icons, drawn as strokes: `ui` itself only draws the system's symbols.
+/// Line icons: `ui` draws each path once per size and keeps the picture.
 namespace cn.theme
-
-const ICON_LINE: i16 = 0
-const ICON_CURVE: i16 = 1
-const ICON_CIRCLE: i16 = 2
 
 @derive(Copy)
 pub struct IconLook {
@@ -17,21 +13,14 @@ pub struct IconLook {
 
 /// `glyph` in a square `size` points wide. Decorative: the control that holds it carries the name.
 pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, glyph: Icon, size: f32, ink: ui.Color, look: IconLook = IconLook {}) {
-    let .Some(hover) = look.hover else {
-        icon_layer(mut v, key, glyph, size, ink, look, ui.StyleId.none())
-        return
+    let n = index_of(glyph)
+    let spec = ui.IconSpec { kind: .Path, line: ICON_LINES[n], fill: ICON_FILLS[n], turn: look.turn, mirror: look.mirror, tint: .Color { color: ink } }
+    let style = ui.StyleId.none()
+    if look.hover is .Some(hover) {
+        spec.tint = .StyleInk
+        style = v.style(ui.Style { color: .Some(ink), hover_color: .Some(hover), pressed_color: .Some(hover), inherit_hover: true })
     }
-    // Strokes have no hover ink of their own: two copies trade opacity, which needs no new draw.
-    v.stack(key, ui.Box.fixed(size, size)) { mut v =>
-        let rest = v.style(ui.Style { hover_opacity: .Some(0.0), pressed_opacity: .Some(0.0), inherit_hover: true })
-        let lit = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true })
-        icon_layer(mut v, "rest", glyph, size, ink, look, rest)
-        icon_layer(mut v, "lit", glyph, size, hover, look, lit)
-    }
-}
-
-priv fn icon_layer<Msg>(mut v: ui.View<Msg>, key: str, glyph: Icon, size: f32, ink: ui.Color, look: IconLook, style: ui.StyleId) {
-    v.canvas_static_styled(key, ui.Size { w: size, h: size }, style) { mut c => paint_icon(mut c, glyph, size, ink, look) }
+    v.icon_styled(key, ICON_PATHS[n], ui.Size { w: size, h: size }, spec, style)
     v.decorative()
 }
 
@@ -55,44 +44,6 @@ pub fn tool_icon(name: str) -> Icon {
         "diagnostics" => .Stethoscope
         "invalid" => .XMark
         _ => .LayoutGrid
-    }
-}
-
-@derive(Copy)
-priv struct Frame { k: f32, half: f32, cos: f32, sin: f32, mirror: bool }
-
-/// The point stored at `i`, in the drawing's own points.
-priv fn Frame.at(p: Frame, i: u64) -> ui.canvas.Pt {
-    let x = ICON_DATA[i].to_f32() * p.k - p.half
-    let y = ICON_DATA[i + 1].to_f32() * p.k - p.half
-    if p.mirror { x = -x }
-    ui.canvas.Pt { x: p.half + x * p.cos - y * p.sin, y: p.half + x * p.sin + y * p.cos }
-}
-
-priv fn paint_icon(mut c: ui.canvas.Ctx, glyph: Icon, size: f32, ink: ui.Color, look: IconLook) {
-    let rad = look.turn * 0.017453292
-    let p = Frame { k: size / 2400.0, half: size * 0.5, cos: std.f32.cos(rad), sin: std.f32.sin(rad), mirror: look.mirror }
-    let n = index_of(glyph)
-    let i = ICON_AT[n].to_u64()
-    let end = ICON_AT[n + 1].to_u64()
-    while i < end {
-        let kind = ICON_DATA[i]
-        let st = ui.canvas.StrokeStyle { width: ICON_DATA[i + 1].to_f32() * p.k, ink, caps: ui.CAP_ROUND }
-        if kind == ICON_LINE {
-            c.line(p.at(i + 2), p.at(i + 4), st)
-            i = i + 6
-        } else if kind == ICON_CURVE {
-            c.cubic_bezier(p.at(i + 2), p.at(i + 4), p.at(i + 6), p.at(i + 8), st)
-            i = i + 10
-        } else if kind == ICON_CIRCLE {
-            c.arc(p.at(i + 2), ICON_DATA[i + 4].to_f32() * p.k, 0.0, 6.2831855, st)
-            i = i + 5
-        } else {
-            let shared = ICON_DATA[i + 1]
-            let flags = (if shared & 1 != 0 { ui.engine.TRI_SHARP_AB } else { 0 }) | (if shared & 2 != 0 { ui.engine.TRI_SHARP_BC } else { 0 }) | (if shared & 4 != 0 { ui.engine.TRI_SHARP_CA } else { 0 })
-            c.tri_solid(p.at(i + 2), p.at(i + 4), p.at(i + 6), ink, flags)
-            i = i + 8
-        }
     }
 }
 
