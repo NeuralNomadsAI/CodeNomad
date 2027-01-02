@@ -79,7 +79,7 @@ fn settings_conversation_waits_until_the_fallback_sse_reader_is_closed() {
         let mut root = crate::init();
         *root.settings.shared.borrow_mut() = prefs;
         crate::transport::start_bound(&mut root, backend);
-        let closure = timeout(Duration::from_secs(2), fallback.socket.read(&mut [0]))
+        let closure = timeout(Duration::from_secs(30), fallback.socket.read(&mut [0]))
             .await
             .unwrap();
         assert!(

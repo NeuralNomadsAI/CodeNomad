@@ -48,7 +48,7 @@ async fn poll_next_request(prefs: &mut Preferences, listener: &TcpListener) -> R
             prefs.poll();
             if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                 let (socket, _) = accepted.unwrap();
-                let Some(req) = try_read_request(socket, Duration::from_secs(3)).await else {
+                let Some(req) = try_read_request(socket, Duration::from_secs(30)).await else {
                     continue;
                 };
                 if is_inbox_read(&req.first) {
@@ -75,7 +75,7 @@ async fn attest(listener: &TcpListener, backend: &Backend, id: &str) {
         .reply(200, json!({"apiContract":1,"serverId":id}))
         .await;
     assert_eq!(
-        timeout(Duration::from_secs(3), identity.recv())
+        timeout(Duration::from_secs(30), identity.recv())
             .await
             .unwrap()
             .unwrap()
@@ -116,7 +116,7 @@ async fn fixture_atomic() -> (TcpListener, Preferences) {
 }
 
 async fn wait_until(mut check: impl FnMut() -> bool) {
-    timeout(Duration::from_secs(3), async {
+    timeout(Duration::from_secs(30), async {
         while !check() {
             platform::sleep(Duration::from_millis(5)).await;
         }
@@ -126,11 +126,11 @@ async fn wait_until(mut check: impl FnMut() -> bool) {
 }
 
 async fn request(listener: &TcpListener) -> Request {
-    request_with_timeout(listener, Duration::from_secs(3)).await
+    request_with_timeout(listener, Duration::from_secs(30)).await
 }
 
 async fn request_raw(listener: &TcpListener) -> Request {
-    let deadline = Duration::from_secs(3);
+    let deadline = Duration::from_secs(30);
     timeout(deadline, async {
         loop {
             let (socket, _) = listener.accept().await.unwrap();

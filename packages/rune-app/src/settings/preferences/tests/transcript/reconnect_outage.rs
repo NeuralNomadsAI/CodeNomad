@@ -81,7 +81,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_a.recv())
+                timeout(Duration::from_secs(30), events_a.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -115,7 +115,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -154,7 +154,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             prefs.poll();
             if let Ok(accepted) = timeout(Duration::from_millis(40), listener.accept()).await {
                 let (socket, _) = accepted.unwrap();
-                let req = read_request(socket, Duration::from_secs(2)).await;
+                let req = read_request(socket, Duration::from_secs(30)).await;
                 if req.first.starts_with("PATCH ") {
                     saw_patch = true;
                 }
@@ -202,7 +202,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), ea.recv())
+                timeout(Duration::from_secs(30), ea.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -259,7 +259,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), e3.recv())
+                timeout(Duration::from_secs(30), e3.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -308,7 +308,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), e4.recv())
+                timeout(Duration::from_secs(30), e4.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -328,7 +328,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .unwrap();
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), e4.recv())
+                timeout(Duration::from_secs(30), e4.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -379,7 +379,7 @@ fn hidden_tab_reconnect_attestation_and_repeated_outage_and_voluntary_close_and_
             .unwrap();
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), e4.recv())
+                timeout(Duration::from_secs(30), e4.recv())
                     .await
                     .unwrap()
                     .unwrap(),

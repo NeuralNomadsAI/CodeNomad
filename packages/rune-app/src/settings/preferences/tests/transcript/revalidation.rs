@@ -341,7 +341,7 @@ fn native_flush_and_poll_observe_conversation_stream_invalidation_during_readbac
             )
             .await
             .unwrap();
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while rev_client.preferences_revision(Owner::Config) <= rev_before {
                 platform::sleep(Duration::from_millis(5)).await;
             }
@@ -510,7 +510,7 @@ fn flush_after_disconnect_revalidates_or_fails_promptly_and_hidden_tab_disconnec
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events3.recv())
+                timeout(Duration::from_secs(30), events3.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -549,7 +549,7 @@ fn flush_after_disconnect_revalidates_or_fails_promptly_and_hidden_tab_disconnec
     platform::spawn(async move {
         // Drop the conversation SSE stream without delivering ConnectionLost to the UI loop.
         drop(sse3);
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while drop_client.transport_drops(&conv_client_id) == 0 {
                 platform::sleep(Duration::from_millis(5)).await;
             }

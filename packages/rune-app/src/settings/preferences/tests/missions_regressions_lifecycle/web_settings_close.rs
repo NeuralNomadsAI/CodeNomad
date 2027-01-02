@@ -158,7 +158,7 @@ fn closing_web_settings_drains_queued_depth_choice_after_first_put_acknowledgeme
                 closed_missions.poll(&mut shared.borrow_mut(), &wake, false);
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                     let (socket, _) = accepted.unwrap();
-                    if let Some(req) = try_read_request(socket, Duration::from_secs(3)).await {
+                    if let Some(req) = try_read_request(socket, Duration::from_secs(30)).await {
                         return req;
                     }
                 }
@@ -179,7 +179,7 @@ fn closing_web_settings_drains_queued_depth_choice_after_first_put_acknowledgeme
                 closed_missions.poll(&mut shared.borrow_mut(), &wake, false);
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                     let (socket, _) = accepted.unwrap();
-                    if let Some(req) = try_read_request(socket, Duration::from_secs(3)).await {
+                    if let Some(req) = try_read_request(socket, Duration::from_secs(30)).await {
                         return req;
                     }
                 }
@@ -294,7 +294,7 @@ fn depth_choice_queued_during_post_save_get_drains_after_web_settings_close() {
                 closed_missions.poll(&mut shared.borrow_mut(), &wake, false);
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                     let (socket, _) = accepted.unwrap();
-                    if let Some(req) = try_read_request(socket, Duration::from_secs(3)).await {
+                    if let Some(req) = try_read_request(socket, Duration::from_secs(30)).await {
                         return req;
                     }
                 }

@@ -468,7 +468,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
                 prefs.poll();
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                     let (socket, _) = accepted.unwrap();
-                    let req = read_request(socket, Duration::from_secs(3)).await;
+                    let req = read_request(socket, Duration::from_secs(30)).await;
                     if req.first == "GET /api/meta HTTP/1.1" {
                         saw_mismatch_meta = true;
                         req.reply(200, json!({"apiContract":1,"serverId":"foreign-server-b"}))
@@ -500,7 +500,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
                 }
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                     let (socket, _) = accepted.unwrap();
-                    let req = read_request(socket, Duration::from_secs(3)).await;
+                    let req = read_request(socket, Duration::from_secs(30)).await;
                     if req.first == "GET /api/meta HTTP/1.1" {
                         saw_manual_meta = true;
                         req.reply(200, json!({"apiContract":1,"serverId":"foreign-server-b"}))

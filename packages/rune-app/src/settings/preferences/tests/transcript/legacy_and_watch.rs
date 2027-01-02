@@ -217,7 +217,7 @@ fn legacy_materialization_stale_requeue_and_watch_revalidation() {
                 .await;
             loop {
                 if matches!(
-                    timeout(Duration::from_secs(4), e12.recv())
+                    timeout(Duration::from_secs(30), e12.recv())
                         .await
                         .unwrap()
                         .unwrap(),

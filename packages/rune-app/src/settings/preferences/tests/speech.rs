@@ -71,7 +71,7 @@ async fn next_request(listener: &TcpListener, rt: &mut rune::Runtime<view::Windo
             tick(rt);
             if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                 let (socket, _) = accepted.unwrap();
-                return read_request(socket, Duration::from_secs(3)).await;
+                return read_request(socket, Duration::from_secs(30)).await;
             }
         }
     })

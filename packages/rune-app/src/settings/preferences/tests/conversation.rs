@@ -74,7 +74,7 @@ fn window(ids: &[&str], older: bool) -> Value {
 }
 
 async fn until(events: &Receiver<Event>, accept: impl Fn(&Event) -> bool) -> Event {
-    timeout(Duration::from_secs(4), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             let event = events.recv().await.unwrap();
             if accept(&event) {

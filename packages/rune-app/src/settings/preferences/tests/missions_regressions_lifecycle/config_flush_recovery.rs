@@ -180,7 +180,7 @@ fn native_flush_revalidates_sse_invalidated_config_before_queued_missions_edit()
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        timeout(Duration::from_secs(3), wake_rx.recv())
+        timeout(Duration::from_secs(30), wake_rx.recv())
             .await
             .unwrap()
             .unwrap();

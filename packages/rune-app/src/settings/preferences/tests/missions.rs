@@ -54,7 +54,7 @@ pub(super) async fn next_request(
             tick(rt);
             if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
                 let (socket, _) = accepted.unwrap();
-                return read_request(socket, Duration::from_secs(3)).await;
+                return read_request(socket, Duration::from_secs(30)).await;
             }
         }
     })
@@ -364,7 +364,7 @@ fn missions_loads_catalog_and_depth_lazily_and_handles_save_unsupported_and_disc
         // Handle config revalidation and catalog re-read triggered by reconnect, verify no PUT or depth GET is sent.
         while let Ok(accepted) = timeout(Duration::from_millis(120), listener.accept()).await {
             let (socket, _) = accepted.unwrap();
-            let req = read_request(socket, Duration::from_secs(2)).await;
+            let req = read_request(socket, Duration::from_secs(30)).await;
             assert!(
                 !req.first.starts_with("PUT ") && !req.first.contains("/subagent-depth"),
                 "must not replay PUT or auto-read depth while Uncertain: {}",

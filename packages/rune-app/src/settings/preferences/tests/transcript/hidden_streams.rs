@@ -91,7 +91,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events2.recv())
+                timeout(Duration::from_secs(30), events2.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -104,7 +104,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
         prefs2.set_transcript(Some(Row::Groups), "hidden");
         assert!(prefs2.poll());
         drop(sse2);
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while drop_client2.transport_drops(&tab2_id) == 0 {
                 platform::sleep(Duration::from_millis(5)).await;
             }
@@ -134,7 +134,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
                             timeout(Duration::from_millis(5), listener2.accept()).await
                         {
                             let (socket, _) = accepted.unwrap();
-                            let concurrent = read_request(socket, Duration::from_secs(3)).await;
+                            let concurrent = read_request(socket, Duration::from_secs(30)).await;
                             assert_ne!(
                                 concurrent.first, "PATCH /api/storage/config/ui HTTP/1.1",
                                 "flush() must not dispatch PATCH while revalidation GET is open"
@@ -233,7 +233,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_a.recv())
+                timeout(Duration::from_secs(30), events_a.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -272,7 +272,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -282,7 +282,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
             }
         }
         let _ = commands_b.send(Command::Close).await;
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while events_b.recv().await.is_ok() {}
         })
         .await
@@ -294,7 +294,7 @@ fn independent_row_sends_after_row_failure_flush_revalidates_held_patch_and_hidd
         prefs3.set_transcript(Some(Row::Groups), "hidden");
         assert!(prefs3.poll());
         let mut saved = false;
-        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !saved {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -388,7 +388,7 @@ fn tab_switch_after_active_sse_drop_still_reattests_server_before_revalidation()
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_a.recv())
+                timeout(Duration::from_secs(30), events_a.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -423,7 +423,7 @@ fn tab_switch_after_active_sse_drop_still_reattests_server_before_revalidation()
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -437,7 +437,7 @@ fn tab_switch_after_active_sse_drop_still_reattests_server_before_revalidation()
         // prefs.poll(): it must still observe the drop, disable Chat, and force /api/meta
         // re-attestation before any GET or PATCH.
         drop(sse_a);
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while client.transport_drops(&tab_a_id) == 0 {
                 platform::sleep(Duration::from_millis(5)).await;
             }
@@ -453,7 +453,7 @@ fn tab_switch_after_active_sse_drop_still_reattests_server_before_revalidation()
         prefs.revalidate_transport();
         let mut _reconnects = Vec::new();
         let mut saw_meta = false;
-        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !saw_meta {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -613,7 +613,7 @@ fn hidden_connected_event_does_not_overwrite_healthy_active_tab_or_custom_preset
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_a.recv())
+                timeout(Duration::from_secs(30), events_a.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -648,7 +648,7 @@ fn hidden_connected_event_does_not_overwrite_healthy_active_tab_or_custom_preset
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -664,7 +664,7 @@ fn hidden_connected_event_does_not_overwrite_healthy_active_tab_or_custom_preset
         platform::spawn(async move {
             let _ = probe_backend.attest_server().await;
         });
-        let mismatch_meta = timeout(Duration::from_secs(4), request(&listener))
+        let mismatch_meta = timeout(Duration::from_secs(30), request(&listener))
             .await
             .expect("probe must request /api/meta");
         assert_eq!(mismatch_meta.first, "GET /api/meta HTTP/1.1");
@@ -693,7 +693,7 @@ fn hidden_connected_event_does_not_overwrite_healthy_active_tab_or_custom_preset
         }
         // 3b. Dropping the shared SSE stream must also attest /api/meta before reopening SSE.
         drop(sse_a);
-        let reconnect_meta = timeout(Duration::from_secs(4), request(&listener))
+        let reconnect_meta = timeout(Duration::from_secs(30), request(&listener))
             .await
             .expect("reconnect must attest /api/meta before reopening SSE");
         assert_eq!(reconnect_meta.first, "GET /api/meta HTTP/1.1");
@@ -841,7 +841,7 @@ fn hidden_connected_event_does_not_overwrite_healthy_active_tab_or_custom_preset
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),

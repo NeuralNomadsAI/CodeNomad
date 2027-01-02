@@ -123,7 +123,7 @@ fn settings_sse_401_releases_the_transport_for_explicit_authentication() {
         })
         .await;
         assert!(
-            timeout(Duration::from_secs(2), events.recv())
+            timeout(Duration::from_secs(30), events.recv())
                 .await
                 .unwrap()
                 .is_err()

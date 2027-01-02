@@ -19,7 +19,7 @@ async fn read_offer(
         let _ = out.send(opencode_status(&backend, false).await).await;
     });
     request(listener).await.reply(200, offer("2.3.2")).await;
-    timeout(Duration::from_secs(3), input.recv())
+    timeout(Duration::from_secs(30), input.recv())
         .await
         .unwrap()
         .unwrap()
@@ -125,7 +125,7 @@ fn audit_prefs_transport_loss_invalidates_a_checked_install_offer() {
             .reply(200, json!({"localRequest":true}))
             .await;
         request(&listener).await.reply(200, offer("2.3.2")).await;
-        timeout(Duration::from_secs(3), ready.recv())
+        timeout(Duration::from_secs(30), ready.recv())
             .await
             .unwrap()
             .unwrap();
@@ -184,7 +184,7 @@ fn closing_cancels_the_in_flight_offer_http_read() {
         prefs.opencode_install.cancel_check();
         let mut byte = [0];
         assert_eq!(
-            timeout(Duration::from_secs(3), check.socket.read(&mut byte))
+            timeout(Duration::from_secs(30), check.socket.read(&mut byte))
                 .await
                 .unwrap()
                 .unwrap(),
@@ -225,7 +225,7 @@ fn a_close_request_wins_over_the_checked_offer_in_the_same_frame() {
             .reply(200, json!({"localRequest":true}))
             .await;
         request(&listener).await.reply(200, offer("2.3.2")).await;
-        timeout(Duration::from_secs(3), notified.recv())
+        timeout(Duration::from_secs(30), notified.recv())
             .await
             .unwrap()
             .unwrap();

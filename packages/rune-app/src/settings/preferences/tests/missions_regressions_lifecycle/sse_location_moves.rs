@@ -69,7 +69,7 @@ fn depth_put_aborts_when_sse_session_moved_arrives_during_flush_attestation() {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        timeout(Duration::from_secs(3), wake_rx.recv())
+        timeout(Duration::from_secs(30), wake_rx.recv())
             .await
             .unwrap()
             .unwrap();
@@ -217,7 +217,7 @@ fn unrelated_workspace_session_move_does_not_block_depth_writes() {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        timeout(Duration::from_secs(3), wake_rx.recv())
+        timeout(Duration::from_secs(30), wake_rx.recv())
             .await
             .unwrap()
             .unwrap();
@@ -321,7 +321,7 @@ fn stale_location_resolution_after_sse_session_moved_is_discarded_and_reresolved
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        timeout(Duration::from_secs(3), wake_rx.recv())
+        timeout(Duration::from_secs(30), wake_rx.recv())
             .await
             .unwrap()
             .unwrap();

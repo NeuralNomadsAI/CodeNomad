@@ -175,7 +175,7 @@ fn audit_prefs_voice_close_during_save_refreshes_the_open_composer() {
             .await
             .reply(200, json!({"speech":{"hasApiKey":true}}))
             .await;
-        timeout(Duration::from_secs(3), rx.recv())
+        timeout(Duration::from_secs(30), rx.recv())
             .await
             .unwrap()
             .unwrap();

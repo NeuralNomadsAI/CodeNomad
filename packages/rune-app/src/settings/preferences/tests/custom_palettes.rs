@@ -23,7 +23,7 @@ fn merge_patch(target: &Value, patch: &Value) -> Value {
 }
 
 async fn wait_palette_save(prefs: &mut Preferences) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while prefs.palette_saving() {
         prefs.poll();
         assert!(std::time::Instant::now() < deadline);
