@@ -261,10 +261,9 @@ fn collect_filter_candidates(
     let archived = archived_set.contains(&id);
     let meta = meta_map.get(&id);
     let directory = meta.map_or("", |m| m.directory.as_str());
-    let meta_updated = activity_map.map_or_else(
-        || meta.map_or(0, |m| m.updated),
-        |m| m.get(&id).copied().unwrap_or(0),
-    );
+    let meta_updated = activity_map
+        .and_then(|m| m.get(&id).copied())
+        .unwrap_or_else(|| meta.map_or(0, |m| m.updated));
     let updated = child_updated.max(meta_updated);
     let created = sort::effective_created(meta, child_updated);
     let archive_ok = archive_filter
@@ -287,7 +286,7 @@ fn collect_filter_candidates(
             (!local_id_only || exempt_untitled)
                 && codenomad_client::contains_lowercased(display, filter)
         } else {
-            let folded = fold(display);
+            let folded = sort::fold(display);
             // OpenCode's title search does not fold accents: its silence says nothing about a title
             // that folding changes.
             let listed = !local_id_only || exempt_untitled || folded != display.to_lowercase();
@@ -428,8 +427,17 @@ pub(super) fn visible_rows_with_options(
     } else {
         0
     };
+    let search = l.show_search.then(|| SearchProjectionKey {
+        filter: l.search.text.clone(),
+        archive_filter: session_actions::archive_filter(s),
+        include_main: session_actions::include_main_sessions(s),
+        include_sub: session_actions::include_subsessions(s),
+        favorites_only: session_actions::favorites_only(s),
+        raw_wt_filter: session_actions::worktree_filter(s).to_owned(),
+        remote_hash: hash_remote_search(remote_rows, remote_complete, title_pass_only_complete, l),
+    });
     let (meta_version, held_activity, deferred_activity) =
-        sort::resolve_activity_hold(s, l, sort_by, &scope, &tab_key, live_meta_version);
+        sort::resolve_activity_hold(s, l, sort_by, &scope, &tab_key, &search, live_meta_version);
     let key = ProjectionKey {
         scope,
         tab_key,
@@ -458,20 +466,7 @@ pub(super) fn visible_rows_with_options(
         status_version: workspace::session_status_version(s),
         deleting: s.session_actions.deleting_ids(),
         agent_rev: agent_revision(s),
-        search: l.show_search.then(|| SearchProjectionKey {
-            filter: l.search.text.clone(),
-            archive_filter: session_actions::archive_filter(s),
-            include_main: session_actions::include_main_sessions(s),
-            include_sub: session_actions::include_subsessions(s),
-            favorites_only: session_actions::favorites_only(s),
-            raw_wt_filter: session_actions::worktree_filter(s).to_owned(),
-            remote_hash: hash_remote_search(
-                remote_rows,
-                remote_complete,
-                title_pass_only_complete,
-                l,
-            ),
-        }),
+        search,
     };
     {
         let mut cache = s.session_actions.projection_cache.borrow_mut();
@@ -664,16 +659,18 @@ fn compute_visible_rows(
 
     sort::sort_filter_candidates(s, &mut matches, sort_by, untitled);
 
-    let activity_updated = (sort_by == SessionSort::Activity).then(|| {
-        held_activity.unwrap_or_else(|| {
-            Rc::new(
-                matches
-                    .iter()
-                    .filter(|c| c.updated > 0)
-                    .map(|c| (c.id.clone(), c.updated))
-                    .collect(),
-            )
-        })
+    let activity_updated = (sort_by == SessionSort::Activity).then(|| match held_activity {
+        Some(frozen) if matches.iter().all(|c| frozen.contains_key(&c.id)) => frozen,
+        Some(frozen) => {
+            let mut merged = (*frozen).clone();
+            for c in &matches {
+                if !merged.contains_key(&c.id) {
+                    merged.insert(c.id.clone(), c.updated);
+                }
+            }
+            Rc::new(merged)
+        }
+        None => Rc::new(matches.iter().map(|c| (c.id.clone(), c.updated)).collect()),
     });
     let total_matches = matches.len();
     matches.retain(|c| {

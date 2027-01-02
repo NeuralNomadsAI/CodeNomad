@@ -211,10 +211,11 @@ pub(super) fn build_session_menu(
     );
     let open_id = session_id.to_owned();
     let change_scope = scope.clone();
-    menu.on_open_change = Some(Rc::new(move |s, open, _| {
+    menu.on_open_change = Some(Rc::new(move |s, open, tx| {
         if !s.current_scope(&change_scope) {
             return;
         }
+        let mut closed = false;
         if let Some(l) = s.screen.launcher_mut() {
             if open {
                 l.open_session_menu = Some((open_id.clone(), touch, row_compact_desktop));
@@ -224,7 +225,11 @@ pub(super) fn build_session_menu(
                 .is_some_and(|(id, _, _)| id == &open_id)
             {
                 l.open_session_menu = None;
+                closed = true;
             }
+        }
+        if closed && super::projection::has_deferred_activity_reorder(s) {
+            tx.instant();
         }
     }));
     Rc::new(menu)

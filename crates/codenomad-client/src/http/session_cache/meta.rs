@@ -132,6 +132,27 @@ impl Http {
             .map_or(0, |m| m.updated)
     }
 
+    /// Snapshots non-zero `updated` timestamps for `ids` in `project_id` under one lock.
+    pub fn session_updated_for_ids<'a>(
+        &self,
+        project_id: &str,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> HashMap<String, u64> {
+        let store = self.6.session_meta.lock().unwrap();
+        let Some(project) = store.by_project.get(project_id) else {
+            return HashMap::new();
+        };
+        let mut out = HashMap::new();
+        for id in ids {
+            if let Some(meta) = project.get(id)
+                && meta.updated > 0
+            {
+                out.insert(id.to_owned(), meta.updated);
+            }
+        }
+        out
+    }
+
     /// Snapshot effective family activity (`latestUpdated` over unarchived descendants, matching
     /// Solid `projectUnarchivedSessionThreads`) for every known session in `project_id` with one
     /// lock per map instead of per-row locking.
@@ -201,5 +222,28 @@ impl Http {
             }
         }
         activity
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Http;
+
+    #[test]
+    fn session_updated_for_ids_skips_zero_missing_and_unknown_projects() {
+        let http = Http::new().unwrap();
+        http.record_session_meta(
+            "ws",
+            [
+                ("zero".into(), "/repo".into(), 0),
+                ("live".into(), "/repo".into(), 420),
+                ("other".into(), "/repo".into(), 999),
+            ],
+        );
+        assert_eq!(
+            http.session_updated_for_ids("ws", ["zero", "live", "missing"]),
+            [("live".into(), 420)].into()
+        );
+        assert!(http.session_updated_for_ids("unknown", ["live"]).is_empty());
     }
 }

@@ -36,9 +36,10 @@ pub(super) fn fold(text: &str) -> String {
 }
 
 pub(super) fn hold_activity_order(s: &State, l: &Launcher) -> bool {
-    (s.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST != 0)
-        || l.hovered_session_row.is_some()
-        || l.open_session_menu.is_some()
+    s.shell.visible(0)
+        && ((s.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST != 0)
+            || l.hovered_session_row.is_some()
+            || l.open_session_menu.is_some())
 }
 
 pub(super) fn has_deferred_activity_reorder(s: &State) -> bool {
@@ -61,15 +62,18 @@ pub(super) fn resolve_activity_hold(
     sort_by: SessionSort,
     scope: &Option<(String, String, u64)>,
     tab_key: &Option<String>,
+    search: &Option<super::SearchProjectionKey>,
     live_meta_version: u64,
 ) -> (u64, Option<Rc<HashMap<String, u64>>>, bool) {
     if sort_by == SessionSort::Activity && hold_activity_order(s, l) {
         let cache = s.session_actions.projection_cache.borrow();
         if let Some(cached) = cache.as_ref()
+            && !cached.rows.is_empty()
             && cached.key.scope == *scope
             && cached.key.tab_key == *tab_key
             && cached.key.show_search == l.show_search
             && cached.key.sort_by == SessionSort::Activity
+            && cached.key.search == *search
             && let Some(frozen) = cached.activity_updated.as_ref()
         {
             return (
@@ -129,19 +133,40 @@ pub(super) fn load_activity_updated(
     children_map: &HashMap<String, Vec<ChildSession>>,
     held: Option<Rc<HashMap<String, u64>>>,
 ) -> Rc<HashMap<String, u64>> {
-    if let Some(map) = held {
-        return map;
-    }
-    let Some((backend, project)) = backend.zip(project) else {
-        return Rc::new(HashMap::new());
+    let all_ids = || {
+        roots.iter().map(|row| row.id.as_str()).chain(
+            children_map
+                .values()
+                .flatten()
+                .map(|child| child.id.as_str()),
+        )
     };
-    let ids = roots.iter().map(|row| row.id.as_str()).chain(
-        children_map
-            .values()
-            .flatten()
-            .map(|child| child.id.as_str()),
-    );
-    Rc::new(backend.session_updated_for_ids(project, ids))
+    if let Some(frozen) = held {
+        let missing: Vec<&str> = all_ids().filter(|id| !frozen.contains_key(*id)).collect();
+        if missing.is_empty() {
+            return frozen;
+        }
+        let mut merged = (*frozen).clone();
+        if let Some((backend, project)) = backend.zip(project) {
+            merged.extend(backend.session_updated_for_ids(project, missing.iter().copied()));
+        }
+        for id in missing {
+            if !merged.contains_key(id) {
+                merged.insert(id.to_owned(), 0);
+            }
+        }
+        return Rc::new(merged);
+    }
+    let mut updated = backend
+        .zip(project)
+        .map(|(backend, project)| backend.session_updated_for_ids(project, all_ids()))
+        .unwrap_or_default();
+    for id in all_ids() {
+        if !updated.contains_key(id) {
+            updated.insert(id.to_owned(), 0);
+        }
+    }
+    Rc::new(updated)
 }
 
 pub(super) fn effective_created(meta: Option<&SessionMeta>, fallback_updated: u64) -> u64 {
