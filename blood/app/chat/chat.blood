@@ -651,7 +651,8 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     }
     let line: Option<(u64, u64)> = .None
     if s.relit || (size && s.lit is .Some(_)) {
-        s.relit = false
+        // A message still being read is lit when its page is there.
+        s.relit = s.lit is .Some(g) && page_of(s, t, g) is .None
         line = light(mut s, t)
     }
     let match_there = s.goal is .Some(g) && g.part is .Some(_)

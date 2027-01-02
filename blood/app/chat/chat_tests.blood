@@ -307,6 +307,11 @@ test "what a search found is marked where it is, whatever its case, until someth
         assert lit_pages(r) == 1
         tell(mut r, .Show { target: cn.app.Target { message: "msg_41", block: .User } })
         assert lit_pages(r) == 0
+        // A message not loaded yet is marked when it arrives.
+        let far = open(100, 200)
+        tell(mut far, .Show { target: cn.app.Target { message: "msg_21", block: .Assistant, part: .Some(0), terms: ["ANSWER 21"] } })
+        put(mut far, read(10, 60))
+        assert lit_pages(far) == 1
     }
 }
 
