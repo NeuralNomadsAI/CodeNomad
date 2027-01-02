@@ -135,6 +135,8 @@ pub enum Msg {
     Media { msg: cn.app.chat.media.Msg }
     /// The calls of a card or a group are deleted, or could not be.
     Deleted { session: str, key: str, ok: bool }
+    CopyThought { message: str, part: u64 }
+    DeleteThought { message: str, part: u64 }
     Do { id: str, what: Do }
     Ended { session: str, id: str, what: Do, end: End }
     NotBackgrounded
@@ -205,6 +207,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 .Follow { href } => follow(href, p, mut fx)
             }
         }
+        .CopyThought { message, part } => if thought(t, message, part) is .Some(x) { fx.act(.CopyText { text: x.text.trim().clone() }) }
+        .DeleteThought { message, part } => delete_thought(mut s, cx, t, message, part, mut fx)
         .Deleted { session, key, ok } => if session == t.session {
             s.deleting.retain { k => k != key }
             if !ok { fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned(), category: .Sessions, failed: true }) }
@@ -443,6 +447,26 @@ priv fn delete(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, key: str, call
     }
     s.deleting.push(key.clone())
     fx.run(.Delete { session: t.session.clone(), key: key.clone(), targets })
+}
+
+/// The reasoning at `part` of a message.
+pub fn thought(t: cn.app.state.Talk, message: str, part: u64) -> Option<cn.client.content.Reasoning> {
+    let r = t.rows.find_index({ m => m.id == message }) ?? return .None
+    if part >= t.rows[r].parts.len() { return .None }
+    if t.rows[r].parts[part] is .Reasoning(x) { .Some(x.clone()) } else { .None }
+}
+
+/// What `deleting` names a thought by.
+pub fn thought_key(message: str, part: u64) -> str { "$message/thought/$part" }
+
+priv fn delete_thought(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, message: str, part: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let key = thought_key(message, part)
+    if removal(s, cx, t, key, [(message.clone(), "")]) != .Ready { return }
+    let .Some(x) = thought(t, message, part) else { return }
+    // The server finds a thought by what it says and when.
+    let identity: cn.client.message_actions.PrunePartIdentity = .Reasoning { text: x.text.clone(), truncated_units: if x.retained_units < x.units { .Some(x.units) } else { .None }, created: x.created, completed: x.completed }
+    s.deleting.push(key.clone())
+    fx.run(.Delete { session: t.session.clone(), key, targets: [cn.client.message_actions.PrunePartTarget { message_id: message.clone(), identity }] })
 }
 
 /// Runs on a worker.

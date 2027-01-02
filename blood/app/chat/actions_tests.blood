@@ -161,3 +161,17 @@ test "a quote starts its own line and names nothing, whatever it holds" {
     }
     assert cn.app.chat.fenced("a ``` b") == "````\na ``` b\n````\n\n"
 }
+test "a thought is copied and deleted from its line" {
+    provide { ui.WindowHost } {
+        let r = open(0, 1)
+        r.app.cx.link = .Online
+        r.prefer(std.json.Value.parse("{\"showThinkingBlocks\":true}") catch { _ => std.json.Value.Null })
+        r.app.work.clear()
+        put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows: [step("m1", 0.0, [.Reasoning(cn.client.content.Reasoning { ordinal: 0, text: "Look first.", units: 11, retained_units: 11, provenance: .Closed }), says("Done.")])] } })
+        let fold = page(r, 0).child("fold")
+        r.click(fold.child("copy"))
+        assert r.app.clip == .Some("Look first.")
+        r.click(fold.child("delete"))
+        assert r.app.work.any({ w => w.job is .Chat { job: .Delete { .. } } })
+    }
+}

@@ -253,8 +253,9 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, models: [cn.client.ag
         let (name, more) = fold_name(cx, talk, i)
         cn.theme.chevron(mut v, t, "mark", open)
         v.text("name", name, label)
-        if !more.is_empty() { v.text_box("more", more, .Fill, .Hug, title) }
+        if !more.is_empty() { v.text_box("more", more, .Fill, .Hug, title) } else { v.spacer("more", .Fill, .Fixed(1.0)) }
         v.describe_click_label(name)
+        if i.show is .Reasoning { part } { thought_actions(s, cx, talk, i, part, mut v) }
     }
 }
 
@@ -299,6 +300,20 @@ priv fn used(s: State, cx: cn.app.Cx, talk: cn.app.state.Talk, i: Item, part: u6
             }
         }
     }
+}
+
+/// Copy and delete, on a thought's line.
+priv fn thought_actions(s: State, cx: cn.app.Cx, talk: cn.app.state.Talk, i: Item, part: u64, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(x) = thought(talk, i.id, part) else { return }
+    if !x.text.trim().is_empty() {
+        cn.theme.icon_button(mut v, t, "copy", t.tr("messageBlock.reasoning.copyAriaLabel"), .Copy, cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0 }, .CopyThought { message: i.id.clone(), part })
+    }
+    let remove = removal(s, cx, talk, thought_key(i.id, part), [(i.id.clone(), "")])
+    if remove == .Hidden { return }
+    let name = t.tr(if remove == .Busy { "messagePart.actions.deleting" } else { "messagePart.actions.delete" })
+    let look = cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0, kind: .Danger, disabled: remove != .Ready }
+    cn.theme.icon_button(mut v, t, "delete", name, if remove == .Busy { .LoaderCircle } else { .Trash }, look, .DeleteThought { message: i.id.clone(), part })
 }
 
 priv fn fold_name(cx: cn.app.Cx, talk: cn.app.state.Talk, i: Item) -> (str, str) {
