@@ -83,6 +83,8 @@ pub struct State {
     page: u64 = 0
     reviewed: bool = false
     copied: bool = false
+    /// The form's link the system would not open.
+    lost_link: str = ""
     detail_asked: u64 = 0
     patch: Patch = Patch {}
 }
@@ -123,6 +125,10 @@ pub enum Msg {
     Card { serial: u64, content: ui.Id, at: u64, value: str }
     Text { serial: u64, field: str, text: str }
     Acknowledge { serial: u64, field: str }
+    /// A form's link; `Linked` says which one the system would not open.
+    Link { url: str }
+    Linked { lost: str }
+    CopyLink { url: str }
     Clear { serial: u64, field: str }
     Submit { serial: u64, key: bool }
     Cancel { serial: u64 }
@@ -181,6 +187,12 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Text { serial, field, text } => if serial == s.serial { s.edit(field, text) }
         .Acknowledge { serial, field } => if serial == s.serial { s.acknowledge(field) }
         .Clear { serial, field } => if serial == s.serial { s.clear(field) }
+        .Link { url } => {
+            s.lost_link = ""
+            fx.act(.VisitThen { url: url.clone(), done: .Agent { msg: .Linked { lost: "" } }, lost: .Agent { msg: .Linked { lost: url } } })
+        }
+        .Linked { lost } => s.lost_link = lost
+        .CopyLink { url } => fx.act(.CopyText { text: url })
         .Submit { serial, key } => if serial == s.serial { s.submit(key, mut fx) }
         .Cancel { serial } => if serial == s.serial { s.cancel(mut fx) }
     }

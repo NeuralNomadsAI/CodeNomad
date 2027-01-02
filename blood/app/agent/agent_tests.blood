@@ -338,3 +338,10 @@ test "a patch is numbered only when nothing of it would be hidden" {
     assert cn.app.agent.patch_page("--- a/y.rs\n+++ b/y.rs\n$hunk", "x.rs", true).blocks[0].rows.is_empty()
     assert cn.app.agent.patch_page("${hunk}rm -rf\n", "x.rs", true).blocks[0].rows.is_empty()
 }
+
+test "a form's link opens its page, apart from confirming it" {
+    let r = open("", r#"{"id":"frm_2","sessionID":"ses_a","title":"Sign in","fields":[{"key":"login","type":"external","url":"https://example.test/login","required":true}]}"#)
+    let field = request(r).child("body").child("content").child("field").index(0)
+    r.click(field.child("open"))
+    assert r.app.url == .Some("https://example.test/login") && !r.tab().agent.can_submit()
+}

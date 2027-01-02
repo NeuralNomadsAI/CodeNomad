@@ -313,7 +313,12 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, c
         "external" => {
             let url = external_url(field) ?? ""
             code(mut v, look, "url", url)
-            control(s, cx, mut v, "ack", t.tr("formRequest.openExternal"), cn.theme.ButtonLook { icon: .Some(if d.acknowledged { .CheckSquare } else { .Square }), on: .Some(d.acknowledged), ..look.option }, .Some(.Acknowledge { serial, field: key.clone() }))
+            control(s, cx, mut v, "open", t.tr("formRequest.openExternal"), look.option, .Some(.Link { url: url.clone() }))
+            if s.lost_link == url {
+                v.text("lost", t.tr("toastHistory.openLinkError"), look.error)
+                control(s, cx, mut v, "copy", t.tr("remoteControl.pairing.copy"), look.option, .Some(.CopyLink { url: url.clone() }))
+            }
+            control(s, cx, mut v, "ack", t.tr("alertDialog.actions.confirm"), cn.theme.ButtonLook { icon: .Some(if d.acknowledged { .CheckSquare } else { .Square }), on: .Some(d.acknowledged), ..look.option }, .Some(.Acknowledge { serial, field: key.clone() }))
         }
         "boolean" => v.row("answers", ui.Box { gap: 8.0 }) { mut v =>
             let yes = if d.text == "true" { look.chosen } else { look.option }
