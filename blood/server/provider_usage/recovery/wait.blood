@@ -37,6 +37,9 @@ pub struct Wait {
     pub write: u64 = 0
 }
 
+/// Whether its restart follows a wait: a provider without accounts only ever restarts at a reset.
+pub fn Wait.waited(w: Wait) -> bool { w.usage_only || !w.pending }
+
 /// Whether a conversation's `model`, as OpenCode gives it, is still the one that was refused.
 pub fn Wait.is_on(w: Wait, model: std.json.Value) -> bool {
     cn.server.settings.text_of(model, "providerID") == .Some(w.provider.clone())

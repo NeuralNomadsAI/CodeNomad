@@ -367,3 +367,61 @@ test "a second refusal killed midway keeps the restart owed at the reset" {
     }
     assert sends(w) == 1
 }
+
+test "a second refusal an account can serve restarts after an immediate restart got nowhere" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+        std.sync.Shared.with_mutex(w, { mut w =>
+            w.messages = "[{\"id\":\"msg_2\",\"type\":\"assistant\",\"error\":{\"type\":\"provider.quota\"}},{\"id\":\"msg_1\",\"type\":\"synthetic\",\"metadata\":{\"source\":\"codenomad.quota-restart\"}}]"
+        })
+        meter(w, "two", 5)
+        advance(w, MINUTE)
+        event(s, r, w, "evt_again", "session.execution.failed", FAILED)
+    }
+    assert sends(w) == 1
+}
+
+test "a restart the server has not read from the file yet is still owed" {
+    // The file is readable again when the refusal arrives, or still not.
+    for readable in [true, false] {
+        let w = codex(100, 100, 100)
+        defer std.sync.Shared.release_mutex(move w)
+        let _ = left_waiting(w)
+        let due: u64 = 0
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        std.sync.Shared.with_mutex(w, { mut w => w.unreadable = true })
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            assert !r.save()
+            std.sync.Shared.with_mutex(w, { mut w =>
+                w.unreadable = !readable
+                // Nothing comes of this refusal.
+                w.needs_auth = ["one"]
+            })
+            event(s, r, w, "evt_again", "session.execution.failed", FAILED)
+        }
+        assert waiting(r).is_some()
+    }
+}
+
+test "a conversation never restarted gets no wait when it cannot be checked" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w => w.subagent = true })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        event(s, r, w, "evt_refused", "session.execution.failed", FAILED)
+    }
+    assert waiting(r).is_none()
+}

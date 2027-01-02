@@ -52,6 +52,13 @@ pub fn Recovery.save(r: Recovery) -> bool needs { Turns } {
     r.load() && r.store()
 }
 
+/// Takes in the file before a row is looked up. False when it cannot be read: what is owed is then unknown.
+pub fn Recovery.take_in(r: Recovery) -> bool needs { Turns } {
+    r.saving.acquire(1)
+    defer r.saving.release(1)
+    r.load()
+}
+
 /// Once. A file that could not be read is read again at the next call, and nothing is written over it before that; one
 /// that does not parse is set aside. Under `saving`, as `store`.
 priv fn Recovery.load(r: Recovery) -> bool needs { Turns } {
@@ -230,13 +237,16 @@ pub fn handle_refusal(
     // What a stopped turn is owed is on disk before anything changes: a server killed meanwhile takes it up again.
     let owed: Option<Wait> = .None
     let previous: Option<Wait> = .None
-    if ask == .Stopped && !excluded(record, Turns.drives(session))
+    let never = excluded(record, Turns.drives(session))
+    if ask == .Stopped && !never
         && (usage_only || cn.server.provider_usage.selection.enabled_in(cn.server.provider_usage.selection.Host.policy(), noted.integration)) {
         let account = if usage_only { "" } else { active_account(endpoint, noted.integration, directory) ?? "" }
         let now = cn.server.provider_usage.Net.now_ms()
         let at = now + AGAIN_MS
         // A restart already owed at a reset keeps that standing: a server killed now may still follow an immediate one.
-        let pending = true
+        // The file alone may hold it, and one that cannot be read is not "nothing owed".
+        let read = r.take_in()
+        let pending = read
         if std.sync.Shared.with_mutex(r.waits, { mut w => w.get(session) }) is .Some(held) { pending = held.pending }
         // Usage is still to be read: a refusal that announces its reset is a wait for it already, which a server
         // killed meanwhile keeps. OpenCode's stored message need not repeat what the event announced.
@@ -249,18 +259,22 @@ pub fn handle_refusal(
         previous = move replaced
         // A row just read from the file is the one being handled again.
         if previous is .Some(found) && found.at == 0 { previous = .None }
+        // What may be owed unseen: this row then stays when the refusal comes to nothing.
+        if !read { previous = .Some(Wait { write, ..row.clone() }) }
         owed = .Some(Wait { write, ..move row })
         // The account changes even when this cannot be written: holding it back would lose the restart for sure, going
         // on loses it only if the server is also killed before a later write succeeds.
         let _ = r.save()
     }
     let decision = decide_retry(s, endpoint, session, record, error, ask)
-    if ask == .Server { return }
+    // The account changes for a conversation that is never restarted, nothing else follows.
+    if ask == .Server || never { return }
+    let waited = if owed is .Some(row) { row.waited() } else { usage_only }
     // What takes the place of the row just written.
     let left: Option<Wait> = .None
     match decision {
         // Put off: the timer tries it, and the notice shows it, with Cancel.
-        .Retry { .. } => if !restart(r, endpoint, session, false, noted, since) {
+        .Retry { .. } => if !restart(r, endpoint, session, waited, noted, since) {
             if owed is .Some(row) { left = .Some(Wait { tries: 1, ..row.clone() }) }
         },
         .Wait { delay_ms } => {
@@ -322,9 +336,8 @@ pub fn resume(
     let again = std.num.min(AGAIN_MS << std.num.min(wait.tries, 5), AGAIN_MAX_MS)
     let later = Wait { at: now + again, tries: wait.tries + 1, ..wait.clone() }
     let .Some(endpoint) = Turns.acquire() else { return .Some(move later) }
-    // A pending row stands for a restart at once, which the guard against repeats treats as such. A provider without
-    // accounts only ever restarts at a reset.
-    let waited = wait.usage_only || !wait.pending
+    // A pending row stands for a restart at once, which the guard against repeats treats as such.
+    let waited = wait.waited()
     match point(endpoint, session, waited) {
         .Unreadable => return .Some(move later),
         .Nothing => return .None,

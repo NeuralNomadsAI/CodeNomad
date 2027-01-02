@@ -10,6 +10,10 @@ priv struct Server {
     /// A quota answer takes a while.
     slow: bool = false
     budget: u64 = 0
+    longest: u64 = 0
+    /// How long a quota call takes on the clock the reads go by, and the time gone.
+    takes: u64 = 0
+    elapsed: u64 = 0
 }
 
 priv fn server(directory: str) -> std.sync.Shared<std.sync.Mutex<Server>> {
@@ -33,7 +37,7 @@ priv layer FakeSource(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Sourc
             } else if path == "/api/integration/openai" {
                 "{\"location\":$at,\"data\":{\"id\":\"openai\",\"connections\":[{\"id\":\"cred_1\",\"type\":\"credential\",\"method\":\"oauth\"}]}}"
             } else if path == "/api/credential" {
-                "{\"data\":[{\"id\":\"cred_1\",\"active\":true,\"integrationID\":\"openai\",\"value\":{\"type\":\"oauth\",\"methodID\":\"${s.method}\",\"access\":\"${s.auth}\",\"expires\":1800000000000,\"metadata\":{\"accountID\":\"acct\"}}},{\"id\":\"cred_2\",\"active\":true,\"integrationID\":\"github-copilot\",\"value\":{\"type\":\"oauth\",\"access\":\"synthetic-copilot\"}}]}"
+                "{\"data\":[{\"id\":\"cred_1\",\"active\":true,\"integrationID\":\"openai\",\"value\":{\"type\":\"oauth\",\"methodID\":\"${s.method}\",\"access\":\"${s.auth}\",\"expires\":1800000000000,\"metadata\":{\"accountID\":\"acct\"}}},{\"id\":\"cred_2\",\"active\":true,\"integrationID\":\"github-copilot\",\"value\":{\"type\":\"oauth\",\"access\":\"synthetic-copilot\"}},{\"active\":true,\"integrationID\":\"opencode\",\"value\":{\"type\":\"key\",\"key\":\"synthetic-console\"}}]}"
             } else {
                 "{}"
             }
@@ -54,6 +58,8 @@ priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net needs
         std.sync.Shared.with_mutex(cell, { mut s =>
             s.quota_reads += 1
             s.budget = request.timeout_ms
+            s.longest = std.num.max(s.longest, request.timeout_ms)
+            s.elapsed += s.takes
             let body = if request.url == "https://chatgpt.com/backend-api/wham/usage" {
                 "{\"rate_limit\":{\"primary_window\":{\"used_percent\":25,\"limit_window_seconds\":18000}}}"
             } else {
@@ -65,7 +71,7 @@ priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net needs
         })
     }
     fn env(name: str) -> Option<str> { .None }
-    fn now_ms() -> u64 { 1_780_000_000_000 }
+    fn now_ms() -> u64 { 1_780_000_000_000 + std.sync.Shared.with_mutex(cell, { mut s => s.elapsed }) }
     fn sleep(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
 }
 

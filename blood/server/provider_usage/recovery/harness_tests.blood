@@ -48,6 +48,11 @@ priv struct World {
     at_delivery: str = ""
     at_snapshot: str = ""
     at_quota: str = ""
+    /// Conversations are a subagent's, whose inbox cannot be read.
+    subagent: bool = false
+    /// How long OpenCode takes to answer, and the latest moment a quota call was allowed to run to.
+    slow_native: u64 = 0
+    reach: u64 = 0
     /// The messages that cannot be sent, the file that cannot be written or read.
     undeliverable: bool = false
     read_only: bool = false
@@ -181,10 +186,12 @@ fn World.answer(w: World, path: str) -> Option<std.json.Value> {
     let id: str = "${segments[3]}"
     if kind == "session" && segments.len() == 5 {
         let sub: str = "${segments[4]}"
+        if w.subagent && sub == "inbox" { return .None }
         return .Some(parsed("{\"data\":${if sub == "inbox" { "[]" } else { w.messages.clone() }}}"))
     }
     if kind == "session" {
-        return .Some(parsed("{\"data\":{\"id\":\"$id\",$location,\"model\":{\"providerID\":\"${w.provider}\",\"id\":\"${w.model}\"}}}"))
+        let parent = if w.subagent { "\"parentID\":\"ses_parent\"," } else { "" }
+        return .Some(parsed("{\"data\":{\"id\":\"$id\",$parent$location,\"model\":{\"providerID\":\"${w.provider}\",\"id\":\"${w.model}\"}}}"))
     }
     if kind == "provider" {
         return .Some(parsed("{$location,\"data\":{\"id\":\"$id\",\"integrationID\":\"${w.integration}\"}}"))
@@ -200,6 +207,7 @@ priv layer FakeNative(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.ser
     fn get(endpoint: u64, path: str) -> Option<std.json.Value> {
         std.sync.Shared.with_mutex(cell, { mut w =>
             w.calls.push("GET $path")
+            w.now += w.slow_native
             if w.down { return Option<std.json.Value>.None }
             w.answer(path)
         })
@@ -252,6 +260,7 @@ priv layer FakeNet(
         let (hook, status, body) = std.sync.Shared.with_mutex(cell, { mut w =>
             w.asked.push(account.clone())
             w.at_quota = w.disk.clone()
+            w.reach = std.num.max(w.reach, w.now + request.timeout_ms)
             let status: u64 = 503
             let body = "{}"
             for row in w.replies {
