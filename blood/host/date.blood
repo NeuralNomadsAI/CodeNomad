@@ -3,10 +3,28 @@
 namespace cn.host.date
 
 pub shareable extern service DateSys {
-    fn local_clock(seconds: i64, mut out: [i32]) -> bool = "cnh_local_clock"
-    fn utc_offset(seconds: i64) -> i64 = "cnh_utc_offset"
-    fn icu_zone(mut out: [u8]) -> u64 = "cnh_icu_zone"
-    fn icu_format(kind: u32, millis: u64, locale: [u8], zone: [u8], mut out: [u8]) -> u64 = "cnh_icu_format"
+    @target(os: "windows")
+    fn zone(@ptr mut out: [u16], room: i32, mut status: i32) -> i32 = "ucal_getDefaultTimeZone"
+    @target(os: "windows")
+    fn zones(mut status: i32) -> u64 = "ucal_openTimeZones"
+    @target(os: "windows")
+    fn next_zone(zones: u64, mut len: i32, mut status: i32) -> u64 = "uenum_unext"
+    @target(os: "windows")
+    fn close_zones(zones: u64) = "uenum_close"
+    @target(os: "windows")
+    fn copy(@ptr mut out: [u16], from: u64, room: i32) -> u64 = "lstrcpynW"
+    @target(os: "windows")
+    fn patterns(@ptr locale: [u8], mut status: i32) -> u64 = "udatpg_open"
+    @target(os: "windows")
+    fn best_pattern(patterns: u64, @ptr skeleton: [u16], len: i32, @ptr mut out: [u16], room: i32, mut status: i32) -> i32 = "udatpg_getBestPattern"
+    @target(os: "windows")
+    fn close_patterns(patterns: u64) = "udatpg_close"
+    @target(os: "windows")
+    fn open(time: i32, date: i32, @ptr locale: [u8], @ptr zone: [u16], zone_len: i32, @ptr pattern: [u16], pattern_len: i32, mut status: i32) -> u64 = "udat_open"
+    @target(os: "windows")
+    fn write(format: u64, millis: f64, @ptr mut out: [u16], room: i32, position: u64, mut status: i32) -> i32 = "udat_format"
+    @target(os: "windows")
+    fn close(format: u64) = "udat_close"
 }
 
 @derive(Copy, Eq, Show)
@@ -20,18 +38,32 @@ pub struct Clock {
 }
 
 /// The user's wall clock at `seconds` since the Unix epoch.
-pub fn local_clock(seconds: i64) -> Option<Clock> needs { DateSys } {
-    let p: Vec<i32> = Vec.filled(6, 0)
-    if !DateSys.local_clock(seconds, mut p.items.slice_mut(0, 6)) { return .None }
-    .Some(Clock { year: p[0], month: p[1], day: p[2], hour: p[3], minute: p[4], second: p[5] })
+pub fn local_clock(seconds: i64) -> Option<Clock> needs { std.sys.Clock } { .Some(clock_at(seconds + host_offset(seconds)?)) }
+
+/// Seconds east of UTC; none for an instant the system's clock cannot hold, past the year 2262.
+fn host_offset(seconds: i64) -> Option<i64> needs { std.sys.Clock } {
+    if seconds < -9_000_000_000 || seconds > 9_000_000_000 { return .None }
+    .Some(std.sys.Clock.zone_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }) catch { _ => return .None })
+}
+
+fn clock_at(at: i64) -> Clock {
+    let day = std.i64.div_floor(at, 86_400)
+    let rest = at - day * 86_400
+    let d = std.time.civil_from_days(day)
+    Clock {
+        year: d.year,
+        month: d.month.to_i32(),
+        day: d.day.to_i32(),
+        hour: (rest / 3600).to_i32(),
+        minute: (rest / 60 % 60).to_i32(),
+        second: (rest % 60).to_i32(),
+    }
 }
 
 /// The host's zone: an IANA name, "UTC" or an offset.
 pub fn local_time_zone() -> Option<str> needs { DateSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if windows() {
-        let out: Vec<u8> = Vec.filled(256, 0)
-        let n = DateSys.icu_zone(mut out)
-        return if n == 0 { .None } else { .Some(text(out, n)) }
+        return host_zone()
     }
     if std.sys.Env.var("TZ") is .Some(tz) {
         let value: view str = if tz.starts_with(":") { tz[1..] } else { tz[0..] }
@@ -46,23 +78,23 @@ pub fn local_time_zone() -> Option<str> needs { DateSys, std.sys.Fs, std.sys.Env
 }
 
 /// Numeric date and time with seconds. On Windows `zone` is the host's unless it is "UTC".
-pub fn local_date_time(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Fs } {
-    if windows() { return icu(0, millis, locale, if zone == "UTC" { "UTC" } else { "" }) }
+pub fn local_date_time(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Clock, std.sys.Fs } {
+    if windows() { return icu_pattern("yMdjms", millis, locale, if zone == "UTC" { "UTC" } else { "" }) }
     let c = civil_parts(millis, zone)?
     .Some(civil(c, locale))
 }
 
 /// Medium date and short time, as `Intl` `dateStyle: "medium", timeStyle: "short"`. An empty or
 /// unknown `zone` is the host's.
-pub fn local_date_time_medium(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Fs } {
-    if windows() { return icu(1, millis, locale, icu_zone_id(zone)) }
+pub fn local_date_time_medium(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Clock, std.sys.Fs } {
+    if windows() { return icu_medium(SHORT, millis, locale, icu_zone_id(zone)) }
     let c = civil_parts(millis, zone)?
     .Some(civil_medium(c, locale))
 }
 
 /// Medium date, as `Intl` `dateStyle: "medium"`.
-pub fn local_date_medium(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Fs } {
-    if windows() { return icu(2, millis, locale, icu_zone_id(zone)) }
+pub fn local_date_medium(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Clock, std.sys.Fs } {
+    if windows() { return icu_medium(NONE, millis, locale, icu_zone_id(zone)) }
     let c = civil_parts(millis, zone)?
     .Some(civil_date_medium(c, locale))
 }
@@ -73,17 +105,83 @@ pub fn local_month_day(stamp: str, locale: str) -> Option<str> needs { DateSys }
     if !windows() || !strict_stamp(stamp) { return .None }
     let at = try { std.time.parse_rfc3339(stamp)? } catch { _ => return .None }
     if at.ns < 0 { return .None }
-    icu(3, (at.ns / 1_000_000).to_u64(), locale, "")
+    icu_pattern("MMMd", (at.ns / 1_000_000).to_u64(), locale, "")
 }
 
 fn windows() -> bool { std.os.target() is .Windows }
 
-fn text(out: Vec<u8>, n: u64) -> str { std.text.from_utf8_lossy(out.view_of()[0..n]) }
+// ICU's own numbers. Each text it writes here fits in ROOM.
+const NONE: i32 = -1
+const MEDIUM: i32 = 2
+const SHORT: i32 = 3
+const PATTERN: i32 = -2
+const ROOM: i32 = 128
 
-fn icu(kind: u32, millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys } {
-    let out: Vec<u8> = Vec.filled(512, 0)
-    let n = DateSys.icu_format(kind, millis, locale, zone, mut out)
-    if n == 0 { .None } else { .Some(text(out, n)) }
+fn units(text: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(text) }
+
+/// What ICU wrote, when it did not fail or run out of room.
+fn said(out: Vec<u16>, len: i32, status: i32) -> Option<str> {
+    if status > 0 || len <= 0 || len >= ROOM { return .None }
+    .Some(std.utf16.utf16_to_utf8_lossy(out.view_of()[0..len.to_u64()]))
+}
+
+fn host_zone() -> Option<str> needs { DateSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let out: Vec<u16> = Vec.filled(ROOM.to_u64(), 0)
+    let status: i32 = 0
+    let len = DateSys.zone(mut out, ROOM, mut status)
+    said(out, len, status)
+}
+
+/// The system zone matching `name` whatever its case: an unknown name would silently mean UTC.
+fn system_zone(name: str) -> Option<str> needs { DateSys } {
+    if !(std.os.target() is .Windows) || name.is_empty() { return .None }
+    // ICU's own.
+    if name == "UTC" || name.starts_with("GMT") { return .Some(name.clone()) }
+    let status: i32 = 0
+    let zones = DateSys.zones(mut status)
+    if status > 0 || zones == 0 { return .None }
+    defer DateSys.close_zones(zones)
+    let out: Vec<u16> = Vec.filled(ROOM.to_u64(), 0)
+    loop {
+        let len: i32 = 0
+        let at = DateSys.next_zone(zones, mut len, mut status)
+        if at == 0 || status > 0 { return .None }
+        if len.to_u64() != name.len() { continue }
+        let _ = DateSys.copy(mut out, at, ROOM)
+        let zone = said(out, len, status) ?? continue
+        if std.text.eq_ignore_ascii_case(zone, name) { return .Some(zone) }
+    }
+}
+
+fn icu(time: i32, date: i32, pattern: str, millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let status: i32 = 0
+    let format = DateSys.open(time, date, std.bytes.of_str("$locale\0"), units(zone).view_of(), -1, units(pattern).view_of(), -1, mut status)
+    if format == 0 { return .None }
+    defer DateSys.close(format)
+    if status > 0 { return .None }
+    let out: Vec<u16> = Vec.filled(ROOM.to_u64(), 0)
+    let len = DateSys.write(format, millis.to_f64(), mut out, ROOM, 0, mut status)
+    said(out, len, status)
+}
+
+/// An empty or unknown `zone` is the host's.
+fn icu_medium(time: i32, millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys } {
+    icu(time, MEDIUM, "", millis, locale, system_zone(zone) ?? host_zone()?)
+}
+
+/// The locale's own way to write the fields of `skeleton`.
+fn icu_pattern(skeleton: str, millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let status: i32 = 0
+    let patterns = DateSys.patterns(std.bytes.of_str("$locale\0"), mut status)
+    if patterns == 0 { return .None }
+    defer DateSys.close_patterns(patterns)
+    if status > 0 { return .None }
+    let out: Vec<u16> = Vec.filled(ROOM.to_u64(), 0)
+    let len = DateSys.best_pattern(patterns, units(skeleton).view_of(), -1, mut out, ROOM, mut status)
+    icu(PATTERN, PATTERN, said(out, len, status)?, millis, locale, system_zone(zone) ?? host_zone()?)
 }
 
 /// `+05`, `+0545` and `+05:45` become ICU's `GMT+05:45`; names pass through for ICU to match.
@@ -117,7 +215,7 @@ fn strict_stamp(s: str) -> bool {
 }
 
 /// The clock in `zone` (name or offset), else the host's.
-fn civil_parts(millis: u64, zone: str) -> Option<Clock> needs { DateSys, std.sys.Fs } {
+fn civil_parts(millis: u64, zone: str) -> Option<Clock> needs { std.sys.Clock, std.sys.Fs } {
     if millis / 1000 > 253_402_214_399 { return .None }
     let seconds = (millis / 1000).to_i64()
     let zone: view str = zone.trim()
@@ -130,18 +228,7 @@ fn civil_parts(millis: u64, zone: str) -> Option<Clock> needs { DateSys, std.sys
         }
     }
     let .Some(offset) = offset else { return local_clock(seconds) }
-    let at = seconds + offset
-    let day = std.i64.div_floor(at, 86_400)
-    let rest = at - day * 86_400
-    let d = std.time.civil_from_days(day)
-    .Some(Clock {
-        year: d.year,
-        month: d.month.to_i32(),
-        day: d.day.to_i32(),
-        hour: (rest / 3600).to_i32(),
-        minute: (rest / 60 % 60).to_i32(),
-        second: (rest % 60).to_i32(),
-    })
+    .Some(clock_at(seconds + offset))
 }
 
 const ZONE_DIRS: [str; 3] = ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo", "/usr/share/lib/zoneinfo"]
@@ -208,8 +295,8 @@ fn known_zone(value: str) -> Option<str> needs { std.sys.Fs } {
     if zone_file(name) is .Some(_) { .Some(name) } else { .None }
 }
 
-fn current_offset() -> Option<str> needs { DateSys, std.sys.Clock } {
-    offset_name(DateSys.utc_offset(std.sys.Clock.now().to_i64()))
+fn current_offset() -> Option<str> needs { std.sys.Clock } {
+    offset_name(host_offset(std.sys.Clock.wall().ns / 1_000_000_000)?)
 }
 
 fn offset_name(seconds: i64) -> Option<str> {

@@ -18,7 +18,6 @@ Package {
                 "native/translated.c",
                 // cn.host's and cn.app's POSIX code, as Linux builds it.
                 "gen/launch_posix.c",
-                "gen/date.c",
                 "gen/audio.c",
                 "gen/desktop.c",
                 "gen/toast.c",
