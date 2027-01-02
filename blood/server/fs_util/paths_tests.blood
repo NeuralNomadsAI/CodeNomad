@@ -129,6 +129,8 @@ test "resolve_under admits an alias into scope and refuses escapes" {
         assert resolve_under(scope, join(escape, "child")) is .None
         let file = join(inside, "plain.txt")
         std.sys.write_text(file, "data")?
+        assert is_dir(alias) && is_dir(scope) && !is_dir(file) && is_file(file) && !is_dir(join(base, "gone"))
+        assert host_identity(alias)? == host_identity(scope)? && host_identity(alias)? != host_identity(outside)?
         assert resolve_under(scope, join(file, "child")) is .None
         assert resolve_under(scope, outside) is .None
         assert resolve_under(scope, "$inside/../../outside") is .None

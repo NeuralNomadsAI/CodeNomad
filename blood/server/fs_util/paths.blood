@@ -291,7 +291,9 @@ pub fn is_file(path: str) -> bool needs { std.sys.Fs, Native } {
 
 /// Metadata of what `path` leads to.
 pub fn follow(path: str) -> std.sys.Stat needs { std.sys.Fs, Native } fails { std.sys.IoError } {
-    std.sys.Fs.lstat(canonicalize(path)?)?
+    // Most are no link: finding the whole physical path costs several times as much as looking.
+    let seen = std.sys.Fs.lstat(path)?
+    if seen.kind is .Symlink { std.sys.Fs.lstat(canonicalize(path)?)? } else { seen }
 }
 
 pub fn canonical_or_ancestor(path: str) -> Option<str> needs { std.sys.Fs, Native } {
