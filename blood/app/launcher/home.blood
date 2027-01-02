@@ -121,7 +121,7 @@ priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
         }
         if mine {
             let on = s.device.is_empty()
-            let name: str = if !s.own_name.is_empty() { s.own_name.clone() } else { match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => "Linux" } }
+            let name: str = if !s.own_name.is_empty() { s.own_name.clone() } else { match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => if t.touch { "Android" } else { "Linux" } } }
             source_row(mut v, t, "own", .Smartphone, name, on, if on { Msg.Browse } else { Msg.Device { id: "" } }) { mut _v => }
         }
         computers(s, cx, mut v)

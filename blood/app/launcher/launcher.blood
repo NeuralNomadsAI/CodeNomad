@@ -677,7 +677,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
 priv fn far(b: cn.client.Backend) -> bool { cn.client.loopback_origin(b.base) is .None }
 
 /// History is a convenience: a list that could not be saved says nothing and stays as it was.
-priv fn remember(b: cn.client.Backend, edit: Edit, on: str, own: bool, sidecar: bool, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+priv fn remember(b: cn.client.Backend, edit: Edit, on: str, own: bool, sidecar: bool, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env } {
     if on.is_empty() && (own || sidecar) {
         let done = try change_tabs(b, edit, sidecar, own)
         if move done is .Ok(msg) { tell(msg) }

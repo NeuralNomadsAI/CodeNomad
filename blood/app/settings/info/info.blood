@@ -174,7 +174,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Copy => if s.meta is .Some(meta) {
             fx.act(.CopyThen {
-                text: report(cx.theme, meta, s.opencode, this_client(), today(cx.now))
+                text: report(cx.theme, meta, s.opencode, this_client(cx.theme.touch), today(cx.now))
                 done: said(cx.theme.tr("settings.info.diagnostics.copied").to_owned(), false)
                 lost: .Some(said(cx.theme.tr("settings.info.diagnostics.copyFailed").to_owned(), true))
             })
@@ -182,7 +182,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Save => if !s.saving && s.meta is .Some(meta) {
             s.saving = true
             let name = "codenomad-diagnostics-${today(cx.now).replace(":", "-")}.txt"
-            fx.run(.Save { name, text: report(cx.theme, meta, s.opencode, this_client(), today(cx.now)) })
+            fx.run(.Save { name, text: report(cx.theme, meta, s.opencode, this_client(cx.theme.touch), today(cx.now)) })
         }
         .Saved { failed } => {
             s.saving = false
@@ -195,7 +195,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .InstallRelease => fx.act(.Tell { msg: .Updates { msg: .Install } })
         .Form { fits } => s.form = fits
         .Report => if s.meta is .Some(meta) {
-            visit(bug_link(meta, s.opencode, s.form, this_client()), cx.theme.tr("settings.info.actions.failed"), mut fx)
+            visit(bug_link(meta, s.opencode, s.form, this_client(cx.theme.touch)), cx.theme.tr("settings.info.actions.failed"), mut fx)
         }
         .Support => {
             let url = cn.app.settings.help_url(cx, "sponsor.html")
@@ -321,15 +321,17 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
     }
 }
 
-priv fn this_client() -> Client {
+// A phone's system reports itself as Linux.
+priv fn this_client(phone: bool) -> Client {
     let arm = match std.os.host_cpu() { .X86_64 => false, .Aarch64 => true }
     let os: str = match std.os.target() {
         .Windows => if arm { "Windows arm64" } else { "Windows x64" }
         .MacOs => if arm { "macOS arm64" } else { "macOS x64" }
+        .Linux if phone => if arm { "Android aarch64" } else { "Android x86_64" }
         .Linux => if arm { "Linux aarch64" } else { "Linux x86_64" }
         _ => "-"
     }
-    Client { runtime: "Blood", platform: "desktop", os }
+    Client { runtime: "Blood", platform: if phone { "mobile" } else { "desktop" }, os }
 }
 
 priv fn today(now_ms: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: now_ms.to_i64() * 1_000_000 }) }
@@ -357,7 +359,7 @@ priv fn about(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: ui.View<
         row(mut v, t, "settings.info.version.app", if server is .Some(_) { server.clone() } else { value(meta, "ui.version") })
         row(mut v, t, "settings.info.version.ui", .Some(ui_version(meta)))
         if value(meta, "ui.source") is .Some(source) && source != "missing" { row(mut v, t, "settings.info.version.uiSource", .Some(source.clone())) }
-        let client = this_client()
+        let client = this_client(t.touch)
         row(mut v, t, "settings.info.runtime.type", .Some(client.runtime.clone()))
         row(mut v, t, "settings.info.runtime.platform", .Some(client.platform.clone()))
         row(mut v, t, "settings.info.runtime.os", .Some(client.os.clone()))

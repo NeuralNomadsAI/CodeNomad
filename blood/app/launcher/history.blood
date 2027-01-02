@@ -45,17 +45,17 @@ pub fn row_key(server: str, path: str, sidecar: bool) -> str {
 }
 
 /// The merge patch of `ui` state for one change: to this device's history when `own`, else to `sidecarRecents`.
-pub fn tab_patch(state: std.json.Value, server: str, edit: Edit, sidecar: bool, own: bool, now: u64) -> std.json.Value {
+pub fn tab_patch(state: std.json.Value, server: str, edit: Edit, sidecar: bool, own: bool, now: u64, android: bool = false) -> std.json.Value {
     let (path, name, gone): (str, str, bool) = match edit {
         .Open { path, name } => (path.clone(), name.clone(), false)
-        .Rename { path, name } => return history_patch(server, path, .Some(name.clone()), sidecar, 0)
+        .Rename { path, name } => return history_patch(server, path, .Some(name.clone()), sidecar, 0, android)
         .Remove { path } => (path.clone(), "", true)
     }
     if own {
-        if !gone { return history_patch(server, path, if name.is_empty() { .None } else { .Some(name) }, sidecar, now) }
+        if !gone { return history_patch(server, path, if name.is_empty() { .None } else { .Some(name) }, sidecar, now, android) }
         let rows = std.json.object()
         rows.push(row_key(server, path, sidecar), .Null)
-        return rows_patch(rows.finish())
+        return rows_patch(rows.finish(), android)
     }
     let times = std.json.object()
     // The list keeps as many as the folders' does.
@@ -70,7 +70,7 @@ pub fn tab_patch(state: std.json.Value, server: str, edit: Edit, sidecar: bool, 
 }
 
 /// A row as it is now; what it leaves out stays, an empty name goes. A `time` of 0 is left as it was.
-priv fn history_patch(server: str, path: str, name: Option<str>, sidecar: bool, time: u64) -> std.json.Value {
+priv fn history_patch(server: str, path: str, name: Option<str>, sidecar: bool, time: u64, android: bool) -> std.json.Value {
     let key = row_key(server, path, sidecar)
     let row = std.json.object()
     row.push("key", cn.client.value.string(key))
@@ -82,12 +82,12 @@ priv fn history_patch(server: str, path: str, name: Option<str>, sidecar: bool, 
     if time != 0 { row.push("time", cn.client.value.number(time)) }
     let rows = std.json.object()
     rows.push(key, row.finish())
-    rows_patch(rows.finish())
+    rows_patch(rows.finish(), android)
 }
 
-priv fn rows_patch(move rows: std.json.Value) -> std.json.Value {
+priv fn rows_patch(move rows: std.json.Value, android: bool) -> std.json.Value {
     let own = std.json.object()
-    own.push("os", cn.client.value.string(match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" }))
+    own.push("os", cn.client.value.string(match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => if android { "android" } else { "linux" } }))
     own.push("rows", rows)
     let tabs = std.json.object()
     tabs.push("mobile", own.finish())
@@ -97,9 +97,9 @@ priv fn rows_patch(move rows: std.json.Value) -> std.json.Value {
 }
 
 /// Writes a change of the recent tabs and reads them back.
-fn change_tabs(b: cn.client.Backend, edit: Edit, sidecar: bool, own: bool) -> Msg needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+fn change_tabs(b: cn.client.Backend, edit: Edit, sidecar: bool, own: bool) -> Msg needs { cn.client.Api, std.sys.Clock, std.sys.Env } fails { cn.client.Error } {
     let state = cn.client.ask_json(b, state_read(b))?
-    let patch = tab_patch(state, b.server, edit, sidecar, own, now_ms())
+    let patch = tab_patch(state, b.server, edit, sidecar, own, now_ms(), std.sys.Env.var("ANDROID_ROOT") is .Some)
     let url = cn.client.settings.Owner.State.patch_url(b.base, false)
     let _ = cn.client.ask(b, cn.client.patch(url).json(patch.encode()).max(cn.client.settings.Owner.State.document_limit()))?
     let state = cn.client.ask_json(b, state_read(b))?

@@ -22,8 +22,8 @@ pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx
 pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let known = cx.prefs.is_object()
-    // Only Windows delivers them so far.
-    let supported = std.os.target() is .Windows
+    // Only Windows and a phone deliver them so far.
+    let supported = std.os.target() is .Windows || t.touch
     cn.app.settings.card(mut v, t, "routing", t.tr("settings.notifications.routing.caption")) { mut v =>
         v.row("head", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             v.col("category", ui.Box {}) { mut v => cn.app.settings.note(mut v, t, "text", t.tr("settings.notifications.routing.category")) }
@@ -38,7 +38,7 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         }
         for c in CATEGORIES {
             let name = t.tr("settings.notifications.category.${c.key()}")
-            v.row(c.key(), ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), gap: 4.0, align: .Center }) { mut v =>
+            v.row(c.key(), ui.Box { min_h: t.target(cn.theme.CONTROL_H), gap: 4.0, align: .Center }) { mut v =>
                 v.col("category", ui.Box {}) { mut v => cn.app.settings.line(mut v, t, "text", name) }
                 for d in DESTINATIONS {
                     let on = sends(cx.prefs, c, d)
