@@ -764,3 +764,16 @@ async fn boot_refresh_clears_the_owned_server_unit_and_never_revives_one() {
     assert_eq!(legacy.revives.load(Ordering::SeqCst), 0);
     assert_eq!(legacy.removes.load(Ordering::SeqCst), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn unit_exec_start_reads_one_line_and_rejects_a_second() {
+    use super::platform::unit_exec_start;
+    let ours = "ExecStart=\"/fixture/opencode\" serve\n";
+    assert_eq!(unit_exec_start(ours).as_deref(), Some(std::path::Path::new("/fixture/opencode")));
+    // systemd strips leading whitespace: an indented line is the same line to it.
+    assert_eq!(unit_exec_start(&format!("  {ours}")).as_deref(), Some(std::path::Path::new("/fixture/opencode")));
+    // A second `ExecStart=` line: systemd refuses to load such a unit — not the writer's form.
+    assert_eq!(unit_exec_start(&format!("{ours}ExecStart=\"/other/opencode\"\n")), None);
+    assert_eq!(unit_exec_start(&format!("{ours}  ExecStart=\"/other/opencode\"\n")), None);
+}

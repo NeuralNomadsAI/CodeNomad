@@ -392,12 +392,21 @@ fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, F
     ))
 }
 
-/// The executable the unit's `ExecStart=` runs: the first word, unquoted and
-/// unescaped the way `unit_for` wrote it.
-fn unit_exec_start(text: &str) -> Option<PathBuf> {
-    text.lines()
-        .find_map(|line| line.strip_prefix("ExecStart="))
-        .and_then(super::appimage_stage::parse_systemd_exec_start)
+/// The executable the unit's single `ExecStart=` line runs: the first word, unquoted
+/// and unescaped the way `unit_for` wrote it. A second `ExecStart=` line — or one this
+/// parser cannot read — is not the writer's form (`None`), as in `parse_owned_unit_exe`.
+pub(super) fn unit_exec_start(text: &str) -> Option<PathBuf> {
+    let mut target = None;
+    for line in text.lines() {
+        // systemd strips leading whitespace from every line: an indented line is the
+        // same line to it, and a second `ExecStart=` line is not the writer's form.
+        let Some(value) = line.trim_start().strip_prefix("ExecStart=") else { continue };
+        let parsed = super::appimage_stage::parse_systemd_exec_start(value)?;
+        if target.replace(parsed).is_some() {
+            return None;
+        }
+    }
+    target
 }
 
 /// The variables the unit's `Environment=` lines pin, unescaped the way `unit_for`
@@ -432,12 +441,17 @@ fn unit_pinned_environment(text: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// `true` when `value` is a form the `Environment=` writer emits between the quotes:
-/// a `\` only as `\\` or `\"`, never a raw `"` (every quote is escaped).
+/// a `\` only as `\\` or `\"`, never a raw `"` (every quote is escaped), and a `%`
+/// only as `%%` (a lone `%` is a systemd specifier).
 fn writer_escaped_value(value: &str) -> bool {
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
         match c {
             '"' => return false,
+            '%' => match chars.next() {
+                Some('%') => {}
+                _ => return false,
+            },
             '\\' => match chars.next() {
                 Some('\\') | Some('"') => {}
                 _ => return false,
@@ -729,6 +743,9 @@ fn unit_environment_lines_reject_forms_the_unit_writer_never_emits() {
     assert_eq!(unit_pinned_environment(&indented), Some(vec![("EXTRA".to_owned(), "1".to_owned())]));
     let indented_other = unit.replacen(quoted, "  UnsetEnvironment=PATH", 1);
     assert_eq!(unit_pinned_environment(&indented_other), None);
+    // A lone `%`: a systemd specifier the guard would compare unexpanded.
+    let specifier = unit.replacen(quoted, "Environment=\"PCT=100%\"", 1);
+    assert_eq!(unit_pinned_environment(&specifier), None);
 }
 
 #[cfg(target_os = "linux")]
