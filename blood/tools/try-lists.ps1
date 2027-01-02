@@ -1,10 +1,9 @@
 # How long the session list and its states take to be on screen, on a project of 19,200 sessions and 212 checkouts
 # (try-scale.mjs) behind a server whose worktree listing takes 3.7 s (try-slow.mjs): at the first opening of the
 # project, then at the next launch, from what was saved. Times are from the press that starts each.
-# Usage: pwsh -NoProfile -File blood\tools\try-lists.ps1 -App <exe> [-Rust] [-Pictures <folder>]
-#   -Rust  -App is the Rust application, measured without thresholds
+# Usage: pwsh -NoProfile -File blood\tools\try-lists.ps1 -App <exe> [-Pictures <folder>]
 param(
-    [Parameter(Mandatory)] [string] $App, [switch] $Rust,
+    [Parameter(Mandatory)] [string] $App,
     [string] $Pictures = (Join-Path ((Test-Path R:\cn-tmp) ? 'R:\cn-tmp' : [IO.Path]::GetTempPath()) "lists-$(Get-Date -Format yyyyMMdd-HHmmss)"),
     [string] $Server
 )
@@ -44,7 +43,8 @@ function Report([string] $what, $at, [long] $from, [hashtable] $most) {
     $answers = "$(Drive 'window:CodeNomad', 'watched')".Trim()
     $said = @($marks.Keys | ForEach-Object { "$_ $($at.Contains($_) ? "$($at[$_]) ms" : 'never')" }) + "whole list $($pages[-1] - $from) ms in $($pages.Count) list requests, $asked requests in all" + $answers
     "$what`: $($said -join ', ')"
-    if ($Rust) { return }
+    # A run which showed nothing measured nothing.
+    if (!$at.Contains('first rows')) { throw "$what`: the list never showed" }
     foreach ($m in $most.GetEnumerator()) {
         $got = if ($m.Key -eq 'whole list') { $pages[-1] - $from } elseif ($at.Contains($m.Key)) { $at[$m.Key] } else { [int]::MaxValue }
         if ($got -gt $m.Value) { throw "$what`: $($m.Key) took more than $($m.Value) ms ($($said -join ', '))" }
@@ -52,13 +52,12 @@ function Report([string] $what, $at, [long] $from, [hashtable] $most) {
 }
 
 $more = @('-Fill', "`"$PSScriptRoot\try-scale.mjs`"", '-Slow', '3700')
-if ($Rust) { $more += '-Rust' }
 Start-Trial $more
 try {
     Step 'start' -Needed {
         $script:trial = Wait-Until 'trial' { Read-Trial } 180
         Prompt-Session 'First trial session' 'command'
-        if (!$Rust) { Sign-In }
+        Sign-In
         Wait-Until 'start screen' { Has 'Browse for a folder' } 120 | Out-Null
         Press 'Browse for a folder'
         Press 'trial-repository'
@@ -80,14 +79,12 @@ try {
         New-Item "$root\again" -ItemType File | Out-Null
         Drive 'window:CodeNomad', 'close' | Out-Null
         Wait-Until 'the application again' { $now = Read-Trial; $now -and $now.pid -ne $old } 90 | Out-Null
-        if (!$Rust) {
-            Wait-Until 'connect card' { Has-Card } | Out-Null
-            Press-Card 'Password' 'Mot de passe' 1
-            Drive 'window:CodeNomad', "type:$($script:trial.password)" | Out-Null
-        }
+        Wait-Until 'connect card' { Has-Card } | Out-Null
+        Press-Card 'Password' 'Mot de passe' 1
+        Drive 'window:CodeNomad', "type:$($script:trial.password)" | Out-Null
         $from = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
         Drive 'window:CodeNomad', 'watch' | Out-Null
-        if (!$Rust) { Press-Card 'Connect' 'Se connecter' }
+        Press-Card 'Connect' 'Se connecter'
         $at = Time-Marks
         Shot 'launched'
         Report 'next launch' $at $from @{ 'first rows' = 1000; 'other checkouts' = 1000; 'asks' = 1500; 'works' = 1500; 'whole list' = 20000 }
