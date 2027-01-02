@@ -4,24 +4,24 @@ A phone or a browser that opens the pairing link gets the Rust application (Rune
 
 ## Verdict
 
-Reachable with a Web host of our own in the fork (`ui.web`, branch `030/web-host`): the application's screens draw in the browser as in the Windows window. Touch, the multiline editor and a way to the server are missing. Do not promise the Web before they are proved on a real phone.
+Reachable with a Web host of our own in the fork (`ui.web`, branch `030/web-host`): the application's screens draw in the browser as in the Windows window, and on an emulated iPhone and Android phone they scroll and take typing. A way to the server is missing. Do not promise the Web before a real phone has tried it.
 
 ## What works
 
 - `blood build <package> --cdylib --target wasm32-unknown-unknown`; `cn.app`'s `draw`, `update` and `arrange` build unchanged.
 - Drawing (Canvas 2D tried, WebGPU not), text measured and wrapped by the browser, a conversation of 200 messages with code, buttons, single-line fields with native IME, mouse wheel, the Tab order.
+- On an emulated iPhone (WebKit) and Android phone (Chromium): a finger scrolls with its glide, a hold is the right button, the composer takes the phone's keyboard with composition.
 - Ready in about 1 s from localhost.
 
 ## Does not compile
 
-The whole application (`cn.app.main.open`) type-checks for wasm32 and fails at link, on two things:
+The whole application (`cn.app.main.open`) type-checks for wasm32 and fails at link, on:
 
-- Blood: a function whose address is taken with `@c_symbol` is declared as data, and `wasm-ld` refuses the type mismatch (`ui`'s relayout callback, `cn.tls`'s pin check).
-- 201 symbols nothing defines in a browser (counted over all linked objects, so some may be dead code):
+- Blood: a function whose address is taken with `@c_symbol` is declared as data, and `wasm-ld` refuses the type mismatch (`ui`'s relayout callback).
+- Symbols nothing defines in a browser (counted over all linked objects, so some may be dead code; counted with AWS-LC still linked, so to be counted again):
 
 | Symbols | What |
 |---|---|
-| 67 | AWS-LC (`cn.tls`) |
 | 40 | `ui`'s native host |
 | 32 | `cn.host`: window, second launch, notifications, sound, clipboard |
 | 29 | C library: files, sockets, DNS |
@@ -30,12 +30,11 @@ The whole application (`cn.app.main.open`) type-checks for wasm32 and fails at l
 
 ## Missing in Blood's Web host (`pkg/ui/web`)
 
-- No finger scrolling: a swipe scrolls the page. No long press, pinch, Ctrl shortcuts or arrows.
-- A multiline editor (our composer) takes no text.
+- No pinch. A hardware keyboard's shortcuts are not checked.
 - No fetch, event stream, storage or clipboard command.
 - No `ui.app.run`: no files, notifications.
 - Images and icon meshes are not drawn. Static text cannot be selected. Only controls reach screen readers.
-- No `visualViewport` or safe areas for the phone's keyboard. Older browsers without `roundRect` are likely to fail to draw.
+- The page, not `ui.web`, follows `visualViewport` and the safe areas around the phone's keyboard. Older browsers without `roundRect` are likely to fail to draw.
 - One fixed-size surface.
 
 ## Missing in our code
@@ -76,11 +75,11 @@ The Blood figures are not a comparison yet: `--dev`, and no server work, transcr
 
 ## Order
 
-2. Finger scrolling, long press and the multiline composer, on a real iPhone and Android phone.
+2. Scrolling, long press and typing on a real iPhone and Android phone.
 3. The server: fetch and event stream behind `cn.client.Api`, a single-threaded bus, pairing.
 4. The rest by use: clipboard, images, attachments, keyboard and safe areas, notifications, audio.
 5. Accessibility and selection of the transcript.
 
 ## Reproduce
 
-Scripts in `R:\cn-blood\web-proof`: `build-app.ps1` (the application, in a scratch copy of `blood/` without its native sources and archives), `talk-shot.mjs` (the 200-message conversation, desktop and phone sizes), `probe.mjs` (the wheel). The 201 symbols are in `ld\undefined.txt`.
+Scripts in `R:\cn-blood\web-proof`: `build-app.ps1` (the application, in a scratch copy of `blood/` without its native sources and archives), `talk-shot.mjs` (the 200-message conversation, desktop and phone sizes), `probe.mjs` (the wheel), `phone\proof.mjs` and `phone\longpress.mjs` (fingers and typing, served by `phone\serve.mjs <host> <port>`). The undefined symbols are in `ld\undefined.txt`.
