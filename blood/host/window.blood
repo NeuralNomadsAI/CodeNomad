@@ -140,8 +140,10 @@ pub fn set_frame(window: u64, drag: Area, maximize: Area, width: i32) -> bool ne
     let client = Rect { left: 0, top: 0, right: 0, bottom: 0 }
     if width <= 0 || WindowOps.exists(window) == 0 || WindowOps.client(window, mut client) == 0 || client.right == 0 { return false }
     for (area, from, to) in [(drag, DRAG, DRAG_END), (maximize, BUTTON, BUTTON_END)] {
-        if WindowOps.set_note(window, from, packed(scaled(area.x, client.right, width), scaled(area.y, client.right, width))) == 0 { return false }
-        if WindowOps.set_note(window, to, packed(scaled(area.x + area.width, client.right, width), scaled(area.y + area.height, client.right, width))) == 0 { return false }
+        for (name, corner) in [(from, packed(scaled(area.x, client.right, width), scaled(area.y, client.right, width))), (to, packed(scaled(area.x + area.width, client.right, width), scaled(area.y + area.height, client.right, width)))] {
+            // Asked again at every turn: writing costs, reading hardly does.
+            if WindowOps.note(window, name) != corner && WindowOps.set_note(window, name, corner) == 0 { return false }
+        }
     }
     if WindowOps.note(window, NEXT) == 0 {
         // GWLP_WNDPROC.
