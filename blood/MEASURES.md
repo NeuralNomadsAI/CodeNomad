@@ -96,6 +96,51 @@ Blood's threads with ten tabs, 90 seconds after they opened:
 
 Fewer would gain little: joining the four that wait for rare things into others saves about 9 MB out of 280. `BLOOD_THREADS=4` saves 1 MB: 278 MB and 39 threads at rest, against 279 and 40. The gain is in `std`.
 
+## Server
+
+The two servers alone, asked over HTTP by `tools/heavy-server.ps1`: 19,197 sessions of which 18,893 subagents, 212 worktrees, ten projects, 300 Missions, a real OpenCode with an invented model. Blood is `c9e696644f`, built with `--release` by Blood 0.0.30; Rust is the pre-release above.
+
+2 January 2027, 07:37 to 09:02, medians of five rounds in alternate order, 6 to 31 builds of others still ending when each slice began.
+
+| | Blood | Rust | Processor, Blood | Rust |
+| --- | --- | --- | --- | --- |
+| Start to first answer, ms | **220** | 324 | | |
+| Open ten projects, ms | 588 | 645 | 93 | 94 |
+| First page of the list, ms | **23** | 39 | 15 | 47 |
+| All sessions, 98 pages, s | 16.7 | **13.6** | 16.3 | **11.8** |
+| Worktrees, known, ms | 7.8 | 5.8 | 0 | 0 |
+| Worktrees, read afresh, ms | 1,047 | **674** | 954 | 1,328 |
+| Pending requests of 212 folders, s | **2.9** | 5.0 | 2.8 | 3.1 |
+| the same again, s | **3.5** | 4.4 | 3.4 | **1.9** |
+| Missions: summaries, ms | 353 | 320 | 328 | 297 |
+| Missions: list, ms | 536 | 578 | 469 | 532 |
+| Search, common words, s | 5.0 | 4.9 | 4.2 | 5.1 |
+| Search, absent word, s | 3.9 | 4.9 | 3.6 | 4.6 |
+| Literal search, common words, ms | 235 | **173** | 140 | 187 |
+| Literal search, absent word, 20 pages, s | 2.6 | 3.0 | 2.1 | 2.2 |
+| Window on the heavy conversation, ms | 42 | **31** | 15 | 0 |
+| Outline of the heavy conversation, ms | 35 | 42 | 16 | 31 |
+| At rest for 30 s, ms of processor | | | 125 | **15** |
+| At the end, MB private (in RAM) | 159 (37) | **19** (42) | | |
+| At the end, threads and handles | 88, 345 | **28, 206** | | |
+
+No read takes twice as long as Rust's. The private memory and the threads are those of `std` (see above).
+
+**Two hours**, ten conversations streaming, two windows that stay and two that leave and come back 37 times each; the processor of the PC between 42 and 100 %. On `fd0a722abe`, before the last two commits. 474,550 events: none missed, none doubled, OpenCode's stream never lost.
+
+| Sixths of the run | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Private memory, MB | 224 | 236 | 240 | 244 | 247 | 249 |
+| In RAM, MB | 54 | 64 | 70 | 73 | 72 | 68 |
+| Handles | 487 | 497 | 499 | 501 | 501 | 503 |
+| Threads | 106 | 106 | 106 | 106 | 106 | 106 |
+
+Everyone gone for 30 seconds: 230 MB private, 64 in RAM.
+
+**Killed 30 times while it writes**, on an earlier build: 6,798 writes answered, none lost, no file damaged, `missions.sqlite` whole. Started again in 103 ms, 155 at worst.
+
+**A crowd.** 250 short reads at once after the two hours, the PC at 100 %: all answered, 321 ms in the middle and 361 at worst. 250 requests of 20 seconds: all served, and a short read meanwhile takes 17 ms. On a PC of 16 processors or fewer 150 are served at once; one that finds no place for 10 seconds gets 503 with `Retry-After`, where Rust has no limit. After a crowd the server keeps 1,050 to 1,120 MB private for minutes, 96 in RAM (`gaps/server-core.md`).
+
 ## Method
 
 `tools/opening.ps1 -Apps EXE,EXE` times the opening: medians of nine starts of each, alternating, with a new profile and the address of a server that does not exist. `tools/heavy.ps1 -App EXE -Server EXE [-Rust] [-Large]` builds an isolated profile with `tools/try.ps1`, fills it with `tools/heavy-fill.mjs`, always the same, and drives the window, 1400 by 900. `tools/heavy-meter.cs` posts the input, reads the pixels to know when a screen stops changing, asks the window every 20 ms whether it answers, and times frames with a breakpoint on the graphics card's `Present`. Both applications talk to the same Rust server and OpenCode 2.6.7. The other starts are medians of five launches; the heavy conversation is opened cold.
