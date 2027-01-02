@@ -13,6 +13,7 @@ use codenomad_client::{
 use rune::Tx;
 use serde_json::{Value, json};
 mod sync;
+pub(super) use sync::own_recent_times;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
@@ -324,6 +325,20 @@ fn client(id: &str, home: bool, os: &str, snapshot: &Value) -> Option<Device> {
     })
 }
 
+fn latest_activity(snapshot: &Value) -> u64 {
+    let rows = snapshot["rows"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, row)| row["time"].as_u64());
+    let open = snapshot["open"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["time"].as_u64());
+    rows.chain(open).max().unwrap_or(0)
+}
+
 pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
     let prefs = s.settings.shared.borrow();
     let home = prefs
@@ -337,7 +352,7 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
         .as_deref()
         .and_then(Option::as_ref)
         .and_then(|v| v.devices.as_object());
-    let mut entries: Vec<Device> = home
+    let mut entries: Vec<(Device, u64)> = home
         .into_iter()
         .flatten()
         .chain(
@@ -348,14 +363,24 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
         )
         .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .filter_map(|(id, v)| {
-            client(
-                id,
-                home.is_some_and(|rows| rows.contains_key(id)),
-                v["os"].as_str()?,
-                v,
-            )
+            Some((
+                client(
+                    id,
+                    home.is_some_and(|rows| rows.contains_key(id)),
+                    v["os"].as_str()?,
+                    v,
+                )?,
+                latest_activity(v),
+            ))
         })
         .collect();
+    entries.sort_by(|(a, a_time), (b, b_time)| {
+        (!a.home)
+            .cmp(&(!b.home))
+            .then_with(|| b_time.cmp(a_time))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut entries: Vec<Device> = entries.into_iter().map(|(d, _)| d).collect();
     if paired(l)
         && let Some(host) = saved_server::host(l)
     {

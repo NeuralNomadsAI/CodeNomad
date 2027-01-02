@@ -132,7 +132,8 @@ Dans la barre d’onglets, une icône de serveur signale un projet distant.
 
 ### Détails et limites {#remote-tabs-details}
 
-- Dans **Parcourir**, l’appareil utilisé apparaît en premier, sélectionné par défaut même s’il est vide. Choisissez un autre appareil jumelé sous son ordinateur ou son serveur. **Onglets récents** affiche ses onglets récents et ouverts. En ouvrir un ici le laisse ouvert sur cet appareil.
+- Dans un navigateur distant, **Ordinateur hôte** sous **Parcourir** affiche les onglets ouverts directement sur l’ordinateur qui exécute CodeNomad, séparément de chaque navigateur ou appareil appairé.
+- Sur un appareil jumelé ou un navigateur distant, **Parcourir** liste l’appareil utilisé en premier (sélectionné par défaut même s’il est vide), puis l’ordinateur hôte et les autres appareils classés par activité la plus récente. **Onglets récents** affiche les onglets récents et ouverts de l’appareil sélectionné ; en ouvrir un ici le laisse ouvert sur cet appareil.
 - Les dossiers locaux utilisent le sélecteur de dossiers de votre système sur les ordinateurs.
 - Pour retrouver les onglets après un redémarrage, voir [Restaurer des onglets distants](projects.md#restore-remote-tabs).
 

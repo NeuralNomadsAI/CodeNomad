@@ -97,7 +97,7 @@ pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
     dismiss_recent_menu, persist_tab_name, poll_session_menu, recent_menu_open, recent_menu_state,
     remember_kept_recent, remember_recent_with_name, remember_sidecar_recent, remove_recent,
-    remove_sidecar_recent, rename_recent,
+    remove_sidecar_recent, rename_recent, touch_active_recent,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use placement::place;

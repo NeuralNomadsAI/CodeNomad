@@ -461,12 +461,16 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         tx.instant();
                         return true;
                     }
+                    let restored = sel.cold.as_ref().is_some_and(|c| c.restored);
                     let cold = sel.cold.and_then(|pending| pending.confirmed(&b));
                     dismiss_origin_panel(s, dismiss, tx);
                     if sel.close_mission_reader {
                         crate::workspace::close_mission_reader(s);
                     }
                     sessions::bind_selected(s, b, title, visit, &slug, cold, tx);
+                    if !restored && !sel.rebinding_failed {
+                        super::menus::touch_active_recent(s);
+                    }
                     sessions::reveal_mission_question(
                         s,
                         sel.mission_navigation.and_then(|nav| nav.question),

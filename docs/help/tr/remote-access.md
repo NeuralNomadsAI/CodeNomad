@@ -132,7 +132,8 @@ Sekme çubuğunda uzak projeyi bir sunucu simgesi işaretler.
 
 ### Ayrıntılar ve sınırlar {#remote-tabs-details}
 
-- **Gözat** altında kullanılan eşleştirilmiş cihaz ilk sırada görünür ve boş olsa bile varsayılan olarak seçilidir. Başka bir eşleştirilmiş cihazı bilgisayarının veya sunucusunun altından seçin. **Son sekmeler** bu cihazın son ve açık sekmelerini gösterir. Birini buradan açmak onu o cihazda da açık bırakır.
+- Uzak bir tarayıcıda **Gözat** altındaki **Ana bilgisayar**, CodeNomad'ı çalıştıran bilgisayarda doğrudan açılan sekmeleri her tarayıcıdan veya eşleştirilmiş cihazdan ayrı olarak gösterir.
+- Eşleştirilmiş bir cihazda veya uzak tarayıcıda **Gözat**, kullanılan cihazı ilk sırada (boş olsa bile varsayılan olarak seçili), ardından ana bilgisayarı ve en son etkinliğe göre sıralanan diğer cihazları listeler. **Son sekmeler** seçili cihazın son ve açık sekmelerini gösterir; birini buradan açmak onu o cihazda da açık bırakır.
 - Bilgisayarlarda yerel klasörler sisteminizin klasör seçicisini kullanır.
 - Yeniden başlatmadan sonra sekmeleri geri almak için [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs) bölümüne bakın.
 

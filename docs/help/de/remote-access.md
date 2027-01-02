@@ -132,7 +132,8 @@ In der Tab-Leiste kennzeichnet ein Serversymbol ein entferntes Projekt.
 
 ### Details und Grenzen {#remote-tabs-details}
 
-- Auf einem gekoppelten Gerät zeigt **Durchsuchen** das verwendete Gerät zuerst und wählt es standardmäßig aus, auch wenn es leer ist. Wählen Sie ein anderes gekoppeltes Gerät unter seinem Computer oder Server. **Zuletzt verwendete Tabs** zeigt seine zuletzt verwendeten und offenen Tabs. Wenn Sie einen hier öffnen, bleibt er auf diesem Gerät offen.
+- In einem entfernten Browser zeigt **Host-Computer** unter **Durchsuchen** die direkt auf dem Computer mit CodeNomad geöffneten Tabs, getrennt von jedem Browser oder gekoppelten Gerät.
+- Auf einem gekoppelten Gerät oder in einem entfernten Browser zeigt **Durchsuchen** das verwendete Gerät zuerst (standardmäßig ausgewählt, auch wenn es leer ist), gefolgt vom Host-Computer und weiteren Geräten nach jüngster Aktivität. **Zuletzt verwendete Tabs** zeigt die zuletzt verwendeten und offenen Tabs des gewählten Geräts; wenn Sie einen hier öffnen, bleibt er auf diesem Gerät offen.
 - Lokale Ordner verwenden auf Computern die Ordnerauswahl Ihres Systems.
 - Um Tabs nach einem Neustart zurückzubekommen, siehe [Entfernte Tabs wiederherstellen](projects.md#restore-remote-tabs).
 

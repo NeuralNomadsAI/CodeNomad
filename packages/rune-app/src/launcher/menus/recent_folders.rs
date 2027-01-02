@@ -142,6 +142,81 @@ fn enqueue(l: &mut Launcher, backend: Backend, base: Option<Rows>, rows: Rows) {
     }
 }
 
+const RECENT_TOUCH_COALESCE_MS: u64 = 60_000;
+
+/// Refreshes the active non-temporary project's timestamp in Recent tabs on real session activity.
+pub(crate) fn touch_active_recent(s: &mut State) {
+    touch_active_recent_at(s, super::super::recent::now_epoch_ms());
+}
+
+pub(crate) fn touch_active_recent_at(s: &mut State, now_ms: u64) {
+    if now_ms == 0 || !crate::settings::state_loaded(s) {
+        return;
+    }
+    let Some(l) = s.screen.launcher() else {
+        return;
+    };
+    let Some(project) = l.project.as_ref() else {
+        return;
+    };
+    if project.temporary || l.connection.is_none() || l.authentication_required {
+        return;
+    }
+    let folder = project.path.clone();
+    if folder.trim().is_empty() {
+        return;
+    }
+    let uses_device_tabs = l.saved_server.is_some() || device_tabs::paired(l);
+    let (existing, max_time) = if uses_device_tabs {
+        let Some(server) = l.server_id.as_deref() else {
+            return;
+        };
+        let profile = l
+            .saved_server
+            .as_ref()
+            .map_or("", |p| p.profile.id.as_str());
+        let id = device_tabs::key(profile, server, &folder, false);
+        let (existing, mut max_time) = device_tabs::own_recent_times(s, l, &id);
+        if !device_tabs::paired(l)
+            && let Some(rows) = crate::settings::recent_folders_raw(s)
+        {
+            max_time = max_time.max(
+                rows.iter()
+                    .filter_map(|row| row["lastAccessed"].as_u64())
+                    .max()
+                    .unwrap_or(0),
+            );
+        }
+        (existing, max_time)
+    } else {
+        let Some(rows) = current_recent_rows(s) else {
+            return;
+        };
+        let existing = rows
+            .iter()
+            .find(|row| {
+                row["path"]
+                    .as_str()
+                    .is_some_and(|p| same_recent_path(p, &folder))
+            })
+            .and_then(|row| row["lastAccessed"].as_u64())
+            .unwrap_or(0);
+        let max_time = rows
+            .iter()
+            .filter_map(|row| row["lastAccessed"].as_u64())
+            .max()
+            .unwrap_or(0);
+        (existing, max_time)
+    };
+    if existing > 0
+        && existing == max_time
+        && now_ms.saturating_sub(existing) < RECENT_TOUCH_COALESCE_MS
+    {
+        return;
+    }
+    remember_recent_with_name(s, &folder, now_ms, None);
+}
+
 /// Moves a folder opened on this connection to the front of its recent history, keeping its
 /// saved name (or applying `custom_name` when provided).
 pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {

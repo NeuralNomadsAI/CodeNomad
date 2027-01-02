@@ -4,10 +4,12 @@ mod sidecar_recents;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use recent_folders::touch_active_recent_at;
 pub(super) use recent_folders::{RecentWrite, poll_recent_save};
 pub(crate) use recent_folders::{
     current_recent_rows, persist_tab_name, remember_kept_recent, remember_recent,
-    remember_recent_with_name, remove_recent, rename_recent,
+    remember_recent_with_name, remove_recent, rename_recent, touch_active_recent,
 };
 pub(super) use sidecar_recents::poll_sidecar_recent_save;
 pub(crate) use sidecar_recents::{remember_sidecar_recent, remove_sidecar_recent};

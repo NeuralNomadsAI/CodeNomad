@@ -29,6 +29,7 @@ Die Option **Zielordner zuerst entfernen, falls er bereits existiert.** löscht 
 ### Details zu zuletzt verwendeten Tabs {#recent-details}
 
 - **Zuletzt verwendete Tabs durchsuchen** filtert nach Name oder Pfad. Die Liste behält die letzten 200.
+- **Zuletzt verwendete Tabs** aktualisiert die Zeit eines Projekts, wenn Sie es öffnen, eine Unterhaltung öffnen oder erstellen oder darin eine Nachricht senden.
 - Klicken Sie bei einem bereits geöffneten Projekt auf seine Zeile, um einen zweiten Tab zu öffnen, oder wählen Sie **Öffnen**, um zum ersten zu wechseln.
 - **Anderswo geöffnet** bedeutet, dass das Projekt auch außerhalb dieses Fensters offen ist.
 - **Projektaktionen** bietet **Arbeitsbereich umbenennen** und **Aus Liste entfernen**. Das Entfernen löscht keine Datei und keine Unterhaltung.

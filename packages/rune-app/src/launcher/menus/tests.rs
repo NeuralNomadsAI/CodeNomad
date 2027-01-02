@@ -432,3 +432,152 @@ fn merge_recent_folders_diff_merges_concurrent_same_path_additions() {
         ]
     );
 }
+
+#[test]
+fn touch_active_recent_updates_on_session_activity_coalesces_top_and_preserves_custom_name() {
+    let mut s = crate::init();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let project_a = crate::catalog::Project {
+        id: "ws-a".into(),
+        path: "/repo/a".into(),
+        temporary: false,
+    };
+    if let Some(l) = s.screen.launcher_mut() {
+        l.connection = Some(backend.clone());
+        l.server_id = Some("srv-local".into());
+        l.project = Some(project_a.clone());
+    }
+
+    // Unloaded state does not enqueue writes.
+    super::touch_active_recent_at(&mut s, 2_005);
+    assert!(s.screen.launcher().unwrap().recent_writes.is_empty());
+
+    crate::settings::fixture_state(
+        &mut s,
+        json!({
+            "recentFolders": [
+                {"path": "/repo/b", "lastAccessed": 2_000, "projectName": "Beta"},
+                {"path": "/repo/a", "lastAccessed": 1_000, "projectName": "Alpha"}
+            ]
+        }),
+    );
+
+    // Temporary project and authentication_required are ignored.
+    s.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
+        id: "ws-tmp".into(),
+        path: "/repo/tmp".into(),
+        temporary: true,
+    });
+    super::touch_active_recent_at(&mut s, 2_005);
+    assert!(s.screen.launcher().unwrap().recent_writes.is_empty());
+
+    s.screen.launcher_mut().unwrap().project = Some(project_a.clone());
+    s.screen.launcher_mut().unwrap().authentication_required = true;
+    super::touch_active_recent_at(&mut s, 2_005);
+    assert!(s.screen.launcher().unwrap().recent_writes.is_empty());
+    s.screen.launcher_mut().unwrap().authentication_required = false;
+
+    // Non-top project promotes immediately and preserves custom name.
+    super::touch_active_recent_at(&mut s, 2_005);
+    assert_eq!(s.screen.launcher().unwrap().recent_writes.len(), 1);
+    let rows = super::current_recent_rows(&s).unwrap();
+    assert_eq!(rows[0]["path"], "/repo/a");
+    assert_eq!(rows[0]["lastAccessed"], 2_005);
+    assert_eq!(rows[0]["projectName"], "Alpha");
+
+    // Repeated touch on the top project within 60s is coalesced.
+    super::touch_active_recent_at(&mut s, 2_010);
+    let rows = super::current_recent_rows(&s).unwrap();
+    assert_eq!(rows[0]["lastAccessed"], 2_005);
+
+    // Once 60s elapse, the top project refreshes again.
+    super::touch_active_recent_at(&mut s, 62_005);
+    let rows = super::current_recent_rows(&s).unwrap();
+    assert_eq!(rows[0]["lastAccessed"], 62_005);
+    assert_eq!(rows[0]["projectName"], "Alpha");
+
+    // Saved-server deviceTabs path promotes, coalesces within 60s, refreshes after 60s, and keeps name.
+    let mut remote_s = crate::init();
+    let home_backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let remote_backend =
+        crate::backend::Backend::unauthenticated("https://studio.example:9898/").unwrap();
+    let profile: codenomad_client::settings::servers::RemoteServerProfile =
+        serde_json::from_value(json!({
+            "id": "studio", "name": "Studio", "baseUrl": "https://studio.example:9898"
+        }))
+        .unwrap();
+    let key_a = super::super::device_tabs::key("studio", "srv-remote", "/repo/a", false);
+    let key_b = super::super::device_tabs::key("studio", "srv-remote", "/repo/b", false);
+    if let Some(l) = remote_s.screen.launcher_mut() {
+        l.connection = Some(remote_backend.clone());
+        l.server_id = Some("srv-remote".into());
+        l.saved_server = Some(super::super::saved_server::Selection::fixture_connected(
+            profile,
+            home_backend,
+            "srv-remote".into(),
+        ));
+        l.project = Some(project_a);
+    }
+    crate::settings::fixture_state(
+        &mut remote_s,
+        json!({
+            "remoteServers": [
+                {"id": "studio", "name": "Studio", "baseUrl": "https://studio.example:9898", "skipTlsVerify": false}
+            ],
+            "deviceTabs": {
+                "computer": {
+                    "rows": {
+                        (key_a.clone()): {
+                            "key": key_a, "profile": "studio", "server": "srv-remote",
+                            "path": "/repo/a", "name": "Alpha", "sidecar": false, "time": 1_000
+                        },
+                        (key_b.clone()): {
+                            "key": key_b, "profile": "studio", "server": "srv-remote",
+                            "path": "/repo/b", "name": "Beta", "sidecar": false, "time": 2_000
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    super::touch_active_recent_at(&mut remote_s, 2_005);
+    let mut entries = Vec::new();
+    super::super::device_tabs::append(
+        &remote_s,
+        remote_s.screen.launcher().unwrap(),
+        &mut entries,
+        None,
+    );
+    let a = entries.iter().find(|e| e.path == "/repo/a").unwrap();
+    assert_eq!(a.last_accessed, Some(2_005));
+    assert_eq!(a.display_name, "Alpha");
+
+    super::touch_active_recent_at(&mut remote_s, 2_010);
+    let mut entries = Vec::new();
+    super::super::device_tabs::append(
+        &remote_s,
+        remote_s.screen.launcher().unwrap(),
+        &mut entries,
+        None,
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|e| e.path == "/repo/a")
+            .unwrap()
+            .last_accessed,
+        Some(2_005)
+    );
+
+    super::touch_active_recent_at(&mut remote_s, 62_005);
+    let mut entries = Vec::new();
+    super::super::device_tabs::append(
+        &remote_s,
+        remote_s.screen.launcher().unwrap(),
+        &mut entries,
+        None,
+    );
+    let a = entries.iter().find(|e| e.path == "/repo/a").unwrap();
+    assert_eq!(a.last_accessed, Some(62_005));
+    assert_eq!(a.display_name, "Alpha");
+}

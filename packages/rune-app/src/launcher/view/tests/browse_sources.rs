@@ -216,6 +216,7 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
         let this_computer = t("folderSelection.browseMenu.thisComputer");
         let remote_computer = t("folderSelection.browseMenu.remoteComputer");
         let paired_computer = t("folderSelection.browseMenu.pairedComputer");
+        assert_eq!(remote_computer, "Host computer");
 
         // Desktop loopback keeps "This computer" and this machine's folder picker.
         let local = connected_home_state();
@@ -678,6 +679,166 @@ fn paired_browse_lists_active_device_first_even_when_empty() {
             let (_, local_other_y) = local_rt.find(&other_key).expect("paired phone row");
             assert!(local_browse_y < local_other_y);
         }
+    });
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn browse_orders_other_devices_by_most_recent_activity_under_caller_and_host() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let server = std::thread::spawn(move || {
+        let meta = r#"{"serverId":"srv-order","apiContract":1,"serverVersion":"1.2.0-dev","localRequest":false,"capabilities":["device-tabs"],"ui":{"version":"1.2.0-dev","source":"bundled"}}"#;
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                meta.len(),
+                meta
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let backend = crate::backend::Backend::connect_with_device_cookie_for_loopback_test(
+        &format!("http://{addr}"),
+        "https://studio.tailnet.ts.net",
+        "0123456789abcdef0123456789abcdef",
+    )
+    .unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = crate::bounded(1);
+    crate::platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed against mock loopback");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attest_server timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let id_zero = "00000000-0000-4000-8000-000000000000";
+    let id_old = "11111111-1111-4111-8111-111111111111";
+    let id_open = "22222222-2222-4222-8222-222222222222";
+    let id_new = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    let srv_old = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let srv_new = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.server_id = Some("srv-order".into());
+            l.saved_pairing_origin = Some("https://studio.tailnet.ts.net".into());
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.0-dev".into()),
+                local_request: Some(false),
+                ..Default::default()
+            });
+        }
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "deviceTabs": {
+                    (id_zero): { "os": "android", "deviceName": "Zero" },
+                    (id_old): { "os": "windows", "deviceName": "Old", "rows": { "r1": { "time": 100 } } },
+                    (id_open): { "os": "linux", "deviceName": "OpenOnly", "open": [{ "time": 500 }] },
+                    (id_new): { "os": "macos", "deviceName": "Newest", "rows": { "r2": { "time": 900 } } }
+                }
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 800.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let browse_el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("browse"))
+            .expect("browse row");
+        assert_eq!(browse_el.label.as_deref(), Some("Host computer"));
+
+        let y = |k: &str| rt.find(k).expect(k).1;
+        let mobile_y = y("launcher-device-mobile");
+        let browse_y = y("browse");
+        let new_y = y(&format!("launcher-device-{id_new}"));
+        let open_y = y(&format!("launcher-device-{id_open}"));
+        let old_y = y(&format!("launcher-device-{id_old}"));
+        let zero_y = y(&format!("launcher-device-{id_zero}"));
+        assert!(
+            mobile_y < browse_y
+                && browse_y < new_y
+                && new_y < open_y
+                && open_y < old_y
+                && old_y < zero_y,
+            "expected caller < Host computer < newest < open-only < old < zero"
+        );
+
+        // Saved-server devices stay after home devices and sort by activity descending.
+        let profile: codenomad_client::settings::servers::RemoteServerProfile =
+            serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "baseUrl": "https://studio.example:9898"
+            }))
+            .unwrap();
+        let selection = launcher::saved_server::Selection::fixture_connected(
+            profile,
+            backend.clone(),
+            "srv-studio".into(),
+        );
+        *selection.recent_folders.lock().unwrap() = launcher::remote_recents::snapshot(
+            serde_json::json!({
+                "deviceTabs": {
+                    (srv_old): { "os": "linux", "deviceName": "SrvOld", "rows": { "a": { "time": 200 } } },
+                    (srv_new): { "os": "android", "deviceName": "SrvNew", "rows": { "b": { "time": 800 } } }
+                }
+            }),
+        );
+        rt.state.screen.launcher_mut().unwrap().saved_server = Some(selection);
+        let ordered_ids: Vec<_> =
+            launcher::device_tabs::devices(&rt.state, rt.state.screen.launcher().unwrap())
+                .into_iter()
+                .map(|d| (d.id, d.home))
+                .collect();
+        assert_eq!(
+            ordered_ids,
+            vec![
+                ("mobile".into(), true),
+                (id_new.into(), true),
+                (id_open.into(), true),
+                (id_old.into(), true),
+                (id_zero.into(), true),
+                (srv_new.into(), false),
+                (srv_old.into(), false),
+            ]
+        );
     });
 
     stop.store(true, Ordering::SeqCst);

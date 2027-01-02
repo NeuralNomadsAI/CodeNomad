@@ -29,6 +29,7 @@ L’option **Supprimer d’abord le dossier de destination s’il existe déjà.
 ### Détails sur les onglets récents {#recent-details}
 
 - **Rechercher dans les onglets récents** filtre par nom ou par chemin. La liste garde les 200 derniers.
+- **Onglets récents** met à jour la date d’un projet quand vous l’ouvrez, créez ou ouvrez une conversation, ou envoyez un message.
 - Pour un projet déjà ouvert, cliquez sur sa ligne pour ouvrir un second onglet, ou choisissez **Ouvrir** pour aller au premier.
 - **Ouvert ailleurs** signifie que le projet est aussi ouvert hors de cette fenêtre.
 - **Actions du projet** propose **Renommer l’espace de travail** et **Retirer des récents**. Le retrait ne supprime aucun fichier ni aucune conversation.
