@@ -184,6 +184,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
     bus.say(.SystemSettings)
     // No message is taken before.
     let pause: u64 = 0
+    // When the next picture is compared: that takes a fifth of the time at most, or a build for trials would stand still.
+    let due: u64 = 0
     r.font(ui.FACE_USER, cn.app.rich.italic())
     while r.next(
         mut a,
@@ -227,9 +229,14 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
         },
         { id, a, mut v =>
             cn.app.picture(id, a, mut v)
-            if a.twice && cn.app.compare(id, a, v) is .Some(old) {
-                std.sys.Stdio.eprintln("An old picture: $old")
-                cn.app.same_picture(false)
+            let from = std.perf.now_ns()
+            if a.twice && from >= due {
+                if cn.app.compare(id, a, v) is .Some(old) {
+                    std.sys.Stdio.eprintln("An old picture: $old")
+                    cn.app.same_picture(false)
+                }
+                let to = std.perf.now_ns()
+                due = to + 4 * (to - from)
             }
         },
         { mut a, move msg, mut cmds =>

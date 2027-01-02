@@ -2,9 +2,9 @@
 ///
 /// An area draws from its own state, `Cx` and its `Project`, and only the updates can change these: they count here. So
 /// what a count leaves out is a part whose picture would be old, and `App.twice` finds it: every picture is then drawn
-/// a second time from nothing, and a difference stops the program. The suites run with it, and so does `journey.ps1`.
+/// a second time from nothing, and a difference stops the program. The suites run with it; `journey.ps1` compares some of its pictures.
 ///
-/// The messages are not kept: with none at all, a picture of an answer being written costs 2 to 14 % less (`cn.app.chat.timing`).
+/// The messages are not kept: with none at all, a picture of an answer being written costs 1 to 14 % less (`cn.app.chat.timing`).
 namespace cn.app
 
 /// How many times the parts of a tab changed. A part no count is about is the project's.

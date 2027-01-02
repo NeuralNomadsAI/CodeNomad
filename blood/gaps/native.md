@@ -39,10 +39,9 @@ Audit of `app`, `theme`, `richtext`, `host`, `webview` and `panels` at `01a01e95
 
 ## What I would do first
 
-1. Row 3, which Blood already allows.
-2. Row 2, after a trace which proves the cause; row 8 comes with it.
-3. Row 20, because it exposes a password.
-4. Row 1, the longest, and the only one that changes the opening.
+1. Row 2, after a trace which proves the cause; row 8 comes with it.
+2. Row 20, because it exposes a password.
+3. Row 1, the longest, and the only one that changes the opening.
 
 ## Not established
 

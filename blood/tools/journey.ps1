@@ -54,7 +54,7 @@ function Server-Files {
 
 $first = 'First trial session'
 $second = 'Second trial session'
-# Every picture is drawn twice and compared, until the times are measured: an old one stops the application.
+# Until the times are measured, pictures are drawn a second time and compared, as often as a fifth of the time allows: an old one stops the application.
 $env:CODENOMAD_DRAW_TWICE = '1'
 # Every step at the size of a large project: the first alpha froze on one.
 Start-Trial '-Second', '-Fill', "`"$PSScriptRoot\try-scale.mjs`""
