@@ -897,6 +897,10 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.text_shadow_range(0..1, shadow); }",
         "fn v(el: rune::El) { let _ = el.wrap_trailing_spaces(true); }",
         "fn v(el: rune::El) { let _ = el.calibrate_baseline(true); }",
+        "fn v(el: rune::El) { let _ = el.live_cutout_circle(b); }",
+        "fn v(el: rune::El) { let _ = el.selection_drag_image(|_: &(), _| None); }",
+        "fn v(el: rune::El) { let _ = el.selection_drag_image_handler(h); }",
+        "fn v(el: rune::El) { let _ = el.selection_drag_image_any(|_| None); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
