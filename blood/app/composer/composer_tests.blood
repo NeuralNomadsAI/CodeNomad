@@ -579,11 +579,11 @@ test "a prompt taken back never replaces a draft" {
         write(mut r, "!")
         say(mut r, .Redone { session: "ses_a" })
         assert shown(r) == "undone!"
-        // Undone over a draft: the draft stays. Withdrawn from the queue: both stay.
+        // Undone over a draft, or withdrawn from the queue: both stay.
         say(mut r, .Restore { session: "ses_a", text: "other", keep: false })
-        assert shown(r) == "undone!"
+        assert shown(r) == "undone!\n\nother"
         say(mut r, .Restore { session: "ses_a", text: "queued", keep: true })
-        assert shown(r) == "undone!\n\nqueued"
+        assert shown(r) == "undone!\n\nother\n\nqueued"
         // For a conversation the reader left, it waits there.
         say(mut r, .Restore { session: "ses_b", text: "elsewhere", keep: true })
         r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })

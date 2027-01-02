@@ -400,8 +400,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Restore { session, text, keep } => {
             let i = s.slot(session)
             let free = s.slots[i].draft.is_empty() && !s.slots[i].draft.shell
-            if text.is_empty() || (!free && !keep) { return }
+            if text.is_empty() { return }
             let d = if free { Draft {} } else { s.slots[i].draft.clone() }
+            // A prompt taken back is a prompt, not the command being typed.
+            d.shell = false
             if !free && !d.text.is_empty() { d.text.push("\n\n") }
             let a = d.text.len()
             d.text.push(text)
