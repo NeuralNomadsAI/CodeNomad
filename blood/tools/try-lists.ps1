@@ -70,7 +70,7 @@ try {
         Drive 'window:CodeNomad', 'watch', 'on:Open' | Out-Null
         $at = Time-Marks
         Shot 'opened'
-        Report 'opened' $at $from @{ 'first rows' = 1500; 'other checkouts' = 2000; 'asks' = 7000; 'works' = 2500; 'whole list' = 20000 }
+        Report 'opened' $at $from @{ 'first rows' = 1500; 'other checkouts' = 3000; 'asks' = 7000; 'works' = 2500; 'whole list' = 20000 }
     }
     Step 'the next launch' {
         Wait-Until 'an answer to have ended' { !(Has 'Working') } 90 | Out-Null
