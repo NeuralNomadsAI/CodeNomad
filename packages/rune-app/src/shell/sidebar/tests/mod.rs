@@ -2,7 +2,6 @@ mod actions;
 mod paging_and_shell;
 mod projection_cache;
 mod row_interaction;
-mod sort_activity;
 mod sort_created;
 mod status_badges;
 mod tree_and_archive;

@@ -17,10 +17,6 @@ pub(super) use projection::{
     ProjectionCache, agent_revision, has_multiple_visible_sessions, visible_session_ids,
     visible_session_titles,
 };
-#[cfg(test)]
-pub(crate) fn visible_session_ids_for_test(s: &crate::State) -> Vec<String> {
-    visible_session_ids(s)
-}
 pub use view::view;
 
 pub(super) fn row_uses_compact_desktop_trigger(

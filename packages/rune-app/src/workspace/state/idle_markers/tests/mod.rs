@@ -1,4 +1,3 @@
-mod activity_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod background_watches;
 mod edge_cases;

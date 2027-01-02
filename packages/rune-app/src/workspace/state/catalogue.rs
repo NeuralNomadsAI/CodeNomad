@@ -560,7 +560,6 @@ mod tests {
             directory: Some(project.path),
             session: "ses_new".into(),
             observed: 1,
-            updated: None,
             kind: super::SessionActivityKind::RootCreated {
                 title: String::new(),
                 updated: 1,

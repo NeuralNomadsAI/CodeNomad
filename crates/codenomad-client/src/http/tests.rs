@@ -593,39 +593,23 @@ fn session_parent_index_tracks_reparent_rename_remove_and_filter_snapshot() {
 #[test]
 fn record_session_meta_with_times_preserves_and_backfills_created() {
     let http = Http::new().unwrap();
-    assert!(http.record_session_meta_with_times("ws", [("s1".into(), "/repo".into(), 200, 100)]));
+    http.record_session_meta_with_times("ws", [("s1".to_owned(), "/repo".to_owned(), 200, 100)]);
     // A later update without `created` keeps the recorded creation timestamp.
-    assert!(http.record_session_meta("ws", [("s1".into(), "/repo".into(), 300)]));
-    assert!(!http.record_session_meta("ws", [("s1".into(), "/repo".into(), 250)]));
-    assert!(!http.record_session_meta("ws", [("s1".into(), "/repo".into(), 300)]));
+    http.record_session_meta("ws", [("s1".to_owned(), "/repo".to_owned(), 300)]);
     let (_, _, meta) = http.project_session_filter_snapshot("ws");
     assert_eq!(
         meta.get("s1").map(|m| (m.updated, m.created)),
         Some((300, 100))
     );
-    assert_eq!(
-        http.session_updated_for_ids("ws", ["s1", "missing"]),
-        [("s1".into(), 300)].into()
-    );
-    // Older page backfills missing `created` without lowering `updated`.
-    assert!(http.record_session_meta("ws", [("s2".into(), "/repo".into(), 400)]));
-    assert!(http.record_session_meta_with_times("ws", [("s2".into(), "/old".into(), 250, 120)]));
+
+    // An older page carrying `created` backfills a missing creation timestamp without lowering `updated`.
+    http.record_session_meta("ws", [("s2".to_owned(), "/repo".to_owned(), 400)]);
+    http.record_session_meta_with_times("ws", [("s2".to_owned(), "/old".to_owned(), 250, 120)]);
     let (_, _, meta) = http.project_session_filter_snapshot("ws");
     assert_eq!(
         meta.get("s2")
             .map(|m| (m.directory.as_str(), m.updated, m.created)),
         Some(("/repo", 400, 120))
-    );
-    // Older page backfills empty directory from a locationless live event without lowering `updated`.
-    assert!(http.record_session_meta("ws", [("s3".into(), String::new(), 500)]));
-    assert!(
-        http.record_session_meta_with_times("ws", [("s3".into(), "/repo/wt".into(), 450, 100)])
-    );
-    let (_, _, meta) = http.project_session_filter_snapshot("ws");
-    assert_eq!(
-        meta.get("s3")
-            .map(|m| (m.directory.as_str(), m.updated, m.created)),
-        Some(("/repo/wt", 500, 100))
     );
 }
 

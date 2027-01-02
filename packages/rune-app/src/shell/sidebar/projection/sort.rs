@@ -1,30 +1,9 @@
 use super::{FilterCandidate, ProjectedNode};
 use crate::{
     State,
-    backend::Backend,
-    catalog::{Project, Session},
     shell::session_actions::{self, SessionSort},
 };
-use codenomad_client::http::{ChildSession, SessionMeta};
-use std::collections::HashMap;
-
-pub(super) fn load_activity_updated(
-    backend: Option<&Backend>,
-    project: Option<&Project>,
-    roots: &[&Session],
-    children_map: &HashMap<String, Vec<ChildSession>>,
-) -> HashMap<String, u64> {
-    let Some((backend, project)) = backend.zip(project) else {
-        return HashMap::new();
-    };
-    let ids = roots.iter().map(|row| row.id.as_str()).chain(
-        children_map
-            .values()
-            .flatten()
-            .map(|child| child.id.as_str()),
-    );
-    backend.session_updated_for_ids(project, ids)
-}
+use codenomad_client::http::SessionMeta;
 
 pub(super) fn effective_created(meta: Option<&SessionMeta>, fallback_updated: u64) -> u64 {
     meta.filter(|m| m.created > 0)
@@ -50,25 +29,11 @@ pub(super) fn sort_projected_nodes(
 ) {
     match sort_by {
         SessionSort::Activity => {
-            nodes.sort_by(|a, b| {
+            nodes.sort_by_key(|node| {
                 (
-                    !a.branch_needs_input,
-                    !session_actions::is_favorite(s, &a.id),
+                    !node.branch_needs_input,
+                    !session_actions::is_favorite(s, &node.id),
                 )
-                    .cmp(&(
-                        !b.branch_needs_input,
-                        !session_actions::is_favorite(s, &b.id),
-                    ))
-                    .then_with(|| {
-                        if a.branch_updated == 0 && b.branch_updated == 0 {
-                            a.index.cmp(&b.index)
-                        } else {
-                            b.branch_updated
-                                .cmp(&a.branch_updated)
-                                .then_with(|| b.updated.cmp(&a.updated))
-                                .then_with(|| b.id.cmp(&a.id))
-                        }
-                    })
             });
         }
         SessionSort::Created => {

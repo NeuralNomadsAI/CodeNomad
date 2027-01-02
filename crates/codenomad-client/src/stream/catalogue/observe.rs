@@ -135,13 +135,12 @@ impl Signals {
                         "",
                         SessionActivityKind::Reconnect { connected: state.0 },
                         None,
-                        None,
                     );
                 }
                 changed
             }
             Some("workspace.stopped") => {
-                self.push_session_activity(id, "", SessionActivityKind::ResetWorkspace, None, None);
+                self.push_session_activity(id, "", SessionActivityKind::ResetWorkspace, None);
                 self.stats.lock().unwrap().status.remove(id).is_some()
             }
             _ => false,
