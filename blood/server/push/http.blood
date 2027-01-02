@@ -93,7 +93,7 @@ pub fn serve(app: cn.server.App, mut ex: cn.server.Ex) -> bool
     if ex.on(.Put, "/api/push/subscription") {
         let who = identify(app, ex, false)?
         let body = ex.body(MAX_BODY_BYTES)?
-        if !(ex.header("content-type") ?? "").lower().starts_with("application/json") {
+        if !(cn.server.settings.parse_body(ex.header("content-type"), body.clone())? is .Json(_)) {
             fail cn.server.fs_util.refusal(400, "JSON request body is required")
         }
         let wanted = subscription_body(body.view_of())?

@@ -193,8 +193,10 @@ fn make_folder(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machi
         .Ok(.Str { value }) => .Some(.Some(value.clone())),
         _ => .None,
     }
-    let .Some(name) = name else { fail cn.server.fs_util.refusal(500u16, "Invalid folder creation request") }
-    let .Some(parent) = parent else { fail cn.server.fs_util.refusal(500u16, "Invalid folder creation request") }
+    // The reference lets these reach Fastify as errors of its own.
+    let thrown = "{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"Invalid folder creation request\"}"
+    let .Some(name) = name else { ex.json(500, thrown); return }
+    let .Some(parent) = parent else { ex.json(500, thrown); return }
     let name = match folder_name(name) {
         .Ok(name) => name.clone(),
         .Err(why) => { ex.send(400, "text/plain; charset=utf-8", why); return },

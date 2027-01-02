@@ -83,6 +83,8 @@ pub linear struct Ex {
     priv rush: Option<u64>
     /// Adds `Vary`, the credentialed CORS grant for `origin` and the JSON charset to the answer.
     cors: bool
+    /// The answer is OpenCode's or a SideCar's: its content type goes out as it came.
+    relayed: bool
     origin: Option<str>
     store: Store
     /// The answer to a caller's identity challenge, sent with a 200.
@@ -101,7 +103,7 @@ fn Ex.open(move rx: std.bytes.Bytes, offline: bool) -> Ex needs { std.sys.Poll }
         answered: false, said: 0, chunks: false, due: 0, keep: true, minor: 1, expect: false, left: 0, coded: .None,
         line: cn.ws.Socket.over(move wire, BODY), hello: .None, offline, out: std.bytes.Bytes.new(),
         state: std.sync.Shared.new_atomic(OPEN), closed: false, abrupt: false, socket: false, scan: 0, until: 0, rush: .None,
-        cors: false, origin: .None, store: .Free, proof: "",
+        cors: false, relayed: false, origin: .None, store: .Free, proof: "",
     }
 }
 
@@ -208,6 +210,7 @@ pub fn Ex.on(mut ex: Ex, method: http.Method, pattern: str) -> bool {
     if !match_path(pattern, ex.path, mut params) { return false }
     if ex.method != method && !(method is .Get && ex.method is .Head) {
         ex.allow.push(method.name())
+        if method is .Get { ex.allow.push("HEAD") }
         return false
     }
     ex.params = params
@@ -347,8 +350,15 @@ pub fn Ex.json(mut ex: Ex, status: u16, text: str) needs { Machine } { ex.send(s
 pub fn Ex.refuse(mut ex: Ex, r: fs_util.Refusal) needs { Machine } {
     let w = std.json.Writer.new()
     w.begin_object()
-    w.field_str("error", r.message)
-    if !r.code.is_empty() { w.field_str("code", r.code) }
+    if r.code.starts_with("FST_") {
+        w.field_u64("statusCode", r.status.to_u64())
+        w.field_str("code", r.code)
+        w.field_str("error", http.reason(r.status))
+        w.field_str("message", r.message)
+    } else {
+        w.field_str("error", r.message)
+        if !r.code.is_empty() { w.field_str("code", r.code) }
+    }
     w.end_object()
     ex.json(r.status, w.finish())
 }
@@ -423,7 +433,7 @@ fn Ex.head(mut ex: Ex, mut out: std.bytes.Bytes, status: u16, kind: str) -> http
     if status == 200 && !ex.proof.is_empty() { let _ = http.push_header(mut out, r, "x-codenomad-server-challenge", ex.proof) }
     if ex.cors { ex.grant() }
     if !kind.is_empty() {
-        let _ = http.push_header(mut out, r, "content-type", if ex.cors && kind == "application/json" { "application/json; charset=utf-8" } else { kind })
+        let _ = http.push_header(mut out, r, "content-type", if ex.cors && !ex.relayed && kind == "application/json" { "application/json; charset=utf-8" } else { kind })
     }
     for h in ex.extra { let _ = http.push_header(mut out, r, h.0, h.1) }
     if !ex.keep { let _ = http.push_header(mut out, r, "connection", "close") }
@@ -561,6 +571,7 @@ fn Ex.take(mut ex: Ex, head: http.RequestHead) {
     ex.chunks = false
     ex.due = 0
     ex.cors = false
+    ex.relayed = false
     ex.origin = .None
     ex.store = .Free
     ex.proof = ""

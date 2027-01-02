@@ -165,6 +165,7 @@ pub fn Upstream.pipe(mut up: Upstream, mut ex: cn.server.Ex, status: u16, header
         return
     }
     let length: Option<u64> = try { .Some(std.num.parse_u64(header(headers, "content-length") ?? "")?) } catch { _ => .None }
+    ex.relayed = true
     let started = if length is .Some(n) { ex.sized(status, kind, n) } else { ex.stream(status, kind) }
     if !started || ex.method is .Head { return }
     let piece = std.bytes.Bytes.new()

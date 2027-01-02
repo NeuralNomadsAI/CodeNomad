@@ -27,7 +27,7 @@ test "a request without a network reaches its area" {
         assert call(app, "GET", "/api/nothing", [], "").status == 501
         let wrong = call(app, "DELETE", "/api/meta", [], "")
         assert wrong.status == 405
-        assert wrong.header("allow") == "GET"
+        assert wrong.header("allow") == "GET,HEAD"
     }
 }
 

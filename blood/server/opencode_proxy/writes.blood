@@ -533,6 +533,7 @@ fn Job.dispatch(j: Job, app: cn.server.App, mut ex: cn.server.Ex, c: cn.server.o
     end?
     if seen.over && seen.whole is .Some(held) {
         j.created(app, std.text.from_utf8_lossy(held))?
+        ex.relayed = true
         ex.send(seen.status, "application/json", held)
     }
     seen.status

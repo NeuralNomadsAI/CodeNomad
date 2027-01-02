@@ -371,6 +371,7 @@ fn Job.pass(j: Job, app: cn.server.App, mut ex: cn.server.Ex, parts: std.sync.Ch
                     ex.set(name, line)
                 }
                 let kind = headers.get("content-type") ?? ""
+                ex.relayed = true
                 if status == 204 || status == 304 { ex.send(status, "", ""); return }
                 if (j.source.is_some() || j.rules.is_some()) && status >= 200 && status < 300 { seen.whole = .Some([]); continue }
                 begun = true

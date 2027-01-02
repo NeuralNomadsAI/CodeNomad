@@ -67,7 +67,7 @@ priv fn is_file(target: str) -> bool needs { cn.server.git_exec.Machine } {
 priv fn list_json(folder: str) -> std.json.Value needs { cn.server.git_exec.Machine } {
     let out: Vec<std.json.Value> = []
     for file in config_files() {
-        let path = std.path.join(folder, file.name)
+        let path = host_join(folder, file.name)
         let entry = obj()
         put(mut entry, "id", jstr(file.id))
         put(mut entry, "label", jstr(file.label))
@@ -82,7 +82,7 @@ priv fn list_json(folder: str) -> std.json.Value needs { cn.server.git_exec.Mach
 priv fn content_json(folder: str, file: ConfigFile) -> std.json.Value
     needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
     let found = try {
-        let target = live_target(std.path.join(folder, file.name))?
+        let target = live_target(host_join(folder, file.name))?
         let contents = read_current(target)?
         let out = obj()
         put(mut out, "id", jstr(file.id))
@@ -156,7 +156,7 @@ priv fn save_file(app: cn.server.App, mut ex: cn.server.Ex, file: ConfigFile)
     if latest.path != folder.path || latest.link != folder.link {
         fail cn.server.fs_util.refusal(409, "OpenCode configuration destination changed")
     }
-    match try save_current(std.path.join(folder.path, file.name), expected, contents) {
+    match try save_current(host_join(folder.path, file.name), expected, contents) {
         .Ok(version) => {
             ex.set("etag", "\"$version\"")
             ex.send(204, "", "")

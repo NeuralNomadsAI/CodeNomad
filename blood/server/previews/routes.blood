@@ -188,13 +188,11 @@ priv fn new_token() -> str needs { std.sys.Random } fails { cn.server.fs_util.Re
 priv fn create_body(mut ex: cn.server.Ex) -> std.json.Value needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
     let raw = ex.body(CREATE_MAX)?
     let empty = std.json.Value.parse("{}") ?? std.json.Value.Null
-    if raw.is_empty() { return empty }
-    let text = std.text.from_utf8_lossy(raw.view_of())
-    let kind = (ex.header("content-type") ?? "").lower()
-    if kind.starts_with("text/plain") { return std.json.Value.Str { value: text } }
-    if !kind.starts_with("application/json") { fail cn.server.fs_util.refusal(415, "Unsupported Media Type") }
-    let value = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail cn.server.fs_util.refusal(400, "Invalid JSON") }
-    if value.is_null() { empty } else { value }
+    match move cn.server.settings.parse_body(ex.header("content-type"), raw)? {
+        .Absent => empty,
+        .Text(text) => std.json.Value.Str { value: text.clone() },
+        .Json(value) => if value.is_null() { empty } else { value.clone() },
+    }
 }
 
 priv fn create(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {

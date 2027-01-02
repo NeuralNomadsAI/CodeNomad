@@ -24,27 +24,32 @@ priv fn poisoned(v: std.json.Value) -> bool {
     false
 }
 
+/// `Ex.refuse` writes a refusal of such a code in Fastify's own error shape.
+priv fn unparsed(status: u16, code: str, message: str) -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.Refusal { status, message: message.clone(), code: code.clone() }
+}
+
 pub fn parse_body(kind: Option<str>, bytes: std.bytes.Bytes) -> Body fails { cn.server.fs_util.Refusal } {
     let .Some(kind) = kind else {
         if bytes.is_empty() { return .Absent }
-        fail cn.server.fs_util.refusal(415, "Unsupported Media Type")
+        fail unparsed(415, "FST_ERR_CTP_INVALID_MEDIA_TYPE", "Unsupported Media Type")
     }
     let end = kind.find(";") ?? kind.len()
     let media = std.text.ascii_lower_str(kind[0..end].trim())
     if media == "application/json" {
         if bytes.is_empty() {
-            fail cn.server.fs_util.refusal(400, "Body cannot be empty when content-type is set to 'application/json'")
+            fail unparsed(400, "FST_ERR_CTP_EMPTY_JSON_BODY", "Body cannot be empty when content-type is set to 'application/json'")
         }
-        let refused = "Body is not valid JSON but content-type is set to 'application/json'"
+        let invalid = "Body is not valid JSON but content-type is set to 'application/json'"
         let skip: u64 = if bytes.len() >= 3 && bytes.view_range(0, 3) == std.bytes.of_str("\u{feff}").view_of() { 3 } else { 0 }
         let value = std.json.Value.parse_bytes(bytes.view_range(skip, bytes.len())) catch {
-            std.json.Bad { .. } => fail cn.server.fs_util.refusal(400, refused)
+            std.json.Bad { .. } => fail unparsed(400, "FST_ERR_CTP_INVALID_JSON_BODY", invalid)
         }
-        if poisoned(value) { fail cn.server.fs_util.refusal(400, refused) }
+        if poisoned(value) { fail unparsed(400, "FST_ERR_CTP_INVALID_JSON_BODY", invalid) }
         return .Json(value)
     }
     if media == "text/plain" { return .Text(std.text.from_utf8_lossy(bytes.view_of())) }
-    fail cn.server.fs_util.refusal(415, "Unsupported Media Type")
+    fail unparsed(415, "FST_ERR_CTP_INVALID_MEDIA_TYPE", "Unsupported Media Type")
 }
 
 pub fn request_body(mut ex: cn.server.Ex, max: u64) -> Body
