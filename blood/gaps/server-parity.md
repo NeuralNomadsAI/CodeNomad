@@ -1,12 +1,17 @@
 # The Blood server against the Rust one
 
-Every route Rust declares was asked of both servers in throwaway profiles, and `/api/meta` compared. Calls that reach outside the profile were checked in the code.
+`node blood/tools/inventory.mjs` lists the routes, events and agent tools of both from their sources, and what only one side has (`--rust <checkout>` reads the Rust sources of another branch).
 
-## Routes and capabilities Blood does not have
+## Missing in Blood, by use
 
-- `GET|POST api/desktop/update`, `POST api/server/update`, and the capabilities `desktop-update` and `server-self-update` (not ported by decision, gaps/server-core.md).
-- `GET api/remote-servers/ssh-hosts` (SSH is not ported, gaps/previews.md).
-- `/api/opencode-plugin/automation` (gaps/automation.md).
+Against the Rust server of `dev` at 202e600617: 282 routes, 20 events, 17 agent tools.
+
+1. Updating the application: `GET|POST api/desktop/update` and the capability `desktop-update` (not ported by decision, gaps/server-core.md).
+2. Updating a server: `GET|POST api/server/update` and `server-self-update` (same decision).
+3. Previews of a saved server: `POST|DELETE api/backends/:id/preview-capabilities[/:capability]` (gaps/previews.md).
+4. SSH: `GET api/remote-servers/ssh-hosts` (gaps/previews.md).
+
+Every event and agent tool is there, and the agent tools written as plain JSON are identical. The other routes the script names are answered without being declared: `/remote-pair` (web/web.blood) and the refusals of unknown integration paths.
 
 ## Differences in answers
 
