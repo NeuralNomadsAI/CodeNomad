@@ -209,3 +209,14 @@ test "the host's Claude Code file is the claude-code credential" {
         }
     }
 }
+
+test "the free model estimate answers three seconds before the other readings' deadline" {
+    let world = server(HERE)
+    defer std.sync.Shared.release_mutex(move world)
+    let memory = Memory.new()
+    defer Memory.close(move memory)
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+        let _ = try route(memory, "opencode", "instanceId=w&sessionId=ses_1&modelId=big-pickle")
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.longest }) == 12_000
+}

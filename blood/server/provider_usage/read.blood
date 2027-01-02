@@ -434,8 +434,8 @@ priv fn land(memory: Memory, slot: str) {
     std.sync.Shared.with_mutex(memory.readings, { mut r => r.flying = [one.clone() for one in r.flying if one != slot] })
 }
 
-/// A recent reading of the same credentials and settings, else a fresh one, asked before `until`; Google's three
-/// seconds earlier, and the Console's within fifteen of its own start.
+/// A recent reading of the same credentials and settings, else a fresh one, asked before `until`; Google's and the free
+/// model estimate three seconds earlier, and the Console's within fifteen of its own start.
 priv fn reading_of(
     memory: Memory,
     provider: Provider,
@@ -457,7 +457,8 @@ priv fn reading_of(
     let cached = std.sync.Shared.with_mutex(memory.readings, { mut r => kept(r.cache, slot, identity, before) })
     if cached is .Some(found) { return Read { reading: found.0.clone(), stamp: found.1 } }
     let console = provider.id == "opencode-console" || provider.id == "opencode-free"
-    let limit = if console { before + 15_000 } else if provider.id == "google" { until - 3_000 } else { until }
+    let early = provider.id == "google" || provider.id == "opencode-free"
+    let limit = if early { until - 3_000 } else if console { before + 15_000 } else { until }
     let value = provide { Bounded(limit) } { try run_reader(memory, provider, context, auth) }
     let now = Net.now_ms()
     let ttl: u64 = 5_000
