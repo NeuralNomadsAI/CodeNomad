@@ -112,7 +112,7 @@ test "a deletion is confirmed first, and cancelling deletes nothing" {
     let tab = r.tab().project.tab
     r.click(list("top"))
     r.tell(tab, .Missions { msg: .Delete })
-    let ask = cn.app.testing.popup(0, "missions").child("delete").child("buttons")
+    let ask = cn.app.testing.popup(0, "missions").child("delete").child("footer")
     assert r.shows(ask.child("confirm"))
     let before = r.app.work.len()
     r.click(ask.child("cancel"))

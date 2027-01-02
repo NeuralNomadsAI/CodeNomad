@@ -299,16 +299,14 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     if which == "briefs" { briefs_popup(s, t, mut v) }
     if which == "mission-menu" { more_menu(s, t, mut v) }
     if which != "delete" { return }
-    let c = t.c
-    let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })
-    cn.app.dialog_title(mut v, t, 420.0, t.tr("missions.control.delete").to_owned(), .Cancel)
-    v.col("delete", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        let title = if s.rows.find_index({ r => s.removing == .Some(r.id.clone()) }) is .Some(i) { name(s.rows[i].title.clone(), s.rows[i].objective) } else { "" }
-        v.text("ask", t.fill("missions.control.deleteConfirm", [("title", title)]), text)
+    let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(t.c.text_primary) })
+    let title = if s.rows.find_index({ r => s.removing == .Some(r.id.clone()) }) is .Some(i) { name(s.rows[i].title.clone(), s.rows[i].objective) } else { "" }
+    let ask = t.fill("missions.control.deleteConfirm", [("title", title)])
+    cn.theme.dialog(mut v, t, "delete", t.tr("missions.control.delete").to_owned(), cn.theme.WindowLook { width: 420.0 }, .Cancel, { mut v =>
+        v.text("ask", ask, text)
         cn.theme.checkbox(mut v, t, "again", t.tr("missions.control.dontAskAgain"), s.dont_ask, cn.theme.ChoiceLook {}, .DontAsk)
-        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Cancel)
-            danger(mut v, t, "confirm", t.tr("missions.control.delete"), .ConfirmDelete)
-        }
-    }
+    }, { mut v =>
+        button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Cancel)
+        danger(mut v, t, "confirm", t.tr("missions.control.delete"), .ConfirmDelete)
+    })
 }
