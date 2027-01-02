@@ -24,6 +24,23 @@ test("release channels share reusable-release and publish Rune-only artifacts af
   assert.match(wingetJobs["update-winget"].if, /!\(inputs\.verify_signature == true \|\| vars\.SIGNPATH_RELEASE_SIGNING == 'true'\)/)
   assert.equal(jobs["build-and-upload"], undefined)
   assert.equal(jobs["publish-server"], undefined)
+  assert.deepEqual(jobs["publish-google-play-rune"].needs, ["prepare-release", "rune-release", "publish-release"])
+  assert.equal(jobs["publish-google-play-rune"].uses, "./.github/workflows/publish-google-play.yml")
+  assert.equal(jobs["publish-google-play-rune"].permissions["id-token"], "write")
+  assert.match(jobs["publish-google-play-rune"].if, /!inputs\.prerelease/)
+  const playJobs = workflow("publish-google-play.yml").jobs
+  assert.equal(playJobs["publish-google-play"].permissions["id-token"], "write")
+  assert.notEqual(playJobs["publish-google-play"].permissions.contents, "write")
+  const runeJobs = workflow("reusable-rune-release.yml").jobs
+  assert.deepEqual(runeJobs["publish-google-play"].needs, [
+    "gate",
+    "prepare-release",
+    "build-rune-android",
+    "publish-rune-updater",
+  ])
+  assert.equal(runeJobs["publish-google-play"].uses, "./.github/workflows/publish-google-play.yml")
+  assert.equal(runeJobs["publish-google-play"].permissions["id-token"], "write")
+  assert.match(runeJobs["publish-google-play"].if, /inputs\.channel == 'stable'/)
   const prJobs = workflow("pr-build.yml").jobs
   assert.equal(prJobs.authorize.outputs.allowed, "${{ steps.auth.outputs.allowed }}")
   assert.equal(prJobs["tests-server-rs"].needs, "authorize")

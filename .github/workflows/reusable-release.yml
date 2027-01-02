@@ -229,3 +229,27 @@ jobs:
       package_identifier: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
       verify_signature: ${{ needs.rune-release.outputs.win_release_signed == 'true' }}
     secrets: inherit
+
+  publish-google-play-rune:
+    needs:
+      - prepare-release
+      - rune-release
+      - publish-release
+    if: >-
+      ${{ !cancelled()
+      && !inputs.prerelease
+      && needs.publish-release.result == 'success'
+      && needs.rune-release.outputs.play_bundle_artifact_id != '' }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish-google-play.yml
+    with:
+      release_tag: ${{ needs.prepare-release.outputs.tag }}
+      release_id: ${{ needs.prepare-release.outputs.release_id }}
+      play_bundle_artifact_id: ${{ needs.rune-release.outputs.play_bundle_artifact_id }}
+      play_aab_sha256: ${{ needs.rune-release.outputs.play_aab_sha256 }}
+      play_symbols_sha256: ${{ needs.rune-release.outputs.play_symbols_sha256 }}
+      play_version_code: ${{ needs.rune-release.outputs.play_version_code }}
+    secrets: inherit
