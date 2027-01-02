@@ -44,6 +44,23 @@ pub fn spawn_detached(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.P
     })?
 }
 
+/// The `Process` of a system that runs no desktop program (Android). Nothing starts: it grants no
+/// native spawn token, so `std` refuses every spawn too.
+pub layer NoPrograms: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, cmd.program)
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+    fn pid() -> u32 { std.os.current_pid() }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = (pid, sig)
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() {}
+    /// Android ends an application's process itself.
+    fn exit(code: u8) { let _ = code }
+}
+
 /// Asks a contained family to end: SIGTERM to the group. Windows has no equivalent, so the child is
 /// asked over its own protocol there.
 pub fn request_stop(mut c: std.sys.IoChild) needs { ProcessSys } {

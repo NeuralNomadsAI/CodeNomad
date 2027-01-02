@@ -149,9 +149,10 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         let text = t.fill(said.0, [("count", "1")])
         if said.1 { cn.app.settings.problem(mut v, t, "said", text) } else { cn.app.settings.note(mut v, t, "said", text) }
     }
+    // Profiles are chosen at a desktop launch; a phone has none.
     if s.profiles is .Some(p) {
         profiles(s, p, cx, mut v)
-    } else {
+    } else if !t.touch {
         cn.app.settings.problem(mut v, t, "unlisted", t.tr("settings.appearance.startup.otherProfiles.loadError"))
     }
 }

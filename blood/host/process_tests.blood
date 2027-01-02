@@ -72,6 +72,20 @@ test "a detached child outlives the handle" {
     }
 }
 
+test "under NoPrograms nothing starts" {
+    provide { std.sys.Host } { provide { cn.host.NoPrograms } {
+        assert (try std.sys.Process.run_status(sleeper())) is .Err(_)
+        match move try spawn(sleeper()) {
+            .Ok(c) => {
+                let child: std.sys.IoChild = move c
+                child.abort()
+                assert false
+            },
+            .Err(_) => {},
+        }
+    } }
+}
+
 test "the host reports its memory" {
     provide { ProcessSys } { assert (total_physical_memory() ?? 0) > 1_000_000_000 }
 }

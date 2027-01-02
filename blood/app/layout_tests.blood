@@ -166,3 +166,13 @@ test "with restore off, only the place of a window is kept" {
         assert kept.len() == 1 && kept[0].wins.len() == 1 && kept[0].wins[0].tabs.is_empty()
     }
 }
+test "on a phone Back goes from the conversation to the list, and Android takes it from there" {
+    let r = cn.app.testing.Rig.new(390.0, 800.0)
+    r.app.cx.theme.touch = true
+    up(mut r, "srv_1", [found("ws1", "demo")])
+    r.draw()
+    r.key(.Escape, ui.Mods {})
+    assert r.app.wins[0].panels.over == .Some(.Left)
+    r.key(.Escape, ui.Mods {})
+    assert r.app.wins[0].panels.over == .Some(.Left)
+}

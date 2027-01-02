@@ -86,7 +86,7 @@ priv fn digit_keys(n: u64, row: u32) -> Vec<(u32, ui.Mods)> {
 }
 
 /// The dock's window-wide keys. `content` is the node the fields are under.
-priv fn shortcuts(s: State, content: ui.Id, requests: u64, row: u32, mut v: ui.View<Msg>) {
+priv fn shortcuts(s: State, content: ui.Id, requests: u64, row: u32, touch: bool, mut v: ui.View<Msg>) {
     let serial = s.serial
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
@@ -106,10 +106,11 @@ priv fn shortcuts(s: State, content: ui.Id, requests: u64, row: u32, mut v: ui.V
         for ch in SHIFT_A { v.key(.Char { ch }, ui.Mods { shift: true }, .Pressed { serial, key: "A", act: .Decide { decision: .Always } }) }
         v.key(.Char { ch: 'n' }, none, .Pressed { serial, key: "n", act: .Decide { decision: .Reject } })
         v.key(.Char { ch: 'd' }, none, .Pressed { serial, key: "d", act: .Decide { decision: .Reject } })
-        v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Decide { decision: .Reject } })
+        // Not on a phone, where Back is Escape and must not answer for the user.
+        if !touch { v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Decide { decision: .Reject } }) }
         v.key(.Enter, cmd, .Pressed { serial, key: "send", act: .Decide { decision: .Once } })
     } else if s.form_at() is .Some(i) {
-        v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Cancel })
+        if !touch { v.key(.Escape, none, .Pressed { serial, key: "escape", act: .Cancel }) }
         v.key(.Enter, cmd, .Pressed { serial, key: "send", act: .Submit })
         // With several questions a digit answers the card which has the keyboard.
         if is_question(s.forms[i]) && s.forms[i].fields.len() == 1 {
@@ -143,7 +144,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let keys = s.keys()
     if keys.is_empty() || s.selected.is_empty() { return }
     let look = looks(cx, mut v)
-    shortcuts(s, v.scope_id().child("req").index(s.serial).child("body").child("content"), keys.len(), cx.digit_row, mut v)
+    shortcuts(s, v.scope_id().child("req").index(s.serial).child("body").child("content"), keys.len(), cx.digit_row, cx.theme.touch, mut v)
     let c = cx.theme.c
     let panel = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.all(8.0) })
     v.col_at("req", s.serial, ui.Box { gap: 8.0, style: panel }) { mut v =>

@@ -3,8 +3,6 @@
 long blood_ui_adopt(void) { return 0; }
 long blood_ui_capabilities(void) { return 0; }
 long blood_ui_clear_external_texture(void) { return 0; }
-long blood_ui_clipboard_read(void) { return 0; }
-long blood_ui_clipboard_write(void) { return 0; }
 long blood_ui_close(void) { return 0; }
 long blood_ui_display_at_pointer(void) { return 0; }
 long blood_ui_evict_icon(void) { return 0; }
@@ -21,7 +19,6 @@ long blood_ui_panel_has_key_focus(void) { return 0; }
 long blood_ui_panel_origin(void) { return 0; }
 long blood_ui_poll(void) { return 0; }
 long blood_ui_poll_live(void) { return 0; }
-long blood_ui_post_event(void) { return 0; }
 long blood_ui_read_pixels(void) { return 0; }
 long blood_ui_rearm_fd(void) { return 0; }
 long blood_ui_register_hotkey(void) { return 0; }
@@ -42,7 +39,6 @@ long blood_ui_set_ui_scale(void) { return 0; }
 long blood_ui_set_visible(void) { return 0; }
 long blood_ui_set_window_level(void) { return 0; }
 long blood_ui_shader_reload_status(void) { return 0; }
-long blood_ui_show_alert(void) { return 0; }
 long blood_ui_ui_scale(void) { return 0; }
 long blood_ui_unregister_hotkey(void) { return 0; }
 long blood_ui_unwatch_fd(void) { return 0; }

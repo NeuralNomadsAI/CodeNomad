@@ -21,7 +21,9 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, checkout: Option<str>, m
     let .Some(i) = s.find(here(p)) else { return }
     let slot: view Slot = s.slots[i]
     v.col("area", ui.Box { style: v.style(ui.Style { bg: .Some(t.c.surface_field) }) }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Escape { typing: false })
+        // A phone's Back is Escape: it closes what is open here, and never stops an answer.
+        let escape = !cx.theme.touch || s.closable(cx, i)
+        if escape { v.key(.Escape, ui.Mods {}, .Escape { typing: false }) }
         // Enter and the arrows alone are keys of the field, below.
         for (name, other) in [("prompt-send", false), ("prompt-alternate-send", true)] {
             for c in cx.chords(name) { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other }) } }
@@ -39,7 +41,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, checkout: Option<str>, m
         parts(slot.draft, t, s.width(), mut v)
         heard(s, t, mut v)
         v.stack("slot", ui.Box {}) { mut v =>
-            field(s, slot.draft.shell, cx, mut v)
+            field(s, slot.draft.shell, escape, cx, mut v)
             if slot.draft.shell && slot.draft.text.is_empty() {
                 v.col("status", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(11.0, 4.0) }) { mut v =>
                     let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.success) })
@@ -73,7 +75,7 @@ fn tail(text: str, room: u64) -> str {
 fn columns(c: u32) -> u64 { if c < 0x2e80 { 1 } else { 2 } }
 
 /// The text, up to 60 % of the window, and the keys it leaves to the prompt.
-priv fn field(s: State, shell: bool, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+priv fn field(s: State, shell: bool, escape: bool, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let listing = s.listing()
     let most = std.f32.max(std.f32.floor((s.room.y + s.room.h) * 0.6), MIN_H)
@@ -86,7 +88,7 @@ priv fn field(s: State, shell: bool, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         for key in [ui.KeyIn.Up, .Down, .Enter, .Tab, .Escape] { v.on_key(key, ui.Mods {}, .List { key }) }
         v.on_key(.Enter, ui.Mods { shift: true }, .List { key: .Enter, shift: true })
     }
-    v.on_key(.Escape, ui.Mods {}, .Escape { typing: true })
+    if escape { v.on_key(.Escape, ui.Mods {}, .Escape { typing: true }) }
     for (name, other) in [("prompt-send", false), ("prompt-alternate-send", true)] {
         for c in cx.chords(name) { if c.key == .Enter && !c.mods.opt { v.on_key(c.key, c.mods, .Send { other }) } }
     }

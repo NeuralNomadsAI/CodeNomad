@@ -1,0 +1,4 @@
+<resources>
+  <color name="launcher_background">#8B1E2D</color>
+  <string name="scan">Pairing QR code. Back to paste a link.</string>
+</resources>

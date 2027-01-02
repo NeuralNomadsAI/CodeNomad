@@ -23,10 +23,12 @@ pub struct Held {
     /// A `std.hot` box holding this thread's share of the bus.
     bus: u64
     first: bool = true
-    /// What the keyboard has typed in the focused node, and which node that is.
-    typed: str = ""
-    at: ui.Id = ui.Id.none()
-    revision: u64 = 0u64
+    /// A screen reader asked for the tree.
+    reading: bool = false
+    /// Nothing is shown: events are run and nothing is drawn.
+    hidden: bool = false
+    /// The service that keeps the process behind an answer runs.
+    kept: bool = false
 }
 
 priv fn boxed(move share: std.sync.Shared<cn.app.Bus>) -> u64 {
@@ -42,7 +44,7 @@ pub fn open(state: [u8]) -> u64 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Bridge } {
         let bus = std.sync.Shared.new(cn.app.Bus.new())
         Bridge.spawn(boxed(bus.share()))
-        let app = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
+        let app = cn.app.App.new(cn.theme.Theme.built_in("", true, false, true, .En))
         app.cx.store = try cn.app.platform.storage.Store.open("$FILES/state")
 
         app.cx.zone = "UTC"
@@ -53,7 +55,7 @@ pub fn open(state: [u8]) -> u64 {
 /// Runs until the bus closes, on the thread `cna_spawn_workers` started.
 @export("cn_android_workers")
 pub fn workers(handle: u64) {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.ws.Native, cn.client.Loopback, ui.WindowHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.ws.Native, cn.client.Loopback, ui.WindowHost, ui.AndroidViewHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } { provide { cn.host.NoPrograms } {
         let .Some(bus) = std.hot.try_box_take<std.sync.Shared<cn.app.Bus>>(handle) else { return }
         provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
             provide { std.sys.Env.Snapshot } {
@@ -69,7 +71,7 @@ pub fn workers(handle: u64) {
             }
         }
         bus.release_with { move b => b.release() }
-    }
+    } }
 }
 
 @export("blood_android_close")
@@ -87,35 +89,37 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 
 @export("blood_android_event")
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.ws.Native, cn.client.Loopback, ui.WindowHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.ws.Native, cn.client.Loopback, ui.WindowHost, ui.AndroidViewHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
     let _ = reduce_motion
     let .Some(h) = std.hot.try_box_take<Held>(handle) else { return 0u32 }
     defer { std.hot.box_put<Held>(handle, move h) }
+    let again = false
     provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
-        provide { std.sys.Env.Snapshot } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
-            let win = h.app.wins[0].id
+        provide { std.sys.Env.Snapshot, cn.host.NoPrograms } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
             let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-            let focused = h.surface.inner.window.focused()
-            if focused != h.at {
-                h.at = focused
-                h.typed = ""
-                h.revision += 1u64
+            if kind == ui.engine.EV_TICK || kind == ui.android.EV_HIDDEN_TICK { h.hidden = kind == ui.android.EV_HIDDEN_TICK }
+            if h.hidden && kind == ui.android.EV_HIDDEN_TICK {
+                // No frame follows to hand out what a turn leaves, so the turns follow here.
+                for _ in 0..8u32 { if !turn(mut h, handle) { break } }
+            } else if kind == ui.android.EV_NOTIFICATION {
+                send(mut h, .In { tab: 0, msg: .Notifications { msg: .Clicked { id: a.to_u64() } } })
+            } else if kind == ui.android.EV_ACCESS {
+                h.reading = h.surface.reader_enabled(ev)
+            } else if kind == ui.android.EV_ACCESS_ACTION {
+                let _ = h.surface.scroll_page(ev)
+            } else if !h.surface.receive_field(mut h.app, ev, text, { a, mut v => cn.app.draw(front(a), a, mut v) },
+                { mut a, move msg, move cmds => step(mut a, move msg, mut cmds); cmds }) {
+                feed(mut h, ev)
             }
-            if kind == ui.android.EV_EDIT {
-                edit(mut h, win, now_ns, text)
-            } else if kind == ui.android.EV_SUBMIT {
-                feed(mut h, win, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 13, b: 0, t_ns: now_ns })
-                h.typed = ""
-                h.revision += 1u64
-            } else {
-                feed(mut h, win, ev)
-            }
-            if kind == ui.engine.EV_TICK { turn(mut h, handle, win) }
+            if kind == ui.engine.EV_TICK { again = turn(mut h, handle) }
         } } }
     }
-    let budget = if h.surface.inner.window.focused().is_none() { 0u32 } else { 4096u32 }
-    // The workers cannot wake the view: it is asked for every frame.
-    h.surface.requests(budget, false) | ui.android.REQ_WANTS_FRAME
+    // The keyboard is for an editable node only.
+    let budget = if h.surface.has_field() { 1u32 } else { 0u32 }
+    // Between events the view sleeps: a worker's `post_event` or a timer wakes it. What an event left
+    // for the workers is handed out by the tick that follows it.
+    let flags = h.surface.view_requests(handle, budget, false)
+    if again || kind != ui.engine.EV_TICK { flags | ui.android.REQ_WANTS_FRAME } else { flags }
     }
 }
 
@@ -124,95 +128,113 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn send(mut h: Held, win: u64, move m: cn.app.Msg) needs { ui.WindowHost } {
+/// A phone shows one window: Settings, which is one of its own on a desktop, while it is open.
+priv fn front(a: cn.app.App) -> u64 { a.wins[a.wins.find_index({ w => w.settings }) ?? 0].id }
+
+priv fn send(mut h: Held, move m: cn.app.Msg) needs { ui.WindowHost } {
     ui.dispatch_with(mut h.surface.inner.window, mut h.app, move m,
-        { a, mut v => cn.app.draw(win, a, mut v) },
+        { a, mut v => cn.app.draw(front(a), a, mut v) },
         { mut a, move msg, move cmds => step(mut a, move msg, mut cmds); cmds })
 }
 
-/// One turn of the desktop loop for its one window.
-priv fn turn(mut h: Held, handle: u64, win: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs } {
+/// One turn of the desktop loop for its one window. Says whether another is needed at once.
+priv fn turn(mut h: Held, handle: u64) -> bool needs { ui.WindowHost, ui.AndroidViewHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.desktop.DesktopSys } {
     h.app.cx.now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
-    h.app.cx.focused = true
+    h.app.cx.focused = !h.hidden
     if h.first {
         h.first = false
         h.app.launch = h.app.cx.now
         cn.app.rich.load(mut h.surface.inner.shell)
         let given: Option<str> = try std.sys.Fs.read_text("$FILES/address")
-        if given is .Some(address) {
-            send(mut h, win, .In { tab: 0, msg: .Link { msg: .Connect { address: address.trim().clone() } } })
+        // A pairing link works once: the saved pairing is what the next start takes.
+        let _ = try std.sys.Fs.remove("$FILES/address")
+        let store: Option<cn.app.platform.storage.Store> = try cn.app.platform.storage.Store.open("$FILES/state")
+        let paired: Option<str> = if store is .Some(s) && cn.app.link.saved_pairing(s) is .Some(saved) {
+            .Some(saved.origin.clone())
+        } else { .None }
+        let target: Option<str> = if given is .Some(link) { .Some(link.trim().clone()) } else { paired }
+        if target is .Some(address) {
+            send(mut h, .In { tab: 0, msg: .Link { msg: .Connect { address } } })
         }
     }
     h.app.gathering = true
+    let again = false
     let said: Vec<cn.app.Msg> = []
     if std.hot.try_box_take<std.sync.Shared<cn.app.Bus>>(h.bus) is .Some(bus) {
-        let _ = bus.with { b => b.exchange(mut h.app) { mut a, move m => said.push(move m) } }
+        again = bus.with { b =>
+            b.host.store(handle, .Release)
+            b.exchange(mut h.app) { mut a, move m => said.push(move m) }
+        }
         std.hot.box_put<std.sync.Shared<cn.app.Bus>>(h.bus, move bus)
     }
-    for m in move said { send(mut h, win, move m) }
+    // Sent after the exchange: the jobs these leave are handed out by another turn.
+    for m in move said {
+        again = true
+        send(mut h, move m)
+    }
     h.app.gathered()
+    for t in move std.mem.replace(mut h.app.toasts, []) {
+        let _ = ui.AndroidViewHost.notify(handle, (t.id % 0x7FFF_FFFFu64).to_i32(), t.title, t.body)
+    }
+    let working = h.app.tabs.any({ t => t.project.data.sessions.rows.any({ s => t.project.data.sessions.is_busy(s.id) }) })
+    if working != h.kept {
+        let title: str = if working { h.app.cx.theme.tr("sessionList.status.working").to_owned() } else { "" }
+        if ui.AndroidViewHost.keep_alive(handle, title) { h.kept = working }
+    }
+    // What raises the main window, a notification or a conversation opened from Settings, leaves Settings.
+    if std.mem.take(mut h.app.raise) is .Some(id) && h.app.wins.find_index({ w => w.settings }) is .Some(i) && h.app.wins[i].id != id {
+        again = true
+        let settings = h.app.wins[i].id
+        send(mut h, .CloseWindow { win: settings })
+    }
+    if h.hidden { return again }
+    let win = front(h.app)
     if h.app.anchor(win, h.surface.inner.window) { h.surface.inner.window.invalidate() }
-    for m in move h.app.arrange(win, h.surface.inner.window, h.surface.inner.shell.host_text().handle) { send(mut h, win, move m) }
+    // What is measured after a picture needs another turn.
+    for m in move h.app.arrange(win, h.surface.inner.window, h.surface.inner.shell.host_text().handle) {
+        again = true
+        send(mut h, move m)
+    }
     if h.app.cx.images.upload(win, mut h.surface.inner.shell) { h.surface.inner.window.invalidate() }
-    h.surface.frame_with(h.app, handle) { a, mut v => cn.app.draw(win, a, mut v) }
+    if std.mem.replace(mut h.app.clip, .None) is .Some(text) {
+        let wrote = h.surface.inner.shell.clipboard_write(text)
+        let (copied, uncopied) = (std.mem.take(mut h.app.copied), std.mem.take(mut h.app.uncopied))
+        if (if wrote { copied } else { uncopied }) is .Some(m) {
+            again = true
+            send(mut h, move m)
+        }
+    }
+    if std.mem.replace(mut h.app.url, .None) is .Some(url) {
+        let opened = cn.host.desktop.open_url(url)
+        if std.mem.take(mut h.app.visited) is .Some(m) {
+            again = true
+            send(mut h, if opened { m.0.clone() } else { m.1.clone() })
+        }
+    }
+    h.surface.frame_with(h.app, handle) { a, mut v => cn.app.draw(front(a), a, mut v) }
+    again
 }
 
-priv fn feed(mut h: Held, win: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+priv fn feed(mut h: Held, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
     ui.android.route_with(mut h.surface.inner.window, mut h.app, ev,
-        { a, mut v => cn.app.draw(win, a, mut v) },
+        { a, mut v => cn.app.draw(front(a), a, mut v) },
         { mut a, move msg, move cmds => step(mut a, move msg, mut cmds); cmds })
 }
 
-/// `cn.app` draws its own text inputs, which `ui.android.Editor` cannot attach to. The bridge: the
-/// native editor keeps its own copy of what was typed, and each change of it becomes the keys and
-/// characters the application already reads on a desktop.
-priv fn edit(mut h: Held, win: u64, now_ns: u64, data: [u8]) needs { ui.WindowHost } {
-    if data.len() < 16u64 || std.bytes.load_u64_le(data, 0u64) != h.at.bits { return }
-    let value = try { std.text.from_utf8_slice(data[16u64..data.len()])? } catch { std.Malformed => return }
-    let same = 0u64
-    while same < h.typed.len() && same < value.len() && h.typed.byte(same) == value.byte(same) { same += 1u64 }
-    while same > 0u64 && same < value.len() && (value.byte(same) & 192u8) == 128u8 { same -= 1u64 }
-    for i in same..h.typed.len() {
-        if (h.typed.byte(i) & 192u8) != 128u8 {
-            feed(mut h, win, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 127, b: 0, t_ns: now_ns })
-        }
-    }
-    let added: Vec<u32> = []
-    let at = same
-    while at < value.len() {
-        let lead = value.byte(at)
-        let width = if lead < 128u8 { 1u64 } else if lead < 224u8 { 2u64 } else if lead < 240u8 { 3u64 } else { 4u64 }
-        let point = lead.to_u32() & (if width == 1u64 { 127u32 } else if width == 2u64 { 31u32 } else if width == 3u64 { 15u32 } else { 7u32 })
-        for k in 1u64..width { point = point * 64u32 + (value.byte(at + k) & 63u8).to_u32() }
-        added.push(point)
-        at += width
-    }
-    h.typed = value.clone()
-    for point in added {
-        feed(mut h, win, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: point.to_i32(), t_ns: now_ns })
-    }
+/// The tree TalkBack reads, while a screen reader asks for it.
+@export("blood_android_reader")
+pub fn reader(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Held>(handle) else { return 0u64 }
+    defer { std.hot.box_put<Held>(handle, move h) }
+    if !h.reading { return 0u64 }
+    let tree = h.surface.project_reader([])
+    if tree.len() <= out.len() { for i in 0u64..tree.len() { out[i] = tree[i] } }
+    tree.len()
 }
 
-/// The record `BloodEditor` reads (`ui.android.Editor.write`), over the focused node, painting nothing.
 @export("blood_android_editor")
 pub fn editor(handle: u64, mut out: [u8]) -> u64 {
     let .Some(h) = std.hot.try_box_take<Held>(handle) else { return 0u64 }
     defer { std.hot.box_put<Held>(handle, move h) }
-    let id = h.surface.inner.window.focused()
-    if id.is_none() { return 0u64 }
-    let .Some(r) = h.surface.inner.window.rect_of(id) else { return 0u64 }
-    let size = 96u64 + h.typed.len()
-    if out.len() < size { return size }
-    for i in 0u64..96u64 { out[i] = 0u8 }
-    std.bytes.store_u64_le_slice(mut out, 0u64, id.bits)
-    std.bytes.store_u64_le_slice(mut out, 8u64, h.revision)
-    std.bytes.store_u32_le_slice(mut out, 16u64, h.typed.len().to_u32())
-    std.bytes.store_u32_le_slice(mut out, 20u64, h.typed.len().to_u32())
-    let rects = [r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h, 16.0f32, 22.0f32]
-    for i in 0u64..10u64 { std.bytes.store_u32_le_slice(mut out, 24u64 + 4u64 * i, std.f32.to_bits(rects[i])) }
-    // A plain keyboard, Send as its action, and no painting of its own.
-    std.bytes.store_u32_le_slice(mut out, 72u64, 5u32)
-    std.bytes.store_u32_le_slice(mut out, 76u64, 2u32 | 0x00400000u32)
-    for i in 0u64..h.typed.len() { out[96u64 + i] = h.typed.byte(i) }
-    size
+    h.surface.write_field(mut out)
 }

@@ -661,6 +661,11 @@ pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Comman
     out
 }
 
+/// Whether Escape has something to close in the composer.
+fn State.closable(s: State, cx: cn.app.Cx, i: u64) -> bool {
+    s.menu.open() || s.ear.busy() || s.past.at is .Some(_) || (s.slots[i].draft.shell && cx.chords("prompt-exit-shell").contains(ESCAPE))
+}
+
 /// The first Escape on a running conversation asks for a second one within a second.
 priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, typing: bool, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.slot(here(p))

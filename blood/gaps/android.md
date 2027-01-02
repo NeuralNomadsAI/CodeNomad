@@ -1,10 +1,10 @@
 # Android
 
-**Not yet.** `cn.app` runs on Android (Blood 0.0.28, Android 15 emulator, arm64 translated on x86_64): it paired with an
-isolated server over HTTPS and reconnected from the stored pairing; over a password sign-in it opened a project, read a
-conversation, typed `é`, sent and showed the reply. It cannot replace the Android application. No real phone was used.
+**Not yet.** `cn.app` runs on Android (Blood 0.0.28, Android 15 emulator, arm64 translated on x86_64) with the system
+keyboard, clipboard, Back, TalkBack, QR pairing and notifications, but no web views. No real phone was used.
 
-The proof is `android/probe`, not a product and not a workspace member: `build.ps1`, then `apk.ps1`.
+The proof is `android/probe`, not a product and not a workspace member: `build.ps1`, then `apk.ps1` (`-Phone` for a
+phone). It is built from the fork's `join` (`FORK.md`).
 
 ## What Blood gives, from its sources
 
@@ -16,19 +16,29 @@ The proof is `android/probe`, not a product and not a workspace member: `build.p
   `NativeActivity` has none.
 - **Touch scrolling**: the window routes touches; the conversation scrolled in the emulator.
 - **Notifications**: none in `pkg/ui` Android.
-- **Background**: no service; the application draws nothing and receives no wake-up from its threads.
+- **Background**: no service.
 - **Web views**: none.
-- **TalkBack**: `BloodAccessibility.java` publishes the tree `Surface` projects. Not tried: the probe publishes none.
+- **TalkBack**: `BloodAccessibility.java` publishes the tree `Surface` projects.
+
+## What the fork adds
+
+- A thread wakes the view (`blood_ui_post_event`), so the application draws only on a change.
+- Android's editor on any focused field, including the composer, which draws its own text: composing, accents,
+  selection handles, copy, paste, password keyboard. The application keeps the only copy of the text.
+- Clipboard, system alerts, Back, and the screen's insets with the keyboard open.
+- TalkBack reads text a node only describes, such as a reply.
+- Notifications, and a foreground service (`remoteMessaging`) that keeps the connection while the application is
+  hidden. Java: `NotificationManager` and `Service` only.
 
 ## Measured
 
 | | |
 |---|---|
-| APK (`cn.app`) | 10.5 MB, library 20 MB |
+| APK (`cn.app`) | 10.6 MB, library 20 MB |
 | APK (smallest window) | 0.6 MB |
-| Start, cold, until the application's screen | 1 to 2 s |
-| Memory on the connection screen (PSS) | 108 MB |
-| CPU on the connection screen | 11 % of a core; 0 % in the background |
+| Start, cold, until the first screen | 1 s |
+| Memory on the connection screen (PSS) | 105 MB |
+| CPU on the connection screen, at rest | under 2 % of a core |
 
 ## What does not build unchanged
 
@@ -40,25 +50,24 @@ The proof is `android/probe`, not a product and not a workspace member: `build.p
 
 ## What the probe stands in for
 
-- `native/missing.c`: the 81 functions answer 0.
-- Keyboard: `cn.app` draws its own fields, so the probe replays what the native editor holds as keys. No composing,
-  selection or paste; text already in a field cannot be erased; the keyboard opens on any focused node.
-- Workers cannot wake the view: it draws every frame.
+- `native/missing.c`: the 78 functions answer 0.
+- `host/process.blood`, `NoPrograms`: nothing is started. A forked child stayed blocked on a lock under translation, and
+  Android has none of the desktop's programs.
 - `native/translated.c`, emulator only: under translation Blood asks for the futex syscall of x86_64 and is killed
   (`SIGSYS`).
-- One window; the state folder is fixed; the address or pairing link comes from `files/address`.
+- One window, which Settings takes while open; nothing else opens a second one. The state folder is fixed. The pairing link is scanned at first launch or typed on the connection screen;
+  a test can put it in `files/address`.
 
 ## Seen wrong
 
-- Monospace words overlap and are cut (code blocks, inline code). Cause not established.
-- After opening a project and after sending, a forked child stays waiting on a futex and never execs. Cause not
-  established; `cn.host` starts desktop programs that Android does not have.
+- A link does not open.
+- The server lists the phone as "Linux": `std.os.target()` says so on Android.
+- TalkBack announces a disabled button as a group: `theme` gives it no click handler, on every system.
+- Emulator: 142 keys injected at once got "isn't responding"; typing redraws far slower than Android's Settings there.
+  Not measured on a phone.
 
 ## The three biggest obstacles
 
-1. **No notifications and nothing in the background.** Needs a service and notifications in Java, and
-   `blood_ui_post_event` so that a worker can wake the view instead of drawing every frame.
-2. **Most of the window host and the web view are missing**: among them the clipboard, alerts and every `cn.webview`
-   surface.
-3. **Text fields.** Either `cn.app`'s inputs use `ui.android.Editor`, or Blood attaches its editor to any node; without
-   it there is no proper caret, selection, paste or TalkBack on them.
+1. **No web view**: every `cn.webview` surface is missing.
+2. **Never run on a phone**: speed, and whether the system keeps the background service, are unknown.
+3. **The probe is not a product**: 78 native functions answer 0.

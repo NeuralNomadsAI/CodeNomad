@@ -23,7 +23,7 @@ pub fn tabs(s: State, cx: cn.app.Cx, here: bool, mut v: ui.View<Msg>) {
 
 /// The buttons at the end of the tabs: a window for the panel shown, and the Extensions popup.
 pub fn trigger(s: State, cx: cn.app.Cx, here: bool, mut v: ui.View<Msg>) {
-    if here && s.docked() is .Some(i) { cn.theme.icon_button(mut v, cx.theme, "detach", cx.theme.tr("panelExtensions.detach").to_owned(), .DetachWindow, cn.theme.IconButtonLook {}, .Detach { id: s.extensions[i].package.id.clone() }) }
+    if !cx.theme.touch && here && s.docked() is .Some(i) { cn.theme.icon_button(mut v, cx.theme, "detach", cx.theme.tr("panelExtensions.detach").to_owned(), .DetachWindow, cn.theme.IconButtonLook {}, .Detach { id: s.extensions[i].package.id.clone() }) }
     let at = v.scope_id().child("shop")
     cn.theme.icon_button(mut v, cx.theme, "shop", cx.theme.tr("panelExtensions.title").to_owned(), .Puzzle, cn.theme.IconButtonLook {}, .OpenShop { at })
 }

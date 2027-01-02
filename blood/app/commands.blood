@@ -29,7 +29,7 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     if w.tab == 0 { out.push(Command { id: "browse-folder", group: .Instance, label: "hotkeys.action.browse-folder", msg: .In { tab: win, msg: .Launcher { msg: .Browse } } }) }
     out.push(Command { id: "close-instance", group: .Instance, label: "commands.closeInstance.label", off: at is .None, msg: .CloseTab { tab: w.tab } })
     if at is .Some(_) { out.push(Command { id: "rename-tab", group: .Instance, label: "instanceTab.actions.rename", msg: .RenameTab { tab: w.tab } }) }
-    if at is .Some(_) && n > 1 { out.push(Command { id: "tab-to-new-window", group: .Instance, label: "instanceTab.actions.toNewWindow", msg: .SendTab { tab: w.tab, win: 0, stands: .None } }) }
+    if !a.cx.theme.touch && at is .Some(_) && n > 1 { out.push(Command { id: "tab-to-new-window", group: .Instance, label: "instanceTab.actions.toNewWindow", msg: .SendTab { tab: w.tab, win: 0, stands: .None } }) }
     if at is .Some(_) && a.next_window(w.tab) is .Some(_) { out.push(Command { id: "tab-to-next-window", group: .Instance, label: "instanceTab.actions.toNextWindow", msg: .SendTabOn { tab: w.tab } }) }
     out.push(Command { id: "instance-next", group: .Instance, label: "commands.nextInstance.label", off: still, msg: nth(w, tabs, next) })
     out.push(Command { id: "instance-prev", group: .Instance, label: "commands.previousInstance.label", off: still, msg: nth(w, tabs, back) })
@@ -39,7 +39,7 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     // A SideCar's tab has no conversation and no panel.
     let project = at is .Some(_) && !(a.tab_at(w.tab) is .Some(i) && !a.tabs[i].project.sidecar.is_empty())
     if project { out.push(Command { id: "session-preview", group: .Session, label: "sessionPreview.open.button", quiet: true, msg: .In { tab: w.tab, msg: .Preview { msg: .Toggle } } }) }
-    out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow })
+    if !a.cx.theme.touch { out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow }) }
     out.push(settings)
     // Settings' sections by name; some only answer a search, as in Rust.
     for (id, label, base, section, searched) in [

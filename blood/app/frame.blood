@@ -113,6 +113,8 @@ fn picture(win: u64, a: App, mut v: ui.View<Msg>, hovered: ui.Id = ui.Id.none())
                                     }
                                     v.col("dock", ui.Box { style: ground }) { mut v => draw_area(a, w.tab, .Agent, mut v) }
                                     v.col("prompt", ui.Box { style: ground }) { mut v => draw_area(a, w.tab, .Composer, mut v) }
+                                    // A phone's Back is Escape: after what is open above, it leads to the list, and Android leaves from there.
+                                    if a.cx.theme.touch && docked[0] is .None && w.panels.over is .None { v.key(.Escape, ui.Mods {}, .TogglePanel { win: w.id, side: .Left }) }
                                 }
                                 if takes { cn.theme.drop_hint(mut v, a.cx.theme) }
                             }
@@ -176,7 +178,8 @@ fn App.conversation_area(a: App, tab: u64) -> Area {
 priv fn over(a: App, w: Win, side: Side, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, right: 0.0, top: bar_h(a.cx.theme) + 1.0, bottom: 0.0 } })
     v.row("over", ui.Box { h: .Fill, style: st }) { mut v =>
-        if w.popups.is_empty() && w.palette is .None { v.key(.Escape, ui.Mods {}, .TogglePanel { win: w.id, side }) }
+        let list = a.cx.theme.touch && side == .Left
+        if !list && w.popups.is_empty() && w.palette is .None { v.key(.Escape, ui.Mods {}, .TogglePanel { win: w.id, side }) }
         if side == .Left { left(a, w, .Fill, mut v) } else { right(a, w, .Fill, mut v) }
     }
 }
