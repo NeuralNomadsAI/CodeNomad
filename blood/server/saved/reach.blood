@@ -170,6 +170,8 @@ fn exchange(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, ask: Ask, de
     let sent = up.request(ask.method, ask.path, headers) && (ask.body.is_empty() || up.write(std.bytes.of_str(ask.body)))
     let head: Option<cn.ws.ReplyHead> = if sent { up.head(mut ex, ask.method) } else { .None }
     let .Some(head) = head else { fail .Network }
+    // Another installation answers 404 to a request that names the expected one.
+    if head.status == 404 && ask.headers.any({ h => h.0 == SERVER_ID }) { fail .Identity }
     let raw = std.bytes.Bytes.new()
     let state = cn.server.sidecars.Piece.More
     while state == .More && raw.len() <= ask.cap { state = up.next(mut ex, mut raw) }

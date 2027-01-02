@@ -93,6 +93,12 @@ test "a saved server is probed, signed in to, relayed and forgotten" {
             let again = send(app, "POST /api/remote-servers/b/connect", "{$expected,\"username\":\"codenomad\",\"password\":\"open sesame\"}")
             let renewed = again.header(PROOF)
             assert renewed.len() == 43 && renewed != proof
+            // The address now holds another installation than the one the credential remembers.
+            let file = std.path.join(here.path(), "remote-server-credentials.json")
+            let remembered = std.sys.Fs.read_text(file) ?? ""
+            let _ = try std.sys.write_text(file, remembered.replace("server-b", "server-gone"))
+            let replaced = send(app, "POST /api/remote-servers/b/connect", "{$expected}")
+            assert replaced.status == 404 && replaced.body.contains("unknown_server")
             let forgotten = send(app, "POST /api/remote-servers/b/forget", "{}")
             assert forgotten.status == 200 && forgotten.body == "{\"ok\":true}"
             assert !stored(app).contains("server-b")
