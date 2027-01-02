@@ -109,7 +109,9 @@ pub enum Msg {
     /// The desktop changed its appearance.
     Look { look: cn.host.look.Look }
     /// The keyboard layout changed.
-    Layout { digit_row: u32, bracket_open: u32 = 91, bracket_close: u32 = 93 }
+    Layout { digit_row: u32 }
+    /// What a shortcut reports on the key at the place of each of `PLACED`.
+    Placed { keys: Vec<u32> }
     /// The system tells that either may have changed: the window's owner reads them again.
     SystemSettings
     /// The computer comes out of sleep.
@@ -257,10 +259,11 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)
-        .Layout { digit_row, bracket_open, bracket_close } => {
-            a.cx.digit_row = digit_row
-            a.cx.bracket_open = bracket_open
-            a.cx.bracket_close = bracket_close
+        .Layout { digit_row } => a.cx.digit_row = digit_row
+        .Placed { keys } => {
+            // Windows says itself what the digit keys type.
+            if !std.os.windows() { a.cx.digit_row = digits(keys) }
+            a.cx.placed = keys
         }
         .Look { look } => {
             a.cx.look = look

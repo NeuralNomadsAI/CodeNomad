@@ -24,9 +24,8 @@ pub struct Cx {
     pub look: cn.host.look.Look = cn.host.look.Look {}
     /// `cn.host.window.digit_row` of the keyboard layout in use.
     pub digit_row: u32 = 0
-    /// `cn.host.window.bracket_keys` of that layout: a shortcut on `[` or `]` is on the key at its place.
-    pub bracket_open: u32 = 91
-    pub bracket_close: u32 = 93
+    /// What a shortcut reports on the key at the place of each of `PLACED` in that layout.
+    pub placed: Vec<u32> = []
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
     /// The open tabs of the window's server, set for the notifications and link areas only.

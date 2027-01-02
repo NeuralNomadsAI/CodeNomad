@@ -145,8 +145,8 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     // The system's functions are here, not in the application's own update.
     if m is .SystemSettings {
         cn.app.update(mut a, .Look { look: cn.host.look.read() }, mut cmds)
-        let (open, close) = cn.host.window.bracket_keys() ?? (91, 93)
-        cn.app.update(mut a, .Layout { digit_row: cn.host.window.digit_row(), bracket_open: open, bracket_close: close }, mut cmds)
+        // Elsewhere `.Placed` says it.
+        if std.os.windows() { cn.app.update(mut a, .Layout { digit_row: cn.host.window.digit_row() }, mut cmds) }
     }
     cn.app.update(mut a, move m, mut cmds)
     a.catch_up(mut cmds)
@@ -281,6 +281,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
+                let keys = [slot.sh.chord_char(c.to_u32()) for c in std.bytes.of_str(cn.app.PLACED)]
+                if keys != a.cx.placed && !keys.contains(0) { later.push((slot.id, .Placed { keys })) }
                 if a.cx.images.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) {
                     let wrote = slot.sh.clipboard_write(text)

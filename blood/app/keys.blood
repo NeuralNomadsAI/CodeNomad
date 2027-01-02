@@ -35,10 +35,23 @@ pub fn Cx.chords(cx: Cx, id: str) -> Vec<Chord> {
     out
 }
 
-/// Where the layout types no bracket without AltGr, the shortcut is on the key at the bracket's place.
+/// The characters whose shortcut is on the key at their place in QWERTY: many layouts type no bracket without AltGr,
+/// and AZERTY no digit without Shift.
+pub const PLACED: str = "[]123456789"
+
+/// The digit keys (bit n-1 for key n) that report another character.
+fn digits(placed: [u32]) -> u32 {
+    let row: u32 = 0
+    for i in 2..placed.len() { if placed[i] != PLACED.byte(i).to_u32() { row |= 1u32 << (i - 2).to_u32() } }
+    row
+}
+
 priv fn placed(cx: Cx, c: Chord) -> Chord {
     match c.key {
-        .Char { ch } => if ch == '[' { Chord { key: .Char { ch: cx.bracket_open }, mods: c.mods } } else if ch == ']' { Chord { key: .Char { ch: cx.bracket_close }, mods: c.mods } } else { c }
+        .Char { ch } => {
+            for i in 0..cx.placed.len() { if PLACED.byte(i).to_u32() == ch { return Chord { key: .Char { ch: cx.placed[i] }, mods: c.mods } } }
+            c
+        }
         _ => c
     }
 }

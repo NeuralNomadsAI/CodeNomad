@@ -23,18 +23,6 @@ static uint32_t digit_row(HKL layout) {
     return keys;
 }
 
-// What the two keys right of P type without modifiers in `layout`, the second one 16 bits higher: [ and ] in QWERTY,
-// ^ and $ in AZERTY. 0 when one types nothing.
-static uint32_t bracket_keys(HKL layout) {
-    uint32_t keys[2];
-    for (int i = 0; i < 2; i++) {
-        // The high bit marks an accent waiting for its letter.
-        keys[i] = MapVirtualKeyExW(MapVirtualKeyExW(0x1A + i, MAPVK_VSC_TO_VK, layout), MAPVK_VK_TO_CHAR, layout) & 0xFFFF;
-        if (keys[i] <= 32) return 0;
-    }
-    return keys[0] | keys[1] << 16;
-}
-
 static BOOL CALLBACK own_thread(HWND w, LPARAM p) {
     DWORD pid = 0, thread = GetWindowThreadProcessId(w, &pid);
     if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
@@ -45,32 +33,26 @@ static BOOL CALLBACK own_thread(HWND w, LPARAM p) {
 // A layout belongs to a thread: the window's, whoever asks.
 void cnh_window_prefer_x11(void) {}
 
-static uint32_t of_window(uint32_t (*read)(HKL)) {
+uint32_t cnh_window_digit_row(void) {
     DWORD thread = 0;
     EnumWindows(own_thread, (LPARAM)&thread);
-    return thread ? read(GetKeyboardLayout(thread)) : 0;
+    return thread ? digit_row(GetKeyboardLayout(thread)) : 0;
 }
 
-uint32_t cnh_window_digit_row(void) { return of_window(digit_row); }
-uint32_t cnh_window_bracket_keys(void) { return of_window(bracket_keys); }
-
 // The same for the layout named `id`, such as 0000040C, loaded without making it the current one.
-static uint32_t of_layout(const uint8_t *id, size_t len, uint32_t (*read)(HKL)) {
+uint32_t cnh_layout_digit_row(const uint8_t *id, size_t len) {
     wchar_t name[16];
     HKL held[64];
     int n = GetKeyboardLayoutList(64, held);
     if (!wide(id, len, name, 16)) return 0;
     HKL layout = LoadKeyboardLayoutW(name, KLF_NOTELLSHELL);
     if (!layout) return 0;
-    uint32_t keys = read(layout);
+    uint32_t keys = digit_row(layout);
     for (int i = 0; i < n; i++)
         if (held[i] == layout) return keys;
     UnloadKeyboardLayout(layout);
     return keys;
 }
-
-uint32_t cnh_layout_digit_row(const uint8_t *id, size_t len) { return of_layout(id, len, digit_row); }
-uint32_t cnh_layout_bracket_keys(const uint8_t *id, size_t len) { return of_layout(id, len, bracket_keys); }
 
 bool cnh_window_raise(uint64_t window) {
     HWND w = (HWND)(uintptr_t)window;
