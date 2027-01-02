@@ -3,9 +3,18 @@
 namespace cn.host
 
 pub shareable extern service ProcessSys {
-    fn signal_group(pid: u32) -> bool = "cnh_signal_group"
-    fn allow_foreground(pid: u32) = "cnh_allow_foreground"
-    fn total_memory() -> u64 = "cnh_total_memory"
+    @target(os: "windows")
+    fn allow_foreground(pid: u32) -> i32 = "AllowSetForegroundWindow"
+    @target(os: "windows")
+    fn memory_status(@ptr mut status: [u64]) -> i32 = "GlobalMemoryStatusEx"
+    @target(os: "linux", os: "macos")
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    @target(os: "linux")
+    fn pages() -> i64 = "get_phys_pages"
+    @target(os: "linux")
+    fn page_size() -> i32 = "getpagesize"
+    @target(os: "macos")
+    fn sysctl(@ptr name: [u8], mut value: u64, mut len: u64, new: u64, new_len: u64) -> i32 = "sysctlbyname"
 }
 
 /// Starts `cmd` contained, with stdin, stdout and stderr piped. `cmd.env`, when set, is the whole
@@ -40,7 +49,8 @@ pub fn spawn_detached(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.P
 pub fn request_stop(mut c: std.sys.IoChild) needs { ProcessSys } {
     if std.os.target() is .Windows { return }
     let running = try { c.try_wait()? is .None } catch { _ => false }
-    if running { let _ = ProcessSys.signal_group(c.pid()) }
+    // Only while the leader is unreaped, so that the group still has its number.
+    if running && c.pid() > 1 { let _ = ProcessSys.kill(-c.pid().to_i32(), 15) }
 }
 
 /// Gives `c` `grace_ns` to exit by itself, then ends the whole family, including members left after
@@ -53,10 +63,24 @@ pub fn stop(move c: std.sys.IoChild, grace_ns: u64) -> Option<std.sys.Exit> need
 }
 
 /// Lets `pid` bring its window to the front (Windows; a no-op elsewhere).
-pub fn allow_child_foreground(pid: u32) needs { ProcessSys } { ProcessSys.allow_foreground(pid) }
+pub fn allow_child_foreground(pid: u32) needs { ProcessSys } {
+    if std.os.target() is .Windows { let _ = ProcessSys.allow_foreground(pid) }
+}
 
 /// Installed physical memory in bytes, for sizing caches.
 pub fn total_physical_memory() -> Option<u64> needs { ProcessSys } {
-    let bytes = ProcessSys.total_memory()
+    let bytes: u64 = match std.os.target() {
+        .Windows => {
+            let status: Vec<u64> = [64, 0, 0, 0, 0, 0, 0, 0]
+            if ProcessSys.memory_status(mut status) != 0 { status[1] } else { 0 }
+        }
+        .Linux => std.num.max(ProcessSys.pages(), 0).to_u64() * ProcessSys.page_size().to_u64()
+        .MacOs => {
+            let value: u64 = 0
+            let len: u64 = 8
+            if ProcessSys.sysctl(std.bytes.of_str("hw.memsize\0"), mut value, mut len, 0, 0) == 0 { value } else { 0 }
+        }
+        _ => 0
+    }
     if bytes == 0 { .None } else { .Some(bytes) }
 }

@@ -26,7 +26,7 @@ pub struct History {
 }
 
 pub fn History.new() -> History needs { cn.host.ProcessSys, std.sys.Random } {
-    let memory = cn.host.ProcessSys.total_memory()
+    let memory = cn.host.total_physical_memory() ?? 0
     History {
         bindings: std.sync.Mutex.new(Bindings.new())
         // Unknown memory counts as 4 GiB.

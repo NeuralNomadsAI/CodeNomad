@@ -6,21 +6,30 @@ Package {
         Dep { name: "time", source: .Blood, caps: [.Fs] }
     ]
     ffi: Ffi {
-        symbols: ["cnh_*", "CreateEventW", "SetEvent", "OpenProcess", "WaitForMultipleObjects", "CloseHandle", "eventfd", "write", "syscall", "poll", "close"]
+        symbols: [
+            "cnh_*",
+            "cn_host_*",
+            "AllowSetForegroundWindow", "close", "CloseHandle", "CoCreateInstance", "CoInitializeEx", "CoUninitialize",
+            "CreateEventW", "CreateFileW", "DispCallFunc", "eventfd", "get_phys_pages", "GetCurrentProcessId",
+            "GetForegroundWindow", "GetLastError", "getpagesize", "GetTokenInformation", "GetWindowThreadProcessId", "GlobalMemoryStatusEx",
+            "kill", "LocalAlloc", "LocalFree", "OpenProcess", "OpenProcessToken", "poll",
+            "RtlCopyMemory", "RtlMoveMemory", "SetEvent", "syscall", "sysctlbyname", "WaitForMultipleObjects",
+            "WaitForSingleObject", "wcslen", "write",
+        ]
         windows: Link {
-            c_sources: ["native/process.c", "native/launch_win.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_win.c", "native/look.c", "native/collate.c", "native/files.c"]
+            c_sources: ["native/launch_win.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_win.c", "native/look.c", "native/collate.c", "native/files.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
             libs: ["user32", "comdlg32", "advapi32", "winmm", "shell32", "ole32", "oleaut32", "uuid", "runtimeobject", "ws2_32", "gdi32", "gdiplus"]
         }
         linux: Link {
-            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c", "native/collate.c", "native/files.c"]
+            c_sources: ["native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c", "native/collate.c", "native/files.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
             libs: ["icui18n", "icuuc"]
             ld_flags: ["-pthread"]
         }
         macos: Link {
             frameworks: ["CoreFoundation"]
-            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c", "native/collate.c", "native/files.c"]
+            c_sources: ["native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c", "native/collate.c", "native/files.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
         }
     }

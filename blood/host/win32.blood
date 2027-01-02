@@ -1,0 +1,205 @@
+/// Windows memory, text and COM objects without raw pointers: an address is a number, and the system
+/// copies what it holds. Every function here is for Windows only.
+namespace cn.host.win32
+
+pub shareable extern service Win32 {
+    @target(os: "windows")
+    fn local_alloc(flags: u32, bytes: u64) -> u64 = "LocalAlloc"
+    @target(os: "windows")
+    fn local_free(at: u64) -> u64 = "LocalFree"
+    @target(os: "windows")
+    fn copy_in(to: u64, @ptr from: [u8], len: u64) = "RtlMoveMemory"
+    @target(os: "windows")
+    fn copy_out(@ptr mut to: [u8], from: u64, len: u64) = "RtlCopyMemory"
+    @target(os: "windows")
+    fn last_error() -> u32 = "GetLastError"
+    @target(os: "windows")
+    fn close(handle: u64) -> i32 = "CloseHandle"
+    @target(os: "windows")
+    fn text_len(at: u64) -> u64 = "wcslen"
+    @target(os: "windows")
+    fn com_start(reserved: u64, flags: u32) -> i32 = "CoInitializeEx"
+    @target(os: "windows")
+    fn com_stop() = "CoUninitialize"
+    @target(os: "windows")
+    fn create(@ptr class: [u8], outer: u64, where: u32, @ptr interface: [u8], mut object: u64) -> i32 = "CoCreateInstance"
+    @target(os: "windows")
+    fn invoke(object: u64, offset: u64, convention: u32, returns: u16, count: u32, @ptr types: [u16], @ptr args: [u64], @ptr mut result: [u64]) -> i32 = "DispCallFunc"
+    @target(os: "windows")
+    fn open_file(@ptr name: [u16], access: u32, share: u32, @ptr security: Option<[u64]>, how: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    @target(os: "windows")
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
+    @target(os: "windows")
+    fn process_token(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    @target(os: "windows")
+    fn token_information(token: u64, kind: u32, @ptr mut out: [u8], room: u32, mut len: u32) -> i32 = "GetTokenInformation"
+    @target(os: "windows")
+    fn wait_one(handle: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    @target(os: "windows")
+    fn front() -> u64 = "GetForegroundWindow"
+    @target(os: "windows")
+    fn window_process(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
+    @target(os: "windows")
+    fn this_process() -> u32 = "GetCurrentProcessId"
+}
+
+/// An address where the system wants a pointer; 0 is none.
+@derive(Copy)
+@repr(transparent)
+pub struct At { priv at: u64 }
+
+pub fn to(at: u64) -> Option<At> { if at == 0 { .None } else { .Some(At { at }) } }
+
+/// Zeroed memory of the system holding `bytes`, then `room` more; give it back with `Win32.local_free`.
+pub fn hold(bytes: [u8], room: u64) -> u64 needs { Win32 } {
+    let at = Win32.local_alloc(0x40, bytes.len() + room + 1)
+    assert at != 0
+    Win32.copy_in(at, bytes, bytes.len())
+    at
+}
+
+pub fn bytes_at(at: u64, len: u64) -> Vec<u8> needs { Win32 } {
+    let out = Vec.zeroed_u8(len)
+    if at != 0 && len > 0 { Win32.copy_out(mut out, at, len) }
+    out
+}
+
+/// Numbers of 64 bits as memory holds them.
+pub fn words(list: [u64]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(list.len() * 8)
+    for word in list { out.push_u64_le(word) }
+    out
+}
+
+pub fn word_at(at: u64) -> u64 needs { Win32 } { std.bytes.load_u64_le(bytes_at(at, 8).view_of(), 0) }
+
+/// `text` as Windows writes it, ended by a zero.
+pub fn wide(text: str) -> Vec<u8> {
+    let units = std.sys.utf8_to_utf16_nul(text)
+    let out: Vec<u8> = Vec.with_capacity(units.len() * 2)
+    for u in units { out.push_u16_le(u) }
+    out
+}
+
+/// What `units` says up to its first zero; what is not text becomes U+FFFD.
+pub fn narrow(units: [u16]) -> str {
+    let end = for i in 0..units.len() { if units[i] == 0 { break i } } else { units.len() }
+    std.utf16.utf16_to_utf8_lossy(units[0..end])
+}
+
+/// The text at `at`, ended by a zero; empty when there is none.
+pub fn text_at(at: u64) -> str needs { Win32 } {
+    if at == 0 { return "" }
+    let n = Win32.text_len(at)
+    let bytes = bytes_at(at, n * 2)
+    narrow(Vec.from_fn(n, { i => std.bytes.load_u16_le(bytes.view_of(), i * 2) }).view_of())
+}
+
+/// Memory given back all at once.
+pub struct Room { priv held: Vec<u64> }
+
+pub fn Room.new() -> Room { Room { held: [] } }
+
+pub fn Room.bytes(mut r: Room, bytes: [u8]) -> u64 needs { Win32 } {
+    let at = hold(bytes, 0)
+    r.held.push(at)
+    at
+}
+
+pub fn Room.text(mut r: Room, text: str) -> u64 needs { Win32 } { r.bytes(wide(text).view_of()) }
+
+pub fn Room.free(r: Room) needs { Win32 } { for at in r.held { let _ = Win32.local_free(at) } }
+
+/// The texts at `at`, each ended by a zero, up to an empty one.
+pub fn texts_at(at: u64) -> Vec<str> needs { Win32 } {
+    let out: Vec<str> = []
+    let from = at
+    while from != 0 {
+        let n = Win32.text_len(from)
+        if n == 0 { break }
+        out.push(text_at(from))
+        from += n * 2 + 2
+    }
+    out
+}
+
+/// The 16 bytes of an identifier such as 56fdf344-fd6d-11d0-958a-006097c9a090.
+pub fn guid(text: str) -> Vec<u8> {
+    let b = std.enc.hex_decode_vec(text.replace("-", "")) ?? []
+    assert b.len() == 16
+    // The first three parts are numbers.
+    let order: [u64; 16] = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+    Vec.from_fn(16, { i => b[order[i]] })
+}
+
+/// Makes a COM object in this process, seen through one interface; 0 when it refuses. `release` it.
+pub fn make(class: str, interface: str) -> u64 needs { Win32 } {
+    let object: u64 = 0
+    if Win32.create(guid(class).view_of(), 0, 1, guid(interface).view_of(), mut object) < 0 { 0 } else { object }
+}
+
+/// Calls entry `slot` of a COM object's table with integers and addresses; answers its HRESULT.
+pub fn call(object: u64, slot: u64, args: [u64]) -> i32 needs { Win32 } {
+    let held: Vec<u8> = Vec.with_capacity(args.len() * 24)
+    // One VARIANT per argument: its kind, VT_I8, then its value.
+    for a in args { for word in [20u64, a, 0] { held.push_u64_le(word) } }
+    let at = hold(held.view_of(), 0)
+    defer { let _ = Win32.local_free(at) }
+    let kinds: Vec<u16> = Vec.filled(args.len() + 1, 20)
+    let places = Vec.from_fn(args.len() + 1, { i => at + 24 * i })
+    let result: Vec<u64> = Vec.filled(3, 0)
+    let called = Win32.invoke(object, slot * 8, 4, 3, args.len().to_u32(), kinds.view_of(), places.view_of(), mut result)
+    if called < 0 { called } else { result[1].to_i32() }
+}
+
+/// As `call`, with a last argument through which the object answers.
+pub fn get(object: u64, slot: u64, args: [u64], mut answer: u64) -> i32 needs { Win32 } {
+    let at = hold([], 24)
+    defer { let _ = Win32.local_free(at) }
+    let all = args.to_vec()
+    all.push(at)
+    let status = call(object, slot, all.view_of())
+    answer = word_at(at)
+    status
+}
+
+/// `object` seen through another interface; 0 when it has not got it. `release` it.
+pub fn seen(object: u64, interface: str) -> u64 needs { Win32 } {
+    if object == 0 { return 0 }
+    let id = hold(guid(interface).view_of(), 0)
+    defer { let _ = Win32.local_free(id) }
+    let other: u64 = 0
+    if get(object, 0, [id], mut other) < 0 { 0 } else { other }
+}
+
+/// Gives back a COM object.
+pub fn release(object: u64) needs { Win32 } { if object != 0 { let _ = call(object, 2, []) } }
+
+/// The window in front when it is one of this process's, else 0.
+pub fn front_window() -> u64 needs { Win32 } {
+    let owner: u32 = 0
+    let window = Win32.front()
+    let _ = Win32.window_process(window, mut owner)
+    if owner == Win32.this_process() { window } else { 0 }
+}
+
+/// The security identifier of a process's user; that of this process without one.
+pub fn user_of(process: Option<u64>) -> Option<Vec<u8>> needs { Win32 } {
+    let token: u64 = 0
+    if Win32.process_token(process ?? 0xffff_ffff_ffff_ffff, 8, mut token) == 0 { return .None }
+    let out = Vec.zeroed_u8(256)
+    let len: u32 = 0
+    let ok = Win32.token_information(token, 1, mut out, 256, mut len) != 0
+    let _ = Win32.close(token)
+    // Two words, then the identifier they point to: 8 bytes and 4 per part.
+    if ok && len >= 24 { .Some(out.view_of()[16..std.num.min(len.to_u64(), 24 + 4 * out[17].to_u64())].to_vec()) } else { .None }
+}
+
+/// A security identifier as Windows writes it, such as S-1-5-18.
+pub fn sid_text(user: [u8]) -> str {
+    let authority: u64 = 0
+    for i in 2..8 { authority = authority * 256 + user[i].to_u64() }
+    let name = "S-${user[0]}-$authority"
+    for i in 0..user[1].to_u64() { name.push("-${std.bytes.load_u32_le(user, 8 + 4 * i)}") }
+    name
+}
