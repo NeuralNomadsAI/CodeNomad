@@ -207,8 +207,10 @@ priv fn engines(base: str) -> Option<std.json.Value> needs { std.sys.Fs } {
 /// The conversation engine chosen here for the server at `origin`.
 pub fn read_engine(base: str, origin: str) -> Engine needs { std.sys.Fs } {
     let .Some(all) = engines(base) else { return .Classic }
-    let .Some(name) = cn.client.str_at(all, origin) else { return .Classic }
-    Engine.parse(name.to_owned()) ?? .Classic
+    // The key is an address: its dots are not a path.
+    let .Some(member) = all.get_view(origin) else { return .Classic }
+    let .Some(name) = member.as_str() else { return .Classic }
+    Engine.parse(name) ?? .Classic
 }
 
 /// Keeps every other server's choice. A file that cannot be read is left as it is.

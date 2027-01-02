@@ -205,7 +205,8 @@ pub fn editor(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if e.creating {
         let label = t.tr("settings.appearance.colorScheme.custom.name")
         cn.app.settings.setting(mut v, t, "name", label) { mut v =>
-            cn.app.settings.field(mut v, t, "field", label, e.name, true, { move text => .Colors { msg: .Name { text } } })
+            // In a hugging column alone, a field has no width.
+            v.col("box", ui.Box { w: .Fixed(240.0) }) { mut v => cn.app.settings.field(mut v, t, "field", label, e.name, true, { move text => .Colors { msg: .Name { text } } }) }
         }
     }
 }
@@ -220,13 +221,13 @@ priv fn color(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let hex = typed(e, cx, is_dark)
     let shown = cn.theme.parse_hex(hex[i]) ?? inputs(cx.appearance, cx.ui_state, is_dark).get(field)
     let w = cn.theme.dialog_width(mut v, 280.0)
-    cn.app.dialog_title(mut v, t, w, name, .Colors { msg: .Done })
-    v.col("color", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+    let look = cn.theme.WindowLook { width: 280.0, pad: 12.0 }
+    cn.theme.dialog(mut v, t, "color", name.to_owned(), look, .Colors { msg: .Done }, { mut v =>
         cn.app.settings.field(mut v, t, "hex", name, hex[i], true, { move text => .Colors { msg: .Hex { i, text } } })
         for (letter, shift) in [("R", 16u32), ("G", 8u32), ("B", 0u32)] {
             cn.theme.color_channel(mut v, t, letter, "$name $letter", letter, ((shown >> shift) & 255).to_u8(), w - 24.0 - 60.0, { x =>
                 .Colors { msg: .Hex { i, text: cn.theme.format_hex((shown & (0xFFFFFF ^ (255u32 << shift))) | (x.to_u32() << shift)) } }
             })
         }
-    }
+    }, { mut _v => })
 }

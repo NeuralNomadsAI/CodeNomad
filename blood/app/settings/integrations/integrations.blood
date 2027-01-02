@@ -249,10 +249,6 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
     }
 }
 
-priv fn at(b: cn.client.Backend, workspace: str) -> cn.client.Backend {
-    cn.client.Backend { conn: b.conn, base: b.base.clone(), workspace: workspace.clone(), client_id: b.client_id.clone() }
-}
-
 priv fn load(b: cn.client.Backend, seq: u64, session: Option<str>, tell: |move Msg| -> ()) needs { cn.client.Api } {
     try {
         let directory = cn.client.settings.integrations.resolve_directory(b, session)?
@@ -302,14 +298,14 @@ priv fn install(b: cn.client.Backend, i: Install) -> (str, bool) needs { cn.clie
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
-        .Read { seq, workspace, session } => load(at(b, workspace), seq, session, tell)
+        .Read { seq, workspace, session } => load(b.in_workspace(workspace), seq, session, tell)
         .Install { workspace, install: asked } => {
-            let (said, error) = install(at(b, workspace), asked)
+            let (said, error) = install(b.in_workspace(workspace), asked)
             tell(.Done { said, error })
         }
         .Attach { workspace, directory, id, session, offer } => {
             let said: str = try {
-                match cn.client.settings.integrations.attach_host(at(b, workspace), directory, id, session, offer)? {
+                match cn.client.settings.integrations.attach_host(b.in_workspace(workspace), directory, id, session, offer)? {
                     .Attached => ""
                     .Busy => "integrations.outcome.busy"
                     .Gone => "integrations.outcome.gone"
@@ -320,7 +316,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         }
         .Detach { workspace, directory, id, session } => {
             let said: str = try {
-                let _ = cn.client.settings.integrations.detach_host(at(b, workspace), directory, id, session)?
+                let _ = cn.client.settings.integrations.detach_host(b.in_workspace(workspace), directory, id, session)?
                 ""
             } catch { _ => "integrations.error.retry" }
             tell(.Done { said, error: true })

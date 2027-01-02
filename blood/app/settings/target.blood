@@ -116,7 +116,8 @@ priv fn on_screen(s: State, page: Page) -> bool { s.shown && s.section.pages().a
 /// Whether leaving the page's server would lose what was typed or a save.
 priv fn holds(s: State, page: Page) -> bool {
     match page {
-        .Memory => s.pages.memory.dirty()
+        // General's picker says where Memory is, so it stays with Memory's draft.
+        .Memory | .Behavior => s.pages.memory.dirty()
         .ConfigFiles => s.pages.config_files.dirty() || s.pages.config_files.has_unconfirmed_write()
         // The outcome of an install would be lost.
         .InfoServer => s.pages.info_server.busy && s.pages.info_server.notice is .Some(.Updating)
@@ -313,7 +314,7 @@ priv fn target(mut s: State, cx: cn.app.Cx, move msg: TargetMsg, mut fx: cn.app.
         .Menu { page, at } => fx.popup("target/${page.key()}", .At { id: at })
         .Aim { page, id } => {
             fx.act(.ClosePopup)
-            if picked(s, page) != id && !holds(s, page) && !(page == .Behavior && holds(s, .Memory)) {
+            if picked(s, page) != id && !holds(s, page) {
                 // Rust keeps one choice for the Voice page and the voice providers.
                 if page == .Voice { aim(mut s, cx, .Sound, id.clone(), mut fx) }
                 if page == .Sound { aim(mut s, cx, .Voice, id.clone(), mut fx) }

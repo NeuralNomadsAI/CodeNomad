@@ -10,6 +10,9 @@ pub fn value(meta: std.json.Value, path: str) -> Option<str> {
     if s.is_empty() || s.len() > 4096 || cn.client.apis.has_control(s) { .None } else { .Some(s) }
 }
 
+/// The web bundle's version, else the application's own.
+pub fn ui_version(meta: std.json.Value) -> str { value(meta, "ui.version") ?? cn.updater.VERSION.clone() }
+
 pub fn server_os(meta: std.json.Value) -> Option<str> {
     if value(meta, "system.name") is .Some(name) { return .Some(name) }
     let .Some(platform) = value(meta, "system.platform") else { return .None }
@@ -104,7 +107,7 @@ pub fn report(
     }
     line(mut out, t, "settings.info.server.os", server_os(meta))
     line(mut out, t, "settings.info.server.arch", value(meta, "system.arch"))
-    line(mut out, t, "settings.info.version.ui", value(meta, "ui.version"))
+    line(mut out, t, "settings.info.version.ui", .Some(ui_version(meta)))
     line(mut out, t, "settings.info.version.uiSource", value(meta, "ui.source"))
     line(mut out, t, "settings.info.runtime.type", .Some(client.runtime.clone()))
     line(mut out, t, "settings.info.runtime.platform", .Some(client.platform.clone()))
@@ -157,7 +160,7 @@ pub fn bug_link(
     client: Client,
 ) -> str {
     let server = word(value(meta, "serverVersion"))
-    let ui = word(value(meta, "ui.version"))
+    let ui = word(.Some(ui_version(meta)))
     let version = if server.is_empty() { ui.clone() }
         else if !ui.is_empty() && server != ui { "$server (UI $ui)" }
         else { server.clone() }

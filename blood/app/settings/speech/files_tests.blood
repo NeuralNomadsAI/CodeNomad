@@ -76,11 +76,11 @@ test "each server keeps its conversation engine, and a file that cannot be read 
         let dir = std.r#test.TempDir.with_prefix("cn-voice")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let base = dir.path()
-        assert read_engine(base, "http://a") == .Classic
-        assert write_engine(base, "http://a", .GeminiLive) && write_engine(base, "http://b", .OpenAiRealtime)
-        assert read_engine(base, "http://a") == .GeminiLive && read_engine(base, "http://b") == .OpenAiRealtime
+        assert read_engine(base, "http://127.0.0.1:1") == .Classic
+        assert write_engine(base, "http://127.0.0.1:1", .GeminiLive) && write_engine(base, "https://b.example", .OpenAiRealtime)
+        assert read_engine(base, "http://127.0.0.1:1") == .GeminiLive && read_engine(base, "https://b.example") == .OpenAiRealtime
         put(base, "voice-conversation-engines.json", "{ broken")?
-        assert !write_engine(base, "http://a", .Classic)
+        assert !write_engine(base, "http://127.0.0.1:1", .Classic)
         assert std.sys.Fs.read_text(std.path.join(base, "voice-conversation-engines.json"))? == "{ broken"
     }
 }

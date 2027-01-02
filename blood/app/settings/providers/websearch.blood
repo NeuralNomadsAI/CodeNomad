@@ -210,6 +210,7 @@ priv fn web_view(w: Web, placed: bool, t: cn.theme.Theme, mut v: ui.View<WebMsg>
         }
         if snapshot.integrations.find_index({ i => i.id == w.connecting }) is .Some(i) {
             let title: str = t.tr("settings.providers.auth.title").to_owned().replace("{provider}", snapshot.integrations[i].name)
+            v.key(.Escape, ui.Mods {}, .CloseKey)
             v.row("key-head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 cn.app.settings.heading(mut v, t, "title", title)
                 cn.app.settings.button(mut v, t, "close", t.tr("settings.providers.actions.close"), .Plain, free, .CloseKey)

@@ -275,11 +275,6 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
     }
 }
 
-/// A dialog's title bar, as wide as the body drawn under it.
-pub fn dialog_title<M>(mut v: ui.View<M>, t: cn.theme.Theme, width: f32, title: str, move close: M) {
-    v.col("head", ui.Box { w: .Fixed(width) }) { mut v => cn.theme.window_header(mut v, t, "bar", title, move close, { mut _v => }) }
-}
-
 /// A labelled button of any size, its label centred. Areas use the controls of `cn.theme` as they land.
 pub fn press<M>(mut v: ui.View<M>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, st: ui.Style, move msg: M) {
     let box = v.style(ui.Style { bg: .Some(st.bg ?? ui.Color.clear()), pad: ui.Insets.zero(), ..st })

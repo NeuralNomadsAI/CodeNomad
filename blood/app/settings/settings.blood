@@ -145,9 +145,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             for page in s.section.pages() { page_event(mut s, cx, page, .Session, mut fx) }
         }
         .Select { section } => {
-            fx.act(.ClosePopup)
+            // The server editor is itself a popup: closing it would drop what was typed.
+            if s.pages.servers.editor is .None { fx.act(.ClosePopup) }
             // A draft or a save in progress is not walked away from.
-            let stays = writing(s) || s.pages.memory.dirty() || (s.section == .Servers && s.pages.servers.form is .Some(_))
+            let stays = writing(s) || s.pages.memory.dirty() || (s.section == .Servers && server_draft(s))
+                || (s.section == .ConfigFiles && s.pages.config_files.confirm is .Some(_))
             if !stays && listed(s, cx, section) {
                 if section != s.section && s.section == .General && cn.app.settings.appearance.unsaved(s.pages.appearance.colors, cx) {
                     page_update(mut s, cx, .Appearance { msg: .Leave { to: .Some(section) } }, mut fx)
@@ -176,6 +178,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
 /// A memory or config file save is in progress.
 priv fn writing(s: State) -> bool {
     s.pages.config_files.busy() || (s.pages.memory.draft is .Some(d) && d.busy)
+}
+
+/// A server being added, edited, removed or signed into.
+priv fn server_draft(s: State) -> bool {
+    let servers: view cn.app.settings.servers.State = s.pages.servers
+    servers.busy || servers.editor is .Some(_) || servers.confirm_remove is .Some(_) || servers.form is .Some(_)
+        || !std.text.trim(servers.add_input).is_empty()
 }
 
 priv fn show(mut s: State, cx: cn.app.Cx, section: Section, mut fx: cn.app.Fx<Msg, Job>) {
@@ -261,7 +270,6 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let chrome = v.style(ui.Style { bg: .Some(c.surface_chrome) })
     let narrow = v.width() < NARROW
     v.row("frame", ui.Box.fill()) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Escape)
         if !narrow {
             v.col("nav", ui.Box { w: .Fixed(NAV_W), h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
                 v.col("title", ui.Box { h: .Fixed(t.target(HEADER_H)), justify: .Center, pad: ui.Insets.xy(cn.theme.SPACE_LG, 0.0) }) { mut v =>
@@ -301,6 +309,8 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 }
             }
         }
+        // Declared last: the first binding wins, and a page's own Escape comes before closing.
+        v.key(.Escape, ui.Mods {}, .Escape)
     }
 }
 

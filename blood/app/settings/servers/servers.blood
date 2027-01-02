@@ -464,6 +464,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 }
             }
             if s.form is .Some(f) && f.id == p.id {
+                v.key(.Escape, ui.Mods {}, .CancelSignIn)
                 v.scope("form-${p.id}", { (move m: cn.app.settings.SignInMsg) -> Msg => .SignInForm { msg: m } }) { mut v => cn.app.settings.sign_in_form(f, t, cn.app.settings.secrets_allowed(cx), mut v) }
                 v.row("form-cancel", ui.Box {}) { mut v => cn.app.settings.button(mut v, t, "button", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !f.busy, .CancelSignIn) }
             }

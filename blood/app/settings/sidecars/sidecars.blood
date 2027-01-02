@@ -338,6 +338,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             let label = t.tr(if s.editing.is_empty() { "sidecars.form.add" } else { "folderSelection.servers.dialog.save" })
             cn.app.settings.button(mut v, t, "submit", label, .Primary, writable, .Submit)
             if !s.editing.is_empty() {
+                v.key(.Escape, ui.Mods {}, .CancelEdit)
                 cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !s.busy(), .CancelEdit)
             }
         }

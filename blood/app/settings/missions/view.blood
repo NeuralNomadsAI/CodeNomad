@@ -203,7 +203,10 @@ priv fn library(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: boo
     cn.app.settings.card(mut v, t, "library", t.tr("missions.models.title")) { mut v =>
         if !s.models_valid() {
             cn.app.settings.problem(mut v, t, "invalid", t.tr("missions.models.invalid"))
-            cn.app.settings.button(mut v, t, "reset", t.tr("missions.models.reset"), .Danger, can, .Ask { what: .ResetModels })
+            v.row("repair", ui.Box { gap: 8.0 }) { mut v =>
+                cn.app.settings.button(mut v, t, "reset", t.tr("missions.models.reset"), .Danger, can, .Ask { what: .ResetModels })
+                cn.app.settings.button(mut v, t, "reload", t.tr("missions.models.reload"), .Plain, connected, .Reload)
+            }
             return
         }
         let models = s.models()

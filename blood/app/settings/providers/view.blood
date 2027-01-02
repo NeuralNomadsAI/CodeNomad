@@ -66,6 +66,7 @@ priv fn account(s: State, t: cn.theme.Theme, p: cn.client.settings.provider_auth
     if s.rename is .Some(r) && r.provider == p.id {
         cn.app.settings.field(mut v, t, "rename-field", t.tr("settings.accounts.label"), r.text, enabled, { move value => .RenameText { value } })
         v.on_key(.Enter, ui.Mods {}, .SaveRename)
+        v.key(.Escape, ui.Mods {}, .CancelRename)
         v.row("rename-actions", ui.Box { gap: 8.0 }) { mut v =>
             let ready = enabled && r.dirty && cn.client.settings.provider_auth.credential_label(r.text) is .Some(_)
             cn.app.settings.button(mut v, t, "save", t.tr("settings.configFiles.actions.save"), .Primary, ready, .SaveRename)

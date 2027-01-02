@@ -76,7 +76,10 @@ priv fn dialog(save: bool, flags: u32, title: str, name: str, ending: str) -> Ve
     let com = cn.host.win32.Win32.com_start(0, 6) >= 0
     let chosen = if save { FilesOps.ask_save(at) } else { FilesOps.ask_open(at) }
     if com { cn.host.win32.Win32.com_stop() }
-    if chosen == 0 { [] } else { whole(cn.host.win32.texts_at(names_at)) }
+    if chosen == 0 { return [] }
+    let names = cn.host.win32.texts_at(names_at)
+    // One choice ends at its first NUL, after which the end of what was proposed can remain.
+    if flags & SEVERAL == 0 { [names[0].clone()] } else { whole(names) }
 }
 
 /// One file is a whole path; several are a folder, then each name.

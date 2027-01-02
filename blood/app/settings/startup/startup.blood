@@ -221,6 +221,7 @@ priv fn profiles(s: State, p: Profiles, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.app.settings.note(mut v, t, "confirm-note", t.tr(note))
             v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
                 cn.app.settings.button(mut v, t, "keep", t.tr("settings.appearance.startup.profiles.cancel"), .Plain, !s.busy, .Keep)
+                v.on_key(.Escape, ui.Mods {}, Msg.Keep)
                 cn.app.settings.button(mut v, t, "remove", t.tr("settings.appearance.startup.profiles.confirmAction"), .Danger, !s.busy, .Remove)
                 v.on_key(.Escape, ui.Mods {}, Msg.Keep)
             }

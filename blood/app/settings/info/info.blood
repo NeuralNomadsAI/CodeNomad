@@ -148,6 +148,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Read { meta, opencode } => {
             s.loading = false
             s.failed = meta is .None
+            // Another start of the server answers: the restart is done, though the waiting request, which
+            // lacks the new sign-in, never hears it.
+            if s.notice is .Some(.Restarting) && s.meta is .Some(old) && meta is .Some(new) && value(old, "startId") != value(new, "startId") {
+                s.notice = .None
+                s.busy = false
+            }
             if meta is .Some(_) {
                 s.meta = meta
                 // A stopped server that answers is back.
@@ -274,7 +280,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.notice = .Some(.Restarting)
             fx.run(.Restart)
         }
-        .Restarted { failed } => {
+        .Restarted { failed } => if s.notice is .Some(.Restarting) {
             s.busy = false
             s.notice = if failed is .Some(why) { .Some(.Failed { why: why.clone() }) } else { .None }
             read(mut s, mut fx)
@@ -349,7 +355,7 @@ priv fn about(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: ui.View<
     cn.app.settings.card(mut v, t, "about", t.tr("settings.section.info.title")) { mut v =>
         let server = value(meta, "serverVersion")
         row(mut v, t, "settings.info.version.app", if server is .Some(_) { server.clone() } else { value(meta, "ui.version") })
-        row(mut v, t, "settings.info.version.ui", .Some(value(meta, "ui.version") ?? cn.updater.VERSION.clone()))
+        row(mut v, t, "settings.info.version.ui", .Some(ui_version(meta)))
         if value(meta, "ui.source") is .Some(source) && source != "missing" { row(mut v, t, "settings.info.version.uiSource", .Some(source.clone())) }
         let client = this_client()
         row(mut v, t, "settings.info.runtime.type", .Some(client.runtime.clone()))
@@ -389,8 +395,8 @@ priv fn updates(s: State, cx: cn.app.Cx, meta: std.json.Value, mut v: ui.View<Ms
         }
         if value(meta, "updateFeed") is .Some(feed) && known_feed(feed) {
             cn.app.settings.setting(mut v, t, "feed", t.tr("settings.info.updates.feed")) { mut v =>
-                let at = v.scope_id().child("choice")
                 v.row("line", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let at = v.scope_id().child("choice")
                     cn.app.settings.about(mut v, t, t.tr("settings.info.updates.feed.help"), .Some(.FeedHelp))
                     cn.app.settings.picker(mut v, t, "choice", t.tr("settings.info.updates.feed"), t.tr("settings.info.updates.feed.$feed"), .Feeds { at })
                 }

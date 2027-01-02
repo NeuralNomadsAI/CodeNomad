@@ -38,7 +38,11 @@ pub fn restore_drafts(mut s: State, store: cn.app.platform.storage.Store) needs 
     // A draft goes back to the server it was typed on.
     for (page, key) in [(Page.Memory, "memoryServer"), (Page.ConfigFiles, "configServer")] {
         let id = cn.client.value.text(all, key)
-        if !id.is_empty() { point(mut s, page, move id) }
+        if !id.is_empty() {
+            // Memory has no picker of its own: General's shows where its draft is.
+            if page == .Memory { point(mut s, .Behavior, id.clone()) }
+            point(mut s, page, move id)
+        }
     }
     if all.get_view("memory") is .Some(v) { cn.app.settings.memory.restore(mut s.pages.memory, v) }
     if all.get_view("config") is .Some(v) { cn.app.settings.config_files.restore(mut s.pages.config_files, v) }

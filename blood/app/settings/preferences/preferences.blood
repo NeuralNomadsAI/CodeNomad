@@ -82,7 +82,8 @@ priv fn publish(d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, 
     let doc = d.shown()
     let part: std.json.Value = if doc.get_view(key) is .Some(v) { v.to_owned() } else { .Null }
     if owner == .State {
-        if cn.app.settings.appearance.inherited(doc) is .Some(old) { part = merge(old, part) }
+        // An absent part is not a `null` patch, which would remove what is inherited.
+        if cn.app.settings.appearance.inherited(doc) is .Some(old) { part = if part.is_null() { old.clone() } else { merge(old, part) } }
         fx.act(.SetAppearance { appearance: part })
         fx.act(.SetState { state: doc.clone() })
     } else { fx.act(.SetPrefs { prefs: part }) }

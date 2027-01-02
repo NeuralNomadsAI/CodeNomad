@@ -106,17 +106,18 @@ priv fn approval_problem(status: u16, code: str) -> str {
     key
 }
 
-priv fn refusal(r: cn.client.Reply) -> str {
+priv fn code_of(r: cn.client.Reply) -> str {
     let parsed = try r.json()
-    let code: str = if parsed is .Ok(v) && cn.client.str_at(v, "code") is .Some(c) { "$c" } else { "" }
-    approval_problem(r.status, code)
+    if parsed is .Ok(v) && cn.client.str_at(v, "code") is .Some(c) { "$c" } else { "" }
 }
 
-/// The waiting request. A server without pairing requests (404 or 501) has none.
+priv fn refusal(r: cn.client.Reply) -> str { approval_problem(r.status, code_of(r)) }
+
+/// The waiting request. A server without pairing requests (404, 501, or pairing off) has none.
 priv fn pending_request(b: cn.client.Backend) -> std.Result<Waiting, str> needs { cn.client.Api } {
     let sent = try cn.client.Api.send(b, cn.client.get("${b.base}$APPROVALS").max(32768))
     let .Ok(reply) = sent else { return .Err("remoteBrowse.pairingUnavailable") }
-    if reply.status == 404 || reply.status == 501 { return .Ok(Waiting {}) }
+    if reply.status == 404 || reply.status == 501 || (reply.status == 503 && code_of(reply) == "approval_unavailable") { return .Ok(Waiting {}) }
     if !reply.is_ok() { return .Err(refusal(reply)) }
     let parsed = try reply.json()
     let .Ok(v) = parsed else { return .Err("remoteBrowse.pairingUnavailable") }

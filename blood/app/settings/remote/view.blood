@@ -231,7 +231,10 @@ priv fn draw_password(d: Direct, t: cn.theme.Theme, mut v: ui.View<Msg>) {
                 else { "remoteAccess.password.actions.set" }
             button(mut v, t, "button", t.tr(label), .Plain, d.password_open || d.can_set_password(), .Direct { msg: .PasswordForm })
         }
-        if d.password_open { draw_password_form(d, t, mut v) }
+        if d.password_open {
+            v.key(.Escape, ui.Mods {}, .Direct { msg: .PasswordForm })
+            draw_password_form(d, t, mut v)
+        }
     } else if d.auth_error is .Some(e) {
         words(mut v, t, "unavailable", e.show(t))
     } else {
