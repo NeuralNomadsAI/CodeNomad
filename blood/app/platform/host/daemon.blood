@@ -8,6 +8,9 @@ const UPGRADE_GRACE_MS: u64 = 5000
 const CLOSING_GRACE_MS: u64 = 7000
 /// How long a server that other windows may use stays silent before Retry stops it.
 const SILENCE_MS: u64 = 10_000
+/// What servers said on their error output, emptied by the next start once it is large.
+const ERRORS_FILE: str = "server-errors.log"
+const ERRORS_BYTES: u64 = 1_048_576
 
 pub struct Start {
     /// The version a server must have, or empty to take any. Another one is replaced at launch.
@@ -27,7 +30,15 @@ struct Child { held: Option<std.sys.IoChild> = .None, pid: u64 = 0, code: Option
 fn Child.start(mut c: Child, config: LaunchConfig) needs { std.sys.Fs, std.sys.Process } fails { Error } {
     try {
         std.sys.Fs.make_dir_all(config.data_dir())?
-        let child = cn.host.spawn_detached(config.command())?
+        let cmd = config.command()
+        // A fault ends the server with its reason there, and nowhere else.
+        let errors = cn.app.platform.join(config.data_dir(), ERRORS_FILE)
+        let size = match try std.sys.Fs.stat(errors) { .Ok(s) => s.len, .Err(_) => 0u64 }
+        cmd.stderr = .File { path: errors, append: size < ERRORS_BYTES }
+        let child = cn.host.spawn_detached(cmd) catch { _ => {
+            cmd.stderr = .Null
+            cn.host.spawn_detached(cmd)?
+        } }
         c.pid = child.pid().to_u64()
         if std.mem.replace(mut c.held, .Some(child)) is .Some(old) { release_child(old) }
     } catch { e => fail unavailable("Desktop server could not start: $e") }

@@ -5,6 +5,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
 
 /// What the arguments of this program ask of the server, for the program that holds the window too.
 pub fn command_line() -> u8 needs { Machine, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
+    // Writing to a program that ended is an error to handle, not the end of the server.
+    std.sys.Process.ignore_sigpipe()
     let args: Vec<str> = []
     let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }

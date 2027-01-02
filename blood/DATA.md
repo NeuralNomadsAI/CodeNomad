@@ -97,6 +97,7 @@ Afterwards the two go their own ways: a change in one is not seen by the other.
 | `<data>/stop-request` | Text, a start's ID; desktop application | Same | Nothing | Obeyed by the named start only |
 | `<data>/restart-ports.json` | JSON, ports for the next five minutes; a restarting server | Same | Nothing | Read and deleted by the next start |
 | `<data>/logs/server.log`, `server.previous.log` | Text lines, 5 MiB; both servers | Same | Nothing | Lock on `server.log.lock` |
+| `<data>/server-errors.log` | Text, 1 MiB; the error output of the server the window starts, with the reason of a fault | Blood only | Nothing | Independent |
 | `<data>/git-empty-hooks/`, `git-commit-message-*` | Empty folder and temporary messages; Git commands | Blood uses its own temporary files | Nothing | Independent |
 | `<data>/automation-bridges/`, `%LOCALAPPDATA%` twin | JSON, windows open to native automation | Not started by the Blood server | Automation does not find Blood windows | Untouched |
 | Login start: task `CodeNomad-Server-Login`, LaunchAgent, `systemd/user` unit | System entries; both servers | An entry of its own, named after its folder, which passes `CLI_CONFIG`. Opened on `<data>`, it uses the Rust name | The task keeps starting the Rust server | Separate entries, one per folder |
