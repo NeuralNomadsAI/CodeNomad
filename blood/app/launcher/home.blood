@@ -170,7 +170,7 @@ priv fn recent_card(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>, b
     card(mut v, t, "recent", t.tr("newInstanceLauncher.recentTitle"), t.count("newTab.items", shown.len()), box) { mut v =>
         if !all.is_empty() {
             let band = v.style(ui.Style { bg: .Some(c.surface_field) })
-            v.stack("search", ui.Box { h: .Fixed(t.target(46.0)), align: .Center, style: band }) { mut v =>
+            v.col("search", ui.Box { h: .Fixed(t.target(46.0)), justify: .Center, style: band }) { mut v =>
                 cn.theme.search_field(mut v, t, "field", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, "", cn.theme.SearchLook { size: .Large, band: true }, { move text => Msg.Query { text } })
                 v.on_key(.Enter, ui.Mods {}, .OpenFirst)
                 v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
