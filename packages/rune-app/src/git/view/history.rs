@@ -29,7 +29,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         .page
         .as_ref()
         .is_some_and(|page| !page.commits.is_empty());
-    let dates = ui.history.dates(locale());
+    let dates = ui.history.dates(format_locale());
     let matches = ui
         .history
         .page

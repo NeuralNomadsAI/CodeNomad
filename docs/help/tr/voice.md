@@ -72,7 +72,7 @@ Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten so
 
 Bir ajan yanıtında **Mesajı seslendir** seçeneğini, bitirmek için **Oynatmayı durdur** seçeneğini seçin.
 
-Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde masaüstü ve mobil uygulamalar cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin. Linux'ta bu ses [espeak-ng](https://github.com/espeak-ng/espeak-ng) sesidir: önce onu kurun, örneğin `sudo apt install espeak-ng` ile.
+Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde masaüstü ve mobil uygulamalar cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin. Linux'ta bu ses [espeak-ng](https://github.com/espeak-ng/espeak-ng) sesidir: önce onu kurun, örneğin `sudo apt install espeak-ng` ile. Sistem sesi ve sistem diktesinin arayüz dili yerine sistem veya tarayıcı ayarlarını izlemesi için **Ayarlar → Gelişmiş → Sistem bölgesel ayarlarını kullan** seçeneğini açın.
 
 Bir sağlayıcı için ayrıca **Ses**, **Oynatma modu** (varsayılan **Streaming**, ses geldikçe başlar; **Tamponlanmış** tamamını bekler) ve **Çıktı formatı** (varsayılan MP3, WAV, Opus veya AAC) ayarlayabilirsiniz.
 

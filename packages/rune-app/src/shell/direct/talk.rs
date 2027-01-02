@@ -458,7 +458,7 @@ impl Talk {
             || s.shell.direct.is_sending(&self.thread)
             || typing
                 && draft.is_some_and(|draft| !draft.text.trim().is_empty() || draft.is_composing());
-        let language = crate::settings::selected_locale(s);
+        let language = crate::settings::speech_locale(s);
         self.reading
             .advance(self.audio.as_ref(), hold, language, &s.wake);
         // A delivered reply empties the field without another wake.

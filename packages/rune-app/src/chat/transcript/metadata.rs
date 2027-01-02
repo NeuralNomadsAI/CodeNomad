@@ -1,4 +1,4 @@
-use crate::{State, content::Part, strings::locale};
+use crate::{State, content::Part, strings::format_locale};
 
 pub(super) fn message_timestamp(
     s: &State,
@@ -14,7 +14,7 @@ pub(super) fn message_timestamp(
                 _ => None,
             })
         })?;
-    format_message_timestamp(created_ms as f64, locale())
+    format_message_timestamp(created_ms as f64, format_locale())
 }
 
 fn capitalize_agent(agent: &str) -> String {
@@ -124,6 +124,7 @@ fn format_local_timestamp(millis: f64, locale: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn format_civil_timestamp(local: (i32, i32, i32, i32, i32), locale: &str) -> String {
     let (year, month, day, hour, minute) = local;
+    let locale = crate::strings::civil_date_locale(locale);
     match locale {
         "en" => format!(
             "{month:02}/{day:02}/{year:04}, {:02}:{minute:02} {}",
@@ -281,4 +282,22 @@ fn message_timestamp_matches_solid_intl_in_all_app_locales() {
             "{locale} evening"
         );
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn message_timestamp_handles_bcp47_tags() {
+    let evening = (2026, 11, 28, 17, 37);
+    assert_eq!(format_civil_timestamp(evening, "fr-FR"), "28/11/2026 17:37");
+    assert_eq!(
+        format_civil_timestamp(evening, "de-DE"),
+        "28.11.2026, 17:37"
+    );
+    assert_eq!(
+        format_civil_timestamp(evening, "en-US"),
+        "11/28/2026, 05:37 PM"
+    );
+    assert_eq!(format_civil_timestamp(evening, "en-GB"), "28/11/2026 17:37");
+    assert_eq!(format_civil_timestamp(evening, "ja-JP"), "2026/11/28 17:37");
+    assert_eq!(format_civil_timestamp(evening, "zh-CN"), "2026/11/28 17:37");
 }

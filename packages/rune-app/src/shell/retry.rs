@@ -63,7 +63,7 @@ impl super::Panels {
 }
 
 fn retry_at(millis: u64) -> Option<String> {
-    super::status_usage::date::short_local(millis as f64, strings::locale())
+    super::status_usage::date::short_local(millis as f64, strings::format_locale())
         .map(|time| strings::t("sessionList.status.retryAt").replace("{time}", &time))
 }
 

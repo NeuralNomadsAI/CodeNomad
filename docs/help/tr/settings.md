@@ -132,6 +132,7 @@ Konuşmadaki **Mesaj içeriği**, [ne kadar ayrıntı göreceğinizi](history.md
 | **Yalnızca boşluk değişikliklerini gizle** | Açık | Yalnızca [boşluk değişikliği](files.md#whitespace-line-endings) olan unstaged dosyalar **Değişiklikler** listesinden çıkar; toplu işlemleri de onları atlar. |
 | **.gitignore dosyalarını dikkate al** | Kapalı | Yok sayılan dosyaları Dosyalar panelinden ve `@` dosya aramasından gizler. |
 | **Uzun asistan yanıtlarında takibi durdur** | Açık | Görünümden uzun hâle gelen yanıtı takip etmeyi bırakır. |
+| **Sistem bölgesel ayarlarını kullan** | Kapalı | Arayüzü seçilen dilde tutar; tarih, saat, sayılar ve sistem sesi sistem veya tarayıcı ayarlarını izler. |
 | **Ortam Değişkenleri** | Boş | Gönderdiğiniz her istem veya komuttan önce [uygulanır](opencode.md#session-environment). |
 
 Önceki durumu geri yükleme ve masaüstü veri profilleri [Masaüstü pencereleri ve verileri](desktop.md#preferences-startup) sayfasındadır.

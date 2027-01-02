@@ -185,6 +185,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
             (Toggle::Whitespace, false),
             (Toggle::RespectGitignore, true),
             (Toggle::LongReplies, false),
+            (Toggle::RegionalSettings, true),
         ] {
             assert_ne!(prefs.advanced_toggle(toggle), Some(value));
             prefs.set_advanced_toggle(toggle, value);
@@ -198,7 +199,8 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
             "hideDiffWhitespaceChanges": false,
             "respectGitignore": true,
             "showProviderUsageCreditBalance": true,
-            "holdLongAssistantReplies": false
+            "holdLongAssistantReplies": false,
+            "useSystemRegionalSettings": true
         }});
         if Toggle::SecondLaunch.supported() {
             expected["settings"]["focusExistingWindowOnSecondLaunch"] = json!(true);
@@ -209,6 +211,12 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         assert_eq!(prefs.advanced_toggle(Toggle::ProviderBalance), Some(true));
         assert_eq!(prefs.advanced_toggle(Toggle::RespectGitignore), Some(true));
         assert_eq!(prefs.advanced_toggle(Toggle::LongReplies), Some(false));
+        assert_eq!(prefs.advanced_toggle(Toggle::RegionalSettings), Some(true));
+        assert_eq!(prefs.speech_locale(), None);
+        assert_eq!(
+            prefs.format_locale_override(),
+            Some(crate::strings::system_locale_tag())
+        );
         assert_eq!(
             prefs.advanced_toggle(Toggle::SecondLaunch),
             Some(Toggle::SecondLaunch.supported())

@@ -72,7 +72,7 @@ Hex funktioniert offline. Wählen Sie **Hex aktivieren**, nachdem Sie die angeze
 
 Wählen Sie bei einer Antwort eines Agenten **Nachricht vorlesen**; mit **Wiedergabe stoppen** beenden Sie das Vorlesen.
 
-Der Anbieter des Servers liest vor, wenn er das kann. Sonst verwenden die Desktop- und Mobil-Apps die Stimme des Geräts. Um immer die Gerätestimme zu verwenden, wählen Sie **System** unter **Einstellungen → Sprachfunktionen → Wiedergabe**. Unter Linux kommt diese Stimme von [espeak-ng](https://github.com/espeak-ng/espeak-ng): Installieren Sie es zuerst, zum Beispiel mit `sudo apt install espeak-ng`.
+Der Anbieter des Servers liest vor, wenn er das kann. Sonst verwenden die Desktop- und Mobil-Apps die Stimme des Geräts. Um immer die Gerätestimme zu verwenden, wählen Sie **System** unter **Einstellungen → Sprachfunktionen → Wiedergabe**. Unter Linux kommt diese Stimme von [espeak-ng](https://github.com/espeak-ng/espeak-ng): Installieren Sie es zuerst, zum Beispiel mit `sudo apt install espeak-ng`. Um Systemstimme und Systemdiktat statt der Oberflächensprache den System- oder Browsereinstellungen folgen zu lassen, aktivieren Sie **Einstellungen → Erweitert → Regionale Systemeinstellungen verwenden**.
 
 Bei einem Anbieter können Sie außerdem die **Stimme**, den **Wiedergabemodus** (**Streaming**, die Voreinstellung, beginnt, sobald Audio eintrifft; **Gepuffert** wartet auf alles) und das **Ausgabeformat** (MP3, die Voreinstellung, WAV, Opus oder AAC) festlegen.
 

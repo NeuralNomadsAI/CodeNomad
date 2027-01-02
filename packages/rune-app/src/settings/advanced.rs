@@ -15,10 +15,11 @@ pub(super) enum Toggle {
     Whitespace,
     RespectGitignore,
     LongReplies,
+    RegionalSettings,
 }
 
 impl Toggle {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::EmptySessions,
         Self::UnseenSubagents,
         Self::SecondLaunch,
@@ -26,6 +27,7 @@ impl Toggle {
         Self::Whitespace,
         Self::RespectGitignore,
         Self::LongReplies,
+        Self::RegionalSettings,
     ];
 
     pub fn key(self) -> &'static str {
@@ -37,13 +39,17 @@ impl Toggle {
             Self::Whitespace => "hideDiffWhitespaceChanges",
             Self::RespectGitignore => "respectGitignore",
             Self::LongReplies => "holdLongAssistantReplies",
+            Self::RegionalSettings => "useSystemRegionalSettings",
         }
     }
 
     pub fn default_value(self) -> bool {
         !matches!(
             self,
-            Self::SecondLaunch | Self::ProviderBalance | Self::RespectGitignore
+            Self::SecondLaunch
+                | Self::ProviderBalance
+                | Self::RespectGitignore
+                | Self::RegionalSettings
         )
     }
 
@@ -85,6 +91,10 @@ impl Toggle {
                 "settings.behavior.holdLongAssistantReplies.title",
                 "settings.behavior.holdLongAssistantReplies.subtitle",
             ),
+            Self::RegionalSettings => (
+                "settings.behavior.useSystemRegionalSettings.title",
+                "settings.behavior.useSystemRegionalSettings.subtitle",
+            ),
         }
     }
 }
@@ -98,6 +108,14 @@ fn second_launch_is_supported_on_desktop_and_defaults_to_opening_a_window() {
         assert!(!Toggle::SecondLaunch.supported_on(Desktop::for_os(os)));
     }
     assert!(!Toggle::SecondLaunch.default_value());
+}
+
+#[test]
+fn regional_settings_is_supported_everywhere_and_defaults_off() {
+    for os in ["windows", "macos", "linux", "android", "ios", "unknown"] {
+        assert!(Toggle::RegionalSettings.supported_on(Desktop::for_os(os)));
+    }
+    assert!(!Toggle::RegionalSettings.default_value());
 }
 
 /// The whole page: the toggles, with those the server applies and its environment variables below

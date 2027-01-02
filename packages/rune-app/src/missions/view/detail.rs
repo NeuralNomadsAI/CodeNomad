@@ -3,7 +3,7 @@ use crate::{
     missions::{
         calendars::summary as cal_summary, directory::Panel, questions::OpenQuestion, relative_time,
     },
-    strings::{locale, t},
+    strings::{format_locale, locale, t},
 };
 use codenomad_client::missions::{ActorState, CalendarView, RunState, Status, Summary, Template};
 use rune::{El, Tx};
@@ -376,6 +376,7 @@ pub(super) fn row_description(
     programming: Option<&CalendarView>,
 ) -> String {
     let loc = locale();
+    let fmt_loc = format_locale();
     let mut parts = vec![row_status.to_owned()];
     if let Some(cal) = programming {
         if let Some(policy) = cal.launch_policy() {
@@ -393,7 +394,7 @@ pub(super) fn row_description(
             let zone = cal_summary::primary_zone(cal);
             let next_label = t(cal_summary::next_due_label_key(cal));
             let next_val = cal_summary::next_due_millis(cal)
-                .map(|ms| cal_summary::format_epoch_ms(ms, loc, zone))
+                .map(|ms| cal_summary::format_epoch_ms(ms, fmt_loc, zone))
                 .unwrap_or_else(|| t("missions.scheduleList.none").to_owned());
             parts.push(format!("{next_label} · {next_val}"));
         }

@@ -132,6 +132,7 @@ En **Notificaciones**, elige para cada tipo de evento dónde aparece: **En panta
 | **Ocultar cambios solo de espacios** | Activada | Los archivos no preparados con solo [cambios de espacios](files.md#whitespace-line-endings) desaparecen de **Cambios**, y sus acciones en bloque los omiten. |
 | **Respetar archivos .gitignore** | Desactivada | Oculta los archivos ignorados en el panel de archivos y en la búsqueda de archivos con `@`. |
 | **Retener respuestas largas del asistente** | Activada | Deja de seguir una respuesta que se hace más alta que la vista. |
+| **Usar la configuración regional del sistema** | Desactivada | Mantiene la interfaz en el idioma elegido mientras las fechas, horas, números y la voz del sistema siguen la configuración del sistema o del navegador. |
 | **Variables de entorno** | Vacío | [Se aplican](opencode.md#session-environment) antes de cada prompt o comando que envíes. |
 
 La restauración del estado anterior y los perfiles de datos de escritorio se explican en [Ventanas y datos del escritorio](desktop.md#preferences-startup).

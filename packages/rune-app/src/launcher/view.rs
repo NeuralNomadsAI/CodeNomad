@@ -133,7 +133,7 @@ pub(crate) fn moved_conversation(s: &State) -> Option<El> {
 
 fn hero_section(s: &State) -> El {
     let scope = s.input_scope.clone();
-    let loc = locale();
+    let loc = crate::strings::format_locale();
     let stars_count = s.screen.launcher().and_then(|l| l.github_stars.count());
     let stars_label = t("folderSelection.links.githubStars");
     let stars_caption =

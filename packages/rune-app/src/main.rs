@@ -432,7 +432,11 @@ fn latest(s: &mut State, tx: &mut Tx) {
     chat::reader::latest(s, tx);
 }
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    strings::with_locale(settings::app_locale(s), || poll_window(s, now, tx))
+    strings::with_locales(
+        settings::app_locale(s),
+        s.settings.format_locale_override(),
+        || poll_window(s, now, tx),
+    )
 }
 
 fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {

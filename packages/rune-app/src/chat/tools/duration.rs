@@ -442,8 +442,9 @@ pub(in crate::chat) fn view(
 pub(in crate::chat) fn caption(ms: u64, live: bool) -> Option<String> {
     let seconds = (ms >= 1_000).then_some(ms / 1_000 + u64::from(ms % 1_000 >= 500))?;
     let locale = locale();
+    let num_locale = crate::strings::format_locale();
     let unit = |count: u64, name: &str, pad: bool| {
-        let count_text = numbers::plain(locale, count, if pad { 2 } else { 1 });
+        let count_text = numbers::plain(num_locale, count, if pad { 2 } else { 1 });
         let key = if name == "hours" && count == 1 {
             "toolCall.duration.hours.one".to_owned()
         } else {

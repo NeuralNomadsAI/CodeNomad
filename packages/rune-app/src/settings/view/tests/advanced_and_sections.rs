@@ -36,6 +36,41 @@ fn long_reply_switch_is_enabled_with_keyboard_help() {
 }
 
 #[test]
+fn regional_settings_switch_is_enabled_unchecked_with_keyboard_help() {
+    fn find_switch(tree: &Value) -> Option<&Value> {
+        if tree["role"] == "check-box" && tree["name"] == "Use system regional settings" {
+            return Some(tree);
+        }
+        tree["children"].as_array()?.iter().find_map(find_switch)
+    }
+
+    let state = Window {
+        section: Section::Advanced,
+        ..Window::default()
+    };
+    let mut prefs = state.shared.borrow_mut();
+    prefs.fixture();
+    prefs.fixture_locale("en");
+    prefs.backend = Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    drop(prefs);
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let switch = find_switch(&tree).unwrap();
+    let states = switch["states"].as_array().unwrap();
+    assert!(!states.contains(&Value::from("disabled")));
+    assert!(!states.contains(&Value::from("checked")));
+    rt.update(|_, tx| tx.focus("advanced-help-useSystemRegionalSettings", true));
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" ".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(rt.state.advanced_help == Some(crate::settings::advanced::Toggle::RegionalSettings));
+}
+
+#[test]
 fn advanced_credit_balance_switch_updates_usage_before_the_save_receipt() {
     let state = Window {
         section: Section::Advanced,

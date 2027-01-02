@@ -72,7 +72,7 @@ Hex funciona sin conexión. Elige **Activar Hex** tras comprobar el tamaño de d
 
 Elige **Reproducir mensaje** en una respuesta del agente, y **Detener reproducción** para terminar.
 
-La lectura la hace el proveedor del servidor, cuando puede. Si no, las aplicaciones de escritorio y móviles usan la voz del dispositivo. Para usar siempre la voz del dispositivo, elige **Sistema** en **Configuración → Voz → Reproducción**. En Linux, esa voz es [espeak-ng](https://github.com/espeak-ng/espeak-ng): instálalo antes, por ejemplo con `sudo apt install espeak-ng`.
+La lectura la hace el proveedor del servidor, cuando puede. Si no, las aplicaciones de escritorio y móviles usan la voz del dispositivo. Para usar siempre la voz del dispositivo, elige **Sistema** en **Configuración → Voz → Reproducción**. En Linux, esa voz es [espeak-ng](https://github.com/espeak-ng/espeak-ng): instálalo antes, por ejemplo con `sudo apt install espeak-ng`. Para que la voz y el dictado del sistema sigan la configuración del sistema o del navegador en lugar del idioma de la interfaz, activa **Configuración → Avanzado → Usar la configuración regional del sistema**.
 
 Con un proveedor también puedes ajustar la **Voz**, el **Modo de reproducción** (**En streaming**, el predeterminado, empieza según llega el audio; **Con búfer** espera a tenerlo todo) y el **Formato de salida** (MP3, el predeterminado, WAV, Opus o AAC).
 

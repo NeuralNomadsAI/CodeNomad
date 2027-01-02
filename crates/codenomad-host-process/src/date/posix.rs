@@ -418,7 +418,29 @@ pub(super) fn fixed_zone(spec: &str) -> Option<String> {
     offset_name(sign * hours.checked_add(minutes * 60)?)
 }
 
+fn posix_locale(locale: &str) -> &str {
+    let mut parts = locale.trim().split(['-', '_']);
+    let lang = parts.next().unwrap_or_default().to_ascii_lowercase();
+    let second = parts.next();
+    let us_en = |r: &str| r.eq_ignore_ascii_case("US") || r.eq_ignore_ascii_case("PH");
+    match lang.as_str() {
+        "en" if second.is_none_or(us_en) => "en",
+        "de" => "de",
+        "es" => "es",
+        "fr" => "fr",
+        "he" | "iw" => "he",
+        "ja" => "ja",
+        "ne" => "ne",
+        "pt" => "pt-BR",
+        "ru" => "ru",
+        "tr" => "tr",
+        "zh" => "zh-Hans",
+        _ => "",
+    }
+}
+
 pub(super) fn civil([y, m, d, h, min, s]: [i32; 6], locale: &str) -> String {
+    let locale = posix_locale(locale);
     let date = match locale {
         "en" => format!("{m}/{d}/{y}"),
         "de" | "he" => format!("{d}.{m}.{y}"),
@@ -454,6 +476,7 @@ pub(super) fn civil([y, m, d, h, min, s]: [i32; 6], locale: &str) -> String {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn civil_date_medium([y, m, d]: [i32; 3], locale: &str) -> String {
+    let locale = posix_locale(locale);
     let date = civil_date_medium_ascii([y, m, d], locale);
     if locale != "ne" {
         return date;
@@ -556,6 +579,7 @@ fn civil_date_medium_ascii([y, m, d]: [i32; 3], locale: &str) -> String {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn civil_medium([y, m, d, h, min]: [i32; 5], locale: &str) -> String {
+    let locale = posix_locale(locale);
     let date = civil_date_medium_ascii([y, m, d], locale);
     if locale == "en" {
         return format!(
@@ -748,5 +772,24 @@ mod tests {
         assert_eq!(offset_seconds("-0530"), Some(-19_800));
         assert_eq!(offset_seconds("abét"), None);
         assert_eq!(offset_seconds("+aé1"), None);
+    }
+
+    #[test]
+    fn civil_formatters_handle_bcp47_tags() {
+        let p = [2026, 3, 4, 17, 7, 6];
+        for (loc, exp) in [
+            ("fr-FR", "04/03/2026 17:07:06"),
+            ("de-DE", "4.3.2026, 17:07:06"),
+            ("en-US", "3/4/2026, 5:07:06 PM"),
+            ("en-GB", "4/3/2026 17:07:06"),
+            ("ja-JP", "2026/3/4 17:07:06"),
+        ] {
+            assert_eq!(civil(p, loc), exp);
+        }
+        assert_eq!(
+            civil_medium([2026, 3, 4, 17, 7], "fr-FR"),
+            "4 mars 2026, 17:07"
+        );
+        assert_eq!(civil_date_medium([2026, 3, 4], "en-GB"), "4/3/2026");
     }
 }

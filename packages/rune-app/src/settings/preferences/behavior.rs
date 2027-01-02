@@ -197,6 +197,25 @@ impl Preferences {
             .unwrap_or_else(|| Toggle::UnseenSubagents.default_value())
     }
 
+    pub(in crate::settings) fn use_system_regional_settings(&self) -> bool {
+        self.advanced_toggle(Toggle::RegionalSettings) == Some(true)
+    }
+
+    /// Locale passed to system TTS and system dictation (`None` follows the OS or browser).
+    pub(in crate::settings) fn speech_locale(&self) -> Option<&'static str> {
+        if self.use_system_regional_settings() {
+            None
+        } else {
+            self.locale()
+        }
+    }
+
+    /// Regional format locale override while `useSystemRegionalSettings` is enabled.
+    pub(in crate::settings) fn format_locale_override(&self) -> Option<&'static str> {
+        self.use_system_regional_settings()
+            .then(crate::strings::system_locale_tag)
+    }
+
     pub(in crate::settings) fn new_conversation_permissions(&self) -> &'static str {
         match self
             .saved(Owner::Config)

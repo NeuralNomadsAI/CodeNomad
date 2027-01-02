@@ -11,7 +11,7 @@ pub(super) use worktrees::{browse, relative_worktree_path};
 use super::{Lane, Mode, MutationKind, Preview, Ui};
 use crate::{
     State,
-    strings::{locale, t},
+    strings::{format_locale, locale, t},
 };
 use codenomad_client::git::{Repository, Section};
 use rune::{El, Tx, col, el, text};

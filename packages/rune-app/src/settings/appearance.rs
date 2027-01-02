@@ -168,7 +168,9 @@ pub(crate) fn render_with<S>(
     let more = effective_contrast(prefs.contrast(), system_more);
     let palette = prefs.resolved_palette(dark, more, include_preview);
     rune_theme_codenomad::settings::render(cx, dark, palette, |cx| {
-        strings::with_locale(locale, || view(cx).locale_direction(locale))
+        strings::with_locales(locale, prefs.format_locale_override(), || {
+            view(cx).locale_direction(locale)
+        })
     })
 }
 
@@ -183,15 +185,19 @@ impl super::Host {
             .locale()
             .unwrap_or_else(strings::locale)
     }
+
+    pub(crate) fn format_locale_override(&self) -> Option<&'static str> {
+        self.shared.borrow().format_locale_override()
+    }
 }
 
 pub(crate) fn app_locale(s: &State) -> &'static str {
     s.settings.app_locale()
 }
 
-/// The locale the user chose, `None` while the app follows the system's.
-pub(crate) fn selected_locale(s: &State) -> Option<&'static str> {
-    s.settings.shared.borrow().locale()
+/// Locale passed to system TTS and system dictation (`None` follows the OS or browser).
+pub(crate) fn speech_locale(s: &State) -> Option<&'static str> {
+    s.settings.shared.borrow().speech_locale()
 }
 
 pub(crate) fn app_dark(s: &State) -> bool {

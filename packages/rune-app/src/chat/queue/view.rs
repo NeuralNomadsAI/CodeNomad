@@ -6,7 +6,7 @@ use crate::{
     State,
     content::Part,
     screen,
-    strings::{locale, t},
+    strings::{format_locale, t},
 };
 use codenomad_client::{inbox::QueuedPrompt, prompt::Delivery};
 use rune::{El, col};
@@ -21,7 +21,7 @@ pub(in crate::chat) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> E
     let id = &item.id;
     let timestamp = item
         .created
-        .and_then(|ms| format_message_timestamp(ms as f64, locale()));
+        .and_then(|ms| format_message_timestamp(ms as f64, format_locale()));
     let badge = Some(match item.delivery {
         Delivery::Queue => transcript::queued_badge(t("messageItem.status.queued"))
             .key(format!("queued-badge-{id}")),

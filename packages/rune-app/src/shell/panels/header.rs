@@ -388,7 +388,7 @@ fn context_meter(s: &State, density: shell::ContextMeterDensity, touch: bool) ->
         });
         (used, avail)
     };
-    let locale = strings::locale();
+    let locale = strings::format_locale();
     let used_label = strings::t("instanceShell.metrics.usedLabel");
     let avail_label = strings::t("instanceShell.metrics.availableLabel");
     let used_compact = rune_theme_codenomad::usage::numbers::compact(locale, used);

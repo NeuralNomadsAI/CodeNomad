@@ -1,7 +1,7 @@
 use super::date::reset;
 use crate::{
     State, screen, settings,
-    strings::{locale, t},
+    strings::{format_locale, t},
 };
 use codenomad_client::provider_usage::{Consumption, Usage, Window};
 use rune::El;
@@ -69,7 +69,7 @@ pub(super) fn collapsed_header(usage: &Usage, s: &State) -> (Option<El>, Option<
         let resets = reset(window.reset_at);
         let tip = reading_help(&label, &displayed, resets.as_deref());
         let progress_label = t("providerUsage.progressLabel").replace("{window}", &label);
-        let compact_value = format!("{}%", numbers::decimal(locale(), percent.round()));
+        let compact_value = format!("{}%", numbers::decimal(format_locale(), percent.round()));
         let bar = chrome::compact_quota_bar(&progress_label, percent, &compact_value);
         return (Some(bar), Some(tip));
     }
@@ -94,7 +94,7 @@ pub(super) fn collapsed_header(usage: &Usage, s: &State) -> (Option<El>, Option<
                     Some(format!(
                         "{}: {}",
                         t(label_key),
-                        numbers::exact(locale(), *count)
+                        numbers::exact(format_locale(), *count)
                     )),
                 );
             }
@@ -166,7 +166,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
             if let Some(count) = console.requests.get(range) {
                 rows.push(chrome::reading(
                     t(label),
-                    numbers::exact(locale(), *count),
+                    numbers::exact(format_locale(), *count),
                     None,
                     None,
                 ));
@@ -181,7 +181,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
         }
         for model in &console.models {
             let label = format!("{} · {}", model.model, model.provider);
-            let count = numbers::exact(locale(), model.requests);
+            let count = numbers::exact(format_locale(), model.requests);
             let tip = format!("{label} — {count}");
             rows.push(chrome::reading(&label, count, None, None).help(tip));
         }
@@ -244,7 +244,7 @@ fn reading_help(label: &str, value: &str, reset: Option<&str>) -> String {
 }
 
 fn money(amount: f64) -> String {
-    numbers::usd(locale(), amount, false)
+    numbers::usd(format_locale(), amount, false)
 }
 
 fn ratio(used: String, limit: Option<String>) -> String {
@@ -255,7 +255,7 @@ fn ratio(used: String, limit: Option<String>) -> String {
 }
 
 fn value(usage: &Usage, key: &str, window: &Window) -> String {
-    let decimal = |amount| numbers::decimal(locale(), amount);
+    let decimal = |amount| numbers::decimal(format_locale(), amount);
     let credits = matches!(base_window_key(key), "credits_balance" | "credits");
     match &window.consumption {
         Some(Consumption::Count { used, limit }) => {
@@ -290,8 +290,8 @@ fn value(usage: &Usage, key: &str, window: &Window) -> String {
             && let Some(requests) = estimate.requests
         {
             return ratio(
-                numbers::exact(locale(), requests),
-                Some(numbers::exact(locale(), estimate.reference)),
+                numbers::exact(format_locale(), requests),
+                Some(numbers::exact(format_locale(), estimate.reference)),
             );
         }
         // Like Solid, an opaque provider label is displayed without reparsing it as money.

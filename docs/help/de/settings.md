@@ -132,6 +132,7 @@ Wählen Sie unter **Benachrichtigungen** für jede Art von Ereignis, wo es ersch
 | **Reine Leerraumänderungen ausblenden** | Ein | Nicht gestagte Dateien mit nur [Leerraumänderungen](files.md#whitespace-line-endings) fehlen unter **Änderungen**, und die Sammelaktionen dort überspringen sie. |
 | **.gitignore-Dateien beachten** | Aus | Blendet ignorierte Dateien im Dateien-Panel und in der `@`-Dateisuche aus. |
 | **Lange Assistentenantworten anhalten** | Ein | Hört auf, einer Antwort zu folgen, die höher als die Ansicht wird. |
+| **Regionale Systemeinstellungen verwenden** | Aus | Behält die gewählte Oberflächensprache bei, während Datum, Uhrzeit, Zahlen und Systemstimme den System- oder Browsereinstellungen folgen. |
 | **Umgebungsvariablen** | Leer | Werden vor jedem gesendeten Prompt oder Befehl [angewendet](opencode.md#session-environment). |
 
 Das Wiederherstellen des vorherigen Zustands und die Desktop-Datenprofile finden Sie unter [Desktop-Fenster und -Daten](desktop.md#preferences-startup).
