@@ -69,7 +69,7 @@ fn bucket_label(id: &str) -> (String, bool) {
     }
 }
 
-fn format_signed_exact(render_locale: &str, delta: i64) -> String {
+fn format_signed_exact(delta: i64) -> String {
     let abs = delta.unsigned_abs();
     let formatted = exact(format_locale(), abs);
     if delta > 0 {
@@ -126,7 +126,7 @@ fn error_copy(err: &ContextUsageError) -> (&'static str, bool) {
     }
 }
 
-fn project_window(usage: &SessionContextUsage, render_locale: &str) -> WindowSummaryView<'static> {
+fn project_window(usage: &SessionContextUsage) -> WindowSummaryView<'static> {
     let limit_known = usage.window.limit > 0;
     let (ratio, progress_value_text) = if limit_known {
         let raw = usage.window.measured as f64 / usage.window.limit as f64;
@@ -324,7 +324,7 @@ fn project_steps(
     });
     let latest_summary = slice.last().map(|last| {
         let prompt = exact(format_locale(), last.prompt);
-        let delta = format_signed_exact(format_locale(), last.delta);
+        let delta = format_signed_exact(last.delta);
         catalogue::format(
             render_locale,
             "contextUsage.steps.latest",
@@ -377,7 +377,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         InspectorBody::Ready {
             loading_banner: loading.then(|| t("contextUsage.loading")),
             error_banner,
-            window: project_window(usage, render_locale),
+            window: project_window(usage),
             breakdown: project_breakdown(usage, render_locale, host.info_open),
             cache_compaction: project_cache_compaction(usage, render_locale),
             steps: project_steps(

@@ -211,7 +211,7 @@ impl Preferences {
     }
 
     /// Regional format locale override while `useSystemRegionalSettings` is enabled.
-    pub(in crate::settings) fn format_locale_override(&self) -> Option<&'static str> {
+    pub(crate) fn format_locale_override(&self) -> Option<&'static str> {
         self.use_system_regional_settings()
             .then(crate::strings::system_locale_tag)
     }
