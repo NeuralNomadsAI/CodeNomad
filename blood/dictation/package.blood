@@ -1,0 +1,12 @@
+/// The program that writes down what is said on this computer. Ships beside the application as `codenomad-dictation.exe`, with its
+/// voice detector (Silero's, from TelegramMessenger/TinyASR at 688bb321efd4) as `codenomad-dictation.onnx.gz`, built for
+/// processors with AVX2: without it, recognition is 4 to 15 times slower. Recognition itself is `ears`, in our fork of Blood.
+Package {
+    name: "cn.dictation"
+    entry: "cn.dictation.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "ears", source: .Blood, caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }
+    ]
+    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+}

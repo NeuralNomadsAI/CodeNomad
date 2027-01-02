@@ -26,7 +26,7 @@ Package {
             "GetOpenFileNameW", "GetOverlappedResult", "getpagesize", "getpid", "GetProcessTimes", "GetPropW",
             "GetQueuedCompletionStatus", "GetSaveFileNameW", "GetSystemMetricsForDpi", "GetTickCount64", "GetTokenInformation", "GetUserDefaultUILanguage",
             "GetWindow", "GetWindowLongPtrW", "GetWindowLongW", "GetWindowThreadProcessId", "GlobalLock", "GlobalMemoryStatusEx",
-            "GlobalSize", "GlobalUnlock", "IsClipboardFormatAvailable", "IsIconic", "IsWindow", "IsWindowVisible",
+            "GlobalSize", "GlobalUnlock", "IsClipboardFormatAvailable", "IsIconic", "IsProcessorFeaturePresent", "IsWindow", "IsWindowVisible",
             "IsZoomed", "kill", "LCIDToLocaleName", "LoadKeyboardLayoutW", "LocalAlloc", "LocalFree",
             "lstrcpynW", "mciSendStringW", "memmove", "MessageBoxW", "mkdir", "newlocale",
             "OpenClipboard", "OpenProcess", "OpenProcessToken", "pipe", "poll", "PostMessageW", "PostQueuedCompletionStatus",

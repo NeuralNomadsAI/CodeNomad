@@ -5,7 +5,7 @@ namespace cn.host.audio
 pub layer AudioSys = { Winmm, cn.host.win32.Win32, AudioQueue }
 
 pub const SPEECH_RATE: u32 = 16_000
-const RECORD_SECONDS: u64 = 120
+pub const RECORD_SECONDS: u64 = 120
 
 @derive(Copy, Eq, Show)
 pub enum Control {

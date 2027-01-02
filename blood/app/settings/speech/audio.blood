@@ -14,8 +14,10 @@ pub struct Devices {
     pub live: bool = false
     pub system_voice: bool = false
     pub dictation: Option<SystemDictation> = .None
-    /// Hex is installed and its files verified.
-    pub hex_ready: bool = false
+    /// Dictation can be written down here, and a model is there for it: the Rust application's when `borrowed`.
+    pub local: bool = false
+    pub model: bool = false
+    pub borrowed: bool = false
 }
 
 pub struct Clip { pub mime: str, pub bytes: Vec<u8> }
@@ -33,6 +35,12 @@ pub service Audio {
     fn record(id: u64, rate: u64, max: u64) fails { CaptureError };
     /// Waits for the end of recording `id`. `.None` when it was cancelled.
     fn take(id: u64) -> Option<Clip> fails { CaptureError };
+    /// Records `id` and writes it down on this computer. `heard` has all the words so far, each time there are more.
+    /// `.None` when it was cancelled.
+    fn dictate(id: u64, heard: |str| -> ()) -> Option<str> fails { CaptureError };
+    /// Downloads the model of `dictate`; `wrote` hears how much is here. False when it failed or its job was left.
+    fn fetch_model(wrote: |u64| -> ()) -> bool;
+    fn drop_model();
     /// Ends recording `id`, keeping its audio or not.
     fn finish(id: u64, keep: bool);
     /// Plays to the end, or until `halt(id)`.
@@ -46,6 +54,9 @@ pub layer Audio.Absent: Audio {
     fn devices() -> Devices { Devices {} }
     fn record(id: u64, rate: u64, max: u64) fails { CaptureError } { fail .Failed }
     fn take(id: u64) -> Option<Clip> fails { CaptureError } { .None }
+    fn dictate(id: u64, heard: |str| -> ()) -> Option<str> fails { CaptureError } { fail .Failed }
+    fn fetch_model(wrote: |u64| -> ()) -> bool { false }
+    fn drop_model() {}
     fn finish(id: u64, keep: bool) {}
     fn play(id: u64, clip: Clip) fails { PlayFailed } { fail PlayFailed {} }
     fn halt(id: u64) {}

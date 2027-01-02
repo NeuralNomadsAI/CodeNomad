@@ -1,4 +1,5 @@
-/// Dictation: the microphone is recorded until the user stops it, the server writes the words down and they go to the field.
+/// Dictation: the microphone is recorded until the user stops it, the server or this computer writes the words down and they go to
+/// the field.
 namespace cn.app.composer
 
 /// The recording's job.
@@ -14,6 +15,13 @@ pub struct Ear {
     /// The recording under way, or the last one.
     id: u64 = 0
     n: u64 = 0
+    /// What has been heard so far, when it is written down on this computer.
+    words: str = ""
+    /// The press that began the recording is still down, and has lasted: then its release ends it.
+    held: bool = false
+    long: bool = false
+    /// The shortcut is down.
+    keyed: bool = false
     /// Why nothing can be dictated, as a message key; empty when it can, `.None` until it is known.
     problem: Option<str> = .None
     /// Send was asked meanwhile: whether with the other delivery.
@@ -25,21 +33,38 @@ pub struct Ear {
 pub enum EarMsg {
     /// Turns the dictation mode on or off: it shows the microphone.
     Mode
-    /// The microphone's button.
+    /// The microphone's button, by the keyboard.
     Press
+    /// The pointer on that button.
+    Down
+    /// Its release.
+    Up
+    Long { id: u64 }
     /// The shortcut: it turns the mode on first.
     Shortcut
+    /// A key was let go, or the field left, while the shortcut was down.
+    Released
     Recheck
     Checked { problem: str }
     Opened { id: u64 }
     Written { id: u64 }
+    Words { id: u64, words: str }
     /// The words, or a message key.
     Heard { id: u64, words: Result<str, str> }
     /// Its tab left the screen.
     Hidden
 }
 
+/// A press shorter than this leaves the microphone open.
+const LONG_MS: i64 = 300
+
 fn Ear.busy(e: Ear) -> bool { e.step != .Idle }
+
+priv fn Ear.rest(mut e: Ear) {
+    e.step = .Idle
+    e.words = ""
+    e.held = false
+}
 
 /// The microphone is open, or about to be: for a dictation or a call.
 pub fn State.mic_open(s: State) -> bool { s.records() || s.calling() }
@@ -83,11 +108,28 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
             if on { fx.run(.CheckEar) }
         }
         .Press => s.pressed(cx, p, mut fx)
+        // A second press ends the recording when it is released.
+        .Down => if !s.ear.busy() {
+            s.pressed(cx, p, mut fx)
+            s.hold(mut fx)
+        }
+        .Up => if s.ear.held {
+            s.let_go(cx, p, mut fx)
+            // Send and Escape reach what goes on.
+            if s.records() && !cx.theme.touch { fx.focus(field_id()) }
+        } else if s.ear.busy() { s.pressed(cx, p, mut fx) }
+        .Long { id } => if id == s.ear.id { s.ear.long = true }
         .Shortcut => {
+            // The key repeats while it is down.
+            if s.ear.keyed { return }
+            s.ear.keyed = true
+            let begins = !s.ear.busy()
             if !s.ear.busy() && !dictates(cx) { fx.act(voice_mode("dictation")) }
             s.pressed(cx, p, mut fx)
+            if begins { s.hold(mut fx) }
             fx.focus(field_id())
         }
+        .Released => s.released(cx, p, mut fx)
         .Recheck => fx.run(.CheckEar)
         // Words already on their way still reach their draft.
         .Hidden => {
@@ -98,8 +140,9 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
         .Opened { id } => if id == s.ear.id && s.ear.step == .Opening { s.ear.step = .Recording }
         // The longest recording ends by itself.
         .Written { id } => if id == s.ear.id && s.ear.busy() { s.ear.step = .Writing }
+        .Words { id, words } => if id == s.ear.id && s.ear.busy() { s.ear.words = words }
         .Heard { id, words } => if id == s.ear.id && s.ear.busy() {
-            s.ear.step = .Idle
+            s.ear.rest()
             let send = std.mem.replace(mut s.ear.send, .None)
             match move words {
                 .Ok(text) => {
@@ -134,10 +177,27 @@ priv fn State.pressed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
     }
 }
 
+priv fn State.hold(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.ear.busy() { return }
+    s.ear.held = true
+    s.ear.long = false
+    fx.after(LONG_MS, .Ear { msg: .Long { id: s.ear.id } })
+}
+
+priv fn State.let_go(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if std.mem.replace(mut s.ear.held, false) && s.ear.long && s.records() { s.pressed(cx, p, mut fx) }
+}
+
+/// The shortcut is no longer down.
+fn State.released(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !std.mem.replace(mut s.ear.keyed, false) { return }
+    s.let_go(cx, p, mut fx)
+}
+
 /// Drops the dictation and its words.
 fn State.hush(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.ear.busy() { fx.run(.EndEar { id: s.ear.id, keep: false }) }
-    s.ear.step = .Idle
+    s.ear.rest()
     s.ear.send = .None
     s.ear.leaves = .None
 }
@@ -156,6 +216,10 @@ fn State.send_heard(mut s: State, other: bool, mut fx: cn.app.Fx<Msg, Job>) -> b
 // ---------------------------------------------------------------- work
 
 priv fn ear_problem(b: cn.client.Backend) -> str needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    if engine() == .Some(.Hex) {
+        let d = cn.app.settings.speech.Audio.devices()
+        return if !(d.local && d.model) { "voice.command.setupDictation" } else if !d.microphone { "voice.command.device" } else { "" }
+    }
     if !may_upload() { return "voice.command.setupDictation" }
     match cn.app.settings.speech.read_caps(b) {
         .Failed => "voice.command.capabilitiesError"
@@ -165,9 +229,12 @@ priv fn ear_problem(b: cn.client.Backend) -> str needs { cn.client.Api, cn.app.s
 }
 
 /// Nothing goes to a server while this computer's choice is another engine, or can't be read.
-priv fn may_upload() -> bool needs { std.sys.Env, std.sys.Fs } {
-    let .Some(dir) = cn.app.settings.speech.data_base() else { return true }
-    (try cn.app.settings.speech.read_choice(dir)) is .Ok(c) && c.engine == .Some(.Api)
+priv fn may_upload() -> bool needs { std.sys.Env, std.sys.Fs } { engine() == .Some(.Api) }
+
+/// This computer's choice, .None when it can't be read.
+priv fn engine() -> Option<cn.app.settings.speech.Dictation> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = cn.app.settings.speech.data_base() else { return .Some(.Api) }
+    if (try cn.app.settings.speech.read_choice(dir)) is .Ok(c) { c.engine } else { .None }
 }
 
 priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Calls, std.sys.Env, std.sys.Fs } {
@@ -178,10 +245,19 @@ priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn
     }
     let failed = "promptInput.voiceInput.error.transcribe"
     let words: Result<str, str> = try {
+        if engine() == .Some(.Hex) {
+            tell(.Ear { msg: .Opened { id } })
+            let said = cn.app.settings.speech.Audio.dictate(id, { now => tell(.Ear { msg: .Words { id, words: now.clone() } }) })?
+            tell(.Ear { msg: .Heard { id, words: .Ok(said ?? "") } })
+            return
+        }
         cn.app.settings.speech.Audio.record(id, cn.app.settings.speech.API_PCM_RATE, cn.app.settings.speech.API_MAX_PCM_BYTES)?
         tell(.Ear { msg: .Opened { id } })
-        // Cancelled: nobody waits.
-        let .Some(clip) = cn.app.settings.speech.Audio.take(id)? else { return }
+        let .Some(clip) = cn.app.settings.speech.Audio.take(id)? else {
+            // Dropped by the user, or because the window lost the focus.
+            tell(.Ear { msg: .Heard { id, words: .Ok("") } })
+            return
+        }
         tell(.Ear { msg: .Written { id } })
         if !may_upload() { .Err("voice.command.setupDictation") } else if cn.app.settings.speech.transcribe(b, clip) is .Some(text) { .Ok(text.clone()) } else { .Err(failed) }
     } catch {

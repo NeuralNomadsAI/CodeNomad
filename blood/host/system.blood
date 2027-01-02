@@ -2,7 +2,7 @@
 namespace cn.host
 
 pub layer System = {
-    ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys,
+    ProcessSys, Processor, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys,
     cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.process_exit.ExitSys, cn.host.files.FilesSys,
     cn.host.date.DateSys, cn.host.collate.CollateSys
 }

@@ -1,0 +1,28 @@
+/// What the processor can do.
+namespace cn.host
+
+pub shareable extern service Processor {
+    @target(os: "windows")
+    fn has(feature: u32) -> i32 = "IsProcessorFeaturePresent"
+}
+
+/// Whether a program built for `x86-64-v3` runs here. Known on Windows and Linux.
+pub fn runs_v3() -> bool needs { Processor, std.sys.Fs } {
+    match std.os.target() {
+        // PF_AVX2_INSTRUCTIONS_AVAILABLE
+        .Windows => Processor.has(40) != 0
+        .Linux => lists_v3(std.sys.Fs.read_text("/proc/cpuinfo") catch { _ => return false })
+        _ => false
+    }
+}
+
+/// `info`: what Linux says of each processor.
+fn lists_v3(info: str) -> bool {
+    for line in info.lines() {
+        if line.starts_with("flags") {
+            let words = " ${line.trim()} "
+            return words.contains(" avx2 ") && words.contains(" bmi2 ") && words.contains(" fma ")
+        }
+    }
+    false
+}

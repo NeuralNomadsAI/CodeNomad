@@ -25,7 +25,8 @@ priv fn under(home: Option<str>, tail: str) -> str {
     if home is .Some(h) { std.path.join(h, tail) } else { "" }
 }
 
-/// The engine of this device's dictation.
+/// The engine of this device's dictation. `Hex` is the one that keeps the voice on this computer: Hex itself in the other desktop
+/// applications, which read the same file, and `Audio.dictate` here.
 @derive(Copy, Eq, Show)
 pub enum Dictation { Api, Hex, System }
 

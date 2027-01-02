@@ -3,6 +3,9 @@
 /// The window says `.Online` when the page comes on screen, and sends `.Leave` when it goes.
 namespace cn.app.settings.speech
 
+/// The download's job.
+const MODEL: str = "model"
+
 /// Where the last save came from, to show its failure there.
 @derive(Copy, Eq, Show)
 pub enum Card { Dictation, Playback, PlaybackVoice, Conversation, Options }
@@ -58,6 +61,9 @@ pub struct Device {
     /// This device reads with its own voices.
     pub own_voice: bool = false
     pub audio: Devices = Devices {}
+    /// How much of the local model is here, while it is downloaded.
+    pub fetched: Option<u64> = .None
+    pub fetch_failed: bool = false
 }
 
 pub fn Device.busy(d: Device) -> bool { d.reading || d.selecting }
@@ -69,7 +75,7 @@ pub fn Device.must_choose(d: Device) -> bool { d.read_failed && !d.revision.is_e
 
 pub fn Device.can_select(d: Device, engine: Dictation) -> bool {
     d.can_change() && (d.read_failed || d.unchosen || d.engine != engine)
-        && (engine != .Hex || d.audio.hex_ready) && (engine != .System || d.audio.dictation is .Some(_))
+        && (engine != .Hex || (d.audio.local && d.audio.model)) && (engine != .System || d.audio.dictation is .Some(_))
 }
 
 priv fn Device.apply(mut d: Device, choice: Option<Choice>) {
@@ -150,11 +156,16 @@ pub fn State.shown_engine(s: State) -> Dictation {
         .Loaded => if s.caps is .Some(c) { !(c.available && c.supports_stt && c.stt_configured) } else { false }
         .Idle | .Loading => false
     }
-    if s.device.unchosen && !s.device.audio.hex_ready && !s.cap_failed && unconfigured && s.device.audio.dictation is .Some(_) {
+    if s.device.unchosen && (!s.device.audio.model || s.device.audio.borrowed) && !s.cap_failed && unconfigured && s.device.audio.dictation is .Some(_) {
         .System
     } else {
         s.device.engine
     }
+}
+
+/// Whether the local model is offered to somebody whose language it does not write. The Rust application's knows Russian.
+pub fn State.speaks_past_local(s: State, l: cn.theme.strings.Locale) -> bool {
+    s.device.audio.local && ((l == .Ru && !s.device.audio.borrowed) || l == .He || l == .Tr || l == .Ne)
 }
 
 /// Why the chosen engine cannot dictate, as a message key.
@@ -165,7 +176,8 @@ pub fn State.dictation_problem(s: State, online: bool) -> Option<str> {
     let microphone: Option<str> = if s.device.audio.microphone { .None } else { .Some("voice.microphone.unavailable") }
     match s.shown_engine() {
         .System => if s.device.audio.dictation is .None { .Some("settings.voice.unavailable") } else { .None }
-        .Hex => microphone
+        // Without its model, the page offers the download.
+        .Hex => if s.device.audio.local { microphone } else { .Some("settings.voice.unavailable") }
         .Api => {
             if !online || s.cap_failed { return .None }
             match s.cap_state {
@@ -274,6 +286,12 @@ pub enum Msg {
     /// A provider id, or `"system"` for the device's own voices.
     PickReader { id: str }
     OwnVoice { on: bool }
+    /// The local model: its download, what of it is here, its end, and its removal.
+    Fetch
+    StopFetch
+    Fetched { done: u64 }
+    FetchOver { ok: bool }
+    DropModel
     PickMode { mode: Mode }
     PickFormat { format: Format }
     PickEngine { engine: Engine }
@@ -299,6 +317,8 @@ pub enum Job {
     ReadCaps { serial: u64 }
     Choose { engine: Dictation, revision: str }
     OwnVoice { on: bool }
+    FetchModel
+    DropModel
     Save { binding: u64, card: Card, patch: std.json.Value }
     ReadEngine { binding: u64, desktop: bool }
     SetEngine { binding: u64, engine: Engine, desktop: bool }
@@ -394,6 +414,14 @@ priv fn save(mut s: State, cx: cn.app.Cx, card: Card, move patch: std.json.Value
     s.follows = .None
     fx.run(.Save { binding: s.binding, card, patch })
     true
+}
+
+/// Downloads the local model; the device moves to it once it is here.
+priv fn fetch(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.device.fetched is .Some(_) { return }
+    s.device.fetch_failed = false
+    s.device.fetched = .Some(0)
+    fx.follow(MODEL, .FetchModel)
 }
 
 priv fn choose(mut s: State, engine: Dictation, mut fx: cn.app.Fx<Msg, Job>) {
@@ -503,6 +531,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                     if save(mut s, cx, .Dictation, patch, mut fx) { s.follows = .Some(.Dictation) }
                 }
                 .Provider { id: _ } | .Server => choose(mut s, .Api, mut fx)
+                .Engine { engine: .Hex } if !s.device.audio.model => fetch(mut s, mut fx)
                 .Engine { engine } => choose(mut s, engine, mut fx)
             }
         }
@@ -537,6 +566,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
         }
         .OwnVoice { on } => s.device.own_voice = on
+        .Fetch => fetch(mut s, mut fx)
+        .StopFetch => {
+            s.device.fetched = .None
+            fx.leave(MODEL)
+        }
+        .Fetched { done } => if s.device.fetched is .Some(_) { s.device.fetched = .Some(done) }
+        .FetchOver { ok } => if s.device.fetched is .Some(_) {
+            s.device.fetched = .None
+            s.device.fetch_failed = !ok
+            if ok {
+                s.device.audio.model = true
+                s.device.audio.borrowed = false
+                choose(mut s, .Hex, mut fx)
+            }
+        }
+        .DropModel => fx.run(.DropModel)
         .PickMode { mode } => {
             fx.act(.ClosePopup)
             if playback_settings(s.doc.value ?? .Null).0 != mode {

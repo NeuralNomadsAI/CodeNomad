@@ -1,4 +1,4 @@
-- No Windows setup for the Blood build: a portable folder is found (`codenomad-blood.version`), but the handoff expects a setup program taking `--silent --launch --dir --log`. No AppImage either.
+- No Windows setup for the Blood build: a portable folder is found (`codenomad-blood.version`), but the handoff expects a setup program taking `--silent --launch --dir --log`. No AppImage either. The setup must replace the whole folder, `codenomad-dictation.exe` included, which a recording may still hold open.
 - `out\windows` holds no browser interface (`public\`), so the server answers only the native application.
 - The application's check is not shared with the one-time lease of other running copies: two copies can download the same update.
 - The stale stage sweep cannot hold a directory open without sharing, as the Rust one does against a junction swapped in mid-sweep. It only deletes its own payload name.

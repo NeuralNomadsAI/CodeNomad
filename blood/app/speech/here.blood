@@ -1,0 +1,71 @@
+/// Dictation written down on this computer, by `codenomad-dictation` beside the application: it lives as long as the recording.
+namespace cn.app.speech
+
+/// The longest the last words may take once the microphone is closed: a slow computer writes down two minutes in less.
+const LAST_WORDS_MS: u64 = 60_000
+
+/// The program and its voice detector, when they are here and this processor can run it.
+fn writer() -> Option<(str, str)> needs { cn.host.Processor, std.sys.Fs, std.sys.Process } {
+    if !cn.host.runs_v3() { return .None }
+    let own = try { std.sys.Process.self_path()? } catch { _ => return .None }
+    let dir = std.path.parent_in(cn.app.platform.native_flavor(), own) ?? return .None
+    let path = cn.app.platform.join(dir, if std.os.target() is .Windows { "codenomad-dictation.exe" } else { "codenomad-dictation" })
+    let detector = cn.app.platform.join(dir, "codenomad-dictation.onnx.gz")
+    if try { std.sys.Fs.exists(path)? && std.sys.Fs.exists(detector)? } catch { _ => false } { .Some((path, detector)) } else { .None }
+}
+
+/// The last whole line of `b`, which are all the words so far. The lines go.
+fn newest(mut b: std.bytes.Bytes) -> Option<str> {
+    let all = b.view_of()
+    let end = all.len
+    while end > 0 && all[end - 1] != '\n' { end -= 1 }
+    if end == 0 { return .None }
+    let start = end - 1
+    while start > 0 && all[start - 1] != '\n' { start -= 1 }
+    let line = std.json.Value.parse_bytes(all[start..end - 1]) catch { _ => .Null }
+    b.consume(end)
+    line.as_str()
+}
+
+/// Records until `control` says otherwise, while the program `path` writes down what it hears.
+fn write_down(path: str, model: str, detector: str, heard: |str| -> (), control: || -> cn.host.audio.Control) -> Option<str> needs { Device, std.sys.Clock, std.sys.Process } fails { cn.app.settings.speech.CaptureError } {
+    let cmd = std.sys.command(path)
+    std.sys.arg(mut cmd, model)
+    std.sys.arg(mut cmd, detector)
+    let child = cn.host.spawn(cmd) catch { _ => fail .Failed }
+    let out = std.bytes.Bytes.new()
+    let words = ""
+    let sent: u64 = 0
+    let taken = Device.record(RATE.to_u32(), cn.host.audio.RECORD_SECONDS * RATE * 2, { pcm =>
+        if pcm.len > sent && (try child.write_all(pcm[sent..])) is .Err(_) { return .Finish }
+        sent = pcm.len
+        let _ = try child.read_stdout_within(mut out, 0)
+        if newest(mut out) is .Some(now) {
+            words = now
+            heard(words)
+        }
+        control()
+    })
+    let recording = match move taken {
+        .Ok(r) => r
+        .Err(why) => {
+            child.abort()
+            match why { .Cancelled => return .None, .Empty => fail .Empty, .Failed => fail .Failed }
+        }
+    }
+    // What was still on its way when the microphone closed.
+    if recording.pcm.len() > sent { let _ = try child.write_all(recording.pcm.view_of()[sent..]) }
+    child.close_stdin()
+    let since = std.time.Timer.start()
+    loop {
+        let n = try { child.read_stdout_within(mut out, 100_000_000)? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => if since.elapsed_ms() < LAST_WORDS_MS { continue } else { 0 }
+            _ => 0
+        }
+        if newest(mut out) is .Some(now) { words = now }
+        if n == 0 { break }
+    }
+    // Only a program that ended by itself wrote everything down.
+    let end = cn.host.stop(move child, 1_000_000_000)
+    if end is .Some(.Code { code: 0 }) { .Some(words) } else { fail .Failed }
+}

@@ -1,0 +1,75 @@
+/// The model that writes down what is said on this computer: where it is kept, its download and its removal.
+namespace cn.app.settings.speech
+
+/// What is downloaded, at a fixed revision: Cohere Transcribe 2 Nano.
+const MODEL_NAME: str = "cohere-transcribe-2.0-nano-Q4_K_M.gguf"
+const MODEL_URL: str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q4_K_M.gguf"
+const MODEL_SHA256: str = "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81"
+pub const MODEL_BYTES: u64 = 334_728_224
+
+/// What the Rust application keeps for Hex 3.4.0: Parakeet v3.
+const RUST_MODELS: str = "CodeNomad/device-speech/hex-3.4.0/models"
+const RUST_MODEL: str = "parakeet-tdt-0.6b-v3-Q8_0.gguf"
+const RUST_MODEL_BYTES: u64 = 739_508_576
+const RUST_MODEL_SHA256: str = "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7"
+
+/// Its folder: with what stays on this computer, unlike the choices beside it in `data_base`.
+pub fn model_dir() -> Option<str> needs { std.sys.Env } {
+    let root = match std.os.target() {
+        .Windows => env("LOCALAPPDATA") ?? ""
+        .MacOs => under(env("HOME"), "Library/Application Support")
+        _ => {
+            let set = env("XDG_DATA_HOME") ?? ""
+            if std.path.is_abs(set) { set } else { under(env("HOME"), ".local/share") }
+        }
+    }
+    if root.is_empty() { .None } else { .Some(std.path.join(cn.app.platform.join(root, cn.app.platform.DATA_FOLDER), "device-speech/blood")) }
+}
+
+/// The folder of the Rust application's models, which are only ever read.
+fn rust_dir() -> Option<str> needs { std.sys.Env } {
+    let root = if std.os.target() is .Windows { env("LOCALAPPDATA") ?? return .None } else {
+        std.path.parent_in(cn.app.platform.native_flavor(), data_base() ?? return .None) ?? return .None
+    }
+    .Some(std.path.join(root, RUST_MODELS))
+}
+
+/// The downloaded model, once it is whole. It gets its name after its contents were checked.
+pub fn own_model(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(dir, MODEL_NAME)
+    if is_whole(path, MODEL_BYTES) { .Some(path) } else { .None }
+}
+
+/// The Rust application's, whose contents it checked and noted beside it.
+fn rust_model(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(dir, RUST_MODEL)
+    if !is_whole(path, RUST_MODEL_BYTES) { return .None }
+    let note = try { std.json.Value.parse(std.sys.Fs.read_text("$path.verified.json")?)? } catch { _ => return .None }
+    if cn.client.str_at(note, "sha256") == .Some(RUST_MODEL_SHA256) { .Some(path) } else { .None }
+}
+
+/// The model to use, and whether it is the Rust application's.
+pub fn find_model() -> Option<(str, bool)> needs { std.sys.Env, std.sys.Fs } {
+    if model_dir() is .Some(dir) && own_model(dir) is .Some(path) { return .Some((path, false)) }
+    let theirs = rust_dir() ?? return .None
+    if rust_model(theirs) is .Some(path) { .Some((path, true)) } else { .None }
+}
+
+priv fn is_whole(path: str, size: u64) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len == size } catch { _ => false } }
+
+/// Downloads the model. `wrote` hears how much is here, and ends it by answering false. A failure leaves nothing unchecked.
+pub fn fetch_model(dir: str, wrote: |u64| -> bool) -> bool needs { cn.updater.Http, std.sys.Fs } {
+    if own_model(dir) is .Some(_) { return true }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let path = std.path.join(dir, MODEL_NAME)
+        let part = "$path.part"
+        errdefer std.sys.Fs.remove(part) catch { _ => () }
+        let got = cn.updater.get(cn.updater.Request { url: MODEL_URL, agent: "CodeNomad-Blood", out: part.clone(), limit: MODEL_BYTES }, false, wrote)?
+        if got.status != 200 || cn.updater.sha256_of(part, MODEL_BYTES)? != MODEL_SHA256 { fail cn.updater.Error.Http { reason: "not the expected file" } }
+        std.sys.Fs.rename(part, path)?
+        true
+    } catch { _ => false }
+}
+
+pub fn drop_model(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(dir) catch { _ => () } }

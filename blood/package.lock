@@ -46,6 +46,16 @@ Lock {
       allow_callbacks: ["blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch", "blood_diff_unified", "blood_differ_free", "blood_differ_lines", "blood_differ_new", "blood_differ_unified", "blood_edit_find", "blood_edit_replace"]
     }
     LockedDep {
+      name: "ears"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.2"
+      ref: "refs/tags/v0.0.30"
+      commit: "54db93ece37002a5d04ae82086a3726e32d48b5e"
+      hash: "blake3:c70cb019d1e8b4fc918b4a7686bac1ef19017d7dd19068d67896cc0da6eef0e3"
+      path: "pkg/ears"
+      caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio]
+    }
+    LockedDep {
       name: "gpu"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

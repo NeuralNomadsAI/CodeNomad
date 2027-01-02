@@ -101,3 +101,68 @@ test "a dictation stops when its tab is hidden" {
         assert ears(mut r) == ["listen", "drop"]
     }
 }
+
+test "words show while they are said, a long press ends at its release and a short one goes on" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        let mic = middle(r, button("mic"))
+        point(mut r, [.Down { x: mic.0, y: mic.1 }, .Up { x: mic.0, y: mic.1 }])
+        let id = r.tab().composer.ear.id
+        assert ears(mut r) == ["listen"] && r.tab().composer.ear.busy()
+        ear(mut r, .Words { id, words: "so far" })
+        assert r.shows(node("heard").child("words"))
+        ear(mut r, .Words { id: id + 1, words: "another one's" })
+        assert r.tab().composer.ear.words == "so far"
+        point(mut r, [.Down { x: mic.0, y: mic.1 }, .Up { x: mic.0, y: mic.1 }])
+        assert ears(mut r) == ["end"]
+        ear(mut r, .Heard { id, words: .Ok("so far, so good") })
+        assert shown(r) == "so far, so good" && !r.shows(node("heard"))
+
+        point(mut r, [.Down { x: mic.0, y: mic.1 }])
+        ear(mut r, .Long { id: r.tab().composer.ear.id })
+        point(mut r, [.Up { x: mic.0, y: mic.1 }])
+        assert ears(mut r) == ["listen", "end"]
+    }
+}
+
+test "the shortcut held down records until it is let go, whatever its repeats" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        for _ in 0..3u64 { ear(mut r, .Shortcut) }
+        let id = r.tab().composer.ear.id
+        assert ears(mut r) == ["listen"]
+        ear(mut r, .Long { id })
+        ear(mut r, .Released)
+        assert ears(mut r) == ["end"]
+        ear(mut r, .Heard { id, words: .Ok("") })
+        // Leaving the field lets it go too.
+        ear(mut r, .Shortcut)
+        ear(mut r, .Long { id: r.tab().composer.ear.id })
+        r.input(.Focus { id: button("mic") })
+        assert ears(mut r) == ["listen", "end"]
+        ear(mut r, .Heard { id: r.tab().composer.ear.id, words: .Ok("") })
+        // Tapped, then tapped again: its release changes nothing.
+        ear(mut r, .Shortcut)
+        ear(mut r, .Released)
+        assert ears(mut r) == ["listen"]
+        ear(mut r, .Shortcut)
+        ear(mut r, .Shortcut)
+        ear(mut r, .Released)
+        assert ears(mut r) == ["end"]
+    }
+}
+
+priv fn middle(r: cn.app.testing.Rig, id: ui.Id) -> (f32, f32) {
+    let at = r.scene.rect_of(id) ?? ui.Rect.zero()
+    (at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
+
+priv fn point(mut r: cn.app.testing.Rig, move events: Vec<ui.Input>) needs { ui.WindowHost } {
+    for e in move events { r.input(e) }
+    r.lay()
+}
+
+test "the line of words keeps the latest ones" {
+    assert cn.app.composer.tail("short", 10) == "short"
+    assert cn.app.composer.tail("one two three", 6) == "…three"
+}

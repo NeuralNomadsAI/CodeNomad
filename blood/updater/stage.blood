@@ -144,6 +144,9 @@ priv fn remove_tree_quietly(path: str) needs { std.sys.Fs } {
     std.sys.Fs.remove_tree(path) catch { std.sys.IoError { .. } => {} }
 }
 
+/// SHA-256 (hex) of a file of at most `limit` bytes.
+pub fn sha256_of(path: str, limit: u64) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } { digest(path, limit)?.0 }
+
 /// SHA-256 (hex) and BLAKE2b-512 of the file as it is on disk, and its size.
 priv fn digest(path: str, limit: u64) -> (str, [u8; 64], u64) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let sha = std.crypto.Sha256.new()

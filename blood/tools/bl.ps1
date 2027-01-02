@@ -2,7 +2,8 @@
 # Usage: pwsh -NoProfile -File blood\tools\bl.ps1 check .   (from any folder of the worktree)
 $env:PATH = "$env:LOCALAPPDATA\Programs\LLVM\bin;$env:PATH"
 $env:BLOOD_CC = "$env:LOCALAPPDATA\Programs\LLVM\bin\clang.exe"
-$env:BLOOD_CPU = 'x86-64-v2'
+# CN_CPU=x86-64-v3 for cn.dictation.main, which needs AVX2.
+$env:BLOOD_CPU = $env:CN_CPU ?? 'x86-64-v2'
 # Without a fixed date, Blood runs every test again above a C file that silences warnings, as QuickJS does.
 $env:SOURCE_DATE_EPOCH = '1767225600'
 . "$PSScriptRoot\fork-env.ps1"

@@ -136,3 +136,16 @@ test "typed colours override a built-in palette until reset, and make a palette 
     // Its colours stay in use, as Custom.
     assert surface(r) == 0x202020 && surface(r) != before && cn.app.settings.appearance.presets(r.app.cx.ui_state, dark(r)).is_empty()
 }
+
+test "a page's lasting job reaches the application, which ends it when the page leaves it" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.tell(0, .Settings { msg: .Page { msg: .Voice { msg: .Fetch } } })
+    let kept: Vec<str> = []
+    for w in r.app.work {
+        if w.job is .Settings { job: .Page { job: .Voice { job: .FetchModel } } } { kept.push(w.long.clone() ?? "") }
+    }
+    assert kept == ["model"]
+    r.app.left.clear()
+    r.tell(0, .Settings { msg: .Page { msg: .Voice { msg: .StopFetch } } })
+    assert r.app.left.len() == 1 && r.app.left[0].key == "model" && r.app.left[0].tab == 0
+}

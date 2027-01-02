@@ -129,9 +129,10 @@ pub enum PageJob {
 
 /// Moves what a page asked for into the settings' own list; its popups carry its name.
 priv fn take<M, J>(mut out: cn.app.Fx<Msg, Job>, move fx: cn.app.Fx<M, J>, page: Page, msg: |move M| -> PageMsg, job: |move J| -> PageJob) {
-    let cn.app.Fx { cmds, jobs, acts } = move fx
+    let cn.app.Fx { cmds, jobs, long, acts } = move fx
     cmds.drain { move e => out.cmds.push(e.map { move m => Msg.Page { msg: msg(move m) } }) }
     for j in move jobs { out.jobs.push(.Page { job: job(move j) }) }
+    for (key, j) in move long { out.long.push((key, .Page { job: job(move j) })) }
     for act in move acts {
         match move act {
             .Popup { name, place } => out.act(.Popup { name: "${page.key()}/$name", place })

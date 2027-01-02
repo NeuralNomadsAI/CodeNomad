@@ -1,0 +1,78 @@
+/// The local model: its download and its removal.
+namespace cn.app.settings.speech
+
+/// The downloads that a message starts.
+priv fn fetches(mut s: State, move msg: Msg) -> u64 {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), move msg, mut fx)
+    fx.long.len()
+}
+
+test "picking this computer downloads its model first, and moves to it once it is here" {
+    let s = loaded()
+    s.device.audio.local = true
+    assert labels(s, "engine") == ["Voice (a)", "Voice (b)", "On this computer (334 MB)"]
+    let pick: Msg = .PickListener { listener: .Engine { engine: .Hex } }
+    assert fetches(mut s, pick.clone()) == 1 && s.device.engine == .Api
+    // One download at a time; one that was stopped changes nothing when it ends.
+    assert fetches(mut s, pick.clone()) == 0
+    let _ = say(mut s, .StopFetch)
+    assert say(mut s, .FetchOver { ok: true }).is_empty() && !s.device.audio.model
+    assert fetches(mut s, pick.clone()) == 1
+    assert say(mut s, .FetchOver { ok: false }).is_empty() && s.device.fetch_failed
+    let _ = say(mut s, .Fetch)
+    let jobs = say(mut s, .FetchOver { ok: true })
+    assert jobs.len() == 1 && jobs[0] is .Choose { engine: .Hex, .. } && !s.device.fetch_failed
+}
+
+test "the page says which languages this computer does not write, to those who read one of them" {
+    let s = loaded()
+    assert !s.speaks_past_local(.Ru)
+    s.device.audio.local = true
+    assert [l for l in cn.theme.strings.LOCALES if s.speaks_past_local(l)] == [.Ru, .He, .Ne, .Tr]
+}
+
+test "the Rust application's model serves until another is downloaded, and is never offered for removal" {
+    let s = loaded()
+    s.device.audio = Devices { local: true, model: true, borrowed: true, ..s.device.audio }
+    assert labels(s, "engine") == ["Voice (a)", "Voice (b)", "On this computer"]
+    assert fetches(mut s, .PickListener { listener: .Engine { engine: .Hex } }) == 0
+    assert !s.speaks_past_local(.Ru) && s.speaks_past_local(.Tr)
+    assert fetches(mut s, .Fetch) == 1
+    let _ = say(mut s, .FetchOver { ok: true })
+    assert s.device.audio.model && !s.device.audio.borrowed
+}
+
+test "the Rust application's model counts once it is whole and noted as checked" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-rust-model")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), RUST_MODEL), std.bytes.of_str("half"))?
+        std.sys.Fs.write_atomic("${std.path.join(dir.path(), RUST_MODEL)}.verified.json", std.bytes.of_str("{\"sha256\":\"$RUST_MODEL_SHA256\"}"))?
+        assert rust_model(dir.path()) is .None
+    }
+}
+
+/// Answers every address with the same few bytes, or stops when told to.
+priv layer Few: cn.updater.Http needs { std.sys.Fs } {
+    fn send(req: cn.updater.Request, wrote: |u64| -> bool) -> cn.updater.Response fails { cn.updater.Error, std.sys.IoError } {
+        std.sys.Fs.write_atomic(req.out, std.bytes.of_str("not a model"))?
+        if !wrote(11) { fail cn.updater.Error.Http { reason: "cancelled" } }
+        cn.updater.Response { status: 200 }
+    }
+}
+
+test "what is not the expected model never gets its name, and nothing of it stays" {
+    provide { std.sys.Host } { provide { Few } {
+        let dir = std.r#test.TempDir.with_prefix("cn-model")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = std.path.join(dir.path(), "blood")
+        for more in [true, false] {
+            assert !fetch_model(at, { _ => more })
+            assert std.sys.Fs.exists(at)? && own_model(at) is .None
+            assert std.sys.Fs.list(at)?.len() == 0
+        }
+        drop_model(at)
+        assert !std.sys.Fs.exists(at)?
+    } }
+}

@@ -26,6 +26,11 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             tell(.Chose { engine, result, reread })
         }
         .OwnVoice { on } => if data_base() is .Some(dir) { tell(.OwnVoice { on: choose_system_voice(dir, on) }) }
+        .FetchModel => tell(.FetchOver { ok: Audio.fetch_model({ done => tell(.Fetched { done }) }) })
+        .DropModel => {
+            Audio.drop_model()
+            tell(.RereadDevice)
+        }
         .Save { binding, card, patch } => {
             let (doc, ok): (Option<std.json.Value>, bool) = match patch_doc(b, .Server, patch) {
                 .Applied(doc) => (.Some(doc.clone()), true)

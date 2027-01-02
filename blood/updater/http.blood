@@ -32,7 +32,7 @@ pub struct Response {
 }
 
 pub service Http {
-    /// `wrote` hears the size of `out` as it grows; `false` cancels.
+    /// `wrote` hears the size of `out` ten times a second; `false` cancels.
     fn send(req: Request, wrote: |u64| -> bool) -> Response fails { Error, std.sys.IoError }
 }
 
@@ -169,14 +169,12 @@ priv fn curl_send(program: str, scratch: str, req: Request, wrote: |u64| -> bool
     std.sys.arg(mut cmd, req.url)
 
     let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: false })?
-    let size = 0u64
     let stopped: Option<Error> = .None
     loop {
         let exit = child.wait_within(100_000_000) catch { std.sys.IoError { .. } => .None }
         let now = file_size(out)
         if now > req.limit { stopped = Option.Some(Error.TooLarge { limit: req.limit }) }
-        else if now > size && !wrote(now) { stopped = Option.Some(Error.Http { reason: "cancelled" }) }
-        size = now
+        else if !wrote(now) { stopped = Option.Some(Error.Http { reason: "cancelled" }) }
         if stopped.is_some() || exit.is_some() { break }
     }
     if stopped is .Some(error) {

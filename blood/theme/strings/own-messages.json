@@ -3,66 +3,132 @@
     "instanceTab.actions.toNewWindow": "Move Tab to New Window",
     "instanceTab.actions.toNextWindow": "Move Tab to Next Window",
     "missions.control.error.otherServer": "Missions run in the other CodeNomad. Open this project there to see them here.",
-    "missions.control.readOnly": "These Missions run in the other CodeNomad, which is closed. Open it to run or change them."
+    "missions.control.readOnly": "These Missions run in the other CodeNomad, which is closed. Open it to run or change them.",
+    "settings.speech.local.better": "Download a better model: {size}",
+    "settings.speech.local.failed": "The download failed.",
+    "settings.speech.local.languages": "Does not write Russian, Hebrew, Turkish or Nepali. For these, choose an online service.",
+    "settings.speech.local.name": "On this computer",
+    "settings.speech.local.remove": "Remove the model ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "de": {
     "instanceTab.actions.toNewWindow": "Tab in neues Fenster verschieben",
     "instanceTab.actions.toNextWindow": "Tab ins nächste Fenster verschieben",
     "missions.control.error.otherServer": "Missionen laufen im anderen CodeNomad. Öffne dieses Projekt dort, um sie hier zu sehen.",
-    "missions.control.readOnly": "Diese Missionen laufen im anderen CodeNomad, das geschlossen ist. Öffne es, um sie auszuführen oder zu ändern."
+    "missions.control.readOnly": "Diese Missionen laufen im anderen CodeNomad, das geschlossen ist. Öffne es, um sie auszuführen oder zu ändern.",
+    "settings.speech.local.better": "Besseres Modell herunterladen: {size}",
+    "settings.speech.local.failed": "Der Download ist fehlgeschlagen.",
+    "settings.speech.local.languages": "Schreibt kein Russisch, Hebräisch, Türkisch oder Nepalesisch. Wähle dafür einen Onlinedienst.",
+    "settings.speech.local.name": "Auf diesem Computer",
+    "settings.speech.local.remove": "Modell entfernen ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "es": {
     "instanceTab.actions.toNewWindow": "Mover la pestaña a una ventana nueva",
     "instanceTab.actions.toNextWindow": "Mover la pestaña a la ventana siguiente",
     "missions.control.error.otherServer": "Las misiones se ejecutan en el otro CodeNomad. Abre este proyecto allí para verlas aquí.",
-    "missions.control.readOnly": "Estas misiones se ejecutan en el otro CodeNomad, que está cerrado. Ábrelo para ejecutarlas o cambiarlas."
+    "missions.control.readOnly": "Estas misiones se ejecutan en el otro CodeNomad, que está cerrado. Ábrelo para ejecutarlas o cambiarlas.",
+    "settings.speech.local.better": "Descargar un modelo mejor: {size}",
+    "settings.speech.local.failed": "La descarga ha fallado.",
+    "settings.speech.local.languages": "No escribe ruso, hebreo, turco ni nepalí. Para estos idiomas, elige un servicio en línea.",
+    "settings.speech.local.name": "En este equipo",
+    "settings.speech.local.remove": "Quitar el modelo ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "fr": {
     "instanceTab.actions.toNewWindow": "Déplacer l’onglet dans une nouvelle fenêtre",
     "instanceTab.actions.toNextWindow": "Déplacer l’onglet dans la fenêtre suivante",
     "missions.control.error.otherServer": "Les missions tournent dans l'autre CodeNomad. Ouvrez-y ce projet pour les voir ici.",
-    "missions.control.readOnly": "Ces missions tournent dans l'autre CodeNomad, qui est fermé. Ouvrez-le pour les lancer ou les modifier."
+    "missions.control.readOnly": "Ces missions tournent dans l'autre CodeNomad, qui est fermé. Ouvrez-le pour les lancer ou les modifier.",
+    "settings.speech.local.better": "Télécharger un meilleur modèle : {size}",
+    "settings.speech.local.failed": "Le téléchargement a échoué.",
+    "settings.speech.local.languages": "N’écrit pas le russe, l’hébreu, le turc ni le népalais. Pour ces langues, choisissez un service en ligne.",
+    "settings.speech.local.name": "Sur cet ordinateur",
+    "settings.speech.local.remove": "Supprimer le modèle ({size})",
+    "settings.speech.local.size": "{n} Mo"
   },
   "he": {
     "instanceTab.actions.toNewWindow": "העברת הכרטיסייה לחלון חדש",
     "instanceTab.actions.toNextWindow": "העברת הכרטיסייה לחלון הבא",
     "missions.control.error.otherServer": "המשימות פועלות ב-CodeNomad האחר. פתחו בו את הפרויקט הזה כדי לראות אותן כאן.",
-    "missions.control.readOnly": "המשימות האלה פועלות ב-CodeNomad האחר, שסגור כעת. פתחו אותו כדי להפעיל או לשנות אותן."
+    "missions.control.readOnly": "המשימות האלה פועלות ב-CodeNomad האחר, שסגור כעת. פתחו אותו כדי להפעיל או לשנות אותן.",
+    "settings.speech.local.better": "הורדת מודל טוב יותר: {size}",
+    "settings.speech.local.failed": "ההורדה נכשלה.",
+    "settings.speech.local.languages": "לא כותב רוסית, עברית, טורקית או נפאלית. לשפות אלה יש לבחור שירות מקוון.",
+    "settings.speech.local.name": "במחשב הזה",
+    "settings.speech.local.remove": "הסרת המודל ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "ja": {
     "instanceTab.actions.toNewWindow": "タブを新しいウィンドウに移動",
     "instanceTab.actions.toNextWindow": "タブを次のウィンドウに移動",
     "missions.control.error.otherServer": "ミッションはもう一方の CodeNomad で実行されています。そちらでこのプロジェクトを開くと、ここに表示されます。",
-    "missions.control.readOnly": "これらのミッションは、現在閉じているもう一方の CodeNomad で実行されます。実行や変更をするには、そちらを開いてください。"
+    "missions.control.readOnly": "これらのミッションは、現在閉じているもう一方の CodeNomad で実行されます。実行や変更をするには、そちらを開いてください。",
+    "settings.speech.local.better": "より高精度なモデルをダウンロード: {size}",
+    "settings.speech.local.failed": "ダウンロードに失敗しました。",
+    "settings.speech.local.languages": "ロシア語、ヘブライ語、トルコ語、ネパール語は書き起こせません。これらの言語にはオンラインサービスを選択してください。",
+    "settings.speech.local.name": "このコンピューター",
+    "settings.speech.local.remove": "モデルを削除 ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "ne": {
     "instanceTab.actions.toNewWindow": "ट्याबलाई नयाँ विन्डोमा सार्नुहोस्",
     "instanceTab.actions.toNextWindow": "ट्याबलाई अर्को विन्डोमा सार्नुहोस्",
     "missions.control.error.otherServer": "मिसनहरू अर्को CodeNomad मा चल्छन्। यहाँ हेर्न त्यहाँ यो परियोजना खोल्नुहोस्।",
-    "missions.control.readOnly": "यी मिसनहरू अर्को CodeNomad मा चल्छन्, जुन बन्द छ। चलाउन वा बदल्न त्यसलाई खोल्नुहोस्।"
+    "missions.control.readOnly": "यी मिसनहरू अर्को CodeNomad मा चल्छन्, जुन बन्द छ। चलाउन वा बदल्न त्यसलाई खोल्नुहोस्।",
+    "settings.speech.local.better": "अझ राम्रो मोडेल डाउनलोड गर्नुहोस्: {size}",
+    "settings.speech.local.failed": "डाउनलोड असफल भयो।",
+    "settings.speech.local.languages": "रुसी, हिब्रू, टर्की र नेपाली लेख्दैन। यी भाषाका लागि अनलाइन सेवा छान्नुहोस्।",
+    "settings.speech.local.name": "यही कम्प्युटरमा",
+    "settings.speech.local.remove": "मोडेल हटाउनुहोस् ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "pt-BR": {
     "instanceTab.actions.toNewWindow": "Mover a aba para uma nova janela",
     "instanceTab.actions.toNextWindow": "Mover a aba para a próxima janela",
     "missions.control.error.otherServer": "As missões são executadas no outro CodeNomad. Abra este projeto lá para vê-las aqui.",
-    "missions.control.readOnly": "Estas missões são executadas no outro CodeNomad, que está fechado. Abra-o para executá-las ou alterá-las."
+    "missions.control.readOnly": "Estas missões são executadas no outro CodeNomad, que está fechado. Abra-o para executá-las ou alterá-las.",
+    "settings.speech.local.better": "Baixar um modelo melhor: {size}",
+    "settings.speech.local.failed": "O download falhou.",
+    "settings.speech.local.languages": "Não escreve russo, hebraico, turco nem nepalês. Para esses idiomas, escolha um serviço online.",
+    "settings.speech.local.name": "Neste computador",
+    "settings.speech.local.remove": "Remover o modelo ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "ru": {
     "instanceTab.actions.toNewWindow": "Переместить вкладку в новое окно",
     "instanceTab.actions.toNextWindow": "Переместить вкладку в следующее окно",
     "missions.control.error.otherServer": "Миссии выполняются в другом CodeNomad. Откройте в нём этот проект, чтобы видеть их здесь.",
-    "missions.control.readOnly": "Эти миссии выполняются в другом CodeNomad, который закрыт. Откройте его, чтобы запускать или изменять их."
+    "missions.control.readOnly": "Эти миссии выполняются в другом CodeNomad, который закрыт. Откройте его, чтобы запускать или изменять их.",
+    "settings.speech.local.better": "Скачать модель получше: {size}",
+    "settings.speech.local.failed": "Не удалось скачать.",
+    "settings.speech.local.languages": "Не записывает русский, иврит, турецкий и непальский. Для этих языков выберите онлайн-сервис.",
+    "settings.speech.local.name": "На этом компьютере",
+    "settings.speech.local.remove": "Удалить модель ({size})",
+    "settings.speech.local.size": "{n} МБ"
   },
   "tr": {
     "instanceTab.actions.toNewWindow": "Sekmeyi yeni pencereye taşı",
     "instanceTab.actions.toNextWindow": "Sekmeyi sonraki pencereye taşı",
     "missions.control.error.otherServer": "Görevler diğer CodeNomad uygulamasında çalışıyor. Burada görmek için bu projeyi orada açın.",
-    "missions.control.readOnly": "Bu görevler, şu anda kapalı olan diğer CodeNomad uygulamasında çalışıyor. Çalıştırmak veya değiştirmek için onu açın."
+    "missions.control.readOnly": "Bu görevler, şu anda kapalı olan diğer CodeNomad uygulamasında çalışıyor. Çalıştırmak veya değiştirmek için onu açın.",
+    "settings.speech.local.better": "Daha iyi bir model indir: {size}",
+    "settings.speech.local.failed": "İndirme başarısız oldu.",
+    "settings.speech.local.languages": "Rusça, İbranice, Türkçe ve Nepalce yazmaz. Bu diller için çevrimiçi bir hizmet seçin.",
+    "settings.speech.local.name": "Bu bilgisayarda",
+    "settings.speech.local.remove": "Modeli kaldır ({size})",
+    "settings.speech.local.size": "{n} MB"
   },
   "zh-Hans": {
     "instanceTab.actions.toNewWindow": "将标签页移至新窗口",
     "instanceTab.actions.toNextWindow": "将标签页移至下一个窗口",
     "missions.control.error.otherServer": "任务在另一个 CodeNomad 中运行。在那里打开此项目即可在此处查看。",
-    "missions.control.readOnly": "这些任务在另一个 CodeNomad 中运行，而它已关闭。请打开它来运行或更改这些任务。"
+    "missions.control.readOnly": "这些任务在另一个 CodeNomad 中运行，而它已关闭。请打开它来运行或更改这些任务。",
+    "settings.speech.local.better": "下载更好的模型：{size}",
+    "settings.speech.local.failed": "下载失败。",
+    "settings.speech.local.languages": "无法转写俄语、希伯来语、土耳其语和尼泊尔语。这些语言请选择在线服务。",
+    "settings.speech.local.name": "在这台电脑上",
+    "settings.speech.local.remove": "移除模型（{size}）",
+    "settings.speech.local.size": "{n} MB"
   }
 }

@@ -40,10 +40,32 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         s.draw_aloud(cx, mut v)
         notice(s, slot, t, mut v)
         parts(slot.draft, t, s.width(), mut v)
+        heard(s, t, mut v)
         v.col("slot", ui.Box {}) { mut v => field(s, slot.draft.shell, cx, mut v) }
         bar(s, cx, p, mut v)
     }
 }
+
+/// The latest words of a dictation, on one line: its start gives way.
+priv fn heard(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    if !s.ear.busy() || s.ear.words.is_empty() { return }
+    v.row("heard", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v => cn.theme.cut_label(mut v, "words", tail(s.ear.words, (s.width() / 7.0).to_u64()), .Small, t.c.text_secondary) }
+}
+
+/// The end of `text` in `room` Latin letters; the others count double.
+fn tail(text: str, room: u64) -> str {
+    let wide = 0u64
+    for c in text.chars() { wide += columns(c) }
+    if wide <= room { return text.clone() }
+    let out = "…"
+    for c in text.chars() {
+        if wide < room { out.push_char(c) }
+        wide -= columns(c)
+    }
+    out
+}
+
+fn columns(c: u32) -> u64 { if c < 0x2e80 { 1 } else { 2 } }
 
 /// The text, up to 60 % of the window, and the keys it leaves to the prompt.
 priv fn field(s: State, shell: bool, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -52,6 +74,9 @@ priv fn field(s: State, shell: bool, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let most = std.f32.max(std.f32.floor((s.room.y + s.room.h) * 0.6), MIN_H)
     let look = cn.theme.AreaLook { role: .Body, min_h: MIN_H + 2.0, max_h: most + 2.0, warning: shell, edges: !listing }
     cn.theme.text_area(mut v, t, "input", t.tr("rune.prompt"), t.tr(if shell { "promptInput.placeholder.shell" } else { "promptInput.placeholder.default" }), s.field, look, { move change => .Typing { change } })
+    if s.ear.keyed {
+        v.on_input_masked(ui.InputMask.of(.KeyUp).with(.Blur)) { (move _ev: ui.InputEvent) -> ui.Reply<Msg> => .Send(.Ear { msg: .Released }) }
+    }
     if listing {
         for key in [ui.KeyIn.Up, .Down, .Enter, .Tab, .Escape] { v.on_key(key, ui.Mods {}, .List { key }) }
         v.on_key(.Enter, ui.Mods { shift: true }, .List { key: .Enter, shift: true })
@@ -251,6 +276,15 @@ priv fn plain(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, ink:
     v.stack(key, ui.Box { w: .Fixed(t.target(cn.theme.CONTROL_H)), h: .Fill, style: st }) { mut v =>
         if off { v.describe(ui.DISABLED, "") } else if key == "more" { v.on_click(.OpenMore { at: v.scope_id() }) } else { v.on_click(move msg) }
         v.describe_label(name)
+        if key == "mic" && !off {
+            v.on_drag { e =>
+                match e.kind {
+                    .Start => .Some(.Ear { msg: .Down })
+                    .End | .Cancel => .Some(.Ear { msg: .Up })
+                    .Move => .None
+                }
+            }
+        }
         v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => cn.theme.icon(mut v, "icon", glyph, 15.0, ink ?? t.c.text_primary) }
         cn.theme.tip(mut v, t, name)
     }

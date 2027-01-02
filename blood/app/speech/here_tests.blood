@@ -1,0 +1,10 @@
+namespace cn.app.speech
+
+test "the newest whole line is all the words so far, and half a line waits" {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(std.bytes.of_str("\"Bon\"\n\"Bonjour \\\"toi\\\"\"\n\"Bonj"))
+    assert newest(mut b) == .Some("Bonjour \"toi\"")
+    assert newest(mut b) is .None
+    b.push_bytes(std.bytes.of_str("our, oui\"\n"))
+    assert newest(mut b) == .Some("Bonjour, oui") && b.len() == 0
+}

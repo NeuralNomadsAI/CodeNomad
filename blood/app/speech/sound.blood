@@ -23,6 +23,17 @@ pub struct Switch {
     answers: std.sync.Mutex<Vec<(u64, str, str)>>
 }
 
+/// This application's window in front, else 0. Known on Windows only.
+fn front() -> u64 needs { cn.host.desktop.DesktopSys } { if std.os.target() is .Windows { cn.host.win32.front_window() } else { 0 } }
+
+/// What becomes of recording `id`, begun while `window` was in front. Going to another one drops it, and so does a job
+/// that was left, even if nothing told the microphone.
+fn Switch.control(s: Switch, id: u64, window: u64) -> cn.host.audio.Control needs { cn.host.desktop.DesktopSys, std.tasks.Tasks } {
+    if s.kept.load(.Acquire) == id { .Finish }
+    else if s.ended.load(.Acquire) == id || std.tasks.scope_cancelled() || front() != window { .Cancel }
+    else { .Record }
+}
+
 /// The answers waiting for this call. Those of a call that is over go.
 fn Switch.take_answers(s: Switch, id: u64) -> Vec<(str, str)> {
     s.answers.with { mut all =>
@@ -121,7 +132,7 @@ pub layer Mic.Host(move switch: std.sync.Shared<Switch>): Mic needs { Device, st
 
 /// The sound the Voice page and spoken replies need.
 pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>): cn.app.settings.speech.Audio
-    needs { Device, cn.host.system_voice.VoiceSys, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    needs { Device, cn.host.Processor, cn.host.desktop.DesktopSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.tasks.Tasks } {
     // A recording is asked for, then taken, by the same worker.
     let rate: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let max: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -130,10 +141,14 @@ pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>
     fn devices() -> cn.app.settings.speech.Devices {
         let microphone = Device.microphone()
         let playback = Device.speaker()
+        let found = cn.app.settings.speech.find_model()
         cn.app.settings.speech.Devices {
             microphone, playback
             live: microphone && playback
             system_voice: cn.host.system_voice.available()
+            local: writer() is .Some(_)
+            model: found is .Some(_)
+            borrowed: found is .Some((_, true))
         }
     }
     fn record(id: u64, rate_wanted: u64, max_wanted: u64) fails { cn.app.settings.speech.CaptureError } {
@@ -142,13 +157,8 @@ pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>
         max.store(max_wanted, .Release)
     }
     fn take(id: u64) -> Option<cn.app.settings.speech.Clip> fails { cn.app.settings.speech.CaptureError } {
-        let taken = Device.record(rate.load(.Acquire).to_u32(), max.load(.Acquire), { _ =>
-            // A job that was left closes the microphone even if nothing told it to.
-            if std.tasks.scope_cancelled() { return .Cancel }
-            switch.with { s =>
-                if s.ended.load(.Acquire) == id { .Cancel } else if s.kept.load(.Acquire) == id { .Finish } else { .Record }
-            }
-        })
+        let window = front()
+        let taken = Device.record(rate.load(.Acquire).to_u32(), max.load(.Acquire), { _ => switch.with { s => s.control(id, window) } })
         match move taken {
             .Ok(r) => .Some(cn.app.settings.speech.Clip { mime: "audio/wav", bytes: wav(r.pcm.view_of(), r.rate.to_u64()) })
             .Err(.Cancelled) => .None
@@ -156,6 +166,22 @@ pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>
             .Err(.Failed) => fail .Failed
         }
     }
+    fn dictate(id: u64, heard: |str| -> ()) -> Option<str> fails { cn.app.settings.speech.CaptureError } {
+        let window = front()
+        let (program, detector) = writer() ?? fail .Failed
+        let (model, _) = cn.app.settings.speech.find_model() ?? fail .Failed
+        write_down(program, model, detector, heard, { => switch.with { s => s.control(id, window) } })?
+    }
+    fn fetch_model(wrote: |u64| -> ()) -> bool {
+        let dir = cn.app.settings.speech.model_dir() ?? return false
+        provide { cn.updater.Http.Curl(cn.updater.curl_program(), cn.updater.temp_root()) } {
+            cn.app.settings.speech.fetch_model(dir) { n =>
+                wrote(n)
+                !std.tasks.scope_cancelled()
+            }
+        }
+    }
+    fn drop_model() { if cn.app.settings.speech.model_dir() is .Some(dir) { cn.app.settings.speech.drop_model(dir) } }
     fn finish(id: u64, keep: bool) {
         switch.with { s => if keep { s.kept.store(id, .Release) } else { s.ended.store(id, .Release) } }
     }

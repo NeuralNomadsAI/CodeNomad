@@ -1,0 +1,12 @@
+/// `codenomad-dictation <model> <voice detector>`: sound comes in, words go out, as `ears.dictation` says.
+namespace cn.dictation
+
+/// More gain little, and the window keeps its own.
+const THREADS: u64 = 4
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Threads } {
+    let a = std.os.args()
+    if a.len() != 2 { return 2 }
+    provide { std.tasks.PoolTasks, ears.card.Cards.No } { ears.dictation.serve(a[0], a[1], "", THREADS) }
+    1
+}

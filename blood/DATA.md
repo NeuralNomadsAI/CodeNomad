@@ -161,7 +161,7 @@ The Blood application writes none of these. What it copies at its first start is
 | `<app>/paired-device.json` | JSON: secret of a remote server this computer paired with | Same name | The pairing: pair again |
 | `<app>/.rune-host.json` and `.lock` | JSON: the server the application started | None: read from `runtime.json` | Nothing |
 | `profile-selection/choices.json` in the roaming folder | JSON: profile of the next start | Same name | The chosen profile |
-| `device-speech/choice.json`, `choices.lock`, `read-with-system`, `ready.json` and models | JSON and files: speech on this device | Same names; models are downloaded again | The downloaded model |
+| `device-speech/choice.json`, `choices.lock`, `read-with-system`, `ready.json` and models | JSON and files: speech on this device | Same names; the Rust application's Parakeet model is read where it is, never written | The downloaded model |
 | `voice-conversation-engines.json` | JSON: conversation engine by server | Same name | The choice |
 | `client-state.json` of older applications | JSON: tabs and drafts of 1.x | Not read | Nothing the Rust application has not imported |
 | WebView profiles in `EBWebView` | Chromium folders: cookies of previews | Own folders | Sign-ins made in previews |

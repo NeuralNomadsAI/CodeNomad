@@ -1,4 +1,4 @@
-# Builds out\windows: codenomad.exe (the application, which holds its server), the program its logon task starts and every library they load
+# Builds out\windows: codenomad.exe (the application, which holds its server), the programs its logon task and dictation start and every library they load
 # that Windows does not have, so that the folder runs on another PC. Needs `blood` and `clang` on PATH,
 # and Visual Studio's C++ redistributable files when a program loads them.
 # CODENOMAD_UPDATER_PUBKEY pins the release key; without it the build never installs an update.
@@ -30,6 +30,13 @@ try {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     blood --no-color build cn.login.main -o "$out\codenomad-login-launcher.exe"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    # See dictation\package.blood.
+    $cpu, $env:BLOOD_CPU = $env:BLOOD_CPU, 'x86-64-v3'
+    blood --no-color build cn.dictation.main --release -o "$out\codenomad-dictation.exe"
+    $env:BLOOD_CPU = $cpu
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    Copy-Item dictation\NOTICE.txt "$out\codenomad-dictation.txt"
+    Copy-Item dictation\silero_vad.onnx.gz "$out\codenomad-dictation.onnx.gz"
 } finally {
     Set-Content $pin $unpinned -NoNewline
 }

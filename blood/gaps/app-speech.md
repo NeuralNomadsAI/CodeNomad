@@ -1,5 +1,9 @@
 # app/speech
-- Hex and system dictation are not ported: the Voice page shows them unavailable. Windows voice typing (`cn.host.desktop`) waits for its place in the composer's microphone.
+- Dictation on this computer (`dictation/`, `ears` in our fork) is offered on Windows and Linux with AVX2 only: a Mac's program is not built, and `cn.host.runs_v3` says no there. Blood's `std.cpu` has no AVX2 test (issue wanted). Its model writes 14 languages: no Russian, Hebrew, Turkish or Nepali, which the page says to those who read them.
+- It takes the place of Hex in `choice.json`: the other desktop applications then use Hex if it is installed. It does not read the model Hex downloaded: Cohere's is half the size, opens with half the memory and is as accurate.
+- Direct's talk can't use it yet, only the server's transcription.
+- `docs/help` describes Hex, not `On this computer`: to change in the ten languages (`voice.md`) when this application replaces the Rust one.
+- System dictation is not ported. Windows voice typing (`cn.host.desktop`) waits for its place in the composer's microphone.
 - A device voice being synthesized cannot be cancelled; its answer is dropped (30 s at most).
 - `cn.host.audio` has no echo cancellation, so the microphone is deaf while the application plays: speech cannot interrupt a reading.
 - MP3 plays on Windows only and Opus and AAC nowhere: the server is asked for WAV there, as in Rust.

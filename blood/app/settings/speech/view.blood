@@ -85,6 +85,8 @@ priv fn dictation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if s.device.read_failed && !s.device.must_choose() {
         failure(t, "unread", "settings.speech.device.readFailed", "settings.speech.device.retry", !s.device.reading, .RereadDevice, mut v)
     }
+    local(s, t, mut v)
+    if s.speaks_past_local(t.catalogue.locale) { cn.theme.note(mut v, t, "languages", t.tr("settings.speech.local.languages"), .Neutral, .Inline) { mut _v => () } }
     if s.save_failed == .Some(.Dictation) { note(t, "save-error", "settings.speech.save.error", mut v) }
     if s.device.save_failed { note(t, "device-error", "settings.speech.device.failed", mut v) }
     if s.input_result is .Some(words) {
@@ -100,6 +102,26 @@ priv fn dictation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         let on = cx.pref_bool("showPromptVoiceInput", true)
         let look = cn.theme.ChoiceLook { text: false, disabled: !cx.prefs.is_object() }
         cn.theme.switch(mut v, t, "switch", t.tr(title), on, look, .SetVoiceInput { on: !on })
+    }
+}
+
+/// The local model: what of it is here and what can be done about it.
+priv fn local(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let d: view Device = s.device
+    if d.fetched is .Some(done) {
+        v.row("model", ui.Box { align: .Center, gap: cn.theme.SPACE_SM }) { mut v =>
+            let text = t.fill("settings.speech.device.downloading", [("done", megabytes(t, done)), ("total", megabytes(t, MODEL_BYTES))])
+            v.col("bar", ui.Box {}) { mut v => cn.theme.progress(mut v, t, "done", text, done.to_f32() / MODEL_BYTES.to_f32(), t.c.accent) }
+            v.text_box("text", text, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) }))
+            button(t, "stop", "alertDialog.actions.cancel", true, .StopFetch, mut v)
+        }
+    } else if d.fetch_failed {
+        failure(t, "model", "settings.speech.local.failed", "settings.voice.retry", true, .Fetch, mut v)
+    } else if d.audio.local && d.loaded && ((d.audio.model && !d.audio.borrowed) || s.shown_engine() == .Hex) {
+        let (word, msg): (str, Msg) = if d.audio.borrowed { ("settings.speech.local.better", .Fetch) } else if d.audio.model { ("settings.speech.local.remove", .DropModel) } else { ("settings.speech.device.download", .Fetch) }
+        v.row("model", ui.Box { justify: .End }) { mut v =>
+            cn.theme.button(mut v, t, "action", t.fill(word, [("size", megabytes(t, MODEL_BYTES))]), cn.theme.ButtonLook { size: .Small, disabled: d.busy() }, msg)
+        }
     }
 }
 
