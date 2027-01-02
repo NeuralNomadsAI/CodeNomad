@@ -4,7 +4,7 @@ Package {
     entry: "cn.android"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi {
-        symbols: ["blood_android_*", "JNI_OnLoad", "cn_android_workers", "cna_*", "cnh_*", "cw_*", "cnp_*", "blood_ui_*"]
+        symbols: ["blood_android_*", "JNI_OnLoad", "cn_android_workers", "cna_*", "cnh_*", "cw_*", "blood_ui_*"]
         // Android links only `common`: the other sections of every dependency are left out.
         common: Link {
             c_sources: [
@@ -16,13 +16,12 @@ Package {
                 "native/workers.c",
                 "native/missing.c",
                 "native/translated.c",
-                // cn.host's and cn.app's POSIX code, as Linux builds it.
+                // cn.host's POSIX code, as Linux builds it.
                 "gen/audio.c",
                 "gen/toast.c",
                 "gen/install.c",
                 "gen/speech.c",
                 "gen/look.c",
-                "gen/hwnd_posix.c",
             ]
             include_dirs: ["gen"]
             c_flags: ["-std=c23", "-DBLOOD_ANDROID_VIEW", "-D_GNU_SOURCE"]

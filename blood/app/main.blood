@@ -252,7 +252,7 @@ priv fn window(bus: cn.app.Bus, owner: cn.host.second_launch.Owner, address: Opt
         a.cx.focused = focused
         let front = a.wins[0].id
         bus.host.store(r.window_handle(front), .Release)
-        let system = cn.app.platform.desktop.Windowing.handle(r.window_handle(front))
+        let system = cn.app.platform.desktop.system_window(r.window_handle(front))
         bus.window.store(system, .Release)
         if first {
             first = false
@@ -308,7 +308,7 @@ priv fn window(bus: cn.app.Bus, owner: cn.host.second_launch.Owner, address: Opt
                     slot.sh.set_visible(true)
                 }
                 if cn.app.platform.desktop.own_caption() && (slot.id == cn.app.direct.WINDOW || a.win_at(slot.id) is .Some(_)) {
-                    let window = cn.app.platform.desktop.Windowing.handle(handle)
+                    let window = cn.app.platform.desktop.system_window(handle)
                     let covered = a.win_at(slot.id) is .Some(w) && !a.wins[w].popups.is_empty()
                     cn.app.platform.desktop.set_caption(window, slot.session.scene, covered)
                     if a.caption is .Some((win, ask)) && win == slot.id {
@@ -403,7 +403,7 @@ priv fn follow(mut w: cn.app.Win, host: u64, info: ui.WindowInfo) needs { cn.web
 /// Where a tab of the window `from` was dropped: another window, else 0 and where a new one opens, under the pointer.
 priv fn drop_of(a: cn.app.App, from: u64, host: |u64| -> u64) -> (u64, Option<cn.webview.Standing>) needs { cn.host.window.WindowSys, cn.webview.Places, cn.app.platform.desktop.Windowing } {
     let (x, y, under) = cn.host.window.pointed() ?? return (0, .None)
-    for w in a.wins { if w.id != from && w.is_main() && under != 0 && cn.app.platform.desktop.Windowing.handle(host(w.id)) == under { return (w.id, .None) } }
+    for w in a.wins { if w.id != from && w.is_main() && under != 0 && cn.app.platform.desktop.system_window(host(w.id)) == under { return (w.id, .None) } }
     let s = cn.webview.standing(host(from)) ?? return (0, .None)
     (0, .Some(cn.webview.Standing { x: x - 120, y: y - 20, maximized: false, ..s }))
 }

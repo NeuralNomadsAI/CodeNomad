@@ -8,7 +8,7 @@ Copy-Item "$ui\android\host\*.h", "$ui\android\host\*.inc" "$PSScriptRoot\gen\ho
 foreach ($f in 'native_activity', 'vulkan_android', 'vulkan_text_android', 'text_android', 'text_atlas_android') { Copy-Item "$ui\android\host\$f.c" "$PSScriptRoot\gen\host\" }
 Copy-Item "$ui\ui_host_abi.h", "$ui\ui_host_abi_gen.h", "$ui\ui_clips.h", "$ui\ui_icons.h", "$ui\ui_ime.h" $PSScriptRoot
 Copy-Item "$ui\mac\ui_types.h" "$PSScriptRoot\mac\"
-Copy-Item "$PSScriptRoot\..\..\host\native\*.c", "$PSScriptRoot\..\..\host\native\*.h", "$PSScriptRoot\..\..\app\platform\desktop\hwnd_posix.c" "$PSScriptRoot\gen\" -ErrorAction SilentlyContinue
+Copy-Item "$PSScriptRoot\..\..\host\native\*.c" "$PSScriptRoot\gen\" -ErrorAction SilentlyContinue
 while (Test-Path R:\cn-blood\quiet.txt) { Start-Sleep 5 }
 . "$PSScriptRoot\..\..\tools\fork-env.ps1"
 Remove-Item Env:BLOOD_CC, Env:BLOOD_CPU -ErrorAction SilentlyContinue

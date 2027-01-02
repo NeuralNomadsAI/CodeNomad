@@ -7,10 +7,8 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // No console window behind the application.
     ffi: Ffi {
-        symbols: ["blood_ui_post_event", "cnp_*"]
-        windows: Link { c_sources: ["platform/desktop/hwnd_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
-        linux: Link { c_sources: ["platform/desktop/hwnd_posix.c"] }
-        macos: Link { c_sources: ["platform/desktop/hwnd_posix.c"] }
+        symbols: ["blood_ui_post_event", "blood_win_hwnd_for_host"]
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [
         Dep { name: "cn.client", source: .Path { path: "../client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }

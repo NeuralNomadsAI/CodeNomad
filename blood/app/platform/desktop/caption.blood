@@ -3,7 +3,13 @@
 namespace cn.app.platform.desktop
 
 /// The system window behind a `ui` window.
-pub shareable extern service Windowing { fn handle(host: u64) -> u64 = "cnp_window_handle" }
+pub shareable extern service Windowing {
+    @target(os: "windows")
+    fn of(host: u64) -> u64 = "blood_win_hwnd_for_host"
+}
+
+/// 0 outside Windows, where the application has no caption of its own.
+pub fn system_window(host: u64) -> u64 needs { Windowing } { if std.os.target() is .Windows { Windowing.of(host) } else { 0 } }
 
 pub fn own_caption() -> bool { std.os.windows() }
 
