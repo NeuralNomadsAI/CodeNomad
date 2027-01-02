@@ -17,6 +17,8 @@ priv struct Entry {
     /// Queued for a background read, or not before then after a failure.
     queued: bool = false
     retry_at: u64 = 0
+    /// Read again because a folder was not in it: no other unknown folder has it read again while it is current.
+    settled: bool = false
 }
 
 priv struct Cache {
@@ -102,6 +104,25 @@ pub fn Inventory.current(i: Inventory, id: str) -> Option<Snapshot> needs { cn.s
     })
     if found is .Some(.Git(catalogue)) && !catalogue.root_live() { return .None }
     found
+}
+
+/// Whether a folder missing from the current catalogue is known to be elsewhere. Asked before `current`.
+fn Inventory.settled(i: Inventory, id: str) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    i.cache.with({ mut c =>
+        if c.entries.lookup(id) is .Some(e) { e.settled && !e.expired && !e.required && now < e.at + MAX_AGE_NS } else { false }
+    })
+}
+
+/// The catalogue was read again for a folder it did not hold.
+fn Inventory.settle(i: Inventory, id: str) {
+    i.cache.with({ mut c =>
+        if c.entries.lookup(id) is .Some(entry) {
+            let next = entry.clone()
+            next.settled = true
+            c.entries.insert(id.clone(), move next)
+        }
+    })
 }
 
 /// What was last read of `id`, however old.

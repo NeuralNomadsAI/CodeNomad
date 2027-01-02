@@ -23,6 +23,15 @@ fn fresh_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
     found
 }
 
+/// `fresh_of` for a folder the kept catalogue does not hold: it may predate the checkout. Once for all such folders, as
+/// each open project is asked about the folders of the others.
+priv fn again_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    let found = fresh_of(app, id, opened)?
+    app.worktrees.settle(id)
+    found
+}
+
 priv fn alike(a: Snapshot, b: Snapshot) -> bool {
     match (a, b) {
         (.Git(x), .Git(y)) => x.project == y.project && x.json() == y.json(),
@@ -222,12 +231,13 @@ priv fn checkout_of(app: cn.server.App, id: str, directory: str, strict: bool, l
     let .Some(resolved) = cn.server.fs_util.canonical_or_ancestor(directory) else { fail unverified() }
     if !cn.server.fs_util.admits_canonical(scope, root, resolved) { return .None }
 
+    let settled = app.worktrees.settled(id)
     let current = if last { app.worktrees.shown(id) } else { app.worktrees.current(id) }
     if last && current is .Some(.Git(catalogue)) && !catalogue.root_live() { current = .None }
     let cached = current.is_some()
     let snapshot = match current { .Some(snapshot) => snapshot.clone(), .None => fresh_of(app, id, opened)? }
     for attempt in 0..2 {
-        let held = if attempt == 0 { snapshot.clone() } else { fresh_of(app, id, opened)? }
+        let held = if attempt == 0 { snapshot.clone() } else { again_of(app, id, opened)? }
         match held {
             .Git(catalogue) => {
                 if catalogue.deepest(resolved) is .Some(i) {
@@ -237,8 +247,7 @@ priv fn checkout_of(app: cn.server.App, id: str, directory: str, strict: bool, l
             .NotGit => return plain_owner(app.git, root, resolved, target.is_some(), strict)?,
             .Unreadable | .MissingGit => fail unverified(),
         }
-        // A kept catalogue may predate the checkout: one fresh read settles it.
-        if !cached { break }
+        if !cached || settled { break }
     }
     .None
 }
@@ -315,9 +324,10 @@ pub fn owns_each(app: cn.server.App, id: str, directories: [str]) -> Vec<bool>
     }
     for attempt in 0..2 {
         if asked.is_empty() { break }
+        let settled = app.worktrees.settled(id)
         let current: Option<Snapshot> = if attempt == 0 { app.worktrees.current(id) } else { .None }
         let cached = current.is_some()
-        let snapshot = match current { .Some(snapshot) => snapshot, .None => fresh_of(app, id, opened)? }
+        let snapshot = match current { .Some(snapshot) => snapshot, .None => if attempt == 0 { fresh_of(app, id, opened)? } else { again_of(app, id, opened)? } }
         let .Git(catalogue) = snapshot else {
             if snapshot is .NotGit && canonical(root) && outside_git(app.git, root) { break }
             fail unverified()
@@ -335,8 +345,7 @@ pub fn owns_each(app: cn.server.App, id: str, directories: [str]) -> Vec<bool>
             }
             asked = left
         }
-        // A kept catalogue may predate the checkout: one fresh read settles it.
-        if !cached { break }
+        if !cached || settled { break }
     }
     owned
 }
@@ -351,11 +360,12 @@ pub fn owns(app: cn.server.App, id: str, directory: str) -> Option<Proof>
     if opened.service == directory { return opened_proof(root, directory)? }
     let .Some(real) = standing(scope, root, directory)? else { return .None }
 
+    let settled = app.worktrees.settled(id)
     let current = app.worktrees.current(id)
     let cached = current.is_some()
     for attempt in 0..2 {
         let serial = app.worktrees.serial()
-        let snapshot = if attempt == 0 && cached { current.clone() ?? .Unreadable } else { fresh_of(app, id, opened)? }
+        let snapshot = if attempt > 0 { again_of(app, id, opened)? } else if cached { current.clone() ?? .Unreadable } else { fresh_of(app, id, opened)? }
         match snapshot {
             .Git(catalogue) => {
                 if catalogue.exact(real) is .Some(i) && catalogue.index("root") is .Some(at) {
@@ -371,7 +381,7 @@ pub fn owns(app: cn.server.App, id: str, directory: str) -> Option<Proof>
             }
             .Unreadable | .MissingGit => fail unverified(),
         }
-        if !cached { break }
+        if !cached || settled { break }
     }
     .None
 }

@@ -34,6 +34,11 @@ priv fn asked(app: cn.server.App, id: str, here: str, rows: str, base: str, fold
         "$exact ${plain_subfolder(app, id, folder)} $talks $read $row $inside"
     }
 }
+/// When the list of "w" was last read.
+priv fn read_at(app: cn.server.App) -> u64 {
+    app.worktrees.cache.with({ mut c => if c.entries.lookup("w") is .Some(e) { e.at } else { 0 } })
+}
+
 test "ownership admits checkouts and the folders in them, never a foreign or nested repository" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         let t = std.r#test.TempDir.with_prefix("cn-own")?
@@ -71,6 +76,21 @@ test "ownership admits checkouts and the folders in them, never a foreign or nes
             assert app.worktrees.current("w") is .None && app.worktrees.due.recv_timeout(1_000_000_000) is .Ok("w")
             app.worktrees.invalidate(true)
             assert event_owner(app, "w", nested)? is .Some(_) && app.worktrees.current("w") is .Some(_)
+        }
+
+        // Folders of other projects have the list read again once, until something changes.
+        provide { Fake(here, rows) } {
+            app.worktrees.invalidate(false)
+            assert owns(app, "w", nested)? is .Some(_)
+            let first = read_at(app)
+            assert owns(app, "w", foreign)? is .None
+            let second = read_at(app)
+            assert second > first
+            assert owns(app, "w", foreign)? is .None && owns_each(app, "w", [foreign.clone()])? == [false] && owns(app, "w", nested)? is .Some(_)
+            assert read_at(app) == second
+            app.worktrees.invalidate(false)
+            assert owns(app, "w", foreign)? is .None
+            assert read_at(app) > second && !app.worktrees.settled("w")
         }
 
         // A proof dies with the checkout's identity.
