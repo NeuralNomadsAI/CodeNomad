@@ -20,10 +20,10 @@ $pin = 'app\updates\key.blood'
 $unpinned = Get-Content $pin -Raw
 try {
     if ($key) { Set-Content $pin $unpinned.Replace('PUBLIC_KEY: str = ""', "PUBLIC_KEY: str = `"$key`"") -NoNewline }
-    foreach ($target in @('cn.desktop.main', 'codenomad'), @('cn.login.main', 'codenomad-login-launcher')) {
-        blood --no-color build $target[0] -o "$out\$($target[1]).exe"
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    }
+    & "$PSScriptRoot\desktop.ps1" build cn.desktop.main -o "$out\codenomad.exe"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    blood --no-color build cn.login.main -o "$out\codenomad-login-launcher.exe"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Set-Content $pin $unpinned -NoNewline
 }
