@@ -87,7 +87,7 @@ pub enum Job {
     Stop { directory: str, id: str }
 }
 
-pub fn visible(s: State) -> bool { !s.unsupported }
+pub fn visible(s: State) -> bool { !s.unsupported && (!s.rows.is_empty() || s.failed) }
 
 pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
