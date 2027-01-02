@@ -42,7 +42,7 @@ pub(super) fn hold_activity_order(s: &State, l: &Launcher) -> bool {
             || l.open_session_menu.is_some())
 }
 
-pub(super) fn has_deferred_activity_reorder(s: &State) -> bool {
+pub(in crate::shell::sidebar) fn has_deferred_activity_reorder(s: &State) -> bool {
     let cache = s.session_actions.projection_cache.borrow();
     let Some(cached) = cache.as_ref() else {
         return false;
