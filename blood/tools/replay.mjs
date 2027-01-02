@@ -303,8 +303,16 @@ const sides = [await makeSide('Rust', process.env.CN_RUST_SERVER, 'a'), await ma
 // A small local site, which previews, SideCars and saved servers may point at.
 const site = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(`<!doctype html><title>Site</title><p>${req.method} ${req.url}</p>`) }).listen(0, '127.0.0.1')
 await new Promise((done) => site.once('listening', done))
+// The model of try.ps1 beside the dead one of run.ps1, for the conversations which ask for it: nothing leaves the PC.
+const portFile = join(root, 'model.port')
+const model = spawn(process.execPath, [join(import.meta.dirname, 'try-model.mjs'), portFile], { cwd: root, windowsHide: true, stdio: 'ignore' })
+for (let i = 0; !existsSync(portFile) && i < 100; i++) await sleep(100)
+const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
+config.enabled_providers.push('trial')
+config.providers.trial = { package: config.providers.none.package, settings: { baseURL: `http://127.0.0.1:${readFileSync(portFile, 'utf8')}/v1`, apiKey: 'none' }, models: { trial: {} } }
 for (const side of sides) {
   side.vars.site = `${site.address().port}`
+  side.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config)
   await setup(side, { startOpenCode, openCode })
   await startServer(side)
   side.normal = normalizer(side)
@@ -319,7 +327,7 @@ async function run(name, steps) {
   const before = { ...tally }
   sides.forEach((s) => s.kinds = new Set())
   for (const one of steps) {
-    if (typeof one === 'function') { await one(sides); continue }
+    if (typeof one === 'function') { await one(sides, { ask, openCode, sleep, judge: (title, a, b) => judge(`${name}: ${title}`, differences(a, b)) }); continue }
     const shown = await step(sides, name, one)
     if (shown) kept.set(`${name} ${one[0] ?? one[2]}`, shown)
   }
@@ -328,7 +336,7 @@ async function run(name, steps) {
   console.log(`--- ${name}: ${tally.same - before.same} same, ${tally.differ - before.differ} differ`)
 }
 
-for (const name of ['reads', 'errors', 'writes']) if (runs(name)) await run(name, parts[name])
+for (const name of ['reads', 'errors', 'writes', 'agents']) if (runs(name)) await run(name, parts[name])
 
 if (runs('restart')) {
   for (const side of sides) await stopServer(side)
@@ -370,6 +378,7 @@ if (runs('stopped')) {
 
 for (const side of sides) { await stopServer(side); side.opencode.kill() }
 site.close()
+model.kill()
 
 const declared = JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, 'inventory.mjs'), '--json', ...(process.env.CN_RUST_SOURCES ? ['--rust', process.env.CN_RUST_SOURCES] : [])], { encoding: 'utf8' }))
 const shape = (line) => {

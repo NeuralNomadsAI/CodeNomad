@@ -254,4 +254,38 @@ const stopped = [
   ['open a workspace with OpenCode stopped', 'POST', 'api/workspaces', { path: '{root}\\plain-folder' }, { timeout: 60_000 }],
 ]
 
-export const parts = { reads, errors, writes, stopped }
+// The agents' tools, called by try-model.mjs in a conversation of each server: what each answered.
+const agents = [
+  async (sides, { ask, openCode, sleep, judge }) => {
+    const answers = []
+    for (const side of sides) {
+      await ask(side, 'PUT', 'api/memory/settings', { enabled: true })
+      const at = `workspaces/${side.vars.w}/instance/api/session`
+      const made = await ask(side, 'POST', at, { location: { directory: side.repo }, title: 'Tools', model: { providerID: 'trial', id: 'trial' } })
+      const sent = await ask(side, 'POST', `${at}/${made.body?.data?.id}/prompt`, { text: 'agent tools' }, { timeout: 60_000 })
+      let said = { made: made.status, sent: sent.status }
+      for (let i = 0; i < 240 && sent.status < 300; i++) {
+        const messages = JSON.stringify(await openCode(side, `/api/session/${made.body.data.id}/message?limit=200&order=desc`))
+        const from = messages.lastIndexOf('ANSWERS {')
+        if (from >= 0) { said = answered(messages.slice(from + 8)) ?? said; break }
+        if (messages.includes('The history has one commit')) { said = { none: 'no tool offered, or its call failed' }; break }
+        await sleep(250)
+      }
+      // An answer is a text, which most tools make of JSON: its members are compared, not their order.
+      const opened = (text) => { try { return JSON.parse(text) } catch { return text } }
+      answers.push(side.normal(Object.fromEntries(Object.entries(said).map(([tool, text]) => [tool, opened(text)]))))
+    }
+    // Equal failures would count as equal answers.
+    for (const [i, side] of sides.entries()) for (const [tool, said] of Object.entries(answers[i])) console.log(`     ${side.kind} ${tool}: ${JSON.stringify(said).slice(0, 120)}`)
+    for (const tool of new Set(answers.flatMap(Object.keys))) judge(`tool ${tool}`, answers[0][tool], answers[1][tool])
+    sides.forEach((side) => side.events.splice(0))
+  },
+]
+// The JSON sits inside the texts of a JSON answer: unescaped as often as it was escaped.
+function answered(text) {
+  for (let i = 0; i < 4; i++, text = text.replaceAll('\\"', '"').replaceAll('\\\\', '\\')) {
+    for (let end = text.indexOf('}'); end > 0 && end < 100_000; end = text.indexOf('}', end + 1)) try { return JSON.parse(text.slice(0, end + 1)) } catch {}
+  }
+}
+
+export const parts = { reads, errors, writes, agents, stopped }

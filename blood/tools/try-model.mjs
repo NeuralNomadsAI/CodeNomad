@@ -47,7 +47,7 @@ const questions = { questions: [
 const agentTools = `const out = {}
 for (const [name, input] of [["help", { topic: "browser" }], ["memory", { action: "list", scope: "global" }], ["memory", { action: "save", scope: "project", title: "Saved by a trial", type: "fact", text: "Kept." }],
   ["direct", { action: "publish", text: "Hello from a trial" }], ["session_search", { query: "answer" }], ["preview", { action: "targets" }]])
-  try { const said = await tools.codenomad[name](input); out[name + (input.action ? " " + input.action : "")] = (typeof said === "string" ? said : JSON.stringify(said)).slice(0, 400) }
+  try { const said = await tools.codenomad[name](input); out[name + (input.action ? " " + input.action : "")] = (typeof said === "string" ? said : JSON.stringify(said)).slice(0, 4000) }
   catch (e) { out[name + (input.action ? " " + input.action : "")] = "FAILED " + e.message }
 return "ANSWERS " + JSON.stringify(out)`
 /** The tool calls a prompt's word asks for, by the names OpenCode offers. */
