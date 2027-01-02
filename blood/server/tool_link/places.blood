@@ -102,6 +102,9 @@ pub fn shown(app: cn.server.App, folder: str) needs { cn.server.Machine } {
 }
 fn Desk.wake(d: Desk) { let _ = d.bell.try_send(1) }
 
+/// Whether another server runs, as the tools were last given.
+pub fn shared(app: cn.server.App) -> bool { app.tools.work.with({ mut w => w.shared }) }
+
 /// Before a send that starts a turn: has its folder linked and waits until `until` for OpenCode to list the
 /// tools. Nothing waits for a linked folder, for one that cannot be linked, or when no tool is served. The
 /// send goes out either way.

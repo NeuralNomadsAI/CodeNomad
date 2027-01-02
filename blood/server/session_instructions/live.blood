@@ -28,9 +28,14 @@ pub fn Entries.close(move e: Entries) {
 
 pub layer Live(app: cn.server.App, endpoint: u64): Host needs { cn.server.Machine } {
     fn current(endpoint: u64) -> bool { app.opencode.is_current(endpoint) }
-    // Nothing tells yet whether another server runs: gaps/session_instructions.md.
-    fn shared() -> bool { false }
-    fn speaks(endpoint: u64, session: str) -> bool { true }
+    fn shared() -> bool { cn.server.tool_link.shared(app) }
+    fn speaks(endpoint: u64, session: str) -> bool {
+        let .Some(link) = app.opencode.last() else { return false }
+        if link.id != endpoint { return false }
+        let .Ok(record) = try link.e.record(session, cn.server.opencode_wire.Budget.new()) else { return false }
+        let folder = cn.server.opencode_wire.json.str_or(record, ["location", "directory"], "")
+        !folder.is_empty() && cn.server.tool_link.writes_for(app, folder)
+    }
     fn preview_available() -> bool { cn.server.native_browser.has_windows(app) }
     fn titles(session: str) -> Titles {
         if !has_route(app, endpoint) { return Titles { supported: false } }
