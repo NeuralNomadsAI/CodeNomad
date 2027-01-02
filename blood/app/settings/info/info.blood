@@ -434,7 +434,7 @@ priv fn server_update(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: 
     let target = update_target(meta, s.away)
     if target is .None && !s.away { return }
     let desktop = target == .Some(.Desktop)
-    cn.app.settings.card(mut v, t, "server", t.tr(if desktop { "settings.info.server.desktopUpdate" } else { "settings.info.server.update" })) { mut v =>
+    cn.app.settings.card(mut v, t, "server", t.tr(if desktop { "settings.info.server.updateApp" } else { "settings.info.server.update" })) { mut v =>
         if s.away {
             row(mut v, t, "settings.info.version.server", value(meta, "serverVersion"))
             row(mut v, t, "settings.info.server.os", server_os(meta))

@@ -33,7 +33,7 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     if s.failed {
         cn.theme.note(mut v, t, "error", t.tr("panelExtensions.error").to_owned(), .Danger, .Banner) { mut v =>
-            cn.theme.button(mut v, t, "retry", t.tr("rune.retry").to_owned(), cn.theme.ButtonLook { size: .Small }, .List)
+            cn.theme.button(mut v, t, "retry", t.tr("sessionList.loadError.retry").to_owned(), cn.theme.ButtonLook { size: .Small }, .List)
         }
     }
     if s.docked() is .Some(i) { shown(s.extensions[i], cx, mut v) }

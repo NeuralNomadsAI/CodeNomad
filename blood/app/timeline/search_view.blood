@@ -77,7 +77,7 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
                 hit(s, cx, i, mut v)
             }
             if s.found.cursor is .Some(_) && !s.running && s.found.note.is_empty() {
-                cn.theme.button(mut v, t, "more", t.tr("sessionList.loadMore.label"), cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Small) }, send(.More))
+                cn.theme.button(mut v, t, "more", t.tr("missionsPanel.pages.more"), cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Small) }, send(.More))
             }
         }
         if s.selected is .Some(i) && s.offered(p, i) && s.other is .Some(other) { preview(s, p, cx, s.found.hits[i], other, mut v) }

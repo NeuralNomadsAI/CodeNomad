@@ -306,7 +306,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 v.col("section", ui.Box { gap: 4.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
                     if s.store.failed() {
                         v.row("unsaved", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                            cn.app.settings.problem(mut v, t, "text", t.tr("settings.startup.saveError"))
+                            cn.app.settings.problem(mut v, t, "text", t.tr("settings.preferenceSaveFailed"))
                             cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Store { msg: .Retry })
                         }
                     }
