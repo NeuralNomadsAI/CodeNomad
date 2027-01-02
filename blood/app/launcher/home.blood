@@ -218,7 +218,8 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, mut v: ui.V
                 v.text_box("name", r.title(), .Fill, .Hug, name)
                 v.row("meta", ui.Box { gap: 4.0, align: .Center }) { mut v =>
                     if r.sidecar { v.text_box("path", sub, .Fill, .Hug, muted) } else {
-                        v.text("host", "${computer(cx)} ·", muted)
+                        let on = s.server()
+                        v.text("host", "${if on.is_empty() { computer(cx) } else { s.server_name(on) }} ·", muted)
                         v.text_box("path", sub, .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_muted) }))
                     }
                     if !when.is_empty() { v.text("when", when, muted) }
