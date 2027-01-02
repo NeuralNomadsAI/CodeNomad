@@ -22,4 +22,6 @@ The comparison shows 503 for the reads of Missions: only one server may run the 
 
 ## Resources
 
+Times, memory and endurance on a project of 19,197 sessions are in `MEASURES.md`, under "Server".
+
 At rest for 60 s, signed in, repository open, no window: Rust 62 ms CPU, 64 MB working set, 10 MB private, 9 threads; Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.

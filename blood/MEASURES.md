@@ -126,7 +126,7 @@ The two servers alone, asked over HTTP by `tools/heavy-server.ps1`: 19,197 sessi
 
 No read takes twice as long as Rust's. The private memory and the threads are those of `std` (see above).
 
-**Two hours**, ten conversations streaming, two windows that stay and two that leave and come back 37 times each; the processor of the PC between 42 and 100 %. On `fd0a722abe`, before the last two commits. 474,550 events: none missed, none doubled, OpenCode's stream never lost.
+**Two hours**, ten conversations streaming, two windows that stay and two that leave and come back some 37 times each; the processor of the PC between 42 and 100 %. On the server of `d31924e5f2`, two commits earlier. 474,550 events: none missed, none doubled, OpenCode's stream never lost.
 
 | Sixths of the run | 1 | 2 | 3 | 4 | 5 | 6 |
 | --- | --- | --- | --- | --- | --- | --- |
