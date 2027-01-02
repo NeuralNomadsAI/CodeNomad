@@ -24,7 +24,8 @@ pub fn State.scrolled(mut s: State, cx: cn.app.Cx, top: f32, tall: f32) -> bool 
     let h = cx.theme.target(ROW_H) * (if s.finds() { 2.0 } else { 1.0 })
     let at = (std.f32.max(top, 0.0) / h).to_u64()
     let seen = (tall / h).to_u64() + 1
-    if s.count == seen + 2 * OVER && at >= s.first && at + seen <= s.first + s.count { return false }
+    // A row to spare on each side: the arrows only reach the rows declared.
+    if s.count == seen + 2 * OVER && (at > s.first || s.first == 0) && at + seen < s.first + s.count { return false }
     s.first = at.saturating_sub(OVER)
     s.count = seen + 2 * OVER
     true
@@ -35,6 +36,7 @@ priv fn rows(s: State, count: u64, h: f32, mut v: ui.View<Msg>, row: |u64, mut u
     let first = std.num.min(s.first, count)
     let end = std.num.min(s.first + s.count, count)
     v.scroll(if s.finds() { "hits" } else { "list" }, ui.Box { h: .Fill }) { mut v =>
+        v.arrows()
         if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * h)) }
         for i in first..end { row(i, mut v) }
         if end < count { v.spacer("below", .Fill, .Fixed((count - end).to_f32() * h)) }
@@ -79,6 +81,9 @@ priv fn tree(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
         let indent = 24.0 + line.depth.to_f32() * 14.0
         let key: str = if line.kind == .Loading || line.kind == .Failed { "state:${line.path}" } else { line.path.clone() }
         v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
+            // The arrows do not go round a list this long.
+            if i == 1 { v.on_key(.Up, ui.Mods {}, .Stay) }
+            if i == s.tree.lines.len() { v.on_key(.Down, ui.Mods {}, .Stay) }
             match line.kind {
                 .Loading => v.text_box("name", t.tr("instanceInfo.loading"), .Fill, .Hug, l.muted)
                 .Failed => {
@@ -113,6 +118,8 @@ priv fn hits(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
         let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
         v.col_at("hit", i, ui.Box { h: .Fixed(h), justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
             v.on_click(.OpenAt { path: hit.path.clone(), line: hit.line })
+            if i == 0 { v.on_key(.Up, ui.Mods {}, .Stay) }
+            if i + 1 == s.hits.len() { v.on_key(.Down, ui.Mods {}, .Stay) }
             v.describe_click_label(hit.path)
             v.text_box("path", "${hit.path}:${hit.line}", .Fill, .Hug, l.muted)
             v.text_box("text", hit.text.trim(), .Fill, .Hug, l.code)

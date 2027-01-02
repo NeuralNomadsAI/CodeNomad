@@ -114,3 +114,16 @@ test "a window restored on Files lists them once the server answers" {
     r.tell(0, .Link { msg: .Stream { up: true } })
     assert r.app.work.any({ w => w.job is .Files { job: .List { .. } } })
 }
+
+test "the arrows walk a long tree past the rows first drawn, and stop at its ends" {
+    let r = opened()
+    let many: Vec<cn.client.files.Entry> = []
+    for i in 100..200u64 { many.push(entry("f${i}", false)) }
+    files(mut r, .Refresh)
+    listed(mut r, ".", many)
+    r.input(.Focus { id: row("f100") })
+    r.key(.Up, ui.Mods {})
+    assert r.scene.focused() == row("f100")
+    for _ in 0..70 { r.key(.Down, ui.Mods {}) }
+    assert r.scene.focused() == row("f170")
+}

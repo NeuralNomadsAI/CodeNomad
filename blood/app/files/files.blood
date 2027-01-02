@@ -50,6 +50,8 @@ pub enum Msg {
     ListFailed { path: str, read: u64, why: str }
     Toggle { path: str }
     Retry { path: str }
+    /// An arrow at an end of a list.
+    Stay
     Open { path: str }
     /// At a line, from 1; 0 for its start.
     OpenAt { path: str, line: u64 }
@@ -166,6 +168,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
         }
         .Retry { path } => s.list(path, mut fx)
+        .Stay => {}
         .Open { path } => s.open(path, mut fx)
         .OpenAt { path, line } => {
             s.open(path, mut fx)
