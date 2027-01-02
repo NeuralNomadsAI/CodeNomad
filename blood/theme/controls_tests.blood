@@ -2,7 +2,7 @@ namespace cn.theme
 
 enum TestMsg { List { e: ListEvent }, Flip, Close, Typed { s: str } }
 
-struct TestApp { t: Theme, list: ListState = ListState {}, picked: Option<u64> = .None, on: bool = false, closed: u64 = 0, text: str = "", window: bool = false }
+struct TestApp { t: Theme, list: ListState = ListState {}, picked: Option<u64> = .None, on: bool = false, closed: u64 = 0, text: str = "" }
 
 priv fn test_items() -> Vec<MenuItem> {
     [MenuItem { label: "Open" }, MenuItem { kind: .Separator }, MenuItem { label: "Fork", disabled: true }, MenuItem { label: "Delete", kind: .Danger }].to_vec()
@@ -17,7 +17,6 @@ priv fn test_draw(a: TestApp, mut v: ui.View<TestMsg>) {
             checkbox(mut v, a.t, "locked", "Locked", false, ChoiceLook { disabled: true }, TestMsg.Flip)
         }
         menu(mut v, a.t, "open", "Actions", test_items(), a.list, { e => TestMsg.List { e } })
-        if a.window { confirm(mut v, a.t, "confirm", "Delete", "Sure?", "Delete", true, TestMsg.Close, TestMsg.Flip) }
     }
 }
 
@@ -106,15 +105,6 @@ test "a disabled choice does nothing, and an enabled one takes Space" {
     assert !a.on
 }
 
-test "a confirmation closes on Escape but not on a click outside, and covers the page" {
-    let a = TestApp { t: Theme.built_in("mist", true, false, false, .En), window: true }
-    let sh = ui.FakeShell {}
-    let w = test_scene(a, mut sh)
-    click(mut w, mut a, mut sh, 12.0, 140.0)
-    assert a.closed == 0 && !a.on
-    send(mut w, mut a, mut sh, .Key { key: .Escape })
-    assert a.closed == 1
-}
 
 test "a translucent colour looks on its canvas as the web mixes it" {
     let t = Theme.built_in("mist", true, false, false, .En)

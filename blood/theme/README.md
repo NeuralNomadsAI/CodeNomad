@@ -50,7 +50,7 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A tag, a status, a count | `chip(text, tone, icon)`, `status_dot(mut v, key, ink)` |
 | A message, an error | `note(text, tone, kind) { mut v => trailing }`: `.Inline`, `.Box` or `.Banner` |
 | Nothing to show, waiting, a share used | `empty_state(title, detail, icon)`, `loading(text)`, `progress(name, ratio, ink)` |
-| A window | `dialog(title, look, close, { mut v => body }, { mut v => footer })`; `dialog_width(mut v, wanted)` for one the frame opens; `window_header(title, close) { mut v => actions }` for a panel |
+| A window's content, in a popup the frame opens | `dialog(title, look, close, { mut v => body }, { mut v => footer })`; `dialog_width(mut v, wanted)` for one drawn by hand; `window_header(title, close) { mut v => actions }` for a panel |
 | A question before acting | `confirm(title, text, action, danger, cancel, act)` |
 | A setting, a fact | `setting_row(name, stacked, { mut v => help }, { mut v => control })`, `value_row(name, value, mono)` |
 | An explanation | `info_button(name, help, open, { anchor => ... })` and `info_popup(name, help, anchor, close)` |

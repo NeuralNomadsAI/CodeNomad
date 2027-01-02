@@ -135,7 +135,14 @@ fn draw(g: Gallery, mut v: ui.View<Msg>) {
         cn.theme.select_list(mut v, t, "select-open", "Effort", options(g.chosen), g.select, { e => Msg.Select { e } })
         cn.theme.hint_box(mut v, t, "hint", g.hint)
         if g.page == "dialog" {
-            cn.theme.confirm(mut v, t, "confirm", "Delete session", "This deletes the session and its messages. It cannot be undone.", "Delete", true, Msg.Nothing, Msg.Nothing)
+            // The application's frame dims the page and centres the panel; the gallery stands in for it.
+            let over = v.style(ui.Style { overlay: true, bg: .Some(t.c.scrim) })
+            v.col("over", ui.Box { style: over, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let panel = v.style(ui.Style { overlay: true, bg: .Some(t.c.surface_overlay), border_w: 1.0, border: .Some(t.c.border_base), shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24, clip_children: true })
+                v.col("panel", ui.Box { style: panel, w: .Hug }) { mut v =>
+                    cn.theme.confirm(mut v, t, "confirm", "Delete session", "This deletes the session and its messages. It cannot be undone.", "Delete", true, Msg.Nothing, Msg.Nothing)
+                }
+            }
         }
     }
 }
