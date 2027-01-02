@@ -4,8 +4,8 @@
 namespace cn.app
 
 const TAKEN_FILE: str = "taken-over"
-/// What is in it. The first alphas wrote 1 before they took the zoom, the unsaved edits and the Mission results seen.
-const TAKEN_ALL: str = "2\n"
+/// What is in it. The first alphas wrote 1 or 2 before they took the zoom, and 1 before the unsaved edits and the Mission results seen.
+const TAKEN_ALL: str = "3\n"
 const RUST_FOLDER: str = "CodeNomad"
 /// The most of any of its files that is read.
 const TAKEN_LIMIT: u64 = 8_388_608
@@ -61,7 +61,7 @@ priv fn take_windows(s: cn.app.platform.storage.Store, from: str, again: bool) n
         let dir = if id == "main" { from.clone() } else { cn.app.platform.join(from, "window-$id") }
         if wins.is_empty() {
             copy_missing(dir, s.dir, WIDTHS_FILE)?
-            if cn.client.at(read_json(from, "window-frame.json"), "zoom") is .Some(z) && !std.sys.Fs.exists(cn.app.platform.join(s.dir, ZOOM_FILE))? {
+            if cn.client.at(read_json(dir, "window-frame.json"), "zoom") is .Some(z) && !std.sys.Fs.exists(cn.app.platform.join(s.dir, ZOOM_FILE))? {
                 cn.app.platform.storage.save_file(s.dir, ZOOM_FILE, 8, std.bytes.of_str("${clamp_zoom(z.as_f64() ?? 1.0)}"))?
             }
         }

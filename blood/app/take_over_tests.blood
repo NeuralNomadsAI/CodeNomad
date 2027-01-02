@@ -19,8 +19,8 @@ test "the windows, tabs, widths and unsent prompts of the Rust application come 
         std.sys.Fs.write_atomic(in_dir(from, "windows-v1.json"), r#"{"version":1,"windows":["main","two","../out"],"active":"two"}"#)?
         std.sys.Fs.write_atomic(in_dir(from, "state.json"), "damaged")?
         std.sys.Fs.write_atomic(in_dir(win, WIDTHS_FILE), encode_widths([.Some(444.0), .None]))?
-        std.sys.Fs.write_atomic(in_dir(from, "window-frame.json"), r#"{"zoom":1.2000000476837158}"#)?
-        std.sys.Fs.write_atomic(in_dir(win, "window-frame.json"), r#"{"version":1,"position":[34,22],"contentSize":[2336,1318],"maximized":false}"#)?
+        std.sys.Fs.write_atomic(in_dir(from, "window-frame.json"), r#"{"zoom":1.5}"#)?
+        std.sys.Fs.write_atomic(in_dir(win, "window-frame.json"), r#"{"version":1,"position":[34,22],"contentSize":[2336,1318],"maximized":false,"zoom":1.2000000476837158}"#)?
         let digest = cn.app.platform.storage.digest_of(std.bytes.of_str("picture"))
         let blobs = in_dir(win, cn.app.platform.storage.BLOB_DIR)
         std.sys.Fs.make_dir_all(blobs)?
