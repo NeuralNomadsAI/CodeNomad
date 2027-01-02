@@ -149,7 +149,7 @@ pub layer Portable: cn.updater.Installation needs { std.sys.Fs, std.sys.Process 
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     provide { cn.updater.Http.Curl(cn.updater.curl_program(), cn.updater.temp_root()), Portable } {
         match move job {
             .Check => {
@@ -202,7 +202,7 @@ priv fn config_for(found: cn.updater.Found) -> Option<cn.updater.Config> {
     .Some(config)
 }
 
-priv fn find(b: cn.client.Backend) -> Release needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
+priv fn find(b: cn.client.Backend) -> Release needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
     let .Some(o) = offer(b)? else { return Release { current: true } }
     let release = Release { version: o.found.candidate.version.clone(), url: o.found.release_url.clone() }
     if config_for(o.found) is .Some(config) {
@@ -215,7 +215,7 @@ priv fn find(b: cn.client.Backend) -> Release needs { cn.client.Api, cn.updater.
 }
 
 /// The verified manifest entry to install, when installing is allowed.
-priv fn find_info(b: cn.client.Backend) -> Option<(cn.updater.Config, cn.updater.Info)> needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
+priv fn find_info(b: cn.client.Backend) -> Option<(cn.updater.Config, cn.updater.Info)> needs { cn.client.Api, cn.updater.Http, cn.updater.Installation, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.client.Error, cn.client.settings.SettingsError, cn.updater.Error, std.sys.IoError } {
     let .Some(o) = offer(b)? else { return .None }
     if !o.allowed { return .None }
     let .Some(config) = config_for(o.found) else { return .None }
@@ -226,7 +226,7 @@ priv fn find_info(b: cn.client.Backend) -> Option<(cn.updater.Config, cn.updater
 }
 
 /// Downloads, verifies and prepares; a failure leaves nothing behind.
-priv fn stage(config: cn.updater.Config, move info: cn.updater.Info) -> cn.updater.Prepared needs { cn.updater.Http, cn.updater.Installation, cn.tls.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.updater.Error, std.sys.IoError } {
+priv fn stage(config: cn.updater.Config, move info: cn.updater.Info) -> cn.updater.Prepared needs { cn.updater.Http, cn.updater.Installation, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { cn.updater.Error, std.sys.IoError } {
     let staged = cn.updater.download(config, move info, cn.updater.temp_root()) { _ => true }?
     let folder = staged.directory.clone()
     errdefer std.sys.Fs.remove_tree(folder) catch { std.sys.IoError { .. } => {} }

@@ -32,7 +32,7 @@ pub fn Upstream.connect(host: str, ip: str, port: u16, roots: Option<tls.TrustSt
 
 /// What a TLS upstream is checked against: the public authorities for a site, plus `NODE_EXTRA_CA_CERTS`,
 /// which alone can certify a SideCar on 127.0.0.1.
-pub fn roots(app: cn.server.App, public: bool) -> tls.TrustStore needs { std.sys.Fs, cn.tls.Native } {
+pub fn roots(app: cn.server.App, public: bool) -> tls.TrustStore needs { std.sys.Fs } {
     let pem: Vec<u8> = if public { cn.tls.mozilla_roots() } else { [] }
     for pair in app.launch.env {
         if pair.0 != "NODE_EXTRA_CA_CERTS" { continue }

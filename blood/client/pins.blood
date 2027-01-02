@@ -130,7 +130,7 @@ pub fn Doors.answer(d: Doors, id: u64, move answer: std.Result<http.ClientRespon
 pub const REACH: http.ClientReactorConfig = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
 
 /// Runs the requests of paired servers until the task is cancelled.
-pub fn serve_pins() needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub fn serve_pins() needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     scope {
         let doors: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         while Pins.knock() is .Some(conn) {
@@ -160,7 +160,7 @@ layer Paired: tls.Tls needs { tls.Tls } {
     fn close(move c: tls.Conn) { tls.Tls.close(move c) }
 }
 
-priv fn door(conn: u64) needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+priv fn door(conn: u64) needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     provide { cn.tls.Live(tls_pin(Pins.pin_of(conn))) } { provide { Paired, std.sys.TlsRoots.Empty, http.Client.Reactor(REACH) } {
         scope {
             let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

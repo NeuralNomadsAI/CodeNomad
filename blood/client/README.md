@@ -58,7 +58,7 @@ Call `attest(b)` once signed in: it returns the server's identity and all of `ap
 `main` provides, once for the application:
 
 ```blood
-provide { cn.tls.Native, cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
+provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
     fork { cn.client.serve_pins() }
 ```
 

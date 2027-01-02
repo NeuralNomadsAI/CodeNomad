@@ -55,7 +55,7 @@ priv fn manifest_file(c: Config, move url: str) -> Vec<u8> needs { Http } fails 
 }
 
 /// The manifest's offer for this build, checked as far as possible before any artifact byte.
-pub fn check(c: Config) -> Outcome needs { Http, cn.tls.Native } fails { Error, std.sys.IoError } {
+pub fn check(c: Config) -> Outcome needs { Http } fails { Error, std.sys.IoError } {
     let expected = pinned(c)?
     let key = PublicKey.parse(c.public_key)?
     let signed = c.signed_manifest || c.target == ANDROID_TARGET
@@ -100,7 +100,7 @@ pub fn Staged.remove(s: Staged) needs { std.sys.Fs } fails { std.sys.IoError } {
 
 /// Downloads, checks SHA-256 and both minisign signatures, and only then names the artifact.
 /// `wrote` hears the downloaded size; `false` cancels. Every failure removes the staging folder.
-pub fn download(c: Config, move info: Info, root: str, wrote: |u64| -> bool) -> Staged needs { Http, cn.tls.Native, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error, std.sys.IoError } {
+pub fn download(c: Config, move info: Info, root: str, wrote: |u64| -> bool) -> Staged needs { Http, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error, std.sys.IoError } {
     if !is_target(info.target) || info.target != c.target {
         fail Error.Unsupported { detail: "unexpected updater target: ${info.target}" }
     }

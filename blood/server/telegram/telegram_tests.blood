@@ -243,7 +243,7 @@ test "a new configuration or a stop cancels the long poll under way" {
 }
 
 test "the real client gives up a waiting request when it is cancelled" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, cn.tls.Open } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Open } {
         // `Client.Live`'s exchange, allowed to reach this computer in clear for the test.
         provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             // Connections queue on a listener that never accepts: no answer ever comes.

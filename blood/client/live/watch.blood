@@ -11,7 +11,7 @@ fn told(heard: std.sync.Channel<bool>) -> Option<bool> needs { std.sys.Clock } {
 }
 
 fn watching(t: Target) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, Tape, std.sys.Stdio, http.Client,
-    http.ClientReactorCtrl, http.HostLookup, tls.Tls, std.sys.TlsRoots, cn.tls.Native, std.sys.Net, std.sys.Poll,
+    http.ClientReactorCtrl, http.HostLookup, tls.Tls, std.sys.TlsRoots, std.sys.Net, std.sys.Poll,
     std.sys.Clock, std.sys.Random, std.tasks.Tasks }
 {
     let live = cn.client.stream.Live.new()

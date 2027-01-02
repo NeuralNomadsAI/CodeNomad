@@ -237,7 +237,7 @@ test "a public request crosses the tunnel admitted as a remote one, and Stop clo
     }
 }
 test "a certificate request is signed by the key it names" {
-    provide { std.sys.Host, cn.tls.Native } {
+    provide { std.sys.Host } {
         provide { OwnRequests } {
             let made = CertificateRequests.generate("demo.test")?
             assert made.private_key.starts_with("-----BEGIN PRIVATE KEY-----\n")

@@ -43,7 +43,7 @@ test "a pin reaches its own server only, even renewed since, and learns its key"
 }
 
 priv fn visit(url: str, leaf: str) -> (str, Option<str>, bool, std.Result<Reply, Error>, std.Result<Reply, Error>)
-    needs { Api, Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { Api, Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     scope {
         let doors = fork { serve_pins() }
         let said = ""

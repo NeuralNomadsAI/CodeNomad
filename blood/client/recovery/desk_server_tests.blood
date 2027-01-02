@@ -1,7 +1,7 @@
 /// Against a real server and OpenCode, only when `blood/tools/try-desk.cmd` started them.
 namespace cn.client.recovery
 
-priv layer Outside = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemEnv, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, tls.Disabled, std.sys.TlsRoots.Empty, Counted }
+priv layer Outside = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemEnv, std.tasks.PoolTasks, http.LiteralLookup, tls.Disabled, std.sys.TlsRoots.Empty, Counted }
 
 /// What a window would show: its rows, kept up with the events.
 priv struct Screen { rows: Vec<cn.client.Message> = [], log: str = "", previews: u64 = 0, busy: bool = false }

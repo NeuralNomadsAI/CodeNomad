@@ -69,7 +69,7 @@ pub fn signed_version(comment: str) -> str fails { Error } {
 }
 
 /// Before any artifact byte is fetched: the key, the signed comment and the version it names.
-pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) needs { cn.tls.Native } fails { Error } {
+pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) fails { Error } {
     if s.id != key.id { fail Error.Unverified { reason: "signing key ID does not match pinned public key" } }
     let message = s.data.clone()
     message.append_copy(std.bytes.of_str(s.comment))
@@ -81,7 +81,7 @@ pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) needs
 }
 
 /// `message` is the artifact's BLAKE2b-512 when `s.prehashed`, else the artifact.
-pub fn Signature.verify(s: Signature, key: PublicKey, message: [u8]) needs { cn.tls.Native } fails { Error } {
+pub fn Signature.verify(s: Signature, key: PublicKey, message: [u8]) fails { Error } {
     if s.id != key.id { fail Error.Unverified { reason: "signing key ID does not match pinned public key" } }
     if !cn.tls.ed25519_verify(key.key, message, s.data) {
         fail Error.Unverified { reason: "artifact Ed25519 signature verification failed" }
@@ -89,7 +89,7 @@ pub fn Signature.verify(s: Signature, key: PublicKey, message: [u8]) needs { cn.
 }
 
 /// Both signatures over bytes held in memory.
-pub fn Signature.verify_bytes(s: Signature, key: PublicKey, bytes: [u8], expected: str) needs { cn.tls.Native } fails { Error } {
+pub fn Signature.verify_bytes(s: Signature, key: PublicKey, bytes: [u8], expected: str) fails { Error } {
     if s.prehashed {
         let hash = std.crypto.Blake2b.new()
         hash.update(bytes)

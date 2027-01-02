@@ -56,7 +56,7 @@ priv fn raw(first: u8, payload: [u8]) -> Vec<u8> {
 }
 
 test "what the protocol forbids ends the connection with its code" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None) } {
         let cases: Vec<(str, Vec<Vec<u8>>, str)> = [
             ("fragments around a ping", [raw(0x01, "h\u{e9}l"), raw(0x89, "p"), raw(0x00, ""), raw(0x80, "lo")], "ping|text h\u{e9}llo|"),
             ("a character cut in two", [raw(0x01, [0xc3]), raw(0x80, [0xa9])], "text \u{e9}|"),
@@ -104,7 +104,7 @@ test "what the protocol forbids ends the connection with its code" {
 }
 
 test "a bell interrupts a wait, a cut ends it, and a peer that does not read holds the sender" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None) } {
         let (here, there) = pair()?
         let s = Socket.new(move there, false, 64 * MB)
         let hand = s.handle()
@@ -131,7 +131,7 @@ test "a bell interrupts a wait, a cut ends it, and a peer that does not read hol
 }
 
 test "two sides that both send a lot do not hold each other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None) } {
         let (here, there) = pair()?
         let inbox = std.sync.Channel.unbounded<Wire>()
         hand(inbox, move there) { move w => w.close() }
@@ -308,7 +308,7 @@ priv fn pass(front: std.os.Fd, sessions: std.sync.Channel<tls.Conn>, port: u16) 
 }
 
 test "a server that never answers can be left" {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
       provide { cn.tls.Live(.None), std.sys.TlsRoots.Empty, Native } {
         let (door, port) = listen()?
         defer std.sys.Net.close_quiet(move door)
@@ -331,7 +331,7 @@ test "a server that never answers can be left" {
     }
 }
 test "a name's resolution ends with its limit or a cut, and knows this computer" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Native, cn.tls.Live(.None) } {
         let (listener, port) = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let w = Wire.new()?
@@ -369,7 +369,7 @@ test "a name's resolution ends with its limit or a cut, and knows this computer"
 }
 
 test "a queue never waits, leaves during recv, and a cut still lets a last word out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None) } {
         let (here, there) = pair()?
         let s = Socket.new(move there, false, MB)
         let text = "x".repeat(MB)

@@ -56,7 +56,7 @@ test "a call sends the microphone and the answers, and closes it when either sid
     defer drop_switch(move switch)
     let events = std.sync.Channel.unbounded<str>()
     defer std.sync.Channel.release(move events)
-    provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?), std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, cn.tls.Open, cn.client.Api.Live, http.Client.Live, FakeDevice(counts.share()), Calls.Host(switch.share()) } {
+    provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?), std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Open, cn.client.Api.Live, http.Client.Live, FakeDevice(counts.share()), Calls.Host(switch.share()) } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let b = cn.client.Api.open("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")?

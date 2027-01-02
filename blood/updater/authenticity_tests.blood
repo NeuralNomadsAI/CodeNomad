@@ -10,7 +10,7 @@ fn offer(version: str, signature: str, sha256: str = "") -> Info {
 }
 
 /// The refusal of one download, which must leave nothing in the staging root.
-fn refusal(c: Config, move info: Info, move routes: Vec<Route>, root: str) -> str needs { cn.tls.Native, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError } {
+fn refusal(c: Config, move info: Info, move routes: Vec<Route>, root: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError } {
     provide { Http.Fake(routes, "") } {
         let outcome = try {
             let staged = download(c, move info, root) { _ => true }?
@@ -35,7 +35,7 @@ fn refusal(c: Config, move info: Info, move routes: Vec<Route>, root: str) -> st
 fn served(body: str) -> Vec<Route> { [Route { url: PAYLOAD_URL.clone(), body: body.clone() }] }
 
 test "tampered, forged or mismatched artifacts are refused and leave nothing behind" {
-    provide { std.sys.Host, cn.tls.Native } {
+    provide { std.sys.Host } {
         let temp = std.r#test.TempDir.new()?.keep()
         let root = std.path.join(temp, "stages")
         let good = key("GOODKEY1")
@@ -74,7 +74,7 @@ test "tampered, forged or mismatched artifacts are refused and leave nothing beh
 }
 
 test "a verified download is staged under both signature forms" {
-    provide { std.sys.Host, cn.tls.Native } {
+    provide { std.sys.Host } {
         let temp = std.r#test.TempDir.new()?.keep()
         let root = std.path.join(temp, "stages")
         let good = key("GOODKEY1")
@@ -99,7 +99,7 @@ test "a verified download is staged under both signature forms" {
 }
 
 /// The outcome of one check as text.
-fn checked(c: Config, move routes: Vec<Route>) -> str needs { cn.tls.Native, std.sys.Fs } {
+fn checked(c: Config, move routes: Vec<Route>) -> str needs { std.sys.Fs } {
     provide { Http.Fake(routes, "") } {
         try {
             match check(c)? {
@@ -132,7 +132,7 @@ fn signed_routes(body: str, detached: str) -> Vec<Route> {
 }
 
 test "a check offers only a newer, correctly bound release" {
-    provide { std.sys.Host, cn.tls.Native } {
+    provide { std.sys.Host } {
         let k = key("TESTKEY1")
         let c = config(k, "1.2.0", MANIFEST_URL)
         assert checked(c, listing("1.3.0")) == "offer 1.3.0"
@@ -154,7 +154,7 @@ test "a check offers only a newer, correctly bound release" {
 }
 
 test "a stable release needs a signature over the whole manifest and a payload hash" {
-    provide { std.sys.Host, cn.tls.Native } {
+    provide { std.sys.Host } {
         let k = key("TESTKEY1")
         let signature = k.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0"))
         let body = manifest("2.0.0", TARGET, PAYLOAD_URL, signature, sha256(std.bytes.of_str(PAYLOAD)))

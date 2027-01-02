@@ -64,7 +64,7 @@ pub fn Live.connect(l: Live, id: u64, b: cn.client.Backend) -> Option<bool> {
 }
 
 /// Runs the streams until the task is cancelled or `Live.stop`. One task of the application does this.
-pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     scope {
         let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
@@ -79,7 +79,7 @@ pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.
 
 pub fn Live.stop(l: Live) { std.sync.Channel.close(l.jobs) }
 
-priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let .Some(b) = l.targets.with({ mut t => t.remove(stream) }) else { return () }
     let job = Job { stream, b }
     let seen = std.sync.Mutex.new(Stamp.now())
@@ -141,7 +141,7 @@ priv fn Live.vouch(l: Live, job: Job) -> bool needs { cn.client.Api, cn.client.K
 
 /// Reads the stream, in a TLS scope of its own when the server is known by its certificate.
 priv fn Live.reach(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
-    needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     if !l.vouch(job) { return () }
     let pin = cn.client.Pins.pin_of(job.b.conn)
     if pin.is_none() { l.read(job, seen, pings, false); return () }

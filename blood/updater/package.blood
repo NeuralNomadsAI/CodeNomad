@@ -7,6 +7,4 @@ Package {
         Dep { name: "tar", source: .Blood }
         Dep { name: "cn.tls", source: .Workspace, caps: [.Clock, .Fs, .Random], allow_ffi: true }
     ]
-    // Lets the tests and the functions here name `cn.tls.Native`.
-    ffi: Ffi { symbols: [] }
 }

@@ -53,7 +53,7 @@ pub fn open(state: [u8]) -> u64 {
 /// Runs until the bus closes, on the thread `cna_spawn_workers` started.
 @export("cn_android_workers")
 pub fn workers(handle: u64) {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.ws.Native, cn.client.Loopback, ui.WindowHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.ws.Native, cn.client.Loopback, ui.WindowHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
         let .Some(bus) = std.hot.try_box_take<std.sync.Shared<cn.app.Bus>>(handle) else { return }
         provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
             provide { std.sys.Env.Snapshot } {
@@ -87,11 +87,11 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 
 @export("blood_android_event")
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.ws.Native, cn.client.Loopback, ui.WindowHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.ws.Native, cn.client.Loopback, ui.WindowHost, cn.app.Bell, cn.host.System, cn.app.platform.desktop.Windowing } {
     let _ = reduce_motion
     let .Some(h) = std.hot.try_box_take<Held>(handle) else { return 0u32 }
     defer { std.hot.box_put<Held>(handle, move h) }
-    provide { cn.tls.Native, cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
+    provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
         provide { std.sys.Env.Snapshot } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
             let win = h.app.wins[0].id
             let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }

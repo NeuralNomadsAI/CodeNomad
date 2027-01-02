@@ -1,7 +1,7 @@
 /// Against a real server, only when `blood/tools/try-server.ps1` started one for it.
 namespace cn.client.stream
 
-priv layer Outside = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemEnv, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, tls.Disabled, std.sys.TlsRoots.Empty }
+priv layer Outside = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemEnv, std.tasks.PoolTasks, http.LiteralLookup, tls.Disabled, std.sys.TlsRoots.Empty }
 
 test "a real server is followed, answered and heard" {
     provide { Outside } {

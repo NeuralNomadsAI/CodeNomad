@@ -91,7 +91,7 @@ struct Target {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, cn.tls.Open } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Open } {
         let url = std.sys.Env.var("CN_LIVE_URL") ?? ""
         let password = std.sys.Env.var("CN_LIVE_PASSWORD") ?? ""
         let repository = std.sys.Env.var("CN_LIVE_REPOSITORY") ?? ""
@@ -114,8 +114,7 @@ pub fn main() -> u8 {
 
 fn run(url: str, password: str, repository: str)
     needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Net, std.sys.Poll,
-        std.sys.Dns, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl,
-        cn.tls.Native }
+        std.sys.Dns, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.client.Outgoing, cn.client.Pins, cn.client.Known, http.Client, http.ClientReactorCtrl }
     fails { cn.client.Error, cn.client.catalog.Refusal }
 {
     let server = cn.client.Api.open(url)?

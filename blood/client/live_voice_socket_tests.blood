@@ -40,7 +40,7 @@ fn serve(listener: std.os.Fd, replies: [(u8, Vec<u8>)]) -> (str, str, Vec<u8>) n
 }
 
 test "the socket upgrades with its origin, exchanges messages and reports the close" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, cn.tls.Open, cn.client.Api.Live, http.Client.Live } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Open, cn.client.Api.Live, http.Client.Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let b = cn.client.Api.open("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")?
@@ -67,7 +67,7 @@ test "the socket upgrades with its origin, exchanges messages and reports the cl
 }
 
 test "audio queued when a dictation is cancelled never leaves" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, cn.tls.Open, cn.client.Api.Live, http.Client.Live } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Open, cn.client.Api.Live, http.Client.Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let b = cn.client.Api.open("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")?

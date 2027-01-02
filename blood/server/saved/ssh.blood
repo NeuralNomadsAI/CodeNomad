@@ -253,7 +253,7 @@ fn forward(app: cn.server.App, id: str, dest: Destination, until: u64) -> (u64, 
 priv linear struct Ends { near: std.os.Fd, far: std.os.Fd }
 
 /// The accepted end of `listener` which `mark` comes out of: another program may have connected first.
-priv fn ours(listener: std.os.Fd, mark: [u8]) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Clock, cn.tls.Native } {
+priv fn ours(listener: std.os.Fd, mark: [u8]) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Clock } {
     let until = std.sys.Clock.now() + 1_000_000_000
     while std.sys.Clock.now() < until {
         let came = try std.sys.Net.accept_nonblocking(listener)
