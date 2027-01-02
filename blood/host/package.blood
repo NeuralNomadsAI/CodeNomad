@@ -9,33 +9,36 @@ Package {
         symbols: [
             "cnh_*",
             "cn_host_*",
-            "AllowSetForegroundWindow", "close", "CloseClipboard", "CloseHandle", "CoCreateInstance", "CoInitializeEx",
-            "CompareStringEx", "CoUninitialize", "CreateEventW", "CreateFileW", "CreateStreamOnHGlobal", "DispCallFunc",
-            "DragQueryFileW", "eventfd", "freelocale", "GdipCreateBitmapFromHBITMAP", "GdipDisposeImage", "GdiplusShutdown",
-            "GdiplusStartup", "GdipSaveImageToStream", "get_phys_pages", "GetAsyncKeyState", "GetClipboardData", "GetCurrentProcessId",
-            "GetFileInformationByHandle", "GetFileInformationByHandleEx", "GetForegroundWindow", "GetHGlobalFromStream", "GetLastError", "GetOpenFileNameW",
-            "getpagesize", "GetSaveFileNameW", "GetTokenInformation", "GetWindowThreadProcessId", "GlobalLock", "GlobalMemoryStatusEx",
-            "GlobalSize", "GlobalUnlock", "IsClipboardFormatAvailable", "kill", "LocalAlloc", "LocalFree",
-            "lstrcpynW", "newlocale", "OpenClipboard", "OpenProcess", "OpenProcessToken", "poll",
-            "PowerCreateRequest", "PowerSetRequest", "RegisterClipboardFormatW", "RtlCopyMemory", "RtlMoveMemory", "SendInput",
-            "SetEvent", "ShellExecuteExW", "Sleep", "strcoll_l", "syscall", "sysctlbyname",
-            "ucal_getDefaultTimeZone", "ucal_openTimeZones", "udat_close", "udat_format", "udat_open", "udatpg_close",
-            "udatpg_getBestPattern", "udatpg_open", "uenum_close", "uenum_unext", "WaitForMultipleObjects", "WaitForSingleObject",
-            "wcslen", "write",
+            "AllowSetForegroundWindow", "CancelIoEx", "chmod", "close", "CloseClipboard", "CloseHandle",
+            "CoCreateInstance", "CoInitializeEx", "CompareStringEx", "ConnectNamedPipe", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "CoUninitialize",
+            "CreateEventW", "CreateFileW", "CreateMutexW", "CreateNamedPipeW", "CreateStreamOnHGlobal", "DisconnectNamedPipe",
+            "DispCallFunc", "DragQueryFileW", "eventfd", "freelocale", "GdipCreateBitmapFromHBITMAP", "GdipDisposeImage",
+            "GdiplusShutdown", "GdiplusStartup", "GdipSaveImageToStream", "get_phys_pages", "GetAsyncKeyState", "GetClipboardData",
+            "GetCurrentProcessId", "geteuid", "GetFileInformationByHandle", "GetFileInformationByHandleEx", "GetForegroundWindow", "GetHGlobalFromStream",
+            "GetLastError", "GetNamedPipeClientProcessId", "GetNamedPipeServerProcessId", "GetOpenFileNameW", "GetOverlappedResult", "getpagesize",
+            "getpid", "GetSaveFileNameW", "GetTickCount64", "GetTokenInformation", "GetWindowThreadProcessId", "GlobalLock",
+            "GlobalMemoryStatusEx", "GlobalSize", "GlobalUnlock", "IsClipboardFormatAvailable", "kill", "LocalAlloc",
+            "LocalFree", "lstrcpynW", "mkdir", "newlocale", "OpenClipboard", "OpenProcess",
+            "OpenProcessToken", "poll", "PowerCreateRequest", "PowerSetRequest", "ProcessIdToSessionId", "ReadFile",
+            "RegisterClipboardFormatW", "ReleaseMutex", "RtlCopyMemory", "RtlMoveMemory", "SendInput", "SetEvent",
+            "ShellExecuteExW", "Sleep", "strcoll_l", "syscall", "sysctlbyname", "ucal_getDefaultTimeZone",
+            "ucal_openTimeZones", "udat_close", "udat_format", "udat_open", "udatpg_close", "udatpg_getBestPattern",
+            "udatpg_open", "uenum_close", "uenum_unext", "WaitForMultipleObjects", "WaitForSingleObject", "WaitNamedPipeW",
+            "wcslen", "write", "WriteFile",
         ]
         windows: Link {
-            c_sources: ["native/launch_win.c", "native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_win.c", "native/look.c"]
+            c_sources: ["native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_win.c", "native/look.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
             libs: ["user32", "comdlg32", "advapi32", "winmm", "shell32", "ole32", "oleaut32", "uuid", "runtimeobject", "ws2_32", "gdi32", "gdiplus", "icuin", "icuuc"]
         }
         linux: Link {
-            c_sources: ["native/launch_posix.c", "native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c"]
+            c_sources: ["native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
             ld_flags: ["-pthread"]
         }
         macos: Link {
             frameworks: ["CoreFoundation"]
-            c_sources: ["native/launch_posix.c", "native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c"]
+            c_sources: ["native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/window_posix.c", "native/look.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
         }
     }

@@ -17,7 +17,6 @@ Package {
                 "native/missing.c",
                 "native/translated.c",
                 // cn.host's and cn.app's POSIX code, as Linux builds it.
-                "gen/launch_posix.c",
                 "gen/audio.c",
                 "gen/toast.c",
                 "gen/install.c",

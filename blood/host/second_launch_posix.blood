@@ -1,0 +1,132 @@
+/// Second launches over a user-private socket. The `flock` holder serves a 0600 socket in a 0700
+/// folder and checks the peer's user.
+namespace cn.host.second_launch
+
+priv fn private_dir(path: str) -> bool needs { LaunchSys } {
+    if std.os.target() is .Windows { return false }
+    let st = std.sys.CStat { words: [0; 18] }
+    std.os.lstat_code(path, mut st) == 0 && std.sys.stat_mode(st) & 0o170077 == 0o040000 && std.sys.stat_uid(st) == LaunchOps.user()
+}
+
+priv fn ensure_dir(path: str) -> bool needs { LaunchSys } {
+    if std.os.target() is .Windows || path.len() > 64 { return false }
+    if LaunchOps.make_dir(std.bytes.of_str("$path\0"), 0o700) == 0 { let _ = LaunchOps.set_mode(std.bytes.of_str("$path\0"), 0o700) }
+    private_dir(path)
+}
+
+priv fn socket_dir() -> Option<str> needs { LaunchSys, std.sys.Env } {
+    if std.os.target() is .Windows { return .None }
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if runtime.starts_with("/") && private_dir(runtime) && ensure_dir("$runtime/cn-rune") { return .Some("$runtime/cn-rune") }
+    let own = std.sys.Env.var("TMPDIR") ?? ""
+    if std.os.target() is .MacOs && own.starts_with("/") && own.len() <= 54 && ensure_dir("$own/cn-rune") { return .Some("$own/cn-rune") }
+    let shared = "/tmp/cn-rune-${LaunchOps.user()}"
+    if ensure_dir(shared) { .Some(shared) } else { .None }
+}
+
+priv fn paths(scope: str) -> Option<Place> needs { LaunchSys, std.sys.Env } {
+    if scope.is_empty() || scope.len() > 64 { return .None }
+    let hash: u64 = 0xcbf2_9ce4_8422_2325
+    for i in 0..scope.len() {
+        let c = scope.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return .None }
+        hash = std.u64.wrapping_mul(hash ^ c.to_u64(), 0x100_0000_01b3)
+    }
+    let base = "${socket_dir()?}/l${std.text.fmt_hex_u64(hash, 16)}"
+    .Some(Place { lock: "$base.lock", door: "$base.sock" })
+}
+
+/// A socket pair whose first end wakes the owner once something is written to the other.
+priv fn signal() -> Option<(u64, u64)> needs { LaunchSys } {
+    let (stop, set) = std.os.unix_pair_nonblocking() catch { _ => return .None }
+    .Some((std.os.into_raw(move stop).to_u64(), std.os.into_raw(move set).to_u64()))
+}
+
+priv fn write_to(end: u64) needs { LaunchSys } {
+    let fd = std.os.from_raw(end.to_i32())
+    let _ = try std.os.send(fd, [1])
+    let _ = std.os.into_raw(move fd)
+}
+
+@derive(Copy)
+enum Woken { Ready, Stopped, Late }
+
+/// Waits for something to read on `fd`, for at most `ms` and until `stop`; either may be -1.
+priv fn wait(fd: i32, stop: i32, ms: i32) -> Woken needs { LaunchSys } {
+    let waits = std.os.poll_batch(fd, std.os.POLLIN)
+    waits.items[1] = std.os.PollFd { fd: stop, events: std.os.POLLIN, revents: 0 }
+    loop {
+        let n = std.os.Libc.poll(mut waits, std.ffi.CNfds.from_u64(2), ms) catch { e => if e.code == std.os.EINTR { continue } else { return .Stopped } }
+        return if waits.items[1].revents != 0 { .Stopped } else if n > 0 { .Ready } else { .Late }
+    }
+}
+
+priv fn same_peer(fd: std.os.Fd) -> bool needs { LaunchSys } {
+    if std.os.target() is .Windows { return false }
+    let peer = std.os.unix_peer(fd) catch { _ => return false }
+    peer.uid() == LaunchOps.user()
+}
+
+priv fn tell(fd: std.os.Fd, text: str) -> bool needs { LaunchSys } { (try std.os.send_all(fd, std.bytes.of_str(text))) is .Ok(_) }
+
+/// One line, its end included, or what came of it.
+priv fn hear(fd: std.os.Fd, stop: i32) -> str needs { LaunchSys } {
+    let line: Vec<u8> = []
+    let byte = Vec.zeroed_u8(1)
+    while line.len() < 516 && wait(fd.borrow().raw_fd(), stop, 500) is .Ready && (std.os.recv(fd, mut byte) ?? 0) == 1 {
+        line.push(byte[0])
+        if byte[0] == '\n' { break }
+    }
+    std.text.from_utf8_lossy(line.view_of())
+}
+
+priv fn ask_socket(place: Place, token: str, require_token: bool) -> bool needs { LaunchSys } {
+    let token = if usable(token) { token.clone() } else { "" }
+    if require_token && token.is_empty() { return false }
+    let fd = std.os.unix_connect(place.door) catch { _ => return false }
+    defer std.os.close_quiet(move fd)
+    same_peer(fd) && request({ text => tell(fd, text) }, { => hear(fd, -1) }, { offer =>
+        let takes = offer.ends_with(" TOKEN\n")
+        if takes && !token.is_empty() { .Some("OK $token\n") } else if require_token { .None } else { .Some("OK\n") }
+    })
+}
+
+/// The lock file, held: it is a plain file of ours with no other name.
+priv fn take_lock(path: str) -> Option<std.os.Fd> needs { LaunchSys } {
+    if std.os.target() is .Windows { return .None }
+    let fd = std.os.open(path, std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC, 0o600) catch { _ => return .None }
+    let named = std.sys.CStat { words: [0; 18] }
+    let ours = std.os.lstat_code(path, mut named) == 0 && std.sys.stat_mode(named) & 0o170000 == 0o100000 && std.sys.stat_nlink(named) == 1
+        && std.sys.stat_uid(named) == LaunchOps.user()
+        && (try { std.sys.stat_ino(fd.fstat()?) == std.sys.stat_ino(named) } catch { _ => false })
+        && (try std.os.Libc.flock(fd.borrow().raw_fd(), std.os.LOCK_EX | std.os.LOCK_NB)) is .Ok(_)
+    if ours { return .Some(move fd) }
+    std.os.close_quiet(move fd)
+    .None
+}
+
+fn Owner.serve_socket(o: Owner, focus: Option<str> -> ()) needs { LaunchSys } {
+    if std.os.target() is .Windows { return }
+    let stop = o.stop.to_i32()
+    let lock = loop {
+        if wait(-1, stop, 0) is .Stopped { return }
+        if move take_lock(o.place.lock) is .Some(fd) { break move fd }
+        let _ = wait(-1, stop, 50)
+    }
+    // Closing it gives it up.
+    defer std.os.close_quiet(move lock)
+    let _ = try std.os.Libc.unlink(o.place.door)
+    let listener = std.os.unix_listen_with_mode(o.place.door, 16, 0o600) catch { _ => return }
+    defer {
+        std.os.close_quiet(move listener)
+        let _ = try std.os.Libc.unlink(o.place.door)
+    }
+    let _ = try std.os.set_nonblocking(listener)
+    while wait(listener.borrow().raw_fd(), stop, -1) is .Ready {
+        let client = std.os.unix_accept(listener) catch { _ => continue }
+        if same_peer(client) {
+            answer(o.focusing, "FOCUS ${LaunchOps.this_process()} TOKEN\n", focus, { text => tell(client, text) }, { => hear(client, stop) })
+        }
+        std.os.close_quiet(move client)
+    }
+}

@@ -5,16 +5,16 @@ fn scope_id(tag: str) -> str needs { std.sys.Clock, std.sys.Process } {
 }
 
 /// Retries while a freshly started owner is not serving yet.
-fn focus_soon(scope: str) -> bool needs { LaunchSys, std.tasks.Tasks } {
+fn focus_soon(place: Place) -> bool needs { LaunchSys, std.tasks.Tasks } {
     for _ in 0..100 {
-        if ask(scope) { return true }
+        if asks(place) { return true }
         pause()
     }
     false
 }
 
 /// The hand-over itself, without the environment a worker cannot read.
-fn ask(scope: str) -> bool needs { LaunchSys } { LaunchSys.focus(scope, "", false) }
+fn asks(place: Place) -> bool needs { LaunchSys } { ask(place, "", false) }
 
 /// Long enough for a freshly started owner to be serving.
 fn pause() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(50)) ?? () }
@@ -29,6 +29,7 @@ test "activation tokens are one printable word" {
 test "a launch focuses the owner only when it asks for it, and a survivor takes over" {
     provide { std.sys.Host, std.tasks.PoolTasks, LaunchSys } {
         let scope = scope_id("handoff")
+        let place = place_of(scope) ?? fail std.NotFound {}
         assert !try_focus_existing(scope)
         let a = Owner.open(scope) ?? fail std.NotFound {}
         let b = Owner.open(scope) ?? fail std.NotFound {}
@@ -44,14 +45,14 @@ test "a launch focuses the owner only when it asks for it, and a survivor takes 
                 pause()
                 pause()
                 // Off by default: the owner answers, but the new launch opens its own window.
-                assert !ask(scope)
+                assert !asks(place)
                 assert hits_a.load(.SeqCst) == 0
                 a.set_focus_existing(true)
                 b.set_focus_existing(true)
-                assert focus_soon(scope)
+                assert focus_soon(place)
                 assert hits_a.load(.SeqCst) == 1 && hits_b.load(.SeqCst) == 0
                 a.stop()
-                assert focus_soon(scope)
+                assert focus_soon(place)
                 assert hits_a.load(.SeqCst) == 1 && hits_b.load(.SeqCst) == 1
                 b.stop()
             },
@@ -65,6 +66,7 @@ test "a launch focuses the owner only when it asks for it, and a survivor takes 
 test "an owner that closes during the hand-over leaves the new launch alive" {
     provide { std.sys.Host, std.tasks.PoolTasks, LaunchSys } {
         let scope = scope_id("closing")
+        let place = place_of(scope) ?? fail std.NotFound {}
         let owner = Owner.open(scope) ?? fail std.NotFound {}
         let asked: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
         owner.set_focus_existing(true)
@@ -74,8 +76,12 @@ test "an owner that closes during the hand-over leaves the new launch alive" {
                 owner.set_focus_existing(false)
             } },
             {
-                pause()
-                assert !ask(scope)
+                // Until the owner serves, a launch finds no one.
+                for _ in 0..100 {
+                    assert !asks(place)
+                    if asked.load(.SeqCst) > 0 { break }
+                    pause()
+                }
                 assert asked.load(.SeqCst) == 1
                 owner.stop()
             },

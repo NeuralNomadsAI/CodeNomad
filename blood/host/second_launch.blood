@@ -3,21 +3,32 @@
 /// Rust hosts, so both can run side by side.
 namespace cn.host.second_launch
 
-pub shareable extern service LaunchSys {
-    fn focus(scope: [u8], token: [u8], require_token: bool) -> bool = "cnh_launch_focus"
-    fn open(scope: [u8]) -> u64 = "cnh_launch_open"
-    fn next(handle: u64, mut token: [u8], mut len: u32) -> bool = "cnh_launch_next"
-    fn done(handle: u64) = "cnh_launch_done"
-    fn focus_existing(handle: u64, on: bool) = "cnh_launch_focus_existing"
-    fn stop(handle: u64) = "cnh_launch_stop"
-    fn close(handle: u64) = "cnh_launch_close"
+/// What second launches need of the system.
+pub layer LaunchSys = { LaunchOps, std.os.Libc, cn.host.win32.Win32 }
+
+/// Where the windows of one scope meet: a mutex and a pipe on Windows, a lock file and a socket elsewhere.
+pub struct Place {
+    priv lock: str
+    priv door: str
+}
+
+priv fn place_of(scope: str) -> Option<Place> needs { LaunchSys, std.sys.Env } {
+    if std.os.target() is .Windows { names(scope) } else { paths(scope) }
 }
 
 /// This window's claim on a scope. One task runs `serve`; `close` it after that task is joined.
-@derive(Copy)
 pub struct Owner {
-    priv id: u64
+    priv place: Place
+    priv focusing: std.sync.Atomic<bool>
+    // Windows: an event and the mutex. Elsewhere: the two ends of a socket pair, `stop` being read.
+    priv stop: u64
+    priv lock: u64
 }
+
+/// A claim on nothing, for a launch that shares no scope: it serves no one.
+pub fn Owner.idle() -> Owner { Owner { place: Place { lock: "", door: "" }, focusing: std.sync.Atomic.new(false), stop: 0, lock: 0 } }
+
+fn Owner.is_idle(o: Owner) -> bool { o.place.door.is_empty() }
 
 /// True only when a running window of `scope` took focus: this launch has nothing left to do.
 pub fn try_focus_existing(scope: str) -> bool needs { LaunchSys, std.sys.Env } {
@@ -26,7 +37,12 @@ pub fn try_focus_existing(scope: str) -> bool needs { LaunchSys, std.sys.Env } {
     let token = std.sys.Env.var("XDG_ACTIVATION_TOKEN") ?? ""
     if !linux { token = "" }
     if linux && !wayland && !usable(token) { token = std.sys.Env.var("DESKTOP_STARTUP_ID") ?? "" }
-    LaunchSys.focus(scope, token, wayland)
+    let place = place_of(scope) ?? return false
+    ask(place, token, wayland)
+}
+
+priv fn ask(place: Place, token: str, require_token: bool) -> bool needs { LaunchSys } {
+    if std.os.target() is .Windows { ask_pipe(place) } else { ask_socket(place, token, require_token) }
 }
 
 fn set(name: str) -> bool needs { std.sys.Env } { !(std.sys.Env.var(name) ?? "").is_empty() }
@@ -40,26 +56,107 @@ fn usable(token: str) -> bool {
     true
 }
 
-pub fn Owner.open(scope: str) -> Option<Owner> needs { LaunchSys } {
-    let id = LaunchSys.open(scope)
-    if id == 0 { .None } else { .Some(Owner { id }) }
+pub fn Owner.open(scope: str) -> Option<Owner> needs { LaunchSys, std.sys.Env } {
+    let place = place_of(scope)?
+    let (stop, lock) = (if std.os.target() is .Windows { claim(place) } else { signal() })?
+    .Some(Owner { place, focusing: std.sync.Atomic.new(false), stop, lock })
 }
 
 /// Waits for ownership, then answers launches until `stop`. `focus` brings the window to the front,
 /// with the Linux activation token when the launch had one.
 pub fn Owner.serve(o: Owner, focus: Option<str> -> ()) needs { LaunchSys } {
-    let token: Vec<u8> = Vec.filled(512, 0)
-    let len: u32 = 0
-    while LaunchSys.next(o.id, mut token, mut len) {
-        let text = std.text.from_utf8_lossy(token.view_of()[0..len.to_u64()])
-        focus(if len == 0 { .None } else { .Some(text) })
-        LaunchSys.done(o.id)
-    }
+    if o.is_idle() { return }
+    if std.os.target() is .Windows { o.serve_pipe(focus) } else { o.serve_socket(focus) }
 }
 
 /// The live `focusExistingWindowOnSecondLaunch` setting; off, a new launch opens its own window.
-pub fn Owner.set_focus_existing(o: Owner, on: bool) needs { LaunchSys } { LaunchSys.focus_existing(o.id, on) }
+pub fn Owner.set_focus_existing(o: Owner, on: bool) { o.focusing.store(on, .SeqCst) }
 
-pub fn Owner.stop(o: Owner) needs { LaunchSys } { LaunchSys.stop(o.id) }
+pub fn Owner.stop(o: Owner) needs { LaunchSys } {
+    if o.is_idle() { return }
+    if std.os.target() is .Windows { let _ = LaunchOps.event_set(o.stop) } else { write_to(o.lock) }
+}
 
-pub fn Owner.close(o: Owner) needs { LaunchSys } { LaunchSys.close(o.id) }
+pub fn Owner.close(move o: Owner) needs { LaunchSys } {
+    if o.is_idle() { return }
+    for held in [o.stop, o.lock] {
+        if std.os.target() is .Windows { let _ = cn.host.win32.Win32.close(held) } else { std.os.close_quiet(std.os.from_raw(held.to_i32())) }
+    }
+}
+
+/// The new launch's side. `accept` reads the owner's offer, and answers what to say to it.
+priv fn request(say: |str| -> bool, hear: || -> str, accept: |str| -> Option<str>) -> bool {
+    if !say("ASK\n") { return false }
+    // Any other answer, including `ATTACH` from a 2.0.7 window, means: open a new window.
+    let offer = hear()
+    if !offer.starts_with("FOCUS ") { return false }
+    let yes = accept(offer) ?? return false
+    say(yes) && hear() == "DONE\n"
+}
+
+/// The owner's side, for one launch. It ends by waiting for the other to leave, so that nothing unread is lost.
+priv fn answer(focusing: std.sync.Atomic<bool>, offer: str, focus: Option<str> -> (), say: |str| -> bool, hear: || -> str) {
+    let line = hear()
+    let wants = line == "ASK\n"
+    if !wants && line != "ATTACH\n" && line != "RENEW\n" { return }
+    // `ATTACH` and `RENEW` come from 2.0.7 windows: `OPEN` tells them to carry on alone.
+    if !wants || !focusing.load(.SeqCst) {
+        if say("OPEN\n") { let _ = hear() }
+        return
+    }
+    if !say(offer) { return }
+    let yes = hear()
+    let token = if yes.starts_with("OK ") && yes.ends_with("\n") { yes[3..yes.len() - 1].clone() } else { "" }
+    if yes != "OK\n" && !usable(token) || !focusing.load(.SeqCst) { return }
+    focus(if token.is_empty() { .None } else { .Some(token) })
+    if focusing.load(.SeqCst) && say("DONE\n") { let _ = hear() }
+}
+
+pub shareable extern service LaunchOps {
+    @target(os: "windows")
+    fn session_of(pid: u32, mut session: u32) -> i32 = "ProcessIdToSessionId"
+    @target(os: "windows")
+    fn security(@ptr text: [u16], revision: u32, mut out: u64, size: u64) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+    @target(os: "windows")
+    fn event(@ptr security: Option<[u64]>, manual: i32, on: i32, @ptr name: Option<[u16]>) -> u64 = "CreateEventW"
+    @target(os: "windows")
+    fn event_set(event: u64) -> i32 = "SetEvent"
+    @target(os: "windows")
+    fn mutex(@ptr security: [u64], owned: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    @target(os: "windows")
+    fn mutex_release(mutex: u64) -> i32 = "ReleaseMutex"
+    @target(os: "windows")
+    fn wait_any(count: u32, @ptr handles: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
+    @target(os: "windows")
+    fn ticks() -> u64 = "GetTickCount64"
+    @target(os: "windows")
+    fn pipe_make(@ptr name: [u16], mode: u32, kind: u32, most: u32, room_out: u32, room_in: u32, ms: u32, @ptr security: Option<[u64]>) -> u64 = "CreateNamedPipeW"
+    @target(os: "windows")
+    fn pipe_wait(@ptr name: [u16], ms: u32) -> i32 = "WaitNamedPipeW"
+    @target(os: "windows")
+    fn pipe_server(pipe: u64, mut pid: u32) -> i32 = "GetNamedPipeServerProcessId"
+    @target(os: "windows")
+    fn pipe_client(pipe: u64, mut pid: u32) -> i32 = "GetNamedPipeClientProcessId"
+    @target(os: "windows")
+    fn pipe_connect(pipe: u64, overlapped: Option<cn.host.win32.At>) -> i32 = "ConnectNamedPipe"
+    @target(os: "windows")
+    fn pipe_drop(pipe: u64) -> i32 = "DisconnectNamedPipe"
+    @target(os: "windows")
+    fn read(pipe: Option<cn.host.win32.At>, out: Option<cn.host.win32.At>, room: u32, moved: Option<cn.host.win32.At>, overlapped: Option<cn.host.win32.At>) -> i32 = "ReadFile"
+    @target(os: "windows")
+    fn write(pipe: Option<cn.host.win32.At>, from: Option<cn.host.win32.At>, len: u32, moved: Option<cn.host.win32.At>, overlapped: Option<cn.host.win32.At>) -> i32 = "WriteFile"
+    @target(os: "windows")
+    fn result(pipe: u64, overlapped: Option<cn.host.win32.At>, mut moved: u32, wait: i32) -> i32 = "GetOverlappedResult"
+    @target(os: "windows")
+    fn cancel(pipe: u64, overlapped: Option<cn.host.win32.At>) -> i32 = "CancelIoEx"
+    @target(os: "windows")
+    fn allow_foreground(pid: u32) -> i32 = "AllowSetForegroundWindow"
+    @target(os: "linux", os: "macos")
+    fn user() -> u32 = "geteuid"
+    @target(os: "linux", os: "macos")
+    fn this_process() -> i32 = "getpid"
+    @target(os: "linux", os: "macos")
+    fn make_dir(@ptr path: [u8], mode: u32) -> i32 = "mkdir"
+    @target(os: "linux", os: "macos")
+    fn set_mode(@ptr path: [u8], mode: u32) -> i32 = "chmod"
+}

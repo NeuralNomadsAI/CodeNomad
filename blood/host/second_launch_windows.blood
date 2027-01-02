@@ -1,0 +1,164 @@
+/// Second launches over a user-only named pipe. The mutex owner serves; both ends check the peer's
+/// process, user and session, as the kernel gives them.
+namespace cn.host.second_launch
+
+const NOTHING: u64 = 0xffff_ffff_ffff_ffff
+const FOREVER: u32 = 0xffff_ffff
+const IO_MS: u32 = 500
+const CONNECT_MS: u64 = 1000
+const LATE: u32 = 258
+
+/// As much of a name as Windows takes.
+priv fn cut(name: str) -> str { name[0..std.num.min(name.len(), 239)].clone() }
+
+priv fn session_of(pid: u32) -> Option<u32> needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let session: u32 = 0
+    if LaunchOps.session_of(pid, mut session) == 0 { .None } else { .Some(session) }
+}
+
+priv fn same_user(pid: u32) -> bool needs { LaunchSys } {
+    if !(std.os.target() is .Windows) || pid == 0 { return false }
+    let mine = cn.host.win32.user_of(.None) ?? return false
+    let here = session_of(cn.host.win32.Win32.this_process()) ?? return false
+    if session_of(pid) != .Some(here) { return false }
+    let peer = cn.host.win32.Win32.open_process(0x1000, 0, pid)
+    if peer == 0 { return false }
+    let theirs = cn.host.win32.user_of(.Some(peer))
+    let _ = cn.host.win32.Win32.close(peer)
+    theirs == .Some(mine)
+}
+
+/// `Local\codenomad-rune-owner-<session>-<user>-<scope>`, and the pipe of the same tag.
+priv fn names(scope: str) -> Option<Place> needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let user = cn.host.win32.user_of(.None)?
+    let session = session_of(cn.host.win32.Win32.this_process())?
+    let tag = "$session-${std.enc.hex_str(user.view_of())}-"
+    for i in 0..std.num.min(scope.len(), 96) {
+        let c = scope.byte(i)
+        // One '-' per character, not per byte.
+        if c & 0xc0 == 0x80 { continue }
+        let plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
+        tag.push(if plain { scope[i..i + 1] } else { "-" })
+    }
+    .Some(Place { lock: cut("Local\\codenomad-rune-owner-$tag"), door: cut("\\\\.\\pipe\\codenomad-rune-launch-$tag") })
+}
+
+/// SECURITY_ATTRIBUTES which let in the current user alone; `free` its second word.
+priv fn user_only() -> Option<Vec<u64>> needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let user = cn.host.win32.user_of(.None)?
+    let made: u64 = 0
+    if LaunchOps.security(std.sys.utf8_to_utf16_nul("D:(A;;GA;;;${cn.host.win32.sid_text(user.view_of())})").view_of(), 1, mut made, 0) == 0 { return .None }
+    .Some([24, made, 0])
+}
+
+/// The event which stops the owner, and the mutex which makes it one.
+priv fn claim(place: Place) -> Option<(u64, u64)> needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let security = user_only()?
+    defer { let _ = cn.host.win32.Win32.local_free(security[1]) }
+    let stop = LaunchOps.event(.None, 1, 0, .None)
+    if stop == 0 { return .None }
+    let mutex = LaunchOps.mutex(security.view_of(), 0, std.sys.utf8_to_utf16_nul(place.lock).view_of())
+    if mutex != 0 { return .Some((stop, mutex)) }
+    let _ = cn.host.win32.Win32.close(stop)
+    .None
+}
+
+enum Act { Connect, Read, Write { text: str } }
+
+/// Does one thing on a pipe, for at most `ms` and until `stop`; answers what was read.
+priv fn io(pipe: u64, stop: u64, ms: u32, act: Act) -> Option<str> needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let event = LaunchOps.event(.None, 1, 0, .None)
+    if event == 0 { return .None }
+    defer { let _ = cn.host.win32.Win32.close(event) }
+    // The system writes here until the end: OVERLAPPED, whose last word is the event, then the text.
+    let block: Vec<u8> = []
+    for word in [0u64, 0, 0, event] { block.push_u64_le(word) }
+    if act is .Write { text } { block.push_bytes(std.bytes.of_str(text)) }
+    let len = (block.len() - 32).to_u32()
+    let at = cn.host.win32.hold(block.view_of(), 64)
+    defer { let _ = cn.host.win32.Win32.local_free(at) }
+    let (handle, overlapped, text) = (cn.host.win32.to(pipe), cn.host.win32.to(at), cn.host.win32.to(at + 32))
+    let started = match act {
+        .Connect => LaunchOps.pipe_connect(pipe, overlapped)
+        .Read => LaunchOps.read(handle, text, 64, .None, overlapped)
+        .Write { .. } => LaunchOps.write(handle, text, len, .None, overlapped)
+    }
+    let why = if started == 0 { cn.host.win32.Win32.last_error() } else { 0 }
+    // ERROR_PIPE_CONNECTED: the client was faster. ERROR_IO_PENDING: under way.
+    if why == 535 { return .Some("") }
+    if why != 0 && why != 997 { return .None }
+    let waits: Vec<u64> = if stop == 0 { [event] } else { [event, stop] }
+    let moved: u32 = 0
+    if LaunchOps.wait_any(waits.len().to_u32(), waits.view_of(), 0, ms) != 0 {
+        let _ = LaunchOps.cancel(pipe, overlapped)
+        let _ = LaunchOps.result(pipe, overlapped, mut moved, 1)
+        return .None
+    }
+    if LaunchOps.result(pipe, overlapped, mut moved, 0) == 0 { return .None }
+    match act {
+        .Connect => .Some("")
+        .Read => .Some(std.text.from_utf8_lossy(cn.host.win32.bytes_at(at + 32, moved.to_u64()).view_of()))
+        .Write { .. } => if moved == len { .Some("") } else { .None }
+    }
+}
+
+priv fn ask_pipe(place: Place) -> bool needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return false }
+    let name = std.sys.utf8_to_utf16_nul(place.door)
+    let deadline = LaunchOps.ticks() + CONNECT_MS
+    let pipe = loop {
+        // Overlapped, and for identification only: the server cannot impersonate this process.
+        let got = cn.host.win32.Win32.open_file(name.view_of(), 0xc000_0000, 0, .None, 3, 0x4011_0000, 0)
+        if got != NOTHING { break got }
+        if cn.host.win32.Win32.last_error() != 231 || LaunchOps.ticks() >= deadline { return false }
+        let _ = LaunchOps.pipe_wait(name.view_of(), 200)
+    }
+    defer { let _ = cn.host.win32.Win32.close(pipe) }
+    let server: u32 = 0
+    if LaunchOps.pipe_server(pipe, mut server) == 0 || !same_user(server) { return false }
+    request({ text => io(pipe, 0, IO_MS, .Write { text: text.clone() }) is .Some(_) }, { => io(pipe, 0, IO_MS, .Read) ?? "" }, { offer =>
+        let words = offer.trim().split(" ")
+        if words[1] != "$server" { return .None }
+        let _ = LaunchOps.allow_foreground(server)
+        .Some("OK\n")
+    })
+}
+
+priv fn door(o: Owner) -> u64 needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return NOTHING }
+    let security = user_only() ?? return NOTHING
+    defer { let _ = cn.host.win32.Win32.local_free(security[1]) }
+    let name = std.sys.utf8_to_utf16_nul(o.place.door)
+    for _ in 0..50 {
+        // Both ways, overlapped, the first of its name, refusing other machines.
+        let pipe = LaunchOps.pipe_make(name.view_of(), 0x4008_0003, 8, 1, 512, 512, IO_MS, .Some(security.view_of()))
+        if pipe != NOTHING { return pipe }
+        // A departing owner's handle may still be closing.
+        if cn.host.win32.Win32.last_error() != 5 || cn.host.win32.Win32.wait_one(o.stop, 10) != LATE { break }
+    }
+    NOTHING
+}
+
+fn Owner.serve_pipe(o: Owner, focus: Option<str> -> ()) needs { LaunchSys } {
+    if !(std.os.target() is .Windows) { return }
+    // The mutex, given up or abandoned.
+    let got = LaunchOps.wait_any(2, [o.stop, o.lock], 0, FOREVER)
+    if got != 1 && got != 0x81 { return }
+    // By the thread that took it.
+    defer { let _ = LaunchOps.mutex_release(o.lock) }
+    let pipe = door(o)
+    if pipe == NOTHING { return }
+    defer { let _ = cn.host.win32.Win32.close(pipe) }
+    while cn.host.win32.Win32.wait_one(o.stop, 0) == LATE {
+        let client: u32 = 0
+        if io(pipe, o.stop, FOREVER, .Connect) is .Some(_) && LaunchOps.pipe_client(pipe, mut client) != 0 && same_user(client) {
+            answer(o.focusing, "FOCUS ${cn.host.win32.Win32.this_process()}\n", focus, { text => io(pipe, o.stop, IO_MS, .Write { text: text.clone() }) is .Some(_) }, { => io(pipe, o.stop, IO_MS, .Read) ?? "" })
+        }
+        let _ = LaunchOps.pipe_drop(pipe)
+    }
+}
