@@ -222,12 +222,16 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
     }
 }
 
-/// The lines of the menu of the selection.
-pub fn draw_menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+/// The lines of the menu of the selection, or of a link.
+pub fn draw_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.col("menu", ui.Box { w: .Hug, min_w: 200.0 }) { mut v =>
         let lines: Vec<cn.theme.MenuItem> = []
-        for key in ["addAsQuote", "addAsCode", "copy"] { lines.push(cn.theme.MenuItem { label: t.tr("messageSection.quote.$key").to_owned() }) }
+        if s.link.is_empty() {
+            for key in ["addAsQuote", "addAsCode", "copy"] { lines.push(cn.theme.MenuItem { label: t.tr("messageSection.quote.$key").to_owned() }) }
+        } else {
+            for (key, _) in link_choices(s.link, p) { lines.push(cn.theme.MenuItem { label: t.tr(key).to_owned() }) }
+        }
         cn.theme.menu_lines(mut v, t, lines, s.menu, { e => .Menu { e } })
     }
 }

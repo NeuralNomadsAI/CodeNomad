@@ -122,19 +122,61 @@ fn list_folders(b: cn.client.Backend, root: str, folders: Vec<str>) -> Vec<(str,
     out
 }
 
-/// Follows a link: a page in the browser, a file in the Files panel.
-fn follow(href: str, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+/// Follows a link: a page in the preview or the browser, a file in the Files panel. `other` is a
+/// Ctrl or Command click: a page then opens in the one the settings do not name.
+fn follow(href: str, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if href.starts_with("mailto:") {
         fx.act(.Follow { url: href.clone() })
         return
     }
     match cn.app.chat.media.target(href, checkout(p)) {
-        .Some(.Web { url }) => fx.act(.Follow { url })
+        .Some(.Web { url }) => if !other { fx.act(.Follow { url }) } else if cx.pref_bool("openLinksExternally", false) { preview(url, p, mut fx) } else { fx.act(.OpenUrl { url }) }
         .Some(.File { path, line }) => {
             fx.act(.ShowPanel { area: .Files })
             fx.act(.Tell { msg: .Files { msg: .OpenAt { path, line: line ?? 0 } } })
         }
         .None => ()
+    }
+}
+
+/// A page in this conversation's preview; without a conversation, where a click would send it.
+priv fn preview(url: str, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if p.session is .None {
+        fx.act(.Follow { url: url.clone() })
+        return
+    }
+    fx.act(.ShowPanel { area: .Preview })
+    fx.act(.Tell { msg: .Preview { msg: .Open { url: url.clone() } } })
+}
+
+@derive(Copy, Eq)
+pub enum LinkDo { Preview, Browser, Copy }
+
+/// What the menu of a link offers, each with its name; nothing for a link which leads nowhere.
+pub fn link_choices(href: str, p: cn.app.Project) -> Vec<(str, LinkDo)> {
+    let copy: (str, LinkDo) = ("remoteControl.pairing.copy", .Copy)
+    let inside: (str, LinkDo) = ("markdown.link.openPreview", .Preview)
+    match cn.app.chat.media.target(href, checkout(p)) {
+        .Some(.Web { .. }) => {
+            let out: Vec<(str, LinkDo)> = []
+            if p.session is .Some(_) { out.push(inside) }
+            out.push(("markdown.link.openBrowser", .Browser))
+            out.push(copy)
+            out
+        }
+        .Some(.File { .. }) => [inside, copy]
+        .None => []
+    }
+}
+
+fn pick_link(href: str, at: u64, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let choices = link_choices(href, p)
+    if at >= choices.len() { return }
+    let url = if cn.app.chat.media.target(href, checkout(p)) is .Some(.Web { url }) { url } else { href.clone() }
+    match choices[at].1 {
+        .Preview => if url.starts_with("http://") || url.starts_with("https://") { preview(url, p, mut fx) } else { follow(href, cx, p, false, mut fx) }
+        .Browser => fx.act(.OpenUrl { url })
+        .Copy => fx.act(.CopyText { text: url })
     }
 }
 

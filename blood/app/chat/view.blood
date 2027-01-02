@@ -345,5 +345,5 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
         let key = s.pictures.showing()
         let label: str = if cn.app.chat.media.find(p.data.talk.rows, key) is .Some(item) { item.name.clone() } else { "" }
         v.scope("media", { move msg => .Media { msg } }) { mut v => cn.app.chat.media.viewer(s.pictures, cx.images, cx.theme, p.win, key, label, mut v) }
-    } else { draw_menu(s, cx, mut v) }
+    } else { draw_menu(s, cx, p, mut v) }
 }

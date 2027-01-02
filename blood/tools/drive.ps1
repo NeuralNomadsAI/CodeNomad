@@ -1,5 +1,5 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
-# commands: window:<title, or the number list gives> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
+# commands: window:<title, or the number list gives> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | rclick:<x>,<y> | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
 #   hover:<x>,<y> | over:<accessible name>[#n] | drag:<x>,<y>,<x>,<y> | down:<x>,<y> and up:<x>,<y> | wheel:<x>,<y>,<notches, negative down> | size:<w>x<h> (client pixels) | scale:<percent>
 #   watch (asks the window for an answer every 100 ms, during the commands after it) | watched (ends it: how long an answer took at worst, how many took over 50 ms, and when the longest came)
 #   focus (what has the keyboard) | tab:<n> (Tab n times, and what has the keyboard after each)
@@ -116,6 +116,8 @@ public static class Drive {
             else if (verb == "hover") { var p = arg.Split(','); PostMessage(w, 0x200, IntPtr.Zero, Point(int.Parse(p[0]), int.Parse(p[1]))); Thread.Sleep(500); }
             else if (verb == "drag") { var p = Array.ConvertAll(arg.Split(','), int.Parse); PostMessage(w, 0x200, IntPtr.Zero, Point(p[0], p[1])); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, Point(p[0], p[1])); Thread.Sleep(80);
                 for (var i = 1; i <= 10; i++) { PostMessage(w, 0x200, (IntPtr)1, Point(p[0] + (p[2] - p[0]) * i / 10, p[1] + (p[3] - p[1]) * i / 10)); Thread.Sleep(30); } PostMessage(w, 0x202, IntPtr.Zero, Point(p[2], p[3])); Thread.Sleep(400); }
+            else if (verb == "rclick") { var p = arg.Split(','); var pt = Point(int.Parse(p[0]), int.Parse(p[1]));
+                PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x204, (IntPtr)2, pt); Thread.Sleep(80); PostMessage(w, 0x205, IntPtr.Zero, pt); Thread.Sleep(400); }
             else if (verb == "down" || verb == "up") { var p = arg.Split(','); var pt = Point(int.Parse(p[0]), int.Parse(p[1])); PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, verb == "down" ? 0x201u : 0x202u, (IntPtr)(verb == "down" ? 1 : 0), pt); }
             else if (verb == "wheel") { var p = Array.ConvertAll(arg.Split(','), int.Parse); var origin = new RECT(); ClientToScreen(w, ref origin); PostMessage(w, 0x200, IntPtr.Zero, Point(p[0], p[1])); Thread.Sleep(80); PostMessage(w, 0x20A, (IntPtr)(p[2] * 120 << 16), Point(p[0] + origin.L, p[1] + origin.T)); Thread.Sleep(30); }
             else if (verb == "size") { var p = arg.Split('x'); RECT o, c; GetWindowRect(w, out o); GetClientRect(w, out c);

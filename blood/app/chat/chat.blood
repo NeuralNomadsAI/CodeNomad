@@ -39,6 +39,8 @@ pub struct State {
     plan_of: str = ""
     /// Where the menu of the selection opened.
     menu_x: f32 = 0.0
+    /// The link whose menu is open; empty for the selection's.
+    link: str = ""
     menu_y: f32 = 0.0
     menu: Option<u64> = .None
     ticking: bool = false
@@ -204,7 +206,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 .Later { msg } => fx.after(DRAG_MS, .Tool { msg })
                 .Media { msg } => media(mut s, cx, p, move msg, mut fx)
                 .Delete { key, calls } => delete(mut s, cx, t, key, calls, mut fx)
-                .Follow { href } => follow(href, p, mut fx)
+                .Follow { href } => follow(href, cx, p, false, mut fx)
             }
         }
         .CopyThought { message, part } => if thought(t, message, part) is .Some(x) { fx.act(.CopyText { text: x.text.trim().clone() }) }
@@ -227,7 +229,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             .Move { at } => s.menu = .Some(at)
             .Pick { at } => {
                 fx.act(.ClosePopup)
-                pick(mut s, at, mut fx)
+                if s.link.is_empty() { pick(mut s, at, mut fx) } else { pick_link(s.link, at, cx, p, mut fx) }
             }
             _ => fx.act(.ClosePopup)
         }
@@ -266,14 +268,15 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             match s.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
-                .Open { href, .. } => follow(href, p, mut fx)
-                .Menu { x, y, .. } => {
+                .Open { href, mods, .. } => follow(href, cx, p, mods.cmd, mut fx)
+                .Menu { x, y, href } => {
                     set_selected(mut s, t, false)
-                    if !s.doc.selected().trim().is_empty() {
+                    s.link = href ?? ""
+                    if !link_choices(s.link, p).is_empty() || !s.doc.selected().trim().is_empty() {
                         s.menu_x = x
                         s.menu_y = y
                         s.menu = .None
-                        fx.popup("selection", .At { id: lane().child("menu_at").child("dot") })
+                        fx.popup(if s.link.is_empty() { "selection" } else { "link" }, .At { id: lane().child("menu_at").child("dot") })
                     }
                 }
                 _ => ()
