@@ -764,3 +764,78 @@ fn settings_number_text_field_exposes_invalid_and_preserves_partial_input() {
     assert!(has_state(input, "invalid"));
     assert_eq!(rt.state.port.text, "0");
 }
+
+#[test]
+fn settings_nav_attaches_scroll_bar_scrolls_and_selects_in_both_themes() {
+    #[derive(Default)]
+    struct NavState {
+        selected: Option<&'static str>,
+    }
+
+    const SECTIONS: [(&str, &str); 10] = [
+        ("settings-general", "General"),
+        ("settings-conversation", "Conversation"),
+        ("settings-hotkeys", "Hotkeys"),
+        ("settings-notifications", "Notifications"),
+        ("settings-voice", "Voice"),
+        ("settings-remote", "Remote"),
+        ("settings-servers", "Servers"),
+        ("settings-opencode", "OpenCode"),
+        ("settings-providers", "Providers"),
+        ("settings-missions", "Missions"),
+    ];
+
+    for dark in [false, true] {
+        let mut rt = rune::Runtime::new(
+            NavState::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    navigation::nav(
+                        "Settings",
+                        "Settings sections",
+                        SECTIONS
+                            .into_iter()
+                            .map(|(k, label)| (k, label, s.selected == Some(k))),
+                        |s: &mut NavState, key| s.selected = Some(key),
+                    )
+                })
+            },
+            (260.0, 160.0),
+            rune::Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+
+        let paths: Vec<_> = rt.elements().iter().map(|el| el.path.clone()).collect();
+        assert!(
+            paths
+                .iter()
+                .any(|p| p.ends_with("/sidebar-scroll-scroll-area/scroll-bar")),
+            "expected sidebar scroll bar for dark={dark}, got {paths:?}"
+        );
+
+        rt.click("settings-conversation");
+        rt.frame(0.02);
+        assert_eq!(rt.state.selected, Some("settings-conversation"));
+
+        let offset_before = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("settings-general"))
+            .expect("general row present")
+            .rect[1];
+        rt.wheel(120.0, 100.0, -160.0);
+        for _ in 0..8 {
+            rt.frame(0.016);
+        }
+        let offset_after = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("settings-general"))
+            .expect("general row present after scroll")
+            .rect[1];
+        assert!(
+            offset_after < offset_before,
+            "expected sidebar-scroll to move rows upward for dark={dark}: {offset_before} -> {offset_after}"
+        );
+    }
+}

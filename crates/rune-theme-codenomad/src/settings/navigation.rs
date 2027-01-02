@@ -49,7 +49,8 @@ pub fn nav<S: 'static>(
     let mut sidebar = Sidebar::new()
         .inset(t.space(Space::Sm).px())
         .header(header)
-        .label(label);
+        .label(label)
+        .scroll_bar_styled(layout::scroll_bar_style());
     for (key, label, selected) in sections {
         let select = select.clone();
         sidebar = sidebar.child(
