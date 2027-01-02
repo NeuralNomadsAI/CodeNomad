@@ -278,6 +278,8 @@ priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64
             let (before, after): (ui.KeyIn, ui.KeyIn) = if t.rtl() { (.Right, .Left) } else { (.Left, .Right) }
             let carry = ui.Mods { opt: true, shift: true }
             for (key, mods) in look.rename { v.on_key(key, mods, send(.Rename { at: i })) }
+            if i != 0 { v.on_key(.Home, ui.Mods {}, send(.Pick { at: 0, keys: true })) }
+            if i + 1 != tabs.len() { v.on_key(.End, ui.Mods {}, send(.Pick { at: tabs.len() - 1, keys: true })) }
             if i > 0 {
                 v.on_key(before, ui.Mods {}, send(.Pick { at: i - 1, keys: true }))
                 v.on_key(before, carry, send(.Move { from: i, to: i - 1 }))

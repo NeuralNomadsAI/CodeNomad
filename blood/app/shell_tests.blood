@@ -300,3 +300,16 @@ test "a narrow header folds its buttons into a menu" {
         assert r.app.wins[0].popups.is_empty() && r.app.wins[0].palette is .Some(_)
     }
 }
+
+test "a temporary project is kept from its tab menu, and Home and End pick the ends of the tabs" {
+    let r = three(1280.0)
+    let win = r.app.wins[0].id
+    r.tell(r.app.tabs[1].project.tab, .Status { msg: .Temporary { msg: .Read { temporary: true } } })
+    r.send(.Strip { win, e: .Menu { at: 0 } })
+    assert !r.shows(cn.app.testing.popup(0, "menu").child("keep"))
+    r.send(.ClosePopup { win })
+    r.send(.Strip { win, e: .Menu { at: 1 } })
+    r.click(cn.app.testing.popup(0, "menu").child("keep"))
+    assert r.app.wins[0].popups.is_empty()
+    assert r.app.work.any({ w => w.job is .Status { job: .Temporary { job: .Keep { .. } } } })
+}

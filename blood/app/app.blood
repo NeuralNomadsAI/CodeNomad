@@ -134,6 +134,8 @@ pub enum Msg {
     SendTab { tab: u64, win: u64, stands: Option<cn.webview.Standing> }
     /// To the window after its own.
     SendTabOn { tab: u64 }
+    /// From a temporary project's tab menu.
+    KeepTab { tab: u64 }
     Strip { win: u64, e: cn.theme.TabEvent }
     /// Opens the menu of a tab, and its line.
     TabMenu { win: u64, tab: u64, at: ui.Id }
@@ -292,6 +294,10 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .MoveTab { tab, to } => a.move_tab(tab, to)
         .SendTab { tab, win, stands } => a.send_tab(tab, win, stands, mut cmds)
         .SendTabOn { tab } => if a.next_window(tab) is .Some(win) { a.send_tab(tab, win, .None, mut cmds) }
+        .KeepTab { tab } => if a.tab_at(tab) is .Some(i) {
+            if a.win_at(a.tabs[i].project.win) is .Some(w) { close_popup(mut a, w, mut cmds) }
+            cmds.send(.In { tab, msg: .Status { msg: .Temporary { msg: .Keep { close: false } } } })
+        }
         .Strip { win, e } => a.strip(win, e, mut cmds)
         .TabMenu { win, tab, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab, area: .Shell, name: "tab", place: .At { id: at } }) }
         .Run { win, id } => a.run(win, id, mut cmds)

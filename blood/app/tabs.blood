@@ -284,6 +284,7 @@ fn shell_popup(a: App, w: Win, name: str, tab: u64, mut v: ui.View<Msg>) {
             cn.theme.menu_item(mut v, t, "rename", cn.theme.MenuItem { label: t.tr("instanceTab.actions.rename").to_owned(), icon: .Some(.Pencil), shortcut: a.cx.keys("instance-rename") }, false, .RenameTab { tab })
             if !t.touch && a.tabs_in(w.id).len() > 1 { cn.theme.menu_item(mut v, t, "new-window", cn.theme.MenuItem { label: t.tr("instanceTab.actions.toNewWindow").to_owned(), icon: .Some(.ExternalLink) }, false, .SendTab { tab, win: 0, stands: .None }) }
             if a.next_window(tab) is .Some(_) { cn.theme.menu_item(mut v, t, "next-window", cn.theme.MenuItem { label: t.tr("instanceTab.actions.toNextWindow").to_owned(), icon: .Some(.ArrowRight) }, false, .SendTabOn { tab }) }
+            if a.tab_at(tab) is .Some(i) && a.tabs[i].status.temporary.holds() { cn.theme.menu_item(mut v, t, "keep", cn.theme.MenuItem { label: t.tr("instanceTab.actions.keepTemporary").to_owned(), icon: .Some(.Check) }, false, .KeepTab { tab }) }
             cn.theme.menu_item(mut v, t, "close", cn.theme.MenuItem { label: t.tr("instanceTab.actions.close.ariaLabel").to_owned(), icon: .Some(.XMark), shortcut: if tab == w.tab { a.cx.keys("close-instance") } else { "" } }, false, .CloseTab { tab })
         }
         return
