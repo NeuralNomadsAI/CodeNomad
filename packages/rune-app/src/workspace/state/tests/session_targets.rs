@@ -390,6 +390,7 @@ fn both_move_orders_keep_the_tab_that_can_refresh_the_checkout() {
                 kind: SessionActivityKind::Moved,
                 directory: Some("/checkout".into()),
                 observed: 1,
+                updated: None,
             });
         }
         l.moved_session = Some("ses_alpha_01".into());

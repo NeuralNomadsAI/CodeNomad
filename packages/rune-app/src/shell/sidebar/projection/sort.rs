@@ -29,11 +29,25 @@ pub(super) fn sort_projected_nodes(
 ) {
     match sort_by {
         SessionSort::Activity => {
-            nodes.sort_by_key(|node| {
+            nodes.sort_by(|a, b| {
                 (
-                    !node.branch_needs_input,
-                    !session_actions::is_favorite(s, &node.id),
+                    !a.branch_needs_input,
+                    !session_actions::is_favorite(s, &a.id),
                 )
+                    .cmp(&(
+                        !b.branch_needs_input,
+                        !session_actions::is_favorite(s, &b.id),
+                    ))
+                    .then_with(|| {
+                        if a.branch_updated == 0 && b.branch_updated == 0 {
+                            a.index.cmp(&b.index)
+                        } else {
+                            b.branch_updated
+                                .cmp(&a.branch_updated)
+                                .then_with(|| b.updated.cmp(&a.updated))
+                                .then_with(|| b.id.cmp(&a.id))
+                        }
+                    })
             });
         }
         SessionSort::Created => {

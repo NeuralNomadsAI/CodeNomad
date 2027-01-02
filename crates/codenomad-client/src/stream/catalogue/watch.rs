@@ -220,6 +220,7 @@ impl CatalogueWatch {
                 kind: SessionActivityKind::ActivityOverflow,
                 observed: pending_observation(),
                 directory: None,
+                updated: None,
             });
         }
         (generation, hints)

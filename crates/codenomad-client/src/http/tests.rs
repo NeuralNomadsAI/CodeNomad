@@ -611,6 +611,16 @@ fn record_session_meta_with_times_preserves_and_backfills_created() {
             .map(|m| (m.directory.as_str(), m.updated, m.created)),
         Some(("/repo", 400, 120))
     );
+
+    // An older page backfills an empty directory from a locationless live event without lowering `updated`.
+    http.record_session_meta("ws", [("s3".to_owned(), String::new(), 500)]);
+    http.record_session_meta_with_times("ws", [("s3".to_owned(), "/repo/wt".to_owned(), 450, 100)]);
+    let (_, _, meta) = http.project_session_filter_snapshot("ws");
+    assert_eq!(
+        meta.get("s3")
+            .map(|m| (m.directory.as_str(), m.updated, m.created)),
+        Some(("/repo/wt", 500, 100))
+    );
 }
 
 #[cfg(test)]

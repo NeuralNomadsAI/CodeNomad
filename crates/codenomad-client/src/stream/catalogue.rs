@@ -89,6 +89,8 @@ pub struct SessionActivityHint {
     pub kind: SessionActivityKind,
     pub observed: u64,
     pub directory: Option<String>,
+    /// Native event timestamp (epoch ms) for activity-advancing events.
+    pub updated: Option<u64>,
 }
 
 #[derive(Default)]

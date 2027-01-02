@@ -104,6 +104,8 @@ struct ProjectedNode {
     archived: bool,
     branch_live: bool,
     branch_needs_input: bool,
+    updated: u64,
+    branch_updated: u64,
     created: u64,
     worktree_label: String,
     index: usize,
@@ -162,6 +164,8 @@ fn project_node(
     let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
     let mut branch_live = branch_needs_input || node_is_live(live_ids, &id, selected_id);
     let meta = meta_map.get(&id);
+    let updated = child_updated.max(meta.map_or(0, |m| m.updated));
+    let mut branch_updated = updated;
     let created = sort::effective_created(meta, child_updated);
     let worktree_label = checkouts.map_or_else(String::new, |c| {
         worktree_label_for_dir(c, meta.map_or("", |m| m.directory.as_str()))
@@ -198,6 +202,7 @@ fn project_node(
                 descendants.push((projected.id.clone(), projected.archived));
                 descendants.extend(projected.descendants.iter().cloned());
                 if !projected.archived || projected.branch_live {
+                    branch_updated = branch_updated.max(projected.branch_updated);
                     children.push(projected);
                 }
             }
@@ -213,6 +218,8 @@ fn project_node(
         archived,
         branch_live,
         branch_needs_input,
+        updated,
+        branch_updated,
         created,
         worktree_label,
         index,
@@ -470,9 +477,7 @@ pub(super) fn visible_rows_with_options(
         } else {
             0
         },
-        meta_version: if l.show_search
-            || matches!(sort_by, SessionSort::Created | SessionSort::Worktree)
-        {
+        meta_version: if l.show_search || sort_by != SessionSort::Name {
             backend.map_or(0, |b| b.session_meta_version())
         } else {
             0
@@ -559,7 +564,7 @@ fn compute_visible_rows(
                 roots.push(row);
             }
         }
-        let (archived_set, children_map, meta_map) = if sort_by == SessionSort::Activity {
+        let (archived_set, children_map, meta_map) = if sort_by == SessionSort::Name {
             let (archived, children) = backend
                 .zip(project)
                 .map(|(backend, project)| backend.project_session_tree_snapshot(project))

@@ -65,12 +65,18 @@ impl Http {
                     existing.created = created;
                     changed = true;
                 }
-                if updated < existing.updated {
-                    continue;
-                }
-                if !directory.is_empty() && existing.directory != directory {
+                if !directory.is_empty() && existing.directory.is_empty() {
                     existing.directory = directory;
                     changed = true;
+                } else if updated >= existing.updated
+                    && !directory.is_empty()
+                    && existing.directory != directory
+                {
+                    existing.directory = directory;
+                    changed = true;
+                }
+                if updated < existing.updated {
+                    continue;
                 }
                 if updated > existing.updated {
                     existing.updated = updated;
