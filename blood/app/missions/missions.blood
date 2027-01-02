@@ -7,6 +7,8 @@ priv const FIRST_READ_MS: i64 = 300
 priv const HELD_RETRY_MS: i64 = 5000
 
 pub struct State {
+    /// Something changed while the tab was out of sight.
+    behind: bool = false
     pub rows: Vec<cn.client.missions.Summary> = []
     /// The project the list belongs to, which a map is asked in.
     pub project: str = ""
@@ -308,19 +310,37 @@ fn load(mut s: State, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     fx.run(.Map { read: s.detail_read, project: s.project.clone(), id: id.clone() })
 }
 
-pub fn event(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+/// The tab comes back into view.
+pub fn seen(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.behind || !p.shown { return }
+    s.behind = false
+    reread(mut s, mut fx)
+    // The sub-Missions shown move on without their parent.
+    if s.reader is .Some(r) {
+        let subs = r.expanded.clone()
+        if r.sub is .Some(id) && !subs.contains(id) { subs.push(id.clone()) }
+        for id in move subs { fx.run(.Reader { job: .Sub { project: s.project.clone(), id } }) }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
-        .Online => {
+        .Online => if p.shown {
             // A moment later: what the window shows first is read first.
             fx.after(FIRST_READ_MS, .Refresh)
             if s.selected.is_some() { fx.after(FIRST_READ_MS, .Reload) }
+        } else {
+            s.behind = true
         }
-        .Gap => reread(mut s, mut fx)
+        .Gap => if p.shown { reread(mut s, mut fx) } else { s.behind = true }
         .Server { topic, data, .. } => {
             // OpenCode started again, or its Missions plugin says one changed.
-            if topic == "instance.eventStatus" && cn.client.str_at(data, "status") == .Some("connected") { reread(mut s, mut fx) }
-            if topic != "instance.event" || cn.client.str_at(data, "event.type") != .Some("rpc.codenomad.missions.changed") { return }
+            let back = topic == "instance.eventStatus" && cn.client.str_at(data, "status") == .Some("connected")
+            let changed = topic == "instance.event" && cn.client.str_at(data, "event.type") == .Some("rpc.codenomad.missions.changed")
+            if !back && !changed { return }
+            if !p.shown { s.behind = true; return }
             reread(mut s, mut fx)
+            if !changed { return }
             // A sub-Mission moves on without its parent, whose revision the list compares.
             let .Some(id) = cn.client.str_at(data, "event.data.missionID") else { return }
             if s.reader is .Some(r) && (r.sub == .Some(id.to_owned()) || r.expanded.any({ x => x == id })) {

@@ -689,6 +689,9 @@ fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
     let tab = a.tabs[i].project.tab
     let own = a.aim(i)
+    // The panels read nothing for a tab nobody sees; `catch_up_tab` reads what they missed once it is seen.
+    let shown = !a.is_hidden(i)
+    a.tabs[i].project.shown = shown
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
     if !a.gathering { a.tabs[i].sidebar.follow(a.tabs[i].project) }
     mark_rail(mut a.tabs[i], a.cx)

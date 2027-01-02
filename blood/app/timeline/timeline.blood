@@ -38,6 +38,8 @@ pub struct State {
     /// What the preview shows.
     pub peek: Peek = Peek {}
     asking: bool = false
+    /// Something changed while the tab was out of sight.
+    behind: bool = false
     excerpts: Map<str, cn.client.timeline.Excerpt> = Map.new<str, cn.client.timeline.Excerpt>()
     search: Search = Search.new()
 }
@@ -311,9 +313,16 @@ priv fn about(data: std.json.Value, path: str, p: cn.app.Project) -> bool {
     cn.client.str_at(data, path) is .Some(id) && p.session is .Some(open) && id == open
 }
 
+/// The tab comes back into view.
+pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.behind || !p.shown { return }
+    s.behind = false
+    load(mut s, cx, p, mut fx)
+}
+
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
-        .Online | .Gap => load(mut s, cx, p, mut fx)
+        .Online | .Gap => if p.shown { load(mut s, cx, p, mut fx) } else { s.behind = true }
         .Session => {
             if s.session == p.session { return }
             unhover(mut s, mut fx)
@@ -327,6 +336,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.read += 1
             s.reading = false
             s.stale = false
+            s.behind = false
             s.failed = false
             s.follow = true
             s.reveal = false
@@ -341,6 +351,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             // A word of a streamed message changes no structure.
             let word = cn.client.stream.route_of(data) is .Some(r) && r.streaming
             if !s.waiting && !word && ["sessionID", "event.data.sessionID"].any({ path => about(data, path, p) }) {
+                if !p.shown { s.behind = true; return }
                 s.waiting = true
                 fx.after(REFRESH_MS, .Refresh)
             }

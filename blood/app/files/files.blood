@@ -38,6 +38,8 @@ pub struct State {
     changed: Vec<(str, str)> = []
     keeping: bool = false
     unkept: bool = false
+    /// Something changed while the tab was out of sight.
+    behind: bool = false
     recall: Recall = .Waiting
 }
 
@@ -248,7 +250,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.online = true
             if s.directory.is_empty() { s.directory = p.path.clone() }
             if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
-            if s.wanted { s.reload(mut fx) }
+            if s.wanted { if p.shown { s.reload(mut fx) } else { s.behind = true } }
         }
         .Offline => {
             s.online = false
@@ -272,16 +274,20 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
         .Server { topic, data, .. } => {
             if !s.wanted { return }
             match topic[..] {
-                "workspace.filesChanged" => changed(mut s, data, mut fx)
-                "workspace.nativeFilesystemChanged" => {
-                    s.reload(mut fx)
-                    if !s.reader.path.is_empty() { s.read(s.reader.path.clone(), mut fx) }
-                }
+                "workspace.filesChanged" => if p.shown { changed(mut s, data, mut fx) } else { s.behind = true }
+                "workspace.nativeFilesystemChanged" => if p.shown { s.reread(mut fx) } else { s.behind = true }
                 _ => ()
             }
         }
         _ => ()
     }
+}
+
+/// The listed folders and the open file, all of them.
+fn State.reread(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.behind = false
+    s.reload(mut fx)
+    if !s.reader.path.is_empty() { s.read(s.reader.path.clone(), mut fx) }
 }
 
 /// Reads again the listed folders, and the open file, that the changes touch.

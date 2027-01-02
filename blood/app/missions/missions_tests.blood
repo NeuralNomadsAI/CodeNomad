@@ -79,6 +79,21 @@ test "a change the server tells reads the list again, once however many arrive m
     assert reads(r) == before + 2
 }
 
+test "a tab out of sight reads no change until it is seen" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    let read = r.tab().missions.read
+    r.tell(tab, .Missions { msg: .Listed { read, rows: rows(), project: "p", calendars: [], now: 2 } })
+    let before = reads(r)
+    r.app.wins[0].tab = 0
+    r.hears("rpc.codenomad.missions.changed", "{\"missionID\":\"top\",\"revision\":4}")
+    assert reads(r) == before
+    r.app.wins[0].tab = tab
+    r.hears("session.idle", "{}")
+    provide { ui.WindowHost } { r.lay() }
+    assert reads(r) == before + 1
+}
+
 test "a deletion is confirmed first, and cancelling deletes nothing" {
     let r = loaded()
     let tab = r.tab().project.tab

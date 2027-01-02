@@ -46,6 +46,8 @@ pub struct State {
     pub online: bool = false
     /// The panel has been on screen: it keeps itself up to date from then on.
     wanted: bool = false
+    /// Something changed while the tab was out of sight.
+    behind: bool = false
     pub inventory: Option<cn.client.git.Worktrees> = .None
     trees_read: u64 = 0
     pub trees_loading: bool = false
@@ -495,14 +497,31 @@ fn State.write(mut s: State, move write: Write, mut fx: cn.app.Fx<Msg, Job>) {
     fx.run(.Write { epoch: s.epoch, tree, write: move write })
 }
 
+/// The checkouts and the changes are read again, now or when the tab is seen: nothing destructive until then.
+fn State.refresh(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !p.shown {
+        s.behind = true
+        s.checked = false
+        s.drop_discard(mut fx)
+        return
+    }
+    s.behind = false
+    if s.wanted || p.session is .Some(_) {
+        s.read_trees(false, mut fx)
+        s.invalidate(cx, mut fx)
+    }
+}
+
+/// The tab comes back into view.
+pub fn seen(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.behind && p.shown && s.online { s.refresh(cx, p, mut fx) }
+}
+
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Online => {
             s.online = true
-            if s.wanted || p.session is .Some(_) {
-                s.read_trees(false, mut fx)
-                s.invalidate(cx, mut fx)
-            }
+            s.refresh(cx, p, mut fx)
             if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
         }
         .Shown { area: .Files } => {
@@ -531,12 +550,9 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.invalidate(cx, mut fx)
         }
         .Server { topic, data, .. } => match topic[..] {
-            "workspace.filesChanged" => if touches(s, data) { s.hint(mut fx) }
-            "workspace.nativeFilesystemChanged" => s.hint(mut fx)
-            "workspace.worktreesChanged" => if s.wanted || p.session is .Some(_) {
-                s.read_trees(false, mut fx)
-                s.invalidate(cx, mut fx)
-            }
+            "workspace.filesChanged" => if touches(s, data) { if p.shown { s.hint(mut fx) } else { s.refresh(cx, p, mut fx) } }
+            "workspace.nativeFilesystemChanged" => if p.shown { s.hint(mut fx) } else { s.refresh(cx, p, mut fx) }
+            "workspace.worktreesChanged" => s.refresh(cx, p, mut fx)
             _ => ()
         }
         _ => ()
