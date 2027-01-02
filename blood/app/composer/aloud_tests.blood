@@ -104,8 +104,8 @@ test "Escape leaves the field of a conversation at rest, and its text stays" {
     provide { ui.WindowHost } {
         let r = open("ses_a")
         write(mut r, "my draft")
-        assert r.tab().composer.field.focused
+        assert r.scene.focused() == cn.app.composer.field_id()
         press(mut r, .Escape)
-        assert !r.tab().composer.field.focused && shown(r) == "my draft"
+        assert r.scene.focused() != cn.app.composer.field_id() && shown(r) == "my draft"
     }
 }

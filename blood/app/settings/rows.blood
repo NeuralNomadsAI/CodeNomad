@@ -148,13 +148,3 @@ pub fn options<M>(mut v: ui.View<M>, key: str, body: |mut ui.View<M>| -> ()) {
 pub fn option<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, chosen: bool, move msg: M) {
     cn.theme.menu_item(mut v, t, key, cn.theme.MenuItem { label: label.clone(), checked: chosen }, false, move msg)
 }
-
-/// Lays a multi-line field out at `width`, at least `min_h` tall: the room under a short text is part of it.
-pub fn lay_editor(mut input: cn.richtext.Input, f: cn.richtext.Fonts, width: f32, min_h: f32) needs { ui.WindowHost } {
-    input.pad.bottom = 8.0
-    input.layout(f, width)
-    if input.height < min_h {
-        input.pad.bottom += min_h - input.height
-        input.height = min_h
-    }
-}

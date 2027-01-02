@@ -179,11 +179,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             for f in move s.extensions[i].live.hear(move did) { s.fired.push((id.clone(), f)) }
         }
         .Settled { id, left } => {
-            let cn.panels.Settled { fires, rows, scroll, copy, .. } = move left
+            let cn.panels.Settled { fires, rows, scroll, .. } = move left
             for f in move fires { s.fired.push((id.clone(), f)) }
             if move rows is .Some(r) { s.rows.push((id.clone(), r)) }
             for (key, y) in scroll { fx.cmds.animate(key, .Scroll, y, motion.SETTLE) }
-            if move copy is .Some(text) { fx.act(.CopyText { text }) }
         }
         .Calls { id, digest, calls } => for c in calls { s.call(cx, p, id, digest, c, mut fx) }
         .Answered { id, digest, call, method, session, answer } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
@@ -320,7 +319,7 @@ pub fn permissions(p: cn.client.panel_scripts.Package) -> Vec<cn.panels.Permissi
 }
 
 /// Lays an extension out for the picture just drawn, `room` being the node it fills.
-pub fn arrange(mut s: State, id: str, room: ui.Id, scene: ui.Scene<cn.app.Msg>, host: u64) -> Option<Msg> needs { ui.WindowHost } {
+pub fn arrange(mut s: State, id: str, room: ui.Id, scene: ui.Scene<cn.app.Msg>) -> Option<Msg> {
     let i = s.find(id) ?? return .None
     let .Some(r) = scene.rect_of(room) else { return .None }
     let again = false
@@ -329,6 +328,6 @@ pub fn arrange(mut s: State, id: str, room: ui.Id, scene: ui.Scene<cn.app.Msg>, 
         s.extensions[i].live.show(tree, r.w)
         again = true
     }
-    let left = s.extensions[i].live.arrange(room.child(id), scene, host)
-    if again || left.again || !left.fires.is_empty() || left.rows is .Some(_) || !left.scroll.is_empty() || left.copy is .Some(_) { .Some(.Settled { id: id.clone(), left }) } else { .None }
+    let left = s.extensions[i].live.arrange(room.child(id), scene)
+    if again || left.again || !left.fires.is_empty() || left.rows is .Some(_) || !left.scroll.is_empty() { .Some(.Settled { id: id.clone(), left }) } else { .None }
 }

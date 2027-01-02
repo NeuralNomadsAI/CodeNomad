@@ -88,6 +88,8 @@ pub fn Theme.sized(t: Theme, size: Size) -> Size { if t.touch { .Touch } else { 
 pub enum Role {
     /// 13, reading text.
     Body
+    /// A little over 13: what is written at length.
+    Prose
     BodyMedium
     /// 13, semibold: card titles.
     BodySemibold
@@ -117,6 +119,7 @@ pub enum Role {
 pub fn font(r: Role) -> ui.Font {
     let (size, face): (f32, u8) = match r {
         .Body => (13.0, ui.FACE_REGULAR)
+        .Prose => (13.35, ui.FACE_REGULAR)
         .BodyMedium => (13.0, ui.FACE_MEDIUM)
         .BodySemibold => (13.0, ui.FACE_SEMIBOLD)
         .Tag => (10.0, ui.FACE_MEDIUM)
@@ -131,5 +134,5 @@ pub fn font(r: Role) -> ui.Font {
         .Mono => (13.0, ui.FACE_MONO)
         .MonoSmall => (12.0, ui.FACE_MONO)
     }
-    ui.Font { size_pt: size, face, explicit_face: true, line_height: size * (if r == .Heading || r == .Title { 1.25 } else { 1.5 }) }
+    ui.Font { size_pt: size, face, explicit_face: true, line_height: if r == .Prose { 20.0 } else { size * (if r == .Heading || r == .Title { 1.25 } else { 1.5 }) } }
 }

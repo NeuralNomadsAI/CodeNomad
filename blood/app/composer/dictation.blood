@@ -103,7 +103,7 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
             let send = std.mem.replace(mut s.ear.send, .None)
             match move words {
                 .Ok(text) => {
-                    if !text.trim().is_empty() { s.inserts.push((text.trim().clone(), false)) }
+                    if !text.trim().is_empty() { s.put(cx, p, text.trim(), false, mut fx) }
                     s.ear.leaves = send
                 }
                 .Err(why) => s.why = cx.theme.tr(why).to_owned()

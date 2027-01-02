@@ -455,18 +455,26 @@ test "while it runs, a prompt steers or queues as preferred, and the other key d
     }
 }
 
+test "what is committed at once becomes a mark when it is as long as a paste, as Android sends one" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        for text in ["bonjour", "\n", "a\nb\nc\nd"] { say(mut r, cn.app.composer.timing.typed(r.tab().composer, text, .Commit)) }
+        assert shown(r) == "bonjour\n[pasted #1]"
+    }
+}
+
 test "Escape stops only when pressed twice within a second" {
     provide { ui.WindowHost } {
         let r = open("ses_a")
         answer(mut r, true, [])
         r.app.work.clear()
         r.app.cx.now = 10_000
-        say(mut r, .Escape)
+        say(mut r, .Escape { typing: true })
         r.app.cx.now = 12_000
-        say(mut r, .Escape)
+        say(mut r, .Escape { typing: true })
         assert r.app.work.is_empty()
         r.app.cx.now = 12_900
-        say(mut r, .Escape)
+        say(mut r, .Escape { typing: true })
         assert r.app.work.count({ w => w.job is .Composer { job: .Stop { .. } } }) == 1
     }
 }

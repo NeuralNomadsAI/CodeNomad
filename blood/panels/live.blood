@@ -7,8 +7,8 @@ pub enum Did {
     Fire { fire: Fire }
     /// A field of one line holds a new text.
     Text { key: str, text: str }
-    /// An event of a field of several lines.
-    Type { key: str, ev: ui.InputEvent }
+    /// What was done in a field of several lines.
+    Type { key: str, change: ui.EditorChange }
     /// The pointer on a node that hears presses, drags or its coming and going.
     Point { node: Points, ev: ui.InputEvent }
 }
@@ -20,9 +20,8 @@ pub struct Field {
     key: str
     /// The last `value` the script gave: the same one again keeps what was typed since.
     given: str
-    input: cn.richtext.Input
+    input: ui.TextArea
     on: Option<u64> = .None
-    typed: Vec<ui.InputEvent> = []
 }
 
 pub struct List {
@@ -48,9 +47,6 @@ pub struct Live {
     wide: f32 = 0.0
     fields: Vec<Field> = []
     lists: Vec<List> = []
-    /// None until `arrange` knows the window that draws.
-    fonts: Option<cn.richtext.Fonts> = .None
-    priv host: u64 = 0
     priv held: Option<Held> = .None
     priv over: Vec<ui.Id> = []
     priv slid: Vec<Slid> = []
@@ -65,12 +61,9 @@ pub struct Settled {
     rows: Option<std.json.Value> = .None
     /// Nodes to scroll, and how far down.
     scroll: Vec<(ui.Id, f32)> = []
-    copy: Option<str> = .None
 }
 
-priv const LINE_H: f32 = 18.0
 priv const UNIT: f32 = 64.0
-priv const FIELD_PAD: f32 = 6.0
 
 /// How many lines a field shows; one line is the platform's own field.
 fn Node.lines(n: Node) -> u64 {
@@ -108,16 +101,12 @@ pub fn Live.show(mut l: Live, tree: [Node], wide: f32) {
             let given = n.str("value") ?? ""
             let at = l.fields.find_index { f => f.key == key } ?? l.fields.len()
             if at == l.fields.len() {
-                let input = cn.richtext.Input { pad: ui.Insets.xy(8.0, FIELD_PAD) }
-                input.set(given)
-                l.fields.push(Field { key: key.clone(), given: given.clone(), input })
+                l.fields.push(Field { key: key.clone(), given: given.clone(), input: ui.TextArea.new(given) })
             }
             if l.fields[at].given != given {
-                if l.fields[at].input.text() != given { l.fields[at].input.set(given) }
+                l.fields[at].input.follow(given)
                 l.fields[at].given = given
             }
-            l.fields[at].input.max_h = n.lines().to_f32() * LINE_H + 2.0 * FIELD_PAD
-            l.fields[at].input.read_only = n.flag("disabled")
             l.fields[at].on = n.on("onChange")
         }
         if n.k == "list" {
@@ -154,17 +143,16 @@ pub fn Live.hear(mut l: Live, move did: Did) -> Vec<Fire> {
             l.fields[i].input.set(text)
             l.fields[i].changed()
         }
-        .Type { key, ev } => {
+        .Type { key, change } => {
             let i = l.fields.find_index { f => f.key == key } ?? return []
-            l.fields[i].typed.push(ev)
-            []
+            if l.fields[i].input.apply(change) { l.fields[i].changed() } else { [] }
         }
         .Point { node, ev } => l.point(node, ev)
     }
 }
 
 priv fn Field.changed(f: Field) -> Vec<Fire> {
-    if f.on is .Some(id) { [Fire { id, value: one("text", .Str(f.input.text())) }] } else { [] }
+    if f.on is .Some(id) { [Fire { id, value: one("text", .Str(f.input.text().to_owned())) }] } else { [] }
 }
 
 priv fn Live.point(mut l: Live, n: Points, ev: ui.InputEvent) -> Vec<Fire> {
@@ -228,42 +216,16 @@ priv fn Points.moved(n: Points, ev: ui.InputEvent, h: Held, phase: str, cancelle
     o.finish()
 }
 
-/// Follows the picture just drawn: applies what was typed, measures the rows on screen and asks for those that come
-/// next. `at` is the id the panel is drawn under, `host` the window's text host (0 without a window).
-pub fn Live.arrange<Msg>(mut l: Live, at: ui.Id, scene: ui.Scene<Msg>, host: u64) -> Settled needs { ui.WindowHost } {
+/// Follows the picture just drawn: measures the rows on screen and asks for those that come next. `at` is the id the
+/// panel is drawn under.
+pub fn Live.arrange<Msg>(mut l: Live, at: ui.Id, scene: ui.Scene<Msg>) -> Settled {
     let out = Settled {}
-    if l.fonts is .None || l.host != host {
-        l.host = host
-        l.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
-        out.again = !l.fields.is_empty()
-    }
-    let .Some(fonts) = std.mem.take(mut l.fonts) else { return out }
     let nodes = std.mem.take(mut l.nodes)
     let asked = std.json.object()
     let more = false
     walk(nodes, at) { n, id =>
         let key = n.str("key") ?? ""
         let .Some(box) = scene.rect_of(id) else { return }
-        if n.k == "field" && l.fields.find_index({ f => f.key == key }) is .Some(i) {
-            let dirty = l.fields[i].input.width != box.w - 2.0
-            for ev in move std.mem.take(mut l.fields[i].typed) {
-                dirty = true
-                let before = l.fields[i].input.rev
-                match l.fields[i].input.input(fonts, ev) {
-                    .Copy { text, .. } => out.copy = .Some(text)
-                    .Paste => if ui.engine.host_clipboard_read(host) is .Some(s) { l.fields[i].input.insert(fonts, s) }
-                    .Enter { .. } => l.fields[i].input.insert(fonts, "\n")
-                    _ => ()
-                }
-                if l.fields[i].input.rev != before { out.fires.append_move(l.fields[i].changed()) }
-            }
-            if dirty {
-                l.fields[i].input.layout(fonts, box.w - 2.0)
-                // The room under a short text is part of the field.
-                l.fields[i].input.height = l.fields[i].input.max_h
-                out.again = true
-            }
-        }
         let rowed = if n.k == "list" { l.lists.find_index({ x => x.key == key }) } else { Option<u64>.None }
         if rowed is .None && !n.flag("scrollY") { return }
         let y = scene.scroll_of(id)
@@ -309,7 +271,6 @@ pub fn Live.arrange<Msg>(mut l: Live, at: ui.Id, scene: ui.Scene<Msg>, host: u64
         }
     }
     l.nodes = nodes
-    l.fonts = .Some(fonts)
     if more { out.rows = .Some(asked.finish()) }
     out
 }
@@ -320,20 +281,4 @@ priv fn heard(kind: str, key: str) -> std.json.ObjectBuilder {
     o.push("kind", text(kind))
     if !key.is_empty() { o.push("key", text(key)) }
     o
-}
-
-priv fn faces() -> cn.richtext.Faces {
-    let body = ui.Font { line_height: LINE_H, ..cn.theme.font(.Label) }
-    cn.richtext.Faces { body, strong: body, em: body, strong_em: body, inline: body, small: body, code: body, code_strong: body, head: body, h1: body, h2: body, h3: body, h4: body, h5: body, h6: body }
-}
-
-fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
-    let c = t.c
-    cn.richtext.Inks {
-        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
-        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
-        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
-        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
-        table_line: c.border_base, table_head: c.surface_secondary, tints: []
-    }
 }

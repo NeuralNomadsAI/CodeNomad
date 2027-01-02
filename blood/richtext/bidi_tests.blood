@@ -30,14 +30,3 @@ test "Hebrew inside English is placed from its own right" {
         assert b.hit(68.0, 1.0) == 4u64
     }
 }
-
-test "the arrows of a Hebrew message go where they point" {
-    provide { ui.WindowHost } {
-        let f = test_fonts()
-        let t = fresh(f, "אבג")
-        let _ = hit_key(mut t, f, .Right)
-        assert t.sel.caret == 4u64
-        let _ = hit_key(mut t, f, .Left)
-        assert t.sel.caret == 6u64
-    }
-}

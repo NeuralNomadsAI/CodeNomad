@@ -107,17 +107,6 @@ pub fn main() -> u8 {
         show(a, mut w, mut sh)
         let _ = sh.screenshot("bench-last.png")
 
-        let m = cn.richtext.Input { max_h: 300.0 }
-        m.set("A line of a long prompt that wraps when the window is narrow.\n".repeat(800u64))
-        m.layout(a.fonts, W)
-        let typed: Vec<u64> = []
-        for _ in 0u64..200u64 {
-            let t = std.perf.now_ns()
-            m.insert(a.fonts, "x")
-            m.layout(a.fonts, W)
-            typed.push(std.perf.now_ns() - t)
-        }
-        report(mut out, "typing in a 49 KB prompt", typed)
         let t3 = std.perf.now_ns()
         let file = cn.richtext.source_page("fn line() { let a = \"text\"; }\n".repeat(33_000u64), "a.rs", false)
         let doc = cn.richtext.Doc.new([file])

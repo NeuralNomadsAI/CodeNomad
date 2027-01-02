@@ -11,26 +11,8 @@ const MODELS_W: f32 = 380.0
 const LIST_H: f32 = 320.0
 
 const ESCAPE: cn.app.Chord = cn.app.Chord { key: .Escape, mods: ui.Mods {} }
-
-pub fn faces() -> cn.richtext.Faces {
-    let body = cn.theme.font(.Body)
-    let mono = cn.theme.font(.MonoSmall)
-    cn.richtext.Faces {
-        body, strong: body, em: body, strong_em: body, head: body, inline: body, small: cn.theme.font(.Small), code: mono, code_strong: mono
-        h1: body, h2: body, h3: body, h4: body, h5: body, h6: body
-    }
-}
-
-priv fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
-    let c = t.c
-    cn.richtext.Inks {
-        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
-        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
-        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
-        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
-        table_line: c.border_base, table_head: c.surface_secondary, tints: []
-    }
-}
+const UP: cn.app.Chord = cn.app.Chord { key: .Up, mods: ui.Mods {} }
+const DOWN: cn.app.Chord = cn.app.Chord { key: .Down, mods: ui.Mods {} }
 
 fn field_id() -> ui.Id { cn.app.testing.at(.Composer).child("area").child("slot").child("input") }
 
@@ -42,30 +24,45 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let .Some(i) = s.find(here(p)) else { return }
     let slot: view Slot = s.slots[i]
     v.col("area", ui.Box { style: v.style(ui.Style { bg: .Some(t.c.surface_field) }) }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Escape)
-        // The field keeps Enter for itself, but with Alt.
-        for c in cx.chords("prompt-send") { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other: false }) } }
-        for c in cx.chords("prompt-alternate-send") { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other: true }) } }
-        for (name, older, usual) in [("prompt-history-prev", true, ui.KeyIn.Up), ("prompt-history-next", false, .Down)] {
-            for c in cx.chords(name) { if c != (cn.app.Chord { key: usual, mods: ui.Mods {} }) { v.key(c.key, c.mods, .Past { older }) } }
+        v.key(.Escape, ui.Mods {}, .Escape { typing: false })
+        // Enter and the arrows alone are keys of the field, below.
+        for (name, other) in [("prompt-send", false), ("prompt-alternate-send", true)] {
+            for c in cx.chords(name) { if c.key != .Enter || c.mods.opt { v.key(c.key, c.mods, .Send { other }) } }
+        }
+        for (name, older, usual) in [("prompt-history-prev", true, UP), ("prompt-history-next", false, DOWN)] {
+            for c in cx.chords(name) { if c != usual { v.key(c.key, c.mods, .Past { older }) } }
         }
         for c in cx.chords("prompt-newline") { if c.key != .Enter { v.key(c.key, c.mods, .Newline) } }
         for c in cx.chords("prompt-exit-shell") { if c != ESCAPE { v.key(c.key, c.mods, .ExitShell) } }
-        for c in cx.chords("prompt-blur") { if c != ESCAPE { v.key(c.key, c.mods, .Blur) } }
         for c in cx.chords("session-abort") { if c != ESCAPE { v.key(c.key, c.mods, .Abort) } }
         list(s, t, mut v)
         s.draw_call(cx, p, mut v)
         s.draw_aloud(cx, mut v)
         notice(s, slot, t, mut v)
-        parts(slot.draft, t, s.field.width, mut v)
-        let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if slot.draft.shell { t.c.warning } else if s.field.focused { t.c.accent } else { t.c.border_base }) })
-        v.col("slot", ui.Box { style: edge, min_h: MIN_H + 2.0, pad: ui.Insets.all(1.0) }) { mut v =>
-            if s.fonts is .Some(f) {
-                s.field.draw(mut v, "input", t.tr("rune.prompt"), t.tr(if slot.draft.shell { "promptInput.placeholder.shell" } else { "promptInput.placeholder.default" }), f, inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
-            }
-        }
+        parts(slot.draft, t, s.width(), mut v)
+        v.col("slot", ui.Box {}) { mut v => field(s, slot.draft.shell, cx, mut v) }
         bar(s, cx, p, mut v)
     }
+}
+
+/// The text, up to 60 % of the window, and the keys it leaves to the prompt.
+priv fn field(s: State, shell: bool, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let listing = s.listing()
+    let most = std.f32.max(std.f32.floor((s.room.y + s.room.h) * 0.6), MIN_H)
+    let look = cn.theme.AreaLook { role: .Body, min_h: MIN_H + 2.0, max_h: most + 2.0, warning: shell, edges: !listing }
+    cn.theme.text_area(mut v, t, "input", t.tr("rune.prompt"), t.tr(if shell { "promptInput.placeholder.shell" } else { "promptInput.placeholder.default" }), s.field, look, { move change => .Typing { change } })
+    if listing {
+        for key in [ui.KeyIn.Up, .Down, .Enter, .Tab, .Escape] { v.on_key(key, ui.Mods {}, .List { key }) }
+        v.on_key(.Enter, ui.Mods { shift: true }, .List { key: .Enter, shift: true })
+    }
+    v.on_key(.Escape, ui.Mods {}, .Escape { typing: true })
+    for (name, other) in [("prompt-send", false), ("prompt-alternate-send", true)] {
+        for c in cx.chords(name) { if c.key == .Enter && !c.mods.opt { v.on_key(c.key, c.mods, .Send { other }) } }
+    }
+    if cx.chords("prompt-history-prev").contains(UP) { v.on_key(.Up, ui.Mods {}, .Past { older: true }) }
+    if cx.chords("prompt-history-next").contains(DOWN) { v.on_key(.Down, ui.Mods {}, .Past { older: false }) }
+    for c in cx.chords("prompt-blur") { if c != ESCAPE { v.on_key(c.key, c.mods, .Blur) } }
 }
 
 /// Why the last send did not go through, or what is known of one that may have.
@@ -211,10 +208,10 @@ priv fn upright(t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
 
 /// `label` is a message like "Agent: {agent}", whose words around the value go in a quieter ink.
 priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, arg: str, value: str, mut v: ui.View<Msg>) {
-    let prefix = s.field.width >= PREFIX_W
+    let prefix = s.width() >= PREFIX_W
     let off = s.ctl.changing || s.ctl.models.is_empty() && s.ctl.agents.is_empty()
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(if s.field.width < COMPACT_W { 4.0 } else { 8.0 }, 0.0)
+        pad: ui.Insets.xy(if s.width() < COMPACT_W { 4.0 } else { 8.0 }, 0.0)
         hover_bg: if off { .None } else { .Some(t.c.surface_hover_overlay) }
         opacity: if off { cn.theme.DISABLED_OPACITY } else { 1.0 }
     })
@@ -228,7 +225,7 @@ priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, 
         }
         cn.theme.cut_label(mut v, "value", value, .Label, t.c.text_primary)
         v.decorative()
-        if s.field.width >= ARROW_W { cn.theme.icon(mut v, "open", .ChevronDown, 12.0, t.c.text_muted) }
+        if s.width() >= ARROW_W { cn.theme.icon(mut v, "open", .ChevronDown, 12.0, t.c.text_muted) }
     }
 }
 

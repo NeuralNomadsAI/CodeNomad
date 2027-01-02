@@ -262,7 +262,7 @@ test "a long text takes several lines, and closing the form keeps it" {
         let tab = r.tab().project.tab
         r.tell(tab, .Missions { msg: .Create })
         r.lay()
-        let field = list("form").child("objectiveSlot").child("objective")
+        let field = list("form").child("objective")
         r.input(.Focus { id: field })
         r.input(.Commit { text: "first" })
         r.lay()
@@ -339,7 +339,7 @@ test "an instruction goes to the coordinator, names its step, and stays written 
         let r = reading("{\"id\":\"s1\",\"key\":\"ready\",\"title\":\"Find it\"}")?
         read(mut r, .Open)
         r.lay()
-        let field = cn.app.testing.popup(0, "missions").child("reader").child("summary").child("ask").child("wordSlot").child("word")
+        let field = cn.app.testing.popup(0, "missions").child("reader").child("summary").child("ask").child("word")
         r.input(.Focus { id: field })
         r.input(.Commit { text: "Add a smoke check" })
         r.lay()

@@ -4,82 +4,24 @@ namespace cn.app.git
 /// The field grows up to this many lines.
 priv const LINES: f32 = 6.0
 
-pub struct Message {
-    pub input: cn.richtext.Input = cn.richtext.Input {}
-    /// Typed and not applied yet: `catch_up` does it before the next picture.
-    pub typed: Vec<ui.InputEvent> = []
-    pub fonts: Option<cn.richtext.Fonts> = .None
-    host: u64 = 0
-}
-
 /// Shows the message of the checkout on screen: switching, committing and amending change it.
-priv fn follow(mut m: Message, draft: str) -> bool {
-    if m.input.text() == draft { return false }
-    m.input.set(draft)
-    true
-}
+pub fn catch_up(mut s: State) { s.message.follow(s.draft) }
 
-priv fn lay(mut m: Message) needs { ui.WindowHost } {
-    if m.fonts is .Some(f) && m.input.width > 0.0 {
-        m.input.max_h = LINES * f.line(.Body) + m.input.pad.top + m.input.pad.bottom
-        m.input.layout(f, m.input.width)
-    }
-}
-
-/// Applies what was typed, which takes the window's text measures. Ctrl+Enter commits.
-pub fn catch_up(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    let typed = std.mem.replace(mut s.message.typed, [])
-    let .Some(f) = s.message.fonts else { return }
-    let stale = follow(mut s.message, s.draft) || !typed.is_empty()
-    for ev in typed {
-        match s.message.input.input(f, ev) {
-            .Changed => s.draft = s.message.input.text()
-            .Copy { text, cut } => {
-                fx.act(.CopyText { text })
-                if cut { s.draft = s.message.input.text() }
-            }
-            .Paste => if ui.engine.host_clipboard_read(s.message.host) is .Some(text) {
-                s.message.input.insert(f, text)
-                s.draft = s.message.input.text()
-            }
-            .Enter { mods } => if mods.cmd {
-                s.commit(p, mut fx)
-            } else {
-                s.message.input.insert(f, "\n")
-                s.draft = s.message.input.text()
-            }
-            _ => ()
-        }
-    }
-    if stale { lay(mut s.message) }
-}
-
-/// Lays the field out for the room it has. Says whether to draw again.
-pub fn arrange_message(mut s: State, host: u64, width: f32) -> bool needs { ui.WindowHost } {
-    let first = s.message.fonts is .None || s.message.host != host
-    if first {
-        s.message.host = host
-        s.message.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
-    }
-    if !follow(mut s.message, s.draft) && !first && s.message.input.width == width { return false }
-    s.message.input.width = width
-    lay(mut s.message)
-    true
-}
-
-/// The message and, inside the same frame, the button `submit` draws at its end.
-fn message_field(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, submit: |mut ui.View<Msg>| -> ()) {
+/// The message and, over its end, the button named `submit`, which works when `ready`.
+fn message_field(s: State, cx: cn.app.Cx, submit: str, ready: bool, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let hint: view str = t.tr("instanceShell.gitChanges.commit.placeholder")
-    let edge = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(if s.message.input.focused { t.c.accent } else { t.c.border_base }) })
-    let clip = v.style(ui.Style { clip_children: true })
-    v.row("message", ui.Box { style: edge, h: .Hug, min_h: t.target(cn.theme.CONTROL_H), gap: 8.0, align: .End, pad: ui.Insets { left: 1.0, top: 1.0, right: 6.0, bottom: 1.0 } }) { mut v =>
-        v.col("text", ui.Box { w: .Fill, h: .Hug, style: clip }) { mut v =>
-            if s.message.fonts is .Some(f) {
-                s.message.input.draw(mut v, "field", hint, hint, f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
-            }
+    let size = t.sized(.Small)
+    let look = cn.theme.AreaLook {
+        min_h: t.target(cn.theme.CONTROL_H), max_h: LINES * cn.theme.font(.Prose).line_height + 18.0
+        end: v.measure_text(submit, cn.theme.font(.Button)).ceil() + 2.0 * cn.theme.SPACE_SM + 8.0
+    }
+    v.stack("message", ui.Box { h: .Hug }) { mut v =>
+        cn.theme.text_area(mut v, t, "field", hint, hint, s.message, look, { move change => .Typing { change } })
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Commit)
+        v.col("end", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+            cn.theme.button(mut v, t, "submit", submit, cn.theme.ButtonLook { size, disabled: !ready }, .Commit)
         }
-        v.col("submit", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(0.0, 5.0) }) { mut v => submit(mut v) }
     }
 }
 

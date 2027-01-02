@@ -1,58 +1,12 @@
-/// The card, its entries and the editor of one. The text field is `cn.richtext.Input`, which only the
-/// window can measure: events wait in `typed` until `catch_up`.
+/// The card, its entries and the editor of one.
 namespace cn.app.settings.memory
 
 const TEXT_H: f32 = 120.0
 
-pub fn catch_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    let typed = std.mem.replace(mut s.typed, [])
-    let f = s.fonts ?? return
-    let .Some(d) = s.draft else { return }
-    let moved = s.editor.text() != d.text
-    if moved { s.editor.set(d.text) }
-    s.editor.read_only = d.busy
-    let changed = false
-    for ev in typed {
-        match s.editor.input(f, ev) {
-            .Changed => changed = true
-            .Enter { .. } => if !s.editor.read_only {
-                s.editor.insert(f, "\n")
-                changed = true
-            }
-            .Copy { text, cut } => {
-                fx.act(.CopyText { text })
-                if cut { changed = true }
-            }
-            .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) {
-                s.editor.insert(f, text)
-                changed = true
-            }
-            _ => ()
-        }
-    }
-    let now = s.editor.text()
-    if changed { amend(mut s, { mut draft => draft.text = now.clone() }) }
-    if (moved || !typed.is_empty()) && s.editor.width > 0.0 { cn.app.settings.lay_editor(mut s.editor, f, s.editor.width, TEXT_H - 2.0) }
-}
+/// The field shows the draft.
+pub fn catch_up(mut s: State) { if s.draft is .Some(d) { s.editor.follow(d.text) } }
 
-/// Lays the text field out for its slot. Says whether to draw again.
-pub fn arrange(mut s: State, host: u64, width: f32) -> bool needs { ui.WindowHost } {
-    let .Some(d) = s.draft else { return false }
-    let first = s.fonts is .None || s.host != host
-    if first {
-        s.host = host
-        s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
-    }
-    // The border is outside the field.
-    if !first && s.editor.width == width - 2.0 { return false }
-    let f = s.fonts ?? return false
-    s.editor.max_h = 320.0
-    s.editor.set(d.text)
-    cn.app.settings.lay_editor(mut s.editor, f, width - 2.0, TEXT_H - 2.0)
-    true
-}
-
-/// The node the text field is laid out in.
+/// The node around the text field.
 pub fn slot_id() -> ui.Id { cn.app.testing.page(.General, "memory").child("memory").child("slot") }
 
 priv fn kind_key(kind: cn.client.settings.memory.Kind) -> str { "settings.memory.type.${kind.key()}" }
@@ -73,12 +27,8 @@ priv fn editor(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, d: Draft, conne
         if KINDS[i] == d.kind { chosen = i }
     }
     cn.theme.segmented(mut v, t, "kind", t.tr("settings.memory.entryType"), names.view_of(), chosen, { index => .Kind { index } })
-    let focused = s.editor.focused
-    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if focused { t.c.accent } else { t.c.border_base }), bg: .Some(t.c.surface_field) })
-    v.col("slot", ui.Box { style: edge, min_h: TEXT_H, pad: ui.Insets.all(1.0) }) { mut v =>
-        if s.fonts is .Some(f) {
-            s.editor.draw(mut v, "text", t.tr("settings.memory.text"), "", f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
-        }
+    v.col("slot", ui.Box {}) { mut v =>
+        cn.theme.text_area(mut v, t, "text", t.tr("settings.memory.text"), "", s.editor, cn.theme.AreaLook { min_h: TEXT_H, max_h: 322.0, locked: d.busy }, { move change => .Typing { change } })
     }
     cn.app.settings.note(mut v, t, "length", count(t, letters(d.text), TEXT_LIMIT))
     if letters(d.text) > TEXT_LIMIT { cn.app.settings.problem(mut v, t, "textInvalid", t.tr("settings.memory.textInvalid")) }

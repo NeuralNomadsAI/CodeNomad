@@ -256,10 +256,8 @@ pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.event(mut t.status, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
 }
 
-pub fn catch_up_own(mut o: Own, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.WindowHost } {
-    let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>()
-    cn.app.settings.catch_up(mut o.settings, cx, mut f)
-    out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } })
+pub fn catch_up_own(mut o: Own) {
+    cn.app.settings.catch_up(mut o.settings)
 }
 
 pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.WindowHost } {
@@ -276,11 +274,11 @@ pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.Windo
     cn.app.files.catch_up(mut t.files, cx, t.project, mut r)
     out.take(move r, t.project.tab, t.project.backend, { move m => .Files { msg: m } }, { move j => .Files { job: j } })
     let g = Fx.new<cn.app.git.Msg, cn.app.git.Job>()
-    cn.app.git.catch_up(mut t.git, t.project, mut g)
+    cn.app.git.catch_up(mut t.git)
     cn.app.git.seen(mut t.git, cx, t.project, mut g)
     out.take(move g, t.project.tab, t.project.backend, { move m => .Git { msg: m } }, { move j => .Git { job: j } })
     let m = Fx.new<cn.app.missions.Msg, cn.app.missions.Job>()
-    cn.app.missions.catch_up(mut t.missions, mut m)
+    cn.app.missions.catch_up(mut t.missions)
     cn.app.missions.seen(mut t.missions, t.project, mut m)
     out.take(move m, t.project.tab, t.project.backend, { move m => .Missions { msg: m } }, { move j => .Missions { job: j } })
 }

@@ -515,7 +515,7 @@ fn State.draw_call(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
                 }
             }
         }
-        let narrow = s.field.width < COMPACT_W
+        let narrow = s.width() < COMPACT_W
         let status = t.tr(if c.muted && c.phase == .Live { "voice.live.status.muted" } else { c.status[..] })
         let line = "${t.fill("voice.live.title", [("provider", provider.clone())])} · $status"
         let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(if c.failed { t.c.error } else { t.c.text_secondary }) })

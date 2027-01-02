@@ -76,7 +76,7 @@ pub struct State {
     /// The commit message.
     pub draft: str = ""
     /// The field it is written in.
-    pub message: Message = Message {}
+    pub message: ui.TextArea = ui.TextArea.new("")
     /// The conversation is being moved to another checkout.
     pub placing: bool = false
     /// Messages of the checkouts left, by directory.
@@ -116,7 +116,7 @@ pub enum Msg {
     CancelDiscard
     ConfirmDiscard
     Draft { text: str }
-    Typing { ev: ui.InputEvent }
+    Typing { change: ui.EditorChange }
     ToggleAmend
     /// The full message of the commit `head`.
     Prefill { head: str, message: str }
@@ -125,8 +125,6 @@ pub enum Msg {
     Place { slug: str }
     Placed { moved: bool }
     Choices { split: bool, full: bool, wrap: bool }
-    /// The message field has its room: draw again.
-    Arranged
     Init
     Browse { at: ui.Id }
     Pick { slug: str }
@@ -418,7 +416,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.write(.Discard { d }, mut fx)
         }
         .Draft { text } => s.draft = text
-        .Typing { ev } => s.message.typed.push(ev)
+        .Typing { change } => if s.message.apply(change) { s.draft = s.message.text().to_owned() }
         .Prefill { head, message } => s.prefill_with(head, message)
         .ToggleAmend => {
             if s.amend {
@@ -446,7 +444,6 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
         }
         .Choices { split, full, wrap } => s.choose(split, full, wrap)
-        .Arranged => ()
         .Init => {
             if !s.busy && s.repository() == .Uninitialized && s.tree() is .Some(tree) && tree.slug == "root" && cn.client.apis.same_path(tree.directory, p.path) {
                 s.write(.Init { directory: p.path.clone() }, mut fx)

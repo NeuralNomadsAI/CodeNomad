@@ -73,7 +73,7 @@ pub enum Msg {
     Create
     Edit
     Form { msg: FormMsg }
-    Typing { which: Long, ev: ui.InputEvent }
+    Typing { which: Long, change: ui.EditorChange }
     /// Only asks for another picture.
     Nothing
     /// Opens the selected Mission's other actions under the button `at`.
@@ -230,7 +230,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.run(.Form { job: .Texts { id, session } })
         }
         .Form { msg } => form_update(mut s, cx, p, move msg, mut fx)
-        .Typing { which, ev } => s.fields.typed.push((which, ev))
+        .Typing { which, change } => s.typing(which, change)
         .Nothing => ()
         .Read { msg } => {
             if msg is .Step { id } { acknowledge(mut s, cx, p, id, mut fx) }

@@ -8,7 +8,7 @@ priv fn editor(r: Reader, e: Edited, fields: Fields, t: cn.theme.Theme, template
     cn.theme.text_field(mut v, t, "editTitle", t.tr("missions.create.title"), "", e.title, cn.theme.FieldLook { disabled: e.busy }, { move text => .Read { msg: .Title { text } } })
     let brief = "${r.map_id()}/${e.step}/brief"
     if e.loaded {
-        long_field(fields.brief, .Brief, "editBrief", t.tr("missions.control.brief"), "", fields.fonts, t, mut v)
+        long_field(fields.brief, .Brief, "editBrief", t.tr("missions.control.brief"), "", t, mut v)
     } else if r.failed.contains_str(brief) {
         v.text("briefFailed", t.tr("missions.workflow.editStep.briefFailed"), bad)
         button(mut v, t, "briefRetry", t.tr("missionsPanel.reader.retry"), .Read { msg: .Retry { key: brief.clone() } })
@@ -40,7 +40,7 @@ priv fn ask_box(ask: Ask, fields: Fields, t: cn.theme.Theme, mut v: ui.View<Msg>
     let said = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(ink) })
     v.col("ask", ui.Box { gap: 6.0 }) { mut v =>
         v.text("head", t.tr("missions.workflow.ask.title"), head)
-        long_field(fields.ask, .Ask, "word", t.tr("missions.workflow.ask.title"), t.tr("missions.workflow.ask.placeholder"), fields.fonts, t, mut v)
+        long_field(fields.ask, .Ask, "word", t.tr("missions.workflow.ask.title"), t.tr("missions.workflow.ask.placeholder"), t, mut v)
         if ask.said is .Some(key) { v.text("said", t.tr(key), said) }
         let off = ask.busy || ask.text.trim().is_empty()
         let look = cn.theme.ButtonLook { size: .Small, disabled: off }

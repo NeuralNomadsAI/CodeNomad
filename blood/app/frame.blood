@@ -44,9 +44,7 @@ fn picture(win: u64, a: App, mut v: ui.View<Msg>, hovered: ui.Id = ui.Id.none())
     // `ui` composes above the preview's native view: the window is painted around a page shown, never behind it.
     let hole = !start && a.shows_page(w)
     let ground = v.style(ui.Style { bg: .Some(c.surface_canvas) })
-    // The prompt colours its own border.
-    let typing = a.tab_at(w.tab) is .Some(i) && a.tabs[i].composer.field.focused
-    let base = v.style(ui.Style { bg: if hole { .None } else { .Some(c.surface_canvas) }, direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }, ring: if typing { .None } else { .Some(a.cx.theme.ring()) } })
+    let base = v.style(ui.Style { bg: if hole { .None } else { .Some(c.surface_canvas) }, direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }, ring: .Some(a.cx.theme.ring()) })
     v.stack("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("frame", ui.Box.fill()) { mut v =>
             if w.settings {

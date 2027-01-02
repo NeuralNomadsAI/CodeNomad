@@ -14,12 +14,7 @@ const MIN_H: f32 = 56.0
 
 pub struct State {
     slots: Vec<Slot> = []
-    field: cn.richtext.Input = cn.richtext.Input {}
-    /// Typed and not applied yet: `catch_up` does it before the next picture.
-    typed: Vec<ui.InputEvent> = []
-    newline: bool = false
-    fonts: Option<cn.richtext.Fonts> = .None
-    host: u64 = 0
+    field: ui.TextArea = ui.TextArea.new("")
     /// The slot the field shows, and its `reset` then.
     shown: Option<(str, u64)> = .None
     /// The last attempt, and the last message ID given out.
@@ -40,11 +35,9 @@ pub struct State {
     read: u64 = 0
     /// Reads that failed in a row.
     tries: u64 = 0
-    /// A row of the list to take, with Tab, as a path only.
-    take: Option<(u64, bool, bool)> = .None
     pick: Pick = .Agent
-    /// The right edge of the prompt in the window.
-    right: f32 = 0.0
+    /// Where the prompt is in the window.
+    room: ui.Rect = ui.Rect.zero()
     query: str = ""
     at: u64 = 0
     menu: Menu = Menu {}
@@ -58,10 +51,6 @@ pub struct State {
     past: Past = Past {}
     /// What `/undo` put in the field, and where: `/redo` takes it back while nobody touched it.
     given: Option<(str, str)> = .None
-    /// From other areas, for the field.
-    inserts: Vec<(str, bool)> = []
-    /// Lines just read: their conversation, and what names them before and after.
-    swaps: Vec<(str, str, str)> = []
     /// The dialog that chooses files is open.
     choosing: bool = false
     ear: Ear = Ear {}
@@ -94,13 +83,16 @@ enum Recall { Waiting, Asked, Done }
 
 pub enum Msg {
     Nothing
-    Typing { ev: ui.InputEvent }
+    Typing { change: ui.EditorChange }
+    /// A key while the list is open.
+    List { key: ui.KeyIn, shift: bool = false }
     /// A new line asked by a shortcut other than Enter.
     Newline
     /// `other` queues what would steer, and the reverse.
     Send { other: bool = false }
     Stop
-    Escape
+    /// `typing`: in the field.
+    Escape { typing: bool }
     /// Leaves the field.
     Blur
     /// Stops when it comes twice within a second.
@@ -215,14 +207,22 @@ pub fn State.can_send(s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Nothing => ()
-        .Typing { ev } => s.typed.push(ev)
-        .Newline => s.newline = true
+        .Typing { change } => s.typing(cx, p, change, mut fx)
+        .List { key, shift } => s.listed(cx, p, key, shift, mut fx)
+        .Newline => {
+            s.show(p)
+            s.field.insert("\n")
+            s.edited(s.slot(here(p)), cx, p, mut fx)
+        }
         .Send { other } => s.send(cx, p, other, mut fx)
-        .Escape => s.escaped(cx, p, mut fx)
-        .Blur => s.leave_field(p, mut fx)
+        .Escape { typing } => s.escaped(cx, p, typing, mut fx)
+        .Blur => if !running(p) { fx.focus(ui.Id.none()) }
         .Abort => s.abort(cx, p, mut fx)
         .Aside { msg } => s.aside_said(cx, p, msg, mut fx)
-        .Take { at } => s.take = .Some((at, false, false))
+        .Take { at } => {
+            s.taken(s.slot(here(p)), at, false, false, cx, p, mut fx)
+            fx.focus(field_id())
+        }
         .Unpart { at } => {
             let i = s.slot(here(p))
             s.slots[i].draft.remove(at)
@@ -258,7 +258,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             let rows = s.rows(cx)
             for i in 0..rows.len() { if rows[i].on { s.at = i } }
             // In a narrow window the list needs all the width: it starts where the bar does.
-            let wide = pick != .Model || s.right >= 2.0 * (MODELS_W + 8.0)
+            let wide = pick != .Model || s.room.x + s.room.w >= 2.0 * (MODELS_W + 8.0)
             fx.popup("pick", .At { id: if wide { at } else { cn.app.testing.at(.Composer).child("area").child("bar").child("choices") } })
             if pick != .Thinking { fx.focus(search_id()) }
         }
@@ -424,7 +424,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.given = .None
         }
         .Insert { text, literal } => {
-            s.inserts.push((text, literal))
+            s.put(cx, p, text, literal, mut fx)
             fx.focus(field_id())
         }
         .File { msg } => s.filed(cx, p, move msg, mut fx)
@@ -444,10 +444,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if token_spans(s.slots[i].draft.text, typed).is_empty() { return }
             match got {
                 .Ok(text) => {
-                    if s.slots[i].draft.attach_lines(name, text) is .Some(token) { s.swaps.push((session, typed, token)) } else { s.why = cx.theme.fill("promptInput.attachFiles.rejected.limit", [("name", name.clone())]) }
+                    if s.slots[i].draft.attach_lines(name, text) is .Some(token) { s.swap(cx, p, session, typed, token, mut fx) } else { s.why = cx.theme.fill("promptInput.attachFiles.rejected.limit", [("name", name.clone())]) }
                 }
                 // The agent can still open it by its path.
-                .Err(.Unreadable) => if s.slots[i].draft.attach(.Path { path: "./$name" }) { s.swaps.push((session, typed, "@./$name")) }
+                .Err(.Unreadable) => if s.slots[i].draft.attach(.Path { path: "./$name" }) { s.swap(cx, p, session, typed, "@./$name", mut fx) }
                 .Err(e) => s.why = cx.theme.fill(match e {
                     .Binary => "promptInput.attachFiles.rejected.binary"
                     .Range => "promptInput.attachFiles.rejected.lineRange"
@@ -458,7 +458,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Mention { path, folder } => if project_part(s.folder(p), path, folder) is .Some(x) {
             let i = s.slot(here(p))
             // The same file twice is one part.
-            if s.slots[i].draft.attach(x.1.clone()) || s.slots[i].draft.count() < MAX_PARTS { s.inserts.push((x.0.clone(), false)) }
+            if s.slots[i].draft.attach(x.1.clone()) || s.slots[i].draft.count() < MAX_PARTS { s.put(cx, p, x.0, false, mut fx) }
             fx.focus(field_id())
         }
         .Keep => {
@@ -516,7 +516,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             s.refresh(p, mut fx)
         }
         // Not typed by the user: it names no file.
-        .Prefill { text } => s.inserts.push((text.clone(), true))
+        .Prefill { text } => s.put(cx, p, text, true, mut fx)
         .Server { data, .. } => {
             s.prove(p)
             // The next turn needs two presses of its own.
@@ -649,7 +649,7 @@ pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Comman
 }
 
 /// The first Escape on a running conversation asks for a second one within a second.
-priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, typing: bool, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.slot(here(p))
     if s.menu.open() { s.menu.close() } else if s.ear.busy() { s.hush(mut fx) } else if s.past.at is .Some(_) {
         s.past.at = .None
@@ -661,11 +661,8 @@ priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn
         s.slots[i].rev += 1
     } else if running(p) {
         if cx.chords("session-abort").contains(ESCAPE) { s.abort(cx, p, mut fx) }
-    } else if cx.chords("prompt-blur").contains(ESCAPE) { s.leave_field(p, mut fx) }
+    } else if typing && cx.chords("prompt-blur").contains(ESCAPE) { fx.focus(ui.Id.none()) }
 }
-
-/// Another field over the composer, as a refusal's reason, keeps the keyboard.
-priv fn State.leave_field(s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) { if s.field.focused && !running(p) { fx.focus(ui.Id.none()) } }
 
 priv fn State.abort(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     if running(p) {
@@ -715,71 +712,58 @@ priv fn State.choose(mut s: State, cx: cn.app.Cx, p: cn.app.Project, key: str, m
 
 // ---------------------------------------------------------------- the field
 
-priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.InputEvent, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    let .Some(f) = s.fonts else { return }
+priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, change: ui.EditorChange, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.slot(here(p))
     let (empty, shell) = (s.slots[i].draft.text.is_empty(), s.slots[i].draft.shell)
-    let bare_key = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.opt
-    if empty && s.field.composing == 0 {
-        if ev.kind is .Text { text: "!" } && !shell {
-            s.slots[i].draft.shell = true
-            s.slots[i].touched()
-            return
-        }
-        if ev.kind is .Key { key: .Backspace, .. } && shell {
-            s.slots[i].draft.shell = false
-            s.slots[i].rev += 1
-            return
-        }
+    let did = change.change.operation
+    let text: view str = change.change.text
+    let sel = s.field.selection()
+    if empty && did is .Type && text == "!" && !shell {
+        s.slots[i].draft.shell = true
+        s.slots[i].touched()
+        return
     }
-    if ev.kind is .Key { key, .. } && (key is .Backspace || key is .Delete) && bare_key && !shell && s.field.composing == 0 {
-        let at = Span { a: s.field.sel.start(), z: s.field.sel.end() }
-        if s.slots[i].draft.unmention(at, key is .Backspace) is .Some(gone) {
-            s.field.replace_range(f, gone.a, gone.z, "")
+    if empty && did is .Backspace && shell {
+        s.slots[i].draft.shell = false
+        s.slots[i].rev += 1
+        return
+    }
+    if did is .Paste {
+        if text.trim().is_empty() && !shell { fx.run(.PasteFiles { session: here(p) }) }
+        if text.is_empty() { return }
+        s.field.insert(s.slots[i].draft.paste(text.to_owned()))
+        s.edited(i, cx, p, mut fx)
+        return
+    }
+    // Android's editor sends what is pasted as a commit: only its size tells it from the keyboard's words.
+    if did is .Commit {
+        let put = s.slots[i].draft.paste(text.to_owned())
+        if put != text {
+            s.field.insert(put)
             s.edited(i, cx, p, mut fx)
             return
         }
     }
-    let caret = s.field.sel
-    match s.field.input(f, ev) {
-        .Edge { down } => if cx.chords(if down { "prompt-history-next" } else { "prompt-history-prev" }).contains(cn.app.Chord { key: if down { .Down } else { .Up }, mods: ui.Mods {} }) { s.step(p, !down) }
-        .Changed => s.edited(i, cx, p, mut fx)
-        .Copy { text, cut } => {
-            fx.act(.CopyText { text })
-            if cut { s.edited(i, cx, p, mut fx) }
-        }
-        .Paste => {
-            let text = ui.engine.host_clipboard_read(s.host) ?? ""
-            if text.trim().is_empty() && !shell { fx.run(.PasteFiles { session: here(p) }) }
-            if !text.is_empty() {
-                let shown = s.slots[i].draft.paste(text)
-                s.field.insert(f, shown)
-                s.edited(i, cx, p, mut fx)
-            }
-        }
-        .Key { key, .. } => {
-            let n = s.menu.rows.len()
-            match key {
-                .Up => { s.menu.moved = true; s.menu.at = s.menu.at - std.num.min(s.menu.at, 1) }
-                .Down => { s.menu.moved = true; s.menu.at = std.num.min(s.menu.at + 1, n - std.num.min(n, 1)) }
-                .Escape => s.menu.close()
-                .Enter => s.taken(i, s.menu.at, false, false, cx, p, mut fx)
-                .Tab => s.taken(i, s.menu.at, true, false, cx, p, mut fx)
-                _ => ()
-            }
-        }
-        .Enter { mods } => {
-            if s.menu.open() && !s.menu.rows.is_empty() {
-                if mods.shift && bare_key { s.taken(i, s.menu.at, false, true, cx, p, mut fx) }
-                return
-            }
-            let pressed = cn.app.Chord { key: .Enter, mods }
-            if cx.chords("prompt-alternate-send").contains(pressed) { s.send(cx, p, true, mut fx) } else if cx.chords("prompt-send").contains(pressed) { s.send(cx, p, false, mut fx) } else {
-                s.field.insert(f, "\n")
-                s.edited(i, cx, p, mut fx)
-            }
-        }
-        _ => if s.menu.open() && s.field.sel != caret { s.follow(i, cx, mut fx) }
+    // A whole word or line deleted comes with its own selection, and may cut a mention.
+    if (did is .Backspace | .ForwardDelete) && !shell && change.change.selection == sel && s.slots[i].draft.unmention(Span { a: sel.start(), z: sel.end() }, did is .Backspace) is .Some(gone) {
+        s.field.replace(gone.a, gone.z, "")
+        s.edited(i, cx, p, mut fx)
+        return
+    }
+    if s.field.apply(change) { s.edited(i, cx, p, mut fx) } else if s.menu.open() && s.field.selection() != sel { s.follow(i, cx, mut fx) }
+}
+
+/// The list takes the keyboard while it has rows.
+fn State.listing(s: State) -> bool { s.menu.open() && !s.menu.rows.is_empty() }
+
+priv fn State.listed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, key: ui.KeyIn, shift: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.listing() { return }
+    match key {
+        .Up => { s.menu.moved = true; s.menu.at = s.menu.at.saturating_sub(1) }
+        .Down => { s.menu.moved = true; s.menu.at = std.num.min(s.menu.at + 1, s.menu.rows.len() - 1) }
+        .Enter => s.taken(s.slot(here(p)), s.menu.at, false, shift, cx, p, mut fx)
+        .Tab => s.taken(s.slot(here(p)), s.menu.at, true, false, cx, p, mut fx)
+        _ => s.menu.close()
     }
 }
 
@@ -794,7 +778,7 @@ fn State.step(mut s: State, p: cn.app.Project, older: bool) {
 }
 
 priv fn State.edited(mut s: State, i: u64, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
-    s.slots[i].draft.edit(s.field.text())
+    s.slots[i].draft.edit(s.field.text().to_owned())
     s.slots[i].touched()
     s.past.at = .None
     s.why = ""
@@ -808,16 +792,14 @@ priv fn State.edited(mut s: State, i: u64, cx: cn.app.Cx, p: cn.app.Project, mut
 
 /// Opens, filters or closes the list for what stands at the caret.
 priv fn State.follow(mut s: State, i: u64, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.slots[i].draft.shell || !s.field.sel.is_empty() { s.menu.close() } else if s.menu.follow(cx.theme, s.slots[i].draft.text, s.field.sel.caret) is .Some(words) {
+    if s.slots[i].draft.shell || !s.field.selection().is_empty() { s.menu.close() } else if s.menu.follow(cx.theme, s.slots[i].draft.text, s.field.selection().caret) is .Some(words) {
         // Typing goes on: only the last words are searched.
         fx.after(if words.is_empty() { 0 } else { 200 }, .Search { read: s.menu.read })
     }
-    s.field.grab = s.menu.open() && !s.menu.rows.is_empty()
 }
 
 /// Puts a row of the list in the field and in the draft.
-priv fn State.taken(mut s: State, i: u64, at: u64, tab: bool, path: bool, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    let .Some(f) = s.fonts else { return }
+priv fn State.taken(mut s: State, i: u64, at: u64, tab: bool, path: bool, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(c) = s.menu.choose(s.slots[i].draft.text, at, tab, path) else { return }
     if c.part is .Some(part) {
         // The same part twice is one part; a full draft takes no more.
@@ -826,7 +808,7 @@ priv fn State.taken(mut s: State, i: u64, at: u64, tab: bool, path: bool, cx: cn
     if c.lines is .Some(l) { fx.run(.ReadLines { session: here(p), directory: s.folder(p), lines: l.clone() }) }
     let go_on = c.stay
     let done = (c.at.a, c.text.clone())
-    s.field.replace_range(f, c.at.a, c.at.z, c.text)
+    s.field.replace(c.at.a, c.at.z, c.text)
     s.menu.close()
     s.menu.closed = .None
     if go_on { s.menu.done = .Some(done) }
@@ -835,80 +817,62 @@ priv fn State.taken(mut s: State, i: u64, at: u64, tab: bool, path: bool, cx: cn
 /// Where byte `i` goes once `at` holds `n` bytes.
 priv fn shifted(i: u64, at: Span, n: u64) -> u64 { if i >= at.z { i - at.z + at.a + n } else { std.num.min(i, at.a) } }
 
-/// Applies what was typed, brings the field up to date with the conversation on screen, and lays it out.
+/// The field shows the conversation on screen.
+priv fn State.show(mut s: State, p: cn.app.Project) {
+    let i = s.slot(here(p))
+    let now = (s.slots[i].session.clone(), s.slots[i].reset)
+    if s.shown == .Some(now.clone()) { return }
+    s.shown = .Some(now)
+    s.field.set(s.slots[i].draft.text)
+}
+
+/// Puts `text` at the caret, from elsewhere than the keyboard. A literal one starts its own line and names nothing.
+fn State.put(mut s: State, cx: cn.app.Cx, p: cn.app.Project, text: str, literal: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    s.show(p)
+    let i = s.slot(here(p))
+    let at = s.field.selection().start()
+    let before = s.field.text()[..at].clone()
+    if literal {
+        let whole = if at > 0 && !before.ends_with("\n") { "\n$text" } else { text.clone() }
+        let long = s.field.text().len() + whole.len() > MAX_INLINE
+        s.field.insert(if long { s.slots[i].draft.paste(whole) } else { whole })
+        s.slots[i].draft.edit(s.field.text().to_owned())
+        if !long || s.field.text()[at..].starts_with(whole) { s.slots[i].draft.quote(Span { a: at, z: at + whole.len() }) }
+    } else {
+        let gap = at > 0 && !blank(std.text.scalar_at(before, std.text.floor_char_boundary(before, at - 1)))
+        s.field.insert(if gap { " $text" } else { text })
+    }
+    s.edited(i, cx, p, mut fx)
+    s.menu.close()
+}
+
+/// Lines just read: another name for them in the text of their conversation.
+priv fn State.swap(mut s: State, cx: cn.app.Cx, p: cn.app.Project, session: str, was: str, token: str, mut fx: cn.app.Fx<Msg, Job>) {
+    s.show(p)
+    let k = s.slot(session)
+    let all = token_spans(s.slots[k].draft.text, was)
+    if all.is_empty() { return }
+    let at = all[0]
+    if session == here(p) {
+        let sel = s.field.selection()
+        s.field.replace(at.a, at.z, token)
+        // The user goes on where they were typing.
+        s.field.select(shifted(sel.anchor, at, token.len()), shifted(sel.caret, at, token.len()))
+        s.edited(k, cx, p, mut fx)
+        return
+    }
+    s.slots[k].draft.edit("${s.slots[k].draft.text[..at.a]}$token${s.slots[k].draft.text[at.z..]}")
+    s.slots[k].touched()
+    s.slots[k].reset += 1
+}
+
+/// Brings the field up to date with the conversation on screen, before the next picture.
 pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
     s.read_answers(p, mut fx)
-    let typed = std.mem.replace(mut s.typed, [])
-    let stale = !typed.is_empty() || s.newline
-    for ev in typed { s.typing(cx, p, ev, mut fx) }
-    if std.mem.replace(mut s.newline, false) && s.fonts is .Some(f) {
-        let at = s.slot(here(p))
-        s.field.insert(f, "\n")
-        s.edited(at, cx, p, mut fx)
-    }
-    let i = s.slot(here(p))
-    if std.mem.replace(mut s.take, .None) is .Some(row) {
-        s.taken(i, row.0, row.1, row.2, cx, p, mut fx)
-        fx.focus(field_id())
-        stale = true
-    }
-    // Not under a letter that an input method is still composing.
-    let swaps: Vec<(str, str, str)> = if s.field.composing == 0 { std.mem.replace(mut s.swaps, []) } else { [] }
-    for (session, was, token) in swaps {
-        let k = s.slot(session)
-        let at = token_spans(s.slots[k].draft.text, was)
-        if at.is_empty() { continue }
-        let on_screen = s.shown is .Some(x) && x.0 == session && x.1 == s.slots[k].reset
-        if on_screen && s.fonts is .Some(f) {
-            let sel = s.field.sel
-            s.field.replace_range(f, at[0].a, at[0].z, token)
-            // The user goes on where they were typing.
-            s.field.sel = cn.richtext.Caret { anchor: shifted(sel.anchor, at[0], token.len()), caret: shifted(sel.caret, at[0], token.len()) }
-            s.edited(k, cx, p, mut fx)
-            stale = true
-        } else {
-            let text = "${s.slots[k].draft.text[..at[0].a]}$token${s.slots[k].draft.text[at[0].z..]}"
-            s.slots[k].draft.edit(text)
-            s.slots[k].touched()
-            s.slots[k].reset += 1
-        }
-    }
-    s.field.grab = s.menu.open() && !s.menu.rows.is_empty()
-    if !s.inserts.is_empty() && s.fonts is .Some(f) {
-        // The field first shows this conversation: what is inserted goes into its text.
-        if !(s.shown is .Some(x) && x.0 == s.slots[i].session && x.1 == s.slots[i].reset) { s.field.set(s.slots[i].draft.text) }
-        s.shown = .Some((here(p), s.slots[i].reset))
-        for (text, literal) in std.mem.replace(mut s.inserts, []) {
-            let at = s.field.sel.start()
-            let before = s.field.text()
-            let gap = if at > 0 && !blank(std.text.scalar_at(before, std.text.floor_char_boundary(before, at - 1))) { " " } else { "" }
-            if literal {
-                let lead = if at > 0 && before.byte(at - 1) != '\n' { "\n" } else { "" }
-                let whole = "$lead$text"
-                let long = before.len() + whole.len() > MAX_INLINE
-                let shown = if long { s.slots[i].draft.paste(whole) } else { whole.clone() }
-                s.field.insert(f, shown)
-                s.slots[i].draft.edit(s.field.text())
-                if shown == whole { s.slots[i].draft.quote(Span { a: at, z: at + whole.len() }) }
-                continue
-            }
-            s.field.insert(f, "$gap$text")
-        }
-        s.edited(i, cx, p, mut fx)
-        s.menu.close()
-        stale = true
-    }
     if std.mem.replace(mut s.ear.leaves, .None) is .Some(other) { s.send(cx, p, other, mut fx) }
     s.settle_drafts(cx, p, mut fx)
-    i = s.slot(here(p))
-    let reset = s.slots[i].reset
-    if !(s.shown is .Some(x) && x.0 == s.slots[i].session && x.1 == reset) {
-        s.shown = .Some((here(p), reset))
-        s.field.set(s.slots[i].draft.text)
-        stale = true
-    }
-    if stale { s.lay() }
-    s.catch_up_aside(cx, p, mut fx)
+    s.show(p)
+    s.catch_up_aside()
 }
 
 /// Finds a place for every text, and has the changed ones saved.
@@ -918,32 +882,13 @@ pub fn State.settle_drafts(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut f
     s.keep_soon(cx, p, mut fx)
 }
 
-priv fn State.lay(mut s: State) needs { ui.WindowHost } {
-    if s.fonts is .Some(f) && s.field.width > 0.0 {
-        s.field.pad.bottom = 8.0
-        s.field.layout(f, s.field.width)
-        // The room under a short text is part of the field.
-        if s.field.height < MIN_H {
-            s.field.pad.bottom += MIN_H - s.field.height
-            s.field.height = MIN_H
-        }
-    }
-}
-
-/// Lays the field out for the room it has. `host` is the window's text host. Says whether to draw again.
+/// Takes the room the last picture gave the prompt. `host` is the window's text host. Says whether to draw again.
 pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.WindowHost } {
-    let first = s.fonts is .None || s.host != host
-    if first {
-        s.host = host
-        s.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
-        s.aside.refont()
-    }
-    s.right = room.x + room.w
-    let max_h = std.f32.max(std.f32.floor((room.y + room.h) * 0.6), MIN_H)
-    // Borders are outside the field.
-    if !first && s.field.width == room.w - 2.0 && s.field.max_h == max_h { return false }
-    s.field.width = room.w - 2.0
-    s.field.max_h = max_h
-    s.lay()
+    if s.room == room && s.aside.host == host { return false }
+    if s.aside.host != host { s.aside.refont(host) }
+    s.room = room
     true
 }
+
+/// The width of the field inside its borders.
+fn State.width(s: State) -> f32 { std.f32.max(s.room.w - 2.0, 0.0) }

@@ -19,12 +19,10 @@ pub struct Reader {
     pub disk: str = ""
     pub version: str = ""
     pub editing: bool = false
-    pub field: cn.richtext.Input = cn.richtext.Input {}
+    pub field: ui.TextArea = ui.TextArea.new("")
     /// The disk text the field was filled with, which a new draft starts from.
     held_disk: str = ""
     held_version: str = ""
-    /// Typed and not applied yet: `catch_up` does it before the next picture.
-    typed: Vec<ui.InputEvent> = []
     /// Asking whether the draft may be discarded.
     asking: bool = false
     /// The line to bring on screen once it is read, from 1.
@@ -125,10 +123,6 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
         s.reader.doc.refont()
         changed = true
     }
-    // Borders are outside the field.
-    let wide = s.reader.field.width != room.w || s.reader.field.max_h != room.h
-    s.reader.field.width = room.w
-    s.reader.field.max_h = room.h
     if s.reader.dirty {
         s.reader.dirty = false
         let pages: Vec<cn.richtext.Page> = []
@@ -142,11 +136,6 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
         let shown = s.reader.doc.pages.len()
         s.reader.doc.splice(0, shown, move pages)
         s.fill_field()
-        wide = true
-        changed = true
-    }
-    if wide && s.editing() {
-        s.lay_field()
         changed = true
     }
     if s.reader.fonts is .Some(f) {
@@ -236,7 +225,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
                 }
             } else if s.reader.fonts is .Some(f) {
                 if s.editing() && s.asked() is .None {
-                    s.reader.field.draw(mut v, "field", s.reader.path, "", f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Edit { msg: .Typing { ev } } })
+                    cn.theme.text_area(mut v, t, "field", s.reader.path, "", s.reader.field, cn.theme.AreaLook { fill: true, bare: true }, { move change => .Edit { msg: .Typing { change } } })
                 } else {
                     let inks = if s.asked() is .Some(_) { cn.app.rich.inks(t, .Diff) } else { cn.app.rich.inks(t) }
                     s.reader.doc.draw(mut v, "doc", f, inks, { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })

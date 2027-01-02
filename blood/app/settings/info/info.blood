@@ -140,7 +140,7 @@ priv fn said(text: str, failed: bool) -> cn.app.AreaMsg { .Notifications { msg: 
 
 /// Opens a page in the browser, and says `lost` when the system would not.
 priv fn visit(url: str, lost: str, mut fx: cn.app.Fx<Msg, Job>) {
-    fx.act(.VisitThen { url: url.clone(), done: .Settings { msg: .Arranged }, lost: said(lost, true) })
+    fx.act(.VisitThen { url: url.clone(), done: .Settings { msg: .Nothing }, lost: said(lost, true) })
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {

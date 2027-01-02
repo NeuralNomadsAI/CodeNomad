@@ -56,7 +56,7 @@ fn step(mut r: cn.app.testing.Rig, s: Step) needs { ui.WindowHost } {
     let (session, n) = ("", 0u64)
     for x in r.tab().composer.slots { if x.out is .Some(o) { session = x.session.clone(); n = o.n } }
     match s {
-        .Type { text } => say(mut r, tab, .Typing { ev: ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 } })
+        .Type { text } => say(mut r, tab, cn.app.composer.timing.typed(r.tab().composer, text))
         .Paste { text } => {
             let i = r.tab().composer.find(here(r.tab().project)) ?? return
             let shown = r.app.tabs[0].composer.slots[i].draft.paste(text)

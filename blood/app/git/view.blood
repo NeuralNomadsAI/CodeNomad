@@ -49,11 +49,6 @@ fn State.choice(s: State, t: cn.theme.Theme, tree: cn.client.git.Worktree) -> st
     "$folder · ${tree.branch ?? t.tr("gitPanel.detached").to_owned()}"
 }
 
-/// The field of the commit message, whose width the application measures; `side` is the right panel's node.
-pub fn message_id(side: ui.Id) -> ui.Id {
-    side.child("files").child("git").child("panel").child("list").child("staged").child("commit").child("message").child("text")
-}
-
 /// The top of the Files panel, and under it the changes or the commits. The tree of the workspace is
 /// drawn by the files area, below.
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
@@ -235,10 +230,8 @@ priv fn commit_box(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
             let on = s.can_change_index(p) && (s.amend || s.amend_target() is .Some(_))
             cn.theme.checkbox(mut v, t, "amend", label, s.amend, cn.theme.ChoiceLook { disabled: !on }, .ToggleAmend)
         }
-        message_field(s, cx, mut v) { mut v =>
-            let key = if s.busy { "instanceShell.gitChanges.commit.submitting" } else if s.amend { "missions.models.replace" } else { "instanceShell.gitChanges.commit.submit" }
-            cn.theme.button(mut v, t, "submit", t.tr(key), cn.theme.ButtonLook { size: t.sized(.Small), disabled: !s.can_commit(p) }, .Commit)
-        }
+        let key = if s.busy { "instanceShell.gitChanges.commit.submitting" } else if s.amend { "missions.models.replace" } else { "instanceShell.gitChanges.commit.submit" }
+        message_field(s, cx, t.tr(key), s.can_commit(p), mut v)
     }
     cn.theme.divider(mut v, cx.theme, "under-commit")
 }

@@ -38,7 +38,7 @@ An area is a folder of `app/`: `State` (all fields with a default), `Msg`, `Job`
 - Call `theme` with a `Look`. Do not wrap a control in a function of your own or build one with `v.row` and `on_click`: add the control or the variant to `theme`.
 - In `app/`, `ui.Style` and `ui.Box` only arrange: direction, `SPACE_*` gaps and padding, the width of content. Colours are `cx.theme.c.<role>`. Heights, radii, borders, shadows, icon and touch sizes are theme's.
 - Text is `label`, or `cut_label` (no cutting by hand). Rows are `list_row`, rules `divider`, boxes `card`, folds `disclosure`.
-- Fields are `text_field`, `search_field`, `password_field`; several lines are `ui`'s `View.editor` with theme's look. The app lays out and types no field (`richtext.Input` is leaving: add no use).
+- Fields are `text_field`, `search_field`, `password_field`, and `text_area` for several lines over a `ui.TextArea`, which holds text, caret and undo. The app lays out and types no field; what Enter and the like do is a `v.on_key` right after.
 - A read shows `loading`, `note` with tone `.Danger`, or `empty_state`; news is `Act.Notify`.
 
 ## Popups, focus, keys

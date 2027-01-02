@@ -1,4 +1,4 @@
-/// Selectable text, the composer's input, Markdown, code, diffs and terminal output for `ui`.
+/// Selectable text, Markdown, code, diffs and terminal output for `ui`.
 Package {
     name: "cn.richtext"
     caps: []

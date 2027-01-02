@@ -61,6 +61,50 @@ pub fn edit_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, field
     v.describe_label(name)
 }
 
+@derive(Copy)
+pub struct AreaLook {
+    role: Role = .Prose
+    /// The heights its text makes it grow between, border included. 0 sets none.
+    min_h: f32 = 0.0
+    max_h: f32 = 0.0
+    /// As high as the room it is given.
+    fill: bool = false
+    /// No fill or border, inside something that already has them.
+    bare: bool = false
+    /// Less room around the text.
+    tight: bool = false
+    /// Room kept at the end of its lines, for what is drawn over it.
+    end: f32 = 0.0
+    /// Bordered in the warning colour: what is typed is not what it usually is.
+    warning: bool = false
+    /// Selected and copied, not changed.
+    locked: bool = false
+    /// `v.on_key` of Up and Down waits for the first and the last line.
+    edges: bool = false
+}
+
+/// Several lines of text. What the field does not decide itself, such as Enter that sends, is a `v.on_key` right
+/// after; `send` gets what to hand to `field.apply`, and may look at it first.
+pub fn text_area<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, field: ui.TextArea, look: AreaLook, send: (move ui.EditorChange) -> Msg) {
+    let own = t.field_style(FieldLook { role: look.role, bare: look.bare })
+    let line = if look.bare { 0.0 } else { 1.0 }
+    let pad = if look.tight { ui.Insets.xy(8.0 + line, 6.0 + line) } else { ui.Insets.xy(10.0 + line, 8.0 + line) }
+    let style = v.style(ui.Style {
+        color: .Some(if field.is_empty() { t.c.text_muted } else { t.c.text_primary })
+        bg: if !look.bare && look.role == .MonoSmall { .Some(t.c.surface_code) } else { own.bg }
+        border: if look.warning { .Some(t.c.warning) } else { own.border }
+        pressed_border: if look.warning { .Some(t.c.warning) } else { own.pressed_border }
+        pad: if t.rtl() { ui.Insets { left: pad.left + look.end, ..pad } } else { ui.Insets { right: pad.right + look.end, ..pad } }
+        ..own
+    })
+    v.text_area(key, hint, field, ui.EditorSpec {
+        // Whole lines, the first and last included: otherwise the field is lower than one of the same number of lines elsewhere.
+        h: if look.fill { .Fill } else { .Hug }, font: .Some(ui.Font { trim_line_height: false, ..font(look.role) }), style, min_h: look.min_h, max_h: look.max_h
+        selection: .Some(t.c.accent.with_alpha(0.30)), edge_keys: look.edges, locked: look.locked
+    }, send)
+    v.describe_label(name)
+}
+
 /// A password: bullets instead of the text, and copying or cutting it does nothing. `ui` has no such field, so
 /// screen readers and automation still read its value. `submit` is what Enter sends.
 pub fn password_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, move submit: Option<Msg>, send: |move str| -> Msg) {

@@ -28,7 +28,7 @@ pub struct Draft {
 
 pub enum EditMsg {
     Toggle
-    Typing { ev: ui.InputEvent }
+    Typing { change: ui.EditorChange }
     Save
     Checked { id: u64, disk: str, version: str }
     Saved { id: u64, contents: str, version: str }
@@ -113,13 +113,13 @@ fn State.fill_field(mut s: State) {
     }
     if s.reader.field.text() != want {
         s.reader.field.set(want)
-        s.reader.field.sel = cn.richtext.Caret {}
+        s.reader.field.select(0, 0)
     }
 }
 
 /// Keeps the field's text as the file's draft, which goes once nothing of it is unsaved.
 priv fn State.edited(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
-    let text = s.reader.field.text()
+    let text = s.reader.field.text().to_owned()
     let i = s.draft_at() ?? {
         // From what the field was filled with: a later disk text is found at the save.
         s.drafts.push(Draft { directory: s.directory.clone(), path: s.reader.path.clone(), base: s.reader.held_disk.clone(), version: s.reader.held_version.clone(), text: "" })
@@ -141,46 +141,10 @@ fn State.choice_page(s: State) -> Option<cn.richtext.Page> {
     .Some(cn.richtext.compare(edit_text(disk), d.text, d.path, 3).page(false, s.reader.wrap, "⋯ {}"))
 }
 
-/// Lays the field out in the room `arrange` found; a short text fills it all the same.
-fn State.lay_field(mut s: State) needs { ui.WindowHost } {
-    if s.reader.fonts is .Some(f) && s.reader.field.width > 0.0 {
-        s.reader.field.pad.bottom = 8.0
-        s.reader.field.layout(f, s.reader.field.width)
-        let short = s.reader.field.max_h - s.reader.field.height
-        if short > 0.0 {
-            s.reader.field.pad.bottom += short
-            s.reader.field.height = s.reader.field.max_h
-        }
-    }
-}
-
-/// Reads back the drafts once their project is known, and applies what was typed, which takes the window's text measures.
-pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+/// Reads back the drafts once their project is known.
+pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     if s.behind && p.shown && s.online { s.reread(mut fx) }
     s.ask_back(cx, p, mut fx)
-    let typed = std.mem.replace(mut s.reader.typed, [])
-    if typed.is_empty() { return }
-    for ev in typed {
-        if !s.editing() || s.asked().is_some() { continue }
-        let .Some(f) = s.reader.fonts else { return }
-        match s.reader.field.input(f, ev) {
-            .Changed => s.edited(mut fx)
-            .Copy { text, cut } => {
-                fx.act(.CopyText { text })
-                if cut { s.edited(mut fx) }
-            }
-            .Paste => if ui.engine.host_clipboard_read(s.reader.host) is .Some(text) {
-                s.reader.field.insert(f, text)
-                s.edited(mut fx)
-            }
-            .Enter { .. } => {
-                s.reader.field.insert(f, "\n")
-                s.edited(mut fx)
-            }
-            _ => ()
-        }
-    }
-    s.lay_field()
 }
 
 priv fn State.write(mut s: State, i: u64, contents: str, version: str, mut fx: cn.app.Fx<Msg, Job>) {
@@ -234,7 +198,7 @@ pub fn edit_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Edi
             s.reader.dirty = true
             if s.reader.editing { fx.focus(reader_id().child("body").child("field")) }
         }
-        .Typing { ev } => s.reader.typed.push(ev)
+        .Typing { change } => if s.editing() && s.asked() is .None && s.reader.field.apply(change) { s.edited(mut fx) }
         .Save => {
             let i = s.draft_at() ?? return
             if !s.online || s.drafts[i].saving != 0 || s.asked().is_some() { return }

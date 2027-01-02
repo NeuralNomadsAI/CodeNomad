@@ -37,11 +37,7 @@ pub struct State {
     verified: bool = false
     remembered: Option<str> = .None
     seq: u64 = 0
-    editor: cn.richtext.Input = cn.richtext.Input {}
-    fonts: Option<cn.richtext.Fonts> = .None
-    host: u64 = 0
-    /// Typed and not applied yet.
-    typed: Vec<ui.InputEvent> = []
+    editor: ui.TextArea = ui.TextArea.new("")
     /// The window waits to close until the draft is given up.
     closing: bool = false
     /// It was: the window closes now.
@@ -76,7 +72,7 @@ pub enum Msg {
     Discard { accept: bool }
     Retry
     Files { at: ui.Id }
-    Typing { ev: ui.InputEvent }
+    Typing { change: ui.EditorChange }
     /// The window is closing over a draft.
     AskClose
     /// Tries the lost connection again.
@@ -134,6 +130,13 @@ priv fn State.note_file(mut s: State, index: u64, exists: bool, path: Option<str
         })
     }
     s.files = .Some(next)
+}
+
+/// Takes the whole text of the draft.
+priv fn State.write(mut s: State, move text: str) {
+    s.draft = text
+    s.saved_notice = false
+    s.diagnose()
 }
 
 priv fn State.diagnose(mut s: State) {
@@ -410,11 +413,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Reload => if !s.busy() && s.reading is .None && s.confirm is .None && s.active is .Some(index) {
             if s.dirty() { s.confirm = .Some(index) } else { s.reload(index) }
         }
-        .Edit { text } => {
-            s.draft = text
-            s.saved_notice = false
-            s.diagnose()
-        }
+        .Edit { text } => s.write(text)
         .Save => if s.can_save(connected) && s.active is .Some(index) && file_id(s, index) is .Some(file) {
             let contents = if s.crlf { s.draft.replace("\n", "\r\n") } else { s.draft.clone() }
             s.seq += 1
@@ -434,7 +433,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
         }
         .Files { at } => fx.popup("files", .At { id: at })
-        .Typing { ev } => s.typed.push(ev)
+        .Typing { change } => if s.editor.apply(change) { s.write(s.editor.text().to_owned()) }
         .Reconnect => fx.act(.Tell { msg: .Link { msg: .Retry } })
         .AskClose => {
             s.closing = true

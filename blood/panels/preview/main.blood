@@ -55,7 +55,7 @@ priv fn draw(folder: str, out: str, w: f32, h: f32, dark: bool) needs { std.sys.
     let scene = ui.Scene.open<cn.panels.Did>(4096, w, h)
     let shown = Shown { live: cn.panels.Live.new(), painter: cn.panels.Painter<cn.panels.Did> { theme, permissions, send: { move f => f } } }
     shown.live.show(p.tree, w)
-    // The host's fonts are measured after a first pass, and lists ask for their rows after another.
+    // Lists ask for their rows after another.
     for _ in 0..6 {
         scene.invalidate()
         let kind = scene.step_host_with(shown, mut sh) { s, mut v =>
@@ -63,7 +63,7 @@ priv fn draw(folder: str, out: str, w: f32, h: f32, dark: bool) needs { std.sys.
             v.col("panel", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.live, mut v) }
         }
         let _ = sh.present_offscreen(mut scene, kind, false)
-        let left = shown.live.arrange(ui.key("panel"), scene, sh.host_text().handle)
+        let left = shown.live.arrange(ui.key("panel"), scene)
         if left.rows is .Some(rows) { p.show_rows(rows) }
         for f in left.fires { p.fire(f) }
         if p.render() { shown.live.show(p.tree, w) }

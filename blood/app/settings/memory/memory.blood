@@ -83,10 +83,7 @@ pub struct State {
     /// The draft's question, asked in the page.
     pub ask: Option<Ask> = .None
     pub seq: u64 = 0
-    editor: cn.richtext.Input = cn.richtext.Input {}
-    fonts: Option<cn.richtext.Fonts> = .None
-    host: u64 = 0
-    typed: Vec<ui.InputEvent> = []
+    editor: ui.TextArea = ui.TextArea.new("")
 }
 
 pub enum Msg {
@@ -98,7 +95,7 @@ pub enum Msg {
     Title { text: str }
     Kind { index: u64 }
     Text { text: str }
-    Typing { ev: ui.InputEvent }
+    Typing { change: ui.EditorChange }
     Save
     Cancel
     Reload
@@ -324,7 +321,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Title { text } => amend(mut s, { mut d => d.title = text.clone() })
         .Kind { index } => if index < 3 { amend(mut s, { mut d => d.kind = KINDS[index] }) }
         .Text { text } => amend(mut s, { mut d => d.text = text.clone() })
-        .Typing { ev } => s.typed.push(ev)
+        .Typing { change } => if s.editor.apply(change) {
+            let now = s.editor.text().to_owned()
+            amend(mut s, { mut d => d.text = now.clone() })
+        }
         .Save => if s.can_save(connected) {
             let .Some(draft) = std.mem.replace(mut s.draft, .None) else { return }
             let next = draft

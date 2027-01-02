@@ -314,11 +314,12 @@ test "no dock key acts while the composer has the keyboard" {
         r.lay()
         r.input(.Focus { id: cn.app.testing.at(.Composer).child("area").child("slot").child("input") })
         r.lay()
-        assert r.tab().composer.field.focused
-        r.key(.Escape, ui.Mods {})
+        assert r.scene.focused() == cn.app.testing.at(.Composer).child("area").child("slot").child("input")
         r.key(.Enter, ui.Mods { cmd: true })
         press(mut r, 'y')
         press(mut r, 'n')
+        // It leaves the composer, and refuses nothing.
+        r.key(.Escape, ui.Mods {})
         assert sent(r).is_empty()
     }
 }

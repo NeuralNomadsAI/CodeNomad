@@ -1,70 +1,9 @@
-/// The page and its editor. The editor mirrors `State.draft`; typing needs the window's text measures, so
-/// events wait in `typed` until `catch_up`, which follows every update.
+/// The page and its editor, which shows `State.draft`.
 namespace cn.app.settings.config_files
 
-const MIN_H: f32 = 200.0
+pub fn catch_up(mut s: State) { s.editor.follow(s.draft) }
 
-priv fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
-    let c = t.c
-    cn.richtext.Inks {
-        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
-        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
-        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
-        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
-        table_line: c.border_base, table_head: c.surface_secondary, tints: []
-    }
-}
-
-/// Takes what was typed and brings the editor up to date with the draft.
-pub fn catch_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    let typed = std.mem.replace(mut s.typed, [])
-    let f = s.fonts ?? return
-    let moved = s.editor.text() != s.draft
-    if moved { s.editor.set(s.draft) }
-    let connected = cx.link == .Online
-    s.editor.read_only = s.busy() || s.reading is .Some(_) || s.confirm is .Some(_) || !(s.writable(connected) || s.conflict)
-    let changed = false
-    for ev in typed {
-        match s.editor.input(f, ev) {
-            .Changed => changed = true
-            .Enter { .. } => if !s.editor.read_only {
-                s.editor.insert(f, "\n")
-                changed = true
-            }
-            .Copy { text, cut } => {
-                fx.act(.CopyText { text })
-                if cut { changed = true }
-            }
-            .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) {
-                s.editor.insert(f, text)
-                changed = true
-            }
-            _ => ()
-        }
-    }
-    if changed { update(mut s, cx, .Edit { text: s.editor.text() }, mut fx) }
-    if (moved || !typed.is_empty()) && s.editor.width > 0.0 { cn.app.settings.lay_editor(mut s.editor, f, s.editor.width, MIN_H) }
-}
-
-/// Lays the editor out for its slot. `host` is the window's text host. Says whether to draw again.
-pub fn arrange(mut s: State, host: u64, width: f32, window_h: f32) -> bool needs { ui.WindowHost } {
-    let first = s.fonts is .None || s.host != host
-    if first {
-        s.host = host
-        s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.composer.faces()))
-        s.editor.block.role = .Code
-    }
-    let max_h = std.f32.max(window_h - 320.0, 240.0)
-    // The border is outside the editor.
-    if !first && s.editor.width == width - 2.0 && s.editor.max_h == max_h { return false }
-    let f = s.fonts ?? return false
-    s.editor.max_h = max_h
-    s.editor.set(s.draft)
-    cn.app.settings.lay_editor(mut s.editor, f, width - 2.0, MIN_H)
-    true
-}
-
-/// The node the editor is laid out in.
+/// The node around the editor.
 pub fn slot_id() -> ui.Id { cn.app.testing.page(.ConfigFiles, "config_files").child("files").child("slot") }
 
 priv fn name_of(file: cn.client.settings.config_files.File) -> str { "${file.label} - ${file.path}" }
@@ -126,11 +65,11 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         } else if s.saved_notice {
             cn.app.settings.note(mut v, t, "saved", t.tr("settings.configFiles.toast.saveSuccess"))
         }
-        let focused = s.editor.focused
-        let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if focused { t.c.accent } else { t.c.border_base }), bg: .Some(t.c.surface_code) })
-        v.col("slot", ui.Box { style: edge, pad: ui.Insets.all(1.0) }) { mut v =>
-            if s.active is .Some(_) && s.fonts is .Some(f) {
-                s.editor.draw(mut v, "editor", t.tr("settings.configFiles.title"), "", f, inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+        v.col("slot", ui.Box {}) { mut v =>
+            if s.active is .Some(_) {
+                let locked = waiting || s.confirm is .Some(_) || !(s.writable(connected) || s.conflict)
+                let look = cn.theme.AreaLook { role: .MonoSmall, min_h: 202.0, max_h: std.f32.max(v.vp().h - 318.0, 242.0), locked }
+                cn.theme.text_area(mut v, t, "editor", t.tr("settings.configFiles.title"), "", s.editor, look, { move change => .Typing { change } })
             }
         }
     }

@@ -85,6 +85,7 @@ pub struct State {
 }
 
 pub enum Msg {
+    Nothing
     /// The window opened, from a tab: its saved server, empty for this computer's, and its project there.
     Opened { server: str = "", front: Option<cn.app.Front> = .None }
     /// The Escape key.
@@ -101,8 +102,6 @@ pub enum Msg {
     Target { msg: TargetMsg }
     DeviceWaiting { id: str }
     Store { msg: cn.app.settings.preferences.Msg }
-    /// An editor was laid out: draw again.
-    Arranged
 }
 
 pub enum Job {
@@ -116,6 +115,7 @@ pub enum Job {
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
+        .Nothing => ()
         .Opened { server, front } => {
             s.shown = true
             opened_from(mut s, move server, move front)
@@ -168,7 +168,6 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Target { msg } => target(mut s, cx, move msg, mut fx)
         .DeviceWaiting { id } => announce(mut s, cx, move id, mut fx)
         .Store { msg } => store(mut s, cx, move msg, mut fx)
-        .Arranged => ()
     }
     follow_memory(mut s, cx, mut fx)
     aim_jobs(s, mut fx)
@@ -192,35 +191,10 @@ priv fn close(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     fx.act(.ClosePreferences)
 }
 
-/// Applies what was typed in a page's editor, which takes the window's text measures.
-pub fn catch_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    if !s.shown { return }
-    if s.section == .General {
-        let f = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>()
-        cn.app.settings.memory.catch_up(mut s.pages.memory, mut f)
-        take(mut fx, move f, .Memory, { move m => .Memory { msg: m } }, { move j => .Memory { job: j } })
-    }
-    if s.section != .ConfigFiles { return }
-    let f = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
-    if !away(s, .ConfigFiles) {
-        cn.app.settings.config_files.catch_up(mut s.pages.config_files, cx, mut f)
-    } else if away_cx(s, cx, .ConfigFiles) is .Some(x) {
-        cn.app.settings.config_files.catch_up(mut s.pages.config_files, x, mut f)
-    }
-    take(mut fx, move f, .ConfigFiles, { move m => .ConfigFiles { msg: m } }, { move j => .ConfigFiles { job: j } })
-    aim_jobs(s, mut fx)
-}
-
-/// Lays a page's editor out. Says whether to draw again.
-pub fn arrange(mut s: State, host: u64, rect: |ui.Id| -> Option<ui.Rect>) -> bool needs { ui.WindowHost } {
-    if s.section == .General {
-        let room = rect(cn.app.settings.memory.slot_id()) ?? return false
-        return cn.app.settings.memory.arrange(mut s.pages.memory, host, room.w)
-    }
-    if s.section != .ConfigFiles { return false }
-    let room = rect(cn.app.settings.config_files.slot_id()) ?? return false
-    let window = rect(ui.key("window")) ?? return false
-    cn.app.settings.config_files.arrange(mut s.pages.config_files, host, room.w, window.h)
+/// The fields of several lines show what their pages hold.
+pub fn catch_up(mut s: State) {
+    cn.app.settings.memory.catch_up(mut s.pages.memory)
+    cn.app.settings.config_files.catch_up(mut s.pages.config_files)
 }
 
 priv fn leave(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {

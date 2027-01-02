@@ -6,10 +6,13 @@ const QUESTION_H: f32 = 72.0
 const ANSWER_H: f32 = 360.0
 
 pub struct Aside {
-    field: cn.richtext.Input = cn.richtext.Input {}
+    field: ui.TextArea = ui.TextArea.new("")
     answer: cn.richtext.Doc = cn.richtext.Doc.new([])
-    /// Those of the conversation, for the answer.
+    /// Those of the conversation, for the answer, and the window they come from.
     fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    /// The width the answer is laid out for.
+    wide: f32 = 0.0
     /// The answer as the model wrote it.
     text: str = ""
     why: str = ""
@@ -17,12 +20,11 @@ pub struct Aside {
     n: u64 = 0
     busy: bool = false
     copied: bool = false
-    typed: Vec<ui.InputEvent> = []
     stale: bool = true
 }
 
 pub enum AsideMsg {
-    Typing { ev: ui.InputEvent }
+    Typing { change: ui.EditorChange }
     Reading { ev: ui.InputEvent }
     Ask
     Cancel
@@ -78,7 +80,7 @@ priv fn Aside.show(mut a: Aside, text: str, why: str) {
 
 fn State.aside_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: AsideMsg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Typing { ev } => s.aside.typed.push(ev)
+        .Typing { change } => { let _ = s.aside.field.apply(change) }
         .Reading { ev } => {
             match s.aside.answer.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
@@ -106,7 +108,7 @@ fn State.aside_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: As
         .Forget => {
             fx.leave("btw")
             fx.act(.Dismiss { name: "btw" })
-            s.aside = Aside { n: s.aside.n + 1 }
+            s.aside = Aside { n: s.aside.n + 1, host: s.aside.host }
         }
         .Answered { n, text, why } => if n == s.aside.n {
             s.aside.busy = false
@@ -118,38 +120,20 @@ fn State.aside_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: As
 }
 
 /// Another window draws it: everything is measured again with its fonts.
-fn Aside.refont(mut a: Aside) {
+fn Aside.refont(mut a: Aside, host: u64) {
+    a.host = host
     a.fonts = .None
     a.answer.refont()
     a.stale = true
 }
 
-/// Applies what was typed in the question and lays the window out.
-fn State.catch_up_aside(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    let .Some(f) = s.fonts else { return }
-    let typed = std.mem.replace(mut s.aside.typed, [])
-    for ev in typed {
-        s.aside.stale = true
-        match s.aside.field.input(f, ev) {
-            .Copy { text, .. } => fx.act(.CopyText { text })
-            .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) { s.aside.field.insert(f, text) }
-            .Enter { mods } => if cx.chords("aside-send").contains(cn.app.Chord { key: .Enter, mods }) { if cx.link == .Online { s.aside.ask(here(p), mut fx) } } else { s.aside.field.insert(f, "\n") }
-            _ => ()
-        }
-    }
+/// Lays the answer out.
+fn State.catch_up_aside(mut s: State) needs { ui.WindowHost } {
     let w = s.aside_w() - 24.0
-    if !s.aside.stale && s.aside.field.width == w - 2.0 { return }
+    if s.aside.answer.pages.is_empty() || (!s.aside.stale && s.aside.wide == w) { return }
     s.aside.stale = false
-    s.aside.field.max_h = 160.0
-    s.aside.field.width = w - 2.0
-    s.aside.field.pad.bottom = 8.0
-    s.aside.field.layout(f, w - 2.0)
-    if s.aside.field.height < QUESTION_H {
-        s.aside.field.pad.bottom += QUESTION_H - s.aside.field.height
-        s.aside.field.height = QUESTION_H
-    }
-    if s.aside.answer.pages.is_empty() { return }
-    if s.aside.fonts is .None { s.aside.fonts = .Some(cn.richtext.Fonts.new(s.host, cn.app.rich.faces())) }
+    s.aside.wide = w
+    if s.aside.fonts is .None { s.aside.fonts = .Some(cn.richtext.Fonts.new(s.aside.host, cn.app.rich.faces())) }
     if s.aside.fonts is .Some(rich) {
         let _ = s.aside.answer.layout(rich, w, ANSWER_H)
         // A short answer takes its own height only.
@@ -159,7 +143,7 @@ fn State.catch_up_aside(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: 
 }
 
 /// As wide as the room beside the window's edges lets it be.
-fn State.aside_w(s: State) -> f32 { std.f32.min(ASIDE_W, std.f32.max(s.field.width - 16.0, 240.0)) }
+fn State.aside_w(s: State) -> f32 { std.f32.min(ASIDE_W, std.f32.max(s.width() - 16.0, 240.0)) }
 
 fn State.draw_aside(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
@@ -172,9 +156,10 @@ fn State.draw_aside(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<M
             cn.theme.close_button(mut v, t, "close", t.tr("promptInput.btw.close"), .Aside { msg: .Close })
         }
         v.text_box("about", t.tr("promptInput.btw.commandDescription"), .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) }))
-        let edge = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(if a.field.focused { t.c.accent } else { t.c.border_base }) })
-        v.col("question", ui.Box { style: edge, min_h: QUESTION_H + 2.0, pad: ui.Insets.all(1.0) }) { mut v =>
-            if s.fonts is .Some(f) { a.field.draw(mut v, "input", t.tr("promptInput.btw.question"), t.tr("promptInput.btw.question"), f, inks(t), t.c.text_primary, true, { move ev => .Aside { msg: .Typing { ev } } }) }
+        v.col("question", ui.Box {}) { mut v =>
+            let name = t.tr("promptInput.btw.question")
+            cn.theme.text_area(mut v, t, "input", name, name, a.field, cn.theme.AreaLook { role: .Body, min_h: QUESTION_H + 2.0, max_h: 162.0 }, { move change => .Aside { msg: .Typing { change } } })
+            for c in cx.chords("aside-send") { v.on_key(c.key, c.mods, .Aside { msg: .Ask }) }
         }
         v.row("do", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if a.busy { cn.theme.label(mut v, "loading", t.tr("promptInput.btw.loading"), .Small, t.c.text_muted) }

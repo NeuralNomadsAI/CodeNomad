@@ -269,18 +269,14 @@ priv fn Painter.field<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key:
     let own = n.str("key") ?? ""
     let (name, hint) = (n.str("label") ?? "", n.str("placeholder") ?? "")
     let i = l.fields.find_index { f => f.key == own } ?? return
-    let input: view cn.richtext.Input = l.fields[i].input
-    let look = cn.theme.FieldLook { disabled: n.flag("disabled") }
+    let input: view ui.TextArea = l.fields[i].input
     if n.lines() == 1 {
-        cn.theme.text_field(mut v, p.theme, key, name, hint, input.text(), look) { move s => (p.send)(.Text { key: own.clone(), text: s }) }
+        cn.theme.text_field(mut v, p.theme, key, name, hint, input.text(), cn.theme.FieldLook { disabled: n.flag("disabled") }) { move s => (p.send)(.Text { key: own.clone(), text: s }) }
         return
     }
-    let t: view cn.theme.Theme = p.theme
-    let frame = v.style(ui.Style { pad: ui.Insets.all(0.0), border: .Some(if input.focused { t.c.focus_ring } else { t.c.border_base }), ..t.field_style(look) })
-    v.col(key, ui.Box { style: frame, w: .Fill, h: .Fixed { pt: input.max_h + 2.0 } }) { mut v =>
-        if l.fonts is .Some(fonts) {
-            input.draw(mut v, "text", name, hint, fonts, inks(t), t.c.text_primary, true) { move e => (p.send)(.Type { key: own.clone(), ev: e }) }
-        }
+    let h = n.lines().to_f32() * cn.theme.font(.Label).line_height + 14.0
+    v.col(key, ui.Box {}) { mut v =>
+        cn.theme.text_area(mut v, p.theme, "text", name, hint, input, cn.theme.AreaLook { role: .Label, min_h: h, max_h: h, tight: true, locked: n.flag("disabled") }) { move change => (p.send)(.Type { key: own.clone(), change }) }
     }
 }
 priv fn Painter.picture<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {

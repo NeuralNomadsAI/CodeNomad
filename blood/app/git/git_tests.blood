@@ -225,7 +225,7 @@ test "staging takes the selection of its section, and a commit needs staged file
     assert writes(r) == ["unstaged new.txt,src/a.rs"]
 
     let r = loaded()
-    let submit = panel().child("list").child("staged").child("commit").child("message").child("submit").child("submit")
+    let submit = panel().child("list").child("staged").child("commit").child("message").child("end").child("submit")
     git(mut r, .Commit)
     assert writes(r).is_empty()
     git(mut r, .Draft { text: "  fix: it  " })

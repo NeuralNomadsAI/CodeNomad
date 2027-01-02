@@ -488,10 +488,9 @@ priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("top").child("head").child("tabs")
     let panel = a.wins[w].panel
     if a.wins[w].panel_strip.follow(scene, side, a.shown_panels().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
-    // The dock's shortcuts step aside while a field or the composer has the keyboard; `ui` does not
-    // know the composer for a field.
+    // The dock's shortcuts step aside while a field has the keyboard.
     if a.tab_at(a.wins[w].tab) is .Some(i) {
-        let typing = scene.field_route(scene.focused()) is .Some || a.tabs[i].composer.field.focused
+        let typing = scene.field_route(scene.focused()) is .Some
         if a.tabs[i].agent.typing != typing {
             a.tabs[i].agent.typing = typing
             moved = true
@@ -530,14 +529,11 @@ priv fn panel_room(w: Win) -> ui.Id {
 pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
     let out: Vec<Msg> = []
     let .Some(w) = a.win_at(win) else { return out }
-    if a.wins[w].settings {
-        if cn.app.settings.arrange(mut a.own.settings, host, { id => scene.rect_of(id) }) { out.push(.In { tab: 0, msg: .Settings { msg: .Arranged } }) }
-        return out
-    }
+    if a.wins[w].settings { return out }
     if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
     if a.panel_in(win) is .Some((t, id)) {
         let i = a.tab_at(t) ?? return out
-        if cn.app.panels.arrange(mut a.tabs[i].panels, id, panel_room(a.wins[w]), scene, host) is .Some(m) { out.push(.In { tab: t, msg: .Panels { msg: m } }) }
+        if cn.app.panels.arrange(mut a.tabs[i].panels, id, panel_room(a.wins[w]), scene) is .Some(m) { out.push(.In { tab: t, msg: .Panels { msg: m } }) }
     }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
@@ -556,9 +552,6 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
     let seen = a.tabs[i].status.in_view(side.child("status"), { id => scene.rect_of(id) })
     if !seen.is_empty() { out.push(.In { tab, msg: .Status { msg: .InView { ids: seen } } }) }
-    if a.wins[w].panel == .Files && scene.rect_of(cn.app.git.message_id(side)) is .Some(room) {
-        if cn.app.git.arrange_message(mut a.tabs[i].git, host, room.w) { out.push(.In { tab, msg: .Git { msg: .Arranged } }) }
-    }
     if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
         if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
     }
@@ -566,7 +559,6 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
         if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
     }
     if cn.app.agent.arrange(mut a.tabs[i].agent, host, centre_id().child("dock").child("agent"), { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Agent { msg: .Laid } }) }
-    if cn.app.missions.arrange_fields(mut a.tabs[i].missions, host, { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Missions { msg: .Nothing } }) }
     for k in 0..a.wins[w].popups.len() {
         let at = ui.key("window").child("popup").index(k).child("place").child("panel").child("status").child("shells").child("output").child("frame")
         if scene.rect_of(at) is .Some(room) && cn.app.status.shells.arrange(mut a.tabs[i].status.shells, host, room) { out.push(.In { tab, msg: .Status { msg: .Shells { number: a.tabs[i].status.number, msg: .Laid } } }) }
@@ -605,9 +597,7 @@ fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i]
 
 /// Applies what was typed, which takes the window's text measures. Follows every `update`, before the picture.
 pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
-    let own = Fx.new<Msg, Work>()
-    catch_up_own(mut a.own, a.cx, mut own)
-    settle(mut a, 0, .Settings, move own, mut cmds)
+    catch_up_own(mut a.own)
     for i in 0..a.tabs.len() {
         let out = Fx.new<Msg, Work>()
         let tab = a.tabs[i].project.tab

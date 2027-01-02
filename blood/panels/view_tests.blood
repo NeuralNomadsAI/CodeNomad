@@ -17,7 +17,7 @@ priv fn show(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeS
     for _ in 0..6 {
         w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen_draw)
-        let left = s.live.arrange(ui.key("panel"), w, 0)
+        let left = s.live.arrange(ui.key("panel"), w)
         if left.rows is .Some(rows) { p.show_rows(rows) }
         for f in left.fires { p.fire(f) }
         if p.render() { let wide = s.live.wide; s.live.show(p.tree, wide) }
@@ -163,7 +163,7 @@ test "a list of 100,000 rows asks the script only for those on screen" {
         s.live.show(p.tree, 300.0)
         w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen_draw)
-        let left = s.live.arrange(ui.key("panel"), w, 0)
+        let left = s.live.arrange(ui.key("panel"), w)
         assert left.scroll.len() == 1 && left.scroll[0].1 == 1800000.0
     }
 }

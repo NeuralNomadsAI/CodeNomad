@@ -76,7 +76,7 @@ fn State.filed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FileMsg
             let token: Option<str> = if shown && on_screen { s.slots[i].draft.next_token(mime) } else { .None }
             if s.slots[i].draft.attach(.Device { name: name.clone(), mime, bytes: move bytes, token: token.clone() }) {
                 s.slots[i].touched()
-                if token is .Some(t) { s.inserts.push((t.clone(), false)) }
+                if token is .Some(t) { s.put(cx, p, t, false, mut fx) }
             } else if on_screen { s.why = cx.theme.fill("promptInput.attachFiles.rejected.limit", [("name", name)]) }
         }
         .Refused { session, name, why } => if session == here(p) { s.why = cx.theme.fill(why, [("name", name)]) }

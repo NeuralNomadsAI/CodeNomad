@@ -656,11 +656,11 @@ fn form_draw(f: Form, s: State, sessions: cn.app.state.Sessions, t: cn.theme.The
         v.text("head", t.tr(if f.editing is .Some(_) { "missions.control.edit" } else { "missions.control.create" }), head)
         button(mut v, t, "brief", t.tr("missions.models.none"), .Brief { msg: .Choose })
         v.text("objectiveLabel", t.tr("missions.create.objective"), label)
-        long_field(s.fields.objective, .Objective, "objective", t.tr("missions.create.objective"), "", s.fields.fonts, t, mut v)
+        long_field(s.fields.objective, .Objective, "objective", t.tr("missions.create.objective"), "", t, mut v)
         v.text("titleLabel", t.tr("missions.create.title"), label)
         cn.theme.text_field(mut v, t, "title", t.tr("missions.create.title"), "", f.title, cn.theme.FieldLook {}, { move text => .Form { msg: .Title { text } } })
         v.text("notesLabel", t.tr("missions.control.notes"), label)
-        long_field(s.fields.notes, .Notes, "notes", t.tr("missions.control.notes"), "", s.fields.fonts, t, mut v)
+        long_field(s.fields.notes, .Notes, "notes", t.tr("missions.control.notes"), "", t, mut v)
         v.text("playbookLabel", t.tr("missions.control.template"), label)
         v.col("playbooks", ui.Box { gap: 2.0 }) { mut v =>
             for id in PLAYBOOKS {

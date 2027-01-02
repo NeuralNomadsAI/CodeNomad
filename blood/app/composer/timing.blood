@@ -25,10 +25,14 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn letter(mut r: cn.app.testing.Rig, text: str) {
-    let ev = ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
-    cn.app.chat.timing.send(mut r, .Composer { msg: .Typing { ev } })
+/// What the field of `s` sends when `text` is typed in it.
+fn typed(s: cn.app.composer.State, text: str, operation: ui.FieldOperation = .Type) -> cn.app.composer.Msg {
+    let doc: view ui.SharedDocument = s.field.doc
+    let target = if doc.lifetimes.right(s.field.pane.key) is .Some(r) { r.target } else { return .Nothing }
+    .Typing { change: ui.EditorChange { document: doc.owner, target, change: ui.FieldChange { operation, selection: s.field.selection(), text: text.clone(), basis: .Some(doc.rev()) } } }
 }
+
+priv fn letter(mut r: cn.app.testing.Rig, text: str) { cn.app.chat.timing.send(mut r, .Composer { msg: typed(r.tab().composer, text) }) }
 
 priv fn letters(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64, writing: bool) -> Vec<u64> needs { ui.WindowHost } {
     let out: Vec<u64> = []
