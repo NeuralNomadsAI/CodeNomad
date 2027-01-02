@@ -4,7 +4,7 @@ Our application contains four C files of `pkg/ui/win`, 15,900 lines. Blood can d
 
 | File | Lines | What it does | Called by the system | COM |
 | --- | --- | --- | --- | --- |
-| `shell_win.c` | 6,228 | Windows, messages, keyboard, IME, clipboard, title bar, displays, DirectComposition | The message procedure, the list of displays | 24 calls |
+| `shell_win.c` | 6,158 | Windows, messages, keyboard, IME, title bar, displays, DirectComposition | The message procedure, the list of displays | 24 calls |
 | `d3d12_win.c` | 5,110 | Graphics: device, pictures, images, glyph pages on the card, lost card, PNG | Its two threads | 128 calls |
 | `text_win.c` | 2,769 | DirectWrite: fonts, shaping, glyph drawing, glyph pages in memory | 15 methods of two small objects | 93 calls |
 | `uia_win.c` | 1,796 | The accessible tree read by Narrator and by our tests | 60 methods of 8 interfaces, on any thread | None |
@@ -36,8 +36,8 @@ Our application contains four C files of `pkg/ui/win`, 15,900 lines. Blood can d
 
 From the top down: the window calls graphics and accessibility, graphics calls text, and nothing calls back up. Blood then always calls the C that is left. The other order would need an exported function for each of the 59 calls between these files.
 
-1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 60 lines of Blood for 115 of C, with opening and frames unchanged.
-2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step, because all of it shares the state of a window. First what needs no state: appearance, keys, sizes, displays.
+1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 57 lines of Blood for 115 of C, with opening and frames unchanged. Branches `ui-blood-clipboard` and, for 0.0.30, `030/clipboard-blood`.
+2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step: only 355 of its 6,158 lines do without the state of a window, and most of those are called by the rest.
 3. **Graphics** (`d3d12_win.c`), with opening and frames measured before and after.
 4. **Text** (`text_win.c`).
 5. **Accessibility** (`uia_win.c`): on no fast path, and on its own once the window is in Blood.
@@ -49,5 +49,5 @@ Each step is a branch of the fork, and keeps `ui`'s own tests: the 28 of `win_sh
 ## What could stop it
 
 - `@c_fn` callbacks are lost by `blood test` when nothing else reaches them (anomalyco/blood#12100).
-- Each new version of Blood changes these C files. While the port lasts, their changes must be carried over by hand: start with what changes least.
+- A new version of Blood can change these C files, and their changes are then carried over by hand. From 0.0.28 to 0.0.30: 19 lines of `shell_win.c`, none of the three others.
 - macOS (`metal_mac.m`, `shell_mac.m`) and Linux keep their C. This page is for Windows.
