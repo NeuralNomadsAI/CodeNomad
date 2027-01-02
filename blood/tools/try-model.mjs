@@ -60,7 +60,7 @@ function calls(prompt, tools) {
   if (/\bexplore\b/.test(prompt)) return call(offered(/^(subagent|task)$/), { agent: "general", description: "Read the files", prompt: "A slow look" })
   if (/\bpermission\b/.test(prompt)) return [...call(shell, shellCall()), ...call(write, writeCall())]
   if (/\bcommand\b/.test(prompt)) return call(shell, shellCall())
-  if (/\bbackground\b/.test(prompt)) return call(shell, { command: "node -e \"let n=0;setInterval(()=>console.log('tick '+(++n)),1000)\"", description: "Tick", background: true })
+  if (/\bbackground\b/.test(prompt)) return call(shell, { command: `ping ${process.platform === "win32" ? "-n" : "-c"} 600 127.0.0.1`, description: "Tick", background: true })
   if (/\bquestion\b/.test(prompt)) return call(offered(/^question$/), questions)
   if (/\btool\b/.test(prompt)) return call(shell, { command: "git log --stat", description: "Read the history" })
   if (/\bpicture\b/.test(prompt)) return call(offered(/^read$/), { path: "picture.png" })
