@@ -190,6 +190,7 @@ test "both listeners answer, stream and carry WebSockets, and stop cleanly" {
     }
 }
 
+@timeout(ms: 120_000)
 test "two hundred clients at once, beside silent ones" {
     provide { Machine, std.sys.SystemEnv } {
         for secure in [false, true] {
@@ -199,13 +200,19 @@ test "two hundred clients at once, beside silent ones" {
             defer ended.release()
             let _ = served(app, ended) { d =>
                 let crowd = Vec.new_linear<cn.ws.Wire>()
-                for _ in 0..CROWD {
-                    let w = client(d, secure)
-                    assert get(mut w, "/paired") && read_to(mut w, "\"quick\"").contains("\"quick\"")
-                    crowd.push_linear(move w)
-                }
+                let asked: Vec<u64> = []
                 let silent = Vec.new_linear<cn.ws.Wire>()
-                for _ in 0..50u64 { silent.push_linear(client(d, secure)) }
+                for n in 0..CROWD + 50 {
+                    let w = client(d, secure)
+                    if n < CROWD { crowd.push_linear(move w); asked.push(0) } else { silent.push_linear(move w) }
+                    // HTTPS closes a connection 10 seconds after its last request, and a development build takes longer
+                    // than that for all these handshakes.
+                    for i in 0..asked.len() {
+                        if asked[i] + 3 * SECOND > std.sys.Clock.now() { continue }
+                        assert get(mut crowd[i], "/paired") && read_to(mut crowd[i], "\"quick\"").contains("\"quick\"")
+                        asked[i] = std.sys.Clock.now()
+                    }
+                }
                 let from = std.sys.Clock.now()
                 for i in 0..CROWD { assert get(mut crowd[i], "/slow") }
                 for i in 0..CROWD { assert read_to(mut crowd[i], "\"slow\"").ends_with("\"slow\"") }
