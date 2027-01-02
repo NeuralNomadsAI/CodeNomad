@@ -106,7 +106,8 @@ const gradle = process.env.RUNE_GRADLE ?? 'gradle'
 const kotlin = path.join(runeSource(root, triples[values.abi]), 'android/src/main/java')
 await access(path.join(kotlin, 'dev/rune/RuneActivity.kt')).catch(() => assert.fail('The locked Rune has no Android host: the workspace must follow a Rune that ships one'))
 // Gradle's caches and Kotlin's session files stay under the output, out of the source tree.
-const args = ['--quiet', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', `-Pkotlin.project.persistent.dir=${path.join(out, 'kotlin')}`,
+// Without the stack trace, a failed packaging step does not name its cause.
+const args = ['--quiet', '--stacktrace', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', `-Pkotlin.project.persistent.dir=${path.join(out, 'kotlin')}`,
   '--project-dir', project, '--project-cache-dir', path.join(out, 'gradle-cache'),
   `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-PappResources=${resources}`, `-Poutput=${path.join(out, 'build')}`]
 if (version !== undefined) args.push(`-PappVersionName=${version}`)
