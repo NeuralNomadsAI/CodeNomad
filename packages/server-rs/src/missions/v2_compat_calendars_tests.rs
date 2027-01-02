@@ -19,13 +19,7 @@ fn project(launches: Option<u64>, statuses: &[&str]) -> Value {
     if let Some(total) = launches {
         doc["launches"] = json!(total);
     }
-    let live = HashMap::from([(
-        "aut_daily".to_owned(),
-        AutomationLive {
-            run_count: 40,
-            ..Default::default()
-        },
-    )]);
+    let live = HashMap::from([("aut_daily".to_owned(), AutomationLive { run_count: 40, ..Default::default() })]);
     project_calendar_view(&doc, &live).unwrap()
 }
 
@@ -90,10 +84,7 @@ fn projects_bounded_failure_detail_for_failed_runs_only() {
     assert_eq!(history[1]["detail"], "Nothing ran for 30 minutes");
     let bounded = history[2]["detail"].as_str().unwrap();
     assert!(bounded.ends_with('…'));
-    assert_eq!(
-        bounded.chars().count(),
-        CALENDAR_HISTORY_DETAIL_MAX_CHARS + 1
-    );
+    assert_eq!(bounded.chars().count(), CALENDAR_HISTORY_DETAIL_MAX_CHARS + 1);
     assert_eq!(history[3]["detail"], "Quota exceeded");
     assert!(history[4].get("detail").is_none());
 }

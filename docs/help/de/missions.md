@@ -25,7 +25,7 @@ Kann CodeNomad eine Erstellung nicht bestätigen, wählen Sie **Status prüfen**
 Die Liste zeigt die neuesten Missionen zuerst; mit **Missionen filtern** finden Sie eine. Klicken Sie auf eine Mission, um ihre Aufgaben zu sehen. Ist sie ausgewählt:
 
 - **Zusammenfassung** zeigt, was erreicht wurde, die Hindernisse und den Schlussbericht des Koordinators.
-- **Knotenansicht**, oben in der Zusammenfassung, zeigt Mission, Aufgaben, Schleifen und Untermissionen in einem zoombaren Graphen (Ziehen zum Verschieben, **Bereich zoomen** mit Umschalt+Ziehen, **Graphen einpassen**). Die Kopfleiste bietet **Mermaid kopieren** und **SVG exportieren**. Mehrstufige Schleifen lassen sich **Zugeklappt** oder **Aufgeklappt** anzeigen; Untermissionen lassen sich direkt im Graphen aufklappen oder über die Navigationsleiste öffnen. Ein Klick öffnet den seitlichen oder unteren Inspektor mit Status, Urteil, Profil und genauer Zuweisung; dort lassen sich anstehende Schritte (Titel, Beschreibung und Rolle) bearbeiten und kurze Anweisungen an den Koordinator senden. Enter oder Doppelklick öffnet die vollständige Aufgabenseite.
+- **Knotenansicht**, oben in der Zusammenfassung, zeigt Mission, Aufgaben, Schleifen und Untermissionen in einem zoombaren Graphen (Ziehen zum Verschieben, **Bereich zoomen** mit Umschalt+Ziehen, **Graphen einpassen**). Die Kopfleiste bietet **Mermaid kopieren** und **SVG exportieren**. Mehrstufige Schleifen lassen sich **Zugeklappt** oder **Aufgeklappt** anzeigen; Untermissionen lassen sich direkt im Graphen aufklappen oder über die Navigationsleiste öffnen. Ein Klick öffnet den seitlichen oder unteren Inspektor mit Status, Urteil, Profil und genauer Zuweisung; dort lassen sich anstehende Schritte (Titel, Beschreibung und Rolle) bearbeiten, offene Anfragen beantworten (**Antworten**), blockierte Arbeit freigeben und fortsetzen, abgeschlossene oder fehlgeschlagene Schritte erneut ausführen und kurze Anweisungen an den Koordinator senden. Enter oder Doppelklick öffnet die vollständige Aufgabenseite.
 - **Unterhaltung öffnen** zeigt den Koordinator. Dort können Sie ihm schreiben.
 - Wählen Sie bei einer Aufgabe **Unterhaltung der Aufgabe öffnen**.
 
@@ -38,6 +38,8 @@ Lädt die Liste nicht, wählen Sie **Erneut versuchen**.
 Eine Mission stellt Ihnen unterwegs keine Fragen, außer ihr **Ziel** oder ihre **Notizen** verlangen es. Der Koordinator entscheidet und nennt Ihnen am Ende die wichtigen Entscheidungen.
 
 Die Agenten der Mission können trotzdem eine [Berechtigung](permissions.md) brauchen. Wählen Sie die Mission oder die wartende Aufgabe aus, um die Anfrage zu öffnen, und beantworten Sie sie.
+
+Im **Unbeaufsichtigten Modus** (im Missions- oder Zeitplaneditor) pausiert eine offene Berechtigung oder ein Formular die Mission als wartend auf Eingabe, ohne ihre Agenten zu unterbrechen, und setzt sie nach Ihrer Antwort automatisch fort (außer bei manueller Pause). Wenn nur noch blockierte Arbeit offen ist, wartet sie im Inspektor auf **Freigeben & fortsetzen**.
 
 Eine Entscheidungsaufgabe sagt, ob Sie oder der Koordinator entschieden haben. Wählen Sie sie aus, um Ergebnis und Belege zu lesen.
 

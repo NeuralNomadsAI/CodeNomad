@@ -111,6 +111,49 @@ pub(super) async fn rest(
     })
 }
 
+const MAX_PENDING_CHECK_SESSIONS: usize = 16;
+
+/// Checks whether the coordinator conversation or any open running task subagent holds a live
+/// OpenCode permission or form request. Fails closed (`Err`) on read errors so callers never
+/// falsely assume an input wait cleared or appeared.
+pub(super) async fn has_pending_input(
+    app: &App,
+    endpoint: &Endpoint,
+    cancel: &CancellationToken,
+    coordinator: &str,
+    task_sessions: &[String],
+) -> Result<bool, Unread> {
+    if !opencode_wire::valid_id(coordinator) {
+        return Err(Unread::Gone);
+    }
+    let mut sessions = Vec::with_capacity(1 + task_sessions.len().min(MAX_PENDING_CHECK_SESSIONS - 1));
+    sessions.push(coordinator);
+    for sid in task_sessions {
+        if sessions.len() >= MAX_PENDING_CHECK_SESSIONS {
+            break;
+        }
+        if opencode_wire::valid_id(sid) && !sessions.contains(&sid.as_str()) {
+            sessions.push(sid.as_str());
+        }
+    }
+    for (index, sid) in sessions.into_iter().enumerate() {
+        for suffix in ["permission", "form"] {
+            let path = format!("/api/session/{sid}/{suffix}");
+            match read(app, endpoint, cancel, sid, &path).await {
+                Ok(data) => {
+                    let rows = data.as_array().ok_or_else(|| unexpected(&path))?;
+                    if !rows.is_empty() {
+                        return Ok(true);
+                    }
+                }
+                Err(Unread::Gone) if index > 0 => break,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    Ok(false)
+}
+
 async fn read(
     app: &App,
     endpoint: &Endpoint,
@@ -410,5 +453,99 @@ mod tests {
         assert!(!text.contains('\n') && !text.contains('\t'), "{text}");
         assert!(text.starts_with("job_0ignored (shell), job_1ignored (shell in ses_child, 5m)"), "{text}");
         assert!(text.ends_with(", +2 more"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn has_pending_input_detects_coordinator_permission_subagent_form_and_fails_closed() {
+        use axum::response::IntoResponse;
+        use std::collections::HashMap;
+
+        #[derive(Default)]
+        struct PendingState {
+            permissions: Mutex<HashMap<String, Vec<Value>>>,
+            forms: Mutex<HashMap<String, Vec<Value>>>,
+            gone: Mutex<Vec<String>>,
+            fail_session: Mutex<Option<String>>,
+        }
+
+        let state = Arc::new(PendingState::default());
+        let router = Router::new()
+            .route(
+                "/api/session/{id}/permission",
+                get(|State(s): State<Arc<PendingState>>, Path(id): Path<String>| async move {
+                    if s.fail_session.lock().unwrap().as_deref() == Some(id.as_str()) {
+                        return Status::INTERNAL_SERVER_ERROR.into_response();
+                    }
+                    if s.gone.lock().unwrap().contains(&id) {
+                        return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": id })))
+                            .into_response();
+                    }
+                    let rows = s.permissions.lock().unwrap().get(&id).cloned().unwrap_or_default();
+                    Json(json!({ "data": rows })).into_response()
+                }),
+            )
+            .route(
+                "/api/session/{id}/form",
+                get(|State(s): State<Arc<PendingState>>, Path(id): Path<String>| async move {
+                    if s.gone.lock().unwrap().contains(&id) {
+                        return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": id })))
+                            .into_response();
+                    }
+                    let rows = s.forms.lock().unwrap().get(&id).cloned().unwrap_or_default();
+                    Json(json!({ "data": rows })).into_response()
+                }),
+            )
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = crate::shared::test_dir("missions-observe-pending-input");
+        let native = crate::opencode::Native::test_connection(addr);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            root.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = App::new(
+            auth,
+            0,
+            root.clone(),
+            root,
+            false,
+            settings,
+            Value::Null,
+            native,
+            Default::default(),
+            None,
+            crate::files::watch::Watches::new(tokio::sync::mpsc::channel(1).0),
+        );
+        let endpoint = app.native.endpoint().unwrap();
+        let cancel = CancellationToken::new();
+
+        assert!(!has_pending_input(&app, &endpoint, &cancel, "ses_coord", &["ses_sub".into()]).await.unwrap());
+
+        state.forms.lock().unwrap().insert("ses_sub".into(), vec![json!({ "id": "frm_1" })]);
+        assert!(has_pending_input(&app, &endpoint, &cancel, "ses_coord", &["ses_sub".into()]).await.unwrap());
+        state.forms.lock().unwrap().clear();
+
+        state.gone.lock().unwrap().push("ses_sub".into());
+        assert!(!has_pending_input(&app, &endpoint, &cancel, "ses_coord", &["ses_sub".into()]).await.unwrap());
+
+        state.permissions.lock().unwrap().insert("ses_coord".into(), vec![json!({ "id": "per_1" })]);
+        assert!(has_pending_input(&app, &endpoint, &cancel, "ses_coord", &[]).await.unwrap());
+        state.permissions.lock().unwrap().clear();
+
+        *state.fail_session.lock().unwrap() = Some("ses_coord".into());
+        assert!(matches!(has_pending_input(&app, &endpoint, &cancel, "ses_coord", &[]).await, Err(Unread::Failed(_))));
     }
 }

@@ -71,7 +71,7 @@ async fn summaries(State(app): State<Shared>, Path(wid): Path<String>) -> Result
 pub(super) fn summary(mission: &Value) -> Value {
     let runs = mission["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let ended = runs.iter().rev().map(|run| &run["status"]).find(|status| *status != "running" && *status != "skipped");
-    json!({
+    let mut row = json!({
         "id": mission["id"],
         "parentID": mission["parentID"],
         "title": mission["title"],
@@ -86,7 +86,14 @@ pub(super) fn summary(mission: &Value) -> Value {
         "sessionID": mission["sessionID"],
         "revision": mission["revision"],
         "updatedAt": mission["updatedAt"],
-    })
+    });
+    if mission["unattended"] == true {
+        row["unattended"] = json!(true);
+    }
+    if mission["waitingInput"] == true {
+        row["waitingInput"] = json!(true);
+    }
+    row
 }
 
 async fn get_one(
@@ -241,5 +248,24 @@ mod tests {
             summaries["playbooks"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
         assert_eq!(ids, ["custom", "debug", "wayfinder", "delivery", "compare"]);
         assert_eq!(summaries["playbooks"][4]["roles"], json!(["model-a", "model-b", "comparator"]));
+    }
+
+    #[test]
+    fn summary_exposes_unattended_and_waiting_input_only_when_true() {
+        let base = json!({
+            "id": "msn_2", "parentID": null, "title": "Nightly", "objective": "Watch", "status": "paused",
+            "scheduled": true, "launches": 1, "taskCount": 2, "sessionID": "ses_2", "revision": 3, "updatedAt": 10,
+            "runs": [{ "status": "running" }],
+        });
+        let plain = summary(&base);
+        assert!(plain.get("unattended").is_none());
+        assert!(plain.get("waitingInput").is_none());
+
+        let mut waiting = base;
+        waiting["unattended"] = json!(true);
+        waiting["waitingInput"] = json!(true);
+        let projected = summary(&waiting);
+        assert_eq!(projected["unattended"], json!(true));
+        assert_eq!(projected["waitingInput"], json!(true));
     }
 }

@@ -128,6 +128,11 @@ pub(super) fn editor_view<S: 'static>(
         .child(objective_field)
         .child(mtheme::editor_field_label(t("missions.control.notes")))
         .child(notes_field)
+        .child(super::cron_shortcut_view::unattended_row(
+            editor.unattended,
+            busy,
+            owner.clone(),
+        ))
         .child(schedule_view(&editor.schedule, busy, owner.clone(), layers));
 
     if let Some(error_key) = editor.validation_error {

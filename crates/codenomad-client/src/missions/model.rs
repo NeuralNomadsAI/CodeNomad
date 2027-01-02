@@ -133,6 +133,7 @@ pub struct Summary {
     pub revision: u64,
     pub finish_sequence: Option<u64>,
     pub task_count: Option<u64>,
+    pub waiting_input: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

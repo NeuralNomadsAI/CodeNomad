@@ -1,7 +1,7 @@
 //! What the user does to a Mission from the application, and what the application reads of it.
 use super::{
     AT_WORK, Error, Result, Store, calendar, children, close, profiles, read_mission, set_status,
-    tag,
+    tag, workflow,
 };
 use crate::model::*;
 use crate::turn::session_id;
@@ -9,6 +9,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn apply(db: &Connection, mission: &str, edit: &Edit, now: i64) -> Result<()> {
+    if edit.title.is_none()
+        && edit.objective.is_none()
+        && edit.notes.is_none()
+        && edit.playbook.is_none()
+        && edit.profiles.is_none()
+    {
+        return Ok(());
+    }
     db.execute(
         "UPDATE mission SET title = coalesce(?2, title), objective = coalesce(?3, objective),
            notes = coalesce(?4, notes), playbook = coalesce(?5, playbook), profiles = coalesce(?6, profiles),
@@ -250,6 +258,9 @@ impl Store {
         }
         if let Some(rules) = &edit.calendar {
             calendar::save(&tx, &mission.id, rules, now)?;
+        }
+        if let Some(unattended) = edit.unattended {
+            workflow::set_unattended(&tx, &mission.id, unattended, now)?;
         }
         match edit.suspended {
             // Emptying a suspended calendar leaves it suspended, until the user stops or launches the Mission.

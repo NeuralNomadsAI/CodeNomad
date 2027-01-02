@@ -198,6 +198,9 @@ pub(super) fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>
     {
         input["sessionID"] = json!(sid);
     }
+    if let Some(unattended) = cfg.get("unattended").or_else(|| raw.get("unattended")).and_then(Value::as_bool) {
+        input["unattended"] = json!(unattended);
+    }
     Ok(input)
 }
 
@@ -246,6 +249,7 @@ pub(super) fn build_calendar_save_input(
         "profileChoices",
         "expectedCoordinator",
         "expectedResolvedCoordinator",
+        "unattended",
     ] {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
             input.insert(key.into(), v.clone());

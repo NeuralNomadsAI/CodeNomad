@@ -407,6 +407,7 @@ impl OneTimeController {
             initial_template: template,
             initial_profiles: None,
             initial_choices: None,
+            initial_unattended: false,
             coordinator_dedicated: false,
             coordinator_sync_pending: false,
             has_recorded_session: false,

@@ -48,6 +48,8 @@ pub struct CreateMissionRequest {
     pub directory: Option<String>,
     #[serde(rename = "parentID", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<bool>,
 }
 
 impl CreateMissionRequest {
@@ -150,6 +152,8 @@ pub struct UpdateMissionRequest {
     pub launch: Option<Option<super::LaunchPolicy>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<bool>,
     pub objective: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
@@ -169,6 +173,7 @@ impl UpdateMissionRequest {
             parent_id: None,
             launch: None,
             schedule_enabled: None,
+            unattended: None,
             objective,
             notes,
         };

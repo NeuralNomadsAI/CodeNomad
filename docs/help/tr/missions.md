@@ -25,7 +25,7 @@ CodeNomad bir oluşturmayı doğrulayamazsa yeniden denemeden önce **Durumu den
 Liste en yeni Görevleri önce gösterir; birini bulmak için **Görevleri filtrele** alanını kullanın. İşlerini görmek için bir Göreve tıklayın. Görev seçiliyken:
 
 - **Özet**, neyin başarıldığını, engelleri ve koordinatörün son raporunu gösterir.
-- Özetin üstündeki **Düğüm görünümü**, görevi, işleri, döngüleri ve alt görevleri kaydırılıp yakınlaştırılabilen bir grafikte gösterir (sürükleme, Shift+sürükle ile **Alan yakınlaştır**, **Grafiği sığdır**). Üst çubukta **Mermaid kopyala** ve **SVG dışa aktar** bulunur. Çok turlu döngüler **Daraltılmış** ve **Genişletilmiş** arasında geçer; alt görevler yerinde genişletilir veya gezinme yoluyla açılır. Bir düğüme tıklamak yan veya alt inceleyicide durum, karar, profil ve tam atama iletisini açar, gelecek adımları (başlık, özet ve rol) düzenlemenizi veya koordinatöre kısa bir talimat göndermenizi sağlar; Enter veya çift tıklama işin tam sayfasını açar.
+- Özetin üstündeki **Düğüm görünümü**, görevi, işleri, döngüleri ve alt görevleri kaydırılıp yakınlaştırılabilen bir grafikte gösterir (sürükleme, Shift+sürükle ile **Alan yakınlaştır**, **Grafiği sığdır**). Üst çubukta **Mermaid kopyala** ve **SVG dışa aktar** bulunur. Çok turlu döngüler **Daraltılmış** ve **Genişletilmiş** arasında geçer; alt görevler yerinde genişletilir veya gezinme yoluyla açılır. Bir düğüme tıklamak yan veya alt inceleyicide durum, karar, profil ve tam atama iletisini açar, gelecek adımları (başlık, özet ve rol) düzenlemenizi, bekleyen istekleri yanıtlamanızı (**Yanıtla**), iletiyle engeli kaldırıp devam etmenizi, tamamlanan veya başarısız adımları yeniden çalıştırmanızı veya koordinatöre kısa bir talimat göndermenizi sağlar; Enter veya çift tıklama işin tam sayfasını açar.
 - **Konuşmayı aç** koordinatörü gösterir. Oradan ona yazabilirsiniz.
 - Bir iş için **Görevin konuşmasını aç** seçeneğini seçin.
 
@@ -38,6 +38,8 @@ Liste yüklenmezse **Yeniden dene** seçeneğini seçin.
 Bir Görev, **Hedef** veya **Notlar** alanı istemedikçe yol boyunca size soru sormaz. Koordinatör kendisi karar verir ve önemli seçimleri sonunda size bildirir.
 
 Ajanlarının yine de [izne](permissions.md) ihtiyacı olabilir. İsteği açmak için bekleyen Görevi veya işi seçin, sonra yanıtlayın.
+
+**Gözetimsiz mod** açıkken (görev veya zamanlama düzenleyicisinde), etkin bir izin veya form isteği ajanları kesmeden görevi yanıt bekliyor olarak duraklatır ve yanıtladığınızda otomatik sürdürür (elle duraklatmadığınız sürece). Yalnızca engellenmiş iş kaldığında inceleyicide **Engeli kaldır ve devam et** ile yanıtınızı bekler.
 
 Bir karar işi, kararı sizin mi koordinatörün mü verdiğini belirtir. Sonucu ve kanıtları okumak için onu seçin.
 

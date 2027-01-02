@@ -77,6 +77,8 @@ fn project(doc: &Value) -> Value {
             "autonomy",
             "stopPending",
             "gracefulPause",
+            "unattended",
+            "waitingInput",
             "createdAt",
             "projectCanonical",
         ],

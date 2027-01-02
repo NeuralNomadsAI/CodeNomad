@@ -40,6 +40,7 @@ pub(in crate::missions) struct CreateDraft {
     /// Search and highlight of the open role agent or model list.
     pub(in crate::missions) model_picker: PickerState,
     pub(in crate::missions) start_on_creation: bool,
+    pub(in crate::missions) unattended: bool,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) last_payload: Option<String>,
     pub(in crate::missions) uncertain_request: Option<String>,
@@ -65,6 +66,7 @@ impl CreateDraft {
             open_picker: None,
             model_picker: PickerState::default(),
             start_on_creation: false,
+            unattended: false,
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
             uncertain_request: None,
@@ -488,6 +490,7 @@ impl CreateDraft {
             "profiles": &profiles,
             "profileChoices": &profile_choices,
             "taskMode": TaskMode::Native,
+            "unattended": self.unattended,
         })
         .to_string();
         if self.last_payload.as_deref() != Some(payload_key.as_str()) {
@@ -509,6 +512,7 @@ impl CreateDraft {
             task_mode: Some(TaskMode::Native),
             directory: None,
             parent_id: self.parent_id.clone(),
+            unattended: self.unattended.then_some(true),
         };
         req.validate()
             .map_err(|_| "missions.control.mutation.error")?;
@@ -523,6 +527,7 @@ pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) initial_template: Template,
     pub(in crate::missions) initial_profiles: Option<Profiles>,
     pub(super) initial_choices: Option<ProfileChoices>,
+    pub(super) initial_unattended: bool,
     pub(in crate::missions) coordinator_dedicated: bool,
     pub(in crate::missions) coordinator_sync_pending: bool,
     pub(in crate::missions) has_recorded_session: bool,
@@ -586,6 +591,11 @@ impl EditDraft {
                 ))
             });
         }
+        self.initial_unattended = self
+            .initial
+            .as_ref()
+            .map_or(header.unattended(), |cfg| cfg.unattended);
+        self.form.unattended = self.initial_unattended;
     }
 
     pub(in crate::missions) fn locked(&self) -> bool {
@@ -653,6 +663,7 @@ impl EditDraft {
             parent_id: None,
             launch: None,
             schedule_enabled: None,
+            unattended: (form.unattended != self.initial_unattended).then_some(form.unattended),
         };
         if let Some(cfg) = &self.initial {
             if cfg.parent_id != form.parent_id {

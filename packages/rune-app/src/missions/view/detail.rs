@@ -226,6 +226,7 @@ pub(super) fn mission_row_state<'a>(
     let waiting =
         coordinator.filter(|state| matches!(state, ActorState::Permission | ActorState::Form));
     let question = waiting.is_some()
+        || item.waiting_input
         || ui.selected.as_deref() == Some(item.id.as_str()) && ui.questions().mission.is_some();
     let launch_mark = if question {
         MissionMark::Permission
@@ -286,6 +287,8 @@ pub(super) fn mission_row_state<'a>(
         } else {
             "missions.scheduleList.state.paused"
         })
+    } else if item.waiting_input {
+        t("missionsPanel.task.input")
     } else if item.status == Status::Active
         && matches!(item.run_state, Some(RunState::Prepared | RunState::Paused))
     {
@@ -421,10 +424,26 @@ pub(in crate::missions) fn mission_status_and_tone(
         // The list is not read while its panel is closed: an open Mission can know better.
         let open = ui.detail.snapshot.as_ref().map(|open| &open.header.root);
         if let Some(root) = open.filter(|root| root.id == id && root.revision > item.revision) {
-            (item.status, item.run_state) = (root.status, root.run_state);
+            (item.status, item.run_state, item.waiting_input) =
+                (root.status, root.run_state, root.waiting_input());
         }
         let (_, text, tone, _, _) = mission_row_state(ui, &item);
         return (text, tone);
+    }
+    let root = ui
+        .detail
+        .snapshot
+        .as_ref()
+        .map(|snap| &snap.header.root)
+        .filter(|root| root.id == id)
+        .or_else(|| {
+            ui.reader
+                .workflow
+                .sub_snapshot(id)
+                .map(|snap| &snap.header.root)
+        });
+    if root.is_some_and(|root| root.waiting_input()) {
+        return (t("missionsPanel.task.input"), StatusTone::Blocked);
     }
     (
         status(fallback_status, fallback_run_state),

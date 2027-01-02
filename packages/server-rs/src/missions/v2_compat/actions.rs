@@ -57,6 +57,9 @@ pub(super) async fn create(
     if let Some(sid) = raw["coordinatorSessionId"].as_str().or_else(|| raw["coordinatorSessionID"].as_str()) {
         input["sessionID"] = json!(sid);
     }
+    if let Some(unattended) = raw.get("unattended").and_then(Value::as_bool) {
+        input["unattended"] = json!(unattended);
+    }
     let request_id = raw.get("requestId").map(|_| request_id(&raw)).transpose()?;
     let digest = utf16_digest(&raw.to_string());
     let _slot = acquire_slot(&app.mission_control_slot).await?;
@@ -128,6 +131,7 @@ pub(super) async fn update(
         "expectedCoordinator",
         "expectedResolvedCoordinator",
         "scheduleEnabled",
+        "unattended",
     ] {
         if let Some(v) = obj.get(key) {
             input.insert(key.into(), v.clone());

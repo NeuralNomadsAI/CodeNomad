@@ -198,6 +198,7 @@ fn selected_mission_saves_recorded_fields_and_reconciles_a_lost_acknowledgement(
         revision: 4,
         finish_sequence: None,
         task_count: None,
+        waiting_input: false,
     };
     panel.summaries = vec![summary("mission"), summary("other")];
     panel.selected = Some("mission".into());

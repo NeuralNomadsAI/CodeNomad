@@ -35,6 +35,7 @@ pub(super) fn overview_body<S: 'static>(
             "stalled" => "missions.autonomy.stalled",
             "budget" => "missions.autonomy.budget",
             "blocked" => "missions.control.report.outcome.blocked",
+            "waiting_input" => "missionsPanel.task.input",
             "interrupted" => "missions.control.run.paused",
             "error" => "missions.control.status.failed",
             _ => "missionsPanel.state.inProgress",

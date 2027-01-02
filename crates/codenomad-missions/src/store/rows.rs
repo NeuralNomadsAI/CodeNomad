@@ -3,8 +3,9 @@ use super::*;
 
 pub(super) fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
     db.query_row(
-        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory, revision
-         FROM mission WHERE id = ?1",
+        "SELECT m.id, m.project, m.parent, m.title, m.objective, m.notes, m.playbook, m.session, m.status, m.plan, m.created, m.updated, m.profiles, m.directory, m.revision,
+                coalesce(mm.unattended, 0)
+         FROM mission m LEFT JOIN mission_mode mm ON mm.mission = m.id WHERE m.id = ?1",
         [id],
         |r| {
             Ok(Mission {
@@ -23,6 +24,7 @@ pub(super) fn read_mission(db: &Connection, id: &str) -> Result<Mission> {
                 profiles: json(r, 12)?,
                 directory: r.get(13)?,
                 revision: r.get(14)?,
+                unattended: r.get::<_, i64>(15)? != 0,
             })
         },
     )

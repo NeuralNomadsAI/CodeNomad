@@ -137,14 +137,14 @@ impl WorkflowState {
             .or_else(|| self.ask.take_auth_expired())
     }
 
-    pub(super) fn poll_actions(&mut self) -> (bool, step_edit::StepEditEffect, bool) {
+    pub(super) fn poll_actions(&mut self) -> (bool, step_edit::StepEditEffect, Option<String>) {
         let (edit_changed, edit_effect) = self.step_edit.poll();
-        let (ask_changed, ask_sent) = self.ask.poll();
+        let (ask_changed, ask_refresh) = self.ask.poll();
         let export_changed = self.export.poll();
         (
             edit_changed || ask_changed || export_changed,
             edit_effect,
-            ask_sent,
+            ask_refresh,
         )
     }
 

@@ -32,6 +32,8 @@ pub struct Mission {
     /// The coordinator conversation. The first launch creates it when the Mission has none.
     pub session: Option<String>,
     pub status: Status,
+    /// Pauses on human-input waits instead of stalling silently.
+    pub unattended: bool,
     /// Current plan revision; 0 before the first step.
     pub plan: i64,
     pub revision: i64,
@@ -56,6 +58,8 @@ pub struct Edit {
     pub suspended: Option<bool>,
     /// Makes it a part of another Mission, or of none.
     pub parent: Option<Option<String>>,
+    /// Switches unattended mode on or off.
+    pub unattended: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -71,6 +75,7 @@ pub struct NewMission {
     pub directory: String,
     pub session: Option<String>,
     pub calendar: Vec<Rule>,
+    pub unattended: bool,
 }
 
 /// The agent and model of the coordinator and of each role. What is absent keeps OpenCode's default.
@@ -205,6 +210,8 @@ pub enum PauseReason {
     Failed,
     /// Several turns in a row started and settled nothing.
     Stalled,
+    /// Unattended Mission paused because it awaits a human answer, permission, or unblock.
+    WaitingInput,
 }
 
 /// A running Mission and the conversation that drives it, once it has one.
@@ -224,6 +231,10 @@ pub struct Running {
     pub waits: bool,
     /// No other Mission gave its conversation a turn since its own.
     pub own: bool,
+    /// Pauses as waiting for input instead of stalling silently.
+    pub unattended: bool,
+    /// At least one active step is blocked/unconfirmed and no active step is ready or running.
+    pub blocked_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

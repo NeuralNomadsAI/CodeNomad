@@ -16,6 +16,7 @@ mod project_scope_tests;
 #[cfg(test)]
 mod resume_tests;
 pub(super) mod rpc;
+mod rpc_control;
 mod stop;
 #[cfg(test)]
 mod stuck_jobs_tests;
@@ -23,6 +24,8 @@ mod switch;
 mod sync_profile;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unattended_tests;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -268,18 +271,22 @@ impl Engine {
     }
 
     async fn tick(&mut self, app: &Shared) {
-        let (running, coordinators) = match self.record(|store| Ok((store.running()?, store.coordinators()?))).await {
-            Ok(open) => open,
-            Err(err) => return log_file::warn("missions", &err),
-        };
+        let (running, coordinators, waiting) =
+            match self.record(|store| Ok((store.running()?, store.coordinators()?, store.waiting_requests()?))).await {
+                Ok(open) => open,
+                Err(err) => return log_file::warn("missions", &err),
+            };
         self.homes.retain(|session, _| coordinators.contains(session));
         self.settle_homes(app, coordinators).await;
         if let Some(endpoint) = app.native.endpoint() {
             self.halt(app, &endpoint).await;
             self.retire_guides(app, &endpoint).await;
             self.sync_coordinators(app, &endpoint).await;
+            self.check_waiting_requests(app, &endpoint, &waiting).await;
         }
-        self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
+        self.held.retain(|id, _| {
+            running.iter().any(|run| run.mission == *id) || waiting.iter().any(|(mission, _, _, _)| mission == id)
+        });
         for run in running {
             if self.principal.live().is_err() || !switched_on(app) {
                 return;
@@ -358,6 +365,21 @@ impl Engine {
             let (pass, stop) = (run.pass.clone(), stop.map_or_else(|| "start".to_owned(), |stop| stop.id));
             let turn = self.record(move |store| store.prepare_opening(&pass, &session, &stop, now())).await?;
             return self.deliver(app, &endpoint, run, turn).await;
+        }
+        if run.unattended && run.own {
+            let pass = run.pass.clone();
+            let tasks = self.record(move |store| store.open_task_sessions(&pass)).await?;
+            match observe::has_pending_input(app, &endpoint, &self.principal.0, &session, &tasks).await {
+                Ok(true) => {
+                    let pass = run.pass.clone();
+                    self.record(move |store| store.pause_waiting_request(&pass, now()).map(drop)).await?;
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(Unread::Stopped) => return Ok(()),
+                Err(Unread::Gone) => return self.lose(run).await,
+                Err(Unread::Failed(err)) => return Err(err),
+            }
         }
         let Some(stop) = stop else {
             return Ok(());
@@ -473,6 +495,53 @@ impl Engine {
     async fn pause(&self, run: &Running, reason: PauseReason, stop: Option<String>) -> Result<(), String> {
         let pass = run.pass.clone();
         self.record(move |store| store.pause(&pass, reason, stop.as_deref(), now()).map(drop)).await
+    }
+
+    async fn check_waiting_requests(
+        &mut self,
+        app: &Shared,
+        endpoint: &Endpoint,
+        waiting: &[(String, String, String, Vec<String>)],
+    ) {
+        for (mission, pass, session, tasks) in waiting {
+            if self.principal.live().is_err() || !switched_on(app) {
+                return;
+            }
+            if self.held.get(mission).is_some_and(|(_, until)| Instant::now() < *until) {
+                continue;
+            }
+            match observe::has_pending_input(app, endpoint, &self.principal.0, session, tasks).await {
+                Ok(true) => {
+                    self.held.remove(mission);
+                }
+                Ok(false) => {
+                    self.held.remove(mission);
+                    let pass_id = pass.clone();
+                    if let Err(err) =
+                        self.record(move |store| store.resume_waiting_request(&pass_id, now()).map(drop)).await
+                    {
+                        log_file::warn("missions", &format!("Mission {mission} waiting resume failed: {err}"));
+                    }
+                }
+                Err(Unread::Stopped) => return,
+                Err(Unread::Gone) => {
+                    self.held.remove(mission);
+                    let pass_id = pass.clone();
+                    if let Err(err) = self.record(move |store| store.lose_session(&pass_id, now())).await {
+                        log_file::warn("missions", &format!("Mission {mission} lost session record failed: {err}"));
+                    }
+                }
+                Err(Unread::Failed(err)) => {
+                    if self.principal.live().is_err() {
+                        return;
+                    }
+                    if self.held.get(mission).is_none_or(|(last, _)| *last != err) {
+                        log_file::warn("missions", &format!("Mission {mission} input check is waiting: {err}"));
+                    }
+                    self.held.insert(mission.clone(), (err, Instant::now() + RETRY));
+                }
+            }
+        }
     }
 
     /// The record is written to disk before each send, so it stays off the async threads.

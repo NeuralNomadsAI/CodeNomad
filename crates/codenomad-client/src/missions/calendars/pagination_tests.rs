@@ -72,6 +72,7 @@ mod http_limits {
                         zone: "UTC".into(),
                     }],
                 }),
+                unattended: None,
             },
             directory: Some("D:/repo".into()),
             paused: None,

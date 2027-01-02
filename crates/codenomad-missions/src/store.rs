@@ -25,6 +25,7 @@ use std::{
     path::Path,
     time::Duration,
 };
+use workflow::{new_id, set_status};
 
 const VERSION: i64 = 1;
 
@@ -219,7 +220,7 @@ impl Store {
                (SELECT count(*) {recent} AND sent IS NOT NULL AND failures = 0),
                coalesce((SELECT failures {recent} ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
                (SELECT min(prepared) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL),
-               {AT_WORK}
+               {AT_WORK}, coalesce((SELECT unattended FROM mission_mode WHERE mission = mission.id), 0)
              FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
              WHERE mission.status = ?1 ORDER BY coalesce(resumed, pass.started), pass.started, pass.id",
         ))?;
@@ -233,11 +234,15 @@ impl Store {
                 opened: r.get(5)?,
                 own: r.get(6)?,
                 waits: false,
+                unattended: r.get::<_, i64>(7)? != 0,
+                blocked_only: false,
             })
         })?;
         let mut running = running.collect::<rusqlite::Result<Vec<Running>>>()?;
         for run in &mut running {
             run.waits = self.waits(&run.mission, &run.pass, run.stalled)?;
+            run.blocked_only =
+                run.unattended && workflow::is_blocked_only(self, &run.mission, &run.pass)?;
         }
         let mut first: Vec<&Running> = running.iter().collect();
         first.sort_by_key(|run| (run.waits, !run.own));
@@ -289,11 +294,7 @@ impl Store {
         trigger: &Trigger,
         now: i64,
     ) -> Result<Option<Pass>> {
-        let tx = self.write()?;
-        let fresh = trigger.kind == "schedule";
-        let pass = launch(&tx, mission, trigger, None, fresh, now)?;
-        tx.commit()?;
-        Ok(pass)
+        self.open_pass_with_note(mission, trigger, None, now)
     }
 
     /// Ends the open pass and leaves the Mission in `status`, or idle until the next launch of its calendar. Open work
@@ -356,10 +357,13 @@ impl Store {
             Some(stop) => find_turn(&tx, pass, stop)?.is_some(),
             None => false,
         };
-        // The user no longer waits for the turn under way.
-        let now_only = reason == PauseReason::User && open.paused == Some(PauseReason::Graceful);
+        // The user no longer waits for the turn under way or overrides an unattended input wait.
+        let now_only = (reason == PauseReason::User && open.paused == Some(PauseReason::Graceful))
+            || (matches!(reason, PauseReason::User | PauseReason::Graceful)
+                && open.paused == Some(PauseReason::WaitingInput));
         let mission = if current.status == Status::Running && !resumed || now_only {
             set_status(&tx, &open.mission, Status::Paused, now)?;
+            workflow::clear_waiting_request(&tx, pass)?;
             tx.execute(
                 &format!(
                     "UPDATE pass SET paused = ?2, paused_at = ?3, halt = ?4 AND {AT_WORK} WHERE id = ?1"
@@ -383,6 +387,7 @@ impl Store {
         let tx = self.write()?;
         let open = read_open_pass(&tx, pass)?;
         set_status(&tx, &open.mission, Status::Running, now)?;
+        workflow::clear_waiting_request(&tx, pass)?;
         tx.execute(
             "UPDATE pass SET paused = NULL, resumed = ?2, halt = 0 WHERE id = ?1",
             params![pass, now],
@@ -607,6 +612,7 @@ fn insert(db: &Connection, new: &NewMission, now: i64) -> Result<String> {
     if let Some(choices) = &new.profile_choices {
         profiles::save_choices(db, &id, Some(choices))?;
     }
+    workflow::insert_unattended(db, &id, new.unattended)?;
     Ok(id)
 }
 
@@ -630,6 +636,7 @@ fn close(
         params![pass, now],
     )?;
     db.execute("DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [pass])?;
+    workflow::clear_waiting_request(db, pass)?;
     workflow::clear_step_edits(db, &open.mission)?;
     let ended = matches!(status, Status::Completed | Status::Failed);
     let status = match ended && calendar::alive(db, &open.mission)? {
@@ -780,20 +787,4 @@ fn find_turn(db: &Connection, pass: &str, stop: &str) -> Result<Option<Turn>> {
     Ok(db
         .query_row(&find, [message_id(pass, stop)], turn)
         .optional()?)
-}
-
-fn set_status(db: &Connection, mission: &str, status: Status, now: i64) -> Result<()> {
-    db.execute(
-        "UPDATE mission SET status = ?2, updated = ?3 WHERE id = ?1",
-        params![mission, tag(&status)?, now],
-    )?;
-    Ok(())
-}
-
-fn new_id(db: &Connection, prefix: &str) -> Result<String> {
-    Ok(db.query_row(
-        "SELECT ?1 || '_' || lower(hex(randomblob(12)))",
-        [prefix],
-        |r| r.get(0),
-    )?)
 }

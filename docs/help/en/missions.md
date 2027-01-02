@@ -25,7 +25,7 @@ If CodeNomad cannot confirm a creation, choose **Check status** before trying ag
 The list shows the newest Missions first; use **Filter missions** to find one. Click a Mission to see its tasks. With it selected:
 
 - **Summary** shows what was achieved, the obstacles and the coordinator's final report.
-- **Node view**, at the top of the summary, shows the Mission, tasks, loops and sub-Missions in a pan-and-zoom graph (drag to pan, **Zoom to area** with Shift+drag, **Fit graph**). Use **Copy Mermaid** or **Export SVG** in the header to share the current view. Multi-round loops switch between **Collapsed** and **Expanded**; sub-Missions expand in place or open with breadcrumbs. Click a node to inspect status, verdict, profile and exact assignment message in the side or bottom drawer, edit upcoming steps (title, brief and role), or queue a short instruction for the coordinator; press Enter or double-click a task to open its full page.
+- **Node view**, at the top of the summary, shows the Mission, tasks, loops and sub-Missions in a pan-and-zoom graph (drag to pan, **Zoom to area** with Shift+drag, **Fit graph**). Use **Copy Mermaid** or **Export SVG** in the header to share the current view. Multi-round loops switch between **Collapsed** and **Expanded**; sub-Missions expand in place or open with breadcrumbs. Click a node to inspect status, verdict, profile and exact assignment message in the side or bottom drawer, edit upcoming steps (title, brief and role), answer pending requests (**Answer**), unblock and resume with a message, request a rerun of completed or failed steps, or queue a short instruction for the coordinator; press Enter or double-click a task to open its full page.
 - **Open conversation** shows the coordinator. You can write to it there.
 - For a task, choose **Open the task's conversation**.
 
@@ -38,6 +38,8 @@ If the list does not load, choose **Retry**.
 A Mission does not ask you questions along the way unless its **Objective** or **Notes** say so. The coordinator decides, then tells you the important choices at the end.
 
 Its agents can still need a [permission](permissions.md). Select the Mission or the task that waits to open the request, then answer it.
+
+With **Unattended mode** on (in the Mission or schedule editor), a live permission or form request pauses the Mission as waiting for input without interrupting its agents and resumes automatically once answered (unless you pause it manually). When only blocked work remains, it waits for your answer in the drawer with **Unblock & resume**.
 
 A decision task says whether you or the coordinator decided. Select it to read the outcome and the evidence.
 

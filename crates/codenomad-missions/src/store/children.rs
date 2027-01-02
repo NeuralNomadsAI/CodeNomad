@@ -60,7 +60,7 @@ impl Store {
             SELECT 1 FROM attempt
             JOIN pass child ON child.trigger_kind = 'parent' AND child.cause = CAST(attempt.id AS TEXT)
             WHERE attempt.pass = ?1
-              AND iif(child.ended IS NULL AND child.paused IN ('interrupted', 'failed', 'stalled'), child.paused_at, child.ended)
+              AND iif(child.ended IS NULL AND child.paused IN ('interrupted', 'failed', 'stalled', 'waiting_input'), child.paused_at, child.ended)
                 >= (SELECT coalesce(max(prepared), 0) FROM turn WHERE turn.pass = ?1))";
         if self.db.query_row(news, [pass], |r| r.get(0))? {
             return Ok(false);

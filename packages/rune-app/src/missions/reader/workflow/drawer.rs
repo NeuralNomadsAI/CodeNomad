@@ -4,7 +4,8 @@ use super::{
         super::{
             detail::Snapshot,
             directory::Panel,
-            graph::{classify_row_state, state_label, state_tone},
+            graph::{classify_row_state, is_retired, state_label, state_tone},
+            questions::OpenQuestion,
             task_rows::{OpenTask, task_conversation_with_actors, title as task_title},
             view::{mission_status_and_tone, template_label},
         },
@@ -14,11 +15,11 @@ use super::{
         view::Scoped,
     },
     WorkflowSelection,
-    ask::render_ask_coordinator,
+    ask::{AskMode, MissionDispatch, render_ask_coordinator},
     step_edit::{is_step_editable, render_step_editor},
 };
 use crate::strings::{locale, t};
-use codenomad_client::missions::{ContentSelector, Task};
+use codenomad_client::missions::{ContentSelector, Header, RunState, Task, TaskStatus};
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
@@ -28,11 +29,59 @@ use rune_theme_codenomad::{
     missions::{self as mtheme, workflow::workflow_drawer},
 };
 
+fn mission_dispatch(root: &Header) -> MissionDispatch {
+    if root.has_open_pass() && root.run_state == Some(RunState::Paused) {
+        MissionDispatch::PausedOpen {
+            mission_id: root.id.clone(),
+            revision: root.revision,
+        }
+    } else if !root.has_open_pass() {
+        MissionDispatch::NoOpenPass {
+            mission_id: root.id.clone(),
+            revision: root.revision,
+        }
+    } else {
+        MissionDispatch::Running
+    }
+}
+
+fn task_ask_mode(task: &Task, asked: bool) -> AskMode {
+    if is_retired(task) {
+        return AskMode::Coordinate;
+    }
+    if task.status == TaskStatus::Blocked || asked {
+        AskMode::Unblock
+    } else if matches!(task.status, TaskStatus::Completed | TaskStatus::Failed) {
+        AskMode::Rerun {
+            task_title: task_title(task).to_owned(),
+            task_key: task.key.clone(),
+        }
+    } else {
+        AskMode::Coordinate
+    }
+}
+
+fn answer_button<S: 'static>(
+    open: &OpenQuestion<S>,
+    request: codenomad_client::missions::RequestIdentity,
+    key: &'static str,
+) -> El {
+    let open = open.clone();
+    Button::primary(t("missions.workflow.action.answer"))
+        .key(key)
+        .on_press_tx(move |s: &mut S, tx| {
+            open(s, request.clone(), tx);
+            tx.instant();
+        })
+        .build()
+}
+
 pub(in crate::missions::reader) fn render_drawer<S: 'static>(
     panel: &Panel,
     snapshot: &Snapshot,
     mission_id: &str,
     open_conversation: Option<&OpenTask<S>>,
+    open_question: Option<&OpenQuestion<S>>,
     scoped: &Scoped<S>,
 ) -> Option<El> {
     let selection = panel.reader.workflow.selection.as_ref()?;
@@ -62,6 +111,13 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
             );
             let subtitle = format!("{} · {rev}", template_label(root.template()));
             let mut actions = Vec::new();
+            if let (Some(open), Some(request)) = (open_question, panel.questions().mission) {
+                actions.push(answer_button(
+                    open,
+                    request,
+                    "workflow-drawer-answer-mission",
+                ));
+            }
             let edit_owner = scoped.clone();
             let edit_id = mission_id.to_owned();
             actions.push(
@@ -103,9 +159,22 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                 mission_id,
                 scoped,
             );
-            if let Some(ask) =
-                render_ask_coordinator(panel, root.coordinator_session_id(), None, scoped)
+            let root_mode = if root.waiting_input()
+                || (root.has_open_pass() && root.run_state == Some(RunState::Paused))
             {
+                AskMode::Unblock
+            } else {
+                AskMode::Coordinate
+            };
+            if let Some(ask) = render_ask_coordinator(
+                panel,
+                mission_id,
+                root.coordinator_session_id(),
+                None,
+                root_mode,
+                mission_dispatch(root),
+                scoped,
+            ) {
                 body = body.child(ask);
             }
             Some(workflow_drawer(
@@ -144,6 +213,14 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                 format!("{} · {role_model}", task.key)
             };
             let mut actions = Vec::new();
+            if target_mid == mission_id
+                && let (Some(open), Some(request)) = (
+                    open_question,
+                    panel.questions().by_task.get(&task.id).cloned(),
+                )
+            {
+                actions.push(answer_button(open, request, "workflow-drawer-answer-task"));
+            }
             let editable = is_step_editable(task);
             let editing = panel
                 .reader
@@ -260,8 +337,11 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
             );
             if let Some(ask) = render_ask_coordinator(
                 panel,
+                target_mid,
                 target_snap.header.root.coordinator_session_id(),
                 Some(format!("[Task {} ({})]", task_title(task), task.key)),
+                task_ask_mode(task, asked),
+                mission_dispatch(&target_snap.header.root),
                 scoped,
             ) {
                 body = body.child(ask);
@@ -356,10 +436,18 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                     .key(format!("workflow-drawer-loop-step-{}", task.key)),
                 );
             }
+            let loop_mode = if target_snap.header.root.waiting_input() {
+                AskMode::Unblock
+            } else {
+                AskMode::Coordinate
+            };
             if let Some(ask) = render_ask_coordinator(
                 panel,
+                target_mid,
                 target_snap.header.root.coordinator_session_id(),
                 Some(format!("[Loop {stage}]")),
+                loop_mode,
+                mission_dispatch(&target_snap.header.root),
                 scoped,
             ) {
                 body = body.child(ask);
@@ -391,6 +479,14 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
             let status_label = state_label(task, state);
             let status_tone = state_tone(task, state);
             let mut actions = Vec::new();
+            if target_mid == mission_id
+                && let (Some(open), Some(request)) = (
+                    open_question,
+                    panel.questions().by_task.get(&task.id).cloned(),
+                )
+            {
+                actions.push(answer_button(open, request, "workflow-drawer-answer-task"));
+            }
             let live_child_id = task.child_mission_id().or(child_id.as_deref());
             if let Some(cid) = live_child_id.map(str::to_owned)
                 && cid != mission_id
@@ -470,8 +566,11 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
             );
             if let Some(ask) = render_ask_coordinator(
                 panel,
+                target_mid,
                 target_snap.header.root.coordinator_session_id(),
                 Some(format!("[Sub-mission {} ({})]", task_title(task), task.key)),
+                task_ask_mode(task, asked),
+                mission_dispatch(&target_snap.header.root),
                 scoped,
             ) {
                 body = body.child(ask);

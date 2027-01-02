@@ -22,6 +22,7 @@ use std::{
 
 pub(super) struct TestState {
     pub(super) panel: Panel,
+    pub(super) answered: Vec<codenomad_client::missions::RequestIdentity>,
     fallback: TextEdit,
 }
 
@@ -29,6 +30,7 @@ impl TestState {
     pub(super) fn new(panel: Panel) -> Self {
         Self {
             panel,
+            answered: Vec::new(),
             fallback: TextEdit::new(""),
         }
     }
@@ -68,6 +70,7 @@ pub(super) fn header_with_reports(
             "excerpt": "Fixture excerpt",
             "template": "custom",
             "status": "active",
+            "openPass": true,
             "coordinatorSessionId": "ses_fixture",
             "revision": revision,
             "bodies": bodies,

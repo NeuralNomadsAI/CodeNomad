@@ -463,6 +463,7 @@ mod tests {
             revision: 1,
             finish_sequence: None,
             task_count: Some(0),
+            waiting_input: false,
         };
         let two_hours_ago = make_summary((now_ms.saturating_sub(2 * 3_600_000 + 10_000)) as f64);
         let en_recent = crate::strings::with_locale("en", || {
