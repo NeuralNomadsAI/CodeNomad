@@ -10,6 +10,11 @@ shareable extern service Native {
     @target(os: "windows") priv fn close(file: u64) -> i32 = "CloseHandle"
     @target(os: "windows") priv fn last_error() -> u32 = "GetLastError"
     @target(os: "windows") priv fn final_path(file: u64, @ptr mut out: [u16], units: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW"
+    @target(os: "windows") priv fn security_of(@ptr path: [u16], kind: i32, what: u32, mut owner: u64, group: u64, list: u64, audit: u64, mut descriptor: u64) -> u32 = "GetNamedSecurityInfoW"
+    @target(os: "windows") priv fn same_account(a: u64, b: u64) -> i32 = "EqualSid"
+    @target(os: "windows") priv fn this_process() -> u64 = "GetCurrentProcess"
+    @target(os: "windows") priv fn token_of(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    @target(os: "windows") priv fn token_information(token: u64, what: i32, @ptr mut out: [u64], bytes: u32, mut length: u32) -> i32 = "GetTokenInformation"
     @target(os: "linux", os: "macos") priv fn change_mode(@ptr path: [u8], mode: u32) -> i32 fails { std.os.Errno } = "chmod"
     @target(os: "linux", os: "macos") priv fn realpath(@ptr path: [u8], @ptr mut out: [u8]) -> Option<std.ffi.Ptr<u8>> = "realpath"
     @target(os: "linux", os: "macos") priv fn access(@ptr path: [u8], mode: i32) -> i32 fails { std.os.Errno } = "access"
@@ -84,6 +89,28 @@ pub fn make_private(path: str) needs { Native } fails { std.sys.IoError } {
     defer { let _ = Native.local_free(list) }
     // DACL_SECURITY_INFORMATION, protected.
     if Native.secure(name, 0x8000_0004, list) == 0 { fail std.sys.win_error_to_io(Native.last_error(), path) }
+}
+
+/// Whether `path` belongs to the account running the server, or to the one its new files are given: an elevated
+/// administrator's belong to `Administrators`. True outside Windows, where Blood's `Stat` has no owner.
+pub fn is_ours(path: str) -> bool needs { Native } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) { return true }
+    let .Some(name) = wide(path) else { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+    let token: u64 = 0
+    // TOKEN_QUERY, then TokenUser and TokenOwner: each starts with the address of its account.
+    if Native.token_of(Native.this_process(), 8, mut token) == 0 { fail std.sys.win_error_to_io(Native.last_error(), path) }
+    defer { let _ = Native.close(token) }
+    let (user, given) = (Vec.filled<u64>(64, 0), Vec.filled<u64>(64, 0))
+    let length: u32 = 0
+    if Native.token_information(token, 1, mut user, 512, mut length) == 0 || Native.token_information(token, 4, mut given, 512, mut length) == 0 {
+        fail std.sys.win_error_to_io(Native.last_error(), path)
+    }
+    let (owner, descriptor): (u64, u64) = (0, 0)
+    // SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION.
+    let code = Native.security_of(name, 1, 1, mut owner, 0, 0, 0, mut descriptor)
+    if code != 0 { fail std.sys.win_error_to_io(code, path) }
+    defer { let _ = Native.local_free(descriptor) }
+    Native.same_account(owner, user[0]) != 0 || Native.same_account(owner, given[0]) != 0
 }
 
 /// The 64-bit file index of the entry itself, which on ReFS packs both halves of its 128-bit ID. 0 on failure.

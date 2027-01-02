@@ -3,4 +3,4 @@
 - A removal does not drop the file watches under the checkout: the file area holds none here yet.
 - `settle_location` does not refuse a read from the filesystem alone (no fast read placement); no caller uses it or `conversation_proof` yet.
 - An event about the worktrees of one project has the catalogues of every project read again.
-- On Windows, Rust also checks that the account running the server owns the checkout (`default_owner`) before proving it from its files. Blood does not: it needs new C. Git makes that check itself whenever it is asked.
+- Outside Windows, a checkout or a data folder of another account is not noticed (`fs_util.is_ours`): Blood's `Stat` has no owner. Git still refuses such a checkout whenever it is asked.

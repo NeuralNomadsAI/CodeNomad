@@ -32,3 +32,14 @@ test "publication replaces files and directory links, never a folder" {
         assert read_regular_nofollow(link, 16u64) is .Some(_)
     }
 }
+
+test "a folder of Windows is not ours, and one we make is" {
+    if !std.os.windows() { return }
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("ours")?
+        defer std.r#test.TempDir.close(move temp)?
+        assert is_ours(temp.path())?
+        assert !is_ours(std.sys.Env.var("SystemRoot") ?? "C:\\Windows")?
+        assert (try is_ours(join(temp.path(), "absent"))) is .Err(_)
+    }
+}

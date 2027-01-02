@@ -129,7 +129,10 @@ priv fn sibling(git: cn.server.git_exec.Git, root: str, how: Prover) -> Physical
         // A missing marker must not lead to the repository around it.
         let .Some(at) = cn.server.git_exec.locate_git_layout(root, true) else { fail native_error() }
         let found = physical_checkout(root, root, at.admin, at.common)?
-        if how == .Files || found.worktree_config.is_none() { return found }
+        // Git has its own rule for a checkout of another account (`safe.directory`): it is asked.
+        let ours = true
+        for path in [found.root.clone(), found.admin.clone(), join(root, ".git")] { ours = ours && (cn.server.fs_util.is_ours(path) ?? false) }
+        if ours && (how == .Files || found.worktree_config.is_none()) { return found }
     }
     checkout(git, root)?
 }

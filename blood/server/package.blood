@@ -28,7 +28,7 @@ Package {
             "CloseHandle", "GetLastError", "memcpy",
             "FindFirstChangeNotificationW", "FindNextChangeNotification", "FindCloseChangeNotification", "WaitForMultipleObjects",
             "GetFileAttributesW", "ConvertStringSecurityDescriptorToSecurityDescriptorW", "SetFileSecurityW", "CreateFileW", "GetFileInformationByHandle",
-            "GetFinalPathNameByHandleW", "LocalFree", "chmod", "realpath", "access",
+            "GetFinalPathNameByHandleW", "LocalFree", "GetNamedSecurityInfoW", "EqualSid", "GetCurrentProcess", "OpenProcessToken", "GetTokenInformation", "chmod", "realpath", "access",
             "OpenProcess", "GetExitCodeProcess", "GetProcessTimes", "GetEnvironmentVariableW", "kill", "gethostname",
             "SetEnvironmentVariableW", "RegGetValueW", "IsProcessorFeaturePresent", "setenv", "unsetenv", "uname", "sysctlbyname",
             "ReplaceFileW", "MoveFileExW", "SetNamedSecurityInfoW", "lchown",

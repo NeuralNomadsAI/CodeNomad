@@ -200,26 +200,44 @@ pub fn run(app: cn.server.App) needs { cn.server.Machine } {
             app.accounts.changed.close()
             app.accounts.unsaved.close()
         }
-        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..WORKERS { workers.push_linear(fork { work(app) }) }
+        let queue = fork { hire(app) }
         timer(app)
         end.join_ok()
         written.join_ok()
-        for one in move workers { one.join_ok() }
+        queue.join_ok()
     }
 }
 
-priv fn work(app: cn.server.App) needs { cn.server.Machine } {
+/// One task for each queued work, `WORKERS` at most: none waits while there is nothing to do.
+priv fn hire(app: cn.server.App) needs { cn.server.Machine } {
+    // A task takes its work from here: a job cannot be moved into a `fork`.
+    let given: std.sync.Channel<cn.server.provider_usage.recovery.Job> = std.sync.Channel.new(WORKERS)
+    scope {
+        let running = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let job = match app.accounts.jobs.recv() catch { std.sync.ChannelClosed {} => break } { next => next }
+            cn.client.join_finished(mut running)
+            while running.len_linear() >= WORKERS {
+                std.sys.Clock.sleep(std.time.millis(10))
+                cn.client.join_finished(mut running)
+            }
+            let _ = given.send(move job)
+            running.push_linear(fork { work(app, given) })
+        }
+        running.drain_with { move t => std.tasks.Task.join_ok(move t) }
+    }
+    given.release()
+}
+
+priv fn work(app: cn.server.App, given: std.sync.Channel<cn.server.provider_usage.recovery.Job>) needs { cn.server.Machine } {
+    let job = match given.recv() catch { std.sync.ChannelClosed {} => return } { next => next }
     let own = std.sync.Shared.new_atomic(0u8)
     defer own.release_atomic()
     provide {
         Opencode(app), Served(app, own, ""), Turns(app), cn.server.provider_usage.LiveNet(app.launch.env.clone())
     } {
-        loop {
-            let job = match app.accounts.jobs.recv() catch { std.sync.ChannelClosed {} => break } { next => next }
-            cn.server.provider_usage.recovery.run(app.accounts.selection, app.accounts.recovery, move job)
-            let _ = app.accounts.changed.try_send(true)
-        }
+        cn.server.provider_usage.recovery.run(app.accounts.selection, app.accounts.recovery, move job)
+        let _ = app.accounts.changed.try_send(true)
     }
 }
 

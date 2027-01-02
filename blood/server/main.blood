@@ -57,6 +57,8 @@ fn start(asked: host.Asked, hostname: str, origins: str, releases: Launch, begun
 
 fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases: Launch, begun: host.Start) -> u8 needs { Machine, std.sys.Signals } fails { host.Usage } {
     let aliases = host.allowed_origins(origins)?
+    std.sys.Fs.make_dir_all(asked.data) catch { e => fail host.usage("$e") }
+    if !(fs_util.is_ours(asked.data) catch { e => fail host.usage("$e") }) { fail host.usage("Data folder is owned by another account") }
     fs_util.private_directory(asked.data) catch { e => fail host.usage("$e") }
     let lock: Option<cn.server.fs_util.FileLock> = if asked.desktop_daemon { .Some(host.lock_profile(asked.data)?) } else { .None }
     defer if move lock is .Some(l) { l.release() }

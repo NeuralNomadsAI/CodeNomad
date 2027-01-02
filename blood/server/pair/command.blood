@@ -73,11 +73,14 @@ fn asked(data: str, what: cn.server.host.Pairing, terminal: bool, again: str) ->
     fail said(nobody)
 }
 
+priv fn ours(path: str) -> bool needs { cn.server.fs_util.Native } { cn.server.fs_util.is_ours(path) ?? false }
+
 /// A registration, when only this account can have written it.
-fn record(file: str) -> Option<Record> needs { std.sys.Fs } {
+fn record(file: str) -> Option<Record> needs { std.sys.Fs, cn.server.fs_util.Native } {
     let raw = cn.server.fs_util.read_regular_nofollow(file, 1024) ?? return .None
     let stat = std.sys.Fs.stat(file) ?? return .None
     if !std.os.windows() && (stat.mode & 0o077) != 0 { return .None }
+    if !ours(file) || !ours(std.path.parent_in(std.path.host_flavor(), file) ?? return .None) { return .None }
     let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .None
     let port = (doc.get("port") ?? return .None).as_u64() ?? return .None
     let secret: Vec<u8> = []
