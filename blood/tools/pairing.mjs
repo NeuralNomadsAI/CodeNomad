@@ -510,7 +510,8 @@ async function remote(host) {
 const desktop = `cn-pairing-${process.pid}`
 const ps = (file, ...args) => execFileSync('pwsh', ['-NoProfile', '-File', file, ...args], { windowsHide: true, encoding: 'utf8', timeout: 120_000 })
 const drive = (...commands) => ps(path.join(HERE, 'drive.ps1'), desktop, ...commands)
-const CARD = /Server address or link|Adresse ou lien du serveur/
+// The sign-in card's title: the connected home screen has a "Server address or link" field too.
+const CARD = /Connect to Server|Se connecter .{1,3} un serveur/ // The accent arrives in the console's code page.
 
 /** An application with its own profile, opened on a link or an address. The Rust one takes neither at launch: it is typed. */
 async function open(exe, dir, to, typed = false) {
@@ -628,6 +629,7 @@ if (wanted('apps')) {
     if (opt.before && opt['before-app']) await apps('Blood app before the switch', opt.app, opt.server, { app: opt['before-app'], server: opt.before })
   }
   if (opt['rust-app']) await apps('Rust app and Blood server', opt['rust-app'], opt.server, undefined, true)
+  if (opt['rust-app'] && opt.before) await apps('Rust app before the switch', opt['rust-app'], opt.server, { app: opt['rust-app'], server: opt.before }, true)
 }
 
 if (!failed) try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }) } catch { console.log(`still held: ${root}`) }
