@@ -2,7 +2,6 @@
 //
 // GTK runs on the window's own thread, but `ui` has its own loop: a small thread sleeps on GLib's
 // descriptors and wakes that loop, and the application's next poll runs GLib.
-#include <X11/Xatom.h>
 #include <gdk/gdkx.h>
 #include <gtk/gtk.h>
 #include <locale.h>
@@ -13,7 +12,7 @@
 #include <webkit2/webkit2.h>
 #include "host.h"
 
-uint64_t blood_ui_set_title(uint64_t host, const uint8_t *title, uint64_t n);
+uint64_t blood_linux_x11_window(uint64_t host); // `ui`'s window, 0 under Wayland
 void cw_close(uint64_t view);
 void cw_wake(uint64_t view);
 
@@ -127,70 +126,6 @@ static bool start_gtk(void) {
 }
 
 // ---- The `ui` window ----
-
-typedef struct { Window window; char *title; } Found;
-
-static char *property(Display *display, Window window, const char *name, Atom type, unsigned long *value) {
-    Atom actual;
-    int format;
-    unsigned long count, rest;
-    unsigned char *data = NULL;
-    if (XGetWindowProperty(display, window, XInternAtom(display, name, False), 0, 1024, False, type, &actual, &format, &count, &rest, &data) != Success || !data)
-        return NULL;
-    char *text = NULL;
-    if (actual == type && count) {
-        if (value) *value = *(unsigned long *)(void *)data;
-        text = copy_of(value ? "" : (char *)data);
-    }
-    XFree(data);
-    return text;
-}
-
-static void look(Display *display, Window from, int depth, GArray *found) {
-    Window root, parent, *children = NULL;
-    unsigned int count = 0;
-    if (!XQueryTree(display, from, &root, &parent, &children, &count)) return;
-    for (unsigned int i = 0; i < count; i++) {
-        unsigned long pid = 0;
-        free(property(display, children[i], "_NET_WM_PID", XA_CARDINAL, &pid));
-        if (pid == (unsigned long)getpid()) {
-            if (!gdk_x11_window_lookup_for_display(gdk_display_get_default(), children[i])) {
-                Found f = { children[i], property(display, children[i], "_NET_WM_NAME", XInternAtom(display, "UTF8_STRING", False), NULL) };
-                g_array_append_val(found, f);
-            }
-        } else if (depth) look(display, children[i], depth - 1, found);
-    }
-    if (children) XFree(children);
-}
-
-// `ui` does not give its X11 window. This process's windows carry its number; among several, a title
-// set for a moment names the right one.
-static Window window_of(uint64_t host) {
-    Display *display = gdk_x11_get_default_xdisplay();
-    GArray *found = g_array_new(FALSE, FALSE, sizeof(Found));
-    gdk_x11_display_error_trap_push(gdk_display_get_default());
-    look(display, DefaultRootWindow(display), 2, found);
-    Window window = found->len == 1 ? g_array_index(found, Found, 0).window : None;
-    char mark[64];
-    int n = snprintf(mark, sizeof mark, "codenomad-%llx", (unsigned long long)host);
-    if (found->len > 1 && blood_ui_set_title(host, (uint8_t *)mark, (uint64_t)n)) {
-        const char *title = "";
-        // `ui` talks to the server on its own connection.
-        for (int tries = 0; !window && tries < 100; tries++, g_usleep(2000)) {
-            for (guint i = 0; i < found->len && !window; i++) {
-                Found *f = &g_array_index(found, Found, i);
-                char *now = property(display, f->window, "_NET_WM_NAME", XInternAtom(display, "UTF8_STRING", False), NULL);
-                if (now && !strcmp(now, mark)) { window = f->window; title = f->title ? f->title : ""; }
-                free(now);
-            }
-        }
-        blood_ui_set_title(host, (const uint8_t *)title, strlen(title));
-    }
-    gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
-    for (guint i = 0; i < found->len; i++) free(g_array_index(found, Found, i).title);
-    g_array_free(found, TRUE);
-    return window;
-}
 
 static bool attach(View *v, Window parent) {
     GdkDisplay *display = gdk_display_get_default();
@@ -472,7 +407,7 @@ static void add_script(WebKitUserContentManager *manager, const uint8_t *source,
 uint64_t cw_open(uint64_t host, uint32_t kind, uint32_t restricted, TEXT_ARG(folder), TEXT_ARG(store), TEXT_ARG(origin),
                  TEXT_ARG(scope), TEXT_ARG(prefix), TEXT_ARG(links), TEXT_ARG(history)) {
     (void)store; (void)store_n;
-    Window parent = start_gtk() ? window_of(host) : None;
+    Window parent = start_gtk() ? blood_linux_x11_window(host) : None;
     if (!parent) return 0;
     char *path = text_of(folder, folder_n);
     WebKitWebContext *context = context_of(kind, path);
@@ -597,7 +532,7 @@ void cw_cookie(uint64_t view, TEXT_ARG(name), TEXT_ARG(value), TEXT_ARG(domain),
 
 uint32_t cw_parent(uint64_t view, uint64_t host) {
     View *v = VIEW(view);
-    Window parent = v->popup ? None : window_of(host);
+    Window parent = v->popup ? None : blood_linux_x11_window(host);
     if (!parent) return 0;
     stop_drawing(v);
     if (!attach(v, parent)) return 0;
