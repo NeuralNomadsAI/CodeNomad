@@ -1,11 +1,10 @@
 # The C of `ui` on Windows, and how to replace it
 
-Our application contains two C files of `pkg/ui/win`, 7,950 lines. Blood can do everything they do, and already draws and shapes the text. Nothing here needs a change of the compiler or of `std`.
+Our application contains one C file of `pkg/ui/win`, 5,100 lines. Blood can do everything it does, and already draws, shapes the text and answers Narrator. Nothing here needs a change of the compiler or of `std`.
 
 | File | Lines | What it does | Called by the system | COM |
 | --- | --- | --- | --- | --- |
-| `shell_win.c` | 6,158 | Windows, messages, keyboard, IME, title bar, displays, DirectComposition | The message procedure, the list of displays | 24 calls |
-| `uia_win.c` | 1,796 | The accessible tree read by Narrator and by our tests | 60 methods of 8 interfaces, on any thread | None |
+| `shell_win.c` | 5,107 | Windows, messages, keyboard, IME, title bar, displays, DirectComposition | The message procedure, the list of displays | 24 calls |
 
 `shaders.hlsl` stays: the card's language is not C. `desktop_win.c` (dialogs, files in the clipboard) is not in our application. The C tests (`smoke_*.c`, 6,900 lines) go with the file they test.
 
@@ -44,10 +43,10 @@ Our application contains two C files of `pkg/ui/win`, 7,950 lines. Blood can do 
 From the top down: the window calls graphics and accessibility, graphics calls text, and nothing calls back up. Blood then always calls the C that is left. The other order would need an exported function for each of the 59 calls between these files.
 
 1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 57 lines of Blood for 115 of C, with opening and frames unchanged. Branches `ui-blood-clipboard` and, for 0.0.30, `030/clipboard-blood`.
-2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step: only 355 of its 6,158 lines do without the state of a window, and most of those are called by the rest.
+2. **Window and messages** (the rest of `shell_win.c`): begun, Blood answers part of the messages.
 3. **Graphics**: done, 3,370 lines of Blood for 5,110 of C. Branch `030/graphics-blood`. C enters by one exported function, `blood_ui_gpu`, until the window is in Blood too.
 4. **Text**: done, 1,920 lines of Blood for 2,790 of C. Branch `030/text-blood`. DirectWrite calls back ten functions of two small objects, `ui_write_*`. Blood frees a value after its last use, even when the system still has its address: `defer keep(x)` holds it.
-5. **Accessibility** (`uia_win.c`): on no fast path, and on its own once the window is in Blood.
+5. **Accessibility**: done, 1,110 lines of Blood for 1,800 of C, in `pkg/ui/win/uia.blood`.
 
 About one line of Blood replaces one of C: the notifications went from 360 lines, C and Blood together, to 254, and WebView2 from 764 of C to 910.
 

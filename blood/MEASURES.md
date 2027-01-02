@@ -68,7 +68,7 @@ Ten tabs and the same conversation of 2,000 messages, with long code and 300 too
 
 ## Each train of the fork
 
-The release application without, then with the branches merged together in the fork, on the same commit: `tools/heavy.ps1 -Minutes 0`, the project of 500 conversations. The machine is never quite free, so times are left out and a difference under a fifth means nothing.
+The release application without, then with the branches merged together in the fork, on the same commit: `tools/heavy.ps1 -Minutes 0`, the project of 500 conversations. The machine is never quite free, so times are left out and a difference under a fifth means nothing. Graphics and text in Blood beside the C they replace, picture by picture: `gaps/ui-native.md`.
 
 | Train | Size, MB | At rest, % of a core: conversation open, after the answer | A long answer streaming, % of a core | Memory with the heavy conversation, MB private (in RAM) | Handles then |
 | --- | --- | --- | --- | --- | --- |
