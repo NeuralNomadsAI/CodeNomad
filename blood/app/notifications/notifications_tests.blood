@@ -114,3 +114,14 @@ test "three bubbles at most, fifty kept, and reading empties the count" {
     update(mut s, cx, .MarkAll, mut fx)
     assert unread(s) == 0
 }
+
+test "a newer release is told once, after the settings say where" {
+    let s = State {}
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx, .Offer { version: "9.9.9", url: "https://example.invalid/r" }, mut fx)
+    assert s.history.is_empty()
+    event(mut s, cx, .Prefs, mut fx)
+    update(mut s, cx, .Offer { version: "9.9.9", url: "https://example.invalid/r" }, mut fx)
+    assert s.history.len() == 1 && s.history[0].link == "https://example.invalid/r"
+}

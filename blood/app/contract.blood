@@ -275,6 +275,8 @@ pub enum Act {
     // From the areas of the shell only.
     /// A notification of the system; a click on it comes back with `id`.
     Toast { id: u64, title: str, body: str }
+    /// A newer release is offered: the notices say so.
+    Offer { version: str, url: str }
     /// From the `direct` area only: a message waits in a thread.
     Alert { thread: str, title: str }
     /// Brings the Direct window forward on a thread.

@@ -286,7 +286,11 @@ fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Ms
             a.preview = appearance
             restyle(mut a)
         }
-        .SetRelease { release } => a.cx.release = move release
+        .SetRelease { release } => {
+            if !release.version.is_empty() { cmds.send(.In { tab: 0, msg: .Notifications { msg: .Offer { version: release.version.clone(), url: release.url.clone() } } }) }
+            a.cx.release = move release
+        }
+        .Offer { version, url } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Offer { version, url } } })
         .Restart { prepared } => {
             a.install = .Some(move prepared)
             cmds.quit()

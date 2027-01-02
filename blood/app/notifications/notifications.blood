@@ -63,6 +63,8 @@ pub struct Record {
     at: u64
     read: bool = false
     spot: Option<Spot> = .None
+    /// The release page an update notice offers.
+    link: str = ""
 }
 
 pub struct State {
@@ -81,6 +83,9 @@ pub struct State {
     /// The pointer or the keyboard is on a bubble: none leaves.
     held: bool = false
     told: Vec<str> = []
+    /// The newer release, as (version, page), and the version already announced.
+    offer: Option<(str, str)> = .None
+    announced: str = ""
     /// The system notifications sent, and where a click on each leads.
     sent: Vec<(u64, Option<Spot>)> = []
 }
@@ -93,6 +98,9 @@ pub enum Msg {
     Post { category: Category, variant: Variant, title: str, body: str, lasts_ms: i64 }
     Gone { id: u64 }
     Expired { id: u64 }
+    /// A newer release is offered.
+    Offer { version: str, url: str }
+    Link { url: str }
     Hold { held: bool }
     /// t: the bell, under which the list opens.
     Open { at: Option<ui.Id> = .None }
@@ -134,6 +142,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Expired { id } => if s.held { fx.after(HELD_MS, .Expired { id }) } else { s.toasts.retain { r => r.id != id } }
         .Hold { held } => s.held = held
+        .Offer { version, url } => {
+            s.offer = .Some((version, url))
+            offered(mut s, cx, mut fx)
+        }
+        .Link { url } => fx.act(.OpenUrl { url })
         // Under the bell, a click elsewhere closes it; from the menu of a narrow window it floats.
         .Open { at } => fx.popup("history", if at is .Some(id) { .At { id } } else { .Float })
         .Close => fx.act(.ClosePopup)
@@ -163,13 +176,23 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
     }
 }
 
-priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, title: str, body: str, lasts_ms: i64, spot: Option<Spot>, seen: bool, mut fx: cn.app.Fx<Msg, Job>) {
+/// Each newer release is told once, when the settings say where.
+priv fn offered(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.confirmed { return }
+    let .Some((version, url)) = s.offer.clone() else { return }
+    if s.announced == version { return }
+    s.announced = version.clone()
+    let body = cx.theme.fill("releases.devUpdateAvailable.message", [("version", version)])
+    post(mut s, cx, .Updates, .Info, cx.theme.tr("releases.devUpdateAvailable.title").to_owned(), body, 12_000, .None, false, mut fx, url)
+}
+
+priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, title: str, body: str, lasts_ms: i64, spot: Option<Spot>, seen: bool, mut fx: cn.app.Fx<Msg, Job>, link: str = "") {
     let text = body.trim()
     if text.is_empty() { return }
     let to = route(cx.prefs, category)
     s.next += 1
     let id = s.next
-    let record = Record { id, variant, title: title.trim().clone(), body: text.clone(), at: cx.now, read: seen, spot: spot.clone() }
+    let record = Record { id, variant, title: title.trim().clone(), body: text.clone(), at: cx.now, read: seen, spot: spot.clone(), link: link.clone() }
     if to.system && may_interrupt(cx) { system(mut s, id, spot, record.title.clone(), record.body.clone(), mut fx) }
     // What failed is always shown and kept, wherever its kind is sent.
     if to.history || variant == .Error {
@@ -194,6 +217,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
     match e {
         .Prefs => {
             s.confirmed = true
+            offered(mut s, cx, mut fx)
             pump(mut s, cx, mut fx)
         }
         // What was heard may have changed unheard.
@@ -261,6 +285,7 @@ priv fn card(cx: cn.app.Cx, mut v: ui.View<Msg>, r: Record, when: str, move clos
         v.col("text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             if !r.title.is_empty() { v.text_box("title", r.title, .Fill, .Hug, title) }
             v.text_box("body", r.body, .Fill, .Hug, body)
+            if !r.link.is_empty() { cn.app.status.button(cx, mut v, "get", cx.theme.tr("releases.devUpdateAvailable.action"), true, .Link { url: r.link.clone() }) }
             if !when.is_empty() { v.text("when", when, muted) }
         }
         cn.theme.icon_button(mut v, cx.theme, "close", cx.theme.tr("toastHistory.deleteItem"), .CloseX, cn.theme.IconButtonLook {}, move close)

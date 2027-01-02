@@ -251,6 +251,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 }
             }
             s.meta = meta
+            // Only this window's server says what this application can take.
+            if s.at is .None && s.meta.update is .Some(o) { fx.act(.Offer { version: o.version.clone(), url: o.url.clone() }) }
             s.clone.last_parent = last_clone_parent
             s.now = now
             s.loading = false
