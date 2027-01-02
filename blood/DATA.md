@@ -39,6 +39,8 @@ The system's notifications are left to the other application too: the Blood wind
 Missions are seen and used from both: a companion passes each request on to the server `runtime.json` names, signed in with the token written there, and
 gives its own windows the events that come back (`server/missions/beside.blood`). It opens nothing there: a project not open in the other application says so.
 While that one is closed, its Missions are shown from a copy of its record and cannot be changed (`server/missions/closed.blood`).
+With `CODENOMAD_MISSIONS_ALONE=1`, off by default, this server instead runs them in place: it writes that folder's `missions.sqlite` and nothing else there, obeys its
+`missions.off`, and lets go as soon as a server holds its `server.lock`, which the Rust one takes before it opens its Missions.
 
 Alone, Blood also restarts the conversations that one left waiting for a quota. What it then saves stays in its own folder: the memory and the Direct messages
 of that time are not in the Rust application when it comes back.

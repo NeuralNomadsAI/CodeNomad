@@ -5,6 +5,14 @@ namespace cn.server.missions
 /// Whether the other CodeNomad has Missions.
 fn left_closed(app: cn.server.App) -> bool needs { std.sys.Fs } { !app.launch.other.is_empty() && app.launch.other != app.launch.data && present(app.launch.other) }
 
+/// Whether this server runs them. Off until it may write in the other CodeNomad's folder: only in its `missions.sqlite`.
+fn runs_closed(app: cn.server.App) -> bool needs { std.sys.Fs } {
+    variable(app, "CODENOMAD_MISSIONS_ALONE") == .Some("1") && !app.companion() && !present(app.missions.missions.data) && left_closed(app)
+}
+
+/// The Missions this server runs.
+pub fn in_charge(app: cn.server.App) -> view Missions needs { std.sys.Fs } { if runs_closed(app) { app.missions.lent } else { app.missions.missions } }
+
 /// In place of `route`.
 fn show_closed(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     for (method, pattern, name, _) in routes() {

@@ -91,7 +91,7 @@ layer Turns(app: cn.server.App): cn.server.provider_usage.recovery.Turns needs {
             .Err(_) => .None,
         }
     }
-    fn drives(session: str) -> Option<bool> { app.missions.missions.drives(session) }
+    fn drives(session: str) -> Option<bool> { cn.server.missions.in_charge(app).drives(session) }
     fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool {
         let sent = provide { cn.server.direct.Host.Served(app) } {
             try cn.server.direct.send_guarded(cn.server.direct.SERVER, endpoint, session, "POST", "synthetic", payload.encode(), false) { =>

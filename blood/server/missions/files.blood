@@ -13,6 +13,17 @@ pub fn present(data: str) -> bool needs { std.sys.Fs } { there(std.path.join(dat
 
 pub fn switched_on(data: str) -> bool needs { std.sys.Fs } { !there(std.path.join(data, OFF)) }
 
+/// Whether a server runs on this folder. It holds this file from before it opens its Missions until it ends, and tries again
+/// when it finds it held for an instant, as its windows look the same way.
+fn has_server(data: str) -> bool needs { std.sys.Fs } {
+    let lock = std.path.join(data, "server.lock")
+    if !there(lock) { return false }
+    match move try cn.server.fs_util.try_lock_file(lock) {
+        .Ok(free) => if move free is .Some(l) { l.release(); false } else { true }
+        .Err(_) => true
+    }
+}
+
 pub fn switch_on(data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.remove(std.path.join(data, OFF)) catch {
         std.sys.IoError { kind, path } => if kind != .NotFound { fail std.sys.IoError { kind, path: path.clone() } }

@@ -31,3 +31,47 @@ test "the Missions of a closed CodeNomad are seen from a copy, as it last left t
         assert !present(data)
     }
 }
+
+test "allowed to, this server runs the Missions of a closed CodeNomad in their place, and gives them back when it returns" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { own, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let m = Missions.new(own.data, "", false, true)
+        defer m.close()
+        let id = working(m, cell)?
+        let e = Engine.new()
+        let lock = std.path.join(m.data, "server.lock")
+        let back = cn.server.fs_util.lock_file(lock)?
+        tick(mut e, m, cell)
+        let refused = tool(m, SESSION, "read", "null")
+        let ready = try m.ready()
+        // Nothing is written in its record meanwhile.
+        m.give_back()
+        let before = files_state(m.data)
+        tick(mut e, m, cell)
+        let (sent, after) = (sends(cell), files_state(m.data))
+        back.release()
+        assert sent == 0 && refused.1 && ready is .Err(_) && after == before
+
+        // A window of it only looked whether a server runs.
+        m.open()?
+        tick(mut e, m, cell)
+        assert sends(cell) == 1 && state_of(m, id)? == "running"
+    } }? }
+}
+
+test "without that permission, and beside its own Missions, this server leaves those of the other alone" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("lent")?
+        defer dir.close_quiet()
+        let (data, other) = (std.path.join(dir.path(), "blood"), std.path.join(dir.path(), "rust"))
+        for folder in [data.clone(), other.clone()] { std.sys.Fs.make_dir_all(folder)? }
+        add_to(other, "Theirs")?
+        let plain = cn.server.App.new(.{ data: data.clone(), other: other.clone() })
+        defer plain.close()
+        assert !runs_closed(plain) && in_charge(plain).data == data
+        let app = cn.server.App.new(.{ data: data.clone(), other: other.clone(), env: [("CODENOMAD_MISSIONS_ALONE", "1")] })
+        defer app.close()
+        assert runs_closed(app) && in_charge(app).data == other
+        add_to(data, "Mine")?
+        assert !runs_closed(app) && in_charge(app).data == data
+    }
+}

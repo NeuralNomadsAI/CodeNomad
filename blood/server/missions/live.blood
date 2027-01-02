@@ -12,17 +12,21 @@ pub struct Area {
     /// Those of the other CodeNomad while it is closed, and which state of its files they were copied from.
     closed: Missions
     copied: std.sync.Mutex<str>
+    /// The same, run from their own folder (`runs_closed`).
+    lent: Missions
 }
 
 pub fn Area.new(launch: cn.server.Launch) -> Area {
     Area { missions: Missions.new(launch.data, launch.scope()), links: cn.server.tool_link.Links.new(), proven: std.sync.Mutex.new(cn.server.sessions.history.Bindings.new()), entry: std.sync.Mutex.new(Entry {})
-        closed: Missions.new(std.path.join(launch.data, "missions-other"), launch.scope(), true), copied: std.sync.Mutex.new("") }
+        closed: Missions.new(std.path.join(launch.data, "missions-other"), launch.scope(), true), copied: std.sync.Mutex.new("")
+        lent: Missions.new(launch.other, launch.scope(), false, true) }
 }
 
 pub fn Area.close(move a: Area) needs { cn.sqlite.Sqlite } {
-    let Area { missions, links, proven, entry, closed, copied } = move a
+    let Area { missions, links, proven, entry, closed, copied, lent } = move a
     missions.close()
     closed.close()
+    lent.close()
     let _ = copied.into_inner()
     links.close()
     let _ = proven.into_inner()
@@ -34,7 +38,7 @@ pub fn run(app: cn.server.App) needs { cn.server.Machine } {
     app.missions.links.replace(items(all_tools()))
     scope {
         let linked = fork { provide { Tools(app) } { app.missions.links.run(app) } }
-        provide { Host.Served(app), cn.server.direct.Host.Served(app), Installed.Served(app) } { app.missions.missions.run() }
+        provide { Host.Served(app), cn.server.direct.Host.Served(app), Installed.Served(app) } { in_charge(app).run() }
         app.missions.links.stop()
         linked.join_ok()
     }
@@ -42,8 +46,8 @@ pub fn run(app: cn.server.App) needs { cn.server.Machine } {
 
 pub fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     if app.companion() { return pass_on(app, mut ex)? }
-    if !present(app.missions.missions.data) && left_closed(app) { return show_closed(app, mut ex)? }
-    provide { Host.Served(app), cn.server.direct.Host.Served(app) } { route(app.missions.missions, mut ex)? }
+    if !runs_closed(app) && !present(app.missions.missions.data) && left_closed(app) { return show_closed(app, mut ex)? }
+    provide { Host.Served(app), cn.server.direct.Host.Served(app) } { route(in_charge(app), mut ex)? }
 }
 
 /// The MCP server of the agents. A call given up by OpenCode still finishes: its change is whole.
@@ -51,7 +55,7 @@ layer Tools(app: cn.server.App): cn.server.tool_link.Served needs { cn.server.Ma
     fn name() -> str { "missions" }
     fn at_once() -> u64 { 1 }
     fn call(params: std.json.Value, cancel: std.tasks.CancelSource) -> std.json.Value {
-        provide { Host.Served(app), cn.server.direct.Host.Served(app) } { app.missions.missions.answer(cn.server.tool_link.caller(params), params) }
+        provide { Host.Served(app), cn.server.direct.Host.Served(app) } { in_charge(app).answer(cn.server.tool_link.caller(params), params) }
     }
 }
 
@@ -80,7 +84,7 @@ pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     fn open_project(directory: str) -> Option<str> { cn.server.workspaces.open(app, directory) }
     fn link(folders: Vec<str>) {
         // A conversation at work is only looked for while the Missions run.
-        app.tools.for_missions(switched_on(app.missions.missions.data))
+        app.tools.for_missions(in_charge(app).runs())
         app.missions.links.keep(folders)
     }
     fn linked(folder: str) -> bool { app.missions.links.listed(folder) == .Some(true) }

@@ -1,3 +1,4 @@
 - Trying the Blood server takes no Mission of the installed application: `CODENOMAD_MISSIONS_ENGINE=server` turns the engine on. That test of the environment goes away (`Installed.takes`) when this server replaces the Rust one.
 - Time zones are known since 1970 (IANA 2026f): an earlier date takes the offset of 1970.
-- Before the engine can be on by itself: one record for both applications, or a handover of missions.sqlite that the Rust one honours. Its copy would otherwise launch the same schedules and drive the same conversations once the Rust application is open again.
+- While the Rust application is closed, its Missions are only shown: running them in its folder is ready (`CODENOMAD_MISSIONS_ALONE=1`, proven by `companion.ps1 -Handover`) and waits for a decision, as it writes there.
+- With it, a Rust server started without `--desktop-daemon` holds no `server.lock`: it is not seen, and both would work on the record. Missions cannot be switched on or off from here.

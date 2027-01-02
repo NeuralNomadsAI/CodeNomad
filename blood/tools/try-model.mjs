@@ -110,7 +110,8 @@ function coordinate(ask, all) {
   const execute = tools.find((f) => f?.name === "execute")
   const worker = tools.find((f) => /^(subagent|task)$/.test(f?.name))
   if (!execute || !worker) return null
-  const messages = ask.messages
+  // OpenCode says between two calls that tools came or went: that is no prompt.
+  const messages = ask.messages.filter((m) => m.role !== "user" || !textOf(m).trimStart().startsWith("<system-update>"))
   const called = new Map(messages.flatMap((m) => (m.tool_calls ?? []).map((c) => [c.id, c.function])))
   const results = []
   for (let i = messages.length - 1; i >= 0 && messages[i].role === "tool"; i--) results.unshift(messages[i])
@@ -134,8 +135,8 @@ function coordinate(ask, all) {
       ...(known.model && step.model && { model: `${step.model.providerID}/${step.model.id}` }),
     } })) : null
   }
-  // Several workers may end at once: read every notice since the model last spoke.
-  const notices = messages.slice(messages.findLastIndex((m) => m.role !== "user") + 1).map(textOf).join("\n")
+  // Every notice of the conversation: several workers may end at once, or while no server gave the tools to report them.
+  const notices = messages.filter((m) => m.role === "user").map(textOf).join("\n")
   return run(advance((notices.match(/ses_\w+/g) ?? []).map((session) => ({ session, summary: "The step is done." })), roles, objectiveHas(all, "loop")))
 }
 

@@ -38,6 +38,7 @@ pub fn Missions.answer(m: Missions, session: str, params: std.json.Value) -> std
 
 priv fn Missions.tool(m: Missions, session: str, params: std.json.Value) -> std.json.Value
     needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } fails { cn.missions.Error } {
+    if m.is_theirs() { fail waits(BACK) }
     if !switched_on(m.data) { fail waits("Missions are switched off") }
     if session.is_empty() { fail waits("OpenCode did not say which conversation calls") }
     let input = look(params, "arguments")

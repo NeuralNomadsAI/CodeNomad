@@ -74,7 +74,9 @@ priv fn Missions.drive(m: Missions)
                 .Err(w) => clearing.held(w.message(), "The plugin of an older CodeNomad stays in OpenCode")
             }
         }
-        if !m.is_open() && present(m.data) && !opening.waits() {
+        let theirs = m.is_theirs()
+        if theirs && m.is_open() { m.give_back(); Host.link([]) }
+        if !theirs && !m.is_open() && present(m.data) && !opening.waits() {
             match try m.open() {
                 .Ok(_) => { opening = Retry {} }
                 .Err(e) => {
@@ -85,7 +87,7 @@ priv fn Missions.drive(m: Missions)
         }
         if m.is_open() {
             if switched_on(m.data) {
-                if !late.waits() && !there(std.path.join(m.data, DONE)) {
+                if !m.lent && !late.waits() && !there(std.path.join(m.data, DONE)) {
                     if at is .Some(at) { m.take_late(at) catch { w => late.held(w.message(), "The Missions of CodeNomad 1.x wait") } }
                 }
                 engine.tick(m)
@@ -113,7 +115,7 @@ priv fn Missions.launches(m: Missions, busy: std.sync.Mutex<Set<i64>>)
     needs { Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
     let failed = ""
     loop {
-        if m.is_open() && switched_on(m.data) {
+        if m.is_open() && m.runs() {
             // A rule that was not consumed is due again after a restart.
             let due = m.with({ s => s.due(now_ms())? }) catch {
                 w => {
@@ -137,7 +139,7 @@ fn Missions.launch_from(m: Missions, mission: cn.missions.Mission, rule: cn.miss
     needs { Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
     let look = look_at_conditions(mission, rule)
     // Switched off meanwhile: it stays due.
-    if !switched_on(m.data) { return }
+    if !m.runs() { return }
     m.with({ s =>
         // Another one of these tasks can have consumed this date after it was read here.
         let now = s.calendar(mission.id)?.find({ line => line.id == rule.id })

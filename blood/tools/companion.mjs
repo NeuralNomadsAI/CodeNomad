@@ -2,12 +2,14 @@
 // every command it runs of it, goes through here and is written down. First as a companion, whose window closes while
 // everything works; then without the option, to show that the same look does find what a companion must not do, and killed.
 // With CN_ALONE instead: the other CodeNomad goes away while Blood works beside it, and Blood does its work in place.
+// With CN_HANDOVER instead: a real Rust server is killed while its Missions work, Blood goes on with them in its folder, and it comes back in the middle of a step.
 import { execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 async function until(what, look, seconds = 120) {
@@ -97,18 +99,19 @@ async function publish() {
   fs.writeFileSync(usual, JSON.stringify({ version: 1, pid: process.pid, startId: "trial", url: `http://127.0.0.1:${door.address().port}`, attachToken: "trial", cookieName: r.headers.getSetCookie()[0].split("=")[0] }))
 }
 const bloodFolder = path.join(process.env.USERPROFILE, ".config", "codenomad-blood")
-async function blood(companion) {
-  const args = ["serve", ...(companion ? ["--companion"] : []), "--desktop-daemon", "--unrestricted-root", "--https", "true", "--http", "true", "--http-port", "0", "--https-port", "0", "--opencode", command]
+// `try.ps1` turns on the engine of the Missions, which the application does not.
+const blood = (companion, env) => daemon(process.env.CN_BLOOD, bloodFolder, `blood-${companion}`, ["--opencode", command, ...(companion ? ["--companion"] : [])], { CODENOMAD_MISSIONS_ENGINE: "", ...env })
+async function daemon(exe, folder, name, options, env) {
+  const args = ["serve", ...options, "--desktop-daemon", "--unrestricted-root", "--https", "true", "--http", "true", "--http-port", "0", "--https-port", "0"]
   // A window of the application: it holds this file until it closes.
-  const held = path.join(root, `window-${companion}.lock`)
+  const held = path.join(root, `window-${name}.lock`)
   const window = spawn("pwsh.exe", ["-NoProfile", "-Command", `$f=[IO.File]::Open('${held}','OpenOrCreate','ReadWrite','None');'held';Start-Sleep 3600`], { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] })
   await new Promise((done) => window.stdout.once("data", done))
-  const child = spawn(process.env.CN_BLOOD, args, { cwd: root, windowsHide: true, stdio: ["ignore", fs.openSync(path.join(root, `blood-${companion}.log`), "w"), fs.openSync(path.join(root, `blood-${companion}.err`), "w")],
-    // `try.ps1` turns on the engine of the Missions, which the application does not.
-    env: { ...process.env, CODENOMAD_MISSIONS_ENGINE: "", CODENOMAD_WINDOW_LOCK: held, CNRS_FIXTURE_NO_USER_PATH: "1", CODENOMAD_PROFILE_CONFIG_IDENTITY: path.join(bloodFolder, "config.yaml").toLowerCase() } })
-  const record = await until("the Blood server", () => {
-    if (child.exitCode !== null) throw new Error(`Blood stopped: ${fs.readFileSync(path.join(root, `blood-${companion}.err`), "utf8").slice(-800)}`)
-    try { const r = JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")); return r.pid === child.pid && r } catch {}
+  const child = spawn(exe, args, { cwd: root, windowsHide: true, stdio: ["ignore", fs.openSync(path.join(root, `${name}.log`), "w"), fs.openSync(path.join(root, `${name}.err`), "w")],
+    env: { ...process.env, CODENOMAD_WINDOW_LOCK: held, CNRS_FIXTURE_NO_USER_PATH: "1", CODENOMAD_PROFILE_CONFIG_IDENTITY: path.join(folder, "config.yaml").toLowerCase(), ...env } })
+  const record = await until(`the server ${name}`, () => {
+    if (child.exitCode !== null) throw new Error(`${name} stopped: ${fs.readFileSync(path.join(root, `${name}.err`), "utf8").slice(-800)}`)
+    try { const r = JSON.parse(fs.readFileSync(path.join(folder, "runtime.json"), "utf8")); return r.pid === child.pid && r } catch {}
   })
   const base = (record.url ?? record.baseUrl ?? `http://127.0.0.1:${record.httpPort ?? record.port}`).replace(/\/$/, "")
   const call = await client(base, { path: "/api/auth/token", body: { token: record.attachToken } })
@@ -296,7 +299,91 @@ async function alone(server) {
   await pause(5000)
 }
 
+// The model of the trial runs a Mission of three steps in subagents, 40 s each for a "slow" one.
+async function handover() {
+  const folder = path.dirname(usual), other = (name) => daemon(process.env.CN_RUST, folder, name, [], { CODENOMAD_MISSIONS_ENGINE: "server" })
+  // The trial's own server took the Missions of this OpenCode: it leaves them to the one of the usual folder.
+  execFileSync("pwsh.exe", ["-NoProfile", "-Command", `Get-NetTCPConnection -State Listen -LocalPort ${new URL(rust).port} | % { Stop-Process -Id $_.OwningProcess -Force }`], { windowsHide: true })
+  await pause(1000)
+  for (const name of fs.readdirSync(path.join(root, "server"))) if (name.startsWith("missions.sqlite")) fs.rmSync(path.join(root, "server", name))
+  const sql = (text, ...values) => { const db = new DatabaseSync(path.join(folder, "missions.sqlite"), { readOnly: true, timeout: 5000 }); try { return db.prepare(text).all(...values) } finally { db.close() } }
+  const model = { profiles: { coordinator: { model: { providerID: "trial", id: "trial" } } } }
+  const open = async (s) => (await s.call("POST", "api/workspaces", { path: repository })).value.id
+  const start = async (s, tab, title) => {
+    const made = await until(`Mission ${title}`, async () => { const r = await s.call("POST", `api/workspaces/${tab}/missions/v3`, { title, objective: "A slow mission", ...model, start: true, requestId: title.replaceAll(" ", "-") }); last = r; return r.status < 300 && r }, 90).catch((e) => { throw new Error(`${e.message}: ${last?.status} ${last?.text.slice(0, 300)}`) })
+    return sql("SELECT id FROM mission WHERE title = ?", title)[0].id
+  }
+  let last
+  const works = (id) => until("a step at work", () => sql("SELECT 1 FROM attempt a JOIN pass p ON p.id = a.pass WHERE p.mission = ? AND a.ended IS NULL AND a.session IS NOT NULL", id).length, 120)
+  const ends = (id) => until("the end of a Mission", () => sql("SELECT outcome FROM pass WHERE mission = ? AND ended IS NOT NULL", id)[0]?.outcome, 300)
+  const launches = () => sql("SELECT p.started, p.outcome FROM pass p JOIN mission m ON m.id = p.mission WHERE m.title = 'Calendar' ORDER BY p.started")
+
+  let r = await other("rust-1")
+  const there = await open(r)
+  // Refused until it has taken those of the plugin.
+  await until("the Missions of Rust", async () => (await r.call("GET", `api/workspaces/${there}/missions/v3/summaries`)).status === 200, 90)
+  const made = await r.call("POST", `api/workspaces/${there}/missions/calendars`, { paused: false, configuration: { title: "Calendar", objective: "A quick mission", ...model, schedules: [{ id: "often", enabled: true, name: "Often", kind: "mission", trigger: { type: "every", every: "45 seconds" } }] } })
+  if (made.status >= 300) throw new Error(`the calendar: ${made.status} ${made.text.slice(0, 300)}`)
+  await until("a launch by Rust before", () => launches().some((p) => p.outcome === "completed"), 120)
+  const first = await start(r, there, "Left by Rust")
+  await works(first)
+  const b = await blood(false, { CODENOMAD_MISSIONS_ALONE: "1" }), tab = await open(b), log = () => fs.readFileSync(path.join(bloodFolder, "logs", "server.log"), "utf8")
+  const pid = JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")).pid
+  const steps = () => sql("SELECT a.step FROM attempt a JOIN pass p ON p.id = a.pass WHERE p.mission = ? AND a.ended IS NOT NULL", first).length
+  const before = steps()
+  r.child.kill("SIGKILL"); r.window.kill()
+  const killed = Date.now()
+  await pause(1000)
+  const skip = /(^|[\\/])(logs|\.git)[\\/]|\.lock$|missions\.sqlite/, left = files(folder, skip)
+  await until("the change", () => log().includes("takes over"), 120)
+  const alone = Date.now()
+  verdict(before < 3 && await ends(first) === "completed", "a Mission that Rust left in the middle of a step is finished by Blood", `${before} of 3 steps before; ${Math.round((Date.now() - killed) / 1000)} s after`)
+  const second = await start(b, tab, "From Blood")
+  await works(second)
+  await until("a launch while alone", () => launches().some((p) => p.started > alone && p.outcome === "completed"), 120)
+  const now = files(folder, skip), changed = [...new Set([...Object.keys(left), ...Object.keys(now)])].filter((k) => left[k] !== now[k])
+  verdict(!changed.length, "nothing else changed in Rust's folder", changed.join(", ") || `${Object.keys(now).length} files`)
+  const middle = sql("SELECT 1 FROM pass WHERE mission = ? AND ended IS NULL", second).length === 1
+  r = await other("rust-2")
+  const back = Date.now(), home = await open(r)
+  await until("a companion again", () => { try { return JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")).pid !== pid } catch {} }, 60)
+  console.log(`     a companion ${Math.round((Date.now() - back) / 1000)} s after Rust answers`)
+  verdict(middle && await ends(second) === "completed", "a Mission that Blood left in the middle of a step is finished by Rust")
+  await until("a launch by Rust", () => launches().some((p) => p.started > back + 10_000 && p.outcome === "completed"), 120)
+  const calendar = sql("SELECT id FROM mission WHERE title = 'Calendar'")[0].id, { due } = sql("SELECT due FROM rule")[0]
+  const off = await r.call("PATCH", `api/workspaces/${home}/missions/v3/${calendar}`, { scheduleEnabled: false })
+  await until("the last launch", () => !sql("SELECT 1 FROM pass WHERE ended IS NULL").length, 120)
+  // Blood started again: a window signs in with the token it leaves, and opens its project again.
+  const call = await client(b.base, { path: "/api/auth/token", body: { token: JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")).attachToken } })
+  const [mine, theirs] = [await call("GET", `api/workspaces/${await open({ call })}/missions/v3/summaries`), await r.call("GET", `api/workspaces/${home}/missions/v3/summaries`)]
+  verdict(off.status < 300 && mine.status === 200 && mine.text === theirs.text, "both show the same Missions", `${off.status} ${mine.status} ${theirs.status}`)
+
+  // What OpenCode holds, against the record.
+  const turns = sql("SELECT message, session, sent FROM turn"), problems = []
+  for (const session of new Set(turns.map((t) => t.session))) {
+    const got = (await openCode(`/api/session/${session}/message?limit=200`)).filter((m) => m.metadata?.missionID).map((m) => m.id), wanted = turns.filter((t) => t.session === session).map((t) => t.message)
+    if (got.length !== new Set(got).size || got.length !== wanted.length || wanted.some((id) => !got.includes(id))) problems.push(`${session}: ${got} for ${wanted}`)
+    const workers = (await openCode(`/api/session?parentID=${session}&limit=200`)).length, attempts = sql("SELECT a.id FROM attempt a WHERE a.pass IN (SELECT pass FROM turn WHERE session = ?)", session).length
+    if (workers !== attempts) problems.push(`${session}: ${workers} subagents for ${attempts} steps`)
+  }
+  verdict(!problems.length && turns.length > 6 && turns.every((t) => t.sent), "each turn and each step is in OpenCode once", problems.join("; ") || `${turns.length} turns`)
+  const again = sql("SELECT pass, step FROM attempt WHERE number > 1")
+  verdict(!again.length, "no step was done again", JSON.stringify(again))
+  // Its times are 45 s apart from the first. One that passed while nobody served is launched late, once.
+  const all = launches(), times = all.map((p) => Math.ceil((due - p.started) / 45_000))
+  const by = [all.filter((p) => p.started < killed), all.filter((p) => p.started >= alone && p.started < back), all.filter((p) => p.started >= back)].map((l) => l.length)
+  verdict(by.every(Boolean) && new Set(times).size === times.length && all.every((p) => p.outcome === "completed"), "the calendar launches under Rust, then Blood, then Rust, never twice", `${by}; times ${times.map((t) => times[0] - t)}`)
+  for (const line of log().split("\n").filter((l) => /WARN|ERROR/.test(l) && /ission/.test(l)).slice(-8)) console.log(`     ${line.trim().slice(0, 220)}`)
+  b.window.kill(); r.window.kill(); r.child.kill()
+  await pause(5000)
+}
+
 try {
+  if (process.env.CN_HANDOVER) {
+    await handover()
+    console.log(failed ? `${failed} failed` : "passed")
+    process.exit(failed ? 1 : 0)
+  }
   const server = await client(rust, { path: "/api/auth/login", body: { username: "codenomad", password: trial.password } })
   await server("PATCH", "api/storage/config/server", { memoryEnabled: true, environmentVariables: { CN_PROOF: "rust" } })
   const note = path.join(root, "server", "memory", "global")

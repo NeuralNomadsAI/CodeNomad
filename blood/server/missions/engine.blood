@@ -37,7 +37,7 @@ pub fn Engine.tick(mut e: Engine, m: Missions)
     }
     e.waiting.retain({ id, _ => running.any({ run => run.mission == id }) })
     for run in running {
-        if Host.stopping() || !switched_on(m.data) { return }
+        if Host.stopping() || !m.runs() { return }
         let last = e.waiting.lookup(run.mission)
         if last is .Some(h) { if std.sys.Clock.now() < h.until { continue } }
         try {
@@ -137,7 +137,8 @@ priv fn Engine.tools_ready(mut e: Engine, at: u64, session: str) -> bool
 
 /// The turn is saved: after a lost answer or a restart, it is sent again under the same ID, which OpenCode accepts once.
 priv fn Engine.deliver(e: Engine, m: Missions, at: u64, run: cn.missions.Running, turn: cn.missions.Turn)
-    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.missions.Error } {
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.missions.Error } {
+    if !m.runs() { return }
     if e.homes.lookup(turn.session) is .Some(home) { open_project(m, run.mission, .Some(home.clone()))? }
     let body = std.json.encode(object([
         ("id", text(turn.message)), ("text", text(turn.text)), ("delivery", text("queue")),

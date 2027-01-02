@@ -59,6 +59,8 @@ pub shareable service Host {
     fn info(text: str);
 }
 
+priv const BACK: str = "The other CodeNomad is open again and runs these Missions"
+
 /// Why a step of the engine waits for the next try.
 fn waits(why: str) -> cn.missions.Error { .Conflict { why: why.clone() } }
 
@@ -67,6 +69,8 @@ pub struct Missions {
     pub data: str
     /// These are another CodeNomad's, shown from a copy of its record (`closed.blood`).
     pub copied: bool
+    /// These are another CodeNomad's, run from its own folder while it is closed (`lent`).
+    pub lent: bool
     /// The folder every project must be in, empty for none.
     priv scope: str
     /// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
@@ -83,17 +87,17 @@ pub struct Missions {
     controls: std.sync.Semaphore
 }
 
-pub fn Missions.new(data: str, scope: str, copied: bool = false) -> Missions {
+pub fn Missions.new(data: str, scope: str, copied: bool = false, lent: bool = false) -> Missions {
     let projects: Vec<Known> = []
     Missions {
-        data: data.clone(), copied, scope: scope.clone(), record: std.sync.Mutex.new(Option<cn.missions.Store>.None),
+        data: data.clone(), copied, lent, scope: scope.clone(), record: std.sync.Mutex.new(Option<cn.missions.Store>.None),
         turn: std.sync.Semaphore.new(1), opened: std.sync.Atomic.new(false), held: std.sync.Mutex.new(""), projects: std.sync.Mutex.new(move projects), receipts: std.sync.Mutex.new(Receipts {}),
         reads: std.sync.Semaphore.new(1), controls: std.sync.Semaphore.new(1),
     }
 }
 
 pub fn Missions.close(move m: Missions) needs { cn.sqlite.Sqlite } {
-    let Missions { data: _, copied: _, scope: _, turn: _, opened: _, record, held, projects, receipts, reads: _, controls: _ } = move m
+    let Missions { data: _, copied: _, lent: _, scope: _, turn: _, opened: _, record, held, projects, receipts, reads: _, controls: _ } = move m
     let _ = held.into_inner()
     let _ = projects.into_inner()
     let _ = receipts.into_inner()
@@ -123,7 +127,20 @@ fn Missions.take_up(m: Missions, whole: bool) needs { cn.sqlite.Sqlite } fails {
     m.open()?
 }
 
+/// Closes the record for the CodeNomad it belongs to, which is back.
+fn Missions.give_back(m: Missions) needs { cn.sqlite.Sqlite } {
+    m.lay_down()
+    m.turn.release(1)
+    m.hold(BACK)
+}
+
 fn Missions.is_open(m: Missions) -> bool { m.opened.load(.Acquire) }
+
+/// Whether the CodeNomad these Missions belong to is back.
+fn Missions.is_theirs(m: Missions) -> bool needs { std.sys.Fs } { m.lent && has_server(m.data) }
+
+/// Whether this server may launch, send and change now.
+fn Missions.runs(m: Missions) -> bool needs { std.sys.Fs } { switched_on(m.data) && !m.is_theirs() }
 
 priv fn Missions.put_back(m: Missions, move store: cn.missions.Store) needs { cn.sqlite.Sqlite } {
     let before = m.record.with({ mut slot => std.mem.replace(mut slot, Option.Some(move store)) })
@@ -161,8 +178,8 @@ fn Missions.hold(m: Missions, why: str) { m.held.with({ mut held => held = why.c
 
 /// Why this server cannot answer for its Missions, if so. The panel reads again while it gets this.
 fn Missions.ready(m: Missions) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
-    if m.is_open() && switched_on(m.data) { return }
-    let why = if m.is_open() { off_reason(m.data) } else { m.held.with({ mut held => held.clone() }) }
+    if m.is_open() && m.runs() { return }
+    let why = if m.is_theirs() { BACK } else if m.is_open() { off_reason(m.data) } else { m.held.with({ mut held => held.clone() }) }
     if why.is_empty() { why = "Missions are not open yet" }
     // The application words this one itself, since the user can end it.
     fail coded(503, why, if why.ends_with(cn.server.older_install.OLDER_RUNS) { "older-codenomad-running" } else { "" })
