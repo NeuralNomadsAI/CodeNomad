@@ -1,0 +1,252 @@
+/// The user's session bus on Linux, as far as notifications need it: a call and its answer, and the signals that come. Small
+/// messages only, written in the order of x86-64 and ARM64.
+namespace cn.host.dbus
+
+/// More than any message this program asks for; a longer one ends the connection.
+const LONGEST: u64 = 262_144
+/// How long a service may take to answer.
+const ANSWER_MS: i32 = 2000
+
+/// Close it: nothing else does. As made, it is closed.
+pub struct Bus {
+    priv fd: i32 = -1
+    /// What was read and is not a whole message yet.
+    priv read: Vec<u8> = []
+    /// Signals heard while waiting for an answer.
+    priv held: Vec<Heard> = []
+    priv last: u32 = 0
+}
+
+pub struct Heard {
+    /// 2 is an answer, 3 a refusal, 4 a signal.
+    pub kind: u8 = 0
+    /// The call it answers.
+    pub to: u32 = 0
+    pub member: str = ""
+    pub sender: str = ""
+    pub body: Vec<u8> = []
+}
+
+/// The values of a message, in order.
+pub struct Writer { pub bytes: Vec<u8> = [] }
+
+fn Writer.pad(mut w: Writer, to: u64) { while w.bytes.len() % to != 0 { w.bytes.push(0) } }
+pub fn Writer.u32(mut w: Writer, v: u32) {
+    w.pad(4)
+    for i in 0u32..4 { w.bytes.push((v >> (8 * i) & 0xff).to_u8()) }
+}
+pub fn Writer.str(mut w: Writer, s: str) {
+    w.u32(s.len().to_u32())
+    w.bytes.push_bytes(std.bytes.of_str(s))
+    w.bytes.push(0)
+}
+/// The name of a type, one letter here.
+pub fn Writer.kind(mut w: Writer, s: str) {
+    w.bytes.push(s.len().to_u8())
+    w.bytes.push_bytes(std.bytes.of_str(s))
+    w.bytes.push(0)
+}
+/// An array whose items start at a multiple of `each`.
+pub fn Writer.array(mut w: Writer, each: u64, fill: |mut Writer| -> ()) {
+    w.u32(0)
+    let at = w.bytes.len() - 4
+    w.pad(each)
+    let from = w.bytes.len()
+    fill(mut w)
+    let long = (w.bytes.len() - from).to_u32()
+    for i in 0..4 { w.bytes[at + i] = (long >> (8 * i.to_u32()) & 0xff).to_u8() }
+}
+
+/// Reads the values of a message; `.None` once one is missing.
+pub struct Reader { bytes: Vec<u8>, at: u64 = 0 }
+
+pub fn Heard.values(h: Heard) -> Reader { Reader { bytes: h.body.clone() } }
+fn Reader.pad(mut r: Reader, to: u64) { r.at = (r.at + to - 1) / to * to }
+pub fn Reader.u32(mut r: Reader) -> Option<u32> {
+    r.pad(4)
+    if r.at + 4 > r.bytes.len() { return .None }
+    r.at += 4
+    .Some(std.bytes.load_u32_le(r.bytes.view_of(), r.at - 4))
+}
+fn Reader.taken(mut r: Reader, long: u64) -> Option<str> {
+    if r.at + long + 1 > r.bytes.len() { return .None }
+    r.at += long + 1
+    .Some(std.text.from_utf8_lossy(r.bytes[r.at - long - 1..r.at - 1]))
+}
+pub fn Reader.str(mut r: Reader) -> Option<str> { let long = r.u32()?; r.taken(long.to_u64()) }
+fn Reader.kind(mut r: Reader) -> Option<str> {
+    if r.at >= r.bytes.len() { return .None }
+    let long = r.bytes[r.at].to_u64()
+    r.at += 1
+    r.taken(long)
+}
+pub fn Reader.strings(mut r: Reader) -> Option<Vec<str>> {
+    let long = r.u32()?.to_u64()
+    let to = r.at + long
+    let out: Vec<str> = []
+    while r.at < to { out.push(r.str()?) }
+    .Some(out)
+}
+
+const FIELDS: [str; 9] = ["", "o", "s", "s", "s", "u", "s", "s", "g"]
+
+/// A call of `member` on the object `path` of `service`, whose interface has the service's name; `answer` off, none is sent.
+fn call(service: str, path: str, member: str, signature: str, body: Writer, serial: u32, answer: bool) -> Vec<u8> {
+    let w = Writer {}
+    for b in [108u8, 1, if answer { 0 } else { 1 }, 1] { w.bytes.push(b) }
+    w.u32(body.bytes.len().to_u32())
+    w.u32(serial)
+    w.array(8) { mut w =>
+        for (code, value) in [(1u64, path.clone()), (2, service.clone()), (3, member.clone()), (6, service.clone()), (8, signature.clone())] {
+            if value.is_empty() { continue }
+            w.pad(8)
+            w.bytes.push(code.to_u8())
+            w.kind(FIELDS[code])
+            if code == 8 { w.kind(value) } else { w.str(value) }
+        }
+    }
+    w.pad(8)
+    w.bytes.push_bytes(body.bytes.view_of())
+    move w.bytes
+}
+
+/// The length of the message at the start of `read`: `.Some(0)` while it is not known, `.None` when this cannot be one.
+fn length(read: [u8]) -> Option<u64> {
+    if read.len() < 16 { return .Some(0) }
+    if read[0] != 108 { return .None }
+    let all = (16 + std.bytes.load_u32_le(read, 12).to_u64() + 7) / 8 * 8 + std.bytes.load_u32_le(read, 4).to_u64()
+    if all > LONGEST { .None } else { .Some(all) }
+}
+
+/// One whole message. `.None` when it is malformed.
+fn parse(message: [u8]) -> Option<Heard> {
+    let out = Heard { kind: message[1] }
+    let r = Reader { bytes: message.to_vec(), at: 16 }
+    let fields = 16 + std.bytes.load_u32_le(message, 12).to_u64()
+    while r.at < fields {
+        r.pad(8)
+        if r.at >= message.len() { return .None }
+        let code = message[r.at]
+        r.at += 1
+        match r.kind()? {
+            "u" => { let v = r.u32()?; if code == 5 { out.to = v } }
+            "g" => { let _ = r.kind()? }
+            "s" | "o" => {
+                let v = r.str()?
+                if code == 3 { out.member = v } else if code == 7 { out.sender = v }
+            }
+            _ => return .None
+        }
+    }
+    let values = (fields + 7) / 8 * 8
+    if values > message.len() { return .None }
+    out.body = message[values..message.len()].to_vec()
+    .Some(out)
+}
+
+/// The socket an address names: `unix:path=/run/user/1000/bus,guid=...;...`.
+pub fn door(address: str) -> Option<str> {
+    for one in address.split(";") {
+        let rest = one.strip_prefix("unix:") catch { _ => continue }
+        for part in rest.split(",") { if (try part.strip_prefix("path=")) is .Ok(path) { return .Some(path.clone()) } }
+    }
+    .None
+}
+
+/// Sends all of it on a socket that stays open.
+pub fn send_to(raw: i32, bytes: [u8]) -> bool needs { std.os.Libc } {
+    let fd = std.os.from_raw(raw)
+    let sent = (try std.os.send_all(fd, bytes)) is .Ok(_)
+    let _ = std.os.into_raw(move fd)
+    sent
+}
+
+/// Adds to `read` what is there, without waiting. `false` once the other end is gone.
+pub fn take_from(raw: i32, mut read: Vec<u8>) -> bool needs { std.os.Libc } {
+    let room = Vec.zeroed_u8(4096)
+    let fd = std.os.from_raw(raw)
+    let n = std.os.recv(fd, mut room) ?? 0
+    let _ = std.os.into_raw(move fd)
+    read.push_bytes(room[0..n])
+    n > 0
+}
+
+/// Opens the bus behind `door` for this user.
+pub fn Bus.open(door: str, user: u32) -> Option<Bus> needs { std.os.Libc } {
+    if !(std.os.target() is .Linux) { return .None }
+    let fd = std.os.unix_connect(door) catch { _ => return .None }
+    let _ = try std.os.set_nonblocking(fd)
+    let b = Bus { fd: std.os.into_raw(move fd) }
+    let name = ""
+    for c in std.bytes.of_str("$user") { name.push(std.text.fmt_hex_u64(c.to_u64(), 2)) }
+    if b.say(std.bytes.of_str("\0AUTH EXTERNAL $name\r\n")) && b.line().starts_with("OK ") && b.say(std.bytes.of_str("BEGIN\r\n"))
+        && b.ask("org.freedesktop.DBus", "/org/freedesktop/DBus", "Hello", "", Writer {}) is .Some(_) { return .Some(b) }
+    b.close()
+    .None
+}
+
+pub fn Bus.close(mut b: Bus) needs { std.os.Libc } {
+    if b.fd >= 0 { std.os.close_quiet(std.os.from_raw(b.fd)) }
+    b = Bus {}
+}
+
+/// One that is not open yet.
+pub fn Bus.closed() -> Bus { Bus {} }
+
+/// To wait on it with `poll`; -1 once closed.
+pub fn Bus.raw(b: Bus) -> i32 { b.fd }
+
+fn Bus.say(b: Bus, bytes: [u8]) -> bool needs { std.os.Libc } { send_to(b.fd, bytes) }
+
+/// Reads what is there, waiting up to `ms`. `false` once nothing more can come in time.
+fn Bus.more(mut b: Bus, ms: i32) -> bool needs { std.os.Libc } {
+    let waits = std.os.poll_batch(b.raw(), std.os.POLLIN)
+    if (std.os.Libc.poll(mut waits, std.ffi.CNfds.from_u64(1), ms) catch { _ => return false }) <= 0 { return false }
+    take_from(b.fd, mut b.read)
+}
+
+/// A line of the greeting.
+fn Bus.line(mut b: Bus) -> str needs { std.os.Libc } {
+    while (b.read.is_empty() || b.read[b.read.len() - 1] != 10) && b.read.len() < 4096 { if !b.more(ANSWER_MS) { return "" } }
+    let said = std.text.from_utf8_lossy(b.read.view_of())
+    b.read = []
+    said
+}
+
+/// The next message already read. `.Err` when what comes is no message: close the bus.
+fn Bus.next(mut b: Bus) -> Option<Heard> fails { std.Malformed } {
+    let long = length(b.read.view_of()) ?? fail std.Malformed { at: 0 }
+    if long == 0 || b.read.len() < long { return .None }
+    let one = parse(b.read[0..long]) ?? fail std.Malformed { at: 0 }
+    b.read = b.read[long..b.read.len()].to_vec()
+    .Some(one)
+}
+
+/// Calls and waits for the answer's values. `.None` when it is refused, late, or the bus is gone.
+pub fn Bus.ask(mut b: Bus, service: str, path: str, member: str, signature: str, body: Writer) -> Option<Heard> needs { std.os.Libc } {
+    b.last += 1
+    let serial = b.last
+    if !b.say(call(service, path, member, signature, body, serial, true).view_of()) { return .None }
+    loop {
+        match b.next() catch { _ => return .None } {
+            .Some(h) => if h.kind == 4 { b.held.push(h) } else if h.to == serial { return if h.kind == 2 { .Some(h) } else { .None } }
+            .None => if !b.more(ANSWER_MS) { return .None }
+        }
+    }
+}
+
+/// Asks for the signals of a service.
+pub fn Bus.listen(mut b: Bus, service: str, path: str) needs { std.os.Libc } {
+    let w = Writer {}
+    w.str("type='signal',interface='$service',path='$path'")
+    b.last += 1
+    let _ = b.say(call("org.freedesktop.DBus", "/org/freedesktop/DBus", "AddMatch", "s", w, b.last, false).view_of())
+}
+
+/// The signals that came, once the socket can be read; `.None` when the bus is gone.
+pub fn Bus.signals(mut b: Bus, read: bool) -> Option<Vec<Heard>> needs { std.os.Libc } {
+    if read && !b.more(0) { return .None }
+    let out = std.mem.replace(mut b.held, [])
+    while (b.next() catch { _ => return .None }) is .Some(h) { if h.kind == 4 { out.push(h) } }
+    .Some(out)
+}

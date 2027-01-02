@@ -83,17 +83,17 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
 
 /// Brings back the clicks on the system's notifications, which come on a thread of the system's.
 /// Ends at `Clicks.stop`, which follows the bus's close.
-priv fn toast_clicks(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks) needs { cn.app.Bell, cn.host.notifications.ToastSys } {
-    // Elsewhere nothing is shown yet, and there is nothing to wait on.
-    if !(std.os.target() is .Windows) { return }
-    while !bus.closed() {
-        if clicks.next(0xFFFF_FFFF) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
+priv fn toast_clicks(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks) needs { cn.app.Bell, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.app.platform.desktop.Windowing } {
+    clicks.serve { id, _ =>
+        // Windows brings it forward by itself.
+        if !std.os.windows() { cn.app.platform.desktop.raise(bus.host.load(.Acquire)) }
+        bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } })
     }
 }
 
 /// Brings the window forward for another launch of this profile, until the owner stops.
-priv fn answer_launches(bus: cn.app.Bus, owner: cn.host.second_launch.Owner) needs { cn.host.second_launch.LaunchSys, cn.host.window.WindowSys } {
-    owner.serve { _ => { let _ = cn.host.window.raise_window(bus.window.load(.Acquire)) } }
+priv fn answer_launches(bus: cn.app.Bus, owner: cn.host.second_launch.Owner) needs { cn.host.second_launch.LaunchSys, cn.host.window.WindowSys, cn.app.platform.desktop.Windowing } {
+    owner.serve { _ => cn.app.platform.desktop.raise(bus.host.load(.Acquire)) }
 }
 
 /// The server this device is paired with, when the application comes without one of its own.
@@ -304,7 +304,6 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         let front = a.wins[0].id
         bus.host.store(r.window_handle(front), .Release)
         let system = cn.app.platform.desktop.system_window(r.window_handle(front))
-        bus.window.store(system, .Release)
         if first {
             first = false
             if address is .Some(address) {

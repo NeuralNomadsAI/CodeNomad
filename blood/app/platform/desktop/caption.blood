@@ -6,10 +6,17 @@ namespace cn.app.platform.desktop
 pub shareable extern service Windowing {
     @target(os: "windows")
     fn of(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    @target(os: "linux")
+    fn raise(host: u64) -> u64 = "blood_linux_raise"
 }
 
 /// 0 outside Windows, where the application has no caption of its own.
 pub fn system_window(host: u64) -> u64 needs { Windowing } { if std.os.target() is .Windows { Windowing.of(host) } else { 0 } }
+
+/// Brings a window in front of the others, from any thread. Nothing on macOS.
+pub fn raise(host: u64) needs { Windowing, cn.host.window.WindowSys } {
+    if std.os.target() is .Linux { let _ = Windowing.raise(host) } else { let _ = cn.host.window.raise_window(system_window(host)) }
+}
 
 pub fn own_caption() -> bool { std.os.windows() }
 

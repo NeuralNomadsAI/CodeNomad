@@ -1,8 +1,8 @@
-/// Windows toasts (crates/codenomad-windows-notifications). Linux, macOS and mobile delivery is
-/// `ui.desktop`'s or the app's.
+/// Windows toasts (crates/codenomad-windows-notifications), and the notifications of a Linux desktop
+/// (notifications_linux.blood). macOS and mobile delivery is `ui.desktop`'s or the app's.
 namespace cn.host.notifications
 
-pub layer ToastSys = { ToastOps, cn.host.registry.RegistrySys, cn.host.winrt.Runtime }
+pub layer ToastSys = { ToastOps, cn.host.registry.RegistrySys, cn.host.winrt.Runtime, std.os.Libc }
 
 pub shareable extern service ToastOps {
     @target(os: "windows")
@@ -23,16 +23,22 @@ pub shareable extern service ToastOps {
     @c_symbol("cn_host_click_drop") fn drop() -> std.ffi.CFn<fn(u64) -> u32>
     @target(os: "windows")
     @c_symbol("cn_host_click_said") fn said() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    @target(os: "linux")
+    fn user() -> u32 = "geteuid"
 }
 
 /// Where the clicks on this process's toasts arrive, for as long as it runs.
-@derive(Copy)
-pub struct Clicks { priv port: u64 }
+pub struct Clicks {
+    priv port: u64 = 0
+    // Linux: the end `serve` reads of a socket whose other end is `port`, and the session bus.
+    priv read: u64 = 0
+    priv bus: str = ""
+}
 
 /// A registered sender. Use it, and drop its toasts, on one thread.
 pub struct Delivery {
     priv identity: str
-    priv clicks: Clicks
+    priv port: u64
 }
 
 /// A toast on screen or in the notification centre.
@@ -42,13 +48,27 @@ pub linear struct Presented {
     priv token: u64
 }
 
-pub fn Clicks.open() -> Clicks needs { ToastSys } {
-    if !(std.os.target() is .Windows) { return Clicks { port: 0 } }
+pub fn Clicks.open() -> Clicks needs { ToastSys, std.sys.Env } {
+    if std.os.target() is .Linux {
+        let bus = cn.host.dbus.door(std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "") ?? "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? return Clicks {}}/bus"
+        let (port, read) = hand_over()
+        return Clicks { port, read, bus }
+    }
+    if !(std.os.target() is .Windows) { return Clicks {} }
     Clicks { port: ToastOps.queue(0xffff_ffff_ffff_ffff, 0, 0, 0) }
 }
 
-/// Ends one wait of `Clicks.next`.
-pub fn Clicks.stop(c: Clicks) needs { ToastSys } { if std.os.target() is .Windows { let _ = ToastOps.put(c.port, 1, 0, 0) } }
+/// Ends `Clicks.serve`, or one wait of `Clicks.next`.
+pub fn Clicks.stop(c: Clicks) needs { ToastSys } {
+    if std.os.target() is .Windows { let _ = ToastOps.put(c.port, 1, 0, 0) } else if std.os.target() is .Linux { let _ = hand(c.port, .None) }
+}
+
+/// Tells each click, with what lets it bring a window forward on Linux, until `stop`. On a thread of its own, without which
+/// Linux shows nothing.
+pub fn Clicks.serve(c: Clicks, clicked: |u64, str| -> ()) needs { ToastSys } {
+    if std.os.target() is .Linux { return c.serve_bus(ToastOps.user(), clicked) }
+    while c.next(0xFFFF_FFFF) is .Some(id) { clicked(id, "") }
+}
 
 /// The `id` of the next clicked toast, waiting up to `wait_ms`; `0xFFFF_FFFF` waits until one comes, or `Clicks.stop`.
 pub fn Clicks.next(c: Clicks, wait_ms: u32) -> Option<u64> needs { ToastSys } {
@@ -57,15 +77,16 @@ pub fn Clicks.next(c: Clicks, wait_ms: u32) -> Option<u64> needs { ToastSys } {
     if ToastOps.take(c.port, mut bytes, mut id, mut unused, wait_ms) == 0 || bytes != 0 { .None } else { .Some(id) }
 }
 
-/// The sender of the data profile's toasts. `.None` off Windows, for a malformed profile and when
-/// Windows refuses the registration.
+/// The sender of the data profile's toasts. `.None` for a malformed profile, when Windows refuses the
+/// registration, and on a system that has none.
 pub fn Delivery.for_profile(profile: Option<str>, clicks: Clicks) -> Option<Delivery> needs { ToastSys } {
-    if !(std.os.target() is .Windows) { return .None }
     let identity = identity(profile)?
+    if std.os.target() is .Linux { return .Some(Delivery { identity, port: clicks.port }) }
+    if !(std.os.target() is .Windows) { return .None }
     // Without both, an application that was not packaged may not notify.
     if cn.host.registry.write("Software\\Classes\\AppUserModelId\\$identity", "DisplayName", cn.host.registry.Value.string("CodeNomad")) != 0 { return .None }
     if ToastOps.name_process(std.sys.utf8_to_utf16_nul(identity).view_of()) < 0 { return .None }
-    .Some(Delivery { identity, clicks })
+    .Some(Delivery { identity, port: clicks.port })
 }
 
 const MANAGER: str = "Windows.UI.Notifications.ToastNotificationManager"
@@ -109,9 +130,10 @@ priv fn document(xml: str) -> u64 needs { ToastSys } {
     if cn.host.win32.call(reader, 6, [source]) < 0 { 0 } else { cn.host.win32.seen(reader, "f7f3a506-1e87-42d6-bcfb-b8c809fa5494") }
 }
 
-/// Shows a silent toast; `id` comes back from `Clicks.next`. `quiet` sends it to the notification
-/// centre without a popup. `.None` when notifications are off or Windows refused it.
+/// Shows a silent toast; `id` comes back from `Clicks.serve`. `quiet` sends it to the notification
+/// centre of Windows without a popup. `.None` when notifications are off or Windows refused it.
 pub fn Delivery.show(d: Delivery, title: str, body: str, id: u64, quiet: bool) -> Option<Presented> needs { ToastSys } {
+    if std.os.target() is .Linux { return if hand(d.port, .Some((id, title.clone(), body.clone()))) { .Some(Presented { notifier: 0, toast: 0, token: 0 }) } else { .None } }
     if !(std.os.target() is .Windows) || !cn.host.winrt.join(false) { return .None }
     let (notifier, toast) = (d.notifier(), made(toast_xml(title, body)))
     if notifier != 0 && toast != 0 && allowed(notifier) == .Some(true) {
@@ -121,7 +143,7 @@ pub fn Delivery.show(d: Delivery, title: str, body: str, id: u64, quiet: bool) -
             cn.host.win32.release(more)
         }
         let token: u64 = 0
-        let heard = cn.host.win32.get(toast, 11, [listener(d.clicks, id)], mut token) >= 0
+        let heard = cn.host.win32.get(toast, 11, [listener(d.port, id)], mut token) >= 0
         // The thread stays in the Runtime until `hide`.
         if heard && cn.host.win32.call(notifier, 6, [toast]) >= 0 { return .Some(Presented { notifier, toast, token }) }
     }
@@ -180,15 +202,15 @@ pub fn forget(identity: str) needs { ToastSys } {
 
 /// One listener. It is never freed: Windows may still be calling it while the toast is hidden, and 120 bytes per
 /// notification cost less than counting who holds it. Count them if notifications ever come by the million.
-priv fn listener(clicks: Clicks, id: u64) -> u64 needs { ToastSys } {
+priv fn listener(port: u64, id: u64) -> u64 needs { ToastSys } {
     // The handler of a toast's activation.
-    handler(clicks, id, "ab54de2d-97d9-5528-b6ad-105afe156530")
+    handler(port, id, "ab54de2d-97d9-5528-b6ad-105afe156530")
 }
 
 /// A listener of the event whose handler's interface is `event`.
-priv fn handler(clicks: Clicks, id: u64, event: str) -> u64 needs { ToastSys } {
+priv fn handler(port: u64, id: u64, event: str) -> u64 needs { ToastSys } {
     let at = cn.host.win32.hold([], 120)
-    let held = cn.host.win32.words([at + 40, at, clicks.port, id, 0, ToastOps.query().raw(), ToastOps.hold().raw(), ToastOps.drop().raw(), ToastOps.said().raw()])
+    let held = cn.host.win32.words([at + 40, at, port, id, 0, ToastOps.query().raw(), ToastOps.hold().raw(), ToastOps.drop().raw(), ToastOps.said().raw()])
     // IUnknown, IAgileObject (any thread may call it), and the event's.
     for name in ["00000000-0000-0000-c000-000000000046", "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90", event.clone()] { held.push_bytes(cn.host.win32.guid(name).view_of()) }
     cn.host.win32.Win32.copy_in(at, held.view_of(), held.len())

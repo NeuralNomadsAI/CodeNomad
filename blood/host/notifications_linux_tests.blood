@@ -1,0 +1,17 @@
+namespace cn.host.notifications
+
+fn signal(member: str, by: str, at: u32, text: str) -> cn.host.dbus.Heard {
+    let w = cn.host.dbus.Writer {}
+    w.u32(at)
+    w.str(text)
+    cn.host.dbus.Heard { kind: 4, member: member.clone(), sender: by.clone(), body: move w.bytes }
+}
+
+test "only a click that the notification's own desktop reports opens its conversation, once" {
+    let shown: Vec<Shown> = [Shown { at: 7, by: ":1.1", id: 42 }]
+    for (member, by, at, text) in [("ActionInvoked", ":1.2", 7u32, "default"), ("ActionInvoked", ":1.1", 6, "default"), ("ActionInvoked", ":1.1", 7, "other"), ("ActivationToken", ":1.1", 7, "token")] {
+        assert said(mut shown, signal(member, by, at, text)) is .None
+    }
+    assert said(mut shown, signal("ActionInvoked", ":1.1", 7, "default")) == .Some((42, "token"))
+    assert said(mut shown, signal("ActionInvoked", ":1.1", 7, "default")) is .None && shown.is_empty()
+}

@@ -1,0 +1,34 @@
+namespace cn.host.dbus
+
+test "a message is read as it was written" {
+    let w = Writer {}
+    w.str("Projet é")
+    w.u32(7)
+    w.array(4) { mut w =>
+        w.str("default")
+        w.str("")
+    }
+    w.array(8) { mut w =>
+        w.str("desktop-entry")
+        w.kind("s")
+        w.str("codenomad")
+    }
+    w.u32(0xffff_ffff)
+    let sent = call("org.a.B", "/org/a/B", "Notify", "susasa{sv}u", w, 9, true)
+    assert sent.len() % 4 == 0 && length(sent[0..15]) == .Some(0) && length(sent.view_of()) == .Some(sent.len())
+    let h = parse(sent.view_of()) ?? fail std.NotFound {}
+    assert h.kind == 1 && h.member == "Notify" && h.to == 0
+    let r = h.values()
+    assert r.str() == .Some("Projet é") && r.u32() == .Some(7) && r.strings() == .Some(["default", ""])
+    // What the bus sends may be cut or wrong.
+    for n in 16..sent.len() { let _ = parse(sent[0..n]) }
+    let odd = sent.clone()
+    odd[0] = 66
+    assert length(odd.view_of()) is .None
+}
+
+test "the session bus is the first socket its address names" {
+    assert door("unix:path=/run/user/1000/bus,guid=1") == .Some("/run/user/1000/bus")
+    assert door("tcp:host=a;unix:guid=1,path=/tmp/b") == .Some("/tmp/b")
+    assert door("autolaunch:") is .None
+}

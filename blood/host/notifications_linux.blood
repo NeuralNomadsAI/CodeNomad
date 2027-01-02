@@ -1,0 +1,113 @@
+/// Notifications of a Linux desktop. The window hands each one over through a socket of this process, and everything else is
+/// on the thread of `Clicks.serve`: a session bus that hangs never holds the window.
+namespace cn.host.notifications
+
+const SERVICE: str = "org.freedesktop.Notifications"
+const OBJECT: str = "/org/freedesktop/Notifications"
+/// How many notifications still answer a click.
+const ANSWERING: u64 = 64
+
+/// A notification on screen: its number there, who shows it, its `id` here, and what lets the click bring a window forward.
+struct Shown { at: u32, by: str, id: u64, token: str = "" }
+
+/// The socket a window writes to and the one `serve` reads.
+fn hand_over() -> (u64, u64) needs { ToastSys } {
+    let (read, write) = std.os.unix_pair_nonblocking() catch { _ => return (0, 0) }
+    (std.os.into_raw(move write).to_u64(), std.os.into_raw(move read).to_u64())
+}
+
+/// `.None` in `what` asks `serve` to end.
+fn hand(port: u64, what: Option<(u64, str, str)>) -> bool needs { ToastSys } {
+    let one = cn.host.dbus.Writer {}
+    if what is .Some((id, title, body)) {
+        one.u32(id.to_u32())
+        one.str(title)
+        one.str(body)
+    }
+    let all = cn.host.dbus.Writer {}
+    all.u32(one.bytes.len().to_u32())
+    all.bytes.push_bytes(one.bytes.view_of())
+    port != 0 && cn.host.dbus.send_to(port.to_i32(), all.bytes.view_of())
+}
+
+fn Clicks.serve_bus(c: Clicks, user: u32, clicked: |u64, str| -> ()) needs { ToastSys } {
+    let bus = cn.host.dbus.Bus.closed()
+    let shown: Vec<Shown> = []
+    let read: Vec<u8> = []
+    if c.read == 0 { return }
+    defer bus.close()
+    loop {
+        let waits = std.os.poll_batch(c.read.to_i32(), std.os.POLLIN)
+        waits.items[1] = std.os.PollFd { fd: bus.raw(), events: std.os.POLLIN, revents: 0 }
+        let _ = std.os.Libc.poll(mut waits, std.ffi.CNfds.from_u64(2), -1) catch { e => if e.code == std.os.EINTR { continue } else { return } }
+        if waits.items[0].revents != 0 && !cn.host.dbus.take_from(c.read.to_i32(), mut read) { return }
+        while read.len() >= 4 {
+            let long = std.bytes.load_u32_le(read.view_of(), 0).to_u64()
+            if long == 0 { return }
+            if read.len() < 4 + long { break }
+            let one = cn.host.dbus.Reader { bytes: read[4..4 + long].to_vec() }
+            read = read[4 + long..read.len()].to_vec()
+            let (.Some(id), .Some(title), .Some(body)) = (one.u32(), one.str(), one.str()) else { continue }
+            if bus.raw() < 0 { bus = opened(c.bus, user) ?? continue }
+            if show_on(mut bus, title, body) is .Some((at, by)) {
+                shown.push(Shown { at, by, id: id.to_u64() })
+                if shown.len() > ANSWERING { let _ = shown.remove(0) ?? return }
+            } else {
+                // The next one tries again from the start.
+                bus.close()
+            }
+        }
+        if bus.raw() < 0 { continue }
+        // What came while a notification was being shown is there without another word from the socket.
+        let .Some(heard) = bus.signals(waits.items[1].revents != 0) else {
+            bus.close()
+            continue
+        }
+        for h in heard { if said(mut shown, h) is .Some((id, token)) { clicked(id, token) } }
+    }
+}
+
+fn opened(door: str, user: u32) -> Option<cn.host.dbus.Bus> needs { ToastSys } {
+    let b = cn.host.dbus.Bus.open(door, user)?
+    b.listen(SERVICE, OBJECT)
+    .Some(b)
+}
+
+/// Its number on screen and who shows it.
+fn show_on(mut b: cn.host.dbus.Bus, title: str, body: str) -> Option<(u32, str)> needs { ToastSys } {
+    let list = b.ask(SERVICE, OBJECT, "GetCapabilities", "", cn.host.dbus.Writer {})?.values()
+    let able = list.strings()?
+    let w = cn.host.dbus.Writer {}
+    w.str("CodeNomad")
+    w.u32(0)
+    w.str("codenomad")
+    w.str(title)
+    w.str(if able.any({ c => c == "body-markup" }) { escape(body) } else { body.clone() })
+    w.array(4) { mut w =>
+        if able.any({ c => c == "actions" }) {
+            w.str("default")
+            w.str("")
+        }
+    }
+    w.array(8) { mut w =>
+        w.str("desktop-entry")
+        w.kind("s")
+        w.str("codenomad")
+    }
+    // As long as the desktop shows any other.
+    w.u32(0xffff_ffff)
+    let h = b.ask(SERVICE, OBJECT, "Notify", "susssasa{sv}i", w)?
+    let number = h.values()
+    .Some((number.u32()?, h.sender.clone()))
+}
+
+/// The notification a signal says was clicked, and the token that goes with it.
+fn said(mut shown: Vec<Shown>, h: cn.host.dbus.Heard) -> Option<(u64, str)> {
+    let r = h.values()
+    let at = r.u32()?
+    let i = shown.find_index({ s => s.at == at && s.by == h.sender })?
+    if h.member == "ActivationToken" { shown[i].token = r.str()?; return .None }
+    if h.member == "ActionInvoked" && r.str()? != "default" || h.member != "ActionInvoked" && h.member != "NotificationClosed" { return .None }
+    let gone = shown.remove(i) ?? return .None
+    if h.member == "ActionInvoked" { .Some((gone.id, gone.token)) } else { .None }
+}

@@ -33,7 +33,8 @@ fn Owner.is_idle(o: Owner) -> bool { o.place.door.is_empty() }
 /// True only when a running window of `scope` took focus: this launch has nothing left to do.
 pub fn try_focus_existing(scope: str) -> bool needs { LaunchSys, std.sys.Env } {
     let linux = std.os.target() is .Linux
-    let wayland = linux && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
+    // Under XWayland the windows are X11's (`window.prefer_x11`), which come forward without a token.
+    let wayland = linux && !set("DISPLAY") && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
     let token = std.sys.Env.var("XDG_ACTIVATION_TOKEN") ?? ""
     if !linux { token = "" }
     if linux && !wayland && !usable(token) { token = std.sys.Env.var("DESKTOP_STARTUP_ID") ?? "" }

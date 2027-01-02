@@ -40,8 +40,6 @@ pub struct Bus {
     pub live: cn.client.stream.Live
     /// The window to wake, or 0 before it opens.
     pub host: std.sync.Atomic<u64>
-    /// The system's own handle of that window, 0 outside Windows: another launch brings it to the front.
-    pub window: std.sync.Atomic<u64>
     /// What one worker tells another to stop recording or playing.
     sound: std.sync.Shared<cn.app.speech.Switch>
 }
@@ -51,7 +49,7 @@ pub fn Bus.new() -> Bus {
         queued: std.sync.Mutex.new(Queue { works: [], shown: [], streak: 0 })
         jobs: std.sync.Channel.unbounded<u64>(), ordered: std.sync.Channel.unbounded<Work>(), longs: std.sync.Mutex.new(Vec.new_linear<Long>())
         starts: std.sync.Channel.unbounded<u64>(), back: std.sync.Channel.unbounded<Msg>()
-        live: cn.client.stream.Live.new(), host: std.sync.Atomic.new<u64>(0), window: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared()
+        live: cn.client.stream.Live.new(), host: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared()
     }
 }
 

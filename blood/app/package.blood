@@ -7,7 +7,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // No console window behind the application.
     ffi: Ffi {
-        symbols: ["blood_ui_post_event", "blood_win_hwnd_for_host"]
+        symbols: ["blood_ui_post_event", "blood_win_hwnd_for_host", "blood_linux_raise"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [

@@ -49,7 +49,7 @@ test "Windows finds its three interfaces on a listener, and its call brings the 
     provide { std.sys.Host, ToastSys } {
         let clicks = Clicks.open()
         // Called through its table, as Windows does.
-        let object = listener(clicks, 42)
+        let object = listener(clicks.port, 42)
         for name in ["00000000-0000-0000-c000-000000000046", "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90", "ab54de2d-97d9-5528-b6ad-105afe156530"] {
             assert cn.host.win32.seen(object, name) == object
         }
@@ -70,7 +70,7 @@ test "clicks arrive from threads that Blood did not start" {
     provide { std.sys.Host, ToastSys, ThreadOps } {
         let clicks = Clicks.open()
         let threads: Vec<u64> = []
-        for id in 1..65 { threads.push(ThreadOps.start(0, 0, ToastOps.said().raw(), listener(clicks, id), 0, 0)) }
+        for id in 1..65 { threads.push(ThreadOps.start(0, 0, ToastOps.said().raw(), listener(clicks.port, id), 0, 0)) }
         let sum: u64 = 0
         for thread in threads {
             assert thread != 0
@@ -106,7 +106,7 @@ test "Windows itself calls a listener it was given" {
             assert cn.host.win32.call(quiet, 10, [1]) >= 0
             // IToastNotification.add_Dismissed.
             let token: u64 = 0
-            assert cn.host.win32.get(toast, 9, [handler(clicks, 9, "61c2402f-0ed0-5a18-ab69-59f4aa99a368")], mut token) >= 0
+            assert cn.host.win32.get(toast, 9, [handler(clicks.port, 9, "61c2402f-0ed0-5a18-ab69-59f4aa99a368")], mut token) >= 0
             assert cn.host.win32.call(notifier, 6, [toast]) >= 0
             assert cn.host.win32.call(notifier, 7, [toast]) >= 0
             assert clicks.next(10_000) == .Some(9)

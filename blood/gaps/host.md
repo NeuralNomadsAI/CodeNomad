@@ -4,7 +4,7 @@
 - Owned families on POSIX: a descendant that leaves the process group (`setsid`) is not followed, unlike the Rust `/proc` walk and macOS environment marker.
 - Audio on macOS: written from the headers of AudioQueue; never heard on speakers, and the microphone was never opened.
 - Microphone on Linux: `parec`, `pw-record` or `arecord` only; the Rust host's native worker is not ported.
-- Desktop notifications on Linux (D-Bus, with click actions) and macOS, and the Windows taskbar badge: not in `cn.host` and not covered by `ui.desktop`. Credentials and tray: the Rust app uses neither, so nothing to port.
+- Desktop notifications on macOS, and the Windows taskbar badge: not in `cn.host` and not covered by `ui.desktop`. Credentials and tray: the Rust app uses neither, so nothing to port.
 - System voice on macOS (`AVSpeechSynthesizer`): not ported; Windows voices and `espeak-ng` are.
 - File dialog on Linux and macOS: `files.choose_kind` answers nothing there.
 - macOS: what `host` asks the system from Blood (locales, sockets, locks, memory) was written from its headers and has never run there.
