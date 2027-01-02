@@ -1,0 +1,117 @@
+/// The conversation's tokens and cost, and the totals with its subagents'.
+namespace cn.app.status.tokens
+
+pub struct State {
+    /// The descendants' usage, once read.
+    family: Option<cn.client.content.FamilySnapshot> = .None
+    reading: bool = false
+    /// The family changed while it was read.
+    stale: bool = false
+    failed: bool = false
+}
+
+pub enum Msg {
+    Read
+    Family { family: Option<cn.client.content.FamilySnapshot> }
+}
+
+pub enum Job {
+    Read { session: str }
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading {
+        s.stale = true
+        return
+    }
+    s.reading = true
+    fx.run(.Read { session: t.session.clone() })
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => refresh(mut s, cx, t, mut fx)
+        .Family { family } => {
+            s.reading = false
+            if s.stale {
+                s.stale = false
+                refresh(mut s, cx, t, mut fx)
+                return
+            }
+            s.failed = family is .None
+            s.family = family
+        }
+    }
+}
+
+/// `event` is OpenCode's own. A member's usage is taken from it; a change of members is read again.
+pub fn native(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, event: std.json.Value, live: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if !live { return }
+    let .Some(change) = cn.client.content.FamilyChange.decode(event) else { return }
+    match change {
+        .Usage { id, usage } => {
+            let .Some(f) = std.mem.take(mut s.family) else { return }
+            if f.members.contains(id) {
+                let model: Option<(str, str)> = try { f.members.get(id)?.model.clone() } catch { std.NotFound { .. } => .None }
+                f.members.insert(id.clone(), cn.client.content.FamilyMember { usage, model })
+            }
+            s.family = .Some(f)
+        }
+        .Membership { id, parent } => {
+            let ours: bool = s.reading || parent == .Some(t.session.clone())
+            if s.family is .Some(f) {
+                ours = ours || f.members.contains(id) || (parent is .Some(p) && f.members.contains(p))
+            }
+            if ours { refresh(mut s, cx, t, mut fx) }
+        }
+    }
+}
+
+/// The conversation's usage plus its descendants', when it has any.
+pub fn total(s: State, own: cn.client.content.Usage) -> Option<cn.client.content.Usage> {
+    let .Some(f) = s.family else { return .None }
+    if f.members.is_empty() { return .None }
+    let sum = own.clone()
+    f.members.for_each { _, m => sum = sum.plus(m.usage) }
+    .Some(sum)
+}
+
+priv fn chip(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label_key: str, value: str) {
+    let name: str = cx.theme.tr(label_key).to_owned()
+    cn.theme.chip(mut v, cx.theme, key, "$name $value", .Control)
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, own: cn.client.content.Usage, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    v.row("own", ui.Box { gap: 4.0 }) { mut v =>
+        chip(cx, mut v, "input", "contextUsagePanel.labels.input", cn.app.chat.compact(own.input))
+        chip(cx, mut v, "output", "contextUsagePanel.labels.output", cn.app.chat.compact(own.output))
+        chip(cx, mut v, "reasoning", "messageBlock.usage.reasoning", cn.app.chat.compact(own.reasoning))
+        chip(cx, mut v, "cost", "contextUsagePanel.labels.cost", cn.app.chat.dollars(own.cost))
+    }
+    if total(s, own) is .Some(all) {
+        if s.family is .Some(f) && !f.complete { v.text_box("partial", cx.theme.tr("contextUsagePanel.partialTotal"), .Fill, .Hug, muted) }
+        // Two rows: four of these are wider than the panel.
+        v.row("in-out", ui.Box { gap: 4.0 }) { mut v =>
+            chip(cx, mut v, "input", "contextUsagePanel.labels.totalInput", cn.app.chat.compact(all.input))
+            chip(cx, mut v, "output", "contextUsagePanel.labels.totalOutput", cn.app.chat.compact(all.output))
+        }
+        v.row("more", ui.Box { gap: 4.0 }) { mut v =>
+            chip(cx, mut v, "reasoning", "contextUsagePanel.labels.totalReasoning", cn.app.chat.compact(all.reasoning))
+            chip(cx, mut v, "cost", "contextUsagePanel.labels.totalCost", cn.app.chat.dollars(all.cost))
+        }
+    }
+    if s.failed && !s.reading {
+        v.text_box("failed", cx.theme.tr("contextUsagePanel.totalUnavailable"), .Fill, .Hug, muted)
+        cn.app.status.button(cx, mut v, "retry", cx.theme.tr("sessionList.loadError.retry"), true, .Read)
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    match move job {
+        .Read { session } => {
+            let of = cn.client.Backend { session, ..b.clone() }
+            tell(.Family { family: try { .Some(cn.client.content.family_usage(of)?) } catch { _ => .None } })
+        }
+    }
+}

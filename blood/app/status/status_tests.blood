@@ -29,7 +29,7 @@ test "the tokens follow what OpenCode 2 reports of the conversation shown, and a
         let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }) }
         let fx = cn.app.Fx.new<Msg, Job>()
         let data = std.json.Value.parse("{\"event\":{\"type\":\"$kind\",\"data\":{\"sessionID\":\"$session\"}}}") ?? .Null
-        s.totals = .Some(Totals {})
+        s.totals = .Some(cn.client.content.Usage {})
         event(mut s, cx, p, .Server { topic: "instance.event", workspace: "ws_1", data }, mut fx)
         let asked = fx.jobs.any({ j => j is .Record { .. } })
         assert asked == read
@@ -39,10 +39,10 @@ test "the tokens follow what OpenCode 2 reports of the conversation shown, and a
 test "a usage report sets the totals it carries, without a read" {
     let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
     let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }
-    let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }), totals: .Some(Totals {}) }
+    let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }), totals: .Some(cn.client.content.Usage {}) }
     let fx = cn.app.Fx.new<Msg, Job>()
     let data = std.json.Value.parse("{\"event\":{\"type\":\"session.usage.updated\",\"data\":{\"sessionID\":\"ses_1\",\"cost\":0.5,\"tokens\":{\"input\":2,\"output\":3,\"reasoning\":0,\"cache\":{\"read\":4,\"write\":0}}}}}") ?? .Null
     event(mut s, cx, p, .Server { topic: "instance.event", workspace: "ws_1", data }, mut fx)
-    assert s.totals is .Some(t) && t.input == 2 && t.output == 3 && t.cached == 4 && t.cost == 0.5
+    assert s.totals is .Some(t) && t.input == 2 && t.output == 3 && t.cache_read == 4 && t.cost == 0.5
     assert !fx.jobs.any({ j => j is .Record { .. } })
 }

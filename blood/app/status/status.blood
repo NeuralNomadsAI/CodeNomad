@@ -15,9 +15,6 @@ pub struct Target {
     model: str = ""
 }
 
-/// Tokens and cost, from the session's record.
-pub struct Totals { input: u64 = 0, output: u64 = 0, reasoning: u64 = 0, cached: u64 = 0, cost: f64 = 0.0 }
-
 pub struct State {
     pub cleanup: cn.app.status.cleanup.State = cn.app.status.cleanup.State {}
     pub sessions: cn.app.status.sessions.State = cn.app.status.sessions.State {}
@@ -29,7 +26,9 @@ pub struct State {
     layout: Layout = Layout {}
     number: u64 = 0
     target: Option<Target> = .None
-    totals: Option<Totals> = .None
+    /// Tokens and cost, from the session's record.
+    totals: Option<cn.client.content.Usage> = .None
+    pub tokens: cn.app.status.tokens.State = cn.app.status.tokens.State {}
     pub goal: cn.app.status.goal.State = cn.app.status.goal.State {}
     pub usage: cn.app.status.usage.State = cn.app.status.usage.State {}
     pub shells: cn.app.status.shells.State = cn.app.status.shells.State {}
@@ -49,7 +48,8 @@ pub enum Msg {
     Toggle { id: str }
     /// These sections came into view.
     InView { ids: Vec<str> }
-    Record { number: u64, target: Target, totals: Totals }
+    Record { number: u64, target: Target, totals: cn.client.content.Usage }
+    Tokens { number: u64, msg: cn.app.status.tokens.Msg }
     Goal { number: u64, msg: cn.app.status.goal.Msg }
     Usage { number: u64, msg: cn.app.status.usage.Msg }
     Shells { number: u64, msg: cn.app.status.shells.Msg }
@@ -67,6 +67,7 @@ pub enum Job {
     Layout { job: LayoutJob }
     Temporary { job: cn.app.status.temporary.Job }
     Record { number: u64, session: str, directory: str }
+    Tokens { number: u64, job: cn.app.status.tokens.Job }
     Goal { number: u64, job: cn.app.status.goal.Job }
     Usage { number: u64, job: cn.app.status.usage.Job }
     Shells { number: u64, job: cn.app.status.shells.Job }
@@ -152,6 +153,14 @@ priv fn automations(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.automat
     forward(mut fx, move f, { move m => .Automations { number, msg: m } }, { move j => .Automations { number, job: j } })
 }
 
+priv fn tokens(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.tokens.State, Target, mut cn.app.Fx<cn.app.status.tokens.Msg, cn.app.status.tokens.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.tokens.Msg, cn.app.status.tokens.Job>()
+    run(mut s.tokens, t, mut f)
+    forward(mut fx, move f, { move m => .Tokens { number, msg: m } }, { move j => .Tokens { number, job: j } })
+}
+
 priv fn context(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.context.State, Target, mut cn.app.Fx<cn.app.status.context.Msg, cn.app.status.context.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(t) = s.target else { return }
     let number = s.number
@@ -179,6 +188,7 @@ priv fn plugins(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.plugins.Sta
 /// A section was shown, or what it holds may be old.
 priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     match id {
+        "tokens" => tokens(mut s, cx, { mut x, t, mut f => cn.app.status.tokens.refresh(mut x, cx, t, mut f) }, mut fx)
         "goal" => goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.refresh(mut x, cx, t, mut f) }, mut fx)
         "provider-usage" => usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.refresh(mut x, cx, t, mut f) }, mut fx)
         "background-processes" => shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.refresh(mut x, cx, t, mut f) }, mut fx)
@@ -204,6 +214,9 @@ pub fn State.in_view(s: State, root: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) ->
     out
 }
 
+/// Where the section held by its grip now belongs.
+pub fn State.passed(s: State, root: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> Option<str> { s.layout.passed(root.child("sections"), rect) }
+
 /// Whether the section follows what the server tells: open, and read.
 priv fn State.live(s: State, id: str) -> bool { !s.folded.contains(id) && s.read.contains(id) }
 
@@ -214,14 +227,12 @@ priv fn record(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
 }
 
 /// Forgets everything about the conversation shown before.
-/// Where the section held by its grip now belongs.
-pub fn State.passed(s: State, root: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> Option<str> { s.layout.passed(root.child("sections"), rect) }
-
 priv fn retarget(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.number += 1
     s.read = []
     s.target = .None
     s.totals = .None
+    s.tokens = cn.app.status.tokens.State {}
     s.goal = cn.app.status.goal.State {}
     s.usage = cn.app.status.usage.State {}
     s.shells = cn.app.status.shells.State {}
@@ -258,6 +269,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Record { number, target, totals } => if number == s.number {
             s.target = .Some(target)
             s.totals = .Some(totals)
+        }
+        .Tokens { number, msg } => if number == s.number {
+            tokens(mut s, cx, { mut x, t, mut f => cn.app.status.tokens.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
         }
         .Goal { number, msg } => if number == s.number {
             goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
@@ -298,10 +312,14 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
     if p.session is .Some(id) && cn.client.str_at(props, "sessionID") is .Some(at) && id == at {
         // A usage report carries the session's totals: nothing to read.
         if name == "session.usage.updated" && s.totals is .Some(_) && cn.client.content.Usage.decode(props) is .Some(u) {
-            s.totals = .Some(Totals { input: u.input, output: u.output, reasoning: u.reasoning, cached: u.cache_read, cost: u.cost })
+            s.totals = .Some(u)
         } else if name == "session.usage.updated" || name == "session.idle" {
             record(mut s, p, mut fx)
         }
+    }
+    if topic == "instance.event" && cn.client.at(data, "event") is .Some(e) {
+        let live = s.live("tokens")
+        tokens(mut s, cx, { mut x, t, mut f => cn.app.status.tokens.native(mut x, cx, t, e, live, mut f) }, mut fx)
     }
     goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
     let live = s.live("provider-usage")
@@ -375,24 +393,6 @@ priv fn section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str, title: st
                 cn.theme.info_button(mut v, cx.theme, "info", title, help, s.layout.tip == id, { a => .Layout { msg: .Tip { id: id.clone(), at: a.id } } })
             }
             if !open && summary is .Some(x) { v.text("summary", x, muted) }
-            cn.theme.icon(mut v, "chevron", .ChevronDown, 12.0, c.text_muted, cn.theme.IconLook { turn: if open { 180.0 } else { 0.0 } })
-        }
-        if open {
-            v.col("body", ui.Box { gap: 6.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 4.0, bottom: 10.0 } }) { mut v => body(mut v) }
-        }
-        v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(c.border_base) }) })
-    }
-}
-
-priv fn totals_line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label_key: str, value: str) {
-    let muted = cn.app.status.muted(cx, mut v)
-    let label = cn.app.status.label(cx, mut v)
-    v.row(key, ui.Box { gap: 8.0 }) { mut v =>
-        v.text_box("name", cx.theme.tr(label_key), .Fill, .Hug, muted)
-        v.text("value", value, label)
-    }
-}
-
             v.col("grip", ui.Box { w: .Fixed(16.0), align: .Center }) { mut v =>
                 // A click on the grip folds nothing.
                 v.on_click(.Layout { msg: .Drop })
@@ -402,6 +402,15 @@ priv fn totals_line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label_key: str
                 }
                 cn.theme.icon(mut v, "dots", .GripVertical, 12.0, c.text_muted, cn.theme.IconLook {})
             }
+            cn.theme.icon(mut v, "chevron", .ChevronDown, 12.0, c.text_muted, cn.theme.IconLook { turn: if open { 180.0 } else { 0.0 } })
+        }
+        if open {
+            v.col("body", ui.Box { gap: 6.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 4.0, bottom: 10.0 } }) { mut v => body(mut v) }
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(c.border_base) }) })
+    }
+}
+
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_muted), pad: ui.Insets.all(12.0) })
     if cx.link is .Failed { why } { v.text("link", why, muted) }
@@ -445,12 +454,10 @@ priv fn one(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
             v.scope("automations", { (move m: cn.app.status.automations.Msg) -> Msg => .Automations { number, msg: m } }) { mut v => cn.app.status.automations.draw(s.automations, cx, mut v) }
         }
         "tokens" => if s.totals is .Some(totals) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), .Some("${totals.input + totals.output}")) { mut v =>
-                totals_line(cx, mut v, "input", "contextUsagePanel.labels.input", "${totals.input}")
-                totals_line(cx, mut v, "output", "contextUsagePanel.labels.output", "${totals.output}")
-                totals_line(cx, mut v, "reasoning", "messageBlock.usage.reasoning", "${totals.reasoning}")
-                totals_line(cx, mut v, "cached", "messageBlock.usage.cacheRead", "${totals.cached}")
-                totals_line(cx, mut v, "cost", "contextUsagePanel.labels.cost", cn.app.chat.dollars(totals.cost))
+            let t: view cn.theme.Theme = cx.theme
+            let folded = "${t.tr("contextUsagePanel.labels.input")} ${cn.app.chat.compact(totals.input)} · ${t.tr("contextUsagePanel.labels.output")} ${cn.app.chat.compact(totals.output)} · ${cn.app.chat.dollars(totals.cost)}"
+            section(s, cx, mut v, id, t.tr(title_key(id)), .Some(folded)) { mut v =>
+                v.scope("tokens", { (move m: cn.app.status.tokens.Msg) -> Msg => .Tokens { number, msg: m } }) { mut v => cn.app.status.tokens.draw(s.tokens, cx, totals, mut v) }
             }
         }
         "context-usage" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.context.summary(s.context, cx)) { mut v =>
@@ -494,9 +501,9 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.V
 
 // ---------------------------------------------------------------- requests
 
-priv fn read_record(b: cn.client.Backend, session: str, fallback: str) -> (Target, Totals) needs { cn.client.Api } {
+priv fn read_record(b: cn.client.Backend, session: str, fallback: str) -> (Target, cn.client.content.Usage) needs { cn.client.Api } {
     let target = Target { session: session.clone(), directory: fallback.clone() }
-    let totals = Totals {}
+    let totals = cn.client.content.Usage {}
     let .Ok(v) = try cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(session)}"))) else { return (target, totals) }
     let info: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
     if cn.client.str_at(info, "location.directory") is .Some(dir) { target.directory = dir.to_owned() }
@@ -505,12 +512,12 @@ priv fn read_record(b: cn.client.Backend, session: str, fallback: str) -> (Targe
     totals.input = cn.client.u64_at(info, "tokens.input") ?? 0
     totals.output = cn.client.u64_at(info, "tokens.output") ?? 0
     totals.reasoning = cn.client.u64_at(info, "tokens.reasoning") ?? 0
-    totals.cached = cn.client.u64_at(info, "tokens.cache.read") ?? 0
+    totals.cache_read = cn.client.u64_at(info, "tokens.cache.read") ?? 0
     if cn.client.at(info, "cost") is .Some(c) && c.as_f64() is .Some(x) { totals.cost = x }
     (target, totals)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
     match move job {
         .Layout { job } => layout_work(move job, tell)
         .Temporary { job } => cn.app.status.temporary.work(move job, b, { move m => tell(.Temporary { msg: m }) })
@@ -520,6 +527,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let (target, totals) = read_record(b, session, directory)
             tell(.Record { number, target, totals })
         }
+        .Tokens { number, job } => cn.app.status.tokens.work(move job, b, { move m => tell(.Tokens { number, msg: m }) })
         .Goal { number, job } => cn.app.status.goal.work(move job, b, { move m => tell(.Goal { number, msg: m }) })
         .Usage { number, job } => cn.app.status.usage.work(move job, b, { move m => tell(.Usage { number, msg: m }) })
         .Shells { number, job } => cn.app.status.shells.work(move job, b, { move m => tell(.Shells { number, msg: m }) })

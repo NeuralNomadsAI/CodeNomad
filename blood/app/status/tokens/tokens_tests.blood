@@ -1,0 +1,18 @@
+namespace cn.app.status.tokens
+
+priv fn say(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+test "the totals add the subagents' usage, follow it, and read again only for a change of this family" {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let t = cn.app.status.Target { session: "ses_1", directory: "/p" }
+    let members: Map<str, cn.client.content.FamilyMember> = Map.new<str, cn.client.content.FamilyMember>()
+    members.insert("ses_2", cn.client.content.FamilyMember { usage: cn.client.content.Usage { input: 1 } })
+    let s = State { family: .Some(cn.client.content.FamilySnapshot { members, complete: true }) }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    native(mut s, cx, t, say("{\"type\":\"session.usage.updated\",\"data\":{\"sessionID\":\"ses_2\",\"cost\":0.5,\"tokens\":{\"input\":10,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}"), true, mut fx)
+    native(mut s, cx, t, say("{\"type\":\"session.created\",\"data\":{\"sessionID\":\"ses_9\",\"parentID\":\"ses_8\"}}"), true, mut fx)
+    assert fx.jobs.is_empty()
+    assert total(s, cn.client.content.Usage { input: 100 }) is .Some(all) && all.input == 110 && all.cost == 0.5
+    native(mut s, cx, t, say("{\"type\":\"session.created\",\"data\":{\"sessionID\":\"ses_3\",\"parentID\":\"ses_2\"}}"), true, mut fx)
+    assert fx.jobs.len() == 1
+}
