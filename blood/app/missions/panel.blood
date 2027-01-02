@@ -1,26 +1,34 @@
-/// The list: toolbar, filter, the tree of Missions and, under the selected one, its actions, schedule and steps.
+/// The list: the panel's buttons, those of the selected Mission and the filter, the tree of Missions and, under the
+/// selected one, its schedule and steps.
 namespace cn.app.missions
 
-const INDENT: f32 = 16.0
+const INDENT: f32 = 14.0
+/// Deeper sub-Missions keep the same indent, so that a narrow panel stays readable.
+const INDENTS: u64 = 6
+const ROW_H: f32 = 36.0
 /// How many past runs a schedule shows.
 const RUNS: u64 = 5
 
 pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    v.row("bar", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        if !s.read_only { cn.theme.button(mut v, t, "create", t.tr("missions.control.create"), cn.theme.ButtonLook { size: .Small, icon: .Some(.Plus) }, .Create) }
-        button(mut v, t, "refresh", t.tr("missions.control.refresh"), .Refresh)
+    v.col("head", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+        v.row("panel", ui.Box { h: .Hug, justify: .End, gap: 2.0 }) { mut v =>
+            if !s.read_only { tool(mut v, t, "create", t.tr("missions.control.create"), .Plus, true, .Create) }
+            tool(mut v, t, "refresh", t.tr("missions.control.refresh"), .RefreshCw, true, .Refresh)
+        }
+        v.row("selection", ui.Box { h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+            toolbar(s, t, mut v)
+            v.col("filter-place", ui.Box { w: .Fill, pad: ui.Insets { left: 2.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                cn.theme.search_field(mut v, t, "filter", t.tr("missionsPanel.picker.search"), s.filter, "", cn.theme.SearchLook {}, { move text => .Filter { text } })
+            }
+        }
     }
     if s.read_only {
         let said = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted), pad: ui.Insets.xy(12.0, 4.0) })
         v.text("readOnly", t.tr("missions.control.readOnly"), said)
     }
-    if !s.rows.is_empty() {
-        v.row("search", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-            cn.theme.search_field(mut v, t, "filter", t.tr("missionsPanel.picker.search"), s.filter, "", cn.theme.SearchLook {}, { move text => .Filter { text } })
-        }
-    }
-    v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+    cn.theme.divider(mut v, t, "under-head")
+    v.scroll("list", ui.Box { h: .Fill }) { mut v =>
         if s.form is .Some(f) { form_draw(f, s, _p.data.sessions, t, mut v) }
         let nodes = visible(s.rows, s.expanded, s.filter)
         for node in nodes { row(s, t, node, mut v) }
@@ -71,16 +79,18 @@ priv fn row(s: State, t: cn.theme.Theme, node: Node, mut v: ui.View<Msg>) {
     let selected = s.selected == .Some(r.id.clone())
     let state = stand_of(s, r)
     let back = v.style(ui.Style {
-        pad: ui.Insets { left: 8.0 + node.depth.to_f32() * INDENT, top: 4.0, right: 8.0, bottom: 4.0 }
+        pad: ui.Insets { left: 6.0 + std.num.min<u64>(node.depth, INDENTS).to_f32() * INDENT, top: 0.0, right: 6.0, bottom: 0.0 }
         bg: if selected { .Some(c.session_active) } else { .None }
         hover_bg: .Some(if selected { c.session_active } else { c.surface_hover })
     })
-    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
-    let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(state.ink(c)) })
     let called = name(r.title.clone(), r.objective)
-    v.row(r.id, ui.Box { align: .Center, gap: 6.0, style: back }) { mut v =>
+    v.row(r.id, ui.Box { h: .Fixed(t.target(ROW_H)), align: .Center, gap: 4.0, style: back }) { mut v =>
         v.on_click(.Select { id: r.id.clone() })
         v.describe_click_label(called)
+        // The flag's colour, in words.
+        let said = t.tr(state.key())
+        let when = ago(t, r.updated_at.to_u64(), s.now)
+        v.describe(if selected { ui.SELECTED } else { 0 }, if when.is_empty() { said.to_owned() } else { "$said · $when" })
         if node.children {
             let open = s.expanded.contains(r.id) || !s.filter.trim().is_empty()
             let key = if open { "missionsPanel.row.collapse" } else { "missionsPanel.row.expand" }
@@ -88,18 +98,77 @@ priv fn row(s: State, t: cn.theme.Theme, node: Node, mut v: ui.View<Msg>) {
         } else {
             v.spacer("expand", .Fixed(20.0), .Fixed(24.0))
         }
-        v.col("text", ui.Box { gap: 1.0 }) { mut v =>
-            v.text("name", called, title)
-            let said = t.tr(state.key())
-            let when = ago(t, r.updated_at.to_u64(), s.now)
-            let line = if when.is_empty() { said.to_owned() } else { "$said · $when" }
-            v.text("state", if calendar_of(s.calendars, r.id) is .Some(_) { "↻ $line" } else { line }, ink)
-        }
+        cn.theme.icon(mut v, "flag", state.flag(calendar_of(s.calendars, r.id) is .Some(_)), cn.theme.ICON, state.ink(c))
+        cn.theme.cut_label(mut v, "name", called, .Label, if selected { c.text_primary } else { c.text_secondary })
     }
+    cn.theme.divider(mut v, t, "under-${r.id}")
     if selected { detail_view(s, t, r, mut v) }
 }
 
-/// The actions of the selected Mission, then its schedule and steps.
+/// The buttons of the selected Mission: off while nothing is selected or it is not read yet.
+priv fn toolbar(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let found: Option<u64> = if s.selected is .Some(id) { s.rows.find_index({ r => r.id == id }) } else { .None }
+    let detail: bool = if found is .Some(i) && s.detail is .Some(d) { d.header.root.id == s.rows[i].id } else { false }
+    let offered = if found is .Some(i) { s.offered(s.rows[i]) } else { [] }
+    let primary = offered.find_index({ o => o.0 == "missionsPanel.action.start" || o.0 == "missionsPanel.action.pause" || o.0 == "missionsPanel.action.resume" || o.0 == "missionsPanel.action.recover" })
+    if primary is .Some(k) {
+        let (key, msg) = offered[k].clone()
+        let icon: cn.theme.Icon = if key == "missionsPanel.action.pause" { .Pause } else if key == "missionsPanel.action.recover" { .RotateCw } else { .Play }
+        tool(mut v, t, "primary", t.tr(key), icon, true, msg)
+    } else {
+        tool(mut v, t, "primary", t.tr("missionsPanel.action.start"), .Play, false, .Nothing)
+    }
+    if offered.find_index({ o => o.0.ends_with(".stop") }) is .Some(k) {
+        let (key, msg) = offered[k].clone()
+        tool(mut v, t, "stop", t.tr(key), .Square, true, msg)
+    } else {
+        tool(mut v, t, "stop", t.tr("missions.control.run.stop"), .Square, false, .Nothing)
+    }
+    tool(mut v, t, "overview", t.tr("missionsPanel.overview"), .Eye, detail, .Read { msg: .Open })
+    let conversation: str = if found is .Some(i) && !s.rows[i].coordinator_session_id.starts_with("pending:") { s.rows[i].coordinator_session_id.clone() } else { "" }
+    tool(mut v, t, "conversation", t.tr("missionsPanel.action.openConversation"), .ArrowUpRight, !conversation.is_empty(), .OpenSession { id: conversation.clone() })
+    cn.theme.icon_button(mut v, t, "delete", t.tr("missions.control.delete"), .Trash, cn.theme.IconButtonLook { kind: .Danger, side: t.target(cn.theme.ICON_BUTTON), disabled: found is .None || s.read_only }, .Delete)
+    let at = v.scope_id().child("more")
+    tool(mut v, t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, detail, .More { at })
+}
+
+priv fn tool(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, label: str, icon: cn.theme.Icon, on: bool, move msg: Msg) {
+    cn.theme.icon_button(mut v, t, key, label, icon, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), disabled: !on }, move msg)
+}
+
+/// What can be done with the Mission `r`, once its record is read and while nothing else is being done to it.
+priv fn State.offered(s: State, r: cn.client.missions.Summary) -> Vec<(str, Msg)> {
+    let .Some(d) = s.detail else { return [] }
+    if d.header.root.id != r.id || s.busy == .Some(r.id.clone()) || s.read_only { return [] }
+    let root: view cn.client.missions.Header = d.header.root
+    let calendar: Option<(str, bool)> = if calendar_of(s.calendars, r.id) is .Some(i) {
+        .Some((s.calendars[i].id.clone(), s.calendars[i].paused))
+    } else {
+        .None
+    }
+    lifecycle_actions(stand_of(s, r), root.stop_pending, root.graceful_pause, calendar, root.status == .Failed && root.run_state == .Running)
+}
+
+/// The rest of what can be done with the selected Mission.
+priv fn more_menu(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let .Some(id) = s.selected else { return }
+    let .Some(i) = s.rows.find_index({ r => r.id == id }) else { return }
+    let .Some(d) = s.detail else { return }
+    if d.header.root.id != id { return }
+    let offered = s.offered(s.rows[i])
+    v.col("menu", ui.Box { w: .Fixed(240.0), h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        let interrupt = offered.find_index({ o => o.0 == "missionsPanel.action.interruptNow" })
+        item(mut v, t, "interrupt", "missionsPanel.action.interruptNow", .PauseCircle, interrupt is .Some(_), .Do { action: .Interrupt })
+        item(mut v, t, "edit", "missions.control.edit", .Pencil, d.header.root.edit is .Some(_) && !s.read_only, .Edit)
+        item(mut v, t, "brief", "missions.create.brief.saveAs", .BookOpen, true, .Brief { msg: .SaveMission })
+    }
+}
+
+priv fn item(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, label: str, icon: cn.theme.Icon, on: bool, move msg: Msg) {
+    cn.theme.menu_item(mut v, t, key, cn.theme.MenuItem { label: t.tr(label).to_owned(), icon: .Some(icon), disabled: !on }, false, move msg)
+}
+
+/// The schedule and steps of the selected Mission.
 priv fn detail_view(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, mut v: ui.View<Msg>) {
     let c = t.c
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
@@ -114,8 +183,8 @@ priv fn detail_view(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, 
             button(mut v, t, "parent", "${t.tr("missions.nav.parentMission")} · $called", .Select { id: parent.clone() })
         }
         if s.notice is .Some(key) { v.text("notice", t.tr(key), note) }
+        if s.busy == .Some(r.id.clone()) { v.text("busy", t.tr("missions.control.mutation.pending"), muted) }
         if s.detail is .Some(d) && d.header.root.id == r.id {
-            actions(s, t, r, d, mut v)
             if calendar_of(s.calendars, r.id) is .Some(i) { schedule(t, s.calendars[i], s.offset, mut v) }
             for task in d.tasks { step_row(t, task, s.seen.unseen(r.id, task), mut v) }
         } else if s.detail_failed {
@@ -154,42 +223,6 @@ pub fn lifecycle_actions(state: Stand, stop_pending: bool, graceful: bool, calen
     }
     if recoverable { out.push(("missionsPanel.action.recover", .Recover)) }
     out
-}
-
-priv fn actions(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, d: cn.client.missions.MissionMap, mut v: ui.View<Msg>) {
-    let root: view cn.client.missions.Header = d.header.root
-    let state = stand_of(s, r)
-    let recoverable = root.status == .Failed && root.run_state == .Running
-    let calendar: Option<(str, bool)> = if calendar_of(s.calendars, r.id) is .Some(i) {
-        .Some((s.calendars[i].id.clone(), s.calendars[i].paused))
-    } else {
-        .None
-    }
-    v.col("actions", ui.Box { gap: 2.0 }) { mut v =>
-        v.row("lifecycle", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            if s.read_only {} else if s.busy == .Some(r.id.clone()) {
-                let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
-                v.text("busy", t.tr("missions.control.mutation.pending"), muted)
-            } else {
-                let offered = lifecycle_actions(state, root.stop_pending, root.graceful_pause, calendar, recoverable)
-                for i in 0..offered.len() {
-                    let (key, msg) = offered[i].clone()
-                    if key.ends_with(".stop") { danger(mut v, t, key, t.tr(key), msg) } else { button(mut v, t, key, t.tr(key), msg) }
-                }
-            }
-        }
-        v.row("open", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            if !r.coordinator_session_id.starts_with("pending:") {
-                button(mut v, t, "conversation", t.tr("missionsPanel.action.openConversation"), .OpenSession { id: r.coordinator_session_id.clone() })
-            }
-            button(mut v, t, "read", t.tr("missionsPanel.overview"), .Read { msg: .Open })
-        }
-        if !s.read_only { v.row("more", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            if root.edit is .Some(_) { button(mut v, t, "edit", t.tr("missions.control.edit"), .Edit) }
-            button(mut v, t, "delete", t.tr("missions.control.delete"), .Delete)
-        } }
-        button(mut v, t, "brief", t.tr("missions.create.brief.saveAs"), .Brief { msg: .SaveMission })
-    }
 }
 
 priv fn local(ms: u64, offset: i64) -> u64 { std.num.max(ms.to_i64() + offset * 1000, 0i64).to_u64() }
@@ -264,6 +297,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     if which == "session" { session_popup(s, _p.data.sessions, t, mut v) }
     if which == "reader" { reader_draw(s, cx, _p, mut v) }
     if which == "briefs" { briefs_popup(s, t, mut v) }
+    if which == "mission-menu" { more_menu(s, t, mut v) }
     if which != "delete" { return }
     let c = t.c
     let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })

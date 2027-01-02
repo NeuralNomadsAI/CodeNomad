@@ -76,6 +76,8 @@ pub enum Msg {
     Typing { which: Long, ev: ui.InputEvent }
     /// Only asks for another picture.
     Nothing
+    /// Opens the selected Mission's other actions under the button `at`.
+    More { at: ui.Id }
     Read { msg: ReaderMsg }
     Brief { msg: BriefMsg }
     /// The finished task was looked at.
@@ -163,7 +165,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             fx.act(.OpenSession { tab: p.tab, session: .Some(id) })
         }
-        .Do { action } => if begin(mut s) is .Some(id) {
+        .More { at } => fx.popup("mission-menu", .At { id: at })
+        .Do { action } => {
+            fx.act(.Dismiss { name: "mission-menu" })
+            let .Some(id) = begin(mut s) else { return }
             let .Some((target, revision)) = target_of(s, id) else { return }
             s.busy = .Some(id)
             fx.run(.Control { target, action, revision })
@@ -212,6 +217,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.notice = .None
         }
         .Edit => {
+            fx.act(.Dismiss { name: "mission-menu" })
             let .Some(d) = s.detail else { return }
             if s.selected != .Some(d.header.root.id.clone()) { return }
             if std.mem.replace(mut s.form, .None) is .Some(open) { keep_form(mut s, move open) }
@@ -236,7 +242,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             let held = std.mem.replace(mut s.seen, seen)
             s.seen.merge(held)
         }
-        .Brief { msg } => brief_update(mut s, move msg, mut fx)
+        .Brief { msg } => {
+            fx.act(.Dismiss { name: "mission-menu" })
+            brief_update(mut s, move msg, mut fx)
+        }
     }
 }
 

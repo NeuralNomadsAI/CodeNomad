@@ -40,7 +40,7 @@ test "a result seen in the Rust application has the mark it wrote" {
 test "the Missions of a closed CodeNomad say so, and offer no change" {
     let r = loaded()
     let tab = r.tab().project.tab
-    let bar = cn.app.testing.at(.Missions).child("bar").child("create")
+    let bar = cn.app.testing.at(.Missions).child("head").child("panel").child("create")
     assert r.shows(bar)
     r.tell(tab, .Missions { msg: .Refresh })
     r.tell(tab, .Missions { msg: .Listed { read: r.tab().missions.read, rows: rows(), project: "p", calendars: [], now: 1, read_only: true } })

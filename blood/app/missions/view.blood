@@ -42,6 +42,16 @@ pub fn Stand.ink(s: Stand, c: cn.theme.Colors) -> ui.Color {
     }
 }
 
+/// The mark before a Mission's name; `scheduled`: it has a schedule.
+pub fn Stand.flag(s: Stand, scheduled: bool) -> cn.theme.Icon {
+    match s {
+        .Paused => .Pause
+        .Waiting => .Hourglass
+        .Failed => .AlertTriangle
+        _ => if scheduled { .Repeat } else { .Flag }
+    }
+}
+
 /// A step as the plan shows it.
 @derive(Copy, Eq, Show)
 pub enum StepState { Done, Assigned, Ready, Waiting, Blocked, Failed, Retired }
