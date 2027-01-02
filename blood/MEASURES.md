@@ -66,6 +66,13 @@ Ten tabs and the same conversation of 2,000 messages, with long code and 300 too
 | Twenty seconds later, private (in RAM) | 375 (**233**) | **288** (282) |
 | Longest time without an answer in those 60 minutes, ms | **8** | 47 |
 
+## Each train of the fork
+
+The release application without, then with the branches merged together in the fork, on the same commit: `tools/heavy.ps1 -Minutes 0`, the project of 500 conversations. The machine is never quite free, so times are left out and a difference under a fifth means nothing.
+
+| Train | Size, MB | At rest, % of a core: conversation open, after the answer | A long answer streaming, % of a core | Memory with the heavy conversation, MB private (in RAM) | Handles then |
+| --- | --- | --- | --- | --- | --- |
+| 1, `da403c27e1`: graphics in Blood, own TLS, arrow-reserve, cursor | 23.00 → 22.27 | 0.31, 0.39 → 0.42, 0.47 | 27 → 28 | 279 (152) → 272 (148) | 698 → 696 |
 ## What they led to
 
 - Blood ended by itself at minute 6 of the hour, on `aed257c252`: it drew a table before laying it out. Fixed in `f5c7383db2`; the whole hour passes since.
