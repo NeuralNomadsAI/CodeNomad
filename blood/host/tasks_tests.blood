@@ -1,0 +1,33 @@
+namespace cn.host.tasks
+
+fn sample(about: str, arguments: str, enabled: bool) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>$about</Description></RegistrationInfo><Settings><Enabled>$enabled</Enabled></Settings><Actions><Exec><Command>C:\\none.exe</Command><Arguments>$arguments</Arguments></Exec></Actions></Task>"
+}
+
+@target(os: "windows")
+test "a task is registered, read back, replaced and removed" {
+    provide { std.sys.Host, TaskSys } {
+        // A folder of the test's own, without a trigger: no task of the user's is touched and nothing starts.
+        let name = "CodeNomad-Test-${std.sys.Process.pid()}"
+        let folder = "\\$name"
+        assert make_folder("\\", name) >= 0
+        defer {
+            for e in list(folder) { let _ = remove(folder, e.name) }
+            let _ = remove_folder("\\", name)
+        }
+        assert list(folder).is_empty()
+        assert find(folder, "one") == .Ok(.None)
+        assert register(folder, "one", sample("Première", "-- &quot;C:\\a b.exe&quot; é", true)) >= 0
+        assert register(folder, "two", sample("", "", false)) >= 0
+        let first = Entry { name: "one", about: "Première", arguments: "-- \"C:\\a b.exe\" é", enabled: true }
+        assert find(folder, "one") == .Ok(.Some(first.clone()))
+        assert list(folder) == [first, Entry { name: "two", about: "", arguments: "", enabled: false }]
+        assert register(folder, "one", sample("Seconde", "x", true)) >= 0
+        assert find(folder, "one") == .Ok(.Some(Entry { name: "one", about: "Seconde", arguments: "x", enabled: true }))
+        assert register(folder, "bad", "<Task>") < 0
+        assert remove(folder, "one") >= 0
+        assert find(folder, "one") == .Ok(.None)
+        assert list("$folder-none").is_empty()
+        assert (user() ?? "").starts_with("S-1-")
+    }
+}

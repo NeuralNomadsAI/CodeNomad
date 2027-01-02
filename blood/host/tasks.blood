@@ -1,0 +1,182 @@
+/// The Windows scheduled tasks of one folder of the Task Scheduler, `\` being where the user's are.
+namespace cn.host.tasks
+
+pub layer TaskSys = { TaskOps, cn.host.win32.Win32 }
+
+pub shareable extern service TaskOps {
+    @target(os: "windows")
+    fn string(@ptr text: [u16]) -> u64 = "SysAllocString"
+    @target(os: "windows")
+    fn drop_string(at: u64) = "SysFreeString"
+}
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub name: str
+    pub about: str
+    /// What its first action gives the program it starts.
+    pub arguments: str
+    pub enabled: bool
+}
+
+/// The HRESULT of a task or folder which is not there.
+const ABSENT: i32 = -2147024894
+const FAILED: i32 = -2147467259
+
+/// The user's security identifier, which a task names.
+pub fn user() -> Option<str> needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    .Some(cn.host.win32.sid_text(cn.host.win32.user_of(.None)?.view_of()))
+}
+
+/// Runs `act` on the folder `path` of the Task Scheduler; the HRESULT when it cannot be reached.
+priv fn within<T>(path: str, act: |u64| -> Result<T, i32>) -> Result<T, i32> needs { TaskSys } {
+    let started = cn.host.win32.Win32.com_start(0, 0) >= 0
+    defer { if started { cn.host.win32.Win32.com_stop() } }
+    let service = cn.host.win32.make("0f87369f-a4e5-4cfc-bd3e-73e6154572dd", "2faba4c7-4da9-4013-9697-20cc3fd40f85")
+    if service == 0 { return .Err(FAILED) }
+    defer cn.host.win32.release(service)
+    let none = nothing()
+    defer { let _ = cn.host.win32.Win32.local_free(none) }
+    let connected = cn.host.win32.call(service, 10, [none, none, none, none])
+    if connected < 0 { return .Err(connected) }
+    let name = TaskOps.string(std.sys.utf8_to_utf16_nul(path).view_of())
+    defer TaskOps.drop_string(name)
+    let folder: u64 = 0
+    let found = cn.host.win32.get(service, 7, [name], mut folder)
+    if found < 0 { return .Err(found) }
+    defer cn.host.win32.release(folder)
+    act(folder)
+}
+
+/// An empty VARIANT. One that is passed by value travels by its address.
+priv fn nothing() -> u64 needs { TaskSys } { cn.host.win32.hold([], 24) }
+
+/// What property `slot` of `object` says.
+priv fn said(object: u64, slot: u64) -> str needs { TaskSys } {
+    let at: u64 = 0
+    if cn.host.win32.get(object, slot, [], mut at) < 0 { return "" }
+    let text = cn.host.win32.text_at(at)
+    TaskOps.drop_string(at)
+    text
+}
+
+/// The object behind property `slot`; 0 without one. Release it.
+priv fn part(object: u64, slot: u64, args: [u64]) -> u64 needs { TaskSys } {
+    let at: u64 = 0
+    if object == 0 || cn.host.win32.get(object, slot, args, mut at) < 0 { 0 } else { at }
+}
+
+priv fn entry(task: u64) -> Entry needs { TaskSys } {
+    let enabled: u64 = 0
+    let state: u64 = 0
+    let asked = cn.host.win32.get(task, 10, [], mut enabled) >= 0 && cn.host.win32.get(task, 9, [], mut state) >= 0
+    let definition = part(task, 19, [])
+    defer cn.host.win32.release(definition)
+    let about = part(definition, 7, [])
+    defer cn.host.win32.release(about)
+    let actions = part(definition, 17, [])
+    defer cn.host.win32.release(actions)
+    let first = part(actions, 8, [1])
+    defer cn.host.win32.release(first)
+    // The action which starts a program.
+    let starts = cn.host.win32.seen(first, "4c3d624d-fd6b-49a3-b9b7-09cb3cd3f047")
+    defer cn.host.win32.release(starts)
+    Entry {
+        name: said(task, 7)
+        about: if about == 0 { "" } else { said(about, 7) }
+        arguments: if starts == 0 { "" } else { said(starts, 12) }
+        // State 1 is disabled.
+        enabled: asked && enabled & 0xffff != 0 && state & 0xffff_ffff != 1
+    }
+}
+
+/// The task called `name`, or the HRESULT.
+pub fn find(folder: str, name: str) -> Result<Option<Entry>, i32> needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return .Err(FAILED) }
+    within<Option<Entry>>(folder, { at =>
+        let called = TaskOps.string(std.sys.utf8_to_utf16_nul(name).view_of())
+        defer TaskOps.drop_string(called)
+        let task: u64 = 0
+        let status = cn.host.win32.get(at, 13, [called], mut task)
+        if status == ABSENT { return .Ok(.None) }
+        if status < 0 { return .Err(status) }
+        defer cn.host.win32.release(task)
+        .Ok(.Some(entry(task)))
+    })
+}
+
+/// Every task of `folder`; none when it cannot be read.
+pub fn list(folder: str) -> Vec<Entry> needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return [] }
+    let found = within<Vec<Entry>>(folder, { at =>
+        // 1: the hidden ones too.
+        let all = part(at, 14, [1])
+        defer cn.host.win32.release(all)
+        let count: u64 = 0
+        let out: Vec<Entry> = []
+        if all == 0 || cn.host.win32.get(all, 7, [], mut count) < 0 { return .Ok(out) }
+        for i in 1..(count & 0xffff_ffff) + 1 {
+            // A VARIANT: its kind, VT_I4, then its value.
+            let held = cn.host.win32.hold(cn.host.win32.words([3, i, 0]).view_of(), 0)
+            defer { let _ = cn.host.win32.Win32.local_free(held) }
+            let task = part(all, 8, [held])
+            if task == 0 { continue }
+            defer cn.host.win32.release(task)
+            out.push(entry(task))
+        }
+        .Ok(out)
+    })
+    match found { .Ok(v) => v.clone(), .Err(_) => [] }
+}
+
+/// Registers the task that `xml` describes, in the place of one of the same name. This and what follows answer an
+/// HRESULT, negative when it failed.
+pub fn register(folder: str, name: str, xml: str) -> i32 needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return FAILED }
+    named(folder, name, { at, called =>
+        let text = TaskOps.string(std.sys.utf8_to_utf16_nul(xml).view_of())
+        defer TaskOps.drop_string(text)
+        let none = nothing()
+        defer { let _ = cn.host.win32.Win32.local_free(none) }
+        let task: u64 = 0
+        // Created or replaced (6), for the user who is signed in (3).
+        let status = cn.host.win32.get(at, 16, [called, text, 6, none, none, 3, none], mut task)
+        cn.host.win32.release(task)
+        status
+    })
+}
+
+pub fn remove(folder: str, name: str) -> i32 needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return FAILED }
+    named(folder, name, { at, called => cn.host.win32.call(at, 15, [called, 0]) })
+}
+
+/// Makes the folder `name` right under `folder`.
+pub fn make_folder(folder: str, name: str) -> i32 needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return FAILED }
+    named(folder, name, { at, called =>
+        let none = nothing()
+        defer { let _ = cn.host.win32.Win32.local_free(none) }
+        let made: u64 = 0
+        let status = cn.host.win32.get(at, 11, [called, none], mut made)
+        cn.host.win32.release(made)
+        status
+    })
+}
+
+/// Removes an empty folder.
+pub fn remove_folder(folder: str, name: str) -> i32 needs { TaskSys } {
+    if !(std.os.target() is .Windows) { return FAILED }
+    named(folder, name, { at, called => cn.host.win32.call(at, 12, [called, 0]) })
+}
+
+priv fn done(folder: str, act: |u64| -> i32) -> i32 needs { TaskSys } {
+    match within<i32>(folder, { at => .Ok(act(at)) }) { .Ok(status) => status, .Err(status) => status }
+}
+
+priv fn named(folder: str, name: str, act: |u64, u64| -> i32) -> i32 needs { TaskSys } {
+    let called = TaskOps.string(std.sys.utf8_to_utf16_nul(name).view_of())
+    defer TaskOps.drop_string(called)
+    done(folder, { at => act(at, called) })
+}

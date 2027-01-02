@@ -18,7 +18,6 @@ Package {
                 "native/translated.c",
                 // cn.host's POSIX code, as Linux builds it.
                 "gen/audio.c",
-                "gen/install.c",
                 "gen/look.c",
             ]
             include_dirs: ["gen"]

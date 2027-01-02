@@ -62,26 +62,32 @@ fn request_graceful_shutdown(running: Vec<u32>) needs { InstallSys, std.sys.Fs, 
     }
 }
 
+/// Where the user's tasks are.
+const TASKS: str = "\\"
+
 /// Removes the login-start Scheduled Tasks and launchers during an uninstall: the server ones that
 /// start the install at `root`, and the OpenCode one.
-fn remove_owned_login_tasks(root: str) -> Vec<str> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+fn remove_owned_login_tasks(root: str) -> Vec<str> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } { remove_login_tasks_in(TASKS, root) }
+
+fn remove_login_tasks_in(folder: str, root: str) -> Vec<str> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let done: Vec<str> = []
-    let server = server_login()
-    for task in owned_server_tasks(root) {
-        let launcher = close_launcher(server.clone(), task)
-        // The name passed `owned_server_task`: nothing in it to quote, and no wildcard.
-        if powershell("Unregister-ScheduledTask -TaskPath '\\' -TaskName '$task' -Confirm:$$false") is .None { continue }
-        done.push("removed scheduled task $task")
+    let tasks = cn.host.tasks.list(folder)
+    for task in tasks {
+        if !owned_server_task(task.name, task.about, task.arguments, root) { continue }
+        let launcher = close_launcher(server_login(), task.name)
+        if cn.host.tasks.remove(folder, task.name) < 0 { continue }
+        done.push("removed scheduled task ${task.name}")
         if launcher is .Some(path) && remove_launcher_in(path) { done.push("removed $path") }
     }
     let spec = opencode_login()
     let launcher = close_launcher(spec.clone(), spec.task_name)
-    let script = "try { $$all=Get-ScheduledTask -TaskPath '\\' -TaskName '${spec.task_name}*' -ErrorAction Stop } catch { exit 0 };foreach ($$t in $$all) { if ($$t.Description -ceq '${spec.description}') { Unregister-ScheduledTask -TaskPath '\\' -TaskName $$t.TaskName -Confirm:$$false; Write-Output 'removed' } }"
-    if powershell(script) is .Some(out) && out.contains("removed") { done.push("removed scheduled task ${spec.task_name}") }
+    for task in tasks {
+        if !task.name.starts_with(spec.task_name) || task.about != spec.description { continue }
+        if cn.host.tasks.remove(folder, task.name) >= 0 { done.push("removed scheduled task ${task.name}") }
+    }
     if launcher is .Some(path) && remove_launcher_in(path) { done.push("removed $path") }
     done
 }
-
 /// Closes the launcher of `task`, one of `spec`'s, and returns its path.
 fn close_launcher(spec: LoginSpec, task: str) -> Option<str> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if !task.starts_with(spec.task_name) { return .None }
@@ -90,46 +96,6 @@ fn close_launcher(spec: LoginSpec, task: str) -> Option<str> needs { InstallSys,
     let launcher = "${default[0..default.len() - 4]}$suffix.exe"
     if is_file(launcher) { let _ = close_executable(launcher, 2000) }
     .Some(launcher)
-}
-
-/// The names of the server login tasks that start the install at `root`.
-fn owned_server_tasks(root: str) -> Vec<str> needs { InstallSys, std.sys.Env, std.sys.Process } {
-    // The arguments travel as hexadecimal UTF-8, whatever the console's code page.
-    let script = "try { $$all=Get-ScheduledTask -TaskPath '\\' -TaskName '${server_login().task_name}*' -ErrorAction Stop } catch { exit 0 };foreach ($$t in $$all) { $$a=''; if ($$t.Actions -and $$t.Actions.Count -gt 0) { $$a=[string]$$t.Actions[0].Arguments }; $$hex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($$a)).Replace('-',''); Write-Output ($$hex + ' ' + $$t.TaskName + [char]9 + $$t.Description) }"
-    let owned: Vec<str> = []
-    for line in (powershell(script) ?? "").split("\n") {
-        let words = line.trim().split(" ")
-        if words.len() < 2 { continue }
-        let rest = std.text.join(words.view_of()[1..].to_vec(), " ")
-        let fields = rest.split("\t")
-        if fields.len() != 2 { continue }
-        let .Some(arguments) = decode_hex(words[0]) else { continue }
-        if owned_server_task(fields[0], fields[1], arguments, root) { owned.push(fields[0].clone()) }
-    }
-    owned
-}
-
-fn decode_hex(hex: str) -> Option<str> {
-    if hex.len() % 2 != 0 { return .None }
-    let bytes: Vec<u8> = []
-    let i: u64 = 0
-    while i < hex.len() {
-        bytes.push(nibble(hex.byte(i))? * 16 + nibble(hex.byte(i + 1))?)
-        i += 2
-    }
-    .Some(std.text.from_utf8_lossy(bytes.view_of()))
-}
-
-fn nibble(c: u8) -> Option<u8> {
-    if c >= '0' && c <= '9' {
-        .Some(c - '0')
-    } else if c >= 'a' && c <= 'f' {
-        .Some(c - 'a' + 10)
-    } else if c >= 'A' && c <= 'F' {
-        .Some(c - 'A' + 10)
-    } else {
-        .None
-    }
 }
 
 /// Whether this task is a server login entry of the install at `root`: CodeNomad's name, alone or
@@ -178,9 +144,7 @@ fn is_folder_suffix(rest: str) -> bool {
 
 /// The program in a launcher's arguments: `[--supervise [--env NAME=VALUE]...] -- program ...`.
 fn launched_program(arguments: str) -> Option<str> needs { InstallSys } {
-    let out: Vec<u8> = Vec.filled(32_768, 0)
-    let n = InstallOps.split_arguments(arguments, mut out)
-    let words = text(out, n).split("\u{0}")
+    let words = arguments_of(arguments)
     let at: u64 = 0
     if words.len() > at && words[at] == "--supervise" {
         at += 1
@@ -217,16 +181,16 @@ fn launcher_path(spec: LoginSpec) -> Option<str> needs { std.sys.Env } {
 }
 
 fn remove_launcher_in(launcher: str) -> bool needs { InstallSys, std.sys.Fs } {
-    if !is_file(launcher) || InstallOps.is_link(launcher) { return false }
+    if !is_file(launcher) || is_link(launcher) { return false }
     let removed = remove_file(launcher)
-    if parent(launcher) is .Some(dir) && is_dir(dir) && !InstallOps.is_link(dir) {
+    if parent(launcher) is .Some(dir) && is_dir(dir) && !is_link(dir) {
         // The `.old.*` launchers left by in-place updates go too.
         let prefix = "${file_name(launcher)}.old."
         let entries = try { std.sys.Fs.list(dir)? } catch { _ => return removed }
         let left: u64 = 0
         for entry in entries {
             let path = join(dir, entry.name)
-            if entry.name.starts_with(prefix) && is_file(path) && !InstallOps.is_link(path) && remove_file(path) { continue }
+            if entry.name.starts_with(prefix) && is_file(path) && !is_link(path) && remove_file(path) { continue }
             left += 1
         }
         if left == 0 {
@@ -239,22 +203,9 @@ fn remove_launcher_in(launcher: str) -> bool needs { InstallSys, std.sys.Fs } {
     removed
 }
 
-/// Runs `script` with the ScheduledTasks module; its output, or `.None` when it failed.
-fn powershell(script: str) -> Option<str> needs { std.sys.Env, std.sys.Process } {
-    let windows = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
-    let root = "$windows\\System32\\WindowsPowerShell\\v1.0"
-    let module = "$root\\Modules\\ScheduledTasks\\ScheduledTasks.psd1"
-    let full = "$$ErrorActionPreference='Stop';$$ProgressPreference='SilentlyContinue';Import-Module '${module.replace("'", "''")}';$script"
-    let cmd = std.sys.command("$root\\powershell.exe")
-    cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", full]
-    let out = try { std.sys.Process.run_status(cmd)? } catch { _ => return .None }
-    if out.status != (std.sys.Exit.Code { code: 0 }) { return .None }
-    .Some(out.stdout.clone())
-}
-
 fn read_runtime_record(dir: str) -> Option<RuntimeRecord> needs { InstallSys, std.sys.Fs } {
     let path = join(dir, "runtime.json")
-    if !is_file(path) || InstallOps.is_link(path) { return .None }
+    if !is_file(path) || is_link(path) { return .None }
     let bytes = try { std.sys.Fs.read(path)? } catch { _ => return .None }
     if bytes.len() > MAX_RUNTIME_BYTES { return .None }
     parse_runtime_record(std.text.from_utf8_lossy(bytes.view_of()))
@@ -297,12 +248,6 @@ fn shutdown_loopback_server(port: u16, token: str, server_id: Option<str>) -> bo
     if !status_ok(auth) { return false }
     let .Some(cookie) = set_cookie(auth) else { return false }
     status_ok(exchange(port, "POST /api/host/shutdown HTTP/1.1\r\n${head}Cookie: $cookie\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
-}
-
-fn exchange(port: u16, request: str) -> str needs { InstallSys } {
-    let out: Vec<u8> = Vec.filled(16_384, 0)
-    let n = InstallOps.loopback_exchange(port, request, mut out)
-    text(out, n)
 }
 
 fn status_ok(response: str) -> bool {

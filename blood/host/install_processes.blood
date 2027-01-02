@@ -20,15 +20,9 @@ enum Which {
     Launcher,
 }
 
-fn image(query: u64) -> Option<str> needs { InstallSys } {
-    let out: Vec<u8> = Vec.filled(4096, 0)
-    let n = InstallOps.process_image(query, mut out)
-    if n == 0 { .None } else { .Some(text(out, n)) }
-}
-
 /// Opens `pid` to read its program and, only when it matches, again with the right to end it.
 fn open(pid: u32, which: Which) -> Option<Running> needs { InstallSys, std.sys.Env } {
-    let query = InstallOps.process_query(pid)
+    let query = open_to_read(pid)
     if query == 0 { return .None }
     let matched = match image(query) {
         .Some(program) => {
@@ -42,29 +36,24 @@ fn open(pid: u32, which: Which) -> Option<Running> needs { InstallSys, std.sys.E
         .None => false,
     }
     if !matched {
-        InstallOps.process_close(query)
+        let_go(query)
         return .None
     }
-    .Some(Running { pid, parent: 0, query, control: InstallOps.process_control(pid) })
+    .Some(Running { pid, parent: 0, query, control: open_to_end(pid) })
 }
 
 fn matching(which: Which) -> Vec<Running> needs { InstallSys, std.sys.Env } {
-    let pids: Vec<u32> = Vec.filled(16_384, 0)
-    let parents: Vec<u32> = Vec.filled(16_384, 0)
-    let n = InstallOps.processes(mut pids.items.slice_mut(0, 16_384), mut parents.items.slice_mut(0, 16_384))
     let found: Vec<Running> = []
-    for i in 0..n {
-        if open(pids[i], which.clone()) is .Some(running) {
-            found.push(Running { pid: running.pid, parent: parents[i], query: running.query, control: running.control })
-        }
+    for (pid, parent) in processes() {
+        if open(pid, which.clone()) is .Some(running) { found.push(Running { pid, parent, query: running.query, control: running.control }) }
     }
     found
 }
 
 fn release(running: Vec<Running>) needs { InstallSys } {
     for r in running {
-        InstallOps.process_close(r.control)
-        InstallOps.process_close(r.query)
+        let_go(r.control)
+        let_go(r.query)
     }
 }
 
@@ -101,17 +90,16 @@ fn close_matching(which: Which, grace_ms: u32, daemon: bool) -> bool needs { Ins
     let running = matching(which.clone())
     if running.is_empty() { return true }
     let pids = pids_of(running)
-    InstallOps.close_windows(pids.view_of())
+    close_windows(pids)
     if daemon { request_graceful_shutdown(pids) }
     let timer = std.time.Timer.start()
     for process in running {
         let left = std.num.min(timer.elapsed_ms(), grace_ms.to_u64())
-        if process.control == 0 || InstallOps.process_wait(process.control, grace_ms - left.to_u32()) { continue }
+        if process.control == 0 || ended_within(process.control, grace_ms - left.to_u32()) { continue }
         if daemon && image(process.query) is .Some(program) && std.text.lower(file_name(program)) == SERVER_EXE {
             end_supervisor(process.query, process.parent)
         }
-        InstallOps.process_terminate(process.control)
-        let _ = InstallOps.process_wait(process.control, 2000)
+        end(process.control)
     }
     release(running)
     let left = matching(which)
@@ -124,17 +112,11 @@ fn close_matching(which: Which, grace_ms: u32, daemon: bool) -> bool needs { Ins
 fn end_supervisor(server: u64, parent_pid: u32) needs { InstallSys, std.sys.Env } {
     let .Some(launcher) = open(parent_pid, .Launcher) else { return }
     // Windows reuses the id of a parent that exited: a parent is no younger than its child.
-    let born = InstallOps.process_created(launcher.query)
-    if born != 0 && born <= InstallOps.process_created(server) && launcher.control != 0 {
-        InstallOps.process_terminate(launcher.control)
-        let _ = InstallOps.process_wait(launcher.control, 2000)
-    }
-    InstallOps.process_close(launcher.control)
-    InstallOps.process_close(launcher.query)
+    let since = born(launcher.query)
+    if since != 0 && since <= born(server) && launcher.control != 0 { end(launcher.control) }
+    let_go(launcher.control)
+    let_go(launcher.query)
 }
-
-/// Lets a window program print to the terminal it was started from.
-pub fn attach_parent_console() needs { InstallSys } { InstallOps.attach_console() }
 
 /// How long a running copy has to close on its own before it is ended.
 const CLOSE_GRACE_MS: u32 = 10_000
@@ -153,7 +135,7 @@ pub fn run_uninstall_if_asked(p: Product, args: Vec<str>, exe: str) -> Option<i3
     let code = try { uninstall(p, root, quiet)? } catch {
         Refused { why } => {
             if !quiet {
-                let _ = InstallOps.ask(p.name, "${p.name} was not uninstalled: $why.", false)
+                let _ = ask(p.name, "${p.name} was not uninstalled: $why.", false)
             }
             1
         },
@@ -164,14 +146,14 @@ pub fn run_uninstall_if_asked(p: Product, args: Vec<str>, exe: str) -> Option<i3
 fn uninstall(p: Product, root: str, quiet: bool) -> i32 needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Refused } {
     // Refused before the question: a copy that is not the install has nothing to ask about.
     check(p, root)?
-    if !quiet && !InstallOps.ask(p.name, "Uninstall ${p.name} from $root?\n\nYour settings and conversations are kept.", true) {
+    if !quiet && !ask(p.name, "Uninstall ${p.name} from $root?\n\nYour settings and conversations are kept.", true) {
         return 2
     }
     if !close_running(root, CLOSE_GRACE_MS) { fail Refused { why: "a running copy did not close" } }
     if p.id == APP_ID { let _ = remove_owned_login_tasks(root) }
     let _ = unregister(p, root)
     // Only the setup that created a staging folder or backup can identify it.
-    if !InstallOps.remove_after_exit(root) { fail Refused { why: "the files could not be removed" } }
+    if !remove_after_exit(root) { fail Refused { why: "the files could not be removed" } }
     0
 }
 

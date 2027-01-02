@@ -1,0 +1,334 @@
+/// What the install asks of Windows beyond its registry. Elsewhere nothing is found and nothing is done.
+namespace cn.host.install
+
+pub layer InstallSys = { InstallOps, cn.host.tasks.TaskOps, cn.host.notifications.ToastSys }
+
+pub shareable extern service InstallOps {
+    @target(os: "windows")
+    fn folder(@ptr id: [u8], flags: u32, token: u64, mut path: u64) -> i32 = "SHGetKnownFolderPath"
+    @target(os: "windows")
+    fn drop_path(at: u64) = "CoTaskMemFree"
+    @target(os: "windows")
+    fn final_path(file: u64, @ptr mut out: [u16], room: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW"
+    @target(os: "windows")
+    fn attributes(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    @target(os: "windows")
+    fn drop_value(value: u64) -> i32 = "PropVariantClear"
+    @target(os: "windows")
+    fn snapshot(what: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot"
+    @target(os: "windows")
+    fn first(snapshot: u64, @ptr mut entry: [u8]) -> i32 = "Process32FirstW"
+    @target(os: "windows")
+    fn next(snapshot: u64, @ptr mut entry: [u8]) -> i32 = "Process32NextW"
+    @target(os: "windows")
+    fn program(process: u64, flags: u32, @ptr mut out: [u16], mut len: u32) -> i32 = "QueryFullProcessImageNameW"
+    @target(os: "windows")
+    fn times(process: u64, mut start: u64, mut exit: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes"
+    @target(os: "windows")
+    fn terminate(process: u64, code: u32) -> i32 = "TerminateProcess"
+    @target(os: "windows")
+    fn window_after(parent: u64, window: u64, @ptr class: Option<[u16]>, @ptr title: Option<[u16]>) -> u64 = "FindWindowExW"
+    @target(os: "windows")
+    fn visible(window: u64) -> i32 = "IsWindowVisible"
+    @target(os: "windows")
+    fn related(window: u64, how: u32) -> u64 = "GetWindow"
+    @target(os: "windows")
+    fn post(window: u64, message: u32, w: u64, l: i64) -> i32 = "PostMessageW"
+    @target(os: "windows")
+    fn join_console(pid: u32) -> i32 = "AttachConsole"
+    @target(os: "windows")
+    fn message(window: u64, @ptr text: [u16], @ptr title: [u16], flags: u32) -> i32 = "MessageBoxW"
+    @target(os: "windows")
+    fn words(@ptr line: [u16], mut count: i32) -> u64 = "CommandLineToArgvW"
+    @target(os: "windows")
+    fn net_start(version: u32, @ptr mut data: [u8]) -> i32 = "WSAStartup"
+    @target(os: "windows")
+    fn net_stop() -> i32 = "WSACleanup"
+    @target(os: "windows")
+    fn socket(family: i32, kind: i32, protocol: i32) -> u64 = "socket"
+    @target(os: "windows")
+    fn socket_option(socket: u64, level: i32, name: i32, @ptr value: [u8], len: i32) -> i32 = "setsockopt"
+    @target(os: "windows")
+    fn socket_connect(socket: u64, @ptr address: [u8], len: i32) -> i32 = "connect"
+    @target(os: "windows")
+    fn socket_send(socket: u64, @ptr bytes: [u8], len: i32, flags: i32) -> i32 = "send"
+    @target(os: "windows")
+    fn socket_receive(socket: u64, @ptr mut out: [u8], len: i32, flags: i32) -> i32 = "recv"
+    @target(os: "windows")
+    fn socket_close(socket: u64) -> i32 = "closesocket"
+}
+
+const NO_HANDLE: u64 = 0xffff_ffff_ffff_ffff
+
+/// The start menu, the desktop, the roaming data, the user's programs, the local data and the profile; the rest
+/// are only ever protected from deletion.
+const FOLDERS: [str; 16] = [
+    "a77f5d77-2e2b-44c3-a6a2-aba601054a51", "b4bfcc3a-db2c-424c-b029-7fe99a87c641", "3eb685db-65f9-4cf6-a03a-e3ef65729f3d",
+    "5cd7aee2-2219-4a67-b85d-6c9ce15660cb", "f1b32785-6fba-4fcf-9d55-7b8e7f157091", "5e6c858f-0e22-4760-9afe-ea3317b67173",
+    "905e63b6-c1bf-494e-b29c-65b732d3d21a", "7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e", "f38bf404-1d43-42f2-9305-67de0b28fc23",
+    "dfdf76a2-c82a-4d63-906a-5644ac457385", "a52bba46-e9e1-435f-b3d9-28daa648c0f6", "33e28130-4e1e-4676-835a-98395c3bc3bb",
+    "4bd8d571-6d19-48d3-be97-422220080e43", "18989b1d-99b5-455b-841c-ab7c74e4ddfc", "fdd39ad0-238f-46af-adb4-6c85480369c7",
+    "374de290-123f-4565-9164-39c4925e467b",
+]
+
+fn known_folder(which: u32) -> Option<str> needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let at: u64 = 0
+    // KF_FLAG_DONT_VERIFY: the configured path, even before it exists.
+    let status = InstallOps.folder(cn.host.win32.guid(FOLDERS[which.to_u64()]).view_of(), 0x4000, 0, mut at)
+    let path = if status < 0 { "" } else { cn.host.win32.text_at(at) }
+    InstallOps.drop_path(at)
+    if path.is_empty() { .None } else { .Some(path) }
+}
+
+/// An existing path as the disk names it (long names, junctions and links followed), without `\\?\`.
+fn real_path(path: str) -> Option<str> needs { InstallSys } {
+    if !(std.os.target() is .Windows) || path.is_empty() || path.contains("\0") { return .None }
+    // Nothing asked of it but its name (access 0); a folder opens too (FILE_FLAG_BACKUP_SEMANTICS).
+    let file = cn.host.win32.Win32.open_file(std.sys.utf8_to_utf16_nul(path).view_of(), 0, 7, .None, 3, 0x200_0000, 0)
+    if file == NO_HANDLE { return .None }
+    defer { let _ = cn.host.win32.Win32.close(file) }
+    let out: Vec<u16> = Vec.filled(4096, 0)
+    let n = InstallOps.final_path(file, mut out, 4096, 0)
+    if n == 0 || n >= 4096 { return .None }
+    let full = cn.host.win32.narrow(out.view_of())
+    if full.starts_with("\\\\?\\UNC\\") { return .Some("\\\\${full[8..]}") }
+    .Some(if full.starts_with("\\\\?\\") { full[4..].clone() } else { full })
+}
+
+/// A junction, a symbolic link or another reparse point.
+fn is_link(path: str) -> bool needs { InstallSys } {
+    if !(std.os.target() is .Windows) || path.contains("\0") { return false }
+    let attributes = InstallOps.attributes(std.sys.utf8_to_utf16_nul(path).view_of())
+    attributes != 0xffff_ffff && attributes & 0x400 != 0
+}
+
+// ---- Shell links, which carry the application's identity
+
+/// PKEY_AppUserModel_ID: an identifier, then a number.
+fn identity_key() -> Vec<u8> {
+    let key = cn.host.win32.guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3")
+    key.push_u32_le(5)
+    key
+}
+
+/// Runs `act` on a new shell link; its HRESULT.
+priv fn with_link(act: |u64, mut cn.host.win32.Room| -> i32) -> i32 needs { InstallSys } {
+    let started = cn.host.win32.Win32.com_start(0, 2) >= 0
+    defer { if started { cn.host.win32.Win32.com_stop() } }
+    let link = cn.host.win32.make("00021401-0000-0000-c000-000000000046", "000214f9-0000-0000-c000-000000000046")
+    if link == 0 { return -2147467259 }
+    defer cn.host.win32.release(link)
+    let room = cn.host.win32.Room.new()
+    let status = act(link, mut room)
+    room.free()
+    status
+}
+
+/// Calls entry `slot` of `link` seen through another interface.
+priv fn through(link: u64, interface: str, slot: u64, args: [u64]) -> i32 needs { InstallSys } {
+    let other = cn.host.win32.seen(link, interface)
+    if other == 0 { return -2147467262 }
+    defer cn.host.win32.release(other)
+    cn.host.win32.call(other, slot, args)
+}
+
+const FILE: str = "0000010b-0000-0000-c000-000000000046"
+const PROPERTIES: str = "886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"
+
+/// Writes a shortcut; an HRESULT.
+fn write_shortcut(path: str, target: str, app_id: str, description: str, workdir: str) -> i32 needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return -1 }
+    if "$path$target$app_id$description$workdir".contains("\0") { return -1 }
+    with_link({ link, mut room =>
+        let exe = room.text(target)
+        // The program, its folder, its icon and its description.
+        // A last argument no entry asks for is ignored.
+        for (slot, value) in [(20u64, exe), (9, room.text(workdir)), (17, exe), (7, room.text(description))] {
+            let status = cn.host.win32.call(link, slot, [value, 0])
+            if status < 0 { return status }
+        }
+        // A PROPVARIANT: its kind, VT_LPWSTR, then the text, which the store copies.
+        let value = cn.host.win32.words([31, room.text(app_id), 0])
+        let store = cn.host.win32.seen(link, PROPERTIES)
+        if store == 0 { return -2147467262 }
+        defer cn.host.win32.release(store)
+        let set = cn.host.win32.call(store, 6, [room.bytes(identity_key().view_of()), room.bytes(value.view_of())])
+        if set < 0 { return set }
+        let kept = cn.host.win32.call(store, 7, [])
+        if kept < 0 { return kept }
+        through(link, FILE, 6, [room.text(path), 1])
+    })
+}
+
+/// `what`: 0 the program the shortcut starts, 1 its AppUserModelID.
+fn shortcut_value(path: str, what: u32) -> Option<str> needs { InstallSys } {
+    if !(std.os.target() is .Windows) || path.contains("\0") { return .None }
+    let attributes = InstallOps.attributes(std.sys.utf8_to_utf16_nul(path).view_of())
+    if attributes == 0xffff_ffff || attributes & 0x10 != 0 { return .None }
+    let said = ""
+    let status = with_link({ link, mut room =>
+        let loaded = through(link, FILE, 5, [room.text(path), 0])
+        if loaded < 0 { return loaded }
+        if what == 0 {
+            let out = room.bytes(Vec.zeroed_u8(2048).view_of())
+            let found = cn.host.win32.call(link, 3, [out, 1024, 0, 0])
+            said = cn.host.win32.text_at(out)
+            return found
+        }
+        let value = room.bytes(Vec.zeroed_u8(24).view_of())
+        let found = through(link, PROPERTIES, 5, [room.bytes(identity_key().view_of()), value])
+        if found >= 0 && cn.host.win32.word_at(value) & 0xffff == 31 { said = cn.host.win32.text_at(cn.host.win32.word_at(value + 8)) }
+        let _ = InstallOps.drop_value(value)
+        found
+    })
+    if status < 0 || said.is_empty() { .None } else { .Some(said) }
+}
+
+// ---- Processes. A held handle keeps Windows from giving the id to another process.
+
+/// Every other process and its parent's id.
+fn processes() -> Vec<(u32, u32)> needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return [] }
+    let snapshot = InstallOps.snapshot(2, 0)
+    if snapshot == NO_HANDLE { return [] }
+    defer { let _ = cn.host.win32.Win32.close(snapshot) }
+    // PROCESSENTRY32W, which starts with its own size.
+    let entry = Vec.zeroed_u8(568)
+    entry[0] = 0x38
+    entry[1] = 2
+    let out: Vec<(u32, u32)> = []
+    let more = InstallOps.first(snapshot, mut entry)
+    while more != 0 {
+        let pid = std.bytes.load_u32_le(entry.view_of(), 8)
+        if pid != cn.host.win32.Win32.this_process() { out.push((pid, std.bytes.load_u32_le(entry.view_of(), 32))) }
+        more = InstallOps.next(snapshot, mut entry)
+    }
+    out
+}
+
+fn open_to_read(pid: u32) -> u64 needs { InstallSys } { if std.os.target() is .Windows { cn.host.win32.Win32.open_process(0x1000, 0, pid) } else { 0 } }
+
+/// Opened only once the program matched: no other process is ever opened with the right to end it.
+fn open_to_end(pid: u32) -> u64 needs { InstallSys } { if std.os.target() is .Windows { cn.host.win32.Win32.open_process(0x10_0001, 0, pid) } else { 0 } }
+
+fn let_go(process: u64) needs { InstallSys } { if std.os.target() is .Windows && process != 0 { let _ = cn.host.win32.Win32.close(process) } }
+
+/// The program a process runs.
+fn image(process: u64) -> Option<str> needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let out: Vec<u16> = Vec.filled(32_768, 0)
+    let len: u32 = 32_768
+    if InstallOps.program(process, 0, mut out, mut len) == 0 || len == 0 { .None } else { .Some(cn.host.win32.narrow(out.view_of())) }
+}
+
+/// When a process started, in Windows' own unit; 0 when unknown.
+fn born(process: u64) -> u64 needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let (start, exit, kernel, user): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if InstallOps.times(process, mut start, mut exit, mut kernel, mut user) == 0 { 0 } else { start }
+}
+
+fn ended_within(process: u64, ms: u32) -> bool needs { InstallSys } { if std.os.target() is .Windows { cn.host.win32.Win32.wait_one(process, ms) == 0 } else { false } }
+
+/// Ends a process, and waits for it to be gone.
+fn end(process: u64) needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return }
+    let _ = InstallOps.terminate(process, 1)
+    let _ = ended_within(process, 2000)
+}
+
+/// Asks the top-level windows of `pids` to close, as their close button would.
+fn close_windows(pids: Vec<u32>) needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return }
+    // All listed before the first is asked: one that closes would cut the walk short.
+    let windows: Vec<u64> = []
+    let window: u64 = 0
+    loop {
+        window = InstallOps.window_after(0, window, .None, .None)
+        if window == 0 { break }
+        windows.push(window)
+    }
+    for w in windows {
+        let owner: u32 = 0
+        let _ = cn.host.win32.Win32.window_process(w, mut owner)
+        // 4: the window which owns it. WM_CLOSE.
+        if pids.contains(owner) && InstallOps.visible(w) != 0 && InstallOps.related(w, 4) == 0 { let _ = InstallOps.post(w, 0x10, 0, 0) }
+    }
+}
+
+// ---- The uninstaller
+
+/// Lets a window program print to the terminal it was started from.
+pub fn attach_parent_console() needs { InstallSys } { if std.os.target() is .Windows { let _ = InstallOps.join_console(0xffff_ffff) } }
+
+/// A yes/no question, or an error to acknowledge.
+fn ask(title: str, text: str, question: bool) -> bool needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return false }
+    InstallOps.message(0, std.sys.utf8_to_utf16_nul(text).view_of(), std.sys.utf8_to_utf16_nul(title).view_of(), if question { 0x24 } else { 0x10 }) == 6
+}
+
+/// The arguments of a command line, split as Windows does for the program.
+fn arguments_of(line: str) -> Vec<str> needs { InstallSys } {
+    if !(std.os.target() is .Windows) || line.contains("\0") { return [] }
+    let count: i32 = 0
+    // A program's name follows other quoting rules.
+    let words = InstallOps.words(std.sys.utf8_to_utf16_nul("launcher $line").view_of(), mut count)
+    if words == 0 { return [] }
+    defer { let _ = cn.host.win32.Win32.local_free(words) }
+    Vec.from_fn(count.to_u64() - 1, { i => cn.host.win32.text_at(cn.host.win32.word_at(words + 8 * (i + 1))) })
+}
+
+/// Deletes `root` once nothing holds it, trying for a minute and stopping as soon as it is gone, so
+/// a folder installed there afterwards stays. The path reaches `cmd.exe` through the environment,
+/// read with delayed expansion after the line is parsed: no folder name can run a command.
+fn remove_after_exit(root: str) -> bool needs { InstallSys, std.sys.Env, std.sys.Process } {
+    let windows = known_folder(8) ?? return false
+    if root.is_empty() || root.contains("\0") { return false }
+    let system = "$windows\\System32"
+    let cmd = std.sys.command("$system\\cmd.exe")
+    cmd.raw_win_args = .Some("/d /v:on /c for /l %i in (1,1,30) do @(rd /s /q \"!CODENOMAD_UNINSTALL_ROOT!\" 2>nul & if not exist \"!CODENOMAD_UNINSTALL_ROOT!\" (exit) else (ping -n 3 127.0.0.1 >nul))")
+    let env: Vec<str> = ["CODENOMAD_UNINSTALL_ROOT=$root"]
+    for e in std.sys.Env.snapshot().entries_bytes() {
+        let name = std.text.from_utf8_lossy(e.key.view_of())
+        if !name.eq_ignore_ascii_case("CODENOMAD_UNINSTALL_ROOT") { env.push("$name=${std.text.from_utf8_lossy(e.value.view_of())}") }
+    }
+    cmd.env = .Some(env)
+    // Outside the folder it deletes.
+    cmd.cwd = system
+    // Its console is hidden, and each `ping` shares it.
+    let .Ok(child) = move try cn.host.spawn_detached(cmd) else { return false }
+    match move child.detach() {
+        .Ok(_) => true
+        .Err(e) => {
+            let std.sys.IoDetachError { child, error: _ } = move e
+            let _ = try child.close_exit()
+            false
+        }
+    }
+}
+
+/// One `Connection: close` request to 127.0.0.1; the response, 2 s per step.
+fn exchange(port: u16, request: str) -> str needs { InstallSys } {
+    if !(std.os.target() is .Windows) { return "" }
+    let about = Vec.zeroed_u8(512)
+    if InstallOps.net_start(0x202, mut about) != 0 { return "" }
+    defer { let _ = InstallOps.net_stop() }
+    let socket = InstallOps.socket(2, 1, 6)
+    if socket == NO_HANDLE { return "" }
+    defer { let _ = InstallOps.socket_close(socket) }
+    // SO_RCVTIMEO, then SO_SNDTIMEO.
+    for name in [0x1006i32, 0x1005] { let _ = InstallOps.socket_option(socket, 0xffff, name, [0xd0, 7, 0, 0], 4) }
+    // sockaddr_in: the family, the port and the address, both as the network orders them.
+    let to: Vec<u8> = [2, 0, (port >> 8).to_u8(), (port & 255).to_u8(), 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    let sent = std.bytes.of_str(request)
+    if InstallOps.socket_connect(socket, to.view_of(), 16) != 0 || InstallOps.socket_send(socket, sent, sent.len().to_i32(), 0).to_u64() != sent.len() { return "" }
+    let got: Vec<u8> = []
+    let part = Vec.zeroed_u8(4096)
+    while got.len() < 16_384 {
+        let n = InstallOps.socket_receive(socket, mut part, 4096, 0)
+        if n <= 0 { break }
+        got.push_bytes(part.view_of()[0..n.to_u64()])
+    }
+    std.text.from_utf8_lossy(got.view_of())
+}

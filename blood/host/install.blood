@@ -8,40 +8,6 @@
 /// Derived from `crates/win-install` of `anomalyco/opencode-rune` (MIT, see THIRD_PARTY_NOTICES.md).
 namespace cn.host.install
 
-pub layer InstallSys = { InstallOps, cn.host.notifications.ToastSys }
-
-pub shareable extern service InstallOps {
-    fn known_folder(which: u32, mut out: [u8]) -> u64 = "cnh_known_folder"
-    fn real_path(path: [u8], mut out: [u8]) -> u64 = "cnh_real_path"
-    fn is_link(path: [u8]) -> bool = "cnh_is_link"
-    fn reg_get(key: [u8], name: [u8], mut kind: u32, mut out: [u8], mut len: u32) -> i32 = "cnh_reg_get"
-    fn reg_set(key: [u8], name: [u8], kind: u32, data: [u8]) -> i32 = "cnh_reg_set"
-    fn reg_delete_value(key: [u8], name: [u8]) -> i32 = "cnh_reg_delete_value"
-    fn reg_create_key(key: [u8]) -> i32 = "cnh_reg_create_key"
-    fn reg_has_key(key: [u8]) -> bool = "cnh_reg_has_key"
-    fn reg_delete_tree(key: [u8]) -> i32 = "cnh_reg_delete_tree"
-    fn reg_subkey(key: [u8], index: u32, mut out: [u8]) -> u64 = "cnh_reg_subkey"
-    fn utf16(text: [u8], mut out: [u8]) -> u64 = "cnh_utf16"
-    fn utf8_of_utf16(data: [u8], mut out: [u8]) -> u64 = "cnh_utf8_of_utf16"
-    fn windows_build() -> u32 = "cnh_windows_build"
-    fn shortcut_create(path: [u8], target: [u8], app_id: [u8], description: [u8], workdir: [u8]) -> i32 = "cnh_shortcut_create"
-    fn shortcut_read(path: [u8], what: u32, mut out: [u8]) -> u64 = "cnh_shortcut_read"
-    fn processes(mut pids: [u32], mut parents: [u32]) -> u64 = "cnh_processes"
-    fn process_query(pid: u32) -> u64 = "cnh_process_query"
-    fn process_control(pid: u32) -> u64 = "cnh_process_control"
-    fn process_image(handle: u64, mut out: [u8]) -> u64 = "cnh_process_image"
-    fn process_created(handle: u64) -> u64 = "cnh_process_created"
-    fn process_wait(handle: u64, ms: u32) -> bool = "cnh_process_wait"
-    fn process_terminate(handle: u64) = "cnh_process_terminate"
-    fn process_close(handle: u64) = "cnh_process_close"
-    fn close_windows(pids: [u32]) = "cnh_close_windows"
-    fn attach_console() = "cnh_attach_console"
-    fn ask(title: [u8], text: [u8], question: bool) -> bool = "cnh_ask"
-    fn split_arguments(arguments: [u8], mut out: [u8]) -> u64 = "cnh_split_arguments"
-    fn remove_after_exit(root: [u8]) -> bool = "cnh_remove_after_exit"
-    fn loopback_exchange(port: u16, request: [u8], mut out: [u8]) -> u64 = "cnh_loopback_exchange"
-}
-
 /// The application's executable in the install root.
 pub const EXE: str = "CodeNomad.exe"
 /// The executable of pre-2.0 CodeNomad Rune installs, recognized during migration.
@@ -56,9 +22,6 @@ pub const PUBLISHER: str = "neuralnomads"
 const UNINSTALL: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 const IDENTITIES: str = "Software\\Classes\\AppUserModelId"
 const NOTIFICATION_SETTINGS: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings"
-const REG_SZ: u32 = 1
-const REG_DWORD: u32 = 4
-const NOT_FOUND: i32 = 2
 
 /// Why the install was left as it is.
 @derive(Eq, Show)
@@ -82,7 +45,7 @@ pub fn Product.release(version: str) -> Product {
 
 /// "11" on Windows 11, "10" on Windows 10.
 pub fn windows_major_marketing_version() -> Option<str> needs { InstallSys } {
-    let build = InstallOps.windows_build()
+    let build = cn.host.registry.windows_build()
     if build >= 22_000 { .Some("11") } else if build >= 10_240 { .Some("10") } else { .None }
 }
 
@@ -105,7 +68,7 @@ pub fn default_root(p: Product) -> Option<str> needs { InstallSys } {
 
 /// The folder `p`'s Apps & features entry names, when it is installed.
 pub fn installed_root(p: Product) -> Option<str> needs { InstallSys } {
-    let location = reg_string(entry_key(p), "InstallLocation")?
+    let location = cn.host.registry.text(entry_key(p), "InstallLocation")?
     if location.is_empty() { .None } else { .Some(location) }
 }
 
@@ -160,7 +123,7 @@ fn check_folder(root: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
             fail Refused { why: "it is, or holds, one of your own folders" }
         }
     }
-    if InstallOps.is_link(root) { fail Refused { why: "it is a junction or link" } }
+    if is_link(root) { fail Refused { why: "it is a junction or link" } }
 }
 
 /// Whether the Desktop holds a shortcut to a legacy install, to keep as `CodeNomad.lnk`.
@@ -202,10 +165,10 @@ pub struct LegacyTauriInstall {
 
 pub fn legacy_tauri_install() -> Option<LegacyTauriInstall> needs { InstallSys, std.sys.Fs } {
     let key = "$UNINSTALL\\CodeNomad"
-    if std.text.lower(reg_string(key, "DisplayName")?) != "codenomad" { return .None }
-    let publisher = std.text.lower(reg_string(key, "Publisher") ?? "")
+    if std.text.lower(cn.host.registry.text(key, "DisplayName")?) != "codenomad" { return .None }
+    let publisher = std.text.lower(cn.host.registry.text(key, "Publisher") ?? "")
     if publisher != PUBLISHER && publisher != "codenomad" { return .None }
-    let root = unquote(reg_string(key, "InstallLocation")?)
+    let root = unquote(cn.host.registry.text(key, "InstallLocation")?)
     if root.is_empty() { return .None }
     let usable = try {
         check_folder(root)?
@@ -216,9 +179,9 @@ pub fn legacy_tauri_install() -> Option<LegacyTauriInstall> needs { InstallSys, 
     if !is_file(exe) { exe = join(root, EXE) }
     if !is_file(exe) { return .None }
     let uninstall_exe: Option<str> = .None
-    if reg_string(key, "UninstallString") is .Some(raw) {
+    if cn.host.registry.text(key, "UninstallString") is .Some(raw) {
         if parse_uninstall_exe(raw) is .Some(path) {
-            if is_file(path) && !InstallOps.is_link(path) && parent(path) is .Some(dir) && same_path(dir, root) {
+            if is_file(path) && !is_link(path) && parent(path) is .Some(dir) && same_path(dir, root) {
                 uninstall_exe = .Some(path.clone())
             }
         }
@@ -241,14 +204,14 @@ pub fn remove_legacy_tauri(close_grace_ms: u32, log: str -> ()) needs { InstallS
     log("found legacy Tauri install at ${tauri.root}")
     let _ = close_executable(tauri.exe, close_grace_ms)
     let resources = join(tauri.root, "resources")
-    if is_dir(resources) && !InstallOps.is_link(resources) && (is_dir(join(resources, "ui-loading")) || is_dir(join(resources, "server"))) {
+    if is_dir(resources) && !is_link(resources) && (is_dir(join(resources, "ui-loading")) || is_dir(join(resources, "server"))) {
         let _ = close_running(resources, close_grace_ms)
         if remove_dir(resources) { log("removed legacy Tauri $resources") }
     }
     let files: Vec<str> = [tauri.exe.clone()]
     if tauri.uninstall_exe is .Some(u) { files.push(u.clone()) }
     for file in files {
-        if is_file(file) && !InstallOps.is_link(file) && remove_file(file) { log("removed legacy Tauri $file") }
+        if is_file(file) && !is_link(file) && remove_file(file) { log("removed legacy Tauri $file") }
     }
     for dir in shortcut_dirs() {
         let link = join(dir, "CodeNomad.lnk")
@@ -256,7 +219,7 @@ pub fn remove_legacy_tauri(close_grace_ms: u32, log: str -> ()) needs { InstallS
         if is_legacy_tauri_target(t, .Some(tauri.exe.clone())) && remove_file(link) { log("removed legacy Tauri $link") }
     }
     let key = "$UNINSTALL\\CodeNomad"
-    if InstallOps.reg_has_key(key) && InstallOps.reg_delete_tree(key) == 0 { log("removed HKCU\\$key") }
+    if cn.host.registry.exists(key) && cn.host.registry.remove(key) == 0 { log("removed HKCU\\$key") }
 }
 
 /// After an update put a new version in `root`: its version and size in Apps & features. Nothing
@@ -282,7 +245,7 @@ fn unregister_in(p: Product, root: str, dirs: Vec<str>) -> Vec<str> needs { Inst
     }
     if installed_root(p) is .Some(r) && same_path(r, root) {
         let key = entry_key(p)
-        if InstallOps.reg_has_key(key) && InstallOps.reg_delete_tree(key) == 0 { done.push("removed HKCU\\$key") }
+        if cn.host.registry.exists(key) && cn.host.registry.remove(key) == 0 { done.push("removed HKCU\\$key") }
         remove_identities(p, mut done)
     }
     done
@@ -294,13 +257,13 @@ fn remove_identities(p: Product, mut done: Vec<str>) needs { InstallSys } {
     let scoped = "${p.id}.scope."
     for parent_key in [IDENTITIES, NOTIFICATION_SETTINGS] {
         let ours: Vec<str> = []
-        for name in subkeys(parent_key) {
+        for name in cn.host.registry.children(parent_key) {
             if name == p.id || name.starts_with(scoped) { ours.push(name.clone()) }
         }
         for name in ours {
             if parent_key == IDENTITIES { cn.host.notifications.forget(name) }
             let key = "$parent_key\\$name"
-            if InstallOps.reg_delete_tree(key) == 0 { done.push("removed HKCU\\$key") }
+            if cn.host.registry.remove(key) == 0 { done.push("removed HKCU\\$key") }
         }
     }
 }
@@ -337,10 +300,8 @@ fn real(path: str) -> str needs { InstallSys } {
     let missing: Vec<str> = []
     let at = path.clone()
     loop {
-        let out: Vec<u8> = Vec.filled(8192, 0)
-        let n = InstallOps.real_path(at, mut out)
-        if n > 0 {
-            let resolved = text(out, n)
+        if real_path(at) is .Some(found) {
+            let resolved = found.clone()
             for i in 0..missing.len() {
                 resolved = join(resolved, missing[missing.len() - 1 - i])
             }
@@ -461,67 +422,21 @@ fn check_links(p: Product, root: str, targets: Vec<str>) needs { InstallSys, std
 
 fn entry_key(p: Product) -> str { "$UNINSTALL\\${p.id}" }
 
-/// A registry value as stored.
-@derive(Eq, Show)
-struct RegValue {
-    kind: u32
-    data: Vec<u8>
+fn reg_value(key: str, name: str) -> Option<cn.host.registry.Value> needs { InstallSys } fails { Refused } {
+    match cn.host.registry.read(key, name) { .Ok(v) => v.clone(), .Err(status) => fail Refused { why: "registry error $status" } }
 }
-
-fn RegValue.number(n: u32) -> RegValue {
-    RegValue { kind: REG_DWORD, data: [(n & 255).to_u8(), (n >> 8 & 255).to_u8(), (n >> 16 & 255).to_u8(), (n >> 24 & 255).to_u8()] }
-}
-
-fn RegValue.string(s: str) -> RegValue needs { InstallSys } {
-    let out: Vec<u8> = Vec.filled(s.len() * 2 + 2, 0)
-    let n = InstallOps.utf16(s, mut out)
-    out.truncate(n)
-    RegValue { kind: REG_SZ, data: out }
-}
-
-fn reg_value(key: str, name: str) -> Option<RegValue> needs { InstallSys } fails { Refused } {
-    let out: Vec<u8> = Vec.filled(16_384, 0)
-    let kind: u32 = 0
-    let len: u32 = 0
-    let status = InstallOps.reg_get(key, name, mut kind, mut out, mut len)
-    if status == NOT_FOUND { return .None }
-    if status != 0 { fail Refused { why: "registry error $status" } }
-    out.truncate(len.to_u64())
-    .Some(RegValue { kind, data: out })
-}
-
-fn reg_string(key: str, name: str) -> Option<str> needs { InstallSys } {
-    let value = try { reg_value(key, name)? } catch { _ => return .None }
-    let .Some(v) = value else { return .None }
-    if v.kind != REG_SZ && v.kind != 2 { return .None }
-    let out: Vec<u8> = Vec.filled(v.data.len() * 2 + 4, 0)
-    let n = InstallOps.utf8_of_utf16(v.data.view_of(), mut out)
-    .Some(text(out, n))
-}
-
-fn subkeys(key: str) -> Vec<str> needs { InstallSys } {
-    let names: Vec<str> = []
-    for index in 0..10_000 {
-        let out: Vec<u8> = Vec.filled(1024, 0)
-        let n = InstallOps.reg_subkey(key, index.to_u32(), mut out)
-        if n == 0 { break }
-        names.push(text(out, n))
-    }
-    names
-}
-
 /// Apps & features' entry: the name, version, publisher, icon and size, and the application itself
 /// as the uninstaller. It has no Modify or Repair: the setup installs over an install.
 fn write_entry(p: Product, root: str, kb: u32) needs { InstallSys } fails { Refused } {
     let key = entry_key(p)
-    if InstallOps.reg_create_key(key) != 0 { fail Refused { why: "uninstall entry: it cannot be created" } }
+    if cn.host.registry.create(key) != 0 { fail Refused { why: "uninstall entry: it cannot be created" } }
     write_entry_to(p, root, kb, { name, value =>
         let status: i32 = 0
-        let before: Result<Option<RegValue>, str> = try { .Ok(reg_value(key, name)?) } catch { Refused { why } => .Err(why.clone()) }
+        let before: Result<Option<cn.host.registry.Value>, str> = try { .Ok(reg_value(key, name)?) } catch { Refused { why } => .Err(why.clone()) }
         if before is .Ok(_) {
             status = match value {
-                .Some(v) => InstallOps.reg_set(key, name, v.kind, v.data.view_of()),
-                .None => InstallOps.reg_delete_value(key, name),
+                .Some(v) => cn.host.registry.write(key, name, v),
+                .None => cn.host.registry.unset(key, name),
             }
         }
         if status != 0 { .Err("registry error $status") } else { before }
@@ -534,22 +449,22 @@ fn write_entry_to(
     p: Product,
     root: str,
     kb: u32,
-    swap: (str, Option<RegValue>) -> Result<Option<RegValue>, str>,
+    swap: (str, Option<cn.host.registry.Value>) -> Result<Option<cn.host.registry.Value>, str>,
 ) needs { InstallSys } fails { Refused } {
     let exe = join(root, EXE)
-    let values: Vec<(str, RegValue)> = [
-        ("DisplayName", RegValue.string(p.name)),
-        ("DisplayVersion", RegValue.string(p.version)),
-        ("DisplayIcon", RegValue.string("$exe,0")),
-        ("Publisher", RegValue.string(PUBLISHER)),
-        ("InstallLocation", RegValue.string(root)),
-        ("UninstallString", RegValue.string("\"$exe\" --uninstall")),
-        ("QuietUninstallString", RegValue.string("\"$exe\" --uninstall --quiet")),
-        ("NoModify", RegValue.number(1)),
-        ("NoRepair", RegValue.number(1)),
-        ("EstimatedSize", RegValue.number(kb)),
+    let values: Vec<(str, cn.host.registry.Value)> = [
+        ("DisplayName", cn.host.registry.Value.string(p.name)),
+        ("DisplayVersion", cn.host.registry.Value.string(p.version)),
+        ("DisplayIcon", cn.host.registry.Value.string("$exe,0")),
+        ("Publisher", cn.host.registry.Value.string(PUBLISHER)),
+        ("InstallLocation", cn.host.registry.Value.string(root)),
+        ("UninstallString", cn.host.registry.Value.string("\"$exe\" --uninstall")),
+        ("QuietUninstallString", cn.host.registry.Value.string("\"$exe\" --uninstall --quiet")),
+        ("NoModify", cn.host.registry.Value.number(1)),
+        ("NoRepair", cn.host.registry.Value.number(1)),
+        ("EstimatedSize", cn.host.registry.Value.number(kb)),
     ]
-    let saved: Vec<(str, Option<RegValue>)> = []
+    let saved: Vec<(str, Option<cn.host.registry.Value>)> = []
     let failure: Option<str> = .None
     for (name, value) in values {
         match swap(name, .Some(value.clone())) {
@@ -594,24 +509,12 @@ fn create_shortcut(path: str, target: str, app_id: str, description: str, workdi
             true
         } catch { _ => false }
     }
-    let status = InstallOps.shortcut_create(path, target, app_id, description, workdir)
+    let status = write_shortcut(path, target, app_id, description, workdir)
     if status < 0 { fail Refused { why: "shortcut $path: error $status" } }
 }
 
 /// The program the shortcut at `path` starts.
 fn shortcut_target(path: str) -> Option<str> needs { InstallSys } { shortcut_value(path, 0) }
-
-fn shortcut_value(path: str, what: u32) -> Option<str> needs { InstallSys } {
-    let out: Vec<u8> = Vec.filled(4096, 0)
-    let n = InstallOps.shortcut_read(path, what, mut out)
-    if n == 0 { .None } else { .Some(text(out, n)) }
-}
-
-fn known_folder(which: u32) -> Option<str> needs { InstallSys } {
-    let out: Vec<u8> = Vec.filled(4096, 0)
-    let n = InstallOps.known_folder(which, mut out)
-    if n == 0 { .None } else { .Some(text(out, n)) }
-}
 
 fn user_programs() -> Option<str> needs { InstallSys } {
     match known_folder(3) {
@@ -632,8 +535,6 @@ fn shortcut_dirs() -> Vec<str> needs { InstallSys } {
     }
     dirs
 }
-
-fn text(out: Vec<u8>, n: u64) -> str { std.text.from_utf8_lossy(out.view_of()[0..n]) }
 
 fn join(dir: str, name: str) -> str {
     if dir.ends_with("\\") || dir.ends_with("/") { "$dir$name" } else { "$dir\\$name" }

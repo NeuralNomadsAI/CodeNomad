@@ -80,22 +80,52 @@ test "only the server tasks that start this install are owned" {
     }
 }
 
+fn login_task(about: str, program: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>$about</Description></RegistrationInfo><Actions><Exec><Command>C:\\none.exe</Command><Arguments>--supervise -- &quot;$program&quot; serve</Arguments></Exec></Actions></Task>"
+}
+
+@target(os: "windows")
+test "an uninstall removes its own login tasks and leaves the others" {
+    provide { std.sys.Host, InstallSys } { provide { std.sys.Env = std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        // A folder of the test's own; without LOCALAPPDATA, no launcher is looked for either.
+        let name = "CodeNomad-Test-Uninstall-${std.sys.Process.pid()}"
+        let folder = "\\$name"
+        let root = "C:\\Users\\Élodie Test\\Programs\\CodeNomad"
+        assert cn.host.tasks.make_folder("\\", name) >= 0
+        defer {
+            for e in cn.host.tasks.list(folder) { let _ = cn.host.tasks.remove(folder, e.name) }
+            let _ = cn.host.tasks.remove_folder("\\", name)
+        }
+        let server = server_login()
+        let opencode = opencode_login()
+        for (called, about, program) in [
+            (server.task_name.clone(), server.description.clone(), "$root\\codenomad-rs.exe"),
+            ("${server.task_name}-0123456789abcdef", server.description.clone(), "D:\\Portable\\codenomad-rs.exe"),
+            (opencode.task_name.clone(), opencode.description.clone(), "C:\\opencode.exe"),
+            ("${opencode.task_name}-2", "foreign", "C:\\opencode.exe"),
+        ] { assert cn.host.tasks.register(folder, called, login_task(about, program)) >= 0 }
+        assert remove_login_tasks_in(folder, root).len() == 2
+        let left = [t.name.clone() for t in cn.host.tasks.list(folder)]
+        assert left.len() == 2 && left.contains("${server.task_name}-0123456789abcdef") && left.contains("${opencode.task_name}-2")
+    } }
+}
+
 @target(os: "windows")
 test "a failed entry write restores types and removes new values" {
     provide { std.sys.Host, InstallSys } {
-        let before_version = RegValue.string("old")
-        let fields: Vec<(str, RegValue)> = [
+        let before_version = cn.host.registry.Value.string("old")
+        let fields: Vec<(str, cn.host.registry.Value)> = [
             ("DisplayVersion", before_version.clone()),
-            ("InstallLocation", RegValue { kind: 3, data: [1, 2, 3] }),
-            ("NoModify", RegValue.number(7)),
+            ("InstallLocation", cn.host.registry.Value { kind: 3, data: [1, 2, 3] }),
+            ("NoModify", cn.host.registry.Value.number(7)),
         ]
         let original = fields.clone()
         let why = ""
         try {
             write_entry_to(Product.release("new"), "app", 123, { name, value =>
                 if name == "EstimatedSize" { return .Err("full") }
-                let before: Option<RegValue> = .None
-                let next: Vec<(str, RegValue)> = []
+                let before: Option<cn.host.registry.Value> = .None
+                let next: Vec<(str, cn.host.registry.Value)> = []
                 for (key, v) in fields {
                     if key == name {
                         before = .Some(v.clone())
@@ -143,7 +173,7 @@ fn Scratch.links(s: Scratch) -> Vec<str> { [join(s.dir, "links")] }
 fn Scratch.link(s: Scratch) -> str { join(join(s.dir, "links"), "${s.product.name}.lnk") }
 
 fn Scratch.drop(s: Scratch) needs { InstallSys, std.sys.Fs, std.tasks.Tasks } {
-    let _ = InstallOps.reg_delete_tree(entry_key(s.product))
+    let _ = cn.host.registry.remove(entry_key(s.product))
     let done: Vec<str> = []
     remove_identities(s.product, mut done)
     let _ = remove_dir(s.dir)
@@ -160,15 +190,15 @@ test "registration writes the shortcut and entry, spares others and is taken awa
         assert same_path(shortcut_target(s.link()) ?? "", exe)
         assert shortcut_value(s.link(), 1) == .Some(s.product.id.clone())
         assert same_path(installed_root(s.product) ?? "", root)
-        assert reg_string(entry_key(s.product), "DisplayName") == .Some(s.product.name.clone())
-        assert reg_string(entry_key(s.product), "UninstallString") == .Some("\"$exe\" --uninstall")
+        assert cn.host.registry.text(entry_key(s.product), "DisplayName") == .Some(s.product.name.clone())
+        assert cn.host.registry.text(entry_key(s.product), "UninstallString") == .Some("\"$exe\" --uninstall")
 
         // A newer version touches the registered install only.
         let newer = Product { name: s.product.name.clone(), id: s.product.id.clone(), version: "1.2.4" }
         refresh(newer, join(s.dir, "copy"))?
-        assert reg_string(entry_key(s.product), "DisplayVersion") == .Some("1.2.3")
+        assert cn.host.registry.text(entry_key(s.product), "DisplayVersion") == .Some("1.2.3")
         refresh(newer, root)?
-        assert reg_string(entry_key(s.product), "DisplayVersion") == .Some("1.2.4")
+        assert cn.host.registry.text(entry_key(s.product), "DisplayVersion") == .Some("1.2.4")
 
         let copy = join(s.dir, "copy")
         std.sys.Fs.create_dir(copy)?
@@ -181,12 +211,12 @@ test "registration writes the shortcut and entry, spares others and is taken awa
         assert same_path(shortcut_target(s.link()) ?? "", join(copy, EXE))
 
         let identities = ["$IDENTITIES\\${s.product.id}", "$IDENTITIES\\${s.product.id}.scope.trial", "$IDENTITIES\\${s.product.id}-sibling"]
-        for key in identities { assert InstallOps.reg_create_key(key) == 0 }
+        for key in identities { assert cn.host.registry.create(key) == 0 }
         let _ = unregister_in(s.product, copy, s.links())
         assert !exists(s.link())
         assert installed_root(s.product) is .None
-        let left = [InstallOps.reg_has_key(identities[0]), InstallOps.reg_has_key(identities[1]), InstallOps.reg_has_key(identities[2])]
-        let _ = InstallOps.reg_delete_tree(identities[2])
+        let left = [cn.host.registry.exists(identities[0]), cn.host.registry.exists(identities[1]), cn.host.registry.exists(identities[2])]
+        let _ = cn.host.registry.remove(identities[2])
         assert left == [false, false, true]
 
         let other = join(s.dir, "other.exe")
@@ -355,7 +385,7 @@ test "the install folder goes once nothing holds it and its neighbours stay" {
         std.sys.Fs.write(exe, std.sys.Fs.read(ping)?)?
         // A running program's file is held, as the uninstaller's own is.
         let held = ping_copy(exe)?
-        let started = InstallOps.remove_after_exit(root)
+        let started = remove_after_exit(root)
         std.tasks.sleep(std.time.seconds(1)) ?? ()
         let kept = exists(exe)
         held.abort()
