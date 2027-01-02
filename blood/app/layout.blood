@@ -132,6 +132,7 @@ fn App.meet(mut a: App, who: Option<str>, projects: Vec<cn.app.link.Found>, mut 
             a.tabs[i].project.away = true
             a.tabs[i].project.opening = false
             a.tabs[i].project.why = ""
+            a.tabs[i].project.opencode = false
             a.tabs[i].project.backend = .None
         }
     }
@@ -142,6 +143,7 @@ fn App.attach(mut a: App, i: u64, workspace: str, name: str, path: str, mut cmds
     a.tabs[i].project.away = false
     a.tabs[i].project.opening = false
     a.tabs[i].project.why = ""
+    a.tabs[i].project.opencode = false
     // The server may follow OpenCode there only after what is read now: what it says then is read again.
     if a.tabs[i].project.workspace != workspace {
         a.tabs[i].project.data.lost = true
@@ -243,7 +245,8 @@ fn draw_away(a: App, i: u64, mut v: ui.View<Msg>) {
         }
         v.text_box("why", p.why, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.error) }))
         v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-            cn.app.launcher.button(mut v, t, "retry", t.tr("jobStatus.retry"), true, true, .Reopen { tab })
+            if p.opencode { cn.app.launcher.button(mut v, t, "settings", t.tr("app.launchError.openAdvancedSettings"), true, true, .In { tab: p.win, msg: .Launcher { msg: .OpenCodeSettings } }) }
+            cn.app.launcher.button(mut v, t, "retry", t.tr("jobStatus.retry"), !p.opencode, true, .Reopen { tab })
             cn.app.launcher.button(mut v, t, "close", t.tr("instanceDisconnected.actions.closeInstance"), false, true, .CloseTab { tab })
         }
     }

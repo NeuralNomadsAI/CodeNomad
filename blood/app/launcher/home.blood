@@ -43,6 +43,12 @@ pub fn home(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>) {
                 }
                 if !s.opening.is_empty() { words(mut v, "opening", t, t.tr("rune.loading"), .Label, c.text_muted) }
                 if !s.error.is_empty() { words(mut v, "error", t, s.error, .Label, c.error) }
+                if s.refused is .Some((path, name)) {
+                    v.row("refused", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                        button(mut v, t, "settings", t.tr("app.launchError.openAdvancedSettings"), true, true, .OpenCodeSettings)
+                        button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), false, s.opening.is_empty(), if path.is_empty() { .Temporary } else { .Open { path: path.clone(), name: name.clone() } })
+                    }
+                }
                 if online { version(s, cx, mut v) }
             }
         }

@@ -39,6 +39,8 @@ pub struct State {
     /// The folder on its way to becoming a project.
     opening: str = ""
     error: str = ""
+    /// The folder and name OpenCode's refusal kept closed; no folder is a temporary one.
+    refused: Option<(str, str)> = .None
     /// Creation claims made so far.
     claims: u64 = 0
     /// The folder of the open menu or rename dialog.
@@ -96,7 +98,8 @@ pub enum Msg {
     /// A new temporary folder of the server, opened as a project.
     Temporary
     Opened { opened: Opened, on: str = "" }
-    OpenFailed { error: cn.client.Error }
+    OpenFailed { error: cn.client.Error, path: str = "", name: str = "" }
+    OpenCodeSettings
     Browse
     RequestAccess
     CancelAccess
@@ -173,6 +176,7 @@ priv fn open(mut s: State, cx: cn.app.Cx, path: str, name: str, mut fx: cn.app.F
     fx.act(.Dismiss { name: "recent-tabs" })
     s.opening = path.clone()
     s.error = ""
+    s.refused = .None
     let claim = claim(mut s, cx)
     let on = s.server()
     fx.run(.Open { path: path.clone(), name: name.clone(), claim, on })
@@ -312,15 +316,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.Dismiss { name: "recent-tabs" })
             s.opening = name.clone()
             s.error = ""
+            s.refused = .None
             let claim = claim(mut s, cx)
             let on = s.server()
             fx.run(.Temporary { name, claim, on })
         }
         .Opened { opened: o, on } => opened(mut s, o, on, mut fx)
-        .OpenFailed { error } => {
+        .OpenFailed { error, path, name } => {
             s.opening = ""
             s.error = open_failure(cx.theme, error)
+            s.refused = if error.status() == 426 { .Some((path.clone(), name.clone())) } else { .None }
         }
+        .OpenCodeSettings => fx.act(.ShowSettings { section: .OpenCode })
         .Browse => {
             if s.waiting() || cx.link != .Online { return }
             s.browser = Browser { read: s.browser.read }
@@ -587,7 +594,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Open { path, name, claim, on } => {
             let made = try create_workspace(b, path, name, claim)
             match move made {
-                .Err(error) => tell(.OpenFailed { error })
+                .Err(error) => tell(.OpenFailed { error, path, name })
                 .Ok(o) => {
                     let saved = o.path.clone()
                     tell(.Opened { opened: o, on: on.clone() })

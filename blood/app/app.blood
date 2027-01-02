@@ -380,7 +380,10 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Caption { win, ask } => a.caption = .Some((win, ask))
         .LayoutMoved => cmds.after(std.time.millis(LAYOUT_MS), .LayoutDue { noted: a.noted.clone() })
         .LayoutDue { noted } => if noted == a.noted { a.keep_layout() }
-        .Reopen { tab } => if a.tab_at(tab) is .Some(i) { a.tabs[i].project.why = "" }
+        .Reopen { tab } => if a.tab_at(tab) is .Some(i) {
+            a.tabs[i].project.why = ""
+            a.tabs[i].project.opencode = false
+        }
     }
     a.fetch_away(mut cmds)
     follow_front(mut a, mut cmds)
@@ -960,10 +963,11 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             if was != is { tell_on(mut a, .Some(server), if is { .Online } else { .Offline }, mut cmds) }
         }
         .Meet { server, projects } => a.meet(server, projects, mut cmds)
-        .Attach { tab: target, opened, why, again } => if a.tab_at(target) is .Some(i) {
+        .Attach { tab: target, opened, why, again, opencode } => if a.tab_at(target) is .Some(i) {
             if opened is .Some(o) { a.attach(i, o.workspace, o.name, o.path, mut cmds) } else {
                 a.tabs[i].project.opening = false
                 a.tabs[i].project.why = why.clone()
+                a.tabs[i].project.opencode = opencode
                 if again { cmds.after(std.time.millis(REOPEN_MS), .Reopen { tab: target }) }
             }
         }

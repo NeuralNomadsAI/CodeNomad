@@ -180,7 +180,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Reopened { tab, opened } => fx.act(.Attach { tab, opened: .Some(opened), why: "" })
         .NotReopened { tab, error } => fx.act(.Attach {
-            tab, opened: .None, why: cn.app.launcher.open_failure(cx.theme, error)
+            tab, opened: .None, why: cn.app.launcher.open_failure(cx.theme, error), opencode: error.status() == 426
             again: error is .Offline { .. } || error is .NotSent { .. } || error is .Timeout || error.status() >= 500
         })
     }
