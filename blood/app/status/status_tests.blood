@@ -10,7 +10,7 @@ test "the tokens are read again once OpenCode is followed again" {
     assert fx.jobs.any({ j => j is .Record { .. } })
 }
 
-test "the tokens follow what OpenCode 2 reports of the conversation shown" {
+test "the tokens follow what OpenCode 2 reports of the conversation shown, and a report without totals reads them" {
     let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
     let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }
     let cases = [("session.usage.updated", "ses_1", true), ("session.execution.succeeded", "ses_1", true), ("session.usage.updated", "ses_2", false), ("session.execution.started", "ses_1", false)]
@@ -18,8 +18,20 @@ test "the tokens follow what OpenCode 2 reports of the conversation shown" {
         let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }) }
         let fx = cn.app.Fx.new<Msg, Job>()
         let data = std.json.Value.parse("{\"event\":{\"type\":\"$kind\",\"data\":{\"sessionID\":\"$session\"}}}") ?? .Null
+        s.totals = .Some(Totals {})
         event(mut s, cx, p, .Server { topic: "instance.event", workspace: "ws_1", data }, mut fx)
         let asked = fx.jobs.any({ j => j is .Record { .. } })
         assert asked == read
     }
+}
+
+test "a usage report sets the totals it carries, without a read" {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }
+    let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }), totals: .Some(Totals {}) }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    let data = std.json.Value.parse("{\"event\":{\"type\":\"session.usage.updated\",\"data\":{\"sessionID\":\"ses_1\",\"cost\":0.5,\"tokens\":{\"input\":2,\"output\":3,\"reasoning\":0,\"cache\":{\"read\":4,\"write\":0}}}}}") ?? .Null
+    event(mut s, cx, p, .Server { topic: "instance.event", workspace: "ws_1", data }, mut fx)
+    assert s.totals is .Some(t) && t.input == 2 && t.output == 3 && t.cached == 4 && t.cost == 0.5
+    assert !fx.jobs.any({ j => j is .Record { .. } })
 }

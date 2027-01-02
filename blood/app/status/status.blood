@@ -276,8 +276,13 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
     // OpenCode 2 has no `session.idle`: these end a turn.
     let name: str = if sent == "session.execution.succeeded" || sent == "session.execution.failed" || sent == "session.execution.interrupted" { "session.idle" } else { sent }
     let props: view std.json.Value = if topic == "instance.event" && cn.client.at(data, "event.data") is .Some(d) { d } else { data }
-    if p.session is .Some(id) && cn.client.str_at(props, "sessionID") is .Some(at) && id == at && (name == "session.usage.updated" || name == "session.idle") {
-        record(mut s, p, mut fx)
+    if p.session is .Some(id) && cn.client.str_at(props, "sessionID") is .Some(at) && id == at {
+        // A usage report carries the session's totals: nothing to read.
+        if name == "session.usage.updated" && s.totals is .Some(_) && cn.client.content.Usage.decode(props) is .Some(u) {
+            s.totals = .Some(Totals { input: u.input, output: u.output, reasoning: u.reasoning, cached: u.cache_read, cost: u.cost })
+        } else if name == "session.usage.updated" || name == "session.idle" {
+            record(mut s, p, mut fx)
+        }
     }
     goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
     let open = s.open.contains("provider-usage")

@@ -23,6 +23,9 @@ pub struct Data {
     /// The read of every checkout's requests under way, and whether another was wanted during it.
     scanning: bool = false
     scan_again: bool = false
+    /// Checkouts changed while the tab was out of sight (`out_of_sight`, as of the event being heard).
+    checkouts_due: bool = false
+    out_of_sight: bool = false
     /// OpenCode was lost: what it said meanwhile is unknown.
     lost: bool = false
     /// The server has followed OpenCode at least once.
@@ -122,7 +125,8 @@ pub enum Job {
     Recent { read: u64, path: str }
     Kids { read: u64, id: str, directory: str }
     /// The checkouts again, with the last used sessions: one may be new.
-    Checkouts { read: u64, path: str }
+    /// `known`: the checkouts this reading already holds; the sessions are read only when they changed.
+    Checkouts { read: u64, path: str, known: Vec<str> }
     Recall { store: cn.app.platform.storage.Store, root: str }
     /// What the windows show, for the next launch.
     Layout { store: cn.app.platform.storage.Store, layout: cn.app.Layout }
@@ -345,11 +349,25 @@ pub fn event(mut p: cn.app.Project, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.a
             p.data.open(session, mut fx)
         }
         .Server { data, .. } => {
+            p.data.out_of_sight = !p.shown
             p.data.hear(data, p.path, mut fx)
             if cn.client.stream.change_of(data) is .Deleted { session, .. } { close(mut p, session, mut fx) }
         }
         _ => ()
     }
+}
+
+fn Data.read_checkouts(d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    // Nothing is known until the checkouts of the reading in progress came.
+    let known: Vec<str> = if d.sessions.foldered == d.sessions.read { d.sessions.folders.clone() } else { [] }
+    fx.run(.Checkouts { read: d.sessions.read, path: path.clone(), known })
+}
+
+/// The tab comes back into view.
+pub fn seen(mut p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !p.shown || !p.data.checkouts_due { return }
+    p.data.checkouts_due = false
+    p.data.read_checkouts(p.path, mut fx)
 }
 
 /// The conversation doesn't exist any more.
@@ -553,7 +571,8 @@ fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, J
         }
         .Ended { .. } => d.lost = true
         // OpenCode says so for every checkout added, and once after a folder opens: the sessions themselves did not move.
-        .Relocated { .. } => fx.run(.Checkouts { read: d.sessions.read, path: path.clone() })
+        // For a tab nobody sees, once it is seen: the server says it again and again.
+        .Relocated { .. } => if d.out_of_sight { d.checkouts_due = true } else { d.read_checkouts(path, mut fx) }
         _ => ()
     }
     if cn.client.is_at(v, "type", "storage.stateChanged") && cn.client.is_at(v, "owner", "quotaWaits") {
@@ -663,11 +682,14 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Active { since } => if move (try read_active(b)) is .Ok((ids, complete)) { tell(.Active { since, ids, complete }) }
         .Recent { read, path } => { let _ = try read_recent(b, path, read, tell) }
         .Kids { read, id, directory } => { let _ = try read_kids(b, id, directory, read, tell) }
-        .Checkouts { read, path } => {
+        .Checkouts { read, path, known } => {
             let _ = try {
                 let (folders, _) = read_folders(b, path)?
-                tell(.Folders { read, folders })
-                read_recent(b, path, read, tell)?
+                // The server says it over and over with nothing new.
+                if folders != known {
+                    tell(.Folders { read, folders })
+                    read_recent(b, path, read, tell)?
+                }
             }
         }
         .Recall { store, root } => {
