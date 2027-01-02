@@ -277,11 +277,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             read_on(mut s, t, mut fx)
             report(mut s, t, mut fx)
         }
-        .Bar { ev } => if drag_bar(mut s, ev) {
-            s.asked = .None
-            s.pinned = false
-            read_on(mut s, t, mut fx)
-            report(mut s, t, mut fx)
+        .Bar { ev } => if scrolled(s.doc).drag(mut s.bar, ev) is .Some(to) {
+            s.doc.halt()
+            if s.doc.scroll_by(to - s.doc.offset()) {
+                s.asked = .None
+                s.pinned = false
+                read_on(mut s, t, mut fx)
+                report(mut s, t, mut fx)
+            }
         }
         .DragOn => if s.doc.dragging {
             let _ = s.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
@@ -599,6 +602,11 @@ pub fn is_open(s: State, i: Item) -> bool {
         _ => true
     }
     usual != s.turned.contains(i.key)
+}
+
+/// Where the view is in the messages read so far.
+pub fn scrolled(d: cn.richtext.Doc) -> cn.theme.Scrolled {
+    cn.theme.Scrolled { at: d.offset(), view: d.view_h, total: ui.engine.points(d.list.rows.total()) }
 }
 
 /// Lays out the pages for the room they have. Runs between two pictures, with the text measures the

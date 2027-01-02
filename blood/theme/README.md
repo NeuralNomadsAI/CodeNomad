@@ -60,6 +60,7 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A file joined to a message | `attachment(name, icon, picture, remove_name, removable, open, remove)` |
 | A line that resizes two panes | `splitter(name, size, min, max, tall, after, state, { e => ... })`, with a `SplitState` whose `apply` changes the size |
 | A sound level | `level_meter(level)` |
+| Where the view is, in what scrolls itself (a `richtext.Doc`) | `scroll_bar(scrolled, held, { move ev => ... })`: `Scrolled.drag` says where the pointer wants the view |
 
 In an area of the application, open popups through its frame and draw only their content here: `menu_lines` for a menu or a list. Elsewhere, what floats is drawn last in a stack that fills the window, never beside its button, or a scroll area would cut it. The state of a menu or a select is one `ListState` the caller keeps:
 

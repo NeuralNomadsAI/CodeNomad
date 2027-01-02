@@ -1,0 +1,41 @@
+/// The scroll bar of what scrolls itself: where the view is, and a thumb to drag. It stands in the margin of its content.
+namespace cn.theme
+
+const THUMB_W: f32 = 4.0
+const THUMB_LEAST: f32 = 24.0
+
+/// A view of `view` points over `total`, `at` points from its start.
+pub struct Scrolled { at: f32, view: f32, total: f32 }
+
+/// The top and the height of the thumb, unless everything is on screen.
+pub fn Scrolled.thumb(s: Scrolled) -> Option<(f32, f32)> {
+    let hidden = s.total - s.view
+    if hidden < 1.0 || s.view < 2.0 * THUMB_LEAST { return .None }
+    let h = std.f32.max(s.view * s.view / s.total, THUMB_LEAST)
+    .Some((std.f32.clamp(s.at / hidden, 0.0, 1.0) * (s.view - h), h))
+}
+
+/// Where the pointer asks the view to be: the thumb follows it, and a press beside the thumb brings it there. `grip` is where
+/// the pointer holds the thumb.
+pub fn Scrolled.drag(s: Scrolled, mut grip: Option<f32>, ev: ui.InputEvent) -> Option<f32> {
+    let .Some((top, h)) = s.thumb() else { grip = .None; return .None }
+    match ev.kind {
+        .Down { button: .Left, .. } => grip = .Some(if ev.y >= top && ev.y < top + h { ev.y - top } else { h / 2.0 })
+        .Up { .. } | .Cancel => { grip = .None; return .None }
+        .Move => ()
+        _ => return .None
+    }
+    let .Some(held) = grip else { return .None }
+    .Some((ev.y - held) / (s.view - h) * (s.total - s.view))
+}
+
+/// `held`: the pointer drags the thumb. `send` gets what the pointer does, for `Scrolled.drag`.
+pub fn scroll_bar<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, s: Scrolled, held: bool, send: |move ui.InputEvent| -> Msg) {
+    let .Some((top, h)) = s.thumb() else { return }
+    let ink = if held { t.c.scrollbar_thumb_hover } else { t.c.scrollbar_thumb }
+    let look = v.style(ui.Style { bg: .Some(ink), hover_bg: .Some(t.c.scrollbar_thumb_hover), corners: .Capsule })
+    v.col(key, ui.Box { w: .Fixed(SCROLLBAR), h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => v.rect("thumb", ui.Box { w: .Fixed(THUMB_W), h: .Fixed(h), style: look }) }
+    // Once the bar is closed: these two go to the last node drawn.
+    v.decorative()
+    v.on_input { (move ev: ui.InputEvent) -> ui.Reply<Msg> => if ev.kind is .Down { .. } | .Move | .Up { .. } | .Cancel { .Send(send(move ev)) } else { .Pass } }
+}

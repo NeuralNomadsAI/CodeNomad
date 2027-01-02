@@ -350,7 +350,7 @@ fn bar(mut r: cn.app.testing.Rig, move kind: ui.InputKind, y: f32) needs { ui.Wi
 test "the thumb of the scroll bar tells the place, follows the pointer and keeps to the end" {
     provide { ui.WindowHost } {
         let r = open(0, 80)
-        let (low, h) = cn.app.chat.thumb(r.tab().chat.doc) ?? (0.0, 0.0)
+        let (low, h) = cn.app.chat.scrolled(r.tab().chat.doc).thumb() ?? (0.0, 0.0)
         let view = r.tab().chat.doc.view_h
         assert h >= 24.0 && std.f32.abs(low + h - view) < 0.1
         bar(mut r, .Down { button: .Left, clicks: 1 }, low + 5.0)
@@ -364,9 +364,30 @@ test "the thumb of the scroll bar tells the place, follows the pointer and keeps
         assert at_end(r)
         // A press beside the thumb brings its middle there.
         bar(mut r, .Down { button: .Left, clicks: 1 }, view / 2.0)
-        let (top, h) = cn.app.chat.thumb(r.tab().chat.doc) ?? (0.0, 0.0)
+        let (top, h) = cn.app.chat.scrolled(r.tab().chat.doc).thumb() ?? (0.0, 0.0)
         assert std.f32.abs(top + h / 2.0 - view / 2.0) < view / 20.0
         put(mut r, read(0, 1))
-        assert cn.app.chat.thumb(r.tab().chat.doc) is .None
+        assert cn.app.chat.scrolled(r.tab().chat.doc).thumb() is .None
+    }
+}
+
+test "the scroll bar takes the pointer on itself only: beside it, the text is pressed" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        wheel(mut r, -2500.0)
+        r.lay()
+        let lane = r.scene.rect_of(cn.app.testing.at(.Chat).child("lane")) ?? ui.Rect.zero()
+        let was = r.tab().chat.doc.offset()
+        assert lane.w > 200.0 && was > 100.0
+        for part in [0.1f32, 0.5, 0.9] {
+            r.input(.Down { x: lane.x + lane.w * part, y: lane.y + 20.0 })
+            assert r.tab().chat.bar is .None
+            r.input(.Up { x: lane.x + lane.w * part, y: lane.y + 20.0 })
+        }
+        assert r.tab().chat.doc.offset() == was
+        r.input(.Down { x: lane.x + lane.w - 4.0, y: lane.y + 20.0 })
+        assert r.tab().chat.bar is .Some(_) && r.tab().chat.doc.offset() < was
+        r.input(.Up { x: lane.x + lane.w - 4.0, y: lane.y + 20.0 })
+        assert r.tab().chat.bar is .None
     }
 }
