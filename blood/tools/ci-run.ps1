@@ -19,7 +19,7 @@ function Mac-Runs {
 
 $sha = git rev-parse HEAD
 # Already pushed: run again, this takes up the watch of its run.
-if ((git ls-remote origin "refs/heads/$branch") -notmatch $sha) {
+if ("$(git ls-remote origin "refs/heads/$branch")" -notmatch $sha) {
     while ($true) {
         $busy = Mac-Runs
         if ($null -ne $busy -and !$busy.Count) { break }
