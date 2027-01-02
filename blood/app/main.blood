@@ -261,11 +261,11 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         }
         let more = false
         let turn = std.perf.now_ns()
+        let wait = ui.app.DEFAULT_IDLE_WAIT_MS
         if turn < pause {
             bus.give(mut a)
-            r.set_idle_wait_ms((pause - turn) / 1_000_000 + 1)
+            wait = (pause - turn) / 1_000_000 + 1
         } else {
-            r.set_idle_wait_ms(ui.app.DEFAULT_IDLE_WAIT_MS)
             a.gathering = true
             more = bus.exchange(mut a) { mut a, move m =>
                 pause = turn + cn.app.PACE_NS
@@ -330,6 +330,9 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
             }
         }
         if !later.is_empty() { again = true }
+        // A turn at that time, which draws only if there are words: a timer would draw one picture more.
+        if std.mem.replace(mut a.words_due, .None) is .Some(due) { wait = std.num.min<u64>(wait, (due.saturating_sub(std.perf.now_ns()) + 999_999) / 1_000_000) }
+        r.set_idle_wait_ms(wait)
         for (win, m) in move later { let _ = r.send(mut a, win, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
         if std.mem.replace(mut a.pick, .None) is .Some(tab) {
             let path = cn.host.files.choose_kind(a.cx.theme.tr("panelExtensions.install").to_owned(), "zip")

@@ -46,6 +46,8 @@ pub struct App {
     pub wins: Vec<Win> = []
     /// Several events are being told before the next picture: the session lists follow once, in `gathered`.
     pub gathering: bool = false
+    /// When an answer on screen has more words to show, in nanoseconds: `arrange` shows them.
+    pub words_due: Option<u64> = .None
     /// Tabs closed while a prompt was on its way: its answer still says what to keep of it.
     leaving: Vec<Tab> = []
     /// The server the tabs belong to, and what is kept of each one.
@@ -556,6 +558,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
+        if cn.app.chat.words_due(a.tabs[i].chat) is .Some(due) { a.words_due = .Some(std.num.min<u64>(due, a.words_due ?? due)) }
     }
     if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }

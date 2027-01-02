@@ -41,6 +41,28 @@ test "words that come together, another page and a shorter text wait for nothing
     assert f.take("b", "another ", 9_270 * MS) == 8
 }
 
+/// Pictures a second, when they cost these milliseconds in turn.
+fn pictures(costs: Vec<u64>) -> u64 {
+    let p = Pace {}
+    let now = 1_000 * MS
+    let n: u64 = 0
+    while now < 3_000 * MS {
+        if p.ready(now) {
+            p.asked(now, true)
+            now += costs[n % costs.len()] * MS
+            n += 1
+        } else { now += MS }
+    }
+    n / 2
+}
+
+test "a window slow to draw is asked for fewer pictures, a wait for the screen changes nothing" {
+    assert pictures([3]) >= 58
+    assert pictures([3, 15, 3, 9]) >= 50
+    let slow = pictures([30])
+    assert slow >= 9 && slow <= 14
+}
+
 test "no character is cut, nor a word that is not long" {
     let f = Flow {}
     assert f.take("a", "x", 0) == 1

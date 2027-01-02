@@ -40,10 +40,10 @@ pub struct State {
     menu_y: f32 = 0.0
     menu: Option<u64> = .None
     ticking: bool = false
-    /// How the answer being written appears, whether it does so little by little, and a picture of it is on its way.
+    /// How the answer being written appears, whether it does so little by little, and when.
     flow: Flow = Flow {}
     flows: bool = false
-    flowing: bool = false
+    pace: Pace = Pace {}
     /// Where the pointer holds the thumb of the scroll bar.
     bar: Option<f32> = .None
     /// Something here can read aloud.
@@ -106,8 +106,6 @@ const AHEAD: u64 = 12
 pub enum Msg {
     /// The pages were laid out at another size, or near an edge that has more.
     Laid
-    /// More words of the answer being written are due.
-    Flow
     Text { ev: ui.InputEvent }
     /// The pointer on the scroll bar.
     Bar { ev: ui.InputEvent }
@@ -231,12 +229,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found, mut fx) }
         .MoreAnswers { message } => more_answers(mut s, t.session, message, mut fx)
-        .Flow => s.flowing = false
         .Laid => {
-            if s.flow.behind() && !s.flowing {
-                s.flowing = true
-                fx.after(WORDS_MS, .Flow)
-            }
             list_wanted(mut s, cx.now, mut fx)
             if !s.days.is_empty() { fx.run(.Zones { days: std.mem.replace(mut s.days, []) }) }
             if lost(s, t) {
@@ -628,7 +621,13 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     // What the timeline, the history and the clock have to be told. A new word or a page laid out for the first time is
     // right in the picture that follows: asking for a second one each time made half the pictures of a scroll be drawn twice.
     let again = s.all || s.remade || s.shape != t.shape || s.doc.width != room.w || s.doc.view_h != room.h
-    if settle(mut s, t, cx.prefs) || flow_on(mut s, t) { size = true }
+    let now = std.perf.now_ns()
+    let words = false
+    if settle(mut s, t, cx.prefs) { size = true } else if s.flow.behind() && s.pace.ready(now) {
+        words = flow_on(mut s, t)
+        s.pace.asked(now, words)
+        if words { size = true }
+    }
     if s.veiled && s.goal is .Some(g) && t.rows.any({ m => m.id == g.message }) {
         s.veiled = false
         unfold(mut s, t, g)
@@ -705,7 +704,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     let linked = link_shown(mut s, cx, p)
     if picture_shown(mut s, cx, p) || linked { again = true }
     want(mut s, cx, p)
-    if again || gliding || s.flow.behind() && !s.flowing || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
+    if again || gliding || words || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
 }
 
 /// Lays out what the view shows, once the text of those pages and of their neighbours is set.
@@ -983,6 +982,9 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
     s.late = late
     true
 }
+
+/// When more of the answer being written is to appear, in nanoseconds.
+pub fn words_due(s: State) -> Option<u64> { if s.flow.behind() { .Some(s.pace.due) } else { .None } }
 
 /// Shows more of the answer being written. Says whether there was something to do.
 priv fn flow_on(mut s: State, t: cn.app.state.Talk) -> bool {

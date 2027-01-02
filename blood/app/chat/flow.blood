@@ -2,12 +2,36 @@
 namespace cn.app.chat
 
 /// Between two pictures of an answer being written.
-pub const WORDS_MS: i64 = 16
 const WORDS_NS: u64 = 16_000_000
 /// The longest that words wait to appear.
 const LATEST_NS: u64 = 250_000_000
 /// A longer word is cut.
 const WORD: u64 = 24
+
+/// When the next words may appear. A window slow to draw gets fewer pictures: they take a third of its time at most.
+pub struct Pace {
+    due: u64 = 0
+    /// What a picture costs, and when the one on its way began.
+    priv cost: u64 = 0
+    priv began: u64 = 0
+}
+
+pub fn Pace.ready(mut p: Pace, now: u64) -> bool {
+    if p.began != 0 {
+        let took = now.saturating_sub(p.began)
+        // Down at once, up little by little: waiting for the screen, which comes and goes, is no cost.
+        p.cost = if took < p.cost { took } else { p.cost + (took - p.cost) / 4 }
+        p.due = p.began + std.num.max<u64>(WORDS_NS, std.num.min<u64>(p.cost * 3, LATEST_NS))
+        p.began = 0
+    }
+    now >= p.due
+}
+
+/// The words were asked for at `now`; `drawn` when a picture of new ones follows.
+pub fn Pace.asked(mut p: Pace, now: u64, drawn: bool) {
+    p.due = now + WORDS_NS
+    p.began = if drawn { now } else { 0 }
+}
 
 pub struct Flow {
     /// The page that is being written, how much of its text is known, and how much is on screen.
