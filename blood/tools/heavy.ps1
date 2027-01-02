@@ -17,7 +17,8 @@ $env:HEAVY_LARGE = $Large ? '1' : ''
 $name = $Rust ? 'rust' : 'blood'
 $root = "R:\cn-tmp\heavy-$name"; $desk = "cn-heavy-$name"
 New-Item -ItemType Directory $Out -Force | Out-Null
-Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 20 -and (Test-Path $root); $i++) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
+if (Test-Path $root) { throw "$root is still in use: what is left of the run before would be measured" }
 
 Add-Type -AssemblyName System.Drawing.Common, System.Drawing, UIAutomationClient, UIAutomationTypes
 $refs = @(Get-ChildItem "$PSHOME\ref\*.dll" | Where-Object Name -ne WindowsBase.dll | ForEach-Object FullName) + @('System.Drawing.Common', 'System.Private.Windows.GdiPlus', 'System.Private.Windows.Core', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase' | ForEach-Object { "$PSHOME\$_.dll" } | Where-Object { Test-Path $_ }) | Sort-Object { Split-Path $_ -Leaf } -Unique
