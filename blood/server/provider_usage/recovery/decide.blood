@@ -402,8 +402,9 @@ pub fn decide_retry(
         revision,
         deadline: started + cn.server.provider_usage.selection.PREFLIGHT_MS,
     }
-    let taken = cn.server.provider_usage.selection.enter(s, endpoint, refused.deadline)
-    let decision: Decision = if taken { gated(s, refused) } else { .Keep }
+    let deadline = refused.deadline
+    let taken = cn.server.provider_usage.selection.enter(s, endpoint, deadline)
+    let decision: Decision = if taken { provide { cn.server.provider_usage.Bounded(deadline) } { gated(s, refused) } } else { .Keep }
     cn.server.provider_usage.selection.exit(s, endpoint, taken)
     // OpenCode tries again after this pause within the same step, without another step-start event: a retry that follows
     // the user's account change belongs to the account they chose.

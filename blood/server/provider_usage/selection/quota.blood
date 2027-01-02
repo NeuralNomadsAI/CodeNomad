@@ -265,7 +265,7 @@ pub fn credential_quota(
                     definite: if failed.status is .Some(status) { definite_rejection(status) } else { false },
                 },
             }
-            if cn.server.provider_usage.Net.now_ms() <= deadline {
+            if cn.server.provider_usage.Net.now_ms() < deadline {
                 let kept = fetched.clone()
                 std.sync.Shared.with_mutex(s.accounts, { mut a => a.keep(identity, asked, move kept) })
             }

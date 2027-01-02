@@ -425,3 +425,23 @@ test "a conversation never restarted gets no wait when it cannot be checked" {
     }
     assert waiting(r).is_none()
 }
+
+test "no quota call of a choice outlives its 15 seconds" {
+    for refusal in [false, true] {
+        let w = codex(100, 20, 20)
+        defer std.sync.Shared.release_mutex(move w)
+        std.sync.Shared.with_mutex(w, { mut w => w.slow_native = 1000 })
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let start = now(w)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            if refusal {
+                let _ = refused(s, w, SESSION, "{\"type\":\"provider.quota\"}")
+            } else {
+                let _ = send(s, w, "model-1")
+            }
+        }
+        let reach = std.sync.Shared.with_mutex(w, { mut w => w.reach })
+        assert reach > start && reach <= start + 15_000 + 10
+    }
+}

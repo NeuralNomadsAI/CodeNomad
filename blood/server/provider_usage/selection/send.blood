@@ -40,7 +40,7 @@ pub fn after_step(s: Service, endpoint: u64, session: str) needs { Native, Host,
     let deadline = cn.server.provider_usage.Net.now_ms() + PREFLIGHT_MS
     let attempt = Attempt { age: .Recent, caller: false, gives_way: true }
     // Nothing waits on the outcome: a failed or late check leaves the next send or refusal to decide.
-    let _ = try switch_session(s, endpoint, session, attempt, deadline)
+    let _ = provide { cn.server.provider_usage.Bounded(deadline) } { try switch_session(s, endpoint, session, attempt, deadline) }
 }
 
 /// OpenCode is about to retry a throttled request: the account is left only if it is spent, as at a send.
@@ -120,7 +120,8 @@ priv fn foreground(
     let taken = enter(s, endpoint, deadline)
     defer exit(s, endpoint, taken)
     if !taken { return .Later }
-    switch_session(s, endpoint, session, attempt, deadline)?
+    let done = provide { cn.server.provider_usage.Bounded(deadline) } { try switch_session(s, endpoint, session, attempt, deadline) }
+    done?
 }
 
 /// Switches the active account of a session's provider when its quota calls for it.
