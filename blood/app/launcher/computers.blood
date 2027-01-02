@@ -170,6 +170,33 @@ fn admitted(mut s: State, cx: cn.app.Cx, turn: u64, move result: Admission, mut 
     s.at = .Some(next)
 }
 
+const READMIT_MS: i64 = 5000
+
+/// Admits again a saved server this window already entered, for the tabs it has there.
+fn readmit(s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(host) = cx.backend else { return }
+    let i = s.servers.find_index({ p => p.id == id }) ?? return
+    fx.run(.Readmit { host: host.clone(), profile: s.servers[i].clone() })
+}
+
+fn readmitted(mut s: State, id: str, move result: Admission, mut fx: cn.app.Fx<Msg, Job>) {
+    match move result {
+        .Open { backend, identity } => {
+            s.known.retain { k => k.0 != id }
+            s.known.push((id.clone(), backend.clone()))
+            if s.picked(id) && move std.mem.replace(mut s.at, .None) is .Some(at) {
+                let next = at
+                next.backend = .Some(backend.clone())
+                s.at = .Some(next)
+            }
+            fx.act(.Tell { msg: .Link { msg: .Watch { server: id.clone(), backend, identity: identity.clone() } } })
+        }
+        // Not answering yet: asked again. One that wants a password waits to be picked.
+        .Failed { .. } => fx.after(READMIT_MS, .Readmit { id: id.clone() })
+        _ => ()
+    }
+}
+
 fn admit(host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, pairing: Option<str>) -> Admission
     needs { cn.client.Api, std.sys.Random }
 {

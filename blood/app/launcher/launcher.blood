@@ -92,6 +92,8 @@ pub enum Msg {
     AddServer
     ServerAdded { done: cn.app.settings.servers.Done }
     Admitted { turn: u64, result: Admission }
+    Readmit { id: str }
+    Readmitted { id: str, result: Admission }
     Query { text: str }
     Open { path: str, name: str }
     OpenFirst
@@ -161,6 +163,7 @@ pub enum Job {
     OpenCheckout { workspace: str, directory: str, target: Target }
     Admit { host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, pairing: Option<str> = .None, turn: u64 }
     Forget { host: cn.client.Backend, id: str, turn: u64 }
+    Readmit { host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile }
     Stars
     AddServer { job: cn.app.settings.servers.Job }
 }
@@ -279,6 +282,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.run(.Forget { host: host.clone(), id: at.profile.id.clone(), turn: at.turn })
         }
         .Admitted { turn, result } => admitted(mut s, cx, turn, move result, mut fx)
+        .Readmit { id } => readmit(s, cx, id, mut fx)
+        .Readmitted { id, result } => readmitted(mut s, id, move result, mut fx)
         .LoadFailed { read } => if read == s.read {
             s.loading = false
             s.failed = true
@@ -517,6 +522,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
         .Online => {
             s.sign_in_error = ""
             fx.send(.Refresh)
+            // A restarted server forgot the proofs it gave for saved servers.
+            for k in s.known { fx.send(.Readmit { id: k.0.clone() }) }
         }
         .Server { topic, data, .. } => {
             if topic == "sidecar.updated" && data.get_view("sidecar") is .Some(v) && cn.client.sidecars.parse(v.to_owned()) is .Some(car) {
@@ -524,6 +531,9 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
             } else if topic == "sidecar.removed" && cn.client.str_at(data, "sidecarId") is .Some(id) {
                 let gone = id.to_owned()
                 s.sidecars.retain { c => c.id != gone }
+            } else if topic == "storage.stateChanged" && cn.client.is_at(data, "owner", "ui") && data.get_view("value") is .Some(v) {
+                // A server added or removed in settings, or by another device.
+                s.servers = cn.client.settings.servers.parse_profiles(v.to_owned())
             }
         }
         // A claim lives on the connection that made it: what was on its way is over.
@@ -634,6 +644,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .SignIn { address, password } => tell(sign_in(address, password))
         .OpenCheckout { workspace, directory, target } => tell(open_checkout(b.in_workspace(workspace), directory, target))
         .Admit { host, profile, login, pairing, turn } => tell(.Admitted { turn, result: admit(host, profile, login, pairing) })
+        .Readmit { host, profile } => tell(.Readmitted { id: profile.id.clone(), result: admit(host, profile, .None, .None) })
         .Forget { host, id, turn } => {
             let done = try cn.app.settings.servers.forget(host, id)
             tell(.Admitted { turn, result: match move done { .Ok(_) => .Forgotten, .Err(e) => .Failed { key: e.key().clone() } } })

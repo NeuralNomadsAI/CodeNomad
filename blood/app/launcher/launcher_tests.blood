@@ -111,6 +111,23 @@ priv fn opens(r: cn.app.testing.Rig) -> Vec<str> {
     out
 }
 
+test "a server added in settings is offered by the start screen without a reconnect" {
+    let r = started()
+    let data = row(r#"{"owner":"ui","value":{"remoteServers":[{"id":"studio","name":"Studio","baseUrl":"https://studio:9898","skipTlsVerify":false}]}}"#)
+    r.send(.Event { event: .Server { topic: "storage.stateChanged", workspace: "", data } })
+    assert r.app.own.launcher.servers.len() == 1
+}
+
+test "a restarted server is asked again to admit the saved servers this window entered" {
+    let r = started()
+    let studio = cn.client.settings.servers.RemoteServerProfile { id: "studio", name: "Studio", base_url: "https://studio:9898", skip_tls_verify: false, tls_pin: .None, ssh_host: .None }
+    r.app.own.launcher.servers = [studio]
+    r.app.own.launcher.known = [("studio", cn.client.Backend { conn: 2, base: "http://127.0.0.1:1/api/backends/studio/", client_id: "test" })]
+    r.app.cx.backend = .Some(cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" })
+    r.send(.Event { event: .Online })
+    assert r.app.work.any { w => w.job is .Launcher { job: .Readmit { .. } } }
+}
+
 test "a click on a recent folder opens it once, and the answer brings its tab forward" {
     let r = started()
     let line = cn.app.testing.at(.Launcher).child("page").child("centred").child("shell").child("columns").child("recent").child("rows").child("/repo/other").child("line")
