@@ -32,6 +32,9 @@ pub struct Wait {
     pub pending: bool = false
     /// The account active when a pending row was written, empty without accounts to choose from.
     pub account: str = ""
+    /// Numbers the rows as they are set: tells a row written again from the one read before, even with the same values.
+    /// The file does not keep it.
+    pub write: u64 = 0
 }
 
 /// Whether a conversation's `model`, as OpenCode gives it, is still the one that was refused.
@@ -73,6 +76,8 @@ priv fn wait_of(v: std.json.Value) -> Option<Wait> {
 pub struct Waits {
     /// By conversation.
     rows: std.OrderedMap<str, Wait>
+    /// The number of the last row set.
+    writes: u64
     /// Counts cancellations: a decision notes the count it started at.
     count: u64
     /// The count at the last cancellation of a conversation, and of an integration.
@@ -90,6 +95,7 @@ pub struct Waits {
 pub fn Waits.new() -> Waits {
     Waits {
         rows: std.OrderedMap.new(),
+        writes: 0,
         count: 0,
         sessions: Map.new(),
         integrations: Map.new(),
@@ -120,11 +126,12 @@ priv fn Waits.cancel(mut w: Waits) -> u64 {
 
 /// Returns the row this one replaced.
 pub fn Waits.set(mut w: Waits, session: str, move wait: Wait, since: u64) -> Option<Wait> {
+    w.writes += 1
     if w.cancelled(since, session, wait.integration) || (w.rows.len() >= MAX_WAITS && !w.rows.contains(session)) {
         return .None
     }
     let previous = w.get(session)
-    w.rows.insert(session.clone(), move wait)
+    w.rows.insert(session.clone(), Wait { write: w.writes, ..move wait })
     previous
 }
 
@@ -142,10 +149,22 @@ pub fn Waits.forget(mut w: Waits, session: str) -> Option<Wait> {
     removed
 }
 
-/// Puts back a row whose removal could not be written.
-pub fn Waits.restore(mut w: Waits, session: str, move wait: Wait) {
-    if !w.rows.contains(session) { w.rows.insert(session.clone(), move wait) }
+/// Undoes the cancellation numbered `count`, which could not be written, unless something else cancelled it meanwhile:
+/// the mark left before it, and the row it dropped.
+pub fn Waits.restore(mut w: Waits, session: str, before: Option<u64>, count: u64, move removed: Option<Wait>) {
+    if w.sessions.lookup(session.clone()) != .Some(count) { return }
+    if before is .Some(at) {
+        w.sessions.insert(session.clone(), at)
+    } else {
+        let _ = w.sessions.remove(session.clone())
+    }
+    if move removed is .Some(wait) && !w.cancelled(count, session, wait.integration) && !w.rows.contains(session) {
+        w.rows.insert(session.clone(), move wait)
+    }
 }
+
+/// The mark the last cancellation of this conversation left.
+pub fn Waits.cancelled_at(w: Waits, session: str) -> Option<u64> { w.sessions.lookup(session.clone()) }
 
 /// The user chose an account: what follows is theirs.
 pub fn Waits.forget_integration(mut w: Waits, integration: str) {

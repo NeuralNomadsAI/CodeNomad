@@ -47,6 +47,7 @@ priv struct World {
     at_activation: str = ""
     at_delivery: str = ""
     at_snapshot: str = ""
+    at_quota: str = ""
     /// The messages that cannot be sent, the file that cannot be written or read.
     undeliverable: bool = false
     read_only: bool = false
@@ -250,6 +251,7 @@ priv layer FakeNet(
         let account = account_of_call(request)
         let (hook, status, body) = std.sync.Shared.with_mutex(cell, { mut w =>
             w.asked.push(account.clone())
+            w.at_quota = w.disk.clone()
             let status: u64 = 503
             let body = "{}"
             for row in w.replies {

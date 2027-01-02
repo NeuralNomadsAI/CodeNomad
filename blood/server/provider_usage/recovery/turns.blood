@@ -45,19 +45,26 @@ pub fn Recovery.close(move r: Recovery) {
     std.sync.Shared.release_mutex(move waits)
 }
 
-/// Takes in what the file holds, then writes what differs. A file that could not be read is read again at the next
-/// call, and nothing is written over it before that; one that does not parse is set aside. False when the file may not
-/// hold the rows.
+/// Takes in what the file holds, then writes what differs. False when the file may not hold the rows.
 pub fn Recovery.save(r: Recovery) -> bool needs { Turns } {
     r.saving.acquire(1)
     defer r.saving.release(1)
-    if !std.sync.Shared.with_mutex(r.waits, { mut w => w.loaded }) {
-        let .Some(text) = Turns.read() else { return false }
-        if !std.sync.Shared.with_mutex(r.waits, { mut w => w.load(text) }) {
-            if !Turns.set_aside() { return false }
-            let _ = std.sync.Shared.with_mutex(r.waits, { mut w => w.load("{}") })
-        }
+    r.load() && r.store()
+}
+
+/// Once. A file that could not be read is read again at the next call, and nothing is written over it before that; one
+/// that does not parse is set aside. Under `saving`, as `store`.
+priv fn Recovery.load(r: Recovery) -> bool needs { Turns } {
+    if std.sync.Shared.with_mutex(r.waits, { mut w => w.loaded }) { return true }
+    let .Some(text) = Turns.read() else { return false }
+    if !std.sync.Shared.with_mutex(r.waits, { mut w => w.load(text) }) {
+        if !Turns.set_aside() { return false }
+        let _ = std.sync.Shared.with_mutex(r.waits, { mut w => w.load("{}") })
     }
+    true
+}
+
+priv fn Recovery.store(r: Recovery) -> bool needs { Turns } {
     let .Some(text) = std.sync.Shared.with_mutex(r.waits, { mut w => w.unsaved() }) else { return true }
     if !Turns.keep(text) { return false }
     std.sync.Shared.with_mutex(r.waits, { mut w => w.kept(text) })
@@ -70,11 +77,16 @@ pub fn Recovery.still_wanted(r: Recovery, since: u64, session: str, integration:
 }
 
 /// The user does not want the conversation restarted (`DELETE /api/quota-waits/{session}`). False when that could not
-/// be written: the wait stays, and so does the notice, to press again.
+/// be written: nothing changed, the wait stays, and so does the notice, to press again.
 pub fn Recovery.cancel(r: Recovery, session: str) -> bool needs { Turns } {
-    let removed = std.sync.Shared.with_mutex(r.waits, { mut w => w.forget(session) })
-    if r.save() { return true }
-    if move removed is .Some(wait) { std.sync.Shared.with_mutex(r.waits, { mut w => w.restore(session, move wait) }) }
+    r.saving.acquire(1)
+    defer r.saving.release(1)
+    if !r.load() { return false }
+    let (before, removed, count) = std.sync.Shared.with_mutex(r.waits, { mut w =>
+        (w.cancelled_at(session), w.forget(session), w.mark())
+    })
+    if r.store() { return true }
+    std.sync.Shared.with_mutex(r.waits, { mut w => w.restore(session, before, count, move removed) })
     false
 }
 
@@ -223,7 +235,9 @@ pub fn handle_refusal(
         let account = if usage_only { "" } else { active_account(endpoint, noted.integration, directory) ?? "" }
         let now = cn.server.provider_usage.Net.now_ms()
         let at = now + AGAIN_MS
+        // A restart already owed at a reset keeps that standing: a server killed now may still follow an immediate one.
         let pending = true
+        if std.sync.Shared.with_mutex(r.waits, { mut w => w.get(session) }) is .Some(held) { pending = held.pending }
         // Usage is still to be read: a refusal that announces its reset is a wait for it already, which a server
         // killed meanwhile keeps. OpenCode's stored message need not repeat what the event announced.
         if usage_only && announced_delay(session, error, now) is .Some(delay) {
@@ -231,10 +245,11 @@ pub fn handle_refusal(
             pending = false
         }
         let row = Wait { at, due: at, pending, account, ..noted.clone() }
-        previous = std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, row.clone(), since) })
+        let (replaced, write) = std.sync.Shared.with_mutex(r.waits, { mut w => (w.set(session, row.clone(), since), w.writes) })
+        previous = move replaced
         // A row just read from the file is the one being handled again.
         if previous is .Some(found) && found.at == 0 { previous = .None }
-        owed = .Some(move row)
+        owed = .Some(Wait { write, ..move row })
         // The account changes even when this cannot be written: holding it back would lose the restart for sure, going
         // on loses it only if the server is also killed before a later write succeeds.
         let _ = r.save()

@@ -314,7 +314,7 @@ test "waits survive a restart of the server, and clients learn them once per cha
     assert waits.unsaved().is_none()
     let loaded = Waits.new()
     loaded.load(text)
-    assert loaded.get(SESSION) == waits.get(SESSION)
+    assert loaded.json(true).encode() == waits.json(true).encode()
     // Cancelled before the file is read: not taken in.
     let cancelled = Waits.new()
     cancelled.forget(SESSION)

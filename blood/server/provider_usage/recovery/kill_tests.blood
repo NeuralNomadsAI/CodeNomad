@@ -310,3 +310,60 @@ test "a second refusal that comes to nothing keeps the restart already owed" {
         assert waiting(r) == owed
     }
 }
+
+test "a row written again is not the one read before" {
+    let waits = Waits.new()
+    let wait = Wait { at: 10, due: 10, tries: 0, integration: "openai", usage_only: true, provider: "openai", model: "m" }
+    waits.set(SESSION, wait.clone(), waits.mark())
+    let read = waits.get(SESSION)
+    // A reset wait dated by the error can have the very values of the row noted before it.
+    waits.set(SESSION, move wait, waits.mark())
+    if move read is .Some(before) { waits.settle(SESSION, before, .None) }
+    assert waits.get(SESSION).is_some()
+}
+
+test "a cancellation of a file that cannot be read changes nothing" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let kept = left_waiting(w)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    std.sync.Shared.with_mutex(w, { mut w => w.unreadable = true })
+    provide { FakeTurns(w.share()) } {
+        assert !r.cancel(SESSION)
+        std.sync.Shared.with_mutex(w, { mut w => w.unreadable = false })
+        // Another cancellation reads the file: the refused one left the wait there.
+        assert r.cancel("ses_other")
+    }
+    assert waiting(r).is_some() && disk(w) == kept
+}
+
+test "a second refusal killed midway keeps the restart owed at the reset" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    {
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            refuse_full(s, r, w)
+            // The restart already made got nowhere.
+            std.sync.Shared.with_mutex(w, { mut w =>
+                w.messages = "[{\"id\":\"msg_2\",\"type\":\"assistant\",\"error\":{\"type\":\"provider.quota\"}},{\"id\":\"msg_1\",\"type\":\"synthetic\",\"metadata\":{\"source\":\"codenomad.quota-restart\"}}]"
+                w.at_quota = ""
+            })
+            advance(w, MINUTE)
+            event(s, r, w, "evt_again", "session.execution.failed", FAILED)
+        }
+    }
+    let (r, s) = restarted(w, std.sync.Shared.with_mutex(w, { mut w => w.at_quota.clone() }))
+    defer Recovery.close(move r)
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    meter(w, "one", 5)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        advance(w, 2 * MINUTE)
+        wake(s, r, now(w))
+    }
+    assert sends(w) == 1
+}
