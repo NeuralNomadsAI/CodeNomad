@@ -453,9 +453,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             }
         }
     } else if name == "logs" {
-        let w = std.num.min(v.width() - 32.0, 720.0)
-        cn.app.dialog_title(mut v, t, w, t.tr("settings.opencode.logs.title").to_owned(), .CloseLogs)
-        v.col("logs", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        cn.theme.dialog(mut v, t, "logs", t.tr("settings.opencode.logs.title").to_owned(), cn.theme.WindowLook { width: 720.0 }, .CloseLogs, { mut v =>
             if s.logs_loading { cn.app.settings.note(mut v, t, "loading", t.tr("instanceInfo.loading")) }
             if s.logs_failed { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.opencode.logs.failed")) }
             if s.logs is .Some(logs) {
@@ -467,10 +465,9 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
                     cn.app.settings.line(mut v, t, "text", body)
                 }
             }
-            v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                cn.app.settings.button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .Plain, !s.logs_loading, .RefreshLogs)
-            }
-        }
+        }, { mut v =>
+            cn.app.settings.button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .Plain, !s.logs_loading, .RefreshLogs)
+        })
     }
 }
 

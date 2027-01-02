@@ -106,15 +106,13 @@ priv fn card(mut v: ui.View<Msg>, t: cn.theme.Theme, title: str, detail: str) {
 priv fn draw_note(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let .Some(e) = s.picked else { return }
-    cn.app.dialog_title(mut v, t, 420.0, t.tr("sessionPreview.comment.title").to_owned(), .CancelNote)
-    v.col("note", ui.Box { w: .Fixed(420.0), gap: cn.theme.SPACE_SM, pad: ui.Insets.all(cn.theme.SPACE_LG) }) { mut v =>
+    cn.theme.dialog(mut v, t, "note", t.tr("sessionPreview.comment.title").to_owned(), cn.theme.WindowLook { width: 420.0 }, .CancelNote, { mut v =>
         cn.theme.cut_label(mut v, "element", e.summary(), .Label, t.c.text_primary)
         if !e.selector.is_empty() { cn.theme.cut_label(mut v, "selector", e.selector.clone(), .MonoSmall, t.c.text_muted) }
         cn.theme.text_field(mut v, t, "input", t.tr("sessionPreview.comment.label").to_owned(), t.tr("sessionPreview.comment.prompt").to_owned(), s.note.clone(), cn.theme.FieldLook {}) { move x => .Note { text: x } }
         v.on_key(.Enter, ui.Mods {}, .AddNote)
-        v.row("actions", ui.Box { gap: cn.theme.SPACE_SM, justify: .End }) { mut v =>
-            cn.theme.button(mut v, t, "cancel", t.tr("sessionPreview.comment.cancel").to_owned(), cn.theme.ButtonLook {}, .CancelNote)
-            cn.theme.button(mut v, t, "add", t.tr("sessionPreview.comment.add").to_owned(), cn.theme.ButtonLook { kind: .Primary, disabled: s.note.trim().is_empty() }, .AddNote)
-        }
-    }
+    }, { mut v =>
+        cn.theme.button(mut v, t, "cancel", t.tr("sessionPreview.comment.cancel").to_owned(), cn.theme.ButtonLook {}, .CancelNote)
+        cn.theme.button(mut v, t, "add", t.tr("sessionPreview.comment.add").to_owned(), cn.theme.ButtonLook { kind: .Primary, disabled: s.note.trim().is_empty() }, .AddNote)
+    })
 }

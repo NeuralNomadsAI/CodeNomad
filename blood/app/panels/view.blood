@@ -75,14 +75,11 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.V
     let moves = !worktree.is_empty()
     let act: str = t.tr(if moves { "panelExtensions.worktrees.move" } else { "panelExtensions.worktrees.create" }).to_owned()
     let what = t.fill(if moves { "panelExtensions.worktrees.confirmMove" } else { "panelExtensions.worktrees.confirmCreate" }, [("item", item), ("worktree", worktree)])
-    let w = std.f32.min(440.0, v.vp().w - 48.0)
-    cn.app.dialog_title(mut v, t, w, act.clone(), .Confirm { yes: false })
-    v.col("ask", ui.Box { w: .Fixed { pt: w }, gap: cn.theme.SPACE_MD, pad: ui.Insets.all(cn.theme.SPACE_LG) }) { mut v =>
+    cn.theme.dialog(mut v, t, "ask", act.clone(), cn.theme.WindowLook { width: 440.0, gap: cn.theme.SPACE_MD }, .Confirm { yes: false }, { mut v =>
         cn.theme.label(mut v, "where", "${text_of(ask.target, "repository")} · ${cn.client.str_at(ask.plan, "branch") ?? ""}", .Label, t.c.text_secondary)
         cn.theme.label(mut v, "what", what, .Body, t.c.text_primary)
-        v.row("end", ui.Box { gap: cn.theme.SPACE_SM, justify: .End }) { mut v =>
-            cn.theme.button(mut v, t, "cancel", t.tr("panelExtensions.cancel").to_owned(), cn.theme.ButtonLook {}, .Confirm { yes: false })
-            cn.theme.button(mut v, t, "act", act, cn.theme.ButtonLook { kind: .Primary }, .Confirm { yes: true })
-        }
-    }
+    }, { mut v =>
+        cn.theme.button(mut v, t, "cancel", t.tr("panelExtensions.cancel").to_owned(), cn.theme.ButtonLook {}, .Confirm { yes: false })
+        cn.theme.button(mut v, t, "act", act, cn.theme.ButtonLook { kind: .Primary }, .Confirm { yes: true })
+    })
 }

@@ -119,19 +119,6 @@ pub fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, ton
     cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { kind, size: t.sized(.Regular), disabled: !enabled }, move msg)
 }
 
-/// What a `.Dialog` popup shows to ask first; the popup layer is already its window.
-pub fn confirm<M: std.Clone + std.Storable>(mut v: ui.View<M>, t: cn.theme.Theme, title: str, text: str, action: str, danger: bool, move cancel: M, move act: M) {
-    let w = cn.theme.dialog_width(mut v, 360.0)
-    cn.app.dialog_title(mut v, t, w, title, cancel.clone())
-    v.col("confirm", ui.Box { w: .Fixed(w), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        line(mut v, t, "question", text)
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, true, cancel.clone())
-            button(mut v, t, "act", action, if danger { .Danger } else { .Primary }, true, act.clone())
-        }
-    }
-}
-
 /// One line of text; `name` labels it and shows while it is empty.
 pub fn field<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, enabled: bool, send: |move str| -> M) {
     cn.theme.text_field(mut v, t, key, name, name, value, cn.theme.FieldLook { disabled: !enabled }, { move s => send(move s) })

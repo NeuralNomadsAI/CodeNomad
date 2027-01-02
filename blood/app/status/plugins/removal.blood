@@ -88,13 +88,11 @@ priv fn remove_popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let detail = "${c.removal.target}\n${t.tr("instanceServiceStatus.plugins.sources.removeWarning")}"
     if c.removal.scope == .Global { detail = "$detail\n${t.tr("instanceServiceStatus.plugins.sources.removeGlobalWarning")}" }
     detail = "$detail\n${t.tr("instanceServiceStatus.plugins.sources.removeRecovery")}"
-    cn.app.dialog_title(mut v, t, 420.0, action.clone(), .KeepSource)
-    v.col("confirm", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "confirm", action.clone(), cn.theme.WindowLook { width: 420.0, gap: 12.0 }, .KeepSource, { mut v =>
         v.text_box("detail", detail, .Fill, .Hug, muted)
-        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            cn.app.status.button(cx, mut v, "keep", t.tr("settings.providers.actions.close"), true, .KeepSource)
-            let look = cn.theme.ButtonLook { kind: .Danger, size: t.sized(.Small), disabled: !c.armed || locked(s, cx) }
-            cn.theme.button(mut v, t, "remove", action, look, .Remove)
-        }
-    }
+    }, { mut v =>
+        cn.app.status.button(cx, mut v, "keep", t.tr("settings.providers.actions.close"), true, .KeepSource)
+        let look = cn.theme.ButtonLook { kind: .Danger, size: t.sized(.Small), disabled: !c.armed || locked(s, cx) }
+        cn.theme.button(mut v, t, "remove", action, look, .Remove)
+    })
 }

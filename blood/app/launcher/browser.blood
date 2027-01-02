@@ -155,10 +155,8 @@ pub fn make_folder(b: cn.client.Backend, read: u64, parent: str, name: str) -> B
 
 pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     let c = t.c
-    let w = std.num.min<f32>(600.0, v.width() - 48.0)
     let busy = b.loading || b.creating
-    cn.app.dialog_title(mut v, t, w, t.tr("directoryBrowser.goTo").to_owned(), .CloseDialog)
-    v.col("folders", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "folders", t.tr("directoryBrowser.goTo").to_owned(), cn.theme.WindowLook { width: 600.0, pad: 12.0 }, .CloseDialog, { mut v =>
         v.row("address", ui.Box { gap: 8.0, align: .End }) { mut v =>
             v.col("path", ui.Box { gap: 4.0 }) { mut v =>
                 input(mut v, t, "field", t.tr("directoryBrowser.currentFolder.inputAriaLabel"), t.tr("directoryBrowser.currentFolder.inputPlaceholder"), b.typed, false, .Browser { msg: .Go }) { move text => .Browser { msg: .Typed { text } } }
@@ -218,12 +216,10 @@ pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
                 }
             }
         }
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            v.spacer("gap", .Fill, .Fixed(1.0))
-            button(mut v, t, "close", t.tr("directoryBrowser.close"), false, true, .CloseDialog)
-            button(mut v, t, "choose", t.tr("directoryBrowser.openCurrent"), true, !busy && b.target() is .Some(_), .Browser { msg: .Choose })
-        }
-    }
+    }, { mut v =>
+        button(mut v, t, "close", t.tr("directoryBrowser.close"), false, true, .CloseDialog)
+        button(mut v, t, "choose", t.tr("directoryBrowser.openCurrent"), true, !busy && b.target() is .Some(_), .Browser { msg: .Choose })
+    })
 }
 
 priv fn folder_row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, hint: str, ids: [ui.Id], at: u64, move msg: Msg) {

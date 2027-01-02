@@ -219,46 +219,40 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let muted = cn.app.status.muted(cx, mut v)
     let label = cn.app.status.label(cx, mut v)
     let bad = cn.app.status.warn(cx, mut v)
-    let w = std.num.min<f32>(420.0, v.width() - 64.0)
-    let heading: str = match s.asking {
-        .Nothing => ""
-        .Rename { .. } => cx.theme.tr("sessionRenameDialog.title").to_owned()
-        .Delete { .. } => cx.theme.tr("sessionList.delete.title").to_owned()
-        .DeleteMany { .. } => cx.theme.tr("sessionList.bulkDelete.title").to_owned()
-    }
-    if !heading.is_empty() { cn.app.dialog_title(mut v, cx.theme, w, heading, .Close) }
-    v.col("dialog", ui.Box { w: .Fixed(w), gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        match s.asking {
-            .Nothing => ()
-            .Rename { id: _, title, name, saving, error } => {
+    let look = cn.theme.WindowLook { width: 420.0, gap: 10.0 }
+    match s.asking {
+        .Nothing => ()
+        .Rename { id: _, title, name, saving, error } => {
+            cn.theme.dialog(mut v, cx.theme, "dialog", cx.theme.tr("sessionRenameDialog.title").to_owned(), look, .Close, { mut v =>
                 v.text_box("about", cx.theme.fill("sessionRenameDialog.description.withLabel", [("label", title.clone())]), .Fill, .Hug, muted)
                 v.text("field", cx.theme.tr("sessionRenameDialog.input.label"), label)
                 cn.theme.edit_field(mut v, cx.theme, "name", cx.theme.tr("sessionRenameDialog.input.label"), name, cn.theme.FieldLook {}, { move change => .Text { change } })
                 v.on_key(.Enter, ui.Mods {}, .Rename)
                 if !error.is_empty() { v.text_box("error", error, .Fill, .Hug, bad) }
-                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionRenameDialog.actions.cancel"), true, .Close)
-                    let action = if saving { "sessionRenameDialog.actions.renaming" } else { "sessionRenameDialog.actions.rename" }
-                    cn.theme.button(mut v, cx.theme, "rename", cx.theme.tr(action), cn.theme.ButtonLook { kind: .Primary, size: cx.theme.sized(.Small), disabled: saving || name.value.trim().is_empty() }, .Rename)
-                }
-            }
-            .Delete { id: _, title, favorite } => {
-                let name = if title.is_empty() { cx.theme.tr("sessionList.session.untitled").to_owned() } else { title.clone() }
-                v.text_box("message", cx.theme.fill("sessionList.delete.confirmMessage", [("label", name)]), .Fill, .Hug, muted)
+            }, { mut v =>
+                cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionRenameDialog.actions.cancel"), true, .Close)
+                let action = if saving { "sessionRenameDialog.actions.renaming" } else { "sessionRenameDialog.actions.rename" }
+                cn.theme.button(mut v, cx.theme, "rename", cx.theme.tr(action), cn.theme.ButtonLook { kind: .Primary, size: cx.theme.sized(.Small), disabled: saving || name.value.trim().is_empty() }, .Rename)
+            })
+        }
+        .Delete { id: _, title, favorite } => {
+            let name = if title.is_empty() { cx.theme.tr("sessionList.session.untitled").to_owned() } else { title.clone() }
+            cn.theme.dialog(mut v, cx.theme, "dialog", cx.theme.tr("sessionList.delete.title").to_owned(), look, .Close, { mut v =>
+                v.text_box("message", cx.theme.fill("sessionList.delete.confirmMessage", [("label", name.clone())]), .Fill, .Hug, muted)
                 if favorite { v.text_box("favorite", cx.theme.tr("sessionList.favorite.deleteWarning"), .Fill, .Hug, bad) }
-                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.delete.cancelLabel"), true, .Close)
-                    cn.theme.button(mut v, cx.theme, "delete", cx.theme.tr("sessionList.delete.confirmLabel"), cn.theme.ButtonLook { kind: .Danger, size: cx.theme.sized(.Small) }, .Delete)
-                }
-            }
-            .DeleteMany { targets, favorite } => {
+            }, { mut v =>
+                cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.delete.cancelLabel"), true, .Close)
+                cn.theme.button(mut v, cx.theme, "delete", cx.theme.tr("sessionList.delete.confirmLabel"), cn.theme.ButtonLook { kind: .Danger, size: cx.theme.sized(.Small) }, .Delete)
+            })
+        }
+        .DeleteMany { targets, favorite } => {
+            cn.theme.dialog(mut v, cx.theme, "dialog", cx.theme.tr("sessionList.bulkDelete.title").to_owned(), look, .Close, { mut v =>
                 v.text_box("message", cx.theme.count("sessionList.bulkDelete.confirmMessage", targets.len()), .Fill, .Hug, muted)
                 if favorite { v.text_box("favorite", cx.theme.tr("sessionList.favorite.deleteWarning"), .Fill, .Hug, bad) }
-                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.bulkDelete.cancelLabel"), true, .Close)
-                    cn.theme.button(mut v, cx.theme, "delete", cx.theme.tr("sessionList.bulkDelete.confirmLabel"), cn.theme.ButtonLook { kind: .Danger, size: cx.theme.sized(.Small) }, .Delete)
-                }
-            }
+            }, { mut v =>
+                cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.bulkDelete.cancelLabel"), true, .Close)
+                cn.theme.button(mut v, cx.theme, "delete", cx.theme.tr("sessionList.bulkDelete.confirmLabel"), cn.theme.ButtonLook { kind: .Danger, size: cx.theme.sized(.Small) }, .Delete)
+            })
         }
     }
 }

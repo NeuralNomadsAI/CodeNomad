@@ -339,6 +339,8 @@ pub struct WindowLook {
     height: f32 = 0.0
     /// Space around the content.
     pad: f32 = 16.0
+    /// Space between the parts of a dialog's content.
+    gap: f32 = 8.0
 }
 
 /// The top bar of a window or a panel: its title, what `actions` draws, then an X.
@@ -366,15 +368,15 @@ pub fn dialog<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key:
     v.col(key, ui.Box { w: .Fixed { pt: width }, h, max_h: vp.h * 0.8 }) { mut v =>
         v.describe_pane_title(title)
         window_header(mut v, t, "header", title, move close, { mut _v => })
-        let inner = v.style(ui.Style { pad: ui.Insets.all(look.pad) })
-        v.scroll("body", ui.Box { style: inner, h: if look.height > 0.0 { .Fill } else { .Hug }, gap: SPACE_MD }) { mut v => body(mut v) }
-        let foot = v.style(ui.Style { pad: ui.Insets { left: SPACE_LG, right: SPACE_LG, top: SPACE_SM, bottom: SPACE_LG } })
+        let inner = v.style(ui.Style { pad: ui.Insets { left: look.pad, right: look.pad, top: look.pad, bottom: SPACE_SM } })
+        v.scroll("body", ui.Box { style: inner, h: if look.height > 0.0 { .Fill } else { .Hug }, gap: look.gap }) { mut v => body(mut v) }
+        let foot = v.style(ui.Style { pad: ui.Insets { left: look.pad, right: look.pad, top: 0.0, bottom: look.pad } })
         v.row("footer", ui.Box { style: foot, gap: SPACE_SM, justify: .End }) { mut v => footer(mut v) }
     }
 }
 /// Asks before doing something. `danger` for what cannot be undone.
-pub fn confirm<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, text: str, action: str, danger: bool, move cancel: Msg, move act: Msg) {
-    dialog(mut v, t, key, title, WindowLook {}, cancel.clone(), { mut v => label(mut v, "text", text, .Body, t.c.text_primary) }, { mut v =>
+pub fn confirm<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, text: str, action: str, danger: bool, move cancel: Msg, move act: Msg, width: f32 = 360.0) {
+    dialog(mut v, t, key, title, WindowLook { width }, cancel.clone(), { mut v => label(mut v, "text", text, .Body, t.c.text_primary) }, { mut v =>
         button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), ButtonLook { size: if t.touch { .Touch } else { .Regular } }, cancel.clone())
         button(mut v, t, "act", action, ButtonLook { kind: if danger { .Danger } else { .Primary }, size: if t.touch { .Touch } else { .Regular } }, act.clone())
     })

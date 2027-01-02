@@ -182,8 +182,7 @@ priv fn catalogue_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let label = cn.app.status.label(cx, mut v)
     let muted = cn.app.status.muted(cx, mut v)
     let bad = cn.app.status.warn(cx, mut v)
-    cn.app.dialog_title(mut v, t, 460.0, t.tr("integrations.catalog.title").to_owned(), .Apps { msg: .Cancel })
-    v.col("catalogue", ui.Box { w: .Fixed(460.0), gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "catalogue", t.tr("integrations.catalog.title").to_owned(), cn.theme.WindowLook { width: 460.0, gap: 10.0 }, .Apps { msg: .Cancel }, { mut v =>
         let .Some(x) = a.snapshot else {
             v.text("wait", t.tr(if a.failed { "integrations.line.failed" } else { "rune.loading" }), muted)
             return
@@ -215,15 +214,14 @@ priv fn catalogue_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
             if !some && x.catalog_state != .Unavailable { v.text("all", t.tr("integrations.catalog.allInstalled"), muted) }
         }
+    }, { mut v =>
         cn.app.status.button(cx, mut v, "close", t.tr("settings.providers.actions.close"), true, .Apps { msg: .Cancel })
-    }
+    })
 }
 
 priv fn consent_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(i) = a.consent else { return }
     let t: view cn.theme.Theme = cx.theme
-    let label = cn.app.status.label(cx, mut v)
-    let muted = cn.app.status.muted(cx, mut v)
     let (title, message, confirm): (str, str, str) = match i.level {
         .Some(level) => {
             let scope: str = t.tr(if level == .Global { "instanceServiceStatus.plugins.scope.global" } else { "instanceServiceStatus.plugins.scope.project" }).to_owned()
@@ -236,14 +234,7 @@ priv fn consent_popup(a: Apps, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             (act.clone(), t.fill("integrations.installHost.warning", [("app", i.app.clone()), ("name", i.name.clone()), ("version", i.version.clone())]), act)
         }
     }
-    cn.app.dialog_title(mut v, t, 420.0, title.clone(), .Apps { msg: .Cancel })
-    v.col("install", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.text_box("message", message, .Fill, .Hug, muted)
-        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            cn.app.status.button(cx, mut v, "cancel", t.tr("sessionList.delete.cancelLabel"), true, .Apps { msg: .Cancel })
-            cn.theme.button(mut v, t, "confirm", confirm.clone(), cn.theme.ButtonLook { kind: .Primary, size: t.sized(.Small) }, .Apps { msg: .Confirm })
-        }
-    }
+    cn.theme.confirm(mut v, t, "install", title, message, confirm, false, .Apps { msg: .Cancel }, .Apps { msg: .Confirm }, 420.0)
 }
 
 priv fn read_links(b: cn.client.Backend, directory: str, session: str, x: view cn.client.settings.integrations.Snapshot) -> Vec<Link> needs { cn.client.Api } {

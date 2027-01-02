@@ -236,15 +236,11 @@ pub fn menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 pub fn rename(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    let w = std.num.min<f32>(360.0, v.width() - 48.0)
-    cn.app.dialog_title(mut v, t, w, t.tr("folderSelection.recent.rename").to_owned(), .CloseDialog)
-    v.col("rename", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "rename", t.tr("folderSelection.recent.rename").to_owned(), cn.theme.WindowLook { width: 360.0, pad: 12.0 }, .CloseDialog, { mut v =>
         cn.theme.edit_field(mut v, t, "field", t.tr("folderSelection.recent.rename"), s.renaming, cn.theme.FieldLook {}) { move change => .Name { change } }
         v.on_key(.Enter, ui.Mods {}, .SaveName)
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            v.spacer("gap", .Fill, .Fixed(1.0))
-            button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), false, true, .CloseDialog)
-            button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), true, true, .SaveName)
-        }
-    }
+    }, { mut v =>
+        button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), false, true, .CloseDialog)
+        button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), true, true, .SaveName)
+    })
 }

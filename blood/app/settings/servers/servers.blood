@@ -436,9 +436,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
     let .Some(ed) = s.editor else { return }
     let t: view cn.theme.Theme = cx.theme
     let free = !s.busy
-    let w = cn.theme.dialog_width(mut v, 420.0)
-    cn.app.dialog_title(mut v, t, w, t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }).to_owned(), .Cancel)
-    v.col("editor", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "editor", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }).to_owned(), cn.theme.WindowLook { width: 420.0 }, .Cancel, { mut v =>
         cn.app.settings.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
         cn.app.settings.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
         cn.app.settings.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
@@ -455,11 +453,10 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
         cn.app.settings.note(mut v, t, "tls-hint", t.tr("settings.servers.dialog.skipTls"))
         if ed.confirm_change { cn.app.settings.problem(mut v, t, "confirm", t.tr("remoteRestore.confirmChange")) }
         if ed.error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .Cancel)
-            cn.app.settings.button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), .Primary, free, .Save)
-        }
-    }
+    }, { mut v =>
+        cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .Cancel)
+        cn.app.settings.button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), .Primary, free, .Save)
+    })
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {

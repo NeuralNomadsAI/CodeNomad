@@ -80,19 +80,15 @@ pub fn clone_and_open(b: cn.client.Backend, url: str, destination: str, cleanup:
 }
 
 pub fn Clone.draw(c: Clone, t: cn.theme.Theme, mut v: ui.View<Msg>) {
-    let w = std.num.min<f32>(520.0, v.width() - 48.0)
-    cn.app.dialog_title(mut v, t, w, t.tr("folderSelection.clone.dialog.title").to_owned(), .CloseDialog)
-    v.col("clone", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "clone", t.tr("folderSelection.clone.dialog.title").to_owned(), cn.theme.WindowLook { width: 520.0 }, .CloseDialog, { mut v =>
         input(mut v, t, "url", t.tr("folderSelection.clone.dialog.repositoryUrl"), t.tr("folderSelection.clone.dialog.repositoryUrlPlaceholder"), c.url, false, .Clone { msg: .Submit }) { move text => .Clone { msg: .Url { text } } }
         input(mut v, t, "destination", t.tr("folderSelection.clone.dialog.destinationPath"), t.tr("folderSelection.clone.dialog.destinationPathPlaceholder"), c.destination, false, .Clone { msg: .Submit }) { move text => .Clone { msg: .Destination { text } } }
         button(mut v, t, "browse", t.tr("folderSelection.clone.dialog.browseDestination"), false, !c.busy, .Clone { msg: .Browse })
         cn.theme.checkbox(mut v, t, "cleanup", t.tr("folderSelection.clone.dialog.cleanupDestination"), c.cleanup, cn.theme.ChoiceLook {}, .Clone { msg: .Cleanup })
         if !c.error.is_empty() { words(mut v, "error", t, c.error, .Small, t.c.error) }
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            v.spacer("gap", .Fill, .Fixed(1.0))
-            button(mut v, t, "cancel", t.tr("folderSelection.clone.dialog.cancel"), false, !c.busy, .CloseDialog)
-            button(mut v, t, "submit", t.tr(if c.busy { "folderSelection.clone.dialog.cloning" } else { "folderSelection.clone.dialog.clone" }), true,
-                !c.busy, .Clone { msg: .Submit })
-        }
-    }
+    }, { mut v =>
+        button(mut v, t, "cancel", t.tr("folderSelection.clone.dialog.cancel"), false, !c.busy, .CloseDialog)
+        button(mut v, t, "submit", t.tr(if c.busy { "folderSelection.clone.dialog.cloning" } else { "folderSelection.clone.dialog.clone" }), true,
+            !c.busy, .Clone { msg: .Submit })
+    })
 }

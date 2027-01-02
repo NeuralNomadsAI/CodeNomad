@@ -114,15 +114,13 @@ pub fn popup(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let label = cn.app.status.label(cx, mut v)
     let muted = cn.app.status.muted(cx, mut v)
-    cn.app.dialog_title(mut v, t, 420.0, t.tr("temporaryInstance.close.title").to_owned(), .Cancel)
-    v.col("temporary", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "temporary", t.tr("temporaryInstance.close.title").to_owned(), cn.theme.WindowLook { width: 420.0, gap: 12.0 }, .Cancel, { mut v =>
         v.text_box("message", t.tr("temporaryInstance.close.message"), .Fill, .Hug, muted)
-        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            cn.app.status.button(cx, mut v, "cancel", t.tr("temporaryInstance.close.cancel"), true, .Cancel)
-            cn.theme.button(mut v, t, "keep", t.tr("temporaryInstance.close.keep"), cn.theme.ButtonLook { kind: .Primary, size: t.sized(.Small) }, .Keep { close: true })
-            cn.theme.button(mut v, t, "discard", t.tr("temporaryInstance.close.discard"), cn.theme.ButtonLook { kind: .Danger, size: t.sized(.Small) }, .Discard)
-        }
-    }
+    }, { mut v =>
+        cn.app.status.button(cx, mut v, "cancel", t.tr("temporaryInstance.close.cancel"), true, .Cancel)
+        cn.theme.button(mut v, t, "keep", t.tr("temporaryInstance.close.keep"), cn.theme.ButtonLook { kind: .Primary, size: t.sized(.Small) }, .Keep { close: true })
+        cn.theme.button(mut v, t, "discard", t.tr("temporaryInstance.close.discard"), cn.theme.ButtonLook { kind: .Danger, size: t.sized(.Small) }, .Discard)
+    })
 }
 
 priv fn failure(e: cn.client.Error) -> Failure {
