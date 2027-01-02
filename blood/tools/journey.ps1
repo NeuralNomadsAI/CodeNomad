@@ -127,7 +127,8 @@ try {
     }
     Step 'Git' {
         if (@(git -C $script:trial.repository status --porcelain).Count -ne 2) { throw 'the repository does not have the two changes' }
-        Press 'Git'
+        # Git is inside Files, which the step before opened.
+        Press 'Changes'
         Wait-Until 'both changes' { $t = Tree; (Has 'Staged Changes' $t) -and (Has 'README.md' $t) -and (Has 'journey-notes.md' $t) } | Out-Null
         Shot 'git'
     }
