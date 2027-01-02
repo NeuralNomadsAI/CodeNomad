@@ -83,7 +83,8 @@ layer Live(app: cn.server.App, link: Option<cn.server.opencode.Link>, until: u64
         let patch = cn.server.settings.obj()
         cn.server.settings.put(mut patch, "serviceUsage", value.clone())
         // Optional display state: a failed write never fails the Stats read.
-        let _ = try app.settings.patch(.State, "ui", patch)
+        let _ = try app.settings.patch_checked(.State, "ui", patch, { _, _ => .None },
+            { saved => cn.server.settings.announce(app, .State, "ui", saved) })
     }
 }
 
