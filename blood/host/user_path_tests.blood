@@ -1,0 +1,28 @@
+namespace cn.host.user_path
+
+@target(os: "windows")
+test "a folder joins the PATH once, and what was there stays as written" {
+    provide { std.sys.Host, PathSys } {
+        // A key of the test's own: the user's PATH is never touched.
+        let key = "Software\\CodeNomad-Test-${std.sys.Process.pid()}"
+        defer { let _ = cn.host.registry.remove(key) }
+        assert add(key, "C:\\O''Brien\\npm")
+        assert cn.host.registry.read(key, "Path") == .Ok(.Some(cn.host.registry.Value { kind: 2, data: cn.host.win32.wide("C:\\O''Brien\\npm") }))
+        for (kind, before, after) in [
+            (2u32, "%SystemRoot%\\x;;", "%SystemRoot%\\x;C:\\npm"),
+            (1, "C:\\é;C:\\NPM\\", "C:\\é;C:\\NPM\\"),
+            (2, "%SystemDrive%\\npm;D:\\", "%SystemDrive%\\npm;D:\\"),
+            (1, "", "C:\\npm"),
+        ] {
+            assert cn.host.registry.write(key, "Path", .{ kind, data: cn.host.win32.wide(before) }) == 0
+            assert add(key, "C:\\npm") && add(key, "c:\\npm\\")
+            assert cn.host.registry.read(key, "Path") == .Ok(.Some(cn.host.registry.Value { kind, data: cn.host.win32.wide(after) }))
+        }
+        // Another type is not a PATH to rewrite.
+        assert cn.host.registry.write(key, "Path", .{ kind: 3, data: [1, 2] }) == 0
+        assert !add(key, "C:\\npm")
+        assert cn.host.registry.read(key, "Path") == .Ok(.Some(cn.host.registry.Value { kind: 3, data: [1, 2] }))
+        assert !add("$key\0x", "C:\\npm")
+        assert cn.host.registry.remove("") != 0
+    }
+}

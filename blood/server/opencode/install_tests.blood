@@ -211,8 +211,7 @@ test "consent to replace OpenCode 1 is its exact path and version" {
 }
 
 test "the PATH of terminals is written quoted, once, in the profiles of the user's shell" {
-    provide { Real } {
-        assert windows_path_script("C:\\O'’Brien\\npm").contains("$$bin = 'C:\\O''’’Brien\\npm'\n")
+    provide { Real, cn.host.user_path.PathSys } {
         let dir = scratch("path")
         let h = Host { env: [("HOME", dir.clone()), ("SHELL", "/bin/bash")] }
         file(within(dir, [".bash_profile"]), "mine\n")

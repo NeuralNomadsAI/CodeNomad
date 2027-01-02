@@ -1,0 +1,57 @@
+/// The PATH of the user's terminals, in the Windows registry.
+namespace cn.host.user_path
+
+pub layer PathSys = { PathOps, cn.host.registry.RegistrySys }
+
+pub shareable extern service PathOps {
+    @target(os: "windows")
+    fn expand(@ptr text: [u16], @ptr mut out: [u16], room: u32) -> u32 = "ExpandEnvironmentStringsW"
+    @target(os: "windows")
+    fn tell(window: u64, message: u32, w: u64, @ptr about: [u16], flags: u32, ms: u32, mut answer: u64) -> i64 = "SendMessageTimeoutW"
+}
+
+/// Where the user's own variables are.
+pub const KEY: str = "Environment"
+
+/// Adds `folder` at the end of `Path` under `key` unless it is there already; what was there stays as
+/// written, its variables too. False when it could not be read or written.
+pub fn add(key: str, folder: str) -> bool needs { PathSys } {
+    let before = match cn.host.registry.read(key, "Path") {
+        .Ok(v) => v ?? cn.host.registry.Value { kind: cn.host.registry.EXPANDED, data: [] }
+        .Err(_) => return false
+    }
+    let now = before.text() ?? return false
+    let wanted = plain(folder)
+    for part in now.split(";") { if plain(expanded(part)) == wanted { return true } }
+    // The bytes of the old value are kept: a name may not be valid text.
+    let data: Vec<u8> = []
+    for i in 0..before.data.len() / 2 {
+        let unit = std.bytes.load_u16_le(before.data.view_of(), 2 * i)
+        if unit == 0 { break }
+        data.push_u16_le(unit)
+    }
+    while data.len() > 1 && std.bytes.load_u16_le(data.view_of(), data.len() - 2) == 59 { data.truncate(data.len() - 2) }
+    data.push_bytes(cn.host.win32.wide(if data.is_empty() { folder } else { ";$folder" }).view_of())
+    cn.host.registry.write(key, "Path", cn.host.registry.Value { kind: before.kind, data }) == 0
+}
+
+priv fn plain(folder: str) -> str {
+    let out = std.text.lower(folder)
+    while out.ends_with("\\") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+priv fn expanded(text: str) -> str needs { PathSys } {
+    if !(std.os.target() is .Windows) { return text.clone() }
+    let out: Vec<u16> = Vec.filled(32_768, 0)
+    let n = PathOps.expand(std.sys.utf8_to_utf16_nul(text).view_of(), mut out, 32_768)
+    if n == 0 || n > 32_768 { text.clone() } else { cn.host.win32.narrow(out.view_of()) }
+}
+
+/// Tells the open programs that the user's variables changed.
+pub fn announce() needs { PathSys } {
+    if !(std.os.target() is .Windows) { return }
+    let answer: u64 = 0
+    // WM_SETTINGCHANGE to every window, for two seconds at most, leaving those which hang.
+    let _ = PathOps.tell(0xffff, 0x1a, 0, std.sys.utf8_to_utf16_nul("Environment").view_of(), 2, 2000, mut answer)
+}
