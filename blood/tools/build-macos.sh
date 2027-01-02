@@ -2,7 +2,9 @@
 # Builds "out/CodeNomad Blood.app" (application and server) and its .app.tar.gz, the form the updater installs.
 # Needs `blood` and Xcode's command line tools, on Apple Silicon. Its own name and identifier: it installs
 # beside the Rust application, and publishes nothing.
+# CN_PUBLIC is the built web interface (scripts/rune/bundle-web.mjs), which goes into Contents/Resources.
 set -euo pipefail
+public=$(cd "${CN_PUBLIC:?the built web interface, which a phone opens from a pairing link}" && pwd)
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=15.0
 name="CodeNomad Blood"
@@ -16,6 +18,7 @@ for target in cn.app.main.main:codenomad cn.server.main:codenomad-rs; do
   codesign --force --sign - "$exe"
 done
 cp ../images/CodeNomad-Icon.icns "$app/Contents/Resources/AppIcon.icns"
+cp -R "$public" "$app/Contents/Resources/public"
 version=$(sed -n 's/^pub const VERSION: str = "\([0-9.]*\).*/\1/p' updater/version.blood)
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -3,16 +3,24 @@ namespace cn.server.web
 
 const PIECE: u64 = 65_536
 const HTML: str = "text/html; charset=utf-8"
+/// What `tools/pack-ui.mjs` ends the program with, after the files, one `name<tab>length` line for each and the
+/// length of those lines in 16 hex digits.
+const PACKED: str = "CNPUBLIC"
+
+/// A file of the interface inside the program.
+pub struct Packed { pub name: str, pub at: u64, pub len: u64 }
 
 /// What an HTTPS listener serves of the folder: the files the built interface names, or a whole folder without WebAssembly.
 @derive(Copy, Eq, Show)
 pub enum Bundle { Absent, Listed, Whole }
 
 pub struct Source {
+    /// The folder, or the program that holds the files.
     pub dir: str = ""
     /// `override`, `bundled` or `missing`.
     pub kind: str = "missing"
     pub bundle: Bundle = .Absent
+    pub packed: Vec<Packed> = []
 }
 
 fn is_file(path: str) -> bool needs { std.sys.Fs } {
@@ -20,9 +28,51 @@ fn is_file(path: str) -> bool needs { std.sys.Fs } {
     s.kind == std.sys.FileKind.File
 }
 
-/// The folder of `--ui-dir`, or for an empty one `public` beside the executable at `program`; inside a macOS
-/// application, `Contents/Resources/public` comes first.
+/// The files appended to `program`, none when it carries no interface. A signature may follow them.
+fn packed(program: str) -> Vec<Packed> needs { std.sys.Fs } {
+    let none: Vec<Packed> = []
+    let fd = std.sys.Fs.open(program, .Read) ?? return none
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = (std.sys.Fs.stat_fd(fd) ?? return none).len
+    let from = size - std.num.min(size, PIECE)
+    let tail = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, from, size - from, mut tail) ?? return none
+    let mark = std.bytes.rfind(tail.view_of(), std.bytes.of_str(PACKED)) ?? return none
+    if mark < 16 { return none }
+    let listed = std.num.parse_u64_radix(std.text.from_utf8_lossy(tail.view_of()[mark - 16..mark]), 16) ?? return none
+    let end = from + mark - 16
+    if listed > std.num.min(end, PIECE) { return none }
+    let lines = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, end - listed, listed, mut lines) ?? return none
+    let files: Vec<Packed> = []
+    for line in std.text.from_utf8_lossy(lines.view_of()).split("\n") {
+        let cut = line.find("\t") ?? continue
+        let len = std.num.parse_u64(line[cut + 1..line.len()].clone()) ?? return none
+        files.push(Packed { name: line[0..cut].clone(), at: 0, len })
+    }
+    // Their bytes are just before the lines, in the same order.
+    let at = end - listed
+    let i = files.len()
+    while i > 0 {
+        i -= 1
+        if files[i].len > at { return none }
+        at -= files[i].len
+        files[i].at = at
+    }
+    files
+}
+
+fn Source.has(s: Source, name: str) -> bool needs { std.sys.Fs } {
+    if s.packed.is_empty() { is_file(std.path.join(s.dir, name)) } else { s.packed.any({ f => f.name == name }) }
+}
+
+/// The folder of `--ui-dir`, or for an empty one the files inside the executable at `program`, else `public`
+/// beside it; inside a macOS application, `Contents/Resources/public` comes first.
 pub fn Source.open(asked: str, program: str) -> Source needs { std.sys.Fs } {
+    if asked.is_empty() {
+        let files = packed(program)
+        if !files.is_empty() { return Source { dir: program.clone(), kind: "bundled", packed: files }.sorted_out() }
+    }
     let dir = asked.clone()
     let kind = "override"
     if dir.is_empty() {
@@ -35,17 +85,31 @@ pub fn Source.open(asked: str, program: str) -> Source needs { std.sys.Fs } {
         }
         kind = if is_file(std.path.join(dir, "index.html")) { "bundled" } else { "missing" }
     }
-    let module = is_file(std.path.join(dir, "app_bg.wasm")) || is_file(std.path.join(dir, "app_bg.wasm.br"))
-    let boot = is_file(std.path.join(dir, "boot.js"))
-    let bundle: Bundle = if !is_file(std.path.join(dir, "index.html")) || module != boot { .Absent } else if module { .Listed } else { .Whole }
-    Source { dir, kind, bundle }
+    Source { dir, kind }.sorted_out()
+}
+
+/// With `bundle` read from the files there are.
+fn Source.sorted_out(move s: Source) -> Source needs { std.sys.Fs } {
+    let module = s.has("app_bg.wasm") || s.has("app_bg.wasm.br")
+    let boot = s.has("boot.js")
+    s.bundle = if !s.has("index.html") || module != boot { .Absent } else if module { .Listed } else { .Whole }
+    s
 }
 
 /// `ui` of `/api/meta`.
 pub fn Source.write(s: Source, mut w: std.json.Writer) needs { std.sys.Fs } {
     w.field_str("source", s.kind)
     if s.dir.is_empty() { return }
-    let raw = std.sys.Fs.read(std.path.join(s.dir, "ui-version.json")) ?? return
+    let raw = if s.packed.is_empty() {
+        std.sys.Fs.read(std.path.join(s.dir, "ui-version.json")) ?? return
+    } else {
+        let i = s.packed.find_index({ f => f.name == "ui-version.json" }) ?? return
+        let fd = std.sys.Fs.open(s.dir, .Read) ?? return
+        defer std.sys.Fs.close_quiet(move fd)
+        let part = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, s.packed[i].at, s.packed[i].len, mut part) ?? return
+        part.into_vec()
+    }
     let doc = std.json.Value.parse_bytes(raw) ?? return
     let version = doc.get("uiVersion") ?? doc.get("version") ?? return
     if version.as_str() is .Some(text) { w.field_str("version", text) }
@@ -86,18 +150,22 @@ pub enum Given { Nothing, Page, Sent }
 
 /// Answers with a file of the folder for GET and HEAD, never a dotfile or a path that leaves it. Without `pages`, a page is
 /// left to the caller; `cache` replaces the usual cache rule.
-pub fn give(mut ex: cn.server.Ex, dir: str, path: str, pages: bool, cache: str) -> Given needs { cn.server.Machine } {
-    if dir.is_empty() || !(ex.method is .Get | .Head) { return .Nothing }
+pub fn give(mut ex: cn.server.Ex, at: cn.server.web.Source, path: str, pages: bool, cache: str) -> Given needs { cn.server.Machine } {
+    if at.dir.is_empty() || !(ex.method is .Get | .Head) { return .Nothing }
     let plain = cn.server.auth.unescaped(path) ?? return .Nothing
-    let root = std.sys.Fs.resolve(dir) ?? return .Nothing
+    let folder = at.packed.is_empty()
+    let root = if folder { std.sys.Fs.resolve(at.dir) ?? return .Nothing } else { "" }
     let file = root.clone()
+    let name = ""
     for part in plain.split("/") {
         if part.is_empty() { continue }
         if part.starts_with(".") || part.contains("\\") || part.contains(":") || part.contains("\0") { return .Nothing }
         file = std.path.join(file, part)
+        if !name.is_empty() { name.push("/") }
+        name.push(part)
     }
     let ext = (std.path.extension(file) ?? "").lower()
-    if ext.is_empty() {
+    if ext.is_empty() && folder {
         let real = std.sys.Fs.resolve(file) ?? ""
         if inside(root, real) { ext = (std.path.extension(real) ?? "").lower() }
     }
@@ -105,8 +173,17 @@ pub fn give(mut ex: cn.server.Ex, dir: str, path: str, pages: bool, cache: str) 
     codings.push(("identity", ""))
     let unavailable = false
     for coding in codings {
-        let real = std.sys.Fs.resolve("$file${coding.1}") ?? continue
-        if !inside(root, real) || !is_file(real) { continue }
+        let real = ""
+        let span: Option<(u64, u64)> = .None
+        if folder {
+            real = std.sys.Fs.resolve("$file${coding.1}") ?? continue
+            if !inside(root, real) || !is_file(real) { continue }
+        } else {
+            let wanted = "$name${coding.1}"
+            let i = at.packed.find_index({ f => f.name == wanted }) ?? continue
+            real = at.packed[i].name.clone()
+            span = .Some((at.packed[i].at, at.packed[i].len))
+        }
         let page = ext == "html" || ext == "htm" || cn.server.auth.html_path(plain) || cn.server.auth.html_path(real)
         if page && !pages { return .Page }
         if coding.1.is_empty() && !identity {
@@ -115,7 +192,7 @@ pub fn give(mut ex: cn.server.Ex, dir: str, path: str, pages: bool, cache: str) 
             return .Sent
         }
         let how = if !cache.is_empty() { cache } else if page { "no-store" } else { "public, max-age=0" }
-        if send_file(mut ex, real, coding, media(ext), how) { return .Sent }
+        if send_file(mut ex, if folder { real } else { at.dir }, span, coding, media(ext), how) { return .Sent }
         unavailable = true
     }
     if !unavailable { return .Nothing }
@@ -131,24 +208,25 @@ fn inside(root: str, real: str) -> bool {
     next == 47 || next == 92 || root.ends_with("/") || root.ends_with("\\")
 }
 
-/// False when the file cannot be read now, and nothing was sent.
-fn send_file(mut ex: cn.server.Ex, real: str, coding: (str, str), kind: str, cache: str) -> bool needs { cn.server.Machine } {
+/// Sends the file, or its `span` (start and length). False when it cannot be read now, and nothing was sent.
+fn send_file(mut ex: cn.server.Ex, real: str, span: Option<(u64, u64)>, coding: (str, str), kind: str, cache: str) -> bool needs { cn.server.Machine } {
     let fd = std.sys.Fs.open(real, .Read) ?? return false
     defer std.sys.Fs.close_quiet(move fd)
     let meta = std.sys.Fs.stat_fd(fd) ?? return false
+    let (start, len) = span ?? (0u64, meta.len)
     let hash = std.crypto.Sha256.new()
     let piece = std.bytes.Bytes.new()
     let seen: u64 = 0
-    while true {
+    while seen < len {
         piece.clear()
-        let n = std.sys.Fs.read_at(fd, seen, PIECE, mut piece) ?? return false
+        let n = std.sys.Fs.read_at(fd, start + seen, std.num.min(PIECE, len - seen), mut piece) ?? return false
         if n == 0 { break }
         hash.update(piece.view_of())
         seen += n
     }
-    if seen != meta.len { return false }
+    if seen != len { return false }
     let size = ""
-    std.text.push_hex_u64(mut size, meta.len, 0)
+    std.text.push_hex_u64(mut size, len, 0)
     let tag = "\"${coding.0}-$size-${std.enc.hex_str(hash.finish())}\""
     if !coding.1.is_empty() { ex.set("content-encoding", coding.0) }
     ex.set("vary", "Origin, Accept-Encoding")
@@ -166,11 +244,11 @@ fn send_file(mut ex: cn.server.Ex, real: str, coding: (str, str), kind: str, cac
         }
     }
     if same && !fresh { ex.send(304, kind, ""); return true }
-    if !ex.sized(200, kind, meta.len) || ex.method is .Head { return true }
+    if !ex.sized(200, kind, len) || ex.method is .Head { return true }
     let at: u64 = 0
-    while at < meta.len {
+    while at < len {
         piece.clear()
-        let n = std.sys.Fs.read_at(fd, at, std.num.min(PIECE, meta.len - at), mut piece) ?? 0u64
+        let n = std.sys.Fs.read_at(fd, start + at, std.num.min(PIECE, len - at), mut piece) ?? 0u64
         // A file cut short meanwhile ends the connection: the browser must not keep it as whole.
         if n == 0 || !ex.write(piece.view_of()) { return true }
         at += n
@@ -251,7 +329,7 @@ pub fn rest(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine 
     }
     if path == "/api" || path.starts_with("/api/") || path.starts_with("/workspaces/") { fail cn.server.fs_util.refusal(501, "Route not implemented in this prototype") }
     let signed = !(ex.caller is .Nobody)
-    match give(mut ex, at.dir, if path == "/" { "/index.html" } else { path }, signed, "") {
+    match give(mut ex, at, if path == "/" { "/index.html" } else { path }, signed, "") {
         .Sent => return,
         .Page => {
             ex.set("location", "/login")
@@ -265,16 +343,16 @@ pub fn rest(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine 
         ex.json(404, "{\"message\":\"Not Found\"}")
         return
     }
-    if give(mut ex, at.dir, "/index.html", true, "") == .Nothing { ex.json(404, "{\"message\":\"UI bundle missing\"}") }
+    if give(mut ex, at, "/index.html", true, "") == .Nothing { ex.json(404, "{\"message\":\"UI bundle missing\"}") }
 }
 
 /// Serves `asset` to a device; `paired` ones also get the pages and the single-page fallback.
 pub fn remote(app: cn.server.App, mut ex: cn.server.Ex, asset: str, paired: bool) -> Given needs { cn.server.Machine } {
     let at = app.launch.web
     let cache = if at.bundle == .Listed { "private, no-cache" } else { "" }
-    let got = give(mut ex, at.dir, asset, paired, cache)
+    let got = give(mut ex, at, asset, paired, cache)
     if got != .Nothing { return got }
-    if paired && at.bundle == .Whole && asset != "/index.html" && give(mut ex, at.dir, "/index.html", true, "") != .Nothing { return .Sent }
+    if paired && at.bundle == .Whole && asset != "/index.html" && give(mut ex, at, "/index.html", true, "") != .Nothing { return .Sent }
     if !cache.is_empty() { ex.set("cache-control", cache) }
     ex.send(404, "", "")
     .Sent
@@ -284,5 +362,5 @@ pub fn remote(app: cn.server.App, mut ex: cn.server.Ex, asset: str, paired: bool
 pub fn pairing_page(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     ex.set("referrer-policy", "no-referrer")
     ex.set("x-frame-options", "DENY")
-    if give(mut ex, app.launch.web.dir, "/remote-pair.html", true, "no-store") == .Nothing { fail cn.server.fs_util.refusal(404, "Not found") }
+    if give(mut ex, app.launch.web, "/remote-pair.html", true, "no-store") == .Nothing { fail cn.server.fs_util.refusal(404, "Not found") }
 }

@@ -2,8 +2,12 @@
 # that Windows does not have, so that the folder runs on another PC. Needs `blood` and `clang` on PATH,
 # and Visual Studio's C++ redistributable files when a program loads them.
 # CODENOMAD_UPDATER_PUBKEY pins the release key; without it the build never installs an update.
+# -Public (or CN_PUBLIC) is the built web interface (scripts/rune/bundle-web.mjs), which goes inside codenomad.exe.
 # Publishes nothing: a Blood build is never offered to users of the Rust application.
+param([string] $Public = $env:CN_PUBLIC)
 $ErrorActionPreference = 'Stop'
+if (!$Public) { throw 'Give -Public the built web interface: a phone opens it from a pairing link.' }
+$Public = (Resolve-Path $Public).Path
 Set-Location (Split-Path $PSScriptRoot)
 # Blood targets AVX2 machines by default.
 if (!$env:BLOOD_CPU) { $env:BLOOD_CPU = 'x86-64-v2' }
@@ -21,6 +25,8 @@ $unpinned = Get-Content $pin -Raw
 try {
     if ($key) { Set-Content $pin $unpinned.Replace('PUBLIC_KEY: str = ""', "PUBLIC_KEY: str = `"$key`"") -NoNewline }
     & "$PSScriptRoot\desktop.ps1" build cn.desktop.main -o "$out\codenomad.exe"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    node "$PSScriptRoot\pack-ui.mjs" "$out\codenomad.exe" $Public
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     blood --no-color build cn.login.main -o "$out\codenomad-login-launcher.exe"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

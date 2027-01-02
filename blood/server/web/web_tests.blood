@@ -98,3 +98,27 @@ test "a device without a pairing sees the pairing page, and of the built interfa
         assert whole.asset(.Get, "/api/x") is .None && whole.asset(.Get, "/%61pi/x") is .None && whole.asset(.Get, "/.x") is .None
     }
 }
+
+test "a program serves the interface appended to it, signed or not" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let exe = std.path.join(dir.path(), "server.exe")
+        // As `tools/pack-ui.mjs` writes it.
+        let program = "MZ a program"
+        let lines = ""
+        for file in [("index.html", "<title>app</title>"), ("remote-pair.html", "pair"), ("sub/a.js", "code")] {
+            program.push(file.1)
+            lines.push("${file.0}\t${file.1.len()}\n")
+        }
+        program.push(lines)
+        std.text.push_hex_u64(mut program, lines.len(), 16)
+        program.push("CNPUBLIC and then a signature")
+        std.sys.Fs.write_atomic(exe, program)?
+        let app = cn.server.App.new(.{ port: 9899, web: Source.open("", exe), auth: .{ skip: true, password: "" }, devices: .{ origins: [PEER] } })
+        defer app.close()
+        assert app.launch.web.bundle == .Whole
+        assert from_peer(app, "/remote-pair", []).body == "pair"
+        assert cn.server.ask(app, "GET", "/sub/a.js", [], "").body == "code"
+    }
+}

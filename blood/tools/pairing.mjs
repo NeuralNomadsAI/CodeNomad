@@ -6,7 +6,7 @@
 //        [--lan <address of this computer>] [--minutes 5] [--edge] [--android] [--safari <ssh host>]
 //        [--remote <ssh host> --remote-server <server there> --remote-lan <its address>] [--only a,b] [--ui <public folder>]
 //
-// Browsers need the web interface: a `public` folder beside the server, or --ui.
+// Browsers need the web interface: inside the server as shipped, a `public` folder beside it, or --ui.
 //
 // Parts: pairing, ten, stream, before, changed, sleep, browsers, remote, apps. Everything lives in a throwaway
 // folder; no server of the user is read. The network address is a relay of this script (node.exe), which the
