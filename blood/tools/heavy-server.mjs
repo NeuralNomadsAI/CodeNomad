@@ -286,7 +286,7 @@ async function endure() {
     const mine = c.request = follow(`${server.url}/api/events?${q({ clientId, connectionId })}`, { cookie: server.cookie }, (m, kind) => {
       if (kind === "codenomad.client.ping") return void server.ask("api/client-connections/pong", { method: "POST", body: { clientId, connectionId } }).then((r) => { if (r.status !== 204 && c.on && c.request === mine) fault(`pong ${r.status}`) }, () => {})
       const e = m.event ?? m
-      if (m.type === "instance.eventStatus") { c.statuses = (c.statuses ?? 0) + 1; if (m.status !== "connected") c.resyncs++ }
+      if (m.type === "instance.eventStatus") { c.statuses = (c.statuses ?? 0) + 1; if (m.status !== "connected") { c.resyncs++; if (m.status === "error" && !c.n && m.instanceId === server.w) say(new Date().toTimeString().slice(0, 8), "the server lost OpenCode's events:", m.reason) } }
       if (!kinds[m.type]) { kinds[m.type] = 0; say("first", m.type, JSON.stringify(m).slice(0, 300)) }
       kinds[m.type]++
       if (!e?.id || !said.has(e.data?.sessionID)) return
@@ -319,9 +319,12 @@ async function endure() {
         }
         at++; used++
         if (e.text !== undefined && here.text !== undefined && e.text.length > here.text.length) {
-          let joined = here.text
-          while (joined.length < e.text.length && list[at - from]?.type === here.type) { joined += list[at - from].text; at++; c.folded++ }
-          if (joined !== e.text) fault(`client ${c.n}: joined text differs`)
+          let joined = here.text, next = at
+          while (joined.length < e.text.length && list[next - from]?.type === here.type) { joined += list[next - from].text; next++ }
+          // The window may hear the last words before the reference does.
+          if (joined.length < e.text.length && next - from >= list.length && !final) { at--; used--; break }
+          c.folded += next - at; at = next
+          if (joined !== e.text) fault(`client ${c.n}: joined text differs at ${e.id}: got ${JSON.stringify(e.text.slice(0, 160))}, said ${JSON.stringify(list.slice(at - from - 12, at - from + 3).map((x) => x.text))}`)
         } else if (e.text !== here.text) fault(`client ${c.n}: ${e.type} text differs, ${e.text?.length} instead of ${here.text?.length}: ${JSON.stringify(e.text)?.slice(0, 80)} | ${JSON.stringify(here.text)?.slice(0, 80)}`)
       }
       queue.splice(0, used)
@@ -361,9 +364,14 @@ async function endure() {
     }
   })()
   const track = results.track = []
+  // CN_SQUEEZE=3-8 leaves the server one processor between those minutes, as a PC full of builds does.
+  const [tight, loose] = (process.env.CN_SQUEEZE ?? "").split("-").map(Number)
+  const cores = (mask) => { say("processors of the server:", mask); spawn("pwsh", ["-NoProfile", "-Command", `(Get-Process -Id ${server.pid}).ProcessorAffinity = [IntPtr]${mask}L`], { windowsHide: true, stdio: "ignore" }) }
   for (let minute = 0; Date.now() < until; minute++) {
     const s = await sample(server.pid)
     if (server.ended) { fault("the server ended"); break }
+    if (s.cpu === track.at(-1)?.cpu) fault("the server stood still for a minute: something suspended it, or it is stuck")
+    if (minute === tight) cores("0x10000"); if (minute === loose) cores("0xFFFF0000")
     track.push({ minute, ...s }); if (minute % 5 === 0) say(minute, await meter("load"), s, "heard", heard, clients.map((c) => `${c.events}/${c.connects}`)); keep()
     for (let i = 0; i < 60 && Date.now() < until; i++) {
       await sleep(1000); for (const c of clients) if (c.on) settle(c, false)

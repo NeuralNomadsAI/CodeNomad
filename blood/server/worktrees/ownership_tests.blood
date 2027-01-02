@@ -64,6 +64,15 @@ test "ownership admits checkouts and the folders in them, never a foreign or nes
         open_workspace(narrow, "w", main)
         std.test.assert_eq("out of scope", asked(narrow, "w", here, rows, base, s.external), "- false false false false -")
 
+        // An event takes the last list, which is read again behind it, unless CodeNomad itself changed it.
+        provide { Fake(here, rows) } {
+            app.worktrees.invalidate(false)
+            assert event_owner(app, "w", nested)? is .Some(_) && event_owner(app, "w", foreign)? is .None
+            assert app.worktrees.current("w") is .None && app.worktrees.due.recv_timeout(1_000_000_000) is .Ok("w")
+            app.worktrees.invalidate(true)
+            assert event_owner(app, "w", nested)? is .Some(_) && app.worktrees.current("w") is .Some(_)
+        }
+
         // A proof dies with the checkout's identity.
         let proof = provide { Fake(here, rows) } { owns(app, "w", nested)? }
         assert proof.is_some()

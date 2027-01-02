@@ -177,6 +177,18 @@ priv fn plain_owner(git: cn.server.git_exec.Git, root: str, target: str, exists:
 /// non-owner from an unreadable folder.
 pub fn resolve(app: cn.server.App, id: str, directory: str, strict: bool) -> Option<Owned>
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    checkout_of(app, id, directory, strict, false)?
+}
+
+/// `resolve` for OpenCode's events, which never wait for Git while the last list, checked on disk, has
+/// their checkout: a list out of date is read again behind them.
+pub fn event_owner(app: cn.server.App, id: str, directory: str) -> Option<Owned>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    checkout_of(app, id, directory, true, true)?
+}
+
+priv fn checkout_of(app: cn.server.App, id: str, directory: str, strict: bool, last: bool) -> Option<Owned>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
     let opened = workspace_folder(app, id)?
     let root = opened.path.clone()
     let scope = app.launch.scope().clone()
@@ -210,7 +222,8 @@ pub fn resolve(app: cn.server.App, id: str, directory: str, strict: bool) -> Opt
     let .Some(resolved) = cn.server.fs_util.canonical_or_ancestor(directory) else { fail unverified() }
     if !cn.server.fs_util.admits_canonical(scope, root, resolved) { return .None }
 
-    let current = app.worktrees.current(id)
+    let current = if last { app.worktrees.shown(id) } else { app.worktrees.current(id) }
+    if last && current is .Some(.Git(catalogue)) && !catalogue.root_live() { current = .None }
     let cached = current.is_some()
     let snapshot = match current { .Some(snapshot) => snapshot.clone(), .None => fresh_of(app, id, opened)? }
     for attempt in 0..2 {

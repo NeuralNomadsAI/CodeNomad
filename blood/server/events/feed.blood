@@ -50,12 +50,36 @@ pub fn Feed.close(move f: Feed) {
 /// After each change of the router or the queues: wakes the readers that got something, and has the
 /// router's reads done.
 priv fn Feed.settle(f: Feed) {
-    let reads = f.both.with({ mut b =>
+    let asked = f.asked()
+    for e in move asked { let _ = f.reads.send(move e) }
+}
+
+/// `settle` for OpenCode's events: an owner already known is given here. Each event asks every open
+/// workspace, and a text freed on another thread keeps the memory around it from being used again.
+priv fn Feed.answer(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
+    let again = true
+    while again {
+        again = false
+        let asked = f.asked()
+        for e in move asked {
+            if e is .Own { read, workspace, directory, .. } && f.known(app, workspace, directory) is .Some(found) {
+                let now = std.sys.Clock.now()
+                f.both.with({ mut b => b.router.owned(mut b.hub, read, found, now) })
+                again = true
+                continue
+            }
+            let _ = f.reads.send(move e)
+        }
+    }
+}
+
+/// Wakes the readers that got something; what the router asks.
+priv fn Feed.asked(f: Feed) -> Vec<cn.server.events.bridge.Effect> {
+    f.both.with({ mut b =>
         for id in b.hub.take_ready() { for r in b.readers.view_linear() { if r.id == id { r.bell.wake() } } }
         if b.router.failed { if b.stop is .Some(s) { s.cancel() } }
         b.router.take_effects()
     })
-    for e in move reads { let _ = f.reads.send(move e) }
 }
 
 /// Publishes one JSON message of the server's own to every reader.
@@ -147,6 +171,8 @@ fn Feed.report(f: Feed, status: str, reason: Option<str>) {
 /// Which OpenCode greeted last, and the token the UI knows it by.
 struct Known { source: str, token: str }
 
+const LATE: str = "OpenCode events arrive faster than they are handled"
+
 /// Why a subscription ended. `keep`: OpenCode is well, only what was read of it was lost.
 struct End { reason: str = "Shared OpenCode event stream ended", keep: bool = false }
 
@@ -184,7 +210,7 @@ priv fn Feed.listen(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, 
     let (ours, lost) = f.both.with({ mut b => (std.mem.replace(mut b.stop, .None), b.router.failed) })
     if move ours is .Some(s) { s.close() }
     stop.close()
-    if lost { End { keep: true } } else { end }
+    if lost { End { reason: LATE, keep: true } } else { end }
 }
 
 priv fn Feed.subscribe(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, stop: std.tasks.CancelSource, mut known: Known) -> End needs { cn.server.Machine } {
@@ -250,12 +276,12 @@ fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, payload
     if kind.starts_with("worktree.") || kind == "server.connected" { app.worktrees.invalidate(false) }
     let now = std.sys.Clock.now()
     let got = f.both.with({ mut b => b.router.receive(mut b.hub, event.clone(), now) })
-    f.settle()
+    f.answer(app)
     cn.server.heard(app, link.id, kind, text)
     match got {
         .Queued => .None
         .TooLarge => .Some(End {})
-        .Full => .Some(End { keep: true })
+        .Full => .Some(End { reason: LATE, keep: true })
     }
 }
 
@@ -269,13 +295,13 @@ priv fn Feed.read(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
                 let found = locate(link.e, session)
                 let now = std.sys.Clock.now()
                 f.both.with({ mut b => b.router.located(mut b.hub, read, found.clone(), now) })
-                f.settle()
+                f.answer(app)
             }
             .Own { read, workspace, directory, .. } => {
                 let found = f.own(app, workspace, directory)
                 let now = std.sys.Clock.now()
                 f.both.with({ mut b => b.router.owned(mut b.hub, read, found, now) })
-                f.settle()
+                f.answer(app)
             }
             .Deleted { event } => cn.server.sessions.deleted(app, event)
             .Receipt { workspace, directory, event } => app.sessions.add(.Receipt { tab: workspace, directory, event })
@@ -296,23 +322,27 @@ priv fn locate(e: cn.server.opencode_wire.Endpoint, session: str) -> cn.server.e
     }
 }
 
-/// Whether `directory` is the folder of `workspace` or one of its worktrees. Every event of a conversation
-/// asks: an answer serves as long as a catalogue of worktrees does.
-priv fn Feed.own(f: Feed, app: cn.server.App, workspace: str, directory: str) -> cn.server.events.bridge.Ownership needs { cn.server.Machine } {
+/// `own` without asking anyone. Every event of a conversation asks: an answer serves as long as a
+/// catalogue of worktrees does.
+priv fn Feed.known(f: Feed, app: cn.server.App, workspace: str, directory: str) -> Option<cn.server.events.bridge.Ownership> needs { std.sys.Clock } {
     let path = app.open.state.with({ mut tabs => match tabs.store.index(workspace) { .Some(i) => tabs.store.workspaces[i].path.clone(), .None => "" } })
-    if path.is_empty() { return .NotOwned }
-    if cn.server.worktrees.fence_key(path) == cn.server.worktrees.fence_key(directory) { return .Owned }
-    let key = "$workspace\0$directory"
+    if path.is_empty() { return .Some(.NotOwned) }
+    if cn.server.worktrees.fence_key(path) == cn.server.worktrees.fence_key(directory) { return .Some(.Owned) }
+    let kept = f.owners.with({ mut o => o.get_cloned("$workspace\0$directory") })
+    if kept is .Some(k) && k.serial == app.worktrees.serial() && std.sys.Clock.now() < k.at + OWNER_NS { .Some(k.found) } else { .None }
+}
+
+/// Whether `directory` is the folder of `workspace` or one of its worktrees.
+priv fn Feed.own(f: Feed, app: cn.server.App, workspace: str, directory: str) -> cn.server.events.bridge.Ownership needs { cn.server.Machine } {
+    if f.known(app, workspace, directory) is .Some(found) { return found }
     let serial = app.worktrees.serial()
     let now = std.sys.Clock.now()
-    let kept = f.owners.with({ mut o => o.get_cloned(key) })
-    if kept is .Some(k) && k.serial == serial && now < k.at + OWNER_NS { return k.found }
     let e = cn.server.worktrees.attached_now(app)
-    let asked = provide { cn.server.worktrees.Attached(e.clone()) } { try cn.server.worktrees.resolve(app, workspace, directory, true) }
+    let asked = provide { cn.server.worktrees.Attached(e.clone()) } { try cn.server.worktrees.event_owner(app, workspace, directory) }
     let found: cn.server.events.bridge.Ownership = match asked { .Ok(.Some(_)) => .Owned, .Ok(.None) => .NotOwned, .Err(_) => return .Unavailable }
     f.owners.with({ mut o =>
         if o.len() >= OWNERS { o = Map.new() }
-        o.insert(key, Owner { serial, at: now, found })
+        o.insert("$workspace\0$directory", Owner { serial, at: now, found })
     })
     found
 }

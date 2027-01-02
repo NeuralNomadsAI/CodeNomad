@@ -87,6 +87,31 @@ test "a reader starts with the statuses, is replaced by its own next stream and 
     }
 }
 
+test "an event whose owner is known goes out without waiting for a read" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{})
+        defer app.close()
+        open(app, "w1", "/repo")
+        let link = cn.server.opencode.Link { id: 1, e: cn.server.opencode_wire.Endpoint { url: "http://127.0.0.1:1", password: "", pid: 1 }, can: cn.server.opencode.Capabilities {} }
+        let known = Known { source: "", token: "" }
+        let greeted = false
+        let id = app.feed.both.with({ mut b => b.hub.subscribe(true) })
+        let _ = app.feed.hear(app, link, "{\"type\":\"server.connected\",\"data\":{}}", mut known, mut greeted)
+        let serial = app.worktrees.serial()
+        let now = std.sys.Clock.now()
+        app.feed.owners.with({ mut o =>
+            o.insert("w1\0/tree", Owner { serial, at: now, found: .Owned })
+            o.insert("w1\0/other", Owner { serial, at: now, found: .NotOwned })
+        })
+        // Nobody runs the feed's reads here: what needs one stays behind.
+        for at in ["other", "unknown", "repo", "tree"] {
+            let _ = app.feed.hear(app, link, "{\"id\":\"in-$at\",\"type\":\"session.text.delta\",\"location\":{\"directory\":\"/$at\"},\"data\":{\"sessionID\":\"ses_$at\"}}", mut known, mut greeted)
+        }
+        let out = heard(app, id, "in-tree")
+        assert out.contains("in-repo") && out.contains("in-tree") && !out.contains("in-other") && !out.contains("in-unknown")
+    }
+}
+
 test "another OpenCode gets its own token, and who followed the previous one's sessions is forgotten" {
     provide { cn.server.Machine } {
         let app = cn.server.App.new(.{})
