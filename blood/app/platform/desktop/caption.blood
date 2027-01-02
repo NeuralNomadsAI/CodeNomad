@@ -19,18 +19,3 @@ pub fn raise(host: u64) needs { Windowing, cn.host.window.WindowSys } {
 }
 
 pub fn own_caption() -> bool { std.os.windows() }
-
-fn area(r: ui.Rect) -> cn.host.window.Area {
-    cn.host.window.Area { x: std.f32.round(r.x).to_i32(), y: std.f32.round(r.y).to_i32(), width: std.f32.round(r.w).to_i32(), height: std.f32.round(r.h).to_i32() }
-}
-
-/// Follows the caption's layout, after each picture. A `covered` caption, under a popup, moves nothing:
-/// a click there closes the popup.
-pub fn set_caption(window: u64, scene: ui.Scene<cn.app.Msg>, covered: bool) needs { cn.host.window.WindowSys } {
-    let bar = ui.key("window").child("frame").child("caption")
-    let .Some(all) = scene.rect_of(ui.key("window")) else { return }
-    let .Some(gap) = scene.rect_of(bar.child("gap")) else { return }
-    let .Some(maximize) = scene.rect_of(bar.child("maximize")) else { return }
-    let drag = if covered { cn.host.window.Area {} } else { area(gap) }
-    let _ = cn.host.window.set_frame(window, drag, area(maximize), std.f32.round(all.w).to_i32())
-}

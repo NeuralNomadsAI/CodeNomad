@@ -33,45 +33,13 @@ pub shareable extern service WindowOps {
     @target(os: "windows")
     fn minimized(window: u64) -> i32 = "IsIconic"
     @target(os: "windows")
-    fn maximized(window: u64) -> i32 = "IsZoomed"
-    @target(os: "windows")
     fn show(window: u64, how: i32) -> i32 = "ShowWindowAsync"
     @target(os: "windows")
     fn bring_forward(window: u64) -> i32 = "SetForegroundWindow"
     @target(os: "windows")
     fn exists(window: u64) -> i32 = "IsWindow"
     @target(os: "windows")
-    fn post(window: u64, message: u32, w: u64, l: i64) -> i32 = "PostMessageW"
-    @target(os: "windows")
-    fn send(window: u64, message: u32, w: u64, l: i64) -> i64 = "SendMessageW"
-    @target(os: "windows")
-    fn style(window: u64, index: i32) -> i32 = "GetWindowLongW"
-    @target(os: "windows")
-    fn pointer(window: u64, index: i32) -> u64 = "GetWindowLongPtrW"
-    @target(os: "windows")
-    fn set_pointer(window: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrW"
-    @target(os: "windows")
-    fn place(window: u64, above: u64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32 = "SetWindowPos"
-    @target(os: "windows")
-    fn note(window: u64, @ptr name: [u16]) -> u64 = "GetPropW"
-    @target(os: "windows")
-    fn set_note(window: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW"
-    @target(os: "windows")
-    fn drop_note(window: u64, @ptr name: [u16]) -> u64 = "RemovePropW"
-    @target(os: "windows")
-    fn next(procedure: u64, window: u64, message: u32, w: u64, l: i64) -> i64 = "CallWindowProcW"
-    @target(os: "windows")
-    @c_symbol("cn_host_framed") fn framed() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
-    @target(os: "windows")
-    fn dpi(window: u64) -> u32 = "GetDpiForWindow"
-    @target(os: "windows")
-    fn metric(which: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi"
-    @target(os: "windows")
     fn cursor(mut at: Point) -> i32 = "GetCursorPos"
-    @target(os: "windows")
-    fn to_client(window: u64, mut at: Point) -> i32 = "ScreenToClient"
-    @target(os: "windows")
-    fn client(window: u64, mut out: Rect) -> i32 = "GetClientRect"
     @target(os: "windows")
     fn under(move at: Point) -> u64 = "WindowFromPoint"
     @target(os: "windows")
@@ -104,18 +72,6 @@ pub shareable extern service WindowOps {
     fn drop_icon(icon: u64) -> i32 = "DestroyIcon"
 }
 
-/// A rectangle of a window, in the application's units.
-@derive(Copy, Eq, Show)
-pub struct Area {
-    pub x: i32 = 0
-    pub y: i32 = 0
-    pub width: i32 = 0
-    pub height: i32 = 0
-}
-
-@derive(Copy, Eq)
-pub enum Command { Minimize, Maximize, Close }
-
 /// The thread of this process's first main window.
 priv fn window_thread() -> Option<u32> needs { WindowSys } {
     if !(std.os.target() is .Windows) { return .None }
@@ -129,40 +85,6 @@ priv fn window_thread() -> Option<u32> needs { WindowSys } {
         if owner == cn.host.win32.Win32.this_process() && WindowOps.visible(window) != 0 && WindowOps.related(window, 4) == 0 { return .Some(thread) }
     }
 }
-/// `v` in the window's pixels, `width` being the whole of it in the application's units.
-priv fn scaled(v: i32, pixels: i32, width: i32) -> i32 { ((v.to_i64() * pixels.to_i64() + width.to_i64() / 2) / width.to_i64()).to_i32() }
-
-/// Replaces the system's caption of `window` (its native handle) with the application's: `drag`
-/// moves the window, `maximize` is its maximize button, both within a window `width` wide. Called on
-/// the window's own thread, again whenever they change.
-pub fn set_frame(window: u64, drag: Area, maximize: Area, width: i32) -> bool needs { WindowSys } {
-    if !(std.os.target() is .Windows) { return false }
-    let client = Rect { left: 0, top: 0, right: 0, bottom: 0 }
-    if width <= 0 || WindowOps.exists(window) == 0 || WindowOps.client(window, mut client) == 0 || client.right == 0 { return false }
-    for (area, from, to) in [(drag, DRAG, DRAG_END), (maximize, BUTTON, BUTTON_END)] {
-        for (name, corner) in [(from, packed(scaled(area.x, client.right, width), scaled(area.y, client.right, width))), (to, packed(scaled(area.x + area.width, client.right, width), scaled(area.y + area.height, client.right, width)))] {
-            // Asked again at every turn: writing costs, reading hardly does.
-            if WindowOps.note(window, name) != corner && WindowOps.set_note(window, name, corner) == 0 { return false }
-        }
-    }
-    if WindowOps.note(window, NEXT) == 0 {
-        // GWLP_WNDPROC.
-        if WindowOps.set_note(window, NEXT, WindowOps.pointer(window, -4)) == 0 { return false }
-        let _ = WindowOps.set_pointer(window, -4, WindowOps.framed().raw())
-        // Its frame changed; nothing else does.
-        let _ = WindowOps.place(window, 0, 0, 0, 0, 0, 0x37)
-    }
-    true
-}
-
-/// What a caption button asks; `Maximize` restores a maximized window.
-pub fn command(window: u64, ask: Command) -> bool needs { WindowSys } {
-    if !(std.os.target() is .Windows) || WindowOps.exists(window) == 0 { return false }
-    WindowOps.post(window, 0x112, match ask { .Minimize => 0xf020, .Maximize => if is_maximized(window) { 0xf120 } else { 0xf030 }, .Close => 0xf060 }, 0) != 0
-}
-
-pub fn is_maximized(window: u64) -> bool needs { WindowSys } { std.os.target() is .Windows && WindowOps.maximized(window) != 0 }
-
 /// Before the first window of a Linux desktop with an X11 display, XWayland included: `ui` prefers
 /// Wayland, where GNOME draws no title bar and a page has no parent window. The process loses
 /// `WAYLAND_DISPLAY`; `std.sys.Env.Snapshot` taken before keeps it for the programs started from it.

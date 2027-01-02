@@ -182,16 +182,18 @@ fn plain_bar(a: App, win: u64, title: str, mut v: ui.View<Msg>) {
     }
 }
 
-/// The caption the application draws: what `start` shows, its part named "gap" moving the window, then
-/// minimize, maximize and close.
+/// The caption the application draws: what `start` shows, its last part moving the window unless a popup is open (a
+/// click there closes it), then minimize, maximize and close.
 priv fn caption(a: App, win: u64, mut v: ui.View<Msg>, start: |mut ui.View<Msg>| -> ()) {
     if !cn.app.platform.desktop.own_caption() { return }
     let t: view cn.theme.Theme = a.cx.theme
     let st = v.style(ui.Style { bg: .Some(t.c.surface_canvas), pad: ui.Insets { left: cn.theme.SPACE_MD, right: 0.0, top: 0.0, bottom: 0.0 } })
     v.row("caption", ui.Box { h: .Fixed(cn.theme.CHROME_H), align: .Center, style: st }) { mut v =>
         start(mut v)
+        if a.win_at(win) is .Some(w) && !a.wins[w].popups.is_empty() {} else { v.window_drag_area() }
         caption_button(t, mut v, "minimize", t.tr("window.controls.minimize").to_owned(), .Minus, .Caption { win, ask: .Minimize })
         caption_button(t, mut v, "maximize", t.tr("window.controls.maximize").to_owned(), if a.maximized.contains(win) { .Copy } else { .Square }, .Caption { win, ask: .Maximize })
+        v.window_maximize_area()
         caption_button(t, mut v, "close", t.tr("window.controls.close").to_owned(), .XMark, .Caption { win, ask: .Close })
     }
 }

@@ -94,7 +94,7 @@ pub struct App {
     /// The windows the system shows maximized: their caption button restores them.
     pub maximized: Vec<u64> = []
     /// What a caption button of a window asks, for the loop to do.
-    pub caption: Option<(u64, cn.host.window.Command)> = .None
+    pub caption: Option<(u64, ui.CaptionCommand)> = .None
     /// The saved servers this window is connected to, besides its own (`Cx.backend`, `Cx.link`).
     pub away: Vec<Away> = []
     /// Start again once everything is closed.
@@ -127,7 +127,7 @@ pub enum Msg {
     /// Opens a page in the system's browser.
     Visit { url: str }
     SelectTab { win: u64, tab: u64 }
-    Caption { win: u64, ask: cn.host.window.Command }
+    Caption { win: u64, ask: ui.CaptionCommand }
     CloseTab { tab: u64 }
     MoveTab { tab: u64, to: u64 }
     /// Puts a tab in another window, or in a new one, `win` being 0, which opens at `stands`.
