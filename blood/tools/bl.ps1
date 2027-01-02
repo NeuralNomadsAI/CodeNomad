@@ -17,6 +17,7 @@ if (!$env:CN_LANDING) { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' }
 function Keep { try { [int][IO.File]::ReadAllText('R:\cn-blood\keep-free.txt') } catch { 16 } }
 
 . "$PSScriptRoot\quiet.ps1"
+. "$PSScriptRoot\unseen.ps1"
 
 # One start at a time, so that each sees the memory the previous one took. A landing does not queue.
 $admit = [Threading.Mutex]::new($false, 'Local\cn-blood-admit')
@@ -32,9 +33,7 @@ if (!$env:CN_LANDING) {
     )) { Start-Sleep 2 }
 }
 while (Quiet-Owner) { Start-Sleep 1 }
-$info = [Diagnostics.ProcessStartInfo]::new('blood'); $info.UseShellExecute = $false; $info.WorkingDirectory = $root
-$args | ForEach-Object { $info.ArgumentList.Add([string]$_) }
-$run = [Diagnostics.Process]::Start($info)
+$run = Start-Unseen (Get-Command blood -CommandType Application | Select-Object -First 1).Source $args $root
 if (!$env:CN_LANDING) { [void]$run.WaitForExit(700); $admit.ReleaseMutex() }
 
 # A normal check stays under 3 GB. A runaway one starves every other task.
