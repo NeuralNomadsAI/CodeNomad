@@ -87,15 +87,16 @@ fn still(key: str, stamp: u64, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> 
     }
 }
 
-/// Draws the window again with nothing kept, and says where the two pictures differ.
-fn compare(win: u64, a: App, v: ui.View<Msg>) -> Option<str> {
+/// Draws the window again with nothing kept, and says where the two pictures differ. `hovered` is the control under the
+/// pointer, which a view begun again forgets.
+fn compare(win: u64, a: App, v: ui.View<Msg>, hovered: ui.Id) -> Option<str> {
     // While `ui` looks for the answer to an input, the picture is not whole.
     if v.is_probe || v.request is .Some(_) || v.drag_request is .Some(_) || v.input_request is .Some(_) || v.request_consumed || v.reply is .Some(_) { return .None }
     // A copy knows the widths of the texts already measured.
     let w = v.clone()
     w.reset_memo()
     w.begin()
-    picture(win, a, mut w)
+    picture(win, a, mut w, hovered)
     if difference(v.decl, w.decl) is .Some(what) { return .Some(what) }
     if v.msgs.len() != w.msgs.len() { return .Some("how many messages wait behind the controls") }
     .None

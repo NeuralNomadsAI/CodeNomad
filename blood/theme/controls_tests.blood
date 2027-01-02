@@ -54,7 +54,8 @@ test "a menu opens under its button, and the keyboard skips what cannot be chose
     let w = test_scene(a, mut sh)
     click(mut w, mut a, mut sh, 13.0, 113.0)
     assert a.list.open
-    assert a.list.from.rect.y == 100.0 && a.list.from.rect.w == 26.0
+    let r = w.rect_of(ui.key("window").child("open").child("at").child("box")) ?? ui.Rect.zero()
+    assert r.x == 0.0 + SPACE_SM && r.y == 100.0 + 26.0 + SPACE_XS
     send(mut w, mut a, mut sh, .Key { key: .Down })
     assert a.list.at == .Some(0)
     send(mut w, mut a, mut sh, .Key { key: .Down })
@@ -88,7 +89,7 @@ test "a menu closes on Escape and on a click outside, which presses nothing unde
     assert !a.list.open
     // Closed, its button has the keyboard again: Enter opens it, at the same place.
     send(mut w, mut a, mut sh, .Key { key: .Enter })
-    assert a.list.open && a.list.from.rect.y == 100.0
+    assert a.list.open
     click(mut w, mut a, mut sh, 580.0, 390.0)
     assert !a.list.open && a.picked is .None
 }

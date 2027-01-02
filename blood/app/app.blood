@@ -4,7 +4,7 @@ namespace cn.app
 pub const TITLE: str = "CodeNomad"
 pub const COMPACT_W: f32 = 640.0
 
-pub struct Popup { tab: u64, area: Area, name: str, place: Place, rect: Option<ui.Rect> = .None }
+pub struct Popup { tab: u64, area: Area, name: str, place: Place }
 
 pub struct Win {
     pub id: u64
@@ -26,7 +26,6 @@ pub struct Win {
     pub placed: u64 = 0
     filled: bool = false
     pub popups: Vec<Popup> = []
-    pub hint: cn.theme.Hint = cn.theme.Hint {}
     strip: cn.theme.TabsState = cn.theme.TabsState {}
     panel_strip: cn.theme.TabsState = cn.theme.TabsState {}
     pub palette: Option<Palette> = .None
@@ -67,8 +66,7 @@ pub struct App {
     pub next: u64 = 1
     /// Work the loop hands to the workers.
     pub work: Vec<Work> = []
-    /// The ring around what the keyboard is on, for each window that shows one.
-    rings: Vec<(u64, cn.theme.FocusRing)> = []
+
     /// Lasting jobs to end.
     pub left: Vec<Left> = []
     /// Text the loop puts on the clipboard.
@@ -474,7 +472,7 @@ fn Place.anchor(p: Place) -> Option<ui.Id> {
     }
 }
 
-/// Reads what a window just drew: the anchors of its popups and what the pointer is over. Says whether it must be drawn again.
+/// Reads what a window just drew. Says whether it must be drawn again.
 pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let moved = a.follow(win, scene)
     if moved { a.seen += 1 }
@@ -482,18 +480,8 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
 }
 
 priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
-    let moved = a.follow_focus(win, scene)
+    let moved = false
     let .Some(w) = a.win_at(win) else { return moved }
-    for i in 0..a.wins[w].popups.len() {
-        if a.wins[w].popups[i].place.anchor() is .Some(id) {
-            let now = scene.rect_of(id)
-            if now is .Some(_) && now != a.wins[w].popups[i].rect {
-                a.wins[w].popups[i].rect = now
-                moved = true
-            }
-        }
-    }
-    if a.wins[w].hint.follow(scene) { moved = true }
     let open = a.tabs_in(win)
     let chosen: Option<u64> = if a.wins[w].tab == 0 { .Some(open.len()) } else { open.find_index { t => t == a.wins[w].tab } }
     if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
@@ -518,21 +506,6 @@ priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         if panel == .Files && a.tabs[i].files.scrolled(a.cx, scene.scroll_of(files.child(if a.tabs[i].files.finds() { "hits" } else { "list" })), all.h) { moved = true }
     }
     moved
-}
-
-priv fn App.follow_focus(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
-    // The prompt colours its own border.
-    let own = a.win_at(win) is .Some(w) && a.tab_at(a.wins[w].tab) is .Some(i) && a.tabs[i].composer.field.focused
-    let at = a.rings.find_index { r => r.0 == win }
-    let ring = if at is .Some(k) { a.rings[k].1 } else { cn.theme.FocusRing {} }
-    if !ring.follow(scene, own) { return false }
-    if at is .Some(k) { a.rings[k] = (win, ring) } else { a.rings.push((win, ring)) }
-    true
-}
-
-fn App.ring(a: App, win: u64) -> cn.theme.FocusRing {
-    let k = a.rings.find_index { r => r.0 == win } ?? return cn.theme.FocusRing {}
-    a.rings[k].1
 }
 
 /// The tab and the id of the panel extension a window shows.

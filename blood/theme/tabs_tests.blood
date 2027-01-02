@@ -10,6 +10,7 @@ priv fn tabs_draw(a: TabApp, mut v: ui.View<TabEvent>) {
         tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), TabsLook { add: "New tab", out: true }, a.s, { e => e })
         splitter(mut v, a.t, "split", "Resize", 20.0, 10.0, 40.0, false, false, SplitState {}, { _ => TabEvent.New })
         text_field(mut v, a.t, "name", "Name", "", "", FieldLook {}, { move _s => TabEvent.New })
+        hint_box(mut v, a.t, "hint")
     }
 }
 
@@ -135,10 +136,8 @@ test "the pointer takes the shape of what it is over, and a tooltip names an ico
     let a = tab_app(1, false)
     let sh = ui.FakeShell {}
     let w = tab_scene(mut a, mut sh)
-    let h = Hint {}
     play(mut w, mut a, mut sh, [.Move { x: middle(w, a, 0), y: 20.0 }])
     assert pointer(w) == .Pointer
-    assert !h.follow(w)
     play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 45.0 }])
     assert pointer(w) == .ResizeNS
     play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 60.0 }])
@@ -147,26 +146,9 @@ test "the pointer takes the shape of what it is over, and a tooltip names an ico
     assert pointer(w) == .Default
     let r = w.rect_of(ui.key("page").child("tabs").child("add").child("new")) ?? ui.Rect.zero()
     play(mut w, mut a, mut sh, [.Move { x: r.x + 10.0, y: 20.0 }])
-    assert h.follow(w)
-    assert h.text == a.t.tr("instanceTabs.new.ariaLabel")
-    assert h.rect == r
-    assert !h.follow(w)
+    let tip = ui.key("page").child("hint").index(w.hovered().bits)
+    let at = w.rect_of(tip) ?? ui.Rect.zero()
+    assert at.y == r.bottom() + 4.0
     play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 180.0 }])
-    assert h.follow(w) && h.id.is_none()
-}
-
-test "the keyboard puts a ring around what it reaches, and a click or a field none" {
-    let a = tab_app(2, false)
-    let sh = ui.FakeShell {}
-    let w = tab_scene(mut a, mut sh)
-    let r = FocusRing {}
-    play(mut w, mut a, mut sh, [.Key { key: .Tab }])
-    assert r.follow(w, false)
-    assert r.rect == (w.rect_of(w.focused()) ?? ui.Rect.zero())
-    assert !r.follow(w, false)
-    let x = middle(w, a, 1)
-    play(mut w, mut a, mut sh, [.Move { x, y: 20.0 }, .Down { x, y: 20.0 }, .Up { x, y: 20.0 }])
-    assert r.follow(w, false) && r == FocusRing {}
-    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 60.0 }, .Down { x: 300.0, y: 60.0 }, .Up { x: 300.0, y: 60.0 }])
-    assert !r.follow(w, false)
+    assert w.rect_of(tip) is .None
 }

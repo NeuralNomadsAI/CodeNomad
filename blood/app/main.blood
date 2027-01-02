@@ -242,7 +242,7 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
             cn.app.picture(id, a, mut v)
             let from = std.perf.now_ns()
             if a.twice && from >= due {
-                if cn.app.compare(id, a, v) is .Some(old) {
+                if cn.app.compare(id, a, v, v.hovered()) is .Some(old) {
                     std.sys.Stdio.eprintln("An old picture: $old")
                     cn.app.same_picture(false)
                 }

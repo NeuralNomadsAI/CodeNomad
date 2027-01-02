@@ -4,78 +4,65 @@ namespace cn.theme
 /// The width of a dialog that would like `want`: less when the window is narrower, its margins kept.
 pub fn dialog_width<Msg>(mut v: ui.View<Msg>, want: f32) -> f32 { std.f32.min(want, v.width() - 2.0 * SPACE_XL) }
 
-/// The control that opened something, and its place in the window.
+/// The control that opened something.
 @derive(Copy, Eq)
-pub struct Anchor { rect: ui.Rect = ui.Rect.zero(), id: ui.Id = ui.Id.none() }
+pub struct Anchor { id: ui.Id = ui.Id.none() }
 
-/// A box floating next to `anchor`, the control that opened it, on the side with room. Clicking outside or pressing
-/// Escape sends `close`. `width` 0 takes the width of the content.
+/// A box floating next to `anchor`, the control that opened it, on the side with room, and in the middle without
+/// one. Clicking outside or pressing Escape sends `close`. `width` 0 takes the width of the content.
 ///
-/// Draw it last in the window's root stack, never inside the control: a scroll area would cut it.
+/// Draw it last in the window's root stack, after the control it stands by.
 pub fn popup<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, anchor: Anchor, width: f32, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    float_box(mut v, t, key, name, anchor, width, .Below, move close, body)
+}
+
+priv fn float_box<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, anchor: Anchor, width: f32, at: ui.Beside, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
     let vp = v.vp()
-    let from = if anchor.rect.w > 0.0 { anchor.rect } else { ui.Rect.new((vp.w - width) * 0.5, vp.h * 0.25, width, 0.0) }
-    let below = vp.h - from.bottom()
-    let above = below < 260.0 && from.y > below
-    let wide = if width > 0.0 { width } else { POPUP_MAX_W }
-    let end = from.x + wide > vp.w - SPACE_SM && from.right() > vp.w * 0.5
-    // Places are measured from the left, whatever the language; the content takes its direction back below.
-    let layer = v.style(ui.Style { overlay: true, direction: .LeftToRight })
+    let layer = v.style(ui.Style { overlay: true })
     v.stack(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
         v.key(.Escape, ui.Mods {}, close.clone())
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(move close)
         v.decorative()
-        let shift = v.style(ui.Style { pad: ui.Insets {
-            left: if end { 0.0 } else { std.f32.max(std.f32.min(from.x, vp.w - wide - SPACE_SM), SPACE_SM) }
-            right: if end { std.f32.max(vp.w - from.right(), SPACE_SM) } else { 0.0 }
-            top: if above { 0.0 } else { from.bottom() + SPACE_XS }
-            bottom: if above { vp.h - from.y + SPACE_XS } else { 0.0 }
-        } })
-        v.col("at", ui.Box { style: shift, w: .Fill, h: .Fill, justify: if above { .End } else { .Start } }) { mut v =>
-            v.row("side", ui.Box { justify: if end { .End } else { .Start } }) { mut v =>
-                let st = v.style(ui.Style {
-                    overlay: true
-                    direction: if t.rtl() { .RightToLeft } else { .LeftToRight }
-                    bg: .Some(t.c.surface_overlay)
-                    border_w: 1.0
-                    border: .Some(t.c.border_base)
-                    shadow_blur: 24.0
-                    shadow_dy: 8.0
-                    shadow_alpha: 0.32
-                    clip_children: true
-                })
-                let w: ui.Sizing = if width > 0.0 { .Fixed { pt: width } } else { .Hug }
-                v.col("box", ui.Box { style: st, w, max_w: wide, max_h: std.f32.max(if above { from.y } else { below }, 120.0) - 2.0 * SPACE_SM }) { mut v =>
-                    v.describe_label(name)
-                    body(mut v)
-                }
+        v.col("at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let st = v.style(ui.Style {
+                beside: anchor.id
+                beside_at: at
+                overlay: true
+                direction: if t.rtl() { .RightToLeft } else { .LeftToRight }
+                bg: .Some(t.c.surface_overlay)
+                border_w: 1.0
+                border: .Some(t.c.border_base)
+                shadow_blur: 24.0
+                shadow_dy: 8.0
+                shadow_alpha: 0.32
+                clip_children: true
+            })
+            let w: ui.Sizing = if width > 0.0 { .Fixed { pt: width } } else { .Hug }
+            v.col("box", ui.Box { style: st, w, max_w: if width > 0.0 { width } else { POPUP_MAX_W }, max_h: vp.h - 2.0 * SPACE_SM }) { mut v =>
+                v.describe_label(name)
+                body(mut v)
             }
         }
     }
 }
-
 const POPUP_MAX_W: f32 = 360.0
 
-/// A button of any look that opens a popup: `open` is given its place, for `popup`. `body` draws what it shows.
+/// A button of any look that opens a popup: `open` is given the anchor, for `popup`. `body` draws what it shows.
 pub fn trigger<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, box: ui.Box, name: str, is_open: bool, open: |Anchor| -> Msg, body: |mut ui.View<Msg>| -> ()) {
     v.stack(key, box) { mut v =>
         let id = v.scope_id()
-        // A screen reader presses it without telling where it is: the popup then opens in the middle.
         pressable(mut v, name, if is_open { ui.EXPANDED } else { 0 }, open(Anchor { id }))
-        // A click carries no place; a drag that ends on the control does.
-        v.on_drag { e => if e.kind == .End && e.rect.contains(e.x, e.y) { .Some(open(Anchor { rect: e.rect, id })) } else { .None } }
         body(mut v)
     }
     let id = v.scope_id().child(key)
     v.on_input_masked(ui.InputMask.of(.Key)) { move e =>
         match e.kind {
-            .Key { key, repeat } if !is_open && !repeat && (key == .Enter || key == .Space || key == .Down) => .Send(open(Anchor { rect: e.rect, id }))
+            .Key { key, repeat } if !is_open && !repeat && key == .Down => .Send(open(Anchor { id }))
             _ => .Pass
         }
     }
 }
-
 // ---------------------------------------------------------------- lists that open: menus and selects
 
 /// What a menu or a select asks for. Hand it to `ListState.apply`.
@@ -274,5 +261,5 @@ priv fn select_face<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, hint: str, l
 /// The open list of a `select`, as wide as it, or nothing. Draw it last in the window's root stack.
 pub fn select_list<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, items: [MenuItem], s: ListState, send: |ListEvent| -> Msg) {
     if !s.open { return }
-    popup(mut v, t, key, name, s.from, std.f32.max(s.from.rect.w, 200.0), send(.Close)) { mut v => menu_lines(mut v, t, items, s.at, send) }
+    float_box(mut v, t, key, name, s.from, 0.0, .Wide, send(.Close)) { mut v => v.col("list", ui.Box { w: .Fill, min_w: 200.0 }) { mut v => menu_lines(mut v, t, items, s.at, send) } }
 }

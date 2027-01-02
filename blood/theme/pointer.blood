@@ -1,5 +1,5 @@
-/// What follows the pointer and the keyboard in a window: the pointer's shape, the tooltip and the focus ring. The window reads both from what it just drew, so a
-/// scroll area cuts neither, and controls need no message of their own.
+/// What follows the pointer and the keyboard in a window: the pointer's shape, the tooltip and the focus ring.
+/// `ui` places the last two outside any scroll area, and controls need no message of their own.
 namespace cn.theme
 
 /// The pointer's shape over the control under it, or over the one being dragged.
@@ -21,96 +21,43 @@ pub fn tip<Msg>(mut v: ui.View<Msg>, t: Theme, text: str) {
     v.decorative()
 }
 
-/// The tooltip of a window.
-@derive(Eq)
-pub struct Hint { id: ui.Id = ui.Id.none(), rect: ui.Rect = ui.Rect.zero(), text: str = "" }
-
-/// Call it after each frame. True when the window must be drawn again.
-pub fn Hint.follow<Msg>(mut h: Hint, scene: ui.Scene<Msg>) -> bool {
-    let id = scene.hovered()
-    let decl: view ui.engine.Decl = scene.slab.v.decl
-    if !id.is_none() && scene.pressed().is_none() && scene.drag_id().is_none() && scene.rect_of(id) is .Some(rect) && decl.find(id.child("tip")) is .Some(node) {
-        let from = decl.text_at[node.to_u64()].to_u64()
-        let text = str.from_utf8(decl.bytes[from..from + decl.text_len[node.to_u64()].to_u64()].to_vec()) ?? ""
-        if h.id == id && h.rect == rect && h.text == text { return false }
-        h = Hint { id, rect, text: text.clone() }
-        return true
-    }
-    if h.id.is_none() { return false }
-    h = Hint {}
-    true
-}
-
 const HINT_W: f32 = 280.0
 
-/// Draws the tooltip, under its control or over it, whole in the window. Draw it last in the window's root stack.
-pub fn hint_box<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, h: Hint) {
-    if h.id.is_none() { return }
-    let vp = v.vp()
-    let above = vp.h - h.rect.bottom() < 48.0
-    let middle = h.rect.x + h.rect.w * 0.5
-    // Centred on its control, or against the side of the window it would cross.
-    let (left, justify): (f32, ui.Justify) = if middle < HINT_W * 0.5 + SPACE_XS { (SPACE_XS, .Start) } else if middle > vp.w - HINT_W * 0.5 - SPACE_XS { (vp.w - HINT_W - SPACE_XS, .End) } else { (middle - HINT_W * 0.5, .Center) }
-    let layer = v.style(ui.Style { overlay: true, blocks_input: false, direction: .LeftToRight, pad: ui.Insets {
-        left
-        right: 0.0
-        top: if above { 0.0 } else { h.rect.bottom() + SPACE_XS }
-        bottom: if above { vp.h - h.rect.y + SPACE_XS } else { 0.0 }
-    } })
-    v.col(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h }, justify: if above { .End } else { .Start } }) { mut v =>
+/// Draws the tooltip of the control under the pointer, under it or over it. Draw it last in the window's root stack.
+/// `hovered` is that control, for a view that does not know the pointer's place: one drawn only to be compared.
+pub fn hint_box<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, hovered: ui.Id = ui.Id.none()) {
+    let id = if hovered.is_none() { v.hovered() } else { hovered }
+    if id.is_none() { return }
+    let text = v.text_of(id.child("tip")) ?? return
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col(key, ui.Box { style: layer, w: .Fixed { pt: v.width() }, h: .Fixed { pt: v.height() } }) { mut v =>
         v.decorative()
-        v.row_ix(h.id.bits, ui.Box { w: .Fixed { pt: HINT_W }, justify }) { mut v =>
-            let st = v.style(ui.Style {
-                overlay: true
-                blocks_input: false
-                direction: if t.rtl() { .RightToLeft } else { .LeftToRight }
-                bg: .Some(t.c.surface_overlay)
-                border_w: 1.0
-                border: .Some(t.c.border_base)
-                pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
-                shadow_blur: 12.0
-                shadow_dy: 4.0
-                shadow_alpha: 0.24
-                fade_enter: true
-                // The opacity climbs slowly and only its end is shown: this is the wait before the tooltip.
-                opacity_window: ui.OpacityWindow { start: 0.97, end: 1.0 }
-                transition: .Curve(motion.SETTLE.enter)
-                group_opacity: true
-            })
-            v.row("box", ui.Box { style: st, w: .Hug, max_w: HINT_W }) { mut v => label(mut v, "text", h.text, .Small, t.c.text_primary) }
-        }
+        let st = v.style(ui.Style {
+            beside: id
+            beside_at: .Centered
+            overlay: true
+            blocks_input: false
+            // Gone while its control is held or dragged.
+            inherit_hover: true
+            pressed_opacity: .Some(0.0)
+            direction: if t.rtl() { .RightToLeft } else { .LeftToRight }
+            bg: .Some(t.c.surface_overlay)
+            border_w: 1.0
+            border: .Some(t.c.border_base)
+            pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+            shadow_blur: 12.0
+            shadow_dy: 4.0
+            shadow_alpha: 0.24
+            fade_enter: true
+            // The opacity climbs slowly and only its end is shown: this is the wait before the tooltip.
+            opacity_window: ui.OpacityWindow { start: 0.97, end: 1.0 }
+            transition: .Curve(motion.SETTLE.enter)
+            group_opacity: true
+        })
+        // One node per control, so that each one waits.
+        v.row_ix(id.bits, ui.Box { style: st, w: .Hug, max_w: HINT_W }) { mut v => label(mut v, "text", text, .Small, t.c.text_primary) }
     }
 }
 
-/// The ring around the control the keyboard is on. `ui` draws one only for shapes that ask for it, and a scroll area
-/// cuts that one.
-@derive(Copy, Eq)
-pub struct FocusRing { rect: ui.Rect = ui.Rect.zero(), radius: f32 = 0.0 }
-
-const RING: f32 = 2.0
-
-/// Call it after each frame. `own` says that the control shows the keyboard itself, as `ui`'s fields do. True when
-/// the window must be drawn again.
-pub fn FocusRing.follow<Msg>(mut r: FocusRing, scene: ui.Scene<Msg>, own: bool) -> bool {
-    let now = FocusRing {}
-    let id = scene.focused()
-    if !own && scene.focus_visible() && scene.field_route(id) is .None && scene.rect_of(id) is .Some(rect) && scene.slab.v.decl.find(id) is .Some(node) {
-        let i = node.to_u64()
-        now = FocusRing { rect: ui.engine.clip_to(scene.slab.shown.clip[i], rect), radius: scene.slab.shown.style[i].radius }
-    }
-    if now == r { return false }
-    r = now
-    true
-}
-
-/// Draws the ring. Draw it over everything in the window's root stack.
-pub fn focus_ring<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, r: FocusRing) {
-    if !(r.rect.w > 0.0 && r.rect.h > 0.0) { return }
-    let vp = v.vp()
-    let layer = v.style(ui.Style { overlay: true, blocks_input: false, direction: .LeftToRight, pad: ui.Insets { left: r.rect.x, top: r.rect.y, right: 0.0, bottom: 0.0 } })
-    let edge = v.style(ui.Style { overlay: true, blocks_input: false, border_w: RING, border: .Some(t.c.focus_ring), radius: r.radius })
-    v.col(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
-        v.decorative()
-        v.rect("ring", ui.Box { style: edge, w: .Fixed { pt: r.rect.w }, h: .Fixed { pt: r.rect.h } })
-    }
-}
+/// The ring around the control the keyboard is on, for the style of a window's root.
+pub fn Theme.ring(t: Theme) -> ui.Ring { ui.Ring { color: t.c.focus_ring } }

@@ -214,7 +214,14 @@ fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
             r.send(.PaletteQuery { win, text: "sess" })
         }
         "plain" => ()
-        "tab" => r.send(.ShellPopup { win, name: "tab", at: ui.key("window").child("frame").child("bar").child("tabs").child("tab").index(tab) })
+        "tab" => r.send(.Strip { win, e: .Menu { at: 0 } })
+        "peek" => {
+            let marks = cn.app.testing.at(.Timeline).child("rail").child("marks")
+            let first: u64 = 0
+            while first < 10_000 && !r.shows(marks.index(first).child("mark")) { first += 1 }
+            r.tell(tab, .Timeline { msg: .Hover { at: first + 3, id: marks.index(first + 3).child("mark") } })
+            r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
+        }
         "filter" => r.click(cn.app.testing.at(.Sidebar).child("head").child("filter"))
         "sessions" => r.send(.TogglePanel { win, side: .Left })
         "actions" => r.click(ui.key("window").child("frame").child("bar").child("tools").child("more"))

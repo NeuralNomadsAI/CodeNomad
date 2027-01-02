@@ -15,20 +15,19 @@ priv fn direct_dock(a: App, mut v: ui.View<Msg>) {
 
 pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
     picture(win, a, mut v)
-    if a.twice && compare(win, a, v) is .Some(old) {
+    if a.twice && compare(win, a, v, v.hovered()) is .Some(old) {
         dbg(old)
         same_picture(false)
     }
 }
 
-fn picture(win: u64, a: App, mut v: ui.View<Msg>) {
+fn picture(win: u64, a: App, mut v: ui.View<Msg>, hovered: ui.Id = ui.Id.none()) {
     if win == cn.app.direct.WINDOW {
-        v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } }) }) { mut v =>
+        v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }, ring: .Some(a.cx.theme.ring()) }) }) { mut v =>
             v.col("frame", ui.Box.fill()) { mut v =>
                 plain_bar(a, win, a.cx.theme.tr("direct.title").to_owned(), mut v)
                 draw_area(a, 0, .Direct, mut v)
             }
-            cn.theme.focus_ring(mut v, a.cx.theme, "focus", a.ring(win))
         }
         return
     }
@@ -45,7 +44,9 @@ fn picture(win: u64, a: App, mut v: ui.View<Msg>) {
     // `ui` composes above the preview's native view: the window is painted around a page shown, never behind it.
     let hole = !start && a.shows_page(w)
     let ground = v.style(ui.Style { bg: .Some(c.surface_canvas) })
-    let base = v.style(ui.Style { bg: if hole { .None } else { .Some(c.surface_canvas) }, direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } })
+    // The prompt colours its own border.
+    let typing = a.tab_at(w.tab) is .Some(i) && a.tabs[i].composer.field.focused
+    let base = v.style(ui.Style { bg: if hole { .None } else { .Some(c.surface_canvas) }, direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }, ring: if typing { .None } else { .Some(a.cx.theme.ring()) } })
     v.stack("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("frame", ui.Box.fill()) { mut v =>
             if w.settings {
@@ -107,8 +108,7 @@ fn picture(win: u64, a: App, mut v: ui.View<Msg>) {
         v.scope("toasts", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.toasts(a.own.notifications, a.cx, mut v) }
         for i in 0..w.popups.len() { popup(a, w, i, mut v) }
         if w.palette is .Some(p) { draw_palette(a, w, p, mut v) }
-        cn.theme.focus_ring(mut v, a.cx.theme, "focus", a.ring(win))
-        cn.theme.hint_box(mut v, a.cx.theme, "hint", w.hint)
+        cn.theme.hint_box(mut v, a.cx.theme, "hint", hovered)
     }
     // A floating panel or a preview leaves the window usable.
     if w.float is .None && w.palette is .None && !w.popups.any({ p => p.place is .At { .. } || p.place is .Dialog || p.place is .Alert }) { still("keys", a.keys_stamp(w), mut v) { mut v => shortcuts(a, w, mut v) } }
@@ -215,7 +215,8 @@ priv fn right(a: App, w: Win, width: ui.Sizing, mut v: ui.View<Msg>) {
     }
 }
 
-/// A popup opens on the side of its anchor that has more room, so its size need not be known.
+/// A dialog stands in the middle, a floating panel in its corner, and any other popup beside its anchor: `ui` places
+/// it on the side with room, and in the middle without one.
 priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
     let p: view Popup = w.popups[i]
     let c = a.cx.theme.c
@@ -224,28 +225,11 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
     let dialog = alert || p.place is .Dialog
     let float = p.place is .Float
     let hover = p.place is .Hover
-    // Its anchor is measured after the draw that follows its opening.
-    if !dialog && !float && p.rect is .None { return }
-    let r = p.rect ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-    let up = !float && r.y + r.h / 2.0 > vp.h / 2.0
-    let end = float || r.x + r.w / 2.0 > vp.w / 2.0
+    // A preview is worth nothing away from what it previews.
+    if hover && p.place.anchor() is .Some(at) && v.text_of(at) is .None { return }
     let pad = if dialog { ui.Insets.all(24.0) } else if float {
         ui.Insets { left: 8.0, right: 8.0, top: bar_h(a.cx.theme) + 8.0, bottom: 8.0 }
-    } else if hover {
-        ui.Insets {
-            left: if end { 8.0 } else { r.x + r.w + 4.0 }
-            right: if end { vp.w - r.x + 4.0 } else { 8.0 }
-            top: if up { 8.0 } else { r.y }
-            bottom: if up { vp.h - r.y - r.h } else { 8.0 }
-        }
-    } else {
-        ui.Insets {
-            left: if end { 8.0 } else { r.x }
-            right: if end { vp.w - r.x - r.w } else { 8.0 }
-            top: if up { 8.0 } else { r.y + r.h }
-            bottom: if up { vp.h - r.y } else { 8.0 }
-        }
-    }
+    } else { ui.Insets.all(8.0) }
     // A hover preview and a floating panel leave what is under them usable.
     let modal = !float && !hover
     let over = v.style(ui.Style { overlay: true, blocks_input: modal, bg: if dialog { .Some(c.scrim) } else { .None }, direction: .LeftToRight })
@@ -262,12 +246,13 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
         v.col("place", ui.Box {
             h: .Fill
             pad
-            align: if dialog { .Center } else if end { .End } else { .Start }
-            justify: if dialog { .Center } else if up { .End } else { .Start }
+            align: if float { .End } else { .Center }
+            justify: if float { .Start } else { .Center }
             style: through
         }) { mut v =>
             let panel = v.style(ui.Style {
                 overlay: true, blocks_input: true, bg: .Some(c.surface_overlay), border_w: 1.0, border: .Some(c.border_base), clip_children: true
+                beside: p.place.anchor() ?? ui.Id.none(), beside_at: if hover { .Aside } else { .Below }
                 shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24
                 direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }
             })

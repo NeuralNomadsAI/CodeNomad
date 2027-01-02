@@ -62,13 +62,13 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A sound level | `level_meter(level)` |
 | Where the view is, in what scrolls itself (a `richtext.Doc`) | `scroll_bar(scrolled, held, { move ev => ... })`: `Scrolled.drag` says where the pointer wants the view |
 
-In an area of the application, open popups through its frame and draw only their content here: `menu_lines` for a menu or a list. Elsewhere, what floats is drawn last in a stack that fills the window, never beside its button, or a scroll area would cut it. The state of a menu or a select is one `ListState` the caller keeps:
+In an area of the application, open popups through its frame and draw only their content here: `menu_lines` for a menu or a list. Elsewhere, what floats is drawn last in the window's root stack: `ui` puts it beside its button, on the side with room, and no scroll area cuts it. The state of a menu or a select is one `ListState` the caller keeps:
 
 ```
 .Menu { e } => { if s.menu.apply(e, mut cmds) is .Some(i) { ... } }
 ```
 
-Icon buttons show their name as a tooltip; `tip(mut v, t, text)`, called inside any other control, gives it one. The window draws it with `hint_box` and asks `pointer(scene)` for the pointer's shape. It also draws `focus_ring` around what the keyboard is on, so a control needs nothing to show it. The application's frame does all three.
+Icon buttons show their name as a tooltip; `tip(mut v, t, text)`, called inside any other control, gives it one. The window draws it with `hint_box` and asks `pointer(scene)` for the pointer's shape. Its root style takes `ring: .Some(t.ring())`, the ring around what the keyboard is on, so a control needs nothing to show it. The application's frame does all three.
 
 After a change here, test `app` too: its tests find controls by their ids.
 

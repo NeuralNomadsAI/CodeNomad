@@ -27,7 +27,6 @@ struct Gallery {
     names: Vec<str> = ["codenomad", "A project whose name is far too long for its tab", "Server", "Home"]
     size: f32 = 200.0
     split: cn.theme.SplitState = cn.theme.SplitState {}
-    hint: cn.theme.Hint = cn.theme.Hint {}
 }
 
 enum Msg { Nothing, Menu { e: cn.theme.ListEvent }, Select { e: cn.theme.ListEvent }, Flip, Tab { i: u64 }, Query { s: str }, Strip { e: cn.theme.TabEvent }, Split { e: cn.theme.SplitEvent } }
@@ -52,7 +51,6 @@ fn run(mut g: Gallery, steps: str) -> u8 needs { ui.WindowHost } {
     ) {
         if r.take_slot(0) is .Some(slot) {
             let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
-            let _ = g.hint.follow(slot.session.scene)
             let _ = g.strip.follow(slot.session.scene, ui.key("window").child("page").child("tabs"), .Some(g.tab), g.t.rtl())
             r.restore_slot(0, move slot)
         }
@@ -117,7 +115,7 @@ fn update(mut g: Gallery, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 fn draw(g: Gallery, mut v: ui.View<Msg>) {
     let t = g.t
-    let all = v.style(ui.Style { direction: if t.rtl() { .RightToLeft } else { .LeftToRight } })
+    let all = v.style(ui.Style { direction: if t.rtl() { .RightToLeft } else { .LeftToRight }, ring: .Some(t.ring()) })
     v.stack("window", ui.Box { style: all, w: .Fill, h: .Fill }) { mut v =>
         let page = v.style(ui.Style { bg: .Some(t.c.surface_canvas), pad: ui.Insets.all(cn.theme.SPACE_LG) })
         v.col("page", ui.Box { style: page, w: .Fill, h: .Fill, gap: cn.theme.SPACE_LG }) { mut v =>
@@ -133,7 +131,7 @@ fn draw(g: Gallery, mut v: ui.View<Msg>) {
         }
         cn.theme.menu(mut v, t, "menu-open", "Actions", actions(), g.menu, { e => Msg.Menu { e } })
         cn.theme.select_list(mut v, t, "select-open", "Effort", options(g.chosen), g.select, { e => Msg.Select { e } })
-        cn.theme.hint_box(mut v, t, "hint", g.hint)
+        cn.theme.hint_box(mut v, t, "hint")
         if g.page == "dialog" {
             // The application's frame dims the page and centres the panel; the gallery stands in for it.
             let over = v.style(ui.Style { overlay: true, bg: .Some(t.c.scrim) })
