@@ -87,20 +87,63 @@ pub enum Job {
 }
 
 priv fn remote(b: Option<cn.client.Backend>) -> bool {
-    b is .Some(x) && (x.relay is .Some(_) || cn.client.loopback_origin(x.base) is .None)
+    b is .Some(x) && (x.pinned || x.relay is .Some(_) || cn.client.loopback_origin(x.base) is .None)
 }
 
-priv fn State.release(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
-    let grant = std.mem.replace(mut s.pages[i].grant, Grant {})
+priv fn give_back(grant: Grant, mut fx: cn.app.Fx<Msg, Job>) {
+    if !grant.bridge.is_empty() { fx.leave(grant.bridge) }
     if !grant.key.is_empty() { fx.run(.Delete { key: grant.key.clone() }) }
 }
 
-priv fn State.request(mut s: State, i: u64, address: str, host_page: bool, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn State.release(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    give_back(std.mem.replace(mut s.pages[i].grant, Grant {}), mut fx)
+}
+
+/// The job of a bridge is the one which asked for its preview: a lasting one.
+priv fn bridge_key(request: u64) -> str { "pinned:$request" }
+
+/// Asks the server for a preview, for which a pinned server takes a bridge of this device.
+priv fn ask(b: Option<cn.client.Backend>, request: u64, session: str, url: str, host_page: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let job = Job.Create { request, session: session.clone(), url: url.clone(), host_page }
+    if b is .Some(x) && x.pinned && x.relay is .None { fx.follow(bridge_key(request), job) } else { fx.run(job) }
+}
+
+priv fn State.leave_sidecar(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let old = std.mem.replace(mut s.sidecar, .None)
+    if old is .Some(c) { give_back(c.grant.clone(), mut fx) }
+}
+
+priv fn State.show_sidecar(mut s: State, car: cn.client.sidecars.SideCar, b: cn.client.Backend, mut fx: cn.app.Fx<Msg, Job>) {
+    s.quiet()
+    s.leave_sidecar(mut fx)
+    let view = SideCarView.new(car, b.base)
+    if b.pinned || b.relay is .Some(_) {
+        view.isolated = true
+        view.url = ""
+        s.sidecar = .Some(move view)
+        s.ask_sidecar(b, mut fx)
+    } else {
+        s.sidecar = .Some(move view)
+    }
+}
+
+priv fn State.ask_sidecar(mut s: State, b: cn.client.Backend, mut fx: cn.app.Fx<Msg, Job>) {
+    let old = std.mem.replace(mut s.sidecar, .None)
+    let .Some(c) = old else { return }
+    let view = c.clone()
+    s.requests += 1
+    view.request = s.requests
+    view.error = ""
+    ask(.Some(b.clone()), s.requests, "sidecar:${view.car.id}", view.target(), false, mut fx)
+    s.sidecar = .Some(move view)
+}
+
+priv fn State.request(mut s: State, i: u64, address: str, host_page: bool, b: Option<cn.client.Backend>, mut fx: cn.app.Fx<Msg, Job>) {
     s.requests += 1
     s.pages[i].loading = true
     s.pages[i].request = s.requests
     s.pages[i].resolved = ""
-    fx.run(.Create { request: s.requests, session: s.pages[i].session.clone(), url: address.clone(), host_page })
+    ask(b, s.requests, s.pages[i].session.clone(), address, host_page, mut fx)
 }
 
 fn State.has_view(s: State, key: str) -> bool { s.engines.find_index { k => k == key } is .Some(_) }
@@ -128,7 +171,7 @@ priv fn State.navigate(mut s: State, i: u64, to: Option<str>, p: cn.app.Project,
         s.pages[i].resolved = content.clone()
     } else {
         s.release(i, mut fx)
-        if remote { return s.request(i, target, host_page, mut fx) }
+        if remote { return s.request(i, target, host_page, p.backend, mut fx) }
         s.pages[i].resolved = target.clone()
     }
     s.pages[i].loading = false
@@ -145,7 +188,7 @@ fn State.open(mut s: State, p: cn.app.Project, session: str, typed: Option<str>,
         s.pages.push(Page.new(session, History.new(start), remote(p.backend)))
         s.pages.len() - 1
     }
-    s.sidecar = .None
+    s.leave_sidecar(mut fx)
     s.pages[i].open = true
     // The floating preview is this page: navigate it there instead of showing a second one.
     s.pages[i].shown = s.floating != .Some(session.clone())
@@ -346,7 +389,7 @@ priv fn State.on_page(s: State, i: u64, path: str) -> bool {
 pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Toggle => {
-            if s.sidecar is .Some(_) { s.sidecar = .None }
+            if s.sidecar is .Some(_) { s.leave_sidecar(mut fx) }
             else if p.session is .Some(session) {
                 if s.floating == .Some(session.clone()) {
                     s.floating = .None
@@ -363,8 +406,11 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Open { url } => if p.session is .Some(session) { s.open(p, session, .Some(url.clone()), false, mut fx) }
         .Close => {
             s.quiet()
-            if !p.sidecar.is_empty() { fx.act(.CloseTab { tab: p.tab }) }
-            else if s.sidecar is .Some(_) { s.sidecar = .None }
+            if !p.sidecar.is_empty() {
+                s.leave_sidecar(mut fx)
+                fx.act(.CloseTab { tab: p.tab })
+            }
+            else if s.sidecar is .Some(_) { s.leave_sidecar(mut fx) }
             else if s.current(p) is .Some(i) { s.close(i, mut fx) }
         }
         .Edit { text } => {
@@ -379,10 +425,13 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Submit => {
             if s.sidecar is .Some(c) {
                 let car = c.clone()
-                let typed: str = car.draft.clone() ?? car.path_of(car.url)
-                car.go(typed)
-                let key = "sidecar:${car.car.id}"
-                if s.has_view(key) { s.commands.push((key.clone(), .Navigate { url: car.url.clone() })) }
+                // Nowhere to go while the server has not admitted it.
+                if !car.url.is_empty() {
+                    let typed: str = car.draft.clone() ?? car.path_of(car.url)
+                    car.go(typed)
+                    let key = "sidecar:${car.car.id}"
+                    if s.has_view(key) { s.commands.push((key.clone(), .Navigate { url: car.url.clone() })) }
+                }
                 s.sidecar = .Some(move car)
             } else if s.current(p) is .Some(i) {
                 let typed = s.pages[i].address()
@@ -400,12 +449,13 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
             if s.sidecar is .Some(c) {
                 let key = "sidecar:${c.car.id}"
                 if s.has_view(key) { s.commands.push((key.clone(), .Reload)) }
+                else if c.isolated && !c.error.is_empty() && p.backend is .Some(b) { s.ask_sidecar(b, mut fx) }
             } else if s.current(p) is .Some(i) && !s.pages[i].loading {
                 s.strip = false
                 s.pages[i].error = ""
                 if s.pages[i].restricted && !s.pages[i].can_load() {
                     let target = s.pages[i].target.clone()
-                    s.request(i, target, false, mut fx)
+                    s.request(i, target, false, p.backend, mut fx)
                 } else {
                     let session = s.pages[i].session.clone()
                     s.send_view(session, .Reload)
@@ -413,7 +463,8 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
             }
         }
         .External => {
-            if s.sidecar is .Some(c) { fx.act(.OpenUrl { url: c.url.clone() }) }
+            // A content address never leaves the application.
+            if s.sidecar is .Some(c) { if !c.isolated { fx.act(.OpenUrl { url: c.url.clone() }) } }
             else if s.current(p) is .Some(i) && !s.pages[i].restricted && is_allowed_url(s.pages[i].target) {
                 fx.act(.OpenUrl { url: s.pages[i].target.clone() })
             }
@@ -516,14 +567,13 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Stepped { ticket, result } => s.stepped(_cx, ticket, result.clone(), mut fx)
         .Staged { ticket, result } => s.staged(_cx, ticket, result.clone(), mut fx)
         .Slept { ticket } => s.slept(_cx, ticket, mut fx)
-        .ShowSideCar { car } => if p.backend is .Some(b) {
-            s.quiet()
-            s.sidecar = .Some(SideCarView.new(car, b.base))
-        }
+        .ShowSideCar { car } => if p.backend is .Some(b) { s.show_sidecar(car, b, mut fx) }
     }
 }
 
 priv fn relayed(mut s: State, p: cn.app.Project, request: u64, session: str, host_page: bool, move reply: Relayed, mut fx: cn.app.Fx<Msg, Job>) {
+    let pinned = p.backend is .Some(x) && x.pinned && x.relay is .None
+    if session.starts_with("sidecar:") { return admit_sidecar(mut s, p, request, move reply, mut fx) }
     let i = s.page_at(session)
     let wanted = i is .Some(at) && s.pages[at].request == request
     match move reply {
@@ -535,6 +585,7 @@ priv fn relayed(mut s: State, p: cn.app.Project, request: u64, session: str, hos
         }
         .Created { token, release, target, proxy_url } => {
             if !wanted {
+                if pinned { fx.leave(bridge_key(request)) }
                 fx.run(.Delete { key: release.clone() })
                 return
             }
@@ -545,13 +596,39 @@ priv fn relayed(mut s: State, p: cn.app.Project, request: u64, session: str, hos
             s.pages[at].loading = false
             s.pages[at].error = ""
             s.pages[at].resolved = resolved.clone()
-            s.pages[at].grant = Grant { site: Site.new(resolved, target, token), token: token.clone(), key: release.clone(), base: b.base.clone() }
+            s.pages[at].grant = Grant { site: Site.new(resolved, target, token), token: token.clone(), key: release.clone(), base: b.base.clone(), bridge: if pinned { bridge_key(request) } else { "" } }
             if host_page && target != s.pages[at].target { s.pages[at].adopt_host_page(target) }
             s.send_view(session, .Navigate { url: resolved })
         }
     }
 }
 
+/// The server answered for an isolated SideCar.
+priv fn admit_sidecar(mut s: State, p: cn.app.Project, request: u64, move reply: Relayed, mut fx: cn.app.Fx<Msg, Job>) {
+    let old = std.mem.replace(mut s.sidecar, .None)
+    let wanted = old is .Some(c) && c.request == request
+    match move reply {
+        .Failed { key } => if wanted && old is .Some(c) {
+            let view = c.clone()
+            view.error = key.clone()
+            s.sidecar = .Some(move view)
+            return
+        }
+        .Created { token, release, proxy_url, .. } => {
+            let pinned = p.backend is .Some(x) && x.pinned && x.relay is .None
+            let bridge: str = if pinned { bridge_key(request) } else { "" }
+            let grant = Grant { token: token.clone(), key: release.clone(), bridge }
+            if wanted && old is .Some(c) && p.backend is .Some(b) {
+                let view = c.clone()
+                view.admitted(absolute(b.base, proxy_url), grant)
+                s.sidecar = .Some(move view)
+                return
+            }
+            give_back(grant, mut fx)
+        }
+    }
+    s.sidecar = old
+}
 pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     if e is .Session { s.quiet() }
     if e is .Session | .Online { s.follow(p, mut fx) }
@@ -565,9 +642,9 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.
     draw_note(s, cx, mut v)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, tls.Tls, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     match move job {
-        .Create { request, session, url, host_page } => tell(.Relayed { request, session: session.clone(), host_page, reply: create(b, session, url, host_page) })
+        .Create { request, session, url, host_page } => present(b, create(b, session, url, host_page), { move reply => tell(.Relayed { request, session: session.clone(), host_page, reply }) })
         // Best effort: the server expires what is left.
         .Delete { key } => { let _ = try release(b, key) }
         .Stage { ticket, files } => tell(.Staged { ticket, result: stage(files, std.sys.temp_dir()) })

@@ -27,7 +27,7 @@ priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v
                 nav(mut v, t, car.history.can_back(), car.history.can_forward(), false)
                 cn.theme.label(mut v, "base", car.locked_label(), .Label, c.text_muted)
                 address(mut v, t, t.tr("sidecars.path").to_owned(), "/", car.draft ?? car.path_of(car.url))
-                cn.theme.icon_button(mut v, t, "external", t.tr("remoteAccess.address.open").to_owned(), .ExternalLink, cn.theme.IconButtonLook {}, .External)
+                cn.theme.icon_button(mut v, t, "external", t.tr("remoteAccess.address.open").to_owned(), .ExternalLink, cn.theme.IconButtonLook { disabled: car.isolated }, .External)
             } else if at is .Some(i) {
                 let p: view Page = s.pages[i]
                 nav(mut v, t, p.can_back(native), p.can_forward(native), p.loading)
@@ -63,7 +63,13 @@ priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v
         v.col("viewport", ui.Box { h: .Fill, justify: .Center, gap: cn.theme.SPACE_SM, style: behind }) { mut v =>
             if hole { return }
             if !floating && s.sidecar is .Some(car) {
-                card(mut v, t, car.car.name.clone(), car.url.clone())
+                if !car.error.is_empty() {
+                    cn.theme.note(mut v, t, "error", t.tr(car.error).to_owned(), .Danger, .Box, { mut _v => })
+                } else if car.url.is_empty() {
+                    cn.theme.loading(mut v, t, "loading", t.tr("rune.loading").to_owned())
+                } else {
+                    card(mut v, t, car.car.name.clone(), if car.isolated { "" } else { car.url.clone() })
+                }
             } else if at is .Some(i) {
                 let p: view Page = s.pages[i]
                 if !p.error.is_empty() {

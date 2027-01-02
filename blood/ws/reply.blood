@@ -1,0 +1,50 @@
+/// The head of an HTTP/1 answer read off a wire, for relays which stream the body themselves.
+namespace cn.ws
+
+pub struct ReplyHead { status: u16, headers: http.ClientHeaders }
+
+/// Where the head's last header line ends; the empty line which closes the head follows.
+pub fn reply_end(bytes: [u8]) -> Option<u64> {
+    let n = bytes.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        if bytes[i] == '\r' && bytes[i + 1] == '\n' && bytes[i + 2] == '\r' && bytes[i + 3] == '\n' { return .Some(i + 2) }
+        i += 1
+    }
+    .None
+}
+
+/// The status and header lines of `raw`, which ends with the last line's CRLF.
+pub fn parse_reply(raw: [u8]) -> Option<ReplyHead> {
+    let status: u16 = 0
+    let headers = http.ClientHeaders.new()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + 1 < raw.len() {
+        if !(raw[i] == '\r' && raw[i + 1] == '\n') {
+            i += 1
+            continue
+        }
+        let line = raw[from..i]
+        if from == 0 {
+            if line.len() < 12 || !std.text.from_utf8_lossy(line[0..7]).starts_with("HTTP/1.") { return .None }
+            for k in 9..12 {
+                if line[k] < '0' || line[k] > '9' { return .None }
+                status = status * 10 + (line[k] - '0').to_u16()
+            }
+        } else {
+            let colon: u64 = 0
+            while colon < line.len() && line[colon] != ':' { colon += 1 }
+            if colon == 0 || colon == line.len() { return .None }
+            let start = colon + 1
+            let end = line.len()
+            while start < end && (line[start] == ' ' || line[start] == 9) { start += 1 }
+            while end > start && (line[end - 1] == ' ' || line[end - 1] == 9) { end -= 1 }
+            // A name or a value no header may carry leaves the line out.
+            try { headers.append_bytes(std.text.from_utf8_lossy(line[0..colon]), line[start..end])? } catch { _ => () }
+        }
+        i += 2
+        from = i
+    }
+    .Some(ReplyHead { status, headers })
+}

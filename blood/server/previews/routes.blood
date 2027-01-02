@@ -323,7 +323,7 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex, headers: http.ClientHead
     errdefer up.close()
     let sent = up.request(method, cn.server.sidecars.origin_form(target), outgoing)
         && (!uploads || upload(mut ex, mut up, chunked)?)
-    let answer: Option<cn.server.sidecars.Head> = if sent { up.head(mut ex, method) } else { .None }
+    let answer: Option<cn.ws.ReplyHead> = if sent { up.head(mut ex, method) } else { .None }
     let .Some(head) = answer else {
         failed(mut ex)
         up.close()
@@ -363,7 +363,7 @@ priv const DERIVED: [str; 10] = [
     "repr-digest", "digest", "content-md5",
 ]
 
-priv fn deliver(app: cn.server.App, mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, head: cn.server.sidecars.Head, target: std.url.Url, base: str, upgrade: bool, opaque: bool) needs { cn.server.Machine } {
+priv fn deliver(app: cn.server.App, mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, head: cn.ws.ReplyHead, target: std.url.Url, base: str, upgrade: bool, opaque: bool) needs { cn.server.Machine } {
     let headers = answer_headers(head.headers, target, base, upgrade, opaque)
     let mime = cn.server.sidecars.header(headers, "content-type") ?? ""
     let .Some(found) = kind(mime) else {

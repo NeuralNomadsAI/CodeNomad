@@ -26,6 +26,8 @@ pub struct Backend {
     pub server: str = ""
     /// Signed in as a paired device.
     pub paired: bool = false
+    /// Reached by its certificate pin, which a web view cannot be held to.
+    pub pinned: bool = false
 }
 
 /// `api/workspaces/<id>/<rest>`, CodeNomad's own routes.

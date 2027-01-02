@@ -142,9 +142,10 @@ priv fn open_conn(conns: std.sync.Mutex<Conns>, address: str, move pin: Option<S
     let origin = u.origin()
     let id = std.sync.next_unique_id()
     let jar = http.CookieJar.new() catch { std.sys.IoError { .. } => fail .NotSent("random source unavailable") }
+    let pinned = pin.is_some()
     let conn = Conn { id, origin: origin.clone(), jar, remote: !(u.scheme == "http" && u.host == "127.0.0.1"), pin }
     conns.with { mut c => c.all.push(move conn) }
-    Backend { conn: id, base: "$origin/", client_id: client_id()? }
+    Backend { conn: id, base: "$origin/", client_id: client_id()?, pinned }
 }
 
 /// `bytes` random bytes, in hexadecimal.

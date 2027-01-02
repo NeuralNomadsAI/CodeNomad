@@ -79,8 +79,9 @@ pub fn wish(a: cn.app.App, win: u64, scene: ui.Scene<cn.app.Msg>) -> Option<Wish
 pub fn State.wish(s: State, tab: u64, session: str, floating: bool, room: Option<ui.Rect>, covered: bool) -> Option<Wish> {
     let room = room?
     if !floating && s.sidecar is .Some(car) {
+        if car.url.is_empty() { return .None }
         return .Some(Wish {
-            key: "sidecar:${car.car.id}", tab, kind: .SideCar, url: car.url.clone(), restricted: false, at: room, zoom: 1.0,
+            key: "sidecar:${car.car.id}", tab, kind: .SideCar, url: car.url.clone(), restricted: car.isolated, at: room, zoom: 1.0,
             mobile: .None, scope: car.scope(), comment: false, visible: !covered,
         })
     }

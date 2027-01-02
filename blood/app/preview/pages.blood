@@ -9,6 +9,8 @@ pub struct Grant {
     /// The server that issued it.
     pub base: str = ""
     pub site: Option<Site> = .None
+    /// The lasting job which serves its bridge, for a server known by its certificate.
+    pub bridge: str = ""
 }
 
 pub struct Page {

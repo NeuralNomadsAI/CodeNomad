@@ -1,0 +1,466 @@
+/// One cookie-free loopback origin for one preview of a server known by its certificate, so that the
+/// web view shows it without a certificate warning while the pin stays enforced: the port of
+/// `codenomad-client/src/previews/pinned.rs`. It ends with the task which serves it.
+namespace cn.client
+
+/// What may call a bridge. `Views`: on Windows, only the web view processes `root` started.
+@derive(Copy, Eq)
+pub enum Callers { Anyone, Views { root: u32 } }
+
+const HEAD_MAX: u64 = 65_536
+const CONNECTIONS: u64 = 64
+/// A browser's head once begun, and a connection to the server.
+const HEAD_NS: u64 = 10_000_000_000
+const IDLE_NS: u64 = 60_000_000_000
+const ANSWER_NS: u64 = 30_000_000_000
+/// How often a quiet side is left to see whether the other is still there.
+const SLICE_NS: u64 = 250_000_000
+
+priv struct Route {
+    port: u16
+    /// `127.0.0.1:<port>`, the only `Host` answered.
+    local: str
+    host: str
+    server_port: u16
+    authority: str
+    /// `/previews/<token>`
+    prefix: str
+    pin: ServerPin
+}
+
+pub linear struct Bridge {
+    priv listener: std.os.Fd
+    priv route: Route
+    priv path: str
+    priv callers: Callers
+}
+
+/// A bridge to `content`, an address of the preview `token` on the server at `base`. `.None` when it
+/// is not one, or the server is not reached over HTTPS.
+pub fn bridge(base: str, content: str, token: str, pin: ServerPin, callers: Callers) -> Option<Bridge> needs { std.sys.Net } {
+    let .Ok(origin) = try std.url.parse(base) else { return .None }
+    let .Ok(target) = try std.url.parse(content) else { return .None }
+    let prefix = "/previews/$token"
+    let plain = !token.is_empty() && std.bytes.of_str(token).view_of().all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' })
+    if !plain || origin.scheme != "https" || origin.origin() != target.origin() || !within(target.path, prefix) { return .None }
+    let .Ok(listener) = try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) else { return .None }
+    let .Ok(port) = try std.sys.Net.local_port(listener) else { std.sys.Net.close_quiet(move listener); return .None }
+    let named = origin.origin()["https://".len()..].clone()
+    let bare = origin.host.starts_with("[")
+    let route = Route {
+        port, local: "127.0.0.1:$port", authority: named,
+        host: if bare { origin.host[1..origin.host.len() - 1].clone() } else { origin.host.clone() },
+        server_port: origin.port ?? 443, prefix, pin: pin.clone(),
+    }
+    let path = "${target.path}"
+    if target.query is .Some(q) { path.push("?$q") }
+    if target.fragment is .Some(f) { path.push("#$f") }
+    .Some(Bridge { listener, route, path, callers })
+}
+
+/// The address the web view loads.
+pub fn Bridge.url(b: Bridge) -> str { "http://${b.route.local}${b.path}" }
+
+/// The connections of a bridge and of its server, to end with it.
+priv struct Open { over: bool = false, all: Vec<(u64, cn.ws.Handle)> }
+
+priv fn keep(open: std.sync.Mutex<Open>, id: u64, w: cn.ws.Wire) {
+    let h = w.handle()
+    open.with { mut o =>
+        if o.over { h.cut() }
+        o.all.push_linear((id, h.share()))
+    }
+    h.release()
+}
+
+priv fn let_go(open: std.sync.Mutex<Open>, id: u64) {
+    open.with { mut o =>
+        while o.all.find_index({ x => x.0 == id }) is .Some(i) {
+            match move (try o.all.swap_remove(i)) { .Ok(x) => release(move x), .Err(_) => break }
+        }
+    }
+}
+
+priv fn release(move x: (u64, cn.ws.Handle)) {
+    let (_, h) = move x
+    h.release()
+}
+
+/// Gives up a bridge which was never served.
+pub fn Bridge.close(move b: Bridge) needs { std.sys.Net } {
+    let Bridge { listener, .. } = move b
+    std.sys.Net.close_quiet(move listener)
+}
+
+/// Answers until the task is cancelled, which also ends what is being relayed.
+pub fn Bridge.serve(move b: Bridge) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls, cn.tls.Endpoint, std.tasks.Tasks, cn.ws.Native, Loopback } {
+    let Bridge { listener, route, callers, .. } = move b
+    {
+        let open: std.sync.Mutex<Open> = std.sync.Mutex.new(Open { all: Vec.new_linear<(u64, cn.ws.Handle)>() })
+        // A task cannot be given a wire: it takes one from here.
+        let inbox = std.sync.Channel.unbounded<cn.ws.Wire>()
+        scope {
+            let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            while !std.tasks.scope_cancelled() {
+                let came = try std.sys.Net.accept(listener)
+                join_finished(mut running)
+                match move came {
+                    .Err(_) => std.sys.Clock.sleep(std.time.millis(100))
+                    .Ok(fd) => {
+                        if running.len_linear() >= CONNECTIONS || !admits(callers, route.port) { std.sys.Net.close_quiet(move fd); continue }
+                        // A wire never blocks in the system, which an accepted socket still does.
+                        if (try std.sys.Net.set_nonblocking(fd, true)) is .Err(_) { std.sys.Net.close_quiet(move fd); continue }
+                        let down = cn.ws.Wire.new() catch { _ => { std.sys.Net.close_quiet(move fd); continue } }
+                        down.adopt(move fd, std.bytes.Bytes.new())
+                        let id = std.sync.next_unique_id()
+                        keep(open, id, down)
+                        match move inbox.send(move down) {
+                            .Ok(_) => running.push_linear(fork { converse(open, id, route, inbox) })
+                            .Err(.Full { item }) => item.close()
+                            .Err(.Closed { item }) => item.close()
+                        }
+                    }
+                }
+            }
+            open.with { mut o =>
+                o.over = true
+                for x in o.all { x.1.cut() }
+            }
+            running.drain_with { move t => std.tasks.Task.join_ok(move t) }
+        }
+        inbox.close_drain({ move w => w.close() })
+        let Open { all, .. } = std.sync.Mutex.into_inner(move open)
+        all.drain_with { move x => release(move x) }
+    }
+    std.sys.Net.close_quiet(move listener)
+}
+
+/// A request of the web view's.
+priv struct Asked {
+    method: str
+    target: str
+    /// With lower-case names.
+    headers: Vec<(str, str)>
+    length: u64
+    chunked: bool
+    keep: bool
+    expects: bool
+}
+
+priv fn Asked.all(a: Asked, name: str) -> Vec<str> { [h.1.clone() for h in a.headers if h.0 == name] }
+
+priv fn Asked.one(a: Asked, name: str) -> Option<str> {
+    let found = a.all(name)
+    if found.len() == 1 { .Some(found[0].clone()) } else { .None }
+}
+
+priv fn Asked.websocket(a: Asked) -> bool { !a.all("upgrade").is_empty() }
+
+priv fn within(path: str, prefix: str) -> bool {
+    path == prefix || path.starts_with("$prefix/")
+}
+
+/// `.` and `..`, however spelled, would leave the prefix once the server resolved them.
+priv fn steady(path: str) -> bool {
+    path.split("/").all({ s =>
+        let low = std.text.ascii_lower_str(s).replace("%2e", ".")
+        low != "." && low != ".." && !low.contains("\\")
+    })
+}
+
+/// Whether the request is one the preview's own document makes.
+priv fn admitted(a: Asked, route: Route) -> bool {
+    let q = std.text.find_byte_from(a.target, 0) { c => c == '?' } ?? a.target.len()
+    let path = a.target[..q].clone()
+    let origin = a.all("origin")
+    let own = "http://${route.local}"
+    a.method != "CONNECT" && within(path, route.prefix) && steady(path) && !a.target.contains("#")
+        && a.one("host") == .Some(route.local.clone()) && a.all("service-worker").is_empty()
+        && origin.len() <= 1 && origin.all({ o => o == "null" || o == own })
+        && (!a.websocket() || a.method == "GET" && origin.len() == 1
+            && a.one("upgrade") is .Some(u) && u.eq_ignore_ascii_case("websocket")
+            && a.all("connection").any({ v => v.split(",").any({ t => t.trim().eq_ignore_ascii_case("upgrade") }) }))
+}
+
+/// The next request, or `.None` when the view left, sent nothing for a minute, or sent no request.
+priv fn next_request(mut down: cn.ws.Wire) -> Option<Asked> needs { cn.ws.Io } {
+    let scan: u64 = 0
+    let until = std.sys.Clock.now() + if down.unread().is_empty() { IDLE_NS } else { HEAD_NS }
+    let begun = !down.unread().is_empty()
+    loop {
+        match http.next_head(down.unread(), mut scan, http.ConnLimits { max_head: HEAD_MAX, max_headers: 100 }) {
+            .More => match down.wait(.Some(until)) {
+                .Data => if !begun { begun = true; until = std.sys.Clock.now() + HEAD_NS }
+                .Bell => ()
+                .Timeout | .Closed => return .None
+            }
+            .Refused { .. } => return .None
+            .Whole { head, end } => {
+                let raw = down.unread()[0..end]
+                let from = head.headers.off.to_u64()
+                let lines = std.text.from_utf8_lossy(raw[from..from + head.headers.len.to_u64()])
+                let headers: Vec<(str, str)> = []
+                for line in lines.split("\r\n") {
+                    let at = line.find(":") ?? continue
+                    headers.push((line[0..at].lower(), line[at + 1..line.len()].trim().clone()))
+                }
+                let start = std.text.from_utf8_lossy(raw).split("\r\n")[0].clone()
+                let words = start.split(" ")
+                if words.len() != 3 { return .None }
+                let asked = Asked {
+                    method: words[0].clone(), target: words[1].clone(), headers,
+                    length: if head.chunked { 0 } else { head.content_length }, chunked: head.chunked,
+                    keep: head.keep_alive, expects: head.expect_continue,
+                }
+                down.take(end)
+                return .Some(asked)
+            }
+        }
+    }
+    .None
+}
+
+/// How the bytes of a message end.
+priv struct Body { left: u64 = 0, coded: Option<http.ChunkedDecoder> = .None, to_close: bool = false }
+
+priv enum Step { Data, Done, Starved, Broken }
+
+/// Moves what `from` holds of the body into `into`.
+priv fn Body.take(mut b: Body, mut from: cn.ws.Wire, mut into: std.bytes.Bytes) -> Step {
+    if b.coded.is_some() {
+        let before = into.len()
+        let decoder = std.mem.replace(mut b.coded, Option.None) ?? return .Done
+        let used = try { decoder.feed(from.unread(), mut into)? } catch { _ => return .Broken }
+        from.take(used)
+        let done = decoder.is_done()
+        // Once finished, it is over like a body of no length left.
+        if !done { b.coded = .Some(decoder) }
+        return if into.len() > before { .Data } else if done { .Done } else { .Starved }
+    }
+    if !b.to_close && b.left == 0 { return .Done }
+    let have = from.unread().len()
+    if have == 0 { return .Starved }
+    let n = if b.to_close { have } else { std.num.min(b.left, have) }
+    into.push_bytes(from.unread()[0..n])
+    from.take(n)
+    if !b.to_close { b.left -= n }
+    .Data
+}
+
+/// Carries a body from one side to the other as it comes, chunked again when `chunk`. False when a
+/// side left, or when `from` sent nothing for `patience`.
+priv fn pour(mut b: Body, mut from: cn.ws.Wire, mut to: cn.ws.Wire, chunk: bool, patience: Option<u64>) -> bool needs { cn.ws.Io } {
+    let piece = std.bytes.Bytes.new()
+    let heard = std.sys.Clock.now()
+    loop {
+        match b.take(mut from, mut piece) {
+            .Data => {
+                heard = std.sys.Clock.now()
+                let out = std.bytes.Bytes.new()
+                if chunk { out.push_hex(piece.len(), 0, .Lower); out.push_str("\r\n") }
+                out.push_bytes(piece.view_of())
+                if chunk { out.push_str("\r\n") }
+                piece.consume(piece.len())
+                if !to.push(out.view_of()) { return false }
+            }
+            .Done => break
+            .Broken => return false
+            .Starved => match from.wait(.Some(std.sys.Clock.now() + SLICE_NS)) {
+                .Data => ()
+                .Closed => if b.to_close { break } else { return false }
+                .Bell | .Timeout => {
+                    if patience is .Some(ns) && std.sys.Clock.now() - heard >= ns { return false }
+                    // An event stream may stay silent for good: only the other side says it left.
+                    if to.wait(.Some(std.sys.Clock.now())) is .Closed { return false }
+                }
+            }
+        }
+    }
+    let last: [u8] = "0\r\n\r\n"
+    !chunk || to.push(last)
+}
+
+priv fn forwarded(name: str, websocket: bool) -> bool {
+    match name {
+        "accept" | "accept-language" | "content-type" | "range" | "if-range" | "if-none-match" | "if-modified-since"
+            | "last-event-id" | "access-control-request-method" | "access-control-request-headers" => true
+        "sec-websocket-key" | "sec-websocket-version" | "sec-websocket-protocol" | "sec-websocket-extensions" => websocket
+        _ => false
+    }
+}
+
+priv fn returned(name: str, websocket: bool) -> bool {
+    match name {
+        "content-type" | "content-encoding" | "content-range" | "accept-ranges" | "content-security-policy"
+            | "x-content-type-options" | "content-disposition" | "cross-origin-resource-policy"
+            | "access-control-allow-origin" | "access-control-allow-methods" | "access-control-allow-headers"
+            | "access-control-allow-credentials" | "access-control-expose-headers" | "vary" => true
+        "sec-websocket-accept" | "sec-websocket-protocol" | "sec-websocket-extensions" => websocket
+        _ => false
+    }
+}
+
+/// The request as the server gets it: no cookie, credential or trace of the device.
+priv fn written(a: Asked, route: Route) -> std.bytes.Bytes {
+    let ws = a.websocket()
+    let out = std.bytes.Bytes.new()
+    out.push_str("${a.method} ${a.target} HTTP/1.1\r\nhost: ${route.authority}\r\n")
+    for h in a.headers { if forwarded(h.0, ws) { out.push_str("${h.0}: ${h.1}\r\n") } }
+    if !a.all("range").is_empty() { out.push_str("accept-encoding: identity\r\n") }
+    if ws { out.push_str("upgrade: websocket\r\nconnection: Upgrade\r\n") }
+    if ws || !a.all("origin").is_empty() { out.push_str("origin: null\r\n") }
+    if !ws && a.method != "GET" && a.method != "HEAD" {
+        if a.chunked { out.push_str("transfer-encoding: chunked\r\n") } else { out.push_str("content-length: ${a.length}\r\n") }
+    }
+    out.push_str("\r\n")
+    out
+}
+
+/// A `Location` kept under the prefix, as a path; `.None` for any other.
+priv fn confined(location: str, route: Route) -> Option<str> {
+    let origin = "https://${route.authority}"
+    let path = if location.starts_with(origin) { location[origin.len()..].clone() } else { location.clone() }
+    if !path.starts_with("/") || path.starts_with("//") { return .None }
+    let end = std.text.find_byte_from(path, 0) { c => c == '?' || c == '#' } ?? path.len()
+    let bare = path[..end].clone()
+    if within(bare, route.prefix) && steady(bare) { .Some(path) } else { .None }
+}
+
+/// A connection to the server which showed the pinned certificate.
+priv fn reach(open: std.sync.Mutex<Open>, id: u64, route: Route) -> Option<cn.ws.Wire> needs { cn.ws.Io, cn.ws.Native, cn.tls.Endpoint } {
+    let .Some(pin) = cn.tls.Pin.new(route.pin.leaf, route.pin.key) else { return .None }
+    let .Ok(name) = try tls.ServerName.parse(route.host) else { return .None }
+    let up = cn.ws.Wire.new() catch { _ => return .None }
+    keep(open, id, up)
+    let by = std.sys.Clock.now() + HEAD_NS
+    let dialled = try up.dial(route.host, route.server_port, .None, by)
+    if dialled is .Err(_) { up.close(); return .None }
+    let .Ok(session) = try cn.tls.Endpoint.open_to(name, .Pinned { pin }, std.sys.Clock.wall()) else { up.close(); return .None }
+    let shaken = try up.secure(move session, by)
+    if shaken is .Err(_) { up.close(); return .None }
+    .Some(up)
+}
+
+priv fn refuse(mut down: cn.ws.Wire) needs { cn.ws.Io } {
+    let no: [u8] = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    let _ = down.push(no)
+}
+
+/// The head of the server's answer.
+priv fn answered(mut up: cn.ws.Wire) -> Option<cn.ws.ReplyHead> needs { cn.ws.Io } {
+    let until = std.sys.Clock.now() + ANSWER_NS
+    loop {
+        if cn.ws.reply_end(up.unread()) is .Some(end) {
+            let head = cn.ws.parse_reply(up.unread()[0..end])?
+            up.take(end + 2)
+            if head.status < 200 && head.status != 101 { continue }
+            return .Some(head)
+        }
+        if up.unread().len() > HEAD_MAX { return .None }
+        match up.wait(.Some(until)) {
+            .Data | .Bell => ()
+            .Timeout | .Closed => return .None
+        }
+    }
+    .None
+}
+
+/// Serves one connection of the web view, over one connection to the server at a time.
+priv fn converse(open: std.sync.Mutex<Open>, id: u64, route: Route, inbox: std.sync.Channel<cn.ws.Wire>) needs { cn.ws.Io, cn.ws.Native, cn.tls.Endpoint } {
+    let down = inbox.recv() ?? return
+    let up: Option<cn.ws.Wire> = .None
+    while next_request(mut down) is .Some(asked) {
+        if !admitted(asked, route) { refuse(mut down); break }
+        if !relay_one(open, id, route, asked, mut down, mut up) { break }
+    }
+    if move up is .Some(w) { w.close() }
+    down.finish()
+    let_go(open, id)
+}
+
+/// One request and its answer. True when the view's connection can carry another.
+priv fn relay_one(open: std.sync.Mutex<Open>, id: u64, route: Route, asked: Asked, mut down: cn.ws.Wire, mut up: Option<cn.ws.Wire>) -> bool needs { cn.ws.Io, cn.ws.Native, cn.tls.Endpoint } {
+    let reads = asked.method == "GET" || asked.method == "HEAD"
+    if reads && (asked.chunked || asked.length > 0) { refuse(mut down); return false }
+    let .Some((wire, head)) = forwarded_to(open, id, route, asked, mut down, mut up) else { refuse(mut down); return false }
+    deliver(route, asked, mut down, move wire, head, mut up)
+}
+
+/// Sends the request on, and gives the connection which answered with the head of its answer.
+priv fn forwarded_to(open: std.sync.Mutex<Open>, id: u64, route: Route, asked: Asked, mut down: cn.ws.Wire, mut up: Option<cn.ws.Wire>) -> Option<(cn.ws.Wire, cn.ws.ReplyHead)> needs { cn.ws.Io, cn.ws.Native, cn.tls.Endpoint } {
+    let ws = asked.websocket()
+    let reads = asked.method == "GET" || asked.method == "HEAD"
+    let out = written(asked, route)
+    // A connection kept from the last request may have closed meanwhile: a read is asked again on another.
+    for _ in 0..2 {
+        let kept = std.mem.replace<Option<cn.ws.Wire>>(mut up, .None)
+        let reused = kept.is_some()
+        let wire: cn.ws.Wire = match move kept {
+            .Some(w) => w
+            .None => {
+                let .Some(w) = reach(open, id, route) else { return .None }
+                w
+            }
+        }
+        let sent = wire.push(out.view_of())
+        if sent && !reads && !ws {
+            if asked.expects {
+                let go: [u8] = "HTTP/1.1 100 Continue\r\n\r\n"
+                let _ = down.push(go)
+            }
+            let body = Body { left: asked.length, coded: if asked.chunked { .Some(http.ChunkedDecoder.new()) } else { .None } }
+            if !pour(mut body, mut down, mut wire, asked.chunked, .Some(ANSWER_NS)) { wire.close(); return .None }
+        }
+        if sent && answered(mut wire) is .Some(head) { return .Some((move wire, head)) }
+        wire.close()
+        if !reused || !reads { break }
+    }
+    .None
+}
+
+priv fn deliver(route: Route, asked: Asked, mut down: cn.ws.Wire, move wire: cn.ws.Wire, head: cn.ws.ReplyHead, mut up: Option<cn.ws.Wire>) -> bool needs { cn.ws.Io } {
+    let ws = asked.websocket()
+    let out = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 ${head.status} ${http.reason(head.status)}\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\n")
+    let chunked = false
+    let length: Option<u64> = .None
+    let closes = false
+    for entry in head.headers.entries() {
+        let name = std.text.ascii_lower_str(entry.name)
+        let text = std.text.from_utf8_lossy(entry.value)
+        if name == "transfer-encoding" && std.text.ascii_lower_str(text).contains("chunked") { chunked = true }
+        if name == "content-length" { length = try { .Some(std.num.parse_u64(text)?) } catch { _ => .None } }
+        if name == "connection" && std.text.ascii_lower_str(text).contains("close") { closes = true }
+        if name == "location" {
+            let .Some(inside) = confined(text, route) else { wire.close(); refuse(mut down); return false }
+            out.push_str("location: $inside\r\n")
+        }
+        if returned(name, ws) { out.push_str("$name: $text\r\n") }
+    }
+    if head.status == 101 {
+        if !ws { wire.close(); refuse(mut down); return false }
+        out.push_str("connection: Upgrade\r\nupgrade: websocket\r\n\r\n")
+        if down.push(out.view_of()) { down.join(move wire) } else { wire.close() }
+        return false
+    }
+    let bodiless = asked.method == "HEAD" || head.status == 204 || head.status == 304
+    let to_close = !bodiless && !chunked && length.is_none()
+    let keep_down = asked.keep && !to_close
+    if chunked && !bodiless { out.push_str("transfer-encoding: chunked\r\n") }
+    // A `HEAD` or `304` may name the size of a body which does not come.
+    if !chunked && length is .Some(n) { out.push_str("content-length: $n\r\n") }
+    if !keep_down { out.push_str("connection: close\r\n") }
+    out.push_str("\r\n")
+    let sent = down.push(out.view_of())
+    let whole = sent && (bodiless || {
+        let body = Body {
+            left: if chunked { 0 } else { length ?? 0 }, coded: if chunked { .Some(http.ChunkedDecoder.new()) } else { .None }, to_close,
+        }
+        pour(mut body, mut wire, mut down, chunked, .None)
+    })
+    if whole && !closes && !to_close {
+        let old = std.mem.replace<Option<cn.ws.Wire>>(mut up, .Some(move wire))
+        if move old is .Some(o) { o.close() }
+    } else { wire.close() }
+    whole && keep_down
+}

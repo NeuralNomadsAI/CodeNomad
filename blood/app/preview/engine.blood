@@ -181,7 +181,7 @@ priv fn Views.open(
     let storage = cn.webview.resolve_storage(f.profile, f.config_identity, f.default_identity, f.local_data, w.kind,
         cn.app.platform.data_profiles.flavor(f.os))
     let cookies: Vec<cn.webview.CookieSeed> = []
-    if w.scope.is_some() && a.tab_at(w.tab) is .Some(t) && a.tabs[t].project.backend is .Some(b) {
+    if w.scope.is_some() && !w.restricted && a.tab_at(w.tab) is .Some(t) && a.tabs[t].project.backend is .Some(b) {
         cookies = seeds(b, w.url)
     }
     let config = cn.webview.CreateConfig {

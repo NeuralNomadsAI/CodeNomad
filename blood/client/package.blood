@@ -3,9 +3,13 @@ Package {
     name: "cn.client"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Env]
-    // To provide `cn.tls.Live`, one for each paired server.
-    ffi: Ffi { symbols: [] }
+    // To provide `cn.tls.Live`, one for each paired server. The symbols tell which program calls a bridge.
+    ffi: Ffi {
+        symbols: ["GetExtendedTcpTable", "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW", "OpenProcess", "GetProcessTimes", "CloseHandle", "GetCurrentProcessId"]
+        windows: Link { libs: ["iphlpapi"] }
+    }
     deps: [
+        Dep { name: "cn.ws", source: .Path { path: "../ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
         Dep { name: "image", source: .Blood }

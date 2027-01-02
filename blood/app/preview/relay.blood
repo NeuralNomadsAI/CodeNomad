@@ -78,3 +78,25 @@ priv fn absolute(base: str, address: str) -> str {
 pub fn release(b: cn.client.Backend, key: str) needs { cn.client.Api } fails { cn.client.Error } {
     let _ = cn.client.Api.send(b, cn.client.delete("${route(b)}/${cn.client.sidecars.encode_component(key)}"))?
 }
+
+/// Tells what the server answered. A pinned server's preview is shown through a bridge of this
+/// device, as a web view cannot be held to a pin; this task then serves it until it is left.
+pub fn present(b: cn.client.Backend, move reply: Relayed, tell: |move Relayed| -> ())
+    needs { cn.client.Api, cn.client.Pins, cn.client.Loopback, cn.ws.Native, cn.tls.Endpoint, tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if b.pinned && b.relay is .None && reply is .Created { token, release: key, target, proxy_url } {
+        let pin = cn.client.Pins.pin_of(b.conn)
+        let made = if pin is .Some(p) { cn.client.bridge(b.base, absolute(b.base, proxy_url), token, p, cn.client.own_views()) } else { Option<cn.client.Bridge>.None }
+        match move made {
+            .Some(bridge) => {
+                tell(.Created { token: token.clone(), release: key.clone(), target: target.clone(), proxy_url: bridge.url() })
+                bridge.serve()
+            }
+            .None => {
+                let _ = try release(b, key.clone())
+                tell(failed("rune.connect_error"))
+            }
+        }
+    } else {
+        tell(reply)
+    }
+}

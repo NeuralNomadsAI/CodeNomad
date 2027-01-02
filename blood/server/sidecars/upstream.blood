@@ -18,8 +18,6 @@ pub linear struct Upstream {
     priv body_by: Option<u64>
 }
 
-pub struct Head { status: u16, headers: http.ClientHeaders }
-
 @derive(Copy, Eq)
 pub enum Piece { More, End, Cut }
 
@@ -98,59 +96,15 @@ priv fn Upstream.fill(mut up: Upstream, mut ex: cn.server.Ex, deadline: Option<u
     .Stopped
 }
 
-priv fn head_end(bytes: [u8]) -> Option<u64> {
-    let n = bytes.len()
-    let i: u64 = 0
-    while i + 4 <= n {
-        if bytes[i] == '\r' && bytes[i + 1] == '\n' && bytes[i + 2] == '\r' && bytes[i + 3] == '\n' { return .Some(i + 2) }
-        i += 1
-    }
-    .None
-}
-
-/// The status and header lines of `raw`, which ends with the last line's CRLF.
-priv fn parse_reply(raw: [u8]) -> Option<Head> {
-    let status: u16 = 0
-    let headers = http.ClientHeaders.new()
-    let from: u64 = 0
-    let i: u64 = 0
-    while i + 1 < raw.len() {
-        if !(raw[i] == '\r' && raw[i + 1] == '\n') {
-            i += 1
-            continue
-        }
-        let line = raw[from..i]
-        if from == 0 {
-            if line.len() < 12 || !std.text.from_utf8_lossy(line[0..7]).starts_with("HTTP/1.") { return .None }
-            for k in 9..12 {
-                if line[k] < '0' || line[k] > '9' { return .None }
-                status = status * 10 + (line[k] - '0').to_u16()
-            }
-        } else {
-            let colon: u64 = 0
-            while colon < line.len() && line[colon] != ':' { colon += 1 }
-            if colon == 0 || colon == line.len() { return .None }
-            let start = colon + 1
-            let end = line.len()
-            while start < end && (line[start] == ' ' || line[start] == 9) { start += 1 }
-            while end > start && (line[end - 1] == ' ' || line[end - 1] == 9) { end -= 1 }
-            keep_header(mut headers, std.text.from_utf8_lossy(line[0..colon]), line[start..end])
-        }
-        i += 2
-        from = i
-    }
-    .Some(Head { status, headers })
-}
-
 /// Reads the answer's head by the deadline and sets how its body ends.
-pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Option<Head> needs { cn.ws.Io } {
+pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Option<cn.ws.ReplyHead> needs { cn.ws.Io } {
     while true {
-        let found = head_end(up.wire.unread())
+        let found = cn.ws.reply_end(up.wire.unread())
         let .Some(end) = found else {
             if up.wire.unread().len() > HEAD_MAX || up.fill(mut ex, .Some(up.deadline)) != .Data { return .None }
             continue
         }
-        let head = parse_reply(up.wire.unread()[0..end])?
+        let head = cn.ws.parse_reply(up.wire.unread()[0..end])?
         up.wire.take(end + 2)
         if head.status < 200 && head.status != 101 { continue }
         let coding = header_tokens(head.headers, "transfer-encoding")

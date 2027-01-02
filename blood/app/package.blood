@@ -21,6 +21,7 @@ Package {
         Dep { name: "cn.panels", source: .Path { path: "../panels" }, allow_ffi: true }
         Dep { name: "cn.webview", source: .Path { path: "../webview" }, allow_ffi: true }
         Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "cn.ws", source: .Path { path: "../ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "cn.qr", source: .Path { path: "../qr" } }
         Dep { name: "image", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

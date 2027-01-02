@@ -1,0 +1,121 @@
+/// Which program opened a connection to a bridge. Windows only: it says who holds each end of a
+/// loopback connection.
+namespace cn.client
+
+pub shareable extern service Loopback {
+    @target(os: "windows")
+    priv fn tcp_table(@ptr mut out: [u32], mut size: u32, order: i32, family: u32, class: u32, reserved: u32) -> u32 = "GetExtendedTcpTable"
+    @target(os: "windows")
+    priv fn snapshot(flags: u32, process: u32) -> u64 = "CreateToolhelp32Snapshot"
+    @target(os: "windows")
+    priv fn first(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32FirstW"
+    @target(os: "windows")
+    priv fn following(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32NextW"
+    @target(os: "windows")
+    priv fn open_process(access: u32, inherit: i32, process: u32) -> u64 = "OpenProcess"
+    @target(os: "windows")
+    priv fn process_times(process: u64, mut created: u64, mut exited: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes"
+    @target(os: "windows")
+    priv fn close_process(handle: u64) -> i32 = "CloseHandle"
+    @target(os: "windows")
+    priv fn own_process() -> u32 = "GetCurrentProcessId"
+}
+
+const VIEW: str = "msedgewebview2.exe"
+
+pub struct Process { pub id: u32, pub parent: u32, pub image: str }
+
+/// This application's web views, where the system can tell them from other programs.
+pub fn own_views() -> Callers needs { Loopback } {
+    if !(std.os.target() is .Windows) { return .Anyone }
+    .Views { root: Loopback.own_process() }
+}
+
+/// Whether `id` is a web view's browser which `root` started, or that browser's child. A parent's
+/// number is reused once it is gone, so a child must also have started after its parent.
+pub fn view_of(all: [Process], born: |u32| -> u64, id: u32, root: u32) -> bool {
+    let .Some(at) = numbered(all, id) else { return false }
+    if !all[at].image.eq_ignore_ascii_case(VIEW) { return false }
+    let mine = born(id)
+    if all[at].parent == root { return mine != 0 && mine >= born(root) }
+    let .Some(over) = numbered(all, all[at].parent) else { return false }
+    let browser = all[over].id
+    let theirs = born(browser)
+    all[over].image.eq_ignore_ascii_case(VIEW) && all[over].parent == root
+        && mine != 0 && theirs != 0 && mine >= theirs && theirs >= born(root)
+}
+
+priv fn numbered(all: [Process], wanted: u32) -> Option<u64> {
+    for i in 0..all.len() { if all[i].id == wanted { return .Some(i) } }
+    .None
+}
+/// The processes holding the calling end of a connection to `port` on this computer.
+priv fn calling(port: u16) -> Vec<u32> needs { Loopback } {
+    let size: u32 = 0
+    // AF_INET, the owners of connections.
+    let table: Vec<u32> = [0]
+    let _ = Loopback.tcp_table(mut table, mut size, 0, 2, 4, 0)
+    for _ in 0..4 {
+        table = zeros(size.to_u64() / 4 + 64)
+        size = (table.len() * 4).to_u32()
+        if Loopback.tcp_table(mut table, mut size, 0, 2, 4, 0) == 0 {
+            let out: Vec<u32> = []
+            let theirs = ((port & 255) << 8 | port >> 8).to_u32()
+            for i in 0..table[0].to_u64() {
+                let at = 1 + i * 6
+                // state, local address, local port, remote address, remote port, process
+                if table[at + 3] == 0x0100_007f && table[at + 4] & 0xffff == theirs && table[at + 5] != 0 { out.push(table[at + 5]) }
+            }
+            return out
+        }
+    }
+    []
+}
+
+priv fn zeros(n: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for _ in 0..n { out.push(0) }
+    out
+}
+
+priv fn processes() -> Vec<Process> needs { Loopback } {
+    let all: Vec<Process> = []
+    let snapshot = Loopback.snapshot(2, 0)
+    // PROCESSENTRY32W: its size, then at words 2 and 6 the numbers, from word 9 the name.
+    let entry = zeros(142)
+    entry[0] = 568
+    let more = Loopback.first(snapshot, mut entry)
+    while more != 0 {
+        let name: Vec<u8> = []
+        for i: u64 in 0..260 {
+            let unit = (entry[11 + i / 2] >> (16 * (i % 2)).to_u32()) & 0xffff
+            if unit == 0 { break }
+            name.push(if unit < 128 { unit.to_u8() } else { '?' })
+        }
+        all.push(Process { id: entry[2], parent: entry[8], image: std.text.from_utf8_lossy(name) })
+        more = Loopback.following(snapshot, mut entry)
+    }
+    let _ = Loopback.close_process(snapshot)
+    all
+}
+
+priv fn born(id: u32) -> u64 needs { Loopback } {
+    // PROCESS_QUERY_LIMITED_INFORMATION
+    let handle = Loopback.open_process(0x1000, 0, id)
+    if handle == 0 { return 0 }
+    let (created, exited, kernel, user) = (0u64, 0u64, 0u64, 0u64)
+    let ok = Loopback.process_times(handle, mut created, mut exited, mut kernel, mut user)
+    let _ = Loopback.close_process(handle)
+    if ok == 0 { 0 } else { created }
+}
+
+/// Whether every program calling `port` may: one stranger closes the door to all.
+priv fn admits(callers: Callers, port: u16) -> bool needs { Loopback } {
+    let .Views { root } = callers else { return true }
+    if !(std.os.target() is .Windows) { return true }
+    let asking = calling(port)
+    if asking.is_empty() { return false }
+    let all = processes()
+    for id in asking { if !view_of(all, { p => born(p) }, id, root) { return false } }
+    true
+}

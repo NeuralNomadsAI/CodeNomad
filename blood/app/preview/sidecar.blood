@@ -9,6 +9,14 @@ pub struct SideCarView {
     /// The path being typed.
     pub draft: Option<str> = .None
     pub history: History
+    /// A saved or pinned server's SideCar has none of the application's rights: it is shown through a
+    /// preview of it, `content` once the server gave one, and `url` is empty until then.
+    pub isolated: bool = false
+    pub content: str = ""
+    pub grant: Grant = Grant {}
+    pub request: u64 = 0
+    /// The message key of what keeps it from showing.
+    pub error: str = ""
 }
 
 pub fn SideCarView.new(car: cn.client.sidecars.SideCar, base: str) -> SideCarView {
@@ -29,6 +37,7 @@ pub fn SideCarView.locked_label(s: SideCarView) -> str {
 }
 
 priv fn SideCarView.root(s: SideCarView) -> str {
+    if s.isolated { return std.text.trim_bytes(s.content, { c => c == '/' }).clone() }
     "${std.text.trim_bytes(s.base, { c => c == '/' })}${cn.client.sidecars.proxy_base_path(s.car.id)}"
 }
 
@@ -61,6 +70,22 @@ pub fn SideCarView.path_of(s: SideCarView, url: str) -> str {
     if !url.starts_with(root) { return "/" }
     let tail = url[root.len()..].clone()
     if tail.starts_with("/") { tail } else if tail.starts_with("?") || tail.starts_with("#") { "/$tail" } else { "/" }
+}
+
+/// What the server is asked to preview for an isolated SideCar: its address on the server's computer.
+pub fn SideCarView.target(s: SideCarView) -> str {
+    let target = s.car.direct_url()
+    if s.car.prefix_mode == .Preserve { target.push("${cn.client.sidecars.proxy_base_path(s.car.id)[1..]}/") }
+    target
+}
+
+/// Shows the SideCar's root through the address the server gave.
+pub fn SideCarView.admitted(mut s: SideCarView, content: str, move grant: Grant) {
+    s.content = content.clone()
+    s.grant = grant
+    s.url = content.clone()
+    s.history = History.new(content)
+    s.error = ""
 }
 
 pub fn SideCarView.go(mut s: SideCarView, raw: str) {

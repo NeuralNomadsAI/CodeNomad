@@ -4,8 +4,7 @@
   it is picked again. SSH profiles have not been tried, nor "forget"
   after a server changed identity.
 - A QR code is scanned on Android and iOS only, as in Rust; those hosts do not have it.
-- On a server paired by certificate pin, a SideCar's page shows the web view's certificate warning: its
-  content has no pinned relay (`client-bridges.md`). Saved servers' SideCars are not listed.
+- Saved servers' SideCars are not listed.
 - On hold, to be decided: the `+` popover (right click or Alt+Down) lists the recent tabs and the temporary
   button only: no open projects, "Open" badges, list of SideCars or long press.
 - Recent tabs of other devices: those of the window's server only. A paired device's own history does not

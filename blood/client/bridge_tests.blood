@@ -1,0 +1,142 @@
+/// A bridge over real HTTPS on this computer.
+namespace cn.client
+
+priv layer Site: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/previews/{token}/page", 1)?
+        b.add(.Get, "/previews/{token}/away", 2)?
+    }
+    fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id == 2 { return .Reply(http.Response.with_added_header(http.Response.text(302, ""), "location", "https://elsewhere.example/")) }
+        .Reply(http.Response.text(200, "kept"))
+    }
+}
+
+/// The status line and the body a bare request gets; empty when the connection is not answered.
+priv fn call(port: u16, request: str) -> (str, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls, cn.ws.Native } {
+    let w = cn.ws.Wire.new() catch { _ => return ("", "") }
+    let by = std.sys.Clock.now() + 5_000_000_000
+    let dialled = try w.dial("127.0.0.1", port, .None, by)
+    let out = std.bytes.Bytes.new()
+    out.push_str(request)
+    if dialled is .Err(_) || !w.push(out.view_of()) { w.close(); return ("", "") }
+    while w.wait(.Some(by)) is .Data | .Bell {}
+    let text = std.text.from_utf8_lossy(w.unread())
+    w.close()
+    let line = text.split("\r\n")[0].clone()
+    let parts = text.split("\r\n\r\n")
+    let body = if parts.len() > 1 { parts[1].clone() } else { "" }
+    (line, body)
+}
+
+priv fn plain_get(port: u16, path: str, extra: str) -> str {
+    "GET $path HTTP/1.1\r\nhost: 127.0.0.1:$port\r\nconnection: close\r\n$extra\r\n"
+}
+
+test "a bridge carries its own preview only, from its own views only, and only to the pinned server" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.tls.Live(.None), http.LiteralLookup, cn.ws.Native, Loopback } {
+        let temp = std.r#test.TempDir.with_prefix("cn-client-bridge")?
+        defer temp.close_quiet()
+        let settings = cn.tls.Settings { dir: temp.path(), ip: "127.0.0.1", name: "127.0.0.1" }
+        let made = cn.tls.material(settings)?
+        let leaf = (cn.tls.Leaf.read(made.chain) ?? fail Error.Timeout).sha256
+        let (bound, handle) = http.BoundServer.bind(http.ServerConfig { drain_ms: 200 })?
+        defer handle.release()
+        let base = "https://127.0.0.1:${bound.port()}/"
+        let server = try { cn.tls.Endpoint.serve(made)? } catch { e => {
+            bound.close()
+            fail e
+        } }
+        let seen = scope {
+            let clients = fork {
+                let stop = handle.share()
+                defer stop.release()
+                defer stop.shutdown()
+                drive(base, leaf)?
+            }
+            provide { Site, http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+                let _: Option<()> = try bound.run_tls(server)
+                clients.join()?
+            }
+        }
+        let (page, away, other, climbed, foreign, stranger, wrong, after) = seen
+        // The preview's page; then a redirect out of it, another preview, a dot segment and a foreign origin.
+        let no = "HTTP/1.1 404 Not Found"
+        assert "${page.0}|${page.1}|${away.0}|${other.0}|${climbed.0}|${foreign.0}" == "HTTP/1.1 200 OK|kept|$no|$no|$no|$no"
+        // Another program, where the system tells programs apart.
+        let theirs = if std.os.target() is .Windows { "|" } else { "HTTP/1.1 200 OK|kept" }
+        assert "${stranger.0}|${stranger.1}" == theirs
+        // A server showing another certificate, then a bridge which ended.
+        assert "${wrong.0}|${wrong.1}|${after.0}" == "$no||"
+    }
+}
+
+priv fn drive(base: str, leaf: str) -> ((str, str), (str, str), (str, str), (str, str), (str, str), (str, str), (str, str), (str, str))
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls, cn.tls.Endpoint, cn.ws.Native, Loopback, std.tasks.Tasks } fails { Error } {
+    // Another preview's address is not one to bridge.
+    match move bridge(base, "${base}previews/t2/page", "t1", ServerPin { leaf: leaf.clone() }, .Anyone) {
+        .Some(b) => { b.close(); assert false }
+        .None => ()
+    }
+    let ours = open(base, leaf, .Anyone)?
+    errdefer ours.close()
+    // Views of another process tree: this test is not one.
+    let guarded = open(base, leaf, .Views { root: 4 })?
+    errdefer guarded.close()
+    let impostor = open(base, "0".repeat(64), .Anyone)?
+    let (port, at, there) = (ours.route.port, guarded.route.port, impostor.route.port)
+    assert ours.url() == "http://127.0.0.1:$port/previews/t1/page"
+    let queue = std.sync.Channel.unbounded<Bridge>()
+    let seen = scope {
+        let serving = fork { served(queue) }
+        hand(queue, move ours)
+        let page = call(port, plain_get(port, "/previews/t1/page", ""))
+        let away = call(port, plain_get(port, "/previews/t1/away", ""))
+        let other = call(port, plain_get(port, "/previews/t2/page", ""))
+        let climbed = call(port, plain_get(port, "/previews/t1/%2e%2e/t2/page", ""))
+        let foreign = call(port, plain_get(port, "/previews/t1/page", "origin: https://elsewhere.example\r\n"))
+        let watching = fork { served(queue) }
+        hand(queue, move guarded)
+        let stranger = call(at, plain_get(at, "/previews/t1/page", ""))
+        let trusting = fork { served(queue) }
+        hand(queue, move impostor)
+        let wrong = call(there, plain_get(there, "/previews/t1/page", ""))
+        std.tasks.Task.cancel(move serving)
+        std.tasks.Task.cancel(move watching)
+        std.tasks.Task.cancel(move trusting)
+        std.sys.Clock.sleep(std.time.millis(300))
+        let after = call(port, plain_get(port, "/previews/t1/page", ""))
+        (page, away, other, climbed, foreign, stranger, wrong, after)
+    }
+    std.sync.Channel.close_drain(move queue, { move b => b.close() })
+    seen
+}
+priv fn open(base: str, pin: str, callers: Callers) -> Bridge needs { std.sys.Net } fails { Error } {
+    bridge(base, "${base}previews/t1/page", "t1", ServerPin { leaf: pin.clone() }, callers) ?? fail Error.Timeout
+}
+
+priv fn hand(queue: std.sync.Channel<Bridge>, move b: Bridge) needs { std.sys.Net } {
+    match move queue.send(move b) { .Ok(_) => (), .Err(.Full { item }) => item.close(), .Err(.Closed { item }) => item.close() }
+}
+
+priv fn served(queue: std.sync.Channel<Bridge>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls, cn.tls.Endpoint, cn.ws.Native, Loopback, std.tasks.Tasks } {
+    let b = queue.recv() ?? return
+    b.serve()
+}
+
+test "only a view the application started, or that view's child, is one of its own" {
+    let all = [
+        Process { id: 10, parent: 1, image: "cn-app.exe" },
+        Process { id: 20, parent: 10, image: "msedgewebview2.exe" },
+        Process { id: 30, parent: 20, image: "msedgewebview2.exe" },
+        Process { id: 40, parent: 10, image: "node.exe" },
+        Process { id: 50, parent: 40, image: "msedgewebview2.exe" },
+        // Left by a parent long gone, whose number the application took.
+        Process { id: 60, parent: 10, image: "msedgewebview2.exe" },
+    ]
+    assert view_of(all, born_at, 20, 10) && view_of(all, born_at, 30, 10)
+    assert !view_of(all, born_at, 40, 10) && !view_of(all, born_at, 50, 10) && !view_of(all, born_at, 60, 10) && !view_of(all, born_at, 10, 10)
+}
+
+priv fn born_at(id: u32) -> u64 { if id == 60 { 1 } else { id.to_u64() + 100 } }

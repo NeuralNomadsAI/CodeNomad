@@ -80,7 +80,7 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machin
     }
     let sent = up.request(method, origin_form(target), headers)
         && (if body is .Some(pair) { up.write_text(pair.0) } else { true })
-    let answer: Option<Head> = if sent { up.head(mut ex, method) } else { .None }
+    let answer: Option<cn.ws.ReplyHead> = if sent { up.head(mut ex, method) } else { .None }
     if answer is .Some(head) {
         let out = response_headers(head.headers, record, target.origin(), cn.server.sidecars.DEFAULT_COOKIE)
         up.pipe(mut ex, head.status, out)
@@ -136,7 +136,7 @@ priv fn socket(app: cn.server.App, mut ex: cn.server.Ex, source: http.ClientHead
             return
         },
     }
-    let answer: Option<Head> = if up.request(method, origin_form(target), headers) { up.head(mut ex, method) } else { .None }
+    let answer: Option<cn.ws.ReplyHead> = if up.request(method, origin_form(target), headers) { up.head(mut ex, method) } else { .None }
     let .Some(head) = answer else {
         reject(mut ex, 502)
         up.close()

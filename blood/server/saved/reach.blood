@@ -168,7 +168,7 @@ fn exchange(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, ask: Ask, de
     for (name, value) in ask.headers { cn.server.sidecars.set_header(mut headers, name, value) }
     if ask.method != "GET" { cn.server.sidecars.set_header(mut headers, "content-length", "${ask.body.len()}") }
     let sent = up.request(ask.method, ask.path, headers) && (ask.body.is_empty() || up.write(std.bytes.of_str(ask.body)))
-    let head: Option<cn.server.sidecars.Head> = if sent { up.head(mut ex, ask.method) } else { .None }
+    let head: Option<cn.ws.ReplyHead> = if sent { up.head(mut ex, ask.method) } else { .None }
     let .Some(head) = head else { fail .Network }
     let raw = std.bytes.Bytes.new()
     let state = cn.server.sidecars.Piece.More

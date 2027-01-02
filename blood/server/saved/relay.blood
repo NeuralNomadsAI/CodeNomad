@@ -244,7 +244,7 @@ priv fn business(app: cn.server.App, mut ex: cn.server.Ex, id: str, path: str) n
     } else {
         !uploads || cn.server.previews.upload(mut ex, mut up, chunked)?
     })
-    let answer: Option<cn.server.sidecars.Head> = if sent { up.head(mut ex, method) } else { .None }
+    let answer: Option<cn.ws.ReplyHead> = if sent { up.head(mut ex, method) } else { .None }
     let .Some(head) = answer else {
         up.close()
         if app.saved.holds(g.serial) { failed(mut ex, .Network) } else { refused(mut ex) }
@@ -272,7 +272,7 @@ priv fn business(app: cn.server.App, mut ex: cn.server.Ex, id: str, path: str) n
 }
 
 /// A panel call's answer, without the loopback endpoints that only its own computer reaches.
-priv fn stripped(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, head: cn.server.sidecars.Head, mut out: http.ClientHeaders)
+priv fn stripped(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, head: cn.ws.ReplyHead, mut out: http.ClientHeaders)
     needs { cn.server.Machine }
 {
     if out.contains("content-encoding") { failed(mut ex, .Network); return }
