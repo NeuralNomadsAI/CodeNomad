@@ -40,6 +40,9 @@ pub struct Cx {
     pub utc_offset: i64 = 0
     /// This computer's time zone, which a new schedule starts in.
     pub zone: str = "UTC"
+    /// The main window's incarnation and this computer's name, as browser holds and `preview.targets` name them.
+    pub window: str = ""
+    pub computer: str = ""
     /// This application's own update, as the `updates` area last found it.
     pub release: cn.app.updates.Release = cn.app.updates.Release {}
     /// Where this profile keeps its state between launches; none in a test.

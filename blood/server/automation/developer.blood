@@ -203,7 +203,7 @@ priv fn drive(app: cn.server.App, session: str, command: std.json.Value, token: 
 priv fn windows(app: cn.server.App, session: str, stop: () -> bool) -> Vec<Listed> needs { cn.server.Machine } {
     let first: Option<Target> = .None
     let rows: Vec<std.json.Value> = []
-    for native in app.automation.ask_all("developer.targets", PROBE_NS, { => stop() }) {
+    for native in app.automation.ask_all("developer.targets", std.json.object().finish(), PROBE_NS, { => stop() }) {
         let .Some(ready) = ready_target(native) else { continue }
         if first is .None { first = .Some(ready.clone()) }
         let computer = member_text(native, "computer")

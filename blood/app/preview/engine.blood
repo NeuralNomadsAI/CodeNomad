@@ -108,6 +108,7 @@ pub fn Views.turn(
     let wished = wish(a, win, scene)
     if floating && handle != 0 && wished.is_some() { v.keep_place(handle) }
     if wished is .Some(w) && handle != 0 { v.place(a, w, floating, win, handle, scale, mut out) }
+    if !floating && handle != 0 { v.off_screen(a, win, handle, scale, scene, mut out) }
     for j in 0..v.held.len() {
         if v.held[j].win != win || v.held[j].popup { continue }
         let held = wished is .Some(w) && w.tab == v.held[j].tab && w.key == v.held[j].key
@@ -133,11 +134,11 @@ priv fn Views.find(v: Views, tab: u64, key: str) -> Option<u64> { v.held.find_in
 priv fn Views.place(
     mut v: Views, a: cn.app.App, w: Wish, floating: bool, win: u64, handle: u64, scale: f64, mut out: Vec<cn.app.Msg>,
 ) needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
-    // Another page in the same place goes.
+    // A page keeps its view while another takes its place: an agent may be driving it. The floating window holds one.
     let i = v.held.len()
     while i > 0 {
         i -= 1
-        let stale = !v.held[i].popup && v.held[i].tab == w.tab && if v.held[i].key == w.key { v.held[i].restricted != w.restricted } else { v.held[i].floating == floating }
+        let stale = !v.held[i].popup && v.held[i].tab == w.tab && if v.held[i].key == w.key { v.held[i].restricted != w.restricted } else { floating && v.held[i].floating }
         if stale { v.drop_at(i, mut out) }
     }
     if v.find(w.tab, w.key) is .None { v.open(a, w, floating, win, handle, mut out) }
@@ -157,6 +158,34 @@ priv fn Views.place(
         if cn.webview.WebView.set_preview_profile(view, w.mobile, w.zoom.to_f64()) { v.held[j].profile = .Some((w.mobile, w.zoom)) }
     }
     v.show(j, placed && w.visible)
+}
+
+/// The hidden views of the pages window `win` does not show: those of conversations not on screen.
+priv fn Views.off_screen(
+    mut v: Views, a: cn.app.App, win: u64, handle: u64, scale: f64, scene: ui.Scene<cn.app.Msg>, mut out: Vec<cn.app.Msg>,
+) needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
+    let .Some(k) = a.win_at(win) else { return }
+    // The size a shown page would have, once the window has drawn one.
+    let room = scene.rect_of(viewport_id(false)) ?? ui.Rect { x: 0.0, y: 0.0, w: 1024.0, h: 768.0 }
+    for t in a.tabs {
+        if t.project.win != a.wins[k].id { continue }
+        for p in t.preview.pages {
+            let key = "page:${p.session}"
+            if !p.open || !p.opener.is_empty() || !p.can_load() || v.find(t.project.tab, key) is .Some(_) { continue }
+            let (at, zoom) = p.viewport.fit(room) ?? continue
+            let wish = Wish {
+                key: key.clone(), tab: t.project.tab, kind: .WebPreview, url: p.resolved.clone(), restricted: p.restricted, at, zoom,
+                mobile: p.viewport.mobile(), comment: false, visible: false,
+            }
+            v.open(a, wish, false, win, handle, mut out)
+            let .Some(j) = v.find(t.project.tab, key) else { continue }
+            let .Some(view) = v.held[j].view else { continue }
+            if cn.webview.Bounds.from_logical(at.x.to_f64(), at.y.to_f64(), at.w.to_f64(), at.h.to_f64(), scale) is .Some(b) {
+                let _ = try { cn.webview.WebView.set_bounds(view, b, scale)? }
+            }
+            cn.webview.WebView.set_visible(view, false)
+        }
+    }
 }
 
 /// Shows or hides a view, without taking from an agent the page it is drawing.

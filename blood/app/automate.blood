@@ -28,6 +28,50 @@ priv fn App.window_name(a: App, i: u64) -> str {
 
 priv fn App.instance(a: App, i: u64) -> str { "${a.own.automation.run}-${a.wins[i].id}" }
 
+/// The first main window's.
+fn App.main_instance(a: App) -> str { if a.wins.find_index({ w => w.is_main() }) is .Some(i) { a.instance(i) } else { "" } }
+
+/// `preview.targets`: the project tabs of the server's `workspaces` that can show a conversation's preview.
+priv fn App.preview_tabs(a: App, i: u64, params: std.json.Value) -> std.json.Value {
+    let session = text_of(params, "sessionID")
+    let workspaces: Vec<str> = []
+    if params.get_view("workspaces") is .Some(list) {
+        for k in 0..list.len() { if list.at_view(k) is .Some(id) && id.as_str() is .Some(text) { workspaces.push(text) } }
+    }
+    let tabs: Vec<std.json.Value> = []
+    for t in a.tabs {
+        let p: view Project = t.project
+        if !p.server.is_empty() || !p.sidecar.is_empty() || !workspaces.contains(p.workspace) { continue }
+        let row = std.json.object()
+        row.push("tab", string("${p.tab}"))
+        row.push("workspace", string(p.workspace))
+        row.push("active", .Bool { value: a.wins[i].tab == p.tab })
+        row.push("hasPreview", .Bool { value: t.preview.page_at(session) is .Some(k) && t.preview.pages[k].open })
+        tabs.push(row.finish())
+    }
+    let o = std.json.object()
+    o.push("runId", string(a.own.automation.run))
+    o.push("windowInstance", string(a.instance(i)))
+    o.push("focused", .Bool { value: a.cx.focused })
+    o.push("host", string(a.cx.computer))
+    o.push("tabs", array(move tabs))
+    o.finish()
+}
+
+/// `preview.hold`: the tab takes the conversation's browser, selecting and focusing nothing. Its answer follows the
+/// hold it takes.
+priv fn App.preview_hold(mut a: App, params: std.json.Value, id: str) -> Msg {
+    let tab = text_of(params, "tab")
+    let workspace = text_of(params, "workspace")
+    let found = a.tabs.find_index { t => "${t.project.tab}" == tab && t.project.workspace == workspace && t.project.server.is_empty() }
+    if found is .Some(t) && a.tabs[t].preview.ask_for(a.cx, text_of(params, "sessionID")) {
+        return .In { tab: a.tabs[t].project.tab, msg: .Preview { msg: .Asked { id: id.clone() } } }
+    }
+    let o = std.json.object()
+    o.push("held", .Bool { value: false })
+    .In { tab: 0, msg: .Automation { msg: .Answer { id: id.clone(), value: o.finish() } } }
+}
+
 priv fn App.window_status(a: App, i: u64) -> std.json.Value {
     let o = std.json.object()
     o.push("state", string("ready"))
@@ -297,7 +341,9 @@ fn App.automate<M>(mut a: App, i: u64, sh: ui.Window, scene: ui.Scene<M>, host: 
         }
     }
     a.own.automation.pending = .None
+    if request.method == "preview.hold" { return .Some(a.preview_hold(params.clone(), request.id)) }
     let value = match request.method {
+        "preview.targets" => a.preview_tabs(i, params.clone())
         "developer.status" | "developer.targets" => {
             let o = std.json.object()
             o.push("status", a.window_status(i))

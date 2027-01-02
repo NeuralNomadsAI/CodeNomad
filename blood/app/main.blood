@@ -179,6 +179,10 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
     if a.cx.store is .Some(s) { a.reopen(cn.app.read_layouts(s)) }
     if a.cx.store is .Some(s) { cn.app.settings.restore_drafts(mut a.own.settings, s) }
     a.launch = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    a.cx.computer = std.sys.Env.var_non_empty("COMPUTERNAME") ?? std.sys.Env.var_non_empty("HOSTNAME") ?? "unnamed computer"
+    // Named before anything is asked of it: the first hold already says its window.
+    a.own.automation.run = "run-${a.launch}"
+    a.cx.window = a.main_instance()
     // Each profile is a sender of its own, as in the Rust application.
     let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
     let sender = cn.host.notifications.Delivery.for_profile(name, clicks)
@@ -261,6 +265,7 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         let focused = false
         for w in a.wins { if r.window(w.id) is .Some(info) && info.focused { focused = true } }
         a.cx.focused = focused
+        a.cx.window = a.main_instance()
         let front = a.wins[0].id
         bus.host.store(r.window_handle(front), .Release)
         let system = cn.app.platform.desktop.system_window(r.window_handle(front))

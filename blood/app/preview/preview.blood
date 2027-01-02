@@ -21,8 +21,12 @@ pub struct State {
     /// For those views, by key; the window loop takes them.
     pub commands: Vec<(str, Command)> = []
     /// A native view can be made on this system.
-    pub hold: Option<Hold> = .None
-    pub flight: Option<Flight> = .None
+    pub holds: Vec<Hold> = []
+    pub flights: Vec<Flight> = []
+    /// The conversations an agent asked this tab for, each until when.
+    pub asked: Vec<(str, u64)> = []
+    /// The revision of the sessions the holds were last chosen from.
+    chosen: u64 = 0
 }
 
 pub fn State.page_at(s: State, session: str) -> Option<u64> { s.pages.find_index { p => p.session == session } }
@@ -73,13 +77,15 @@ pub enum Msg {
     Stepped { ticket: u64, result: Result<str, str> }
     Staged { ticket: u64, result: Result<Staged, str> }
     Slept { ticket: u64 }
+    /// An agent's `preview` asked this tab to take a conversation; the channel request `id` waits for it.
+    Asked { id: str }
 }
 
 pub enum Job {
     Create { request: u64, session: str, url: str, host_page: bool }
     Delete { key: str }
-    Hold { session: str }
-    Poll { session: str, hold: str, renew: bool, idle: bool, has_preview: bool }
+    Hold { session: str, idle: bool, holder: Holder }
+    Poll { session: str, hold: str, renew: bool, idle: bool, has_preview: bool, holder: Holder }
     Answer { session: str, hold: str, id: str, result: Result<std.json.Value, str> }
     Release { session: str, hold: str }
     Stage { ticket: u64, files: std.json.Value }
@@ -212,7 +218,7 @@ fn State.child(mut s: State, session: str) {
 /// A child window is gone, and everything about it.
 fn State.drop_child(mut s: State, session: str, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.page_at(session) else { return }
-    if s.flight is .Some(f) && f.session == session { s.fail_flight(CHANGED, mut fx) }
+    if s.flights.find_index({ f => f.session == session }) is .Some(at) { s.end_flight(at, .Err(CHANGED), mut fx) }
     if !s.pages[i].uploads.is_empty() { fx.run(.Unstage { dirs: std.mem.replace(mut s.pages[i].uploads, []) }) }
     let key = "page:$session"
     s.engines.retain { k => k != key }
@@ -546,7 +552,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
                 let session = key[5..].clone()
                 let .Some(i) = s.page_at(session) else { return }
                 if event is .InitFailed { .. } && !s.pages[i].opener.is_empty() {
-                    if s.flight is .Some(f) && f.session == session { s.fail_flight("Cannot open a child browser window", mut fx) }
+                    if s.flights.find_index({ f => f.session == session }) is .Some(at) { s.end_flight(at, .Err("Cannot open a child browser window"), mut fx) }
                     return s.drop_child(session, mut fx)
                 }
                 s.observe(i, move event, mut fx)
@@ -559,10 +565,16 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         }
         .Relayed { request, session, host_page, reply } => relayed(mut s, p, request, session, host_page, move reply, mut fx)
         .Titled { key, title } => if key.starts_with("page:") && s.page_at(key[5..].clone()) is .Some(i) { s.pages[i].title = title.clone() }
-        .Held { session, hold } => s.held(_cx, session, hold, mut fx)
+        .Held { session, hold } => s.held(_cx, p, session, hold, mut fx)
         .Heard { hold, request } => s.heard(_cx, p, hold, request, mut fx)
-        .Polled { hold, ok } => s.polled(_cx, hold, ok, mut fx)
-        .Repoll { hold } => s.repoll(_cx, hold, mut fx)
+        .Polled { hold, ok } => s.polled(_cx, p, hold, ok, mut fx)
+        .Repoll { hold } => s.repoll(_cx, p, hold, mut fx)
+        .Asked { id } => {
+            s.follow(_cx, p, mut fx)
+            let held = std.json.object()
+            held.push("held", .Bool { value: true })
+            fx.act(.Tell { msg: .Automation { msg: .Answer { id: id.clone(), value: held.finish() } } })
+        }
         .Expired { id } => s.expired(id, mut fx)
         .Stepped { ticket, result } => s.stepped(_cx, ticket, result.clone(), mut fx)
         .Staged { ticket, result } => s.staged(_cx, ticket, result.clone(), mut fx)
@@ -631,7 +643,11 @@ priv fn admit_sidecar(mut s: State, p: cn.app.Project, request: u64, move reply:
 }
 pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     if e is .Session { s.quiet() }
-    if e is .Session | .Online { s.follow(p, mut fx) }
+    // A conversation that starts working holds its browser before its first command.
+    if e is .Session | .Online || (e is .Server { .. } && s.chosen != p.data.sessions.rev) {
+        s.chosen = p.data.sessions.rev
+        s.follow(_cx, p, mut fx)
+    }
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {

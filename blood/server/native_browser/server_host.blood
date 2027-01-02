@@ -7,8 +7,8 @@ pub fn run(app: cn.server.App) needs { cn.server.Machine } {
     provide { ServerHost(app) } { serve(app) }
 }
 
-/// Whether a preview can be driven: the application started this server for its windows, which have one.
-pub fn has_windows(app: cn.server.App) -> bool { app.launch.background }
+/// Whether a preview can be driven: the application started this server for its windows, or one of them answers it.
+pub fn has_windows(app: cn.server.App) -> bool { app.launch.background || app.automation.seen() }
 
 /// The `preview` tool called by a conversation.
 pub fn agent_call(app: cn.server.App, session: str, input: std.json.Value, cancel: () -> bool) -> Result<str, str> needs { cn.server.Machine } {
@@ -61,8 +61,9 @@ layer ServerHost(app: cn.server.App): Host needs { cn.server.Machine } {
 
     fn last_tab(session: str) -> Option<str> { app.last_tabs.get(session) }
 
-    // The application windows' channel belongs to the automation area, which has not ported it.
-    fn ask_windows(method: str, params: str) -> Vec<str> { [] }
+    fn ask_windows(method: str, params: str) -> Vec<str> {
+        [answer.encode() for answer in app.automation.ask_windows(method, cn.server.settings.json(params))]
+    }
 }
 
 priv fn open_ids(app: cn.server.App) -> Vec<str> {

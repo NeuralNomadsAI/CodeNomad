@@ -9,10 +9,8 @@ layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
             .Direct => [cn.server.settings.json(cn.server.direct.tool_definition())]
             .SessionSearch => [cn.server.settings.json(cn.server.sessions.search.DEFINITION)]
             .Preview => {
-                let out: Vec<std.json.Value> = []
-                if cn.server.native_browser.has_windows(app) { out.push(cn.server.native_browser.definition()) }
-                // Once a window of the application answers this server.
-                if app.automation.seen() { out.append_move(cn.server.automation.definitions()) }
+                let out: Vec<std.json.Value> = [cn.server.native_browser.definition()]
+                out.append_move(cn.server.automation.definitions())
                 out
             }
         }
@@ -37,7 +35,7 @@ layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
         }
     }
     fn memory_enabled() -> bool { (try cn.server.memory.enabled(app.settings)).unwrap_or(false) }
-    fn preview_available() -> bool { cn.server.native_browser.has_windows(app) || app.automation.seen() }
+    fn preview_available() -> bool { cn.server.native_browser.has_windows(app) }
     fn missions_on() -> bool { false }
     fn alone() -> bool { cn.server.automation.alone(cn.server.older_install.bridges_folder(app.launch.env.view_of())) }
 }

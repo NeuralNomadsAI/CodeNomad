@@ -10,6 +10,8 @@ const MAX_PENDING: u64 = 32
 /// PNG screenshots and whole UI snapshots.
 const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024
 const STEP_NS: u64 = 10_000_000
+/// What `preview.targets` and `preview.hold` wait for a window.
+const PREVIEW_NS: u64 = 2_000_000_000
 pub const DETACHED: str = "Native desktop window detached"
 
 struct Job {
@@ -250,11 +252,17 @@ fn Desk.ask(d: Desk, method: str, params: std.json.Value, timeout_ns: u64, stop:
     .Err(DETACHED.clone())
 }
 
+/// The answers to a `preview.*` request: of the window `params.runId` names, else of every attached one.
+pub fn Desk.ask_windows(d: Desk, method: str, params: std.json.Value) -> Vec<std.json.Value> needs { std.sys.Clock, std.sys.Random } {
+    if params.get_view("runId").is_none() { return d.ask_all(method, params, PREVIEW_NS, { => false }) }
+    match d.ask(method, params, PREVIEW_NS, { => false }) { .Ok(answer) => [answer.clone()], .Err(_) => [] }
+}
+
 /// Asks every attached window at once; the answers of those that gave one, this PC's own first.
-fn Desk.ask_all(d: Desk, method: str, timeout_ns: u64, stop: () -> bool) -> Vec<std.json.Value> needs { std.sys.Clock, std.sys.Random } {
+fn Desk.ask_all(d: Desk, method: str, params: std.json.Value, timeout_ns: u64, stop: () -> bool) -> Vec<std.json.Value> needs { std.sys.Clock, std.sys.Random } {
     let waiting: Vec<Sent> = []
     for run in d.runs(std.sys.Clock.now()) {
-        if d.send(run.clone(), method, std.json.object().finish(), timeout_ns) is .Ok(sent) { waiting.push(Sent { run: sent.run.clone(), id: sent.id.clone() }) }
+        if d.send(run.clone(), method, params, timeout_ns) is .Ok(sent) { waiting.push(Sent { run: sent.run.clone(), id: sent.id.clone() }) }
     }
     let answers: Vec<Option<std.json.Value>> = []
     for _ in 0..waiting.len() { answers.push(.None) }

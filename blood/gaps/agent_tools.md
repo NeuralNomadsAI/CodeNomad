@@ -1,2 +1,1 @@
-- `inspect`, `act` and `screenshot` are given once a window answers the server. `preview` lists only the tabs that hold the conversation's browser.
 - A wake during the folder reads is only seen at the next tick: the loop reads and links in turn, without a task beside the read.
