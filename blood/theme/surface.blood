@@ -326,15 +326,7 @@ pub fn loading<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str) {
 
 /// How much of a whole is used, from 0 to 1.
 pub fn progress<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, ratio: f32, ink: ui.Color, height: f32 = 8.0) {
-    let track = v.style(ui.Style { bg: .Some(t.c.surface_inset), border_w: 1.0, border: .Some(t.c.border_base), pad: ui.Insets.all(1.0) })
-    let part = std.f32.max(std.f32.min(ratio, 1.0), 0.0)
-    v.grid(key, ui.Box { style: track, h: .Fixed { pt: height } }, [.Fr { n: part }, .Fr { n: 1.0 - part }]) { mut v =>
-        v.describe_label(name)
-        v.describe_range(part, 0.0, 1.0)
-        let st = v.style(ui.Style { bg: .Some(ink) })
-        v.rect("fill", ui.Box { style: st, h: .Fixed { pt: height - 2.0 } })
-        v.rect("rest", ui.Box { h: .Fixed { pt: height - 2.0 } })
-    }
+    ui.kit.progress_with(mut v, key, name, ratio, ui.kit.ProgressLook { track: t.c.surface_inset, border: t.c.border_base, fill: ink, h: height })
 }
 
 // ---------------------------------------------------------------- windows

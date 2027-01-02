@@ -125,91 +125,56 @@ pub struct ChoiceLook {
     compact: bool = false
 }
 
-priv fn choice_box<Msg>(mut v: ui.View<Msg>, t: Theme, look: ChoiceLook) -> ui.Box {
-    let style = v.style(ui.Style {
-        hover_bg: if look.disabled || !look.text { .None } else { .Some(t.c.surface_hover_overlay) }
+priv fn choice_look(t: Theme, look: ChoiceLook) -> ui.kit.ChoiceLook {
+    ui.kit.ChoiceLook {
+        on: t.c.accent
+        on_ink: t.c.text_on_accent
+        off: t.c.surface_field
+        off_border: t.c.unchecked_border
+        ink: t.c.text_primary
+        font: font(.Label)
+        hover: .Some(t.c.surface_hover_overlay)
         pad: if look.text { ui.Insets.xy(SPACE_XS, SPACE_XS) } else { ui.Insets.zero() }
+        gap: SPACE_SM
+        min_side: t.target(20.0)
         opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
-    })
-    ui.Box { style, w: .Hug, min_w: t.target(20.0), min_h: t.target(20.0), gap: SPACE_SM, align: .Center, justify: if look.text { .Start } else { .Center } }
+        disabled: look.disabled
+        text: look.text
+    }
 }
 
-priv fn choice_act<Msg>(mut v: ui.View<Msg>, name: str, look: ChoiceLook, move msg: Msg) {
-    if look.disabled { let _ = move msg } else { v.on_click(move msg) }
-    v.describe_label(name)
-}
-
-priv fn choice_text<Msg>(mut v: ui.View<Msg>, t: Theme, name: str, look: ChoiceLook) {
-    if !look.text { return }
-    label(mut v, "text", name, .Label, t.c.text_primary)
-    v.decorative()
+priv fn switch_look(t: Theme, look: ChoiceLook) -> ui.kit.SwitchLook {
+    let (w, h): (f32, f32) = if look.compact { (32.0, 20.0) } else { (36.0, 24.0) }
+    ui.kit.SwitchLook {
+        on: if look.success { t.c.success } else { t.c.accent }
+        knob_on: if look.success { t.c.text_on_success } else { t.c.text_on_accent }
+        off: t.c.switch_off
+        knob_off: if t.dark { t.c.text_primary } else { t.c.surface_field }
+        off_border: t.c.border_base
+        w
+        h
+    }
 }
 
 /// Chooses any number of things. `msg` asks to flip it.
 pub fn checkbox<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool, look: ChoiceLook, move msg: Msg) {
-    v.row(key, choice_box(mut v, t, look)) { mut v =>
-        choice_act(mut v, name, look, move msg)
-        v.describe((if on { ui.CHECKED } else { 0 }) | (if look.disabled { ui.DISABLED } else { 0 }), "")
-        let full = on || look.mixed
-        let st = v.style(ui.Style {
-            bg: .Some(if full { t.c.accent } else { t.c.surface_field })
-            border_w: 1.0
-            border: .Some(if full { t.c.accent } else { t.c.unchecked_border })
-        })
-        v.row("box", ui.Box { style: st, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
-            if full { icon(mut v, "mark", if look.mixed { .Minus } else { .Check }, 12.0, t.c.text_on_accent) }
-        }
-        choice_text(mut v, t, name, look)
-    }
+    let state: ui.kit.CheckState = if look.mixed { .Indeterminate } else if on { .Checked } else { .Unchecked }
+    ui.kit.checkbox_with(mut v, key, name, state, choice_look(t, look), move msg)
 }
 
 /// Chooses one thing among several. Give every button of the group the same column or row.
 pub fn radio<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool, look: ChoiceLook, move msg: Msg) {
-    v.row(key, choice_box(mut v, t, look)) { mut v =>
-        choice_act(mut v, name, look, move msg)
-        v.describe_radio(on)
-        let st = v.style(ui.Style {
-            bg: .Some(if on { t.c.accent } else { t.c.surface_field })
-            border_w: 1.0
-            border: .Some(if on { t.c.accent } else { t.c.unchecked_border })
-            radius: 8.0
-        })
-        v.row("ring", ui.Box { style: st, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
-            if on {
-                let dot = v.style(ui.Style { bg: .Some(t.c.text_on_accent), radius: 4.0 })
-                v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
-            }
-        }
-        choice_text(mut v, t, name, look)
-    }
+    ui.kit.radio_with(mut v, key, name, on, choice_look(t, look), move msg)
 }
 
 /// Turns one thing on or off at once.
 pub fn switch<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool, look: ChoiceLook, move msg: Msg) {
-    v.row(key, choice_box(mut v, t, look)) { mut v =>
-        choice_act(mut v, name, look, move msg)
-        v.describe_switch(on)
-        switch_track(mut v, t, "track", on, look)
-        choice_text(mut v, t, name, look)
-    }
+    ui.kit.switch_with(mut v, key, name, on, choice_look(t, look), switch_look(t, look), move msg)
 }
 
 /// What a switch shows, for a row that switches as a whole and says so with `describe_switch`.
 pub fn switch_track<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, on: bool, look: ChoiceLook) {
-    let (w, h): (f32, f32) = if look.compact { (32.0, 20.0) } else { (36.0, 24.0) }
-    let full = if look.success { t.c.success } else { t.c.accent }
-    let knob = if on { if look.success { t.c.text_on_success } else { t.c.text_on_accent } } else if t.dark { t.c.text_primary } else { t.c.surface_field }
-    let track = v.style(ui.Style {
-        bg: .Some(if on { full } else { t.c.switch_off })
-        border_w: 1.0
-        border: .Some(if on { full } else { t.c.border_base })
-        radius: h * 0.5
-        pad: ui.Insets.all(2.0)
-    })
-    v.row(key, ui.Box { style: track, w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: if on { .End } else { .Start } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(knob), radius: (h - 4.0) * 0.5, animate: true })
-        v.rect("knob", ui.Box { style: st, w: .Fixed { pt: h - 4.0 }, h: .Fixed { pt: h - 4.0 } })
-    }
+    ui.kit.switch_track_with(mut v, key, on, switch_look(t, look))
 }
 
 /// A few exclusive choices side by side. The left and right arrows move the choice; `off` takes none.
