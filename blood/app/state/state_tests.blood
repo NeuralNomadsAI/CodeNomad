@@ -366,3 +366,16 @@ test "a conversation opened while OpenCode is stalled is read once it answers, h
     let _ = b.due()
     assert !b.fx.jobs.any { j => j is .Asks { session } && session == "ses_a" }
 }
+
+test "many changes in a row are saved by one timer, which waits again when something moved" {
+    let r = cn.app.testing.Rig.new(1280.0, 800.0)
+    let fx = cn.app.Fx.new<Msg, Job>()
+    r.app.tabs[0].project.data.save_due = false
+    for _ in 0..3 { update(mut r.app.tabs[0].project, r.app.cx, .Forget, mut fx) }
+    assert fx.cmds.len() == 1
+    let last = r.app.tabs[0].project.data.unsaved
+    update(mut r.app.tabs[0].project, r.app.cx, .SaveDue { unsaved: last - 2 }, mut fx)
+    assert fx.cmds.len() == 2 && r.app.tabs[0].project.data.save_due
+    update(mut r.app.tabs[0].project, r.app.cx, .SaveDue { unsaved: last }, mut fx)
+    assert fx.cmds.len() == 2 && !r.app.tabs[0].project.data.save_due
+}

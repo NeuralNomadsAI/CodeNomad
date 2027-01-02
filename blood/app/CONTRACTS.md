@@ -28,6 +28,7 @@ An area is a folder of `app/`: `State` (all fields with a default), `Msg`, `Job`
 
 - **State changes only in `update` and `event`.** `draw` and `popup` read `State`, `Cx` and `Project`, and never ask where the mouse is: styles do (`hover_opacity`).
 - **What changes anywhere else raises a counter** (`still.blood`): `app.seen`, `tab.seen.touch(area)` or the area's own. The frame repeats the last picture of a part until its counter moves. The suites draw every picture twice and name one that is old; a test that writes state by hand raises the counter too (`Rig.prefer`).
+- **Each message costs a picture, a timer's included**: one timer at a time, not one for each letter, word or step of a scroll.
 - What is written after a picture (`App.anchor`, `arrange`, `catch_up`) stands in for what `ui` lacks: add nothing there. `cn.richtext` still needs an `arrange` for the window's fonts (`r.lay()` in a test).
 - An area never reads or draws another's state. A value two areas show goes in `Project` or `Cx`; a request to the application is an `Act`; another area of the tab gets `.Tell { msg: .Composer { msg: ... } }`.
 - `fx.run(job)` uses one of eight workers; a job that lasts is `fx.follow("key", job)`, looping on `!std.tasks.scope_cancelled()` until replaced, `fx.leave` or the tab closes.

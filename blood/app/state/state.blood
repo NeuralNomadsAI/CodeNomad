@@ -35,6 +35,8 @@ pub struct Data {
     recalling: bool = false
     /// Counts what is worth saving.
     unsaved: u64 = 0
+    /// `.SaveDue` is on its way.
+    save_due: bool = false
     saved: u64 = 0
     /// Conversations whose saved words are wrong.
     gone: Vec<str> = []
@@ -161,11 +163,20 @@ pub fn update(mut p: cn.app.Project, cx: cn.app.Cx, move msg: Msg, mut fx: cn.ap
             // It was deleted while the application was closed.
             if std.mem.replace(mut p.data.reopened, .None) is .Some(id) && p.data.sessions.find(id) is .None { close(mut p, id, mut fx) }
         }
-        .SaveDue { unsaved } => if unsaved == p.data.unsaved { keep_now(mut p, cx, mut fx) }
+        .SaveDue { unsaved } => {
+            p.data.save_due = false
+            if unsaved == p.data.unsaved { keep_now(mut p, cx, mut fx); return }
+            save_soon(mut p, mut fx)
+        }
         m => p.data.take(p.path, m, mut fx)
     }
-    // Written once nothing moves any more.
-    if p.data.unsaved != unsaved { fx.after(2000, .SaveDue { unsaved: p.data.unsaved }) }
+    if p.data.unsaved != unsaved { save_soon(mut p, mut fx) }
+}
+
+/// Written once nothing moves any more. One timer at a time: each that ends costs a picture, and a scroll changes the place at every step.
+priv fn save_soon(mut p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if std.mem.replace(mut p.data.save_due, true) { return }
+    fx.after(2000, .SaveDue { unsaved: p.data.unsaved })
 }
 
 /// Saves what changed, now.
