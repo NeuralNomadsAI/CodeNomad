@@ -68,12 +68,17 @@ fn answers(record: Record) -> Option<cn.client.Backend> needs { cn.client.Api } 
 
 /// Attaches to the server the record names. A server that refuses its token, or publishes none,
 /// is attached unsigned: it asks for its password instead.
-pub fn attach(data_dir: str, record: Record) -> Option<Attached> needs { cn.client.Api } {
+pub fn attach(data_dir: str, record: Record) -> Option<Attached> needs { std.sys.Fs, cn.client.Api } {
     let signed = sign_in(record)
     let signed_in = signed is .Some(_)
     let backend = match move signed {
         .Some(b) => b
         .None => answers(record) ?? return .None
+    }
+    // A dead server's successor answers on the same port, and has published its own record by then: it's not the one asked.
+    if !signed_in && read_record(data_dir) is .Some(now) && now.start_id != record.start_id {
+        cn.client.Api.forget(backend)
+        return .None
     }
     .Some(Attached { backend, data_dir: data_dir.clone(), url: record.url.clone(), start_id: record.start_id.clone(), signed_in })
 }

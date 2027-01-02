@@ -61,6 +61,9 @@ test "a running server is joined with its token, and a wrong identity is not" {
         let other = read_record(dir.path()) ?? return
         other.server_id = .Some("another")
         assert attach(dir.path(), other) is .Some(h) && !h.signed_in
+        // The record of a server that died, whose successor answers on its port.
+        other.start_id = "dead"
+        assert attach(dir.path(), other) is .None
     }
 }
 
