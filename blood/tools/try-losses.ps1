@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory $Pictures -Force | Out-Null
 if (!$NoBuild) {
-    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $Real *> "$Pictures\build.log"
+    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main --dev -o $Real *> "$Pictures\build.log"
     if ($LASTEXITCODE) { "FAIL  build (see $Pictures\build.log)"; exit 1 }
 }
 Add-Type -Namespace Win -Name Proc -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);'

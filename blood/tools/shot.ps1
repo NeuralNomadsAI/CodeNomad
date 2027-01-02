@@ -2,7 +2,7 @@
 $exe = 'R:\cn-blood\out\' + (Split-Path (Split-Path (Split-Path $PSScriptRoot)) -Leaf) + '-shot.exe'
 New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($args[0])
-pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.shot.main -o $exe
+pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.shot.main --dev -o $exe
 if ($LASTEXITCODE) { exit 1 }
 $w = if ($args[1]) { $args[1] } else { 1280 }; $h = if ($args[2]) { $args[2] } else { 800 }
 $p = Start-Process $exe -ArgumentList (@("`"$out`"", $w, $h) + @($args[3..4] | Where-Object { $_ })) -WindowStyle Hidden -Wait -PassThru

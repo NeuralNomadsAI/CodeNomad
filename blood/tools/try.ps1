@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 if (!$Inner) {
     foreach ($file in $Server, $OpenCode) { if (!(Test-Path $file)) { "Missing: $file"; exit 2 } }
     if ($Build -or !(Test-Path $App)) {
-        & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $App
+        & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main --dev -o $App
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     if (!$Root) { $Root = Join-Path ((Test-Path R:\cn-tmp) ? 'R:\cn-tmp' : [IO.Path]::GetTempPath()) ('cn-try-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)) }

@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory $Pictures -Force | Out-Null
 if (!$NoBuild) {
-    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $App *> "$Pictures\build.log"
+    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main --dev -o $App *> "$Pictures\build.log"
     if ($LASTEXITCODE) { "FAIL  build (see $Pictures\build.log)"; exit 1 }
 }
 $root = "$Pictures\profile"

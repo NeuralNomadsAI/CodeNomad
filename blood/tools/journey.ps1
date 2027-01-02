@@ -20,7 +20,7 @@ if (!$NoBuild) {
     else {
         $time = [Diagnostics.Stopwatch]::StartNew()
         Remove-Item "$App.tree" -ErrorAction SilentlyContinue
-        & $pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $App *> "$Pictures\build.log"
+        & $pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main --dev -o $App *> "$Pictures\build.log"
         if ($LASTEXITCODE) { "FAIL  build (see $Pictures\build.log)"; exit 1 }
         if ($tree) { Set-Content "$App.tree" $tree }
         "ok    build, $([int]$time.Elapsed.TotalSeconds) s"
