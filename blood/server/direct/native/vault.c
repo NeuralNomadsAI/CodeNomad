@@ -1,5 +1,7 @@
 // The OS protection of bridge tokens: Windows DPAPI and the macOS login Keychain. Returns the length
 // written to `out`, or the negated platform error. Nothing else protects anything.
+// For `memset_s` on macOS.
+#define __STDC_WANT_LIB_EXT1__ 1
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
