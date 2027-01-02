@@ -3,3 +3,5 @@
 - The node view has no "Zoom to area", and draws the link between two rounds of a loop solid, not dashed.
 - A remote server with no saved configurations does not offer the host's.
 - The list has no Preferences button, and a selected Mission's menu no "New sub-Mission": neither is ported.
+- The list unfolds sub-Missions only: Rune also unfolds a Mission's steps under its row, without selecting it.
+- The flag shows the recorded state: Rune also tells whether the coordinator is working or waits for an answer, and greys a finished Mission already seen.

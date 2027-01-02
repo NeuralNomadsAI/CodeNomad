@@ -36,9 +36,8 @@ pub fn Stand.ink(s: Stand, c: cn.theme.Colors) -> ui.Color {
     match s {
         .Running => c.working
         .Completed => c.success
-        .Failed => c.error
-        .Paused => c.warning
-        .Prepared | .Waiting | .Stopped => c.text_muted
+        .Prepared | .Waiting => c.accent
+        .Paused | .Failed | .Stopped => c.text_muted
     }
 }
 
