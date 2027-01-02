@@ -177,9 +177,12 @@ priv fn recent_card(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>, b
         if !all.is_empty() {
             let band = v.style(ui.Style { bg: .Some(c.surface_field) })
             v.col("search", ui.Box { h: .Fixed(t.target(46.0)), justify: .Center, style: band }) { mut v =>
-                cn.theme.search_field(mut v, t, "field", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, "", cn.theme.SearchLook { size: .Large, band: true }, { move text => Msg.Query { text } })
-                v.on_key(.Enter, ui.Mods {}, .OpenFirst)
-                v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
+                cn.theme.search_field_with(mut v, t, "field", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, "", cn.theme.SearchLook { size: .Large, band: true }, { move text => Msg.Query { text } }) { mut v =>
+                    v.on_key(.Enter, ui.Mods {}, .OpenFirst)
+                    v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
+                    v.on_key(.Down, ui.Mods {}, .Highlight { down: true })
+                    v.on_key(.Up, ui.Mods {}, .Highlight { down: false })
+                }
             }
             cn.theme.row_divider(mut v, t, "under-search")
         }
@@ -195,15 +198,15 @@ priv fn recent_card(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>, b
             } else if shown.is_empty() {
                 v.text("none", t.tr("newInstanceLauncher.noMatch"), note)
             }
-            for r in shown { recent_row(s, cx, r, open.any({ p => same_folder(p, r.path) }), mut v) }
+            for i in 0..shown.len() { recent_row(s, cx, shown[i], open.any({ p => same_folder(p, shown[i].path) }), s.highlight == .Some(i), mut v) }
         }
     }
 }
 
-priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, mut v: ui.View<Msg>) {
+priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, lit: bool, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), hover_bg: .Some(c.surface_hover) })
+    let row = v.style(ui.Style { bg: .Some(if lit { c.surface_hover } else { ui.Color.clear() }), pad: ui.Insets.xy(12.0, 10.0), hover_bg: .Some(c.surface_hover) })
     let name = v.style(ui.Style { font: cn.theme.font(.BodySemibold), color: .Some(c.text_primary) })
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
     let stopped = r.sidecar && s.running(r.path) is .None
@@ -212,6 +215,7 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, mut v: ui.V
     v.col(r.path, ui.Box {}) { mut v =>
         v.row("line", ui.Box { align: .Center, gap: 8.0, style: row }) { mut v =>
             if !stopped { v.on_click(if r.sidecar { Msg.OpenSideCar { id: r.path.clone() } } else { Msg.Open { path: r.path.clone(), name: r.name.clone() } }) }
+            if lit { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
             v.describe_click_label("${r.title()} · $sub")
             cn.theme.icon(mut v, "icon", if r.sidecar { .AppWindow } else { .Folder }, cn.theme.ICON, c.text_secondary)
             v.col("details", ui.Box { gap: 2.0 }) { mut v =>

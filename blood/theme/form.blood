@@ -122,7 +122,12 @@ pub struct SearchLook {
 }
 
 /// A search or filter field: a magnifier, the text, `status` such as "3 of 12", and an X while there is text.
-pub fn search_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, hint: str, value: str, status: str, look: SearchLook, send: |move str| -> Msg) {
+pub fn search_field<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, hint: str, value: str, status: str, look: SearchLook, send: |move str| -> Msg) {
+    search_field_with(mut v, t, key, hint, value, status, look, send) { mut _v => () }
+}
+
+/// The same; `typing` declares what the field itself answers: `on_key` only fires on the node with the keyboard.
+pub fn search_field_with<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, hint: str, value: str, status: str, look: SearchLook, send: |move str| -> Msg, typing: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style {
         bg: .Some(t.c.surface_field)
         border_w: if look.band { 0.0 } else { 1.0 }
@@ -133,6 +138,7 @@ pub fn search_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, hint: str, val
     v.row(key, ui.Box { style: st, h: .Fixed { pt: t.target(h) }, gap: SPACE_SM, align: .Center }) { mut v =>
         icon(mut v, "icon", .Search, ICON, t.c.text_muted)
         text_field(mut v, t, "text", hint, hint, value, FieldLook { size: .Small, bare: true }, { move s => send(move s) })
+        typing(mut v)
         if !status.is_empty() {
             label(mut v, "status", status, .Small, t.c.text_muted)
             v.describe_live_polite()

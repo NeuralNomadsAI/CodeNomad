@@ -35,6 +35,8 @@ pub struct State {
     /// When the recent folders were read, in milliseconds, for their age.
     now: u64 = 0
     query: str = ""
+    /// The row of the recent list the arrows are on.
+    highlight: Option<u64> = .None
     meta: Meta = Meta {}
     /// The folder on its way to becoming a project.
     opening: str = ""
@@ -97,6 +99,8 @@ pub enum Msg {
     Query { text: str }
     Open { path: str, name: str }
     OpenFirst
+    /// An arrow in the search field moves along the rows.
+    Highlight { down: bool }
     /// A new temporary folder of the server, opened as a project.
     Temporary
     Opened { opened: Opened, on: str = "" }
@@ -262,6 +266,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Computer { id } => pick(mut s, cx, id, mut fx)
         .Recent { at } => {
             s.query = ""
+            s.highlight = .None
             fx.popup("recent-tabs", .At { id: at })
         }
         .SideCars => fx.act(.ShowSettings { section: .SideCars })
@@ -294,12 +299,26 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.recents = recents
             s.now = now
         }
-        .Query { text } => s.query = text
+        .Query { text } => {
+            s.query = text
+            s.highlight = .None
+        }
+        .Highlight { down } => {
+            let n = s.listed(cx).filter({ r => matches(r, s.query) }).len()
+            if n > 0 {
+                let next: u64 = match s.highlight {
+                    .None => if down { 0 } else { n - 1 }
+                    .Some(at) => (at + if down { 1 } else { n - 1 }) % n
+                }
+                s.highlight = .Some(next)
+            }
+        }
         .Open { path, name } => open(mut s, cx, path, name, mut fx)
         .OpenFirst => {
-            let shown = s.listed(cx)
-            let found = shown.find_index { r => matches(r, s.query) }
-            if found is .Some(i) && !s.query.trim().is_empty() {
+            let shown = s.listed(cx).filter { r => matches(r, s.query) }
+            // Without a highlighted row, Enter opens the first match of what was typed.
+            let i: u64 = s.highlight ?? if s.query.trim().is_empty() { shown.len() } else { 0 }
+            if i < shown.len() {
                 let (path, name) = (shown[i].path.clone(), shown[i].name.clone())
                 if shown[i].sidecar { fx.send(.OpenSideCar { id: path }) } else { open(mut s, cx, path, name, mut fx) }
             }

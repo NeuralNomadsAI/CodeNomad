@@ -304,3 +304,17 @@ test "a SideCar gets a tab of its own, which comes back and goes when the SideCa
     r.send(.Event { event: .Server { topic: "sidecar.removed", workspace: "", data: row(r#"{"sidecarId":"docs"}"#) } })
     assert r.app.tabs.len() == before
 }
+
+test "the arrows pick a recent project and Enter opens it" {
+    let r = started()
+    r.tell(0, .Launcher { msg: .Loaded { read: 1, recents: [cn.app.launcher.Recent { path: "/repo/one" }, cn.app.launcher.Recent { path: "/repo/two" }], meta: cn.app.launcher.Meta {}, last_clone_parent: "", now: 0 } })
+    r.app.work.clear()
+    r.tell(0, .Launcher { msg: .OpenFirst })
+    assert opens(r).is_empty()
+    let field = cn.app.testing.at(.Launcher).child("page").child("centred").child("shell").child("columns").child("recent").child("search").child("field").child("text")
+    r.send(.Focus { id: field })
+    assert r.scene.focused() == field
+    r.key(.Up, ui.Mods {})
+    r.key(.Enter, ui.Mods {})
+    assert opens(r) == ["/repo/two"]
+}
