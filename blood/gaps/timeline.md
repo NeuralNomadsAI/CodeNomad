@@ -1,0 +1,1 @@
+- A hit opened in another conversation can arrive unhighlighted until chosen again: the transcript lights it before its message is loaded (`relit` in `app/chat/chat.blood`, which should stay set until the page exists).
