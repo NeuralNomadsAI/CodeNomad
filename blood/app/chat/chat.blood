@@ -260,8 +260,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             for child in move s.cards.take_reads() { fx.run(.Steps { session: t.session.clone(), child }) }
         }
         .Text { ev } => {
-            if ev.kind is .Wheel { .. } { s.asked = .None }
-            if ev.kind is .Wheel { .. } || ev.kind is .Down { .. } { s.pinned = false }
+            // The keys that scroll are a wheel to what waits on the view.
+            let scrolls = ev.kind is .Wheel { .. } || ev.kind is .Key { key: .PageUp | .PageDown | .Home | .End, .. }
+            if scrolls { s.asked = .None }
+            if scrolls || ev.kind is .Down { .. } { s.pinned = false }
             if ev.kind is .Key { key, .. } {
                 let all = ui.edit_key(key, ev.mods) is .SelectAll
                 set_selected(mut s, t, all)

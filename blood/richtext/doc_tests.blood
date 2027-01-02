@@ -335,6 +335,24 @@ fn test_inks() -> Inks {
 
 fn turn(dy: f32, precise: bool) -> ui.InputEvent { event(.Wheel { dx: 0.0, dy, precise }, 10.0, 10.0) }
 
+test "page keys move a view less a line, Home and End go to the ends and End holds the last line" {
+    provide { ui.WindowHost } {
+        let d = Doc.new(numbered(60u64, 0u64, 20u64))
+        let _ = d.layout(test_fonts(), 400.0, 300.0)
+        let end = ui.engine.points(d.list.rows.total()) - 300.0
+        tap(mut d, .PageDown)
+        assert d.offset() == 276.0
+        tap(mut d, .End)
+        assert d.offset() == end && d.follow
+        tap(mut d, .PageUp)
+        assert d.offset() == end - 276.0 && !d.follow
+        tap(mut d, .Home)
+        assert d.offset() == 0.0
+    }
+}
+
+fn tap(mut d: Doc, key: ui.KeyIn) { let _ = d.input(event(.Key { key, repeat: false }, 0.0, 0.0)) }
+
 test "a notch of the wheel glides to its exact distance, a precise scroll is there at once" {
     provide { ui.WindowHost } {
         let f = test_fonts()

@@ -4,6 +4,9 @@
 /// answers. Only the pages on screen are laid out.
 namespace cn.richtext
 
+/// What a line of text takes, about: kept in sight by a page, and around a caret.
+const LINE: f32 = 24.0
+
 /// A place in the text. Between two wrapped lines, it is the start of the second.
 @derive(Copy, Eq, Ord, Show)
 pub struct Pos { page: u64, block: u64, byte: u64 }
@@ -397,8 +400,8 @@ pub fn Doc.wants(d: Doc, ev: ui.InputEvent) -> bool {
         .Key { key, .. } => match ui.edit_key(key, ev.mods) {
             .Copy => d.sel is .Some(_),
             .SelectAll => true,
-            .Move { extend, .. } => extend && d.sel is .Some(_),
-            _ => match key { .Up | .Down => ev.mods.shift && d.sel is .Some(_), .Escape => d.sel is .Some(_), _ => false },
+            .Move { extend: true, .. } => d.sel is .Some(_),
+            _ => match key { .Up | .Down => ev.mods.shift && d.sel is .Some(_), .Escape => d.sel is .Some(_), _ => d.paging(key, ev.mods) is .Some(_) },
         },
         _ => false,
     }
@@ -504,7 +507,19 @@ pub fn Doc.select_all(mut d: Doc) {
     d.sel = .Some(Sel { anchor: START, head: Pos { page, block, byte } })
 }
 
+/// How far Page Up, Page Down, Home or End move the view: a view less a line, or to an end.
+fn Doc.paging(d: Doc, key: ui.KeyIn, mods: ui.Mods) -> Option<f32> {
+    if mods != (ui.Mods {}) || d.list.rows.total() <= d.list.view { return .None }
+    let all = ui.engine.points(d.list.rows.total())
+    match key { .PageUp => .Some(LINE - d.view_h), .PageDown => .Some(d.view_h - LINE), .Home => .Some(0.0 - all), .End => .Some(all), _ => .None }
+}
+
 fn Doc.key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods) -> Act {
+    if d.paging(key, mods) is .Some(dy) {
+        d.halt()
+        let _ = d.scroll_by(dy)
+        return .None
+    }
     let edit = ui.edit_key(key, mods)
     if edit is .SelectAll { d.select_all(); return .None }
     let .Some(s) = d.sel else { return .None }
@@ -574,9 +589,8 @@ fn Doc.step_line(d: Doc, at: Pos, down: bool, x: f32) -> Pos {
 /// Scrolls as little as needed to show `at`.
 pub fn Doc.reveal(mut d: Doc, at: Pos) {
     d.halt()
-    let line: f32 = 24.0
     let y = d.line_top(at)
 
     if y < 0.0 { let _ = d.scroll_by(y) }
-    else if y + line > d.view_h { let _ = d.scroll_by(y + line - d.view_h) }
+    else if y + LINE > d.view_h { let _ = d.scroll_by(y + LINE - d.view_h) }
 }
