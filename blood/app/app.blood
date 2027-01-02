@@ -581,6 +581,8 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
+    let seen = a.tabs[i].status.in_view(side.child("status"), { id => scene.rect_of(id) })
+    if !seen.is_empty() { out.push(.In { tab, msg: .Status { msg: .InView { ids: seen } } }) }
     if a.wins[w].panel == .Files && scene.rect_of(cn.app.git.message_id(side)) is .Some(room) {
         if cn.app.git.arrange_message(mut a.tabs[i].git, host, room.w) { out.push(.In { tab, msg: .Git { msg: .Arranged } }) }
     }

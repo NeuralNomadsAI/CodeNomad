@@ -1,5 +1,16 @@
 namespace cn.app.status
 
+test "a section reads only when open and in view" {
+    let root = ui.key("panel")
+    let list = root.child("sections")
+    // The list is 100 points tall. The goal and the folded context are in it, the others start under it.
+    let asked = State {}.in_view(root, { id =>
+        let y: f32 = if id == list.child("goal") || id == list.child("context-usage") { 10.0 } else { 400.0 }
+        .Some(ui.Rect { x: 0.0, y: if id == list { 0.0 } else { y }, w: 300.0, h: if id == list { 100.0 } else { 40.0 } })
+    })
+    assert asked == ["goal"]
+}
+
 test "the tokens are read again once OpenCode is followed again" {
     let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
     let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }

@@ -22,7 +22,10 @@ pub struct State {
     pub cleanup: cn.app.status.cleanup.State = cn.app.status.cleanup.State {}
     pub sessions: cn.app.status.sessions.State = cn.app.status.sessions.State {}
     pub temporary: cn.app.status.temporary.State = cn.app.status.temporary.State {}
-    open: Vec<str> = ["goal"]
+    /// The other sections are open at first. The Rust application has the context on demand and the jobs folded.
+    folded: Vec<str> = ["context-usage", "jobs"]
+    /// The sections that came into view since the conversation was opened, and so were read.
+    read: Vec<str> = []
     layout: Layout = Layout {}
     number: u64 = 0
     target: Option<Target> = .None
@@ -44,6 +47,8 @@ pub enum Msg {
     Layout { msg: LayoutMsg }
     Temporary { msg: cn.app.status.temporary.Msg }
     Toggle { id: str }
+    /// These sections came into view.
+    InView { ids: Vec<str> }
     Record { number: u64, target: Target, totals: Totals }
     Goal { number: u64, msg: cn.app.status.goal.Msg }
     Usage { number: u64, msg: cn.app.status.usage.Msg }
@@ -187,6 +192,21 @@ priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>)
     }
 }
 
+/// The open sections of the panel `root` that are on screen and not read yet. A section out of view reads nothing.
+pub fn State.in_view(s: State, root: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> Vec<str> {
+    let list = root.child("sections")
+    let .Some(view) = rect(list) else { return [] }
+    let out: Vec<str> = []
+    for id in s.layout.ordered() {
+        if !s.layout.shows(id) || s.folded.contains(id) || s.read.contains(id) { continue }
+        if rect(list.child(id)) is .Some(r) && r.y < view.bottom() && r.bottom() >= view.y { out.push(id.clone()) }
+    }
+    out
+}
+
+/// Whether the section follows what the server tells: open, and read.
+priv fn State.live(s: State, id: str) -> bool { !s.folded.contains(id) && s.read.contains(id) }
+
 /// Reads the record of the open conversation; the sections follow its folder and model.
 priv fn record(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(id) = p.session else { return }
@@ -196,6 +216,7 @@ priv fn record(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
 /// Forgets everything about the conversation shown before.
 priv fn retarget(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.number += 1
+    s.read = []
     s.target = .None
     s.totals = .None
     s.goal = cn.app.status.goal.State {}
@@ -218,27 +239,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Layout { msg } => layout_update(mut s.layout, move msg, mut fx)
         .Temporary { msg } => temporary(mut s, cx, p, move msg, mut fx)
         .Toggle { id } => {
-            if s.open.contains(id) {
-                s.open.retain { x => x != id }
-            } else {
-                s.open.push(id.clone())
+            if s.folded.contains(id) {
+                s.folded.retain { x => x != id }
+                if !s.read.contains(id) { s.read.push(id.clone()) }
                 shown(mut s, cx, id, mut fx)
+            } else {
+                s.folded.push(id.clone())
             }
         }
+        .InView { ids } => for id in ids {
+            if s.target is .None || s.read.contains(id) { continue }
+            s.read.push(id.clone())
+            shown(mut s, cx, id.clone(), mut fx)
+        }
         .Record { number, target, totals } => if number == s.number {
-            let first = s.target is .None
             s.target = .Some(target)
             s.totals = .Some(totals)
-            if first {
-                // Goal and shells show themselves only when there is something: read them once.
-                shown(mut s, cx, "goal", mut fx)
-                shown(mut s, cx, "automations", mut fx)
-                shown(mut s, cx, "background-processes", mut fx)
-                shown(mut s, cx, "provider-usage", mut fx)
-                shown(mut s, cx, "mcp", mut fx)
-                shown(mut s, cx, "plugins", mut fx)
-                for id in ["context-usage", "permissions", "jobs"] { if s.open.contains(id) { shown(mut s, cx, id.clone(), mut fx) } }
-            }
         }
         .Goal { number, msg } => if number == s.number {
             goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
@@ -285,19 +301,20 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
         }
     }
     goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
-    let open = s.open.contains("provider-usage")
-    usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
-    let open = s.open.contains("background-processes")
-    shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
-    automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
-    let open = s.open.contains("permissions")
-    permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
-    let open = s.open.contains("mcp")
-    mcp(mut s, cx, { mut x, t, mut f => cn.app.status.mcp.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
-    let open = s.open.contains("plugins")
-    plugins(mut s, cx, { mut x, t, mut f => cn.app.status.plugins.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
-    let open = s.open.contains("jobs")
-    jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
+    let live = s.live("provider-usage")
+    usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
+    let live = s.live("background-processes")
+    shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
+    let live = s.live("automations")
+    automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
+    let live = s.live("permissions")
+    permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
+    let live = s.live("mcp")
+    mcp(mut s, cx, { mut x, t, mut f => cn.app.status.mcp.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
+    let live = s.live("plugins")
+    plugins(mut s, cx, { mut x, t, mut f => cn.app.status.plugins.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
+    let live = s.live("jobs")
+    jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.native(mut x, cx, t, name, props, live, mut f) }, mut fx)
 }
 
 /// The cleanup of empty sessions, from the palette or its shortcut.
@@ -320,9 +337,8 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
                 retarget(mut s, p, mut fx)
             } else {
                 record(mut s, p, mut fx)
-                shown(mut s, cx, "goal", mut fx)
-                shown(mut s, cx, "automations", mut fx)
-                for id in s.open.clone() { if id != "goal" { shown(mut s, cx, id, mut fx) } }
+                // The sections on screen are read again.
+                s.read = []
             }
         }
         .Server { topic, data, .. } => {
@@ -342,7 +358,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
 /// One folding section: its header, and its body while open.
 priv fn section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str, title: str, summary: Option<str>, body: |mut ui.View<Msg>| -> ()) {
     let c = cx.theme.c
-    let open = s.open.contains(id)
+    let open = !s.folded.contains(id)
     let head = v.style(ui.Style { hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(12.0, 0.0) })
     let name = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
     let muted = cn.app.status.muted(cx, mut v)
@@ -380,26 +396,41 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     // Every section is about the open conversation.
     if p.session is .None || s.target is .None { return }
     v.scroll("sections", ui.Box { h: .Fill }) { mut v =>
-        for id in s.layout.ordered() { if s.layout.shows(id) { one(s, cx, mut v, id) } }
+        for id in s.layout.ordered() {
+            if !s.layout.shows(id) { continue }
+            // One with nothing to show keeps its place, which says when it is in view and to be read.
+            if s.visible(id) { one(s, cx, mut v, id) } else { v.col(id, ui.Box { h: .Hug }) { mut _v => } }
+        }
+    }
+}
+
+/// Whether the section has something to show.
+priv fn State.visible(s: State, id: str) -> bool {
+    match id {
+        "goal" => cn.app.status.goal.visible(s.goal)
+        "automations" => cn.app.status.automations.visible(s.automations)
+        "tokens" => s.totals is .Some(_)
+        "mcp" => cn.app.status.mcp.visible(s.mcp)
+        "plugins" => cn.app.status.plugins.visible(s.plugins)
+        "provider-usage" => cn.app.status.usage.visible(s.usage)
+        "background-processes" => cn.app.status.shells.visible(s.shells)
+        "jobs" => cn.app.status.jobs.visible(s.jobs)
+        _ => true
     }
 }
 
 /// Which sections show and in which order, for the page that says the same of the tabs.
 pub fn draw_choices(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) { layout_choices(s.layout, cx, mut v) }
 
-/// One section, when it has something to show.
+/// One section.
 priv fn one(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
     let number = s.number
     match id {
-        "goal" => if cn.app.status.goal.visible(s.goal) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.goal.summary(s.goal, cx)) { mut v =>
-                v.scope("goal", { (move m: cn.app.status.goal.Msg) -> Msg => .Goal { number, msg: m } }) { mut v => cn.app.status.goal.draw(s.goal, cx, mut v) }
-            }
+        "goal" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.goal.summary(s.goal, cx)) { mut v =>
+            v.scope("goal", { (move m: cn.app.status.goal.Msg) -> Msg => .Goal { number, msg: m } }) { mut v => cn.app.status.goal.draw(s.goal, cx, mut v) }
         }
-        "automations" => if cn.app.status.automations.visible(s.automations) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.automations.summary(s.automations, cx)) { mut v =>
-                v.scope("automations", { (move m: cn.app.status.automations.Msg) -> Msg => .Automations { number, msg: m } }) { mut v => cn.app.status.automations.draw(s.automations, cx, mut v) }
-            }
+        "automations" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.automations.summary(s.automations, cx)) { mut v =>
+            v.scope("automations", { (move m: cn.app.status.automations.Msg) -> Msg => .Automations { number, msg: m } }) { mut v => cn.app.status.automations.draw(s.automations, cx, mut v) }
         }
         "tokens" => if s.totals is .Some(totals) {
             section(s, cx, mut v, id, cx.theme.tr(title_key(id)), .Some("${totals.input + totals.output}")) { mut v =>
@@ -413,33 +444,23 @@ priv fn one(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
         "context-usage" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.context.summary(s.context, cx)) { mut v =>
             v.scope("context", { (move m: cn.app.status.context.Msg) -> Msg => .Context { number, msg: m } }) { mut v => cn.app.status.context.draw(s.context, cx, mut v) }
         }
-        "mcp" => if cn.app.status.mcp.visible(s.mcp) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.mcp.summary(s.mcp, cx)) { mut v =>
-                v.scope("mcp", { (move m: cn.app.status.mcp.Msg) -> Msg => .Mcp { number, msg: m } }) { mut v => cn.app.status.mcp.draw(s.mcp, cx, mut v) }
-            }
+        "mcp" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.mcp.summary(s.mcp, cx)) { mut v =>
+            v.scope("mcp", { (move m: cn.app.status.mcp.Msg) -> Msg => .Mcp { number, msg: m } }) { mut v => cn.app.status.mcp.draw(s.mcp, cx, mut v) }
         }
-        "plugins" => if cn.app.status.plugins.visible(s.plugins) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.plugins.summary(s.plugins, cx)) { mut v =>
-                v.scope("plugins", { (move m: cn.app.status.plugins.Msg) -> Msg => .Plugins { number, msg: m } }) { mut v => cn.app.status.plugins.draw(s.plugins, cx, mut v) }
-            }
+        "plugins" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.plugins.summary(s.plugins, cx)) { mut v =>
+            v.scope("plugins", { (move m: cn.app.status.plugins.Msg) -> Msg => .Plugins { number, msg: m } }) { mut v => cn.app.status.plugins.draw(s.plugins, cx, mut v) }
         }
         "permissions" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.permissions.summary(s.permissions, cx)) { mut v =>
             v.scope("permissions", { (move m: cn.app.status.permissions.Msg) -> Msg => .Permissions { number, msg: m } }) { mut v => cn.app.status.permissions.draw(s.permissions, cx, mut v) }
         }
-        "provider-usage" => if cn.app.status.usage.visible(s.usage) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.usage.summary(s.usage, cx)) { mut v =>
-                v.scope("usage", { (move m: cn.app.status.usage.Msg) -> Msg => .Usage { number, msg: m } }) { mut v => cn.app.status.usage.draw(s.usage, cx, mut v) }
-            }
+        "provider-usage" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.usage.summary(s.usage, cx)) { mut v =>
+            v.scope("usage", { (move m: cn.app.status.usage.Msg) -> Msg => .Usage { number, msg: m } }) { mut v => cn.app.status.usage.draw(s.usage, cx, mut v) }
         }
-        "background-processes" => if cn.app.status.shells.visible(s.shells) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.shells.summary(s.shells, cx)) { mut v =>
-                v.scope("shells", { (move m: cn.app.status.shells.Msg) -> Msg => .Shells { number, msg: m } }) { mut v => cn.app.status.shells.draw(s.shells, cx, mut v) }
-            }
+        "background-processes" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.shells.summary(s.shells, cx)) { mut v =>
+            v.scope("shells", { (move m: cn.app.status.shells.Msg) -> Msg => .Shells { number, msg: m } }) { mut v => cn.app.status.shells.draw(s.shells, cx, mut v) }
         }
-        "jobs" => if cn.app.status.jobs.visible(s.jobs) {
-            section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.jobs.summary(s.jobs, cx)) { mut v =>
-                v.scope("jobs", { (move m: cn.app.status.jobs.Msg) -> Msg => .Jobs { number, msg: m } }) { mut v => cn.app.status.jobs.draw(s.jobs, cx, mut v) }
-            }
+        "jobs" => section(s, cx, mut v, id, cx.theme.tr(title_key(id)), cn.app.status.jobs.summary(s.jobs, cx)) { mut v =>
+            v.scope("jobs", { (move m: cn.app.status.jobs.Msg) -> Msg => .Jobs { number, msg: m } }) { mut v => cn.app.status.jobs.draw(s.jobs, cx, mut v) }
         }
         _ => ()
     }
