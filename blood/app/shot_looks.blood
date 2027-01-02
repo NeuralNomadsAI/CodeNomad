@@ -78,5 +78,5 @@ priv fn git_dialog(mut r: cn.app.testing.Rig, screen: str) {
         r.tell(tab, .Git { msg: .Dialog { msg: .CanForce { yes: true } } })
         r.tell(tab, .Git { msg: .Dialog { msg: .RemoveFailed { error: cn.client.worktrees.ActionError.invalid("contains modified or untracked files") } } })
     }
-    if screen == "git-tree" { r.tell(tab, .Git { msg: .Browse { at: cn.app.testing.at(.Git).child("panel").child("tree") } }) }
+    if screen == "git-tree" { r.tell(tab, .Git { msg: .Browse { at: cn.app.testing.at(.Git).child("panel").child("tree"), moves: false } }) }
 }

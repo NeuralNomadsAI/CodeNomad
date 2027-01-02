@@ -34,7 +34,7 @@ pub fn main() -> u8 {
         for i in 0..212 { trees.push(cn.client.git.Worktree { slug: if i == 0 { "root" } else { "feature-$i" }, label: .None, service_directory: .None, missing: false, directory: if i == 0 { "/repo/demo" } else { "/repo/demo/.codenomad/worktrees/feature-$i" }, branch: .Some("feature-$i"), head: .Some("abc") }) }
         cn.app.sidebar.timing.one(mut r, mut sh, host, "the Files panel", { mut r => cn.app.update(mut r.app, .Panel { win, area: .Files }, mut ui.Cmds.new<cn.app.Msg>()) })
         cn.app.sidebar.timing.one(mut r, mut sh, host, "212 checkouts are read", { mut r => send(mut r, .Git { msg: .Trees { read: r.tab().git.trees_read, trees: cn.client.git.Worktrees { trees: trees.clone(), repository: .Git, default_directory: .None, non_removable: Set.new<str>() } } }) })
-        cn.app.sidebar.timing.one(mut r, mut sh, host, "their menu opens", { mut r => send(mut r, .Git { msg: .Browse { at: cn.app.testing.at(.Git) } }) })
+        cn.app.sidebar.timing.one(mut r, mut sh, host, "their menu opens", { mut r => send(mut r, .Git { msg: .Browse { at: cn.app.testing.at(.Git), moves: false } }) })
         cn.app.sidebar.timing.one(mut r, mut sh, host, "the same picture again", { _ => () })
         cn.app.sidebar.timing.one(mut r, mut sh, host, "one is picked", { mut r => send(mut r, .Git { msg: .Pick { slug: "feature-100" } }) })
 
