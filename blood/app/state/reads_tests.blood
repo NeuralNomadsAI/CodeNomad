@@ -55,6 +55,25 @@ test "every session of a Git project is read, page after page, and an older serv
     }
 }
 
+test "a folder the server refuses the project's list for is read as itself, unless Git has it" {
+    for git in [false, true] {
+        let folders = "{\"isGitRepo\":$git,\"gitAvailable\":true,\"worktrees\":[{\"directory\":\"/repo\"}]}"
+        provide { std.sys.Host, std.tasks.PoolTasks, Canned([
+            ("project=prj_1", 403, "{\"error\":\"Session list does not belong to workspace\"}"),
+            ("/worktrees", 200, folders),
+            ("/location", 200, "{\"data\":{\"project\":{\"id\":\"prj_1\"}}}"),
+            ("/session?", 200, "{\"data\":[${row("ses_1", "prj_1")}],\"cursor\":{}}"),
+        ]) } {
+            let b = Bench.new()
+            b.d.refresh("/repo", mut b.fx)
+            let read = b.d.sessions.read
+            b.does(.Sessions { read, path: "/repo", from: .None })
+            assert b.d.sessions.complete == !git && b.d.sessions.rows.len() == 1
+            b.does(.Recent { read, path: "/repo" })
+        }
+    }
+}
+
 test "a session missing from the running ones is idle only when all of them were listed" {
     let cases: [(str, bool, u64); 3] = [
         ("{\"data\":{\"ses_a\":{\"type\":\"running\"}},\"paginated\":true}", true, 1),

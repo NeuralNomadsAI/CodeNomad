@@ -121,9 +121,17 @@ fn read_list(b: cn.client.Backend, q: cn.client.Request, size: u64) -> (std.json
     (v, size)
 }
 
-/// The main sessions of a folder or a project, the last used first: what is looked for first.
-fn read_roots(b: cn.client.Backend, q: cn.client.Request) -> Vec<Session> needs { cn.client.Api } fails { cn.client.Error } {
-    let (v, _) = read_list(b, q.clone().query("parentID", "null").query("order", "desc"), SMALL_PAGE)?
+/// The first page of a list of the whole repository. `.None`: the folder is outside Git, where the server may
+/// refuse such a list; the folder's own is all there is.
+fn read_repository(b: cn.client.Backend, path: str, q: cn.client.Request) -> Option<std.json.Value> needs { cn.client.Api } fails { cn.client.Error } {
+    match move (try read_list(b, q, SMALL_PAGE)) {
+        .Ok((v, _)) => .Some(v)
+        .Err(e) => if e.status() == 403 && !read_folders(b, path)?.1 { .None } else { fail e }
+    }
+}
+
+/// The main sessions of a page, the last used first: what is looked for first.
+fn roots(v: std.json.Value) -> Vec<Session> fails { cn.client.Error } {
     let (rows, _) = read_page(v)?
     rows
 }
@@ -173,12 +181,15 @@ fn go_on(b: cn.client.Backend, path: str, move at: Resume, read: u64, tell: |mov
 }
 /// The folder's roots, then the project and its roots.
 fn read_head(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) -> Resume needs { cn.client.Api } fails { cn.client.Error } {
-    let opened = read_roots(b, cn.client.get(b.instance("session")).query("directory", path))?
-    tell(.Sessions { read, rows: opened })
+    let list = cn.client.get(b.instance("session")).query("parentID", "null").query("order", "desc")
+    let (opened, _) = read_list(b, list.clone().query("directory", path), SMALL_PAGE)?
+    tell(.Sessions { read, rows: roots(opened)? })
     let project = read_project(b, path)?
     if project is .Some(id) {
-        let rows = read_roots(b, cn.client.get(b.instance("session")).query("project", id.clone()))?
-        tell(.Sessions { read, rows })
+        match move read_repository(b, path, list.query("project", id.clone()))? {
+            .Some(v) => tell(.Sessions { read, rows: roots(v)? })
+            .None => project = .None
+        }
     }
     Resume { project }
 }
@@ -224,8 +235,10 @@ fn read_pages(b: cn.client.Backend, path: str, move at: Resume, mut listing: Vec
 /// The last used sessions: what may have appeared while the server was not yet following OpenCode.
 fn read_recent(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api } fails { cn.client.Error } {
     let list = cn.client.get(b.instance("session"))
-    let scope = if read_project(b, path)? is .Some(id) { list.query("project", id) } else { list.query("directory", path) }
-    let (v, _) = read_list(b, scope.query("order", "desc"), SMALL_PAGE)?
+    let whole: Option<std.json.Value> = if read_project(b, path)? is .Some(id) {
+        read_repository(b, path, list.clone().query("project", id).query("order", "desc"))?
+    } else { .None }
+    let v = if move whole is .Some(v) { v } else { read_list(b, list.query("directory", path).query("order", "desc"), SMALL_PAGE)?.0 }
     let (rows, _) = read_page(v)?
     tell(.Sessions { read, rows })
 }
