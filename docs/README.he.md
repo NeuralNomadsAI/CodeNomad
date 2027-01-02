@@ -1,6 +1,6 @@
 # CodeNomad
 
-[English](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · **עברית** · [Türkçe](README.tr.md) · [नेपाली](README.ne.md)
+[English](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · **עברית** · [Türkçe](README.tr.md) · [नेपाली](README.ne.md)
 
 ## לקוח OpenCode מקורי ב-Rust למפתחים
 

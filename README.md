@@ -1,6 +1,6 @@
 # CodeNomad
 
-**English** · [Français](docs/README.fr.md) · [Deutsch](docs/README.de.md) · [Español](docs/README.es.md) · [Русский](docs/README.ru.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh-CN.md) · [עברית](docs/README.he.md) · [Türkçe](docs/README.tr.md) · [नेपाली](docs/README.ne.md)
+**English** · [Français](docs/README.fr.md) · [Deutsch](docs/README.de.md) · [Español](docs/README.es.md) · [Русский](docs/README.ru.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh-CN.md) · [한국어](docs/README.ko.md) · [עברית](docs/README.he.md) · [Türkçe](docs/README.tr.md) · [नेपाली](docs/README.ne.md)
 
 ## The Native Rust OpenCode Client for Developers
 
@@ -13,6 +13,8 @@
 *CodeNomad 2.0 interface (Classic dark palette) with demo data.*
 
 [Download CodeNomad](https://codenomad.neuralnomadsai.org/en/download.html) · [User help (10 languages)](https://codenomad.neuralnomadsai.org/) · [Read the English guide on GitHub](docs/help/en/index.md)
+
+**Install `v2.1.2`:** Windows `winget install NeuralNomadsAI.CodeNomad` (`2.1.2`) or setup `.exe` · macOS `arm64` & Intel `x64` `.app.tar.gz` · Linux `x64`/`arm64` AppImage (AUR: [`codenomad-bin`](https://aur.archlinux.org/packages/codenomad-bin)) · Android `arm64` APK · iOS unsigned IPA · [Latest release (`v2.1.2`)](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest)
 
 ---
 
