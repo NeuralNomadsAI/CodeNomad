@@ -208,29 +208,20 @@ pub fn switch_track<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, on: bool, look
 
 /// A few exclusive choices side by side. The left and right arrows move the choice; `off` takes none.
 pub fn segmented<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, labels: [str], chosen: u64, pick: |u64| -> Msg, off: bool = false) {
-    let rail = v.style(ui.Style { bg: .Some(t.c.surface_control), border_w: 1.0, border: .Some(t.c.border_base) })
     // Segments as wide as the widest, lines between them; the chosen one is only a little lighter.
-    let wide: f32 = 69.0
-    for text in labels { wide = std.f32.max(wide, v.measure_text(text, font(.Button)).ceil() + 2.0 * SPACE_LG) }
-    v.row(key, ui.Box { style: rail, w: .Hug, h: .Fixed { pt: t.target(CONTROL_H) } }) { mut v =>
-        v.describe_label(name)
-        let n = labels.len()
-        for i in 0..n {
-            let on = i == chosen
-            let st = v.style(ui.Style {
-                bg: .Some(if on { t.c.attachment_chip } else { ui.Color.clear() })
-                hover_bg: if on || off { .None } else { .Some(t.c.surface_hover_overlay) }
-            })
-            if i > 0 { v.col_at("line", i, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(t.c.border_base) }) }) { mut _v => } }
-            v.row_ix(i, ui.Box { style: st, w: .Fixed { pt: wide }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                if !off { v.on_click(pick(i)) }
-                v.describe_label(labels[i])
-                v.describe_radio(on)
-                if !off && chosen > 0 { v.on_key(if t.rtl() { .Right } else { .Left }, ui.Mods {}, pick(chosen - 1)) }
-                if !off && chosen + 1 < n { v.on_key(if t.rtl() { .Left } else { .Right }, ui.Mods {}, pick(chosen + 1)) }
-                label(mut v, "text", labels[i], .Button, if off { t.c.text_muted } else if on { t.c.text_primary } else { t.c.text_secondary })
-                v.decorative()
-            }
-        }
+    let look = ui.kit.SegmentLook {
+        rail: t.c.surface_control
+        line: t.c.border_base
+        chosen: t.c.attachment_chip
+        hover: t.c.surface_hover_overlay
+        ink: if off { t.c.text_muted } else { t.c.text_secondary }
+        chosen_ink: if off { t.c.text_muted } else { t.c.text_primary }
+        font: font(.Button)
+        h: t.target(CONTROL_H)
+        min_w: 69.0
+        pad: SPACE_LG
+        rtl: t.rtl()
+        off
     }
+    ui.kit.segments_with(mut v, key, name, labels, chosen, look, pick)
 }
