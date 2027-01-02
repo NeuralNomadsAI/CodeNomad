@@ -36,6 +36,20 @@ test "the tokens follow what OpenCode 2 reports of the conversation shown, and a
     }
 }
 
+test "while a shell runs, only the shown conversation's turn ending reads the shells again" {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }
+    for (session, read) in [("ses_1", true), ("ses_2", false)] {
+        let s = State { target: .Some(Target { session: "ses_1", directory: "/p" }) }
+        s.shells.rows.push(cn.app.status.shells.Shell { id: "sh_1", command: "ping", status: "running", session: "ses_1" })
+        let fx = cn.app.Fx.new<Msg, Job>()
+        let data = std.json.Value.parse("{\"event\":{\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"$session\"}}}") ?? .Null
+        event(mut s, cx, p, .Server { topic: "instance.event", workspace: "ws_1", data }, mut fx)
+        let asked = fx.jobs.any({ j => j is .Shells { .. } })
+        assert asked == read
+    }
+}
+
 test "a usage report sets the totals it carries, without a read" {
     let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
     let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p", session: .Some("ses_1") }

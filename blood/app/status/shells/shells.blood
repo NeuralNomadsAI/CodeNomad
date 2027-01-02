@@ -223,8 +223,10 @@ pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn
     if s.open is .Some(o) && !o.gone { tail(mut s, t, mut fx) }
 }
 
-pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if name != "shell.exited" && name != "shell.created" && name != "session.idle" { return }
+    // Another conversation's turn changes nothing here, and every tab of the project hears it.
+    if name == "session.idle" && cn.client.str_at(props, "sessionID") is .Some(at) && at != t.session { return }
     // The list is checked on a transition even while the section is folded.
     if shown || !s.rows.is_empty() { read(mut s, t, mut fx) }
 }

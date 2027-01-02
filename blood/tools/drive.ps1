@@ -1,5 +1,5 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
-# commands: window:<title, or the number list gives> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | rclick:<x>,<y> | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
+# commands: window:<title, or the number list gives> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | rclick:<x>,<y> | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | time:<name to press>\|<name awaited> (how long until it shows) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
 #   hover:<x>,<y> | over:<accessible name>[#n] | drag:<x>,<y>,<x>,<y> | down:<x>,<y> and up:<x>,<y> | wheel:<x>,<y>,<notches, negative down> | size:<w>x<h> (client pixels) | scale:<percent>
 #   watch (asks the window for an answer every 100 ms, during the commands after it) | watched (ends it: how long an answer took at worst, how many took over 50 ms, and when the longest came)
 #   focus (what has the keyboard) | tab:<n> (Tab n times, and what has the keyboard after each)
@@ -110,6 +110,14 @@ public static class Drive {
                 }
                 PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(verb == "over" ? 500 : 80); if (verb == "over") continue; PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(600);
             }
+            else if (verb == "time") { var parts = arg.Split('|'); var root = AutomationElement.FromHandle(w); var origin = new RECT(); ClientToScreen(w, ref origin);
+                var press = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, parts[0]));
+                if (press == null) { log.AppendLine("NOT FOUND " + parts[0]); return; }
+                var b = press.Current.BoundingRectangle; var pt = Point((int)(b.X + b.Width / 2) - origin.L, (int)(b.Y + b.Height / 2) - origin.T);
+                PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(30); PostMessage(w, 0x202, IntPtr.Zero, pt);
+                var took = System.Diagnostics.Stopwatch.StartNew();
+                while (root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, parts[1])) == null) { if (took.ElapsedMilliseconds > 10000) { log.AppendLine("NOT FOUND " + parts[1]); return; } Thread.Sleep(5); }
+                log.AppendLine("shown " + took.ElapsedMilliseconds + " ms"); }
             else if (verb == "type") { foreach (var ch in arg) { PostMessage(w, 0x102, (IntPtr)ch, (IntPtr)1); Thread.Sleep(15); } Thread.Sleep(300); }
             else if (verb == "key") Key(w, arg);
             else if (verb == "file") { SendMessage(GetDlgItem(w, 1148), 0xC, IntPtr.Zero, arg); Thread.Sleep(200); PostMessage(w, 0x111, (IntPtr)1, GetDlgItem(w, 1)); Thread.Sleep(600); }
