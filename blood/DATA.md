@@ -30,8 +30,11 @@ until its next start. `serve --companion` (or `CLI_COMPANION=1`) asks for it. `t
 | The memory titles in conversations | Overwrite or remove the other server's |
 | The variables of a conversation, at each message sent | Replace the other server's; a conversation made here has those OpenCode started with |
 | Turns stopped on a quota | Restart a conversation that a Mission of the other server drives |
-| Missions | Work twice on the same conversations |
+| Running Missions | Work twice on the same conversations |
 | Agents and skills of extensions beside OpenCode's configuration | Rewrite the shared ledger |
+
+Missions are seen and used from both: a companion passes each request on to the server `runtime.json` names, signed in with the token written there, and
+gives its own windows the events that come back (`server/missions/beside.blood`). It opens nothing there: a project not open in the other application says so.
 
 ## Server: settings
 
@@ -65,6 +68,7 @@ until its next start. `serve --companion` (or `CLI_COMPANION=1`) asks for it. `t
 | --- | --- | --- | --- | --- |
 | `<data>/server.lock` | Empty lock file, one desktop server per folder | Same | Nothing | The second desktop server refuses to start |
 | `<data>/runtime.json` | JSON version 1: port and local sign-in secret, removed at the end; desktop server | Same | Nothing | Protected by `server.lock` |
+| `.<scope>.server.lock.lock` beside the window's files | Empty lock file, held by the windows that keep this folder's own server | Blood only | Nothing | The server ends when nobody holds it; a window connected to another server does not count |
 | `<data>/stop-request` | Text, a start's ID; desktop application | Same | Nothing | Obeyed by the named start only |
 | `<data>/restart-ports.json` | JSON, ports for the next five minutes; a restarting server | Same | Nothing | Read and deleted by the next start |
 | `<data>/logs/server.log`, `server.previous.log` | Text lines, 5 MiB; both servers | Same | Nothing | Lock on `server.log.lock` |

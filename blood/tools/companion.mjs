@@ -1,6 +1,6 @@
 // A Blood server beside a Rust one, both on one OpenCode where ten agents work. Everything Blood asks of OpenCode, and
-// every command it runs of it, goes through here and is written down. First as a companion, killed while it works; then
-// without the option, to show that the same look does find what a companion must not do.
+// every command it runs of it, goes through here and is written down. First as a companion, whose window closes while
+// everything works; then without the option, to show that the same look does find what a companion must not do, and killed.
 import { execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -59,7 +59,7 @@ async function client(base, sign) {
   const r = await fetch(base + sign.path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sign.body) })
   if (!r.ok) throw new Error(`${base} sign-in: ${r.status}`)
   const cookie = r.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ")
-  return async (method, route, body) => {
+  const call = async (method, route, body) => {
     const from = Date.now()
     const a = await fetch(`${base}/${route}`, { method, headers: { cookie, ...(body && { "content-type": "application/json" }) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(120_000) })
     const text = await a.text()
@@ -67,18 +67,48 @@ async function client(base, sign) {
     try { value = JSON.parse(text) } catch {}
     return { status: a.status, value, text, ms: Date.now() - from }
   }
+  // The stream a window keeps open. What it says of the Missions is kept.
+  call.listen = async () => {
+    const heard = []
+    const a = await fetch(`${base}/api/events?clientId=proof&connectionId=proof`, { headers: { cookie } })
+    ;(async () => { for await (const part of a.body.pipeThrough(new TextDecoderStream())) heard.push(...part.split("\n").filter((l) => l.includes("rpc.codenomad.missions.changed") && l.includes("missionID"))) })().catch(() => {})
+    return heard
+  }
+  return call
+}
+// What the Rust server publishes for the desktop, which this trial starts without: its address, and a token that opens a session.
+const usual = path.join(process.env.USERPROFILE, ".config", "codenomad", "runtime.json")
+async function publish() {
+  const door = http.createServer(async (req, res) => {
+    if (req.url === "/api/auth/token") {
+      const r = await fetch(rust + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "codenomad", password: trial.password }) })
+      return res.writeHead(r.status, { "set-cookie": r.headers.getSetCookie() }).end("{}")
+    }
+    const far = http.request(rust + req.url, { method: req.method, headers: { ...req.headers, host: new URL(rust).host, ...(req.headers.origin && { origin: rust }) } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+    far.on("error", () => res.destroy())
+    res.on("close", () => far.destroy())
+    req.pipe(far)
+  })
+  await new Promise((done) => door.listen(0, "127.0.0.1", done))
+  const r = await fetch(rust + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "codenomad", password: trial.password }) })
+  fs.mkdirSync(path.dirname(usual), { recursive: true })
+  fs.writeFileSync(usual, JSON.stringify({ version: 1, pid: process.pid, startId: "trial", url: `http://127.0.0.1:${door.address().port}`, attachToken: "trial", cookieName: r.headers.getSetCookie()[0].split("=")[0] }))
 }
 const bloodFolder = path.join(process.env.USERPROFILE, ".config", "codenomad-blood")
 async function blood(companion) {
   const args = ["serve", ...(companion ? ["--companion"] : []), "--desktop-daemon", "--unrestricted-root", "--https", "true", "--http", "true", "--http-port", "0", "--https-port", "0", "--opencode", command]
+  // A window of the application: it holds this file until it closes.
+  const held = path.join(root, `window-${companion}.lock`)
+  const window = spawn("pwsh.exe", ["-NoProfile", "-Command", `$f=[IO.File]::Open('${held}','OpenOrCreate','ReadWrite','None');'held';Start-Sleep 3600`], { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] })
+  await new Promise((done) => window.stdout.once("data", done))
   const child = spawn(process.env.CN_BLOOD, args, { cwd: root, windowsHide: true, stdio: ["ignore", fs.openSync(path.join(root, `blood-${companion}.log`), "w"), fs.openSync(path.join(root, `blood-${companion}.err`), "w")],
-    env: { ...process.env, CNRS_FIXTURE_NO_USER_PATH: "1", CODENOMAD_PROFILE_CONFIG_IDENTITY: path.join(bloodFolder, "config.yaml").toLowerCase() } })
+    env: { ...process.env, CODENOMAD_WINDOW_LOCK: held, CNRS_FIXTURE_NO_USER_PATH: "1", CODENOMAD_PROFILE_CONFIG_IDENTITY: path.join(bloodFolder, "config.yaml").toLowerCase() } })
   const record = await until("the Blood server", () => {
     if (child.exitCode !== null) throw new Error(`Blood stopped: ${fs.readFileSync(path.join(root, `blood-${companion}.err`), "utf8").slice(-800)}`)
     try { const r = JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")); return r.pid === child.pid && r } catch {}
   })
   const base = (record.url ?? record.baseUrl ?? `http://127.0.0.1:${record.httpPort ?? record.port}`).replace(/\/$/, "")
-  return { child, call: await client(base, { path: "/api/auth/token", body: { token: record.attachToken } }) }
+  return { child, window, base, call: await client(base, { path: "/api/auth/token", body: { token: record.attachToken } }) }
 }
 
 // ---- What must not change
@@ -99,7 +129,8 @@ const entries = (id) => openCode(`/api/experimental/session/${id}/instructions/e
 async function look(id) {
   const info = await openCode("/api/info")
   return {
-    "the Rust server's folder": files(path.join(root, "server")),
+    // Its Missions are counted below: one is made from Blood.
+    "the Rust server's folder": files(path.join(root, "server"), /(^|[\\/])(logs|\.git)[\\/]|\.lock$|missions\.sqlite/),
     "OpenCode's configuration": { ...files(process.env.OPENCODE_CONFIG_DIR), ...files(path.join(process.env.XDG_CONFIG_HOME, "opencode")) },
     "OpenCode's process": { pid: info.pid, version: info.version, file: sha(fs.readFileSync(serviceFile)) },
     "Git: checkouts, branches, configuration, exclusions": { list: sha(git("worktree", "list", "--porcelain")), refs: sha(git("for-each-ref")), config: sha(fs.readFileSync(path.join(repository, ".git", "config"))), exclude: sha(fs.readFileSync(path.join(repository, ".git", "info", "exclude"))) },
@@ -130,7 +161,13 @@ async function round(companion, id) {
   const tab = opened.value.id
   const list = await b.call("GET", `workspaces/${tab}/instance/api/session?limit=200`)
   const trees = await b.call("GET", `api/workspaces/${tab}/worktrees`)
-  const meta = await b.call("GET", `api/workspaces/${tab}/missions/v3`)
+  const heard = await b.call.listen()
+  let missions
+  if (companion) {
+    await pause(8000)
+    const made = await b.call("POST", `api/workspaces/${tab}/missions/v3`, { title: "From Blood", objective: "Nothing to do", template: "custom", start: false })
+    missions = { made, seen: await b.call("GET", `api/workspaces/${tab}/missions/v3/summaries`), heard }
+  }
   // What a user does in the window: one message, in a conversation the Rust server also follows.
   const sent = await b.call("POST", `workspaces/${tab}/instance/api/session/${id}/prompt`, { text: "an answer asked from Blood" })
   const started = Date.now()
@@ -138,12 +175,15 @@ async function round(companion, id) {
     await b.call("GET", `workspaces/${tab}/instance/api/session/${id}/message?limit=20`)
     await pause(1000)
   }
-  // Killed while it works.
-  b.child.kill()
+  // Its window closes, or it is killed, while it works.
+  const closing = Date.now()
+  ;(companion ? b.window : b.child).kill()
   await until("its end", () => b.child.exitCode !== null || b.child.signalCode !== null)
+  const ended = Date.now() - closing
+  b.window.kill()
   console.log(`     opened ${list.status} ${list.value?.data?.length ?? "?"} sessions in ${list.ms} ms, ${trees.status} ${trees.value?.worktrees?.length ?? "?"} checkouts in ${trees.ms} ms; message ${sent.status}; ${asked.length} requests`)
   console.log(`     changes it asked of OpenCode: ${count(asked.filter((l) => !l.startsWith("GET "))) || "none"}`)
-  return { sent, meta, list, trees }
+  return { sent, missions, list, trees, ended }
 }
 
 try {
@@ -172,6 +212,7 @@ try {
   })
   await pause(10_000)
 
+  await publish()
   const before = await look(watched.id)
   const first = await round(true, watched.id)
   await pause(5000)
@@ -180,14 +221,19 @@ try {
   const own = commands().filter((l) => !/^(service (status|get password|--help)|debug paths|--version)/.test(l))
   verdict(!own.length, "no command but questions to OpenCode", own.join(" | ") || [...new Set(commands())].join(", "))
   verdict(first.list.status === 200 && first.trees.status === 200 && first.sent.status < 300, "Blood lists, reads and sends beside the Rust server")
-  verdict(first.meta.text.includes("other CodeNomad"), "Missions are left to the Rust server", `${first.meta.status} ${first.meta.text.slice(0, 120)}`)
+  const there = await server("GET", `api/workspaces/${project.value.id}/missions/v3/summaries`)
+  const { made, seen, heard } = first.missions
+  verdict(made.status < 300 && there.text === seen.text && there.text.split("From Blood").length === 2, "a Mission made from Blood is once in the Rust server, which lists the same", `${made.status} ${made.text.slice(0, 120)}; ${there.status} ${seen.status}`)
+  verdict(heard.length > 0 && new Set(heard).size === heard.length, "its changes reach Blood's windows, once each", `${heard.length}`)
+  verdict(first.ended < 8000, "the Blood server ends with its window, a project open and the agents at work", `${first.ended} ms`)
   const texts = await until("the answer", async () => { const all = await prompts(watched.id); return all.length > asks && all })
   verdict(texts.filter((t) => t.includes("from Blood")).length === 1 && texts.length === asks + 1, "each message is in the conversation once", `${texts.length} for ${asks + 1} sent`)
   const alive = await server("GET", `workspaces/${project.value.id}/instance/api/session?limit=5`)
-  verdict(alive.status === 200, "the Rust server goes on after Blood was killed")
+  verdict(alive.status === 200, "the Rust server goes on after Blood")
 
   // The same without the option: what was looked for is there.
   if (process.env.CN_CONTROL) {
+  fs.rmSync(usual)
   await round(false, watched.id)
   verdict(twice().some((l) => l.includes("client-mcp")) && twice().some((l) => l.includes("/environment")), "without --companion, the same look finds it", count(twice()))
   }

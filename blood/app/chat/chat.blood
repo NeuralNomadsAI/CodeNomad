@@ -217,7 +217,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             read_answers(mut s, cx, t, mut fx)
             tell_place(mut s, t, mut fx)
         }
-        .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found) }
+        .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found, mut fx) }
         .MoreAnswers { message } => more_answers(mut s, t.session, message, mut fx)
         .Laid => {
             list_wanted(mut s, cx.now, mut fx)

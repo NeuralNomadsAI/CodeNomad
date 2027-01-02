@@ -35,7 +35,7 @@ layer Daemon(app: cn.server.App): Conversations needs { cn.server.Machine } {
             let found = provide { cn.server.worktrees.Attached(attached.clone()) } { try cn.server.worktrees.resolve(app, one.0, directory, false) }
             if found is .Ok(.Some(_)) { return .Some(Place { workspace_id: .Some(one.0.clone()), directory: one.1.clone() }) }
         }
-        let scope = app.launch.root.clone()
+        let scope = app.launch.scope()
         if !scope.is_empty() {
             let real = cn.server.fs_util.canonicalize(directory) ?? return .None
             if !cn.server.fs_util.under(scope, real) { return .None }

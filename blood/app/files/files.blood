@@ -18,9 +18,9 @@ pub struct State {
     pub selected: str = ""
     /// Numbers reads, so a late answer is dropped.
     next: u64 = 0
-    /// Where the lists are scrolled and how tall they were last seen.
-    pub scroll: f32 = 0.0
-    pub view_h: f32 = 600.0
+    /// The first row declared of the list on screen, and how many.
+    pub first: u64 = 0
+    pub count: u64 = 60
     pub reader: Reader = Reader {}
     pub query: str = ""
     pub hits: Vec<cn.client.files.ContentMatch> = []
@@ -65,7 +65,6 @@ pub enum Msg {
     Search
     Found { read: u64, hits: Vec<cn.client.files.ContentMatch>, truncated: bool }
     SearchFailed { read: u64, why: str }
-    Scroll { by: f32, view: f32 }
     Menu { path: str, at: ui.Id }
     CopyPath
 }
@@ -128,7 +127,6 @@ fn State.rebase(mut s: State, directory: str, mut fx: cn.app.Fx<Msg, Job>) {
     s.hits = []
     s.searched = false
     s.searching = 0
-    s.scroll = 0.0
     if s.wanted { s.reload(mut fx) }
 }
 
@@ -214,7 +212,6 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.searching = 0
             s.searched = false
             s.hits = []
-            s.scroll = 0.0
         }
         .Search => {
             let query: str = s.query.trim().clone()
@@ -233,11 +230,6 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .SearchFailed { read, why } => if read == s.searching {
             s.searching = 0
             s.search_failed = .Some(why)
-        }
-        .Scroll { by, view } => {
-            s.view_h = view
-            let rows = if s.searched { s.hits.len().to_f32() * ROW_H * 2.0 } else { s.tree.lines.len().to_f32() * ROW_H }
-            s.scroll = std.f32.max(0.0, std.f32.min(s.scroll + by, rows - view))
         }
         .Menu { path, at } => {
             s.menu = path

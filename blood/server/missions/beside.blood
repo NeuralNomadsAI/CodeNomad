@@ -1,0 +1,147 @@
+/// The Missions of the other CodeNomad of this computer, which runs them: a companion passes what its windows ask on to
+/// it, and tells them what changes there. Nothing is opened in the other server for it.
+namespace cn.server.missions
+
+/// A change is whole before its answer, which a launch can keep waiting.
+priv const ASK_MS: u64 = 120_000
+priv const SIGN_MS: u64 = 10_000
+priv const MOST_BYTES: u64 = 33_554_432
+/// It pings every 15 s.
+priv const SILENT_MS: u64 = 40_000
+priv const REJOIN_NS: u64 = 5_000_000_000
+priv const CHANGED: str = "rpc.codenomad.missions.changed"
+priv const WORKSPACES: str = "/api/workspaces/"
+
+/// The session held with the other server, and the start of that server it belongs to.
+pub struct Entry { start: str = "", cookie: str = "" }
+
+/// The application words this one itself: the user can end it.
+priv fn elsewhere() -> cn.server.fs_util.Refusal { coded(503, "These Missions run in the other CodeNomad, where this project is not open", "in-other-codenomad") }
+
+/// The other server, signed in with the token it publishes to this account; anew when `again`.
+priv fn sign_in(app: cn.server.App, again: bool) -> (cn.server.opencode_wire.Endpoint, str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let record = parsed(std.sys.Fs.read_text(std.path.join(app.launch.other, "runtime.json")) catch { _ => fail elsewhere() })
+    let (url, start, secret) = (said(record, "url"), said(record, "startId"), said(record, "attachToken"))
+    if !url.starts_with("http://127.0.0.1:") { fail elsewhere() }
+    let e = cn.server.opencode_wire.Endpoint { url: url.clone(), password: "" }
+    // It asks nobody to sign in.
+    if secret.is_empty() { return (e, "") }
+    let held = app.missions.entry.with({ mut h => (h.start.clone(), h.cookie.clone()) })
+    if !again && held.0 == start && !held.1.is_empty() { return (e, held.1.clone()) }
+    let c = cn.server.opencode_wire.json_call(.Post, "/api/auth/token", std.json.encode(object([("token", text(secret))]))).within(SIGN_MS)
+    c.headers.push(("origin", url))
+    let reply = e.fetch(c, 65_536) catch { _ => fail elsewhere() }
+    let name = "${said(record, "cookieName")}="
+    for line in cn.server.sidecars.header_values(reply.headers, "set-cookie") {
+        let pair = line.split(";")[0].trim()
+        if !reply.ok() || !pair.starts_with(name) { continue }
+        app.missions.entry.with({ mut h => h = Entry { start: start.clone(), cookie: pair.clone() } })
+        return (e, pair)
+    }
+    fail elsewhere()
+}
+
+priv fn signed(c: cn.server.opencode_wire.Call, url: str, cookie: str) -> cn.server.opencode_wire.Call {
+    let headers = c.headers.clone()
+    headers.push(("origin", url.clone()))
+    if !cookie.is_empty() { headers.push(("cookie", cookie.clone())) }
+    cn.server.opencode_wire.Call { method: c.method, path: c.path.clone(), headers, body: c.body.clone(), total_ms: c.total_ms, idle_ms: c.idle_ms }
+}
+
+/// One exchange with the other server. Only a request it refused for its session is sent a second time.
+priv fn ask_beside(app: cn.server.App, c: cn.server.opencode_wire.Call) -> cn.server.opencode_wire.Reply needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    for again in [false, true] {
+        let (e, cookie) = sign_in(app, again)?
+        let reply = e.fetch(signed(c, e.url, cookie), MOST_BYTES) catch {
+            cn.server.opencode_wire.Unanswered { why } => fail if why is .Connect { elsewhere() } else { refuse(502, "The other CodeNomad did not answer") }
+        }
+        if reply.status != 401 { return reply }
+    }
+    fail elsewhere()
+}
+
+/// The same folder's tab in the other server.
+priv fn tab_beside(app: cn.server.App, id: str) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let here = folder_key(cn.server.worktrees.workspace_folder(app, id)?.path)
+    let reply = ask_beside(app, cn.server.opencode_wire.call("/api/workspaces").within(SIGN_MS))?
+    for w in items(parsed(reply.text())) { if folder_key(said(w, "path")) == here { return said(w, "id") } }
+    fail elsewhere()
+}
+
+/// In place of `route`.
+fn pass_on(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    for (method, pattern, _, most) in routes() {
+        if !ex.on(method, pattern) { continue }
+        let target = ex.path.clone()
+        if pattern.starts_with(WORKSPACES) {
+            let rest = std.text.find_byte_in(target, WORKSPACES.len(), target.len(), '/')
+            target = "$WORKSPACES${tab_beside(app, ex.params[0])?}${ex.path[rest..ex.path.len()]}"
+        }
+        if !ex.query.is_empty() { target = "$target?${ex.query}" }
+        let c = cn.server.opencode_wire.call(target).within(ASK_MS)
+        c.method = method
+        for name in ["content-type", "x-codenomad-calendar-mission"] { if ex.header(name) is .Some(value) { c.headers.push((name.clone(), value)) } }
+        if most > 0 { c.body.push_bytes(ex.body(most)?.view_of()) }
+        let reply = ask_beside(app, c)?
+        ex.set("cache-control", "no-store")
+        ex.send(reply.status, cn.server.sidecars.header(reply.headers, "content-type") ?? "application/json", reply.body)
+        return true
+    }
+    false
+}
+
+/// In place of `run`, until the server stops.
+pub fn follow(app: cn.server.App) needs { cn.server.Machine } {
+    let last = ""
+    loop {
+        if app.open.state.with({ mut tabs => !tabs.store.workspaces.is_empty() }) {
+            let stop = std.tasks.CancelSource.new()
+            let over = std.sync.WaitFlag.new()
+            scope {
+                let watch = fork {
+                    while !over.is_set() && app.pause(250_000_000) {}
+                    stop.cancel()
+                }
+                let _: Option<()> = try listen_beside(app, stop.token(), mut last)
+                over.notify_all()
+                watch.join_ok()
+            }
+            over.close()
+            stop.close()
+        }
+        if !app.pause(REJOIN_NS) { return }
+    }
+}
+
+/// Reads the other server's events and repeats those of its Missions, which it sends once per open project.
+priv fn listen_beside(app: cn.server.App, stop: std.tasks.CancelToken, mut last: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal, cn.server.opencode_wire.Unanswered, cn.server.events.upstream.EventTooLarge } {
+    // Also renews a session the other server forgot.
+    let _ = ask_beside(app, cn.server.opencode_wire.call("/api/workspaces").within(SIGN_MS))?
+    let (e, cookie) = sign_in(app, false)?
+    let me = "companion-${app.launch.start_id}"
+    let c = signed(cn.server.opencode_wire.call("/api/events?clientId=$me&connectionId=missions"), e.url, cookie)
+    c.headers.push(("accept", "text/event-stream"))
+    c.idle_ms = SILENT_MS
+    let s = e.open_until(c, stop)?
+    defer s.close()
+    if s.status() != 200 { return }
+    // What changed while nobody listened.
+    app.feed.tell(app, "{\"type\":\"$CHANGED\",\"data\":{}}")
+    let decoder = cn.server.events.upstream.Decoder.new()
+    while s.next_until(stop)? is .Some(chunk) {
+        let heard: Vec<str> = []
+        decoder.push(chunk, mut heard)?
+        for one in heard {
+            if one.starts_with("{\"ts\":") {
+                let pong = cn.server.opencode_wire.json_call(.Post, "/api/client-connections/pong", "{\"clientId\":\"$me\",\"connectionId\":\"missions\"}")
+                let _ = ask_beside(app, pong.within(SIGN_MS))?
+                continue
+            }
+            if !one.contains(CHANGED) || cn.server.opencode_wire.json.text_at(one, ["event", "type"]) != .Some(CHANGED) { continue }
+            let event = cn.server.opencode_wire.json.raw_at(one, ["event"])
+            if event == last { continue }
+            last = event.clone()
+            app.feed.tell(app, event)
+        }
+    }
+}

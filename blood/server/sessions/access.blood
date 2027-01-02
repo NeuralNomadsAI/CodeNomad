@@ -20,7 +20,7 @@ pub fn Place.is_open(p: Place, app: cn.server.App) -> bool {
 /// The checkout holding `directory`, which may no longer exist; none when it is not of the open folder.
 pub fn Place.owner(p: Place, app: cn.server.App, link: cn.server.opencode.Link, directory: str, deadline: u64) -> Option<cn.server.worktrees.Owned>
     needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    if !cn.server.fs_util.admits_scoped_for(app.launch.root, p.opened.path, directory) { return .None }
+    if !cn.server.fs_util.admits_scoped_for(app.launch.scope(), p.opened.path, directory) { return .None }
     let real = try cn.server.fs_util.canonicalize(directory)
     if real is .Ok(found) && found == p.opened.path {
         return .Some(cn.server.worktrees.Owned { directory: found.clone(), checkout: found.clone() })

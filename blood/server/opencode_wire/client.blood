@@ -50,7 +50,8 @@ pub fn Call.within(move c: Call, ms: u64) -> Call { c.total_ms = ms; c.idle_ms =
 /// Absent when a header is not one.
 fn Endpoint.request(e: Endpoint, c: Call) -> Option<http.ClientRequest> {
     let req = http.ClientRequest.new(c.method, "${e.url}${c.path}")
-    req.headers.set("authorization", "Basic ${std.enc.base64_str("opencode:${e.password}", .Standard)}") ?? return .None
+    // The other CodeNomad has a session in place of one.
+    if !e.password.is_empty() { req.headers.set("authorization", "Basic ${std.enc.base64_str("opencode:${e.password}", .Standard)}") ?? return .None }
     for h in c.headers { req.headers.append(h.0, h.1) ?? return .None }
     if !c.body.is_empty() { req.body = .Bytes { data: c.body.clone() } }
     req.timeout = http.ClientTimeout { connect_ms: CONNECT_MS, headers_ms: c.idle_ms, total_ms: c.total_ms, idle_ms: c.idle_ms }

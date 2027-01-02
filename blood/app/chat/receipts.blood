@@ -8,6 +8,8 @@ pub struct Answers {
     list: Vec<cn.client.interruption_receipts.Receipt> = []
     next: Option<str> = .None
     failed: bool = false
+    /// Failed while another one already says so: read again with it.
+    quiet: bool = false
     reading: bool = false
     /// Something was decided since.
     stale: bool = true
@@ -25,6 +27,7 @@ priv fn rest(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 priv fn stale_answers(mut s: State, id: str) {
     if s.answers.remove(id) is .Some(a) {
         a.stale = true
+        a.quiet = false
         s.answers.insert(id.clone(), a)
     }
 }
@@ -59,11 +62,17 @@ priv fn more_answers(mut s: State, session: str, message: str, mut fx: cn.app.Fx
     ask_answers(mut s, session, message, next, mut fx)
 }
 
-priv fn take_answers(mut s: State, message: str, more: bool, move found: Option<cn.client.interruption_receipts.ReceiptPage>) {
+priv fn take_answers(mut s: State, message: str, more: bool, move found: Option<cn.client.interruption_receipts.ReceiptPage>, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(a) = s.answers.remove(message) else { return }
     let before = a.shows()
     a.reading = false
-    a.failed = found is .None
+    // What failed for one most often failed for all: one line says it.
+    let told = s.answers.keys().any({ id => if s.answers.get_view(id) is .Some(other) { other.failed } else { false } })
+    a.quiet = found is .None && !more && told
+    a.failed = found is .None && !a.quiet
+    if found is .Some(_) && !told {
+        for id in s.answers.keys() { if s.answers.get_view(id) is .Some(other) && other.quiet { stale_answers(mut s, id); rest(mut s, mut fx) } }
+    }
     if move found is .Some(page) {
         if !more { a.list.clear() }
         for one in page.receipts { if !a.list.any({ x => x.request_id == one.request_id }) { a.list.push(one.clone()) } }
@@ -84,6 +93,13 @@ priv fn all_of(s: State, m: cn.client.Message) -> Vec<Item> {
 
 priv fn draw_answers(a: Answers, t: cn.theme.Theme, message: str, open: bool, mut v: ui.View<Msg>) {
     let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
+    if a.failed && a.list.is_empty() {
+        v.row("answers", ui.Box { gap: 8.0, align: .Center, style: pad }) { mut v =>
+            cn.theme.label(mut v, "failed", t.tr("permissionReceipts.error"), .Small, t.c.text_muted)
+            cn.theme.button(mut v, t, "more", t.tr("permissionReceipts.retry"), cn.theme.ButtonLook { size: .Small, disabled: a.reading }, .MoreAnswers { message: message.clone() })
+        }
+        return
+    }
     v.col("answers", ui.Box { gap: 8.0, style: pad }) { mut v =>
         if !message.is_empty() { cn.theme.label(mut v, "title", t.tr("permissionReceipts.title"), .SmallMedium, t.c.text_secondary) } else {
             v.row("title", ui.Box { gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.c.surface_hover) }) }) { mut v =>

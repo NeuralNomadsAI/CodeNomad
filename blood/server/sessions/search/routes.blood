@@ -36,7 +36,7 @@ fn Hunt.folders(h: Hunt, app: cn.server.App) -> Vec<str> needs { cn.server.Machi
     let opened = h.place.opened
     let all: Vec<str> = [opened.service.clone()]
     let snapshot = provide { cn.server.worktrees.Attached(.Some(h.link.e.clone())) } {
-        app.worktrees.validated(app.git, app.launch.root, h.place.tab, opened) catch { _ => fail Unanswered {} }
+        app.worktrees.validated(app.git, app.launch.scope(), h.place.tab, opened) catch { _ => fail Unanswered {} }
     }
     match snapshot {
         .Git(catalogue) => for t in catalogue.trees { all.push(t.service.clone()) }

@@ -8,7 +8,7 @@ fn browser_root(app: cn.server.App, id: str, directory: Option<str>) -> str need
     let folder = cn.server.worktrees.workspace_folder(app, id)?
     let .Some(directory) = directory else { return folder.path.clone() }
     let foreign = cn.server.fs_util.refusal(400u16, "Directory is not owned by this workspace")
-    if !cn.server.fs_util.admits_scoped_for(app.launch.root, folder.path, directory) { fail foreign }
+    if !cn.server.fs_util.admits_scoped_for(app.launch.scope(), folder.path, directory) { fail foreign }
     let real: str = try { cn.server.fs_util.canonicalize(directory)? } catch { std.sys.IoError { .. } => fail foreign }
     let owned = match cn.server.git.catalogue(app, id, false)? {
         .Git(found) => found.deepest(real) is .Some(_),

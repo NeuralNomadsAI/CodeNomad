@@ -1,5 +1,5 @@
 # Proves that the Blood server, started with --companion, can work beside a Rust one on the same OpenCode: see companion.mjs.
-# On throwaway data: 19,200 sessions, 212 checkouts, ten agents at work, then the Blood server killed.
+# On throwaway data: 19,200 sessions, 212 checkouts, ten agents at work, a Mission made from Blood, then its window closed.
 # Usage: pwsh -NoProfile -File blood\tools\companion.ps1 -Blood EXE [-Rust EXE] [-Seconds 90] [-NoControl] [-OpenCode EXE]
 param(
     [Parameter(Mandatory)] [string] $Blood, [string] $Rust = 'R:\cn-blood\rust-app\app\codenomad-rs.exe', [int] $Seconds = 90, [switch] $NoControl,

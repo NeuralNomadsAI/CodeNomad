@@ -34,7 +34,7 @@ pub struct LaunchConfig {
     pub config_file: str
     pub profile: str
     pub config_identity: str
-    /// What a window of this profile holds while it is open.
+    /// What every window that keeps this server holds while it is open.
     pub window_lock: str = ""
     /// The whole environment the server starts with.
     pub environment: Vec<(str, str)> = []
@@ -73,7 +73,7 @@ pub fn LaunchConfig.desktop(executable: str, p: cn.app.platform.data_profiles.Pr
         config_file: p.config_file.clone()
         profile: p.key.clone()
         config_identity: p.config_identity.clone()
-        window_lock: p.window_lock_file()
+        window_lock: p.server_lock_file()
         environment: desktop_environment(inherited)
     }
 }

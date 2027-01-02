@@ -9,9 +9,9 @@ pub fn catalogue(app: cn.server.App, id: str, again: bool) -> cn.server.worktree
     let e = cn.server.worktrees.daemon(app, folder)
     provide { cn.server.worktrees.Attached(e.clone()) } {
         if again {
-            app.worktrees.read(app.git, app.launch.root, id, folder)?
+            app.worktrees.read(app.git, app.launch.scope(), id, folder)?
         } else {
-            app.worktrees.validated(app.git, app.launch.root, id, folder)?
+            app.worktrees.validated(app.git, app.launch.scope(), id, folder)?
         }
     }
 }

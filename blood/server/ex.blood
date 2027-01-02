@@ -54,6 +54,8 @@ pub linear struct Ex {
     priv allow: Vec<str>
     priv extra: Vec<(str, str)>
     priv answered: bool
+    /// The status it was answered with; 0 before.
+    said: u16
     priv chunks: bool
     /// What `sized` announced and `write` has not sent yet.
     priv due: u64
@@ -96,7 +98,7 @@ fn Ex.open(move rx: std.bytes.Bytes, offline: bool) -> Ex needs { std.sys.Poll }
     if offline { wire.recorded(move rx) }
     Ex {
         method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, browser: false, peer: 0, holder: "", allow: [], extra: [],
-        answered: false, chunks: false, due: 0, keep: true, minor: 1, expect: false, left: 0, coded: .None,
+        answered: false, said: 0, chunks: false, due: 0, keep: true, minor: 1, expect: false, left: 0, coded: .None,
         line: cn.ws.Socket.over(move wire, BODY), hello: .None, offline, out: std.bytes.Bytes.new(),
         state: std.sync.Shared.new_atomic(OPEN), closed: false, abrupt: false, socket: false, scan: 0, until: 0, rush: .None,
         cors: false, origin: .None, store: .Free, proof: "",
@@ -414,6 +416,7 @@ fn Ex.grant(mut ex: Ex) {
 
 fn Ex.head(mut ex: Ex, mut out: std.bytes.Bytes, status: u16, kind: str) -> http.ResponseWriter needs { std.sys.Clock } {
     ex.answered = true
+    ex.said = status
     let r = http.begin_response_minor(mut out, status, http.date_header(std.sys.Clock.wall()), ex.minor)
     let refused = status < 200 || status > 299
     if ex.store == .Never || ex.store == .Refusals && refused { ex.set("cache-control", "no-store") }

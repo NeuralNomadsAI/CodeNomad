@@ -388,7 +388,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(("session_instructions.follow", fork { if whole { session_instructions.follow(app) } }))
         tasks.push_linear(("agent_tools.run", fork { if whole { agent_tools.run(app) } }))
         tasks.push_linear(("login", fork { if whole && app.launch.background { opencode.login.refresh(app) } }))
-        tasks.push_linear(("missions.run", fork { if whole { missions.run(app) } else { missions.stand_aside(app) } }))
+        tasks.push_linear(("missions.run", fork { if whole { missions.run(app) } else { missions.follow(app) } }))
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) { a, mut x => answer(a, mut x) } }
         join_named(app, move tasks, STOP_NS)

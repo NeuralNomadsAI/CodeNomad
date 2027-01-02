@@ -6,7 +6,7 @@ const PUT_LIMIT: u64 = 32 * 1024 * 1024
 /// The folder a request names: the workspace's own, or the checkout `worktree` or `directory` points to.
 fn select(app: cn.server.App, id: str, directory: Option<str>, worktree: Option<str>) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let folder = cn.server.worktrees.workspace_folder(app, id)?
-    if directory is .Some(d) && !cn.server.fs_util.admits_scoped_for(app.launch.root, folder.path, d) { fail cn.server.fs_util.not_owned() }
+    if directory is .Some(d) && !cn.server.fs_util.admits_scoped_for(app.launch.scope(), folder.path, d) { fail cn.server.fs_util.not_owned() }
     let slug: Option<str> = match worktree { .Some(s) if !s.is_empty() => .Some(s.clone()), _ => .None }
     let own = (slug is .None || slug == .Some("root"))
         && (try { cn.server.fs_util.check_directory(folder.path, directory)?

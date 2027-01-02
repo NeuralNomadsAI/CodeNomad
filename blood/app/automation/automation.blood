@@ -72,7 +72,7 @@ priv fn request(found: std.json.Value) -> Request {
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
     match move job {
         .Poll { run } => {
-            // A server without the channel is asked again, less and less often.
+            // A server out of reach is asked again, less and less often; one without the channel, never.
             let wait: u64 = 250
             while !std.tasks.scope_cancelled() {
                 let got = try cn.client.native_developer.next_request(b, run, .None, false)
@@ -84,6 +84,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                             return
                         }
                     }
+                    .Err(.Status { status, .. }) if status == 404 || status == 501 => return
                     .Err(_) => {
                         std.sys.Clock.sleep(std.time.millis(wait.to_i64()))
                         wait = std.num.min(wait * 2, 10_000)

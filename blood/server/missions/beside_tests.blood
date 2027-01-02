@@ -1,0 +1,46 @@
+/// A companion between its window and the CodeNomad that runs the Missions.
+namespace cn.server.missions
+
+test "a companion passes the Missions of a project on to the server that runs them, and only of one open there" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("beside")?
+        defer temp.close_quiet()
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let (data, other) = (cn.server.fs_util.join(base, "blood"), cn.server.fs_util.join(base, "rust"))
+        for folder in [data.clone(), other.clone(), cn.server.fs_util.join(base, "open"), cn.server.fs_util.join(base, "shut")] { std.sys.Fs.make_dir_all(folder)? }
+        let tabs = std.json.encode(list([object([("id", text("far")), ("path", text(cn.server.fs_util.join(base, "open")))])]))
+        let f = cn.server.opencode_wire.Fake.new([
+            ("/api/auth/token", cn.server.opencode_wire.Told { kind: "application/json\r\nset-cookie: held=1; Path=/; HttpOnly", body: "{}" }),
+            // The session ended there: it is renewed once.
+            ("/api/workspaces", cn.server.opencode_wire.Told { status: 401, body: "{}" }),
+            ("/api/workspaces", cn.server.opencode_wire.Told { body: tabs }),
+            ("/api/workspaces/far/missions/v3/summaries", cn.server.opencode_wire.Told { body: "{\"projectID\":\"p\",\"missions\":[]}" }),
+            ("/api/workspaces/far/missions/m/control", cn.server.opencode_wire.Told { status: 409, body: "{\"error\":\"stale\",\"code\":\"revision-conflict\"}" }),
+        ])
+        let told = f.run({ e =>
+            let record = object([("url", text(e.url)), ("startId", text("s")), ("attachToken", text("secret")), ("cookieName", text("held"))])
+            std.sys.Fs.write_atomic(cn.server.fs_util.join(other, "runtime.json"), std.json.encode(record)) ?? return ["no record"]
+            let app = cn.server.App.new(.{ data: data.clone(), companion: true, other: other.clone(), unrestricted: true })
+            defer app.close()
+            for name in ["open", "shut"] {
+                let opening = cn.server.workspaces.Opening { id: name.clone(), path: cn.server.fs_util.join(base, name), binary: "opencode", location: object([]) }
+                app.open.state.with({ mut tabs => (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok() })
+            }
+            let asked = [
+                cn.server.call(app, "GET", "/api/workspaces/open/missions/v3/summaries", [], ""),
+                cn.server.call(app, "POST", "/api/workspaces/open/missions/m/control", [("content-type", "application/json")], "{\"action\":\"pause\"}"),
+                cn.server.call(app, "GET", "/api/workspaces/shut/missions/v3/summaries", [], ""),
+            ]
+            ["${a.status} ${a.body}" for a in asked]
+        })
+        assert told.len() == 3 && told[0] == "200 {\"projectID\":\"p\",\"missions\":[]}"
+        assert told[1] == "409 {\"error\":\"stale\",\"code\":\"revision-conflict\"}"
+        assert told[2].starts_with("503") && told[2].contains("in-other-codenomad")
+        let heard = f.asked()
+        assert heard.find({ a => a.path.ends_with("/control") }) is .Some(a) && a.method == "POST" && a.body == "{\"action\":\"pause\"}" && a.header("cookie") == "held=1"
+        let signed = 0u64
+        for a in heard { if a.path == "/api/auth/token" { signed += 1; assert a.body == "{\"token\":\"secret\"}" } }
+        assert signed == 2
+        f.close()
+    }
+}

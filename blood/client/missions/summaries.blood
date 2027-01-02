@@ -9,8 +9,8 @@ pub enum ListError {
     /// The server predates this list: only updating it brings the Missions back.
     Outdated
     /// The server cannot answer for now, for the reason it gives. `older`: closing the older CodeNomad that still
-    /// runs beside it ends the wait.
-    Held { older: bool, reason: str }
+    /// runs beside it ends the wait. `elsewhere`: the other CodeNomad runs them, and this project is not open there.
+    Held { older: bool, elsewhere: bool, reason: str }
     Unavailable
     Request { error: cn.client.Error }
 }
@@ -137,7 +137,8 @@ pub fn summaries(b: cn.client.Backend) -> DirectoryPage needs { cn.client.Api } 
             fail .Unavailable
         }
         let .Some(reason) = cn.client.str_at(body, "error") else { fail .Unavailable }
-        fail .Held { older: cn.client.str_at(body, "code") == .Some("older-codenomad-running"), reason: reason.to_owned() }
+        let code: view str = cn.client.str_at(body, "code") ?? ""
+        fail .Held { older: code == "older-codenomad-running", elsewhere: code == "in-other-codenomad", reason: reason.to_owned() }
     }
     if !reply.is_ok() { fail .Request(.Status { status: reply.status, body: "" }) }
     let text = reply.text() catch { e => fail .Request(e.clone()) }

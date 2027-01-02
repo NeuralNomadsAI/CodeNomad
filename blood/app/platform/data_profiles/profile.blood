@@ -113,8 +113,17 @@ pub fn Profile.state_dir(p: Profile) -> str { within(p, p.data_dir, p.scope()) }
 /// is not deleted.
 pub fn window_lock(data_dir: str, folder: str) -> str { cn.app.platform.join(data_dir, "$folder.window.lock") }
 
-/// The file `hold` locks: `std.sys.Fs.lock_path` takes the sentinel beside the path it is given.
-pub fn Profile.window_lock_file(p: Profile) -> str { cn.app.platform.join(p.data_dir, ".${p.scope()}.window.lock.lock") }
+/// The file `hold_server` locks: `std.sys.Fs.lock_path` takes the sentinel beside the path it is given.
+pub fn Profile.server_lock_file(p: Profile) -> str { cn.app.platform.join(p.data_dir, ".${p.scope()}.server.lock.lock") }
+
+/// Held, shared, by every window that keeps this profile's own server. A window on another server, or one of an
+/// application without a server, does not: the server would outlive those who use it.
+pub fn Profile.hold_server(p: Profile) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(p.data_dir)?
+        .Some(std.sys.Fs.lock_path(cn.app.platform.join(p.data_dir, "${p.scope()}.server.lock"), .Shared)?)
+    } catch { _ => .None }
+}
 
 /// This window's share of that lock, kept until it closes.
 pub fn Profile.hold(p: Profile) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } {

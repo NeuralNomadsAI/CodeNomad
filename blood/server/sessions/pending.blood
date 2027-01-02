@@ -40,7 +40,7 @@ fn Batch.owner(b: Batch, app: cn.server.App, folder: str) -> Option<cn.server.wo
 fn Batch.is_blocked(_b: Batch, app: cn.server.App, checkout: str) -> bool { app.open.state.with({ mut tabs => tabs.fence.is_blocked(checkout) }) }
 fn Batch.repository(_b: Batch, app: cn.server.App, folder: str) -> Option<str> needs { cn.server.Machine } { cn.server.worktrees.common_directory(app.git, folder) ?? .None }
 
-fn Batch.admits(b: Batch, app: cn.server.App, folder: str) -> bool { cn.server.fs_util.admits_for(app.launch.root, b.here.opened.path, folder) }
+fn Batch.admits(b: Batch, app: cn.server.App, folder: str) -> bool { cn.server.fs_util.admits_for(app.launch.scope(), b.here.opened.path, folder) }
 
 /// What proves `folder` outside the project: an existing parent for one that is gone, else another repository.
 /// None when it may be inside, or cannot be told; `unknown` is then set.

@@ -56,8 +56,9 @@ test "one read answers the list and tells why it could not" {
             (404, r#"{"code":"mission-not-found"}"#, .Outdated),
             (404, r#"{"error":"Not found"}"#, .Outdated),
             (404, r#"{"error":"Workspace unavailable"}"#, .Unavailable),
-            (503, r#"{"error":"close it","code":"older-codenomad-running"}"#, .Held { older: true, reason: "close it" }),
-            (503, r#"{"error":"OpenCode is loading"}"#, .Held { older: false, reason: "OpenCode is loading" }),
+            (503, r#"{"error":"close it","code":"older-codenomad-running"}"#, .Held { older: true, elsewhere: false, reason: "close it" }),
+            (503, r#"{"error":"open it there","code":"in-other-codenomad"}"#, .Held { older: false, elsewhere: true, reason: "open it there" }),
+            (503, r#"{"error":"OpenCode is loading"}"#, .Held { older: false, elsewhere: false, reason: "OpenCode is loading" }),
         ] {
             http.ClientStubCtrl.set_default_reply(.Some(answering(status, body)))
             let got = try { summaries(b)? }

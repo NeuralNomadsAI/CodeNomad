@@ -32,6 +32,9 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
             }
             let held: Option<std.sys.Fs.Lock> = if profile is .Some(p) { p.hold() } else { .None }
             let address: Option<str> = if std.sys.Env.arg(0) is .Some(given) { .Some(given.clone()) } else if profile is .Some(p) { paired_with(p) } else { .None }
+            // Installed without a server of its own and not paired, it waits for a link or an address.
+            let keeps = address is .None && cn.app.platform.boot.own_server() is .Some(_)
+            let serving: Option<std.sys.Fs.Lock> = if keeps && profile is .Some(p) { p.hold_server() } else { .None }
             let bus = cn.app.Bus.new()
             // Releases the wait for the server's end.
             let ended = cn.host.process_exit.Stop.new()
@@ -43,8 +46,7 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
                 let pins = fork { cn.client.serve_pins() }
                 workers.push_linear(fork { toast_clicks(bus) })
                 let launches = fork { answer_launches(bus, owner) }
-                // Installed without a server of its own and not paired, it waits for a link or an address.
-                let server = fork { if address is .None && cn.app.platform.boot.own_server() is .Some(_) { keep_server(bus, ended) } }
+                let server = fork { if keeps { keep_server(bus, ended) } }
                 let writer = fork { bus.serve_ordered() }
                 let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
                 let code = window(bus, owner, address, mut a)
@@ -71,6 +73,7 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
             if owner is .Some(o) { o.close() }
             bus.release()
             if move held is .Some(lock) { lock.release() }
+            if move serving is .Some(lock) { lock.release() }
             if again && code == 0 && !cn.app.platform.desktop.relaunch() {
                 std.sys.Stdio.eprintln("CodeNomad could not be started again")
             }

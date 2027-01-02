@@ -28,7 +28,7 @@ priv fn opened() -> cn.app.testing.Rig {
     r
 }
 
-priv fn row(path: str) -> ui.Id { cn.app.testing.at(.Files).child("panel").child("list").child("rows").child(path) }
+priv fn row(path: str) -> ui.Id { cn.app.testing.at(.Files).child("panel").child("list").child(path) }
 
 priv fn names(r: cn.app.testing.Rig) -> str {
     let out: str = ""
@@ -71,7 +71,10 @@ test "a huge folder only declares the rows on screen" {
     files(mut r, .Refresh)
     listed(mut r, ".", many)
     assert r.shows(row("f10000")) && !r.shows(row("f13999"))
-    files(mut r, .Scroll { by: 1000000.0, view: 600.0 })
+    let list = r.scene.rect_of(cn.app.testing.at(.Files).child("panel").child("list")) ?? ui.Rect.zero()
+    // The list fills the panel, to its last point.
+    assert r.shows(row("f${10000 + (list.h / cn.app.files.ROW_H).to_u64()}"))
+    r.input(.Wheel { x: list.x + 20.0, y: list.y + 20.0, dy: 1000000.0 })
     assert r.shows(row("f13999")) && !r.shows(row("f10000"))
 }
 

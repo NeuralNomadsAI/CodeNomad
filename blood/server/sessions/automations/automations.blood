@@ -63,7 +63,7 @@ fn Held.check(h: Held, app: cn.server.App) needs { cn.server.Machine } fails { A
 /// Whether an automation running in `directory` can be managed. One created before the conversation moved still runs
 /// in its former folder, which only has to be one this server may open.
 fn Held.reaches(h: Held, app: cn.server.App, directory: str) -> bool needs { cn.server.Machine } {
-    is_same_folder(directory, h.directory) || cn.server.fs_util.resolve_workspace_dir(app.launch.root, directory).is_some() || h.owns(app, directory)
+    is_same_folder(directory, h.directory) || cn.server.fs_util.resolve_workspace_dir(app.launch.scope(), directory).is_some() || h.owns(app, directory)
 }
 
 fn is_same_folder(a: str, b: str) -> bool { plain(a, std.os.windows()) == plain(b, std.os.windows()) }

@@ -59,6 +59,8 @@ pub struct Launch {
     /// `--companion`: another CodeNomad works on the same OpenCode. What only one may do is left to it: starting, stopping and
     /// updating OpenCode, the agents' tools and instructions, extension files, Missions, quota waits and the login entry.
     pub companion: bool = false
+    /// The data folder of that other CodeNomad.
+    pub other: str = ""
     /// OpenTunnel's data folder, shared with its own client.
     pub tunnel_root: str = ""
     /// CODENOMAD_REMOTE_CONTROL_API.

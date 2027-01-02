@@ -69,7 +69,7 @@ fn saved_project(app: cn.server.App, body: [u8], canonical: str) -> SavedProject
     ] {
         let path = named ?? fail misread()
         if path.is_empty() { fail misread() }
-        told.push(cn.server.worktrees.physical_dir(app.launch.root, canonical, path) ?? "")
+        told.push(cn.server.worktrees.physical_dir(app.launch.scope(), canonical, path) ?? "")
     }
     if told[0] != canonical { fail cn.server.fs_util.refusal(502, "Saved permissions location directory mismatch") }
     let shared: Vec<str> = []

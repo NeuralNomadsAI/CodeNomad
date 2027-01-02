@@ -31,6 +31,30 @@ test "decisions are read for the answers on screen only, and show under theirs w
     }
 }
 
+test "decisions that cannot be read say it once, and are all read again once one is" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        r.app.cx.link = .Online
+        wheel(mut r, -2500.0)
+        r.app.work.clear()
+        tell(mut r, .Rested)
+        let asked: Vec<str> = []
+        for w in r.app.work { if w.job is .Chat { job: .Answers { message, .. } } && !message.is_empty() { asked.push(message.clone()) } }
+        assert asked.len() > 1
+        for id in asked { tell(mut r, .Answers { session: "ses_a", message: id.clone(), more: false, found: .None }) }
+        let lines = 0u64
+        for i in r.tab().chat.items { if i.key.ends_with("/r") { lines += 1 } }
+        assert lines == 1
+        tell(mut r, .MoreAnswers { message: asked[0].clone() })
+        tell(mut r, .Answers { session: "ses_a", message: asked[0].clone(), more: false, found: .Some(decided("per_1")) })
+        r.app.work.clear()
+        tell(mut r, .Rested)
+        let again = 0u64
+        for w in r.app.work { if w.job is .Chat { job: .Answers { message, .. } } && asked.contains(message) { again += 1 } }
+        assert again == asked.len() - 1
+    }
+}
+
 test "decisions tied to no message fold before the first one, once the start of the conversation is there" {
     provide { ui.WindowHost } {
         let r = open(0, 6)

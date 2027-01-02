@@ -100,3 +100,29 @@ test "a new repository reaches the folders without their own" {
         assert overlap(root, plain) && overlap(plain, root) && !overlap(plain, own)
     }
 }
+
+test "a project outside the server's own folder is served when any folder may be opened" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("routes-scope")?
+        defer std.r#test.TempDir.close(move temp)?
+        let (data, repo) = prepared(temp.path())?
+        let home = cn.server.fs_util.join(data, "home")
+        std.sys.Fs.make_dir_all(home)?
+        let tree = cn.server.fs_util.join(data, "tree")
+        let _ = cn.server.git_exec.fixture_git(repo, ["worktree", "add", "--detach", tree.clone()])?
+        for unrestricted in [true, false] {
+            let app = cn.server.App.new(.{ data: data.clone(), root: home.clone(), unrestricted, env: cn.server.git_exec.environment_snapshot() })
+            defer app.close()
+            assert open_workspace(app, repo)?
+            for folder in [repo.clone(), tree.clone()] {
+                // A worktree, and a search, would wait here for the OpenCode that names the checkouts.
+                if unrestricted && folder != repo { continue }
+                let at = ""
+                std.enc.push_percent(mut at, folder, .Component)
+                let listed = get(app, "w/files?path=.&directory=$at")
+                if unrestricted { assert listed.0 == 200 && listed.1.contains("\"name\":\"a\"") }
+                else { assert listed.0 == 400 && get(app, "w/files/search?q=a&directory=$at").0 == 400 }
+            }
+        }
+    }
+}

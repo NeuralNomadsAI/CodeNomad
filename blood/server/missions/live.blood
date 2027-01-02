@@ -7,21 +7,21 @@ pub struct Area {
     pub links: cn.server.tool_link.Links
     /// The databases that running OpenCodes were seen to write.
     priv proven: std.sync.Mutex<cn.server.sessions.history.Bindings>
+    /// A companion's, with the server that runs the Missions.
+    entry: std.sync.Mutex<Entry>
 }
 
 pub fn Area.new(launch: cn.server.Launch) -> Area {
-    Area { missions: Missions.new(launch.data, launch.scope()), links: cn.server.tool_link.Links.new(), proven: std.sync.Mutex.new(cn.server.sessions.history.Bindings.new()) }
+    Area { missions: Missions.new(launch.data, launch.scope()), links: cn.server.tool_link.Links.new(), proven: std.sync.Mutex.new(cn.server.sessions.history.Bindings.new()), entry: std.sync.Mutex.new(Entry {}) }
 }
 
 pub fn Area.close(move a: Area) needs { cn.sqlite.Sqlite } {
-    let Area { missions, links, proven } = move a
+    let Area { missions, links, proven, entry } = move a
     missions.close()
     links.close()
     let _ = proven.into_inner()
+    let _ = entry.into_inner()
 }
-
-/// In place of `run`: the record is not opened, and the panel says why.
-pub fn stand_aside(app: cn.server.App) { app.missions.missions.hold("Missions run in the other CodeNomad") }
 
 /// Until the server stops.
 pub fn run(app: cn.server.App) needs { cn.server.Machine } {
@@ -35,6 +35,7 @@ pub fn run(app: cn.server.App) needs { cn.server.Machine } {
 }
 
 pub fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if app.launch.companion { return pass_on(app, mut ex)? }
     provide { Host.Served(app), cn.server.direct.Host.Served(app) } { route(app.missions.missions, mut ex)? }
 }
 

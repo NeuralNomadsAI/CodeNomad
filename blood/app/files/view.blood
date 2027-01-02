@@ -16,24 +16,28 @@ priv fn look(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Look {
     }
 }
 
-/// The rows of `count`, each `h` tall, that the scroll shows, and the space above the first.
-pub fn shown(s: State, count: u64, h: f32) -> (u64, u64, f32) {
-    let most = std.f32.max(0.0, count.to_f32() * h - s.view_h)
-    let at = std.f32.min(std.f32.max(s.scroll, 0.0), most)
-    let top = (at / h).to_u64()
-    let first = top.saturating_sub(OVER)
-    let end = std.num.min(count, top + (s.view_h / h).to_u64() + OVER)
-    (first, end, first.to_f32() * h - at)
+/// Whether the panel shows what a search found.
+pub fn State.finds(s: State) -> bool { s.searched || s.searching != 0 || s.search_failed is .Some(_) }
+
+/// The list on screen was scrolled to `top` in a window `tall` points tall. Says whether other rows must be drawn.
+pub fn State.scrolled(mut s: State, cx: cn.app.Cx, top: f32, tall: f32) -> bool {
+    let h = cx.theme.target(ROW_H) * (if s.finds() { 2.0 } else { 1.0 })
+    let at = (std.f32.max(top, 0.0) / h).to_u64()
+    let seen = (tall / h).to_u64() + 1
+    if s.count == seen + 2 * OVER && at >= s.first && at + seen <= s.first + s.count { return false }
+    s.first = at.saturating_sub(OVER)
+    s.count = seen + 2 * OVER
+    true
 }
 
-/// A clipped list scrolled by the area: the wheel and the arrows move it.
-priv fn scroller(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
-    let clip = v.style(ui.Style { clip_children: true })
-    v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
-        v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
-            if e.kind is .Wheel { dy, .. } { .Send(.Scroll { by: dy, view: e.rect.h }) } else { .Pass }
-        }
-        body(mut v)
+/// A list of `count` rows, each `h` tall, that declares those near the screen.
+priv fn rows(s: State, count: u64, h: f32, mut v: ui.View<Msg>, row: |u64, mut ui.View<Msg>| -> ()) {
+    let first = std.num.min(s.first, count)
+    let end = std.num.min(s.first + s.count, count)
+    v.scroll(if s.finds() { "hits" } else { "list" }, ui.Box { h: .Fill }) { mut v =>
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * h)) }
+        for i in first..end { row(i, mut v) }
+        if end < count { v.spacer("below", .Fill, .Fixed((count - end).to_f32() * h)) }
     }
 }
 
@@ -48,7 +52,7 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
             v.on_key(.Enter, ui.Mods {}, .Search)
             cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, cn.theme.IconButtonLook { side: t.target(26.0) }, .Refresh)
         }
-        if s.searched || s.searching != 0 || s.search_failed is .Some(_) {
+        if s.finds() {
             hits(s, cx, l, mut v)
         } else {
             tree(s, cx, l, mut v)
@@ -59,34 +63,29 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
 priv fn tree(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    scroller(mut v) { mut v =>
-        let h = t.target(ROW_H)
-        let at = shown(s, s.tree.lines.len(), h)
-        v.col("rows", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: at.2, right: 0.0, bottom: 0.0 } }) { mut v =>
-            for i in at.0..at.1 {
-                let line: view cn.app.files.Line = s.tree.lines[i]
-                let on = line.path == s.selected
-                let st = v.style(ui.Style { bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(if on { c.session_active } else { c.surface_hover }) })
-                let indent = 8.0 + line.depth.to_f32() * 14.0
-                let key: str = if line.kind == .Loading || line.kind == .Failed { "state:${line.path}" } else { line.path.clone() }
-                v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
-                    match line.kind {
-                        .Loading => v.text_box("name", t.tr("instanceInfo.loading"), .Fill, .Hug, l.muted)
-                        .Failed => {
-                            v.on_click(.Retry { path: line.path.clone() })
-                            cn.theme.icon(mut v, "retry", .RefreshCw, 12.0, c.text_muted)
-                            v.text_box("name", line.name, .Fill, .Hug, l.muted)
-                        }
-                        _ => {
-                            let folder = line.kind != .File
-                            if folder { v.on_click(.Toggle { path: line.path.clone() }) } else { v.on_click(.Open { path: line.path.clone() }) }
-                            v.on_right_click(.Menu { path: line.path.clone(), at: v.scope_id() })
-                            v.describe_click_label(line.name)
-                            if folder { cn.theme.chevron(mut v, t, "mark", line.kind == .Open) } else { v.spacer("mark", .Fixed(12.0), .Fixed(12.0)) }
-                            cn.theme.icon(mut v, "icon", if line.kind == .Open { .FolderOpen } else if folder { .Folder } else { .File }, cn.theme.ICON, c.text_secondary)
-                            v.text_box("name", line.name, .Fill, .Hug, l.text)
-                        }
-                    }
+    let h = t.target(ROW_H)
+    rows(s, s.tree.lines.len(), h, mut v) { i, mut v =>
+        let line: view cn.app.files.Line = s.tree.lines[i]
+        let on = line.path == s.selected
+        let st = v.style(ui.Style { bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(if on { c.session_active } else { c.surface_hover }) })
+        let indent = 8.0 + line.depth.to_f32() * 14.0
+        let key: str = if line.kind == .Loading || line.kind == .Failed { "state:${line.path}" } else { line.path.clone() }
+        v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
+            match line.kind {
+                .Loading => v.text_box("name", t.tr("instanceInfo.loading"), .Fill, .Hug, l.muted)
+                .Failed => {
+                    v.on_click(.Retry { path: line.path.clone() })
+                    cn.theme.icon(mut v, "retry", .RefreshCw, 12.0, c.text_muted)
+                    v.text_box("name", line.name, .Fill, .Hug, l.muted)
+                }
+                _ => {
+                    let folder = line.kind != .File
+                    if folder { v.on_click(.Toggle { path: line.path.clone() }) } else { v.on_click(.Open { path: line.path.clone() }) }
+                    v.on_right_click(.Menu { path: line.path.clone(), at: v.scope_id() })
+                    v.describe_click_label(line.name)
+                    if folder { cn.theme.chevron(mut v, t, "mark", line.kind == .Open) } else { v.spacer("mark", .Fixed(12.0), .Fixed(12.0)) }
+                    cn.theme.icon(mut v, "icon", if line.kind == .Open { .FolderOpen } else if folder { .Folder } else { .File }, cn.theme.ICON, c.text_secondary)
+                    v.text_box("name", line.name, .Fill, .Hug, l.text)
                 }
             }
         }
@@ -100,20 +99,15 @@ priv fn hits(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     if s.search_failed is .Some(why) { v.text("failed", t.tr(why), l.note) }
     if s.searched && s.hits.is_empty() { v.text("empty", t.tr("files.contentSearch.empty"), l.note) }
     if s.truncated && s.searched { v.text("truncated", t.tr("files.contentSearch.truncated"), l.note) }
-    scroller(mut v) { mut v =>
-        let h = t.target(ROW_H) * 2.0
-        let at = shown(s, s.hits.len(), h)
-        v.col("rows", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: at.2, right: 0.0, bottom: 0.0 } }) { mut v =>
-            for i in at.0..at.1 {
-                let hit: view cn.client.files.ContentMatch = s.hits[i]
-                let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
-                v.col_at("hit", i, ui.Box { h: .Fixed(h), justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
-                    v.on_click(.OpenAt { path: hit.path.clone(), line: hit.line })
-                    v.describe_click_label(hit.path)
-                    v.text_box("path", "${hit.path}:${hit.line}", .Fill, .Hug, l.muted)
-                    v.text_box("text", hit.text.trim(), .Fill, .Hug, l.code)
-                }
-            }
+    let h = t.target(ROW_H) * 2.0
+    rows(s, s.hits.len(), h, mut v) { i, mut v =>
+        let hit: view cn.client.files.ContentMatch = s.hits[i]
+        let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
+        v.col_at("hit", i, ui.Box { h: .Fixed(h), justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+            v.on_click(.OpenAt { path: hit.path.clone(), line: hit.line })
+            v.describe_click_label(hit.path)
+            v.text_box("path", "${hit.path}:${hit.line}", .Fill, .Hug, l.muted)
+            v.text_box("text", hit.text.trim(), .Fill, .Hug, l.code)
         }
     }
 }

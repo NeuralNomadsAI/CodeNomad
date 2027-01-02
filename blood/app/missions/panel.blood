@@ -35,6 +35,7 @@ priv fn status_lines(s: State, t: cn.theme.Theme, none: bool, mut v: ui.View<Msg
             // Retrying cannot help until that server is updated.
             .Outdated => v.text("outdated", t.tr("missions.control.error.outdatedServer"), warning)
             .Held { older: true, .. } => v.text("older", t.tr("missions.control.error.olderRunning"), warning)
+            .Held { elsewhere: true, .. } => v.text("elsewhere", t.tr("missions.control.error.otherServer"), muted)
             _ => {
                 v.text("error", t.tr("missions.control.error.title"), bad)
                 if why is .Held { reason, .. } { v.text("detail", reason, muted) }

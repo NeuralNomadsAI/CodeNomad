@@ -309,26 +309,52 @@ fn Ex.untie(ex: Ex, app: App) {
     app.claim(ex.peer, if shared || ex.holder.is_empty() { "" } else { "device:${ex.holder}" })
 }
 
-/// An internal failure is logged and kept for `codenomad.inspect`.
+/// An internal failure is kept for `codenomad.inspect`.
 fn App.failed(app: App, status: u16, message: str, at: str) needs { std.sys.Stdio } {
     if app.diagnostics.with({ mut recent => recent.error(status, message, at) }) {
         std.sys.Stdio.eprintln("Server error $status at $at: $message")
     }
 }
 
+/// How long the same refusal stays out of the log: some are asked for again every minute.
+const LOG_QUIET_NS: u64 = 3_600_000_000_000
+
+/// A path as the log shows it: a long segment can be a secret.
+fn shown_path(path: str) -> str {
+    std.text.join([if s.len() > 64 { "..." } else { s.clone() } for s in path.split("/")], "/")
+}
+
+/// One line for a refused or failed request, whoever refused it. Without its query, which can carry a proof.
+fn App.log_refusal(app: App, ex: Ex, why: str) needs { Machine } {
+    let status = ex.said
+    // Nobody is signed in yet, or a page asks for something that is optional.
+    if status < 400 || status == 401 && why.is_empty() || status == 404 && !ex.path.starts_with("/api/") && !ex.path.starts_with("/workspaces/") { return }
+    let line = "Request refused: ${ex.method.name()} ${shown_path(ex.path)} status=$status${if why.is_empty() { "" } else { " err=$why" }}"
+    if app.saved.fresh(line, std.sys.Clock.now(), LOG_QUIET_NS) { app.log.write(if status >= 500 { .Error } else { .Warn }, "http", line) }
+}
+
 fn answer(app: App, mut ex: Ex) needs { Machine } {
+    ex.said = 0
+    let why = answered(app, mut ex)
+    app.log_refusal(ex, why)
+}
+
+/// Answers one request; why it was refused, if an area said so.
+fn answered(app: App, mut ex: Ex) -> str needs { Machine } {
     try {
-        if open(app, mut ex)? || !auth.admit(app, mut ex)? { return }
+        if open(app, mut ex)? || !auth.admit(app, mut ex)? { return "" }
         if !dispatch(app, mut ex)? {
             if ex.allow.is_empty() { web.rest(app, mut ex)? } else if ex.channel is .Some(_) { fail fs_util.refusal(404, "Not found") } else {
                 ex.set("allow", std.text.join(ex.allow, ","))
                 ex.send(405, "", "")
             }
         }
+        ""
     } catch {
         r => {
             app.failed(r.status, r.message, ex.path)
             ex.refuse(r)
+            r.message.clone()
         }
     }
 }
