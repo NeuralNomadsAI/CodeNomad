@@ -165,6 +165,7 @@ priv fn list(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     v.stack("list", ui.Box { h: .Fixed(0.0) }) { mut v => v.col("up", ui.Box { h: .Fill, justify: .End }) { mut v =>
         let st = v.style(ui.Style { overlay: true, bg: .Some(t.c.surface_overlay), border_w: 1.0, border: .Some(t.c.border_base), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.24 })
         v.scroll("rows", ui.Box { style: st, max_h: list_h(m, t) }) { mut v =>
+            v.cursor(.Pointer)
             v.describe_label(t.tr(if m.slash() { "unifiedPicker.title.command" } else { "unifiedPicker.title.mention" }))
             if m.rows.is_empty() || m.busy {
                 let text = if m.busy { "unifiedPicker.loading.searching" } else if m.failed { "promptInput.skills.error" } else { "unifiedPicker.empty" }

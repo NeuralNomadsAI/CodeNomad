@@ -147,6 +147,7 @@ pub fn splitter<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, size: f
     let grab: ui.Sizing = .Fixed { pt: 5.0 }
     let thin: ui.Sizing = .Fixed { pt: 1.0 }
     v.row(key, ui.Box { w: if tall { grab } else { .Fill }, h: if tall { .Fill } else { grab }, align: .Center, justify: .Center }) { mut v =>
+        v.cursor(if tall { .ResizeEW } else { .ResizeNS })
         v.on_drag { e =>
             match e.kind {
                 .Start => .Some(send(.Start))
@@ -159,8 +160,7 @@ pub fn splitter<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, size: f
         v.on_key(if tall { .Right } else { .Down }, ui.Mods {}, send(.Step { by: 8.0 * sign }))
         v.describe_label(name)
         v.describe_range(size, min, max, true)
-        // The name of the line gives the pointer its shape: see `pointer`.
-        v.rect(if tall { "resize-x" } else { "resize-y" }, ui.Box { style: line, w: if tall { thin } else { .Fill }, h: if tall { .Fill } else { thin } })
+        v.rect("line", ui.Box { style: line, w: if tall { thin } else { .Fill }, h: if tall { .Fill } else { thin } })
         v.decorative()
     }
 }

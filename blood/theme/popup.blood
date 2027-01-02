@@ -20,6 +20,7 @@ priv fn float_box<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, 
     let vp = v.vp()
     let layer = v.style(ui.Style { overlay: true })
     v.stack(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
+        v.cursor(.Pointer)
         v.key(.Escape, ui.Mods {}, close.clone())
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(move close)
@@ -40,6 +41,7 @@ priv fn float_box<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, 
             })
             let w: ui.Sizing = if width > 0.0 { .Fixed { pt: width } } else { .Hug }
             v.col("box", ui.Box { style: st, w, max_w: if width > 0.0 { width } else { POPUP_MAX_W }, max_h: vp.h - 2.0 * SPACE_SM }) { mut v =>
+                v.cursor(.Pointer)
                 v.describe_label(name)
                 v.arrows()
                 body(mut v)

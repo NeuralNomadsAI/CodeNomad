@@ -39,6 +39,8 @@ priv fn direct_dock(a: App, mut v: ui.View<Msg>) {
     v.scope("direct-dock", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.dock(a.own.direct, a.cx, mut v) }
 }
 
+/// The pointer is a hand over what can be clicked: a window says so at its root, and each overlay again, since
+/// nothing is inherited past one.
 pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
     picture(win, a, mut v)
     if a.twice && compare(win, a, v, v.hovered()) is .Some(old) {
@@ -50,6 +52,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
 fn picture(win: u64, a: App, mut v: ui.View<Msg>, hovered: ui.Id = ui.Id.none()) {
     if win == cn.app.direct.WINDOW {
         v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }, ring: .Some(a.cx.theme.ring()) }) }) { mut v =>
+            v.cursor(.Pointer)
             v.col("frame", ui.Box.fill()) { mut v =>
                 plain_bar(a, win, a.cx.theme.tr("direct.title").to_owned(), mut v)
                 draw_area(a, 0, .Direct, mut v)
@@ -72,6 +75,7 @@ fn picture(win: u64, a: App, mut v: ui.View<Msg>, hovered: ui.Id = ui.Id.none())
     let ground = v.style(ui.Style { bg: .Some(c.surface_canvas) })
     let base = v.style(ui.Style { bg: if hole { .None } else { .Some(c.surface_canvas) }, direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }, ring: .Some(a.cx.theme.ring()) })
     v.stack("window", ui.Box { h: .Fill, style: base }) { mut v =>
+        v.cursor(.Pointer)
         v.col("frame", ui.Box.fill()) { mut v =>
             if w.settings {
                 plain_bar(a, w.id, a.cx.theme.tr("settings.title").to_owned(), mut v)
@@ -178,6 +182,7 @@ fn App.conversation_area(a: App, tab: u64) -> Area {
 priv fn over(a: App, w: Win, side: Side, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, right: 0.0, top: bar_h(a.cx.theme) + 1.0, bottom: 0.0 } })
     v.row("over", ui.Box { h: .Fill, style: st }) { mut v =>
+        v.cursor(.Pointer)
         let list = a.cx.theme.touch && side == .Left
         if !list && w.popups.is_empty() && w.palette is .None { v.key(.Escape, ui.Mods {}, .TogglePanel { win: w.id, side }) }
         if side == .Left { left(a, w, .Fill, mut v) } else { right(a, w, .Fill, mut v) }
@@ -196,7 +201,10 @@ priv fn panel_style(a: App, width: ui.Sizing) -> ui.Style {
 
 priv fn left(a: App, w: Win, width: ui.Sizing, mut v: ui.View<Msg>) {
     let side = v.style(panel_style(a, width))
-    v.col("left", ui.Box { w: width, h: .Fill, style: side }) { mut v => still("list", a.stamp(w.tab, .Sidebar), mut v) { mut v => draw_area(a, w.tab, .Sidebar, mut v) } }
+    v.col("left", ui.Box { w: width, h: .Fill, style: side }) { mut v =>
+        v.cursor(.Pointer)
+        still("list", a.stamp(w.tab, .Sidebar), mut v) { mut v => draw_area(a, w.tab, .Sidebar, mut v) }
+    }
 }
 
 /// The right panel's tabs.
@@ -231,6 +239,7 @@ priv fn right(a: App, w: Win, width: ui.Sizing, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let c = t.c
     v.col("right", ui.Box { w: width, h: .Fill, style: v.style(panel_style(a, width)) }) { mut v =>
+        v.cursor(.Pointer)
         // The line lies under the tabs: the chosen one reaches over it and joins its panel.
         let head: f32 = cn.theme.PANEL_HEADER_H + 1.0
         v.stack("top", ui.Box { h: .Fixed(head) }) { mut v =>
@@ -275,6 +284,7 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: modal, bg: if dialog { .Some(c.scrim) } else { .None }, direction: .LeftToRight })
     let through = v.style(ui.Style { blocks_input: modal })
     v.stack_at("popup", i, ui.Box { h: .Fill, style: over }) { mut v =>
+        v.cursor(.Pointer)
         // No window is numbered 0: an alert takes Escape and does nothing of it.
         let leave: u64 = if alert { 0 } else { w.id }
         v.key(.Escape, ui.Mods {}, .ClosePopup { win: leave })
@@ -297,6 +307,7 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
                 direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }
             })
             v.col("panel", ui.Box { w: .Hug, max_h: vp.h - pad.top - pad.bottom, style: panel }) { mut v =>
+                v.cursor(.Pointer)
                 if dialog { v.describe_dialog() }
                 if p.place is .At { .. } { v.arrows() }
                 if p.area == .Shell { shell_popup(a, w, p.name, p.tab, mut v) } else { draw_popup(a, p, mut v) }

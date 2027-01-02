@@ -1,17 +1,6 @@
-/// What follows the pointer and the keyboard in a window: the pointer's shape, the tooltip and the focus ring.
+/// What follows the pointer and the keyboard in a window: the tooltip and the focus ring.
 /// `ui` places the last two outside any scroll area, and controls need no message of their own.
 namespace cn.theme
-
-/// The pointer's shape over the control under it, or over the one being dragged.
-pub fn pointer<Msg>(scene: ui.Scene<Msg>) -> ui.PointerCursor {
-    let drag = scene.drag_id()
-    let id = if drag.is_none() { scene.hovered() } else { drag }
-    if id.is_none() { return .Default }
-    if scene.rect_of(id.child("resize-x")) is .Some(_) { return .ResizeEW }
-    if scene.rect_of(id.child("resize-y")) is .Some(_) { return .ResizeNS }
-    for f in scene.slab.v.fields { if f.id == id { return .Text } }
-    if scene.slab.v.decl.find(id) is .Some(i) && scene.slab.v.decl.msg[i.to_u64()] is .Some(_) { .Pointer } else { .Default }
-}
 
 /// Gives the control whose box is open a tooltip. `hint_box` draws it while the pointer is there.
 pub fn tip<Msg>(mut v: ui.View<Msg>, t: Theme, text: str) {

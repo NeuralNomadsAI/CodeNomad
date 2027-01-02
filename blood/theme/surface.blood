@@ -334,13 +334,19 @@ pub fn progress<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, ratio: 
 /// The column of toasts, at the bottom end of the window. Draw it over the page, each `toast` in `body`.
 pub fn toast_layer<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.col("layer", ui.Box { h: .Fill, align: .End, justify: .End, gap: 8.0, pad: ui.Insets.all(16.0), style: over }) { mut v => body(mut v) }
+    v.col("layer", ui.Box { h: .Fill, align: .End, justify: .End, gap: 8.0, pad: ui.Insets.all(16.0), style: over }) { mut v =>
+        v.cursor(.Pointer)
+        body(mut v)
+    }
 }
 
 /// The box of one toast; `id` keeps it apart from the others.
 pub fn toast<Msg>(mut v: ui.View<Msg>, t: Theme, id: u64, body: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { overlay: true, bg: .Some(t.c.surface_overlay), border_w: 1.0, border: .Some(t.c.border_base), radius: 6.0, clip_children: true, shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24 })
-    v.col_at("toast", id, ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 32.0)), style: st }) { mut v => body(mut v) }
+    v.col_at("toast", id, ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 32.0)), style: st }) { mut v =>
+        v.cursor(.Pointer)
+        body(mut v)
+    }
 }
 
 // ---------------------------------------------------------------- windows

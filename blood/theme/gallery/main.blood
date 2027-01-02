@@ -50,7 +50,6 @@ fn run(mut g: Gallery, steps: str) -> u8 needs { ui.WindowHost } {
         { mut g, move msg, mut cmds => update(mut g, move msg, mut cmds) }
     ) {
         if r.take_slot(0) is .Some(slot) {
-            let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
             let _ = g.strip.follow(slot.session.scene, ui.key("window").child("page").child("tabs"), .Some(g.tab), g.t.rtl())
             r.restore_slot(0, move slot)
         }
@@ -117,6 +116,7 @@ fn draw(g: Gallery, mut v: ui.View<Msg>) {
     let t = g.t
     let all = v.style(ui.Style { direction: if t.rtl() { .RightToLeft } else { .LeftToRight }, ring: .Some(t.ring()) })
     v.stack("window", ui.Box { style: all, w: .Fill, h: .Fill }) { mut v =>
+        v.cursor(.Pointer)
         let page = v.style(ui.Style { bg: .Some(t.c.surface_canvas), pad: ui.Insets.all(cn.theme.SPACE_LG) })
         v.col("page", ui.Box { style: page, w: .Fill, h: .Fill, gap: cn.theme.SPACE_LG }) { mut v =>
             match g.page {
@@ -136,8 +136,10 @@ fn draw(g: Gallery, mut v: ui.View<Msg>) {
             // The application's frame dims the page and centres the panel; the gallery stands in for it.
             let over = v.style(ui.Style { overlay: true, bg: .Some(t.c.scrim) })
             v.col("over", ui.Box { style: over, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.cursor(.Pointer)
                 let panel = v.style(ui.Style { overlay: true, bg: .Some(t.c.surface_overlay), border_w: 1.0, border: .Some(t.c.border_base), shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24, clip_children: true })
                 v.col("panel", ui.Box { style: panel, w: .Hug }) { mut v =>
+                    v.cursor(.Pointer)
                     cn.theme.confirm(mut v, t, "confirm", "Delete session", "This deletes the session and its messages. It cannot be undone.", "Delete", true, Msg.Nothing, Msg.Nothing)
                 }
             }

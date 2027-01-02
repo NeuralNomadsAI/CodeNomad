@@ -198,6 +198,7 @@ fn draw_palette(a: App, w: Win, p: Palette, mut v: ui.View<Msg>) {
     let most = std.f32.max(y + PALETTE_PAD - room, 0.0)
     let layer = v.style(ui.Style { overlay: true, direction: if t.rtl() { .RightToLeft } else { .LeftToRight } })
     v.stack("palette", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.cursor(.Pointer)
         v.key(.Escape, ui.Mods {}, .Palette { win })
         for k in a.cx.chords("open-command-palette") { v.key(k.key, k.mods, .Palette { win }) }
         if !list.is_empty() {
@@ -214,6 +215,7 @@ fn draw_palette(a: App, w: Win, p: Palette, mut v: ui.View<Msg>) {
                 shadow_blur: 48.0, shadow_dy: 16.0, shadow_alpha: 0.4
             })
             v.col("panel", ui.Box { max_w: PALETTE_W, max_h: vp.h * 0.6, style: panel }) { mut v =>
+                v.cursor(.Pointer)
                 v.describe_dialog()
                 v.describe_label(t.tr("commandPalette.title"))
                 let band = v.style(ui.Style { bg: .Some(c.surface_field) })

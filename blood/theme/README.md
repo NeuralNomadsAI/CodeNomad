@@ -68,7 +68,7 @@ In an area of the application, open popups through its frame and draw only their
 .Menu { e } => { if s.menu.apply(e, mut cmds) is .Some(i) { ... } }
 ```
 
-Icon buttons show their name as a tooltip; `tip(mut v, t, text)`, called inside any other control, gives it one. The window draws it with `hint_box` and asks `pointer(scene)` for the pointer's shape. Its root style takes `ring: .Some(t.ring())`, the ring around what the keyboard is on, so a control needs nothing to show it. The application's frame does all three.
+Icon buttons show their name as a tooltip; `tip(mut v, t, text)`, called inside any other control, gives it one. The window draws it with `hint_box`, and shows the hand over what can be clicked with `v.cursor(.Pointer)` at its root and at each overlay's. Its root style takes `ring: .Some(t.ring())`, the ring around what the keyboard is on, so a control needs nothing to show it. The application's frame does all three.
 
 After a change here, test `app` too: its tests find controls by their ids.
 

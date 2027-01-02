@@ -56,7 +56,7 @@ An area is a folder of `app/`: `State` (all fields with a default), `Msg`, `Job`
 
 ## Popups, focus, keys
 
-- `fx.popup("name", .At { id } | .Dialog | .Alert | .Float)`, drawn by `popup`; pass the id from `v.scope_id().child("key")`. The frame places, dims and closes it. No overlay of your own.
+- `fx.popup("name", .At { id } | .Dialog | .Alert | .Float)`, drawn by `popup`; pass the id from `v.scope_id().child("key")`. The frame places, dims and closes it. No overlay of your own. A new overlay root takes `v.cursor(.Pointer)`: nothing is inherited past it.
 - Inside: a menu or choice list is `menu_lines` (arrows, Home, End, Enter); a dialog is theme's `dialog` frame with `dialog_width`; a question before acting is `confirm`.
 - Up, Down, Home and End move between the controls of an anchored popup.
 - Closing gives the focus back. A dialog with a field focuses it (`Act.FocusPopup`).

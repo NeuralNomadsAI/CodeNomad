@@ -38,4 +38,5 @@ pub fn scroll_bar<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, s: Scrolled, hel
     // Once the bar is closed: these two go to the last node drawn.
     v.decorative()
     v.on_input { (move ev: ui.InputEvent) -> ui.Reply<Msg> => if ev.kind is .Down { .. } | .Move | .Up { .. } | .Cancel { .Send(send(move ev)) } else { .Pass } }
+    v.cursor(.Default)
 }

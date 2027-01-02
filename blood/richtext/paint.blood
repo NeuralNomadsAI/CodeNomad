@@ -441,6 +441,7 @@ pub fn Doc.draw<Msg>(d: Doc, mut v: ui.View<Msg>, key: str, f: Fonts, k: Inks, a
                 let .Some(p) = d.pages.get_view(r) else { break }
                 let top = ui.engine.points(d.list.rows.top(r)) + p.pad.top - off
                 v.stack_ix(r, ui.Box { h: fixed(p.height()) }, |mut v| {
+                    v.cursor(.Pointer)
                     around(r, mut v)
                     v.stack("body", ui.Box { h: .Fill, pad: p.pad }, |mut v| {
                         p.draw(mut v, f, k, d.space, r, 0.0 - top, d.view_h - top, d.sel, over)
@@ -450,4 +451,6 @@ pub fn Doc.draw<Msg>(d: Doc, mut v: ui.View<Msg>, key: str, f: Fonts, k: Inks, a
         })
     })
     v.on_input(|move e| if d.wants(e) { .Send(send(move e)) } else { .Pass })
+    // The text keeps the arrow; what stands on a page, buttons among it, says its own.
+    v.cursor(.Default)
 }

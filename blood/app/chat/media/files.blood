@@ -140,6 +140,7 @@ pub fn viewer(s: State, images: Images, t: cn.theme.Theme, win: u64, key: str, n
             if found is .Some(u) && !u.id.is_none() {
                 let clip = v.style(ui.Style { clip_children: true })
                 v.stack("stage", ui.Box { w: .Fixed(stage.w), h: .Fixed(stage.h), style: clip }) { mut v =>
+                    v.cursor(.Default)
                     v.on_drag { e => if e.kind != .Move || zoom == 1.0 { .None } else { .Some(.Pan { dx: e.dx, dy: e.dy, w: stage.w, h: stage.h }) } }
                     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
                         if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(.Zoom { by: if dy < 0.0 { 1 } else { -1 } }) } else { .Pass }

@@ -85,6 +85,7 @@ priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], fr
     // Laid out at the zoomed size rather than scaled, so that the text stays sharp.
     let (room_w, room_h) = (g.w * z, g.h * z)
     v.stack("nodes", ui.Box { h: .Fixed(view_h), style: clip }) { mut v =>
+        v.cursor(.Default)
         v.on_drag { e =>
             if e.kind == .Move { .Some(.Read { msg: .Camera { camera: camera.panned(frame, e.dx, e.dy) } }) } else { .None }
         }
@@ -98,6 +99,7 @@ priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], fr
         }
         // A box aligned to its end lets what it holds start left of it, or above.
         v.row("left", ui.Box { w: .Fixed(std.num.max(left + room_w, 0.0f32)), justify: .End }) { mut v =>
+            v.cursor(.Pointer)
             v.col("top", ui.Box { w: .Fixed(room_w), h: .Fixed(std.num.max(top + room_h, 0.0f32)), justify: .End }) { mut v =>
                 v.stack("graph", ui.Box.fixed(room_w, room_h)) { mut v => drawing(r, t, tasks, fresh, g, z, mut v) }
             }

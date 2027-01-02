@@ -135,6 +135,7 @@ fn edge(a: App, side: Side, mut v: ui.View<Msg>) {
 fn grips(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
     let through = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, right: 0.0, top: bar_h(a.cx.theme) + 1.0, bottom: 0.0 } })
     v.row("grips", ui.Box { h: .Fill, style: through }) { mut v =>
+        v.cursor(.Pointer)
         if docked[0] is .Some(width) && w.panels.over != .Some(.Left) {
             v.spacer("before", .Fixed(width - 2.0), .Fill)
             grip(a, w, .Left, width, mut v)
@@ -165,6 +166,7 @@ fn corners(a: App, w: Win, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let through = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: cn.theme.SPACE_XS, right: cn.theme.SPACE_XS, top: bar_h(t) + 1.0, bottom: 0.0 } })
     v.row("corners", ui.Box { h: .Fixed(bar_h(t) + 1.0 + HEADER_LINE), align: .Center, style: through }) { mut v =>
+        v.cursor(.Pointer)
         for side in [Side.Left, Side.Right] {
             if side == .Right { v.spacer("gap", .Fill, .Fixed(1.0)) }
             let glyph: cn.theme.Icon = if (side == .Left) != t.rtl() { .Left } else { .Right }

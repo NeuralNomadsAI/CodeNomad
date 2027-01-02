@@ -352,7 +352,6 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
                 scale *= slot.sh.ui_scale().to_f64()
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
-                let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
                 // Windows is asked for each character: once a second follows a change of layout.
                 if a.cx.now >= layout_read + 1000 {
                     layout_read = a.cx.now

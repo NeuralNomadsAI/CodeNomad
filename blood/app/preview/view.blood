@@ -21,6 +21,7 @@ priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v
     let hole = s.shows(session, floating, false)
     let behind = if hole { ui.StyleId.none() } else { ground }
     v.col("screen", ui.Box { h: .Fill }) { mut v =>
+        v.cursor(.Pointer)
         let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS) })
         v.row("toolbar", ui.Box { style: bar, gap: cn.theme.SPACE_XS, align: .Center }) { mut v =>
             if !floating && s.sidecar is .Some(car) {
