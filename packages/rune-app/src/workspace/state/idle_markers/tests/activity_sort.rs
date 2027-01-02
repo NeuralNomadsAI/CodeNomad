@@ -66,7 +66,7 @@ fn live_execution_hints_advance_session_meta_and_reorder_closed_sidebar() {
     state.workspace = Some(ui);
 
     assert_eq!(
-        crate::shell::sidebar::visible_session_ids_for_test(&state),
+        crate::shell::visible_session_ids_for_test(&state),
         ["ses_a", "ses_b"]
     );
 
@@ -90,7 +90,7 @@ fn live_execution_hints_advance_session_meta_and_reorder_closed_sidebar() {
         Some("/repo")
     );
     assert_eq!(
-        crate::shell::sidebar::visible_session_ids_for_test(&state),
+        crate::shell::visible_session_ids_for_test(&state),
         ["ses_b", "ses_a"]
     );
 
@@ -102,7 +102,7 @@ fn live_execution_hints_advance_session_meta_and_reorder_closed_sidebar() {
         ]),
     ));
     assert_eq!(
-        crate::shell::sidebar::visible_session_ids_for_test(&state),
+        crate::shell::visible_session_ids_for_test(&state),
         ["ses_a", "ses_b"]
     );
 
@@ -113,7 +113,7 @@ fn live_execution_hints_advance_session_meta_and_reorder_closed_sidebar() {
     ));
     assert_eq!(conn.cached_session_updated(&project, "ses_b"), 2500);
     assert_eq!(
-        crate::shell::sidebar::visible_session_ids_for_test(&state),
+        crate::shell::visible_session_ids_for_test(&state),
         ["ses_a", "ses_b"]
     );
 }
