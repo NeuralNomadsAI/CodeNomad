@@ -263,7 +263,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             for i in 0..rows.len() { if rows[i].on { s.at = i } }
             // In a narrow window the list needs all the width: it starts where the bar does.
             let wide = pick != .Model || s.room.x + s.room.w >= 2.0 * (MODELS_W + 8.0)
-            fx.popup("pick", .At { id: if wide { at } else { cn.app.testing.at(.Composer).child("area").child("bar").child("choices") } })
+            fx.popup("pick", .At { id: if wide { at } else { cn.app.area_id(.Composer).child("area").child("bar").child("choices") } })
             if pick != .Thinking { fx.act(.FocusPopup { name: "pick", path: ["top", "find", "search", "text"] }) }
         }
         .Query { text } => {
@@ -647,7 +647,7 @@ priv fn State.command(mut s: State, cx: cn.app.Cx, p: cn.app.Project, name: str,
 /// What the palette and the shortcuts of the window can ask of the composer.
 pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
     let out: Vec<cn.app.Command<Msg>> = []
-    let bar = cn.app.testing.at(.Composer).child("area").child("bar").child("choices")
+    let bar = cn.app.area_id(.Composer).child("area").child("bar").child("choices")
     let locked = s.ctl.changing || (s.ctl.models.is_empty() && s.ctl.agents.is_empty())
     let idle = p.session is .None || cx.link != .Online || running(p) || s.compacting
     out.push(cn.app.Command { id: "open-agent-selector", group: .AgentModel, label: "commands.openAgentSelector.label", off: locked, msg: .Open { pick: .Agent, at: bar.child("agent") } })

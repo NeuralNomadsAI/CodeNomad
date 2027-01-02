@@ -14,7 +14,7 @@ const ESCAPE: cn.app.Chord = cn.app.Chord { key: .Escape, mods: ui.Mods {} }
 const UP: cn.app.Chord = cn.app.Chord { key: .Up, mods: ui.Mods {} }
 const DOWN: cn.app.Chord = cn.app.Chord { key: .Down, mods: ui.Mods {} }
 
-fn field_id() -> ui.Id { cn.app.testing.at(.Composer).child("area").child("slot").child("input") }
+fn field_id() -> ui.Id { cn.app.area_id(.Composer).child("area").child("slot").child("input") }
 
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, checkout: Option<str>, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme

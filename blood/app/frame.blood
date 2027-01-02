@@ -8,6 +8,32 @@ const PANELS: [Area; 3] = [.Status, .Files, .Missions]
 pub fn centre_id() -> ui.Id { talk_id().child("centre").child("content") }
 pub fn talk_id() -> ui.Id { ui.key("window").child("frame").child("body").child("main").child("talk") }
 
+/// Where an area is drawn, for the ids of its nodes: `area_id(.Sidebar).child("rows")`.
+pub fn area_id(area: Area) -> ui.Id {
+    let body = ui.key("window").child("frame").child("body")
+    match area {
+        .Sidebar => body.child("left").child("sidebar")
+        .Chat => centre_id().child("chat").child("chat")
+        .Composer => centre_id().child("prompt").child("composer")
+        .Timeline => talk_id().child("rail").child("timeline")
+        .Agent => centre_id().child("dock").child("agent")
+        .Launcher => body.child("start").child("launcher")
+        .Files => body.child("right").child("files").child("tree")
+        .Git => body.child("right").child("files").child("git")
+        .Missions => body.child("right").child("missions")
+        .Status => body.child("right").child("status")
+        .Panels => body.child("right").child("panels")
+        .Notifications => ui.key("window").child("frame").child("bar").child("tools").child("notifications")
+        .Settings => ui.key("window").child("frame").child("settings")
+        _ => body
+    }
+}
+
+/// Where the popup on level `level` draws its area, itself named `area`.
+pub fn popup_id(level: u64, area: str) -> ui.Id {
+    ui.key("window").child("popup").index(level).child("place").child("panel").child(area)
+}
+
 /// A Direct call goes on without its window: its strip stays in sight.
 priv fn direct_dock(a: App, mut v: ui.View<Msg>) {
     v.scope("direct-dock", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.dock(a.own.direct, a.cx, mut v) }

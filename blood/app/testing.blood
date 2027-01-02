@@ -142,25 +142,7 @@ pub fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) { r.input(.Key { key, m
 pub fn Rig.shows(r: Rig, id: ui.Id) -> bool { r.scene.rect_of(id) is .Some(_) }
 
 /// Where an area is drawn, for the ids of its nodes: `at(.Sidebar).child("rows")`.
-pub fn at(area: cn.app.Area) -> ui.Id {
-    let body = ui.key("window").child("frame").child("body")
-    match area {
-        .Sidebar => body.child("left").child("sidebar")
-        .Chat => cn.app.centre_id().child("chat").child("chat")
-        .Composer => cn.app.centre_id().child("prompt").child("composer")
-        .Timeline => cn.app.talk_id().child("rail").child("timeline")
-        .Agent => cn.app.centre_id().child("dock").child("agent")
-        .Launcher => body.child("start").child("launcher")
-        .Files => body.child("right").child("files").child("tree")
-        .Git => body.child("right").child("files").child("git")
-        .Missions => body.child("right").child("missions")
-        .Status => body.child("right").child("status")
-        .Panels => body.child("right").child("panels")
-        .Notifications => ui.key("window").child("frame").child("bar").child("tools").child("notifications")
-        .Settings => ui.key("window").child("frame").child("settings")
-        _ => body
-    }
-}
+pub fn at(area: cn.app.Area) -> ui.Id { cn.app.area_id(area) }
 
 /// Opens Settings on a section, and draws that window from now on.
 pub fn Rig.settings(mut r: Rig, section: cn.app.settings.Section) {
@@ -171,10 +153,10 @@ pub fn Rig.settings(mut r: Rig, section: cn.app.settings.Section) {
 
 /// Where a settings page draws.
 pub fn page(section: cn.app.settings.Section, name: str) -> ui.Id {
-    at(.Settings).child("frame").child("pane").child(section.label_key()).child("section").child(name)
+    cn.app.settings.page_id(section, name)
 }
 
 /// Where the popup on level `level` draws its area, itself named `area`.
 pub fn popup(level: u64, area: str) -> ui.Id {
-    ui.key("window").child("popup").index(level).child("place").child("panel").child(area)
+    cn.app.popup_id(level, area)
 }

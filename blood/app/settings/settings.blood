@@ -262,6 +262,11 @@ pub fn listed(s: State, cx: cn.app.Cx, section: Section) -> bool {
 }
 
 
+/// Where a settings page draws, for the ids of its nodes.
+pub fn page_id(section: Section, name: str) -> ui.Id {
+    cn.app.area_id(.Settings).child("frame").child("pane").child(section.label_key()).child("section").child(name)
+}
+
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c

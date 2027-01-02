@@ -7,7 +7,7 @@ const TEXT_H: f32 = 120.0
 pub fn catch_up(mut s: State) { if s.draft is .Some(d) { s.editor.follow(d.text) } }
 
 /// The node around the text field.
-pub fn slot_id() -> ui.Id { cn.app.testing.page(.General, "memory").child("memory").child("slot") }
+pub fn slot_id() -> ui.Id { cn.app.settings.page_id(.General, "memory").child("memory").child("slot") }
 
 priv fn kind_key(kind: cn.client.settings.memory.Kind) -> str { "settings.memory.type.${kind.key()}" }
 

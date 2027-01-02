@@ -4,7 +4,7 @@ namespace cn.app.settings.config_files
 pub fn catch_up(mut s: State) { s.editor.follow(s.draft) }
 
 /// The node around the editor.
-pub fn slot_id() -> ui.Id { cn.app.testing.page(.ConfigFiles, "config_files").child("files").child("slot") }
+pub fn slot_id() -> ui.Id { cn.app.settings.page_id(.ConfigFiles, "config_files").child("files").child("slot") }
 
 priv fn name_of(file: cn.client.settings.config_files.File) -> str { "${file.label} - ${file.path}" }
 
