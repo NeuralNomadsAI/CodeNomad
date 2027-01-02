@@ -362,6 +362,11 @@ fn Data.refresh(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
     d.count += 1
     d.read_sessions(path, mut fx)
     fx.run(.Active { since: d.count })
+    d.refresh_talk(mut fx)
+}
+
+/// What was said in the open conversation while nobody listened.
+fn Data.refresh_talk(mut d: Data, mut fx: cn.app.Fx<Msg, Job>) {
     if d.talk.session.is_empty() { return }
     d.talk.heard = d.count
     d.talk.failures = 0
@@ -529,8 +534,10 @@ fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, J
             if back && !first { d.refresh(path, mut fx) }
             // A workspace just opened: only what appeared since its first reading is missing.
             if back && first {
+                d.count += 1
                 fx.run(.Active { since: d.count })
                 fx.run(.Recent { read: d.sessions.read, path: path.clone() })
+                d.refresh_talk(mut fx)
             }
         }
         .Ended { .. } => d.lost = true
