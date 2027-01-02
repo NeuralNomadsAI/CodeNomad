@@ -21,14 +21,14 @@ impl Http {
         &self,
         project_id: &str,
         entries: impl IntoIterator<Item = (String, String, u64)>,
-    ) {
+    ) -> bool {
         self.record_session_meta_at(
             project_id,
             &self.begin_session_archive_read(),
             entries
                 .into_iter()
                 .map(|(session_id, directory, updated)| (session_id, directory, updated, 0)),
-        );
+        )
     }
 
     /// Record session directory, updated timestamp, and creation timestamp.
@@ -36,8 +36,8 @@ impl Http {
         &self,
         project_id: &str,
         entries: impl IntoIterator<Item = (String, String, u64, u64)>,
-    ) {
-        self.record_session_meta_at(project_id, &self.begin_session_archive_read(), entries);
+    ) -> bool {
+        self.record_session_meta_at(project_id, &self.begin_session_archive_read(), entries)
     }
 
     pub(crate) fn record_session_meta_at(
@@ -45,10 +45,10 @@ impl Http {
         project_id: &str,
         read: &SessionArchiveRead,
         entries: impl IntoIterator<Item = (String, String, u64, u64)>,
-    ) {
+    ) -> bool {
         const MAX_SESSION_META: usize = 65_536;
         let Some(mut archive) = self.session_read_guard(read) else {
-            return;
+            return false;
         };
         let mut store = self.6.session_meta.lock().unwrap();
         let mut changed = false;
@@ -65,12 +65,18 @@ impl Http {
                     existing.created = created;
                     changed = true;
                 }
-                if updated < existing.updated {
-                    continue;
-                }
-                if !directory.is_empty() && existing.directory != directory {
+                if !directory.is_empty() && existing.directory.is_empty() {
                     existing.directory = directory;
                     changed = true;
+                } else if updated >= existing.updated
+                    && !directory.is_empty()
+                    && existing.directory != directory
+                {
+                    existing.directory = directory;
+                    changed = true;
+                }
+                if updated < existing.updated {
+                    continue;
                 }
                 if updated > existing.updated {
                     existing.updated = updated;
@@ -100,6 +106,7 @@ impl Http {
         if changed {
             self.6.session_meta_version.fetch_add(1, Ordering::Relaxed);
         }
+        changed
     }
 
     pub fn session_directory(&self, project_id: &str, session_id: &str) -> Option<String> {
@@ -123,6 +130,27 @@ impl Http {
             .get(project_id)
             .and_then(|map| map.get(session_id))
             .map_or(0, |m| m.updated)
+    }
+
+    /// Snapshots non-zero `updated` timestamps for `ids` in `project_id` under one lock.
+    pub fn session_updated_for_ids<'a>(
+        &self,
+        project_id: &str,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> HashMap<String, u64> {
+        let store = self.6.session_meta.lock().unwrap();
+        let Some(project) = store.by_project.get(project_id) else {
+            return HashMap::new();
+        };
+        let mut out = HashMap::new();
+        for id in ids {
+            if let Some(meta) = project.get(id)
+                && meta.updated > 0
+            {
+                out.insert(id.to_owned(), meta.updated);
+            }
+        }
+        out
     }
 
     /// Snapshot effective family activity (`latestUpdated` over unarchived descendants, matching
@@ -194,5 +222,28 @@ impl Http {
             }
         }
         activity
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Http;
+
+    #[test]
+    fn session_updated_for_ids_skips_zero_missing_and_unknown_projects() {
+        let http = Http::new().unwrap();
+        http.record_session_meta(
+            "ws",
+            [
+                ("zero".into(), "/repo".into(), 0),
+                ("live".into(), "/repo".into(), 420),
+                ("other".into(), "/repo".into(), 999),
+            ],
+        );
+        assert_eq!(
+            http.session_updated_for_ids("ws", ["zero", "live", "missing"]),
+            [("live".into(), 420)].into()
+        );
+        assert!(http.session_updated_for_ids("unknown", ["live"]).is_empty());
     }
 }

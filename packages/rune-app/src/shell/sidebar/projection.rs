@@ -104,6 +104,8 @@ struct ProjectedNode {
     archived: bool,
     branch_live: bool,
     branch_needs_input: bool,
+    updated: u64,
+    branch_updated: u64,
     created: u64,
     worktree_label: String,
     index: usize,
@@ -141,6 +143,7 @@ fn project_node(
     archived_set: &HashSet<String>,
     children_map: &HashMap<String, Vec<ChildSession>>,
     meta_map: &HashMap<String, SessionMeta>,
+    activity_map: Option<&HashMap<String, u64>>,
     checkouts: Option<&Checkouts<'_>>,
     sort_by: SessionSort,
     untitled: &str,
@@ -162,6 +165,12 @@ fn project_node(
     let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
     let mut branch_live = branch_needs_input || node_is_live(live_ids, &id, selected_id);
     let meta = meta_map.get(&id);
+    let meta_updated = activity_map.map_or_else(
+        || meta.map_or(0, |m| m.updated),
+        |m| m.get(&id).copied().unwrap_or(0),
+    );
+    let updated = child_updated.max(meta_updated);
+    let mut branch_updated = updated;
     let created = sort::effective_created(meta, child_updated);
     let worktree_label = checkouts.map_or_else(String::new, |c| {
         worktree_label_for_dir(c, meta.map_or("", |m| m.directory.as_str()))
@@ -179,6 +188,7 @@ fn project_node(
                 archived_set,
                 children_map,
                 meta_map,
+                activity_map,
                 checkouts,
                 sort_by,
                 untitled,
@@ -198,6 +208,7 @@ fn project_node(
                 descendants.push((projected.id.clone(), projected.archived));
                 descendants.extend(projected.descendants.iter().cloned());
                 if !projected.archived || projected.branch_live {
+                    branch_updated = branch_updated.max(projected.branch_updated);
                     children.push(projected);
                 }
             }
@@ -213,6 +224,8 @@ fn project_node(
         archived,
         branch_live,
         branch_needs_input,
+        updated,
+        branch_updated,
         created,
         worktree_label,
         index,
@@ -458,11 +471,18 @@ pub(super) fn visible_rows_with_options(
     let remote_complete = l.show_search && Search::exhaustive(s, l);
     let title_pass_only_complete = l.show_search && Search::title_pass_only_complete(s, l);
     let sort_by = session_actions::sort_by(s);
+    let scope = backend
+        .zip(project)
+        .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation()));
+    let tab_key = s.workspace.as_ref().map(|ui| ui.active_key().to_owned());
+    let meta_version = if l.show_search || sort_by != SessionSort::Name {
+        backend.map_or(0, |b| b.session_meta_version())
+    } else {
+        0
+    };
     let key = ProjectionKey {
-        scope: backend
-            .zip(project)
-            .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation())),
-        tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
+        scope,
+        tab_key,
         show_search: l.show_search,
         sort_by,
         worktree_options_hash: if l.show_search || sort_by == SessionSort::Worktree {
@@ -470,13 +490,7 @@ pub(super) fn visible_rows_with_options(
         } else {
             0
         },
-        meta_version: if l.show_search
-            || matches!(sort_by, SessionSort::Created | SessionSort::Worktree)
-        {
-            backend.map_or(0, |b| b.session_meta_version())
-        } else {
-            0
-        },
+        meta_version,
         locale: if l.show_search || matches!(sort_by, SessionSort::Name | SessionSort::Worktree) {
             locale()
         } else {
@@ -559,17 +573,23 @@ fn compute_visible_rows(
                 roots.push(row);
             }
         }
-        let (archived_set, children_map, meta_map) = if sort_by == SessionSort::Activity {
-            let (archived, children) = backend
-                .zip(project)
-                .map(|(backend, project)| backend.project_session_tree_snapshot(project))
-                .unwrap_or_default();
-            (archived, children, HashMap::new())
-        } else {
-            backend
-                .zip(project)
-                .map(|(backend, project)| backend.project_session_filter_snapshot(project))
-                .unwrap_or_default()
+        let (archived_set, children_map, meta_map, activity_map) = match sort_by {
+            SessionSort::Name | SessionSort::Activity => {
+                let (archived, children) = backend
+                    .zip(project)
+                    .map(|(b, p)| b.project_session_tree_snapshot(p))
+                    .unwrap_or_default();
+                let updated = (sort_by == SessionSort::Activity)
+                    .then(|| sort::load_activity_updated(backend, project, &roots, &children));
+                (archived, children, HashMap::new(), updated)
+            }
+            SessionSort::Created | SessionSort::Worktree => {
+                let (archived, children, meta) = backend
+                    .zip(project)
+                    .map(|(b, p)| b.project_session_filter_snapshot(p))
+                    .unwrap_or_default();
+                (archived, children, meta, None)
+            }
         };
         let checkouts = (sort_by == SessionSort::Worktree)
             .then(|| build_checkouts(worktree_options, project.map(|p| p.path.as_str())));
@@ -585,6 +605,7 @@ fn compute_visible_rows(
                 &archived_set,
                 &children_map,
                 &meta_map,
+                activity_map.as_ref(),
                 checkouts.as_ref(),
                 sort_by,
                 untitled,
