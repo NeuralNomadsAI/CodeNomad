@@ -1,7 +1,9 @@
 # Where a process spends its processor time, by function, without administrator rights: its busy threads are suspended for
 # an instant, many times a second, and their stacks read. Needs the .pdb beside the program (`blood build --symbols`).
-# Usage: pwsh -NoProfile -File blood\tools\sample.ps1 <pid> [-Seconds 30] [-Top 40] [-Out FILE]
-param([Parameter(Mandatory)] [int] $Id, [int] $Seconds = 30, [int] $Top = 40, [string] $Out)
+# A thread back asleep when it is read counts under the wait it sleeps in: -Busy reads without pause (one core goes to it) and
+# leaves the waits out, for the shares of what runs.
+# Usage: pwsh -NoProfile -File blood\tools\sample.ps1 <pid> [-Seconds 30] [-Top 40] [-Busy] [-Out FILE]
+param([Parameter(Mandatory)] [int] $Id, [int] $Seconds = 30, [int] $Top = 40, [string] $Out, [switch] $Busy)
 Add-Type -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Linq; using System.Runtime.InteropServices; using System.Text;
 public static class Sampler {
@@ -18,7 +20,7 @@ public static class Sampler {
   [DllImport("dbghelp")] static extern bool StackWalk64(uint m, IntPtr p, IntPtr t, IntPtr f, IntPtr c, IntPtr r, IntPtr fta, IntPtr gmb, IntPtr tr);
   [DllImport("kernel32")] static extern IntPtr GetModuleHandleW([MarshalAs(UnmanagedType.LPWStr)] string n);
   [DllImport("kernel32")] static extern IntPtr GetProcAddress(IntPtr m, string n);
-  public static string Run(int pid, int seconds, int top) { var program = Process.GetProcessById(pid).MainModule.FileName;
+  public static string Run(int pid, int seconds, int top, bool busy) { var program = Process.GetProcessById(pid).MainModule.FileName;
     var p = OpenProcess(0x1FFFFF, false, pid); SymSetOptions(0x2 | 0x4); // UNDNAME, DEFERRED_LOADS
     if (!SymInitializeW(p, System.IO.Path.GetDirectoryName(program), true)) return "no symbols: " + Marshal.GetLastWin32Error();
     var dbg = GetModuleHandleW("dbghelp.dll"); var fta = GetProcAddress(dbg, "SymFunctionTableAccess64"); var gmb = GetProcAddress(dbg, "SymGetModuleBase64");
@@ -43,11 +45,11 @@ public static class Sampler {
             for (int i = 0; i < 64 && StackWalk64(0x8664, p, t.Value, frame, ctx, IntPtr.Zero, fta, gmb, IntPtr.Zero); i++) { var a = (ulong)Marshal.ReadInt64(frame, 0); if (a == 0) break; addresses.Add(i == 0 ? a : a - 1); }
           }
         } finally { ResumeThread(t.Value); }
-        if (addresses.Count == 0) continue; var stack = addresses.Select(name).ToList(); total += w; shots++;
+        if (addresses.Count == 0) continue; var stack = addresses.Select(name).ToList(); if (busy && stack[0].Contains("WaitFor")) continue; total += w; shots++;
         Action<Dictionary<string, double>, string> add = (d, k) => { double v; d.TryGetValue(k, out v); d[k] = v + w; };
         add(self, stack[0]); foreach (var n in stack.Distinct()) add(whole, n); add(stacks, string.Join(" < ", stack.Take(14)));
       }
-      System.Threading.Thread.Sleep(1);
+      if (busy) System.Threading.Thread.Yield(); else System.Threading.Thread.Sleep(1);
     }
     proc.Refresh(); var text = new StringBuilder("processor " + (proc.TotalProcessorTime - cpu).TotalMilliseconds + " ms in " + seconds + " s, " + shots + " samples\n");
     Action<string, Dictionary<string, double>, int> show = (title, d, n) => { text.Append("\n" + title + "\n"); foreach (var x in d.OrderByDescending(x => x.Value).Take(n)) text.Append((100 * x.Value / total).ToString("0.0").PadLeft(5) + " %  " + x.Key + "\n"); };
@@ -56,5 +58,5 @@ public static class Sampler {
   }
 }
 "@
-$text = [Sampler]::Run($Id, $Seconds, $Top)
+$text = [Sampler]::Run($Id, $Seconds, $Top, $Busy)
 if ($Out) { [IO.File]::WriteAllText($Out, $text) } else { $text }
