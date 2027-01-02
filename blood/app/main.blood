@@ -219,6 +219,8 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
     let due: u64 = 0
     let worn: Option<cn.app.settings.appearance.Families> = .None
     dress(mut r, mut a, mut worn)
+    // Text the application lays out itself takes the sizes of the picture being made, not of the one before.
+    r.set_fitting(true)
     while r.next(
         mut a,
         { a, mut sh =>
@@ -278,6 +280,21 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         },
     ) {
         if a.wins.is_empty() { break }
+        if r.fitting() is .Some(i) {
+            let id = r.slot_id(i)
+            let said: Vec<cn.app.Msg> = []
+            let taken = r.take_slot(i)
+            if move taken is .Some(slot) {
+                a.fitting = true
+                said = a.arrange(id, slot.session.scene, slot.sh.host_text().handle)
+                a.fitting = false
+                r.restore_slot(i, move slot)
+            }
+            let again = !said.is_empty()
+            for m in move said { let _ = r.send(mut a, id, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
+            r.fitted(again)
+            continue
+        }
         dress(mut r, mut a, mut worn)
         a.cx.now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
         let focused = false

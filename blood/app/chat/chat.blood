@@ -656,10 +656,10 @@ pub fn refont(mut s: State) {
     s.cards.refont()
 }
 
-/// Lays out the pages for the room they have. Runs between two pictures, with the text measures the
-/// other functions lack. `glides` is in pixels per point where things may move, `rect` finds a node of the last picture. A message
+/// Lays out the pages for the room they have, with the text measures the other functions lack: before a picture is
+/// shown and after it. Only the call after it is `paced` and shows more words. `glides` is in pixels per point where things may move, `rect` finds a node of the last picture. A message
 /// back asks for another.
-pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<Msg> needs { ui.WindowHost } {
+pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: ui.Rect, paced: bool, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<Msg> needs { ui.WindowHost } {
     let t: view cn.app.state.Talk = p.data.talk
     s.doc.smooth = glides is .Some(_)
     s.flows = glides is .Some(_) && end_seen(s, t)
@@ -673,7 +673,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     let again = s.all || s.remade || s.shape != t.shape || s.doc.width != room.w || s.doc.view_h != room.h
     let now = clock(s)
     let words = false
-    if settle(mut s, t, cx) { size = true } else if s.flow.behind() && s.pace.ready(now) {
+    if settle(mut s, t, cx) { size = true } else if paced && s.flow.behind() && s.pace.ready(now) {
         words = flow_on(mut s, t)
         s.pace.asked(now, words)
         if words { size = true }
@@ -1064,6 +1064,9 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, cx: cn.app.Cx) -> bool {
     s.late = late
     true
 }
+
+/// Whether the pages are laid for another size than `room`.
+pub fn resized(s: State, room: ui.Rect) -> bool { s.doc.width != room.w || s.doc.view_h != room.h }
 
 /// When more of the answer being written is to appear, in nanoseconds.
 pub fn words_due(s: State) -> Option<u64> { if s.flow.behind() { .Some(s.pace.due) } else { .None } }

@@ -1,8 +1,8 @@
 /// What is done between the pictures and when tabs or the application go: arranging, catching up, leaving.
 namespace cn.app
 
-/// Lays out the measured text of the tab a window shows, between two pictures. `host` is the window's
-/// text host. Messages back ask for another picture.
+/// Lays out the measured text of the tab a window shows: between the layout of a picture and its presentation
+/// (`App.fitting`), and after it. `host` is the window's text host. Messages back have a picture drawn.
 pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
     let out: Vec<Msg> = []
     let .Some(w) = a.win_at(win) else { return out }
@@ -14,38 +14,40 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
-    if scene.rect_of(talk_id().child("rail")) is .Some(room) && cn.app.timeline.arrange(mut a.tabs[i].timeline, host, room.h) {
+    if scene.laid_rect(talk_id().child("rail")) is .Some(room) && cn.app.timeline.arrange(mut a.tabs[i].timeline, host, room.h) {
         out.push(.In { tab, msg: .Timeline { msg: .Sized } })
     }
-    if scene.rect_of(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
-    if scene.rect_of(centre_id().child("chat")) is .Some(room) {
+    if scene.laid_rect(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
+    if scene.laid_rect(centre_id().child("chat")) is .Some(room) {
         a.tabs[i].chat.frame_ns = scene.now_ns
-        if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
+        // The conversation lays its pages at every call: on the picture being made, only for another size.
+        let words = !a.fitting
+        if (words || cn.app.chat.resized(a.tabs[i].chat, room)) && arrange_tab(mut a.tabs[i], a.cx, host, room, words, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.laid_rect(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
         if cn.app.chat.words_due(a.tabs[i].chat) is .Some(due) { a.words_due = .Some(std.num.min<u64>(due, a.words_due ?? due)) }
     }
-    if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
+    if scene.laid_rect(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
     let seen = a.tabs[i].status.in_view(side.child("status"), { id => scene.rect_of(id) })
     if !seen.is_empty() { out.push(.In { tab, msg: .Status { msg: .InView { ids: seen } } }) }
     if a.tabs[i].status.passed(side.child("status"), { id => scene.rect_of(id) }) is .Some(id) { out.push(.In { tab, msg: .Status { msg: .Layout { msg: .Over { id } } } }) }
-    if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
+    if scene.laid_rect(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
         if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
     }
-    if scene.rect_of(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
+    if scene.laid_rect(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
         if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
     }
-    if cn.app.agent.arrange(mut a.tabs[i].agent, host, centre_id().child("dock").child("agent"), { id => scene.rect_of(id) }) { out.push(.In { tab, msg: .Agent { msg: .Laid } }) }
+    if cn.app.agent.arrange(mut a.tabs[i].agent, host, centre_id().child("dock").child("agent"), { id => scene.laid_rect(id) }) { out.push(.In { tab, msg: .Agent { msg: .Laid } }) }
     for k in 0..a.wins[w].popups.len() {
         let at = ui.key("window").child("popup").index(k).child("place").child("panel").child("status").child("shells").child("output").child("frame")
-        if scene.rect_of(at) is .Some(room) && cn.app.status.shells.arrange(mut a.tabs[i].status.shells, host, room) { out.push(.In { tab, msg: .Status { msg: .Shells { number: a.tabs[i].status.number, msg: .Laid } } }) }
+        if scene.laid_rect(at) is .Some(room) && cn.app.status.shells.arrange(mut a.tabs[i].status.shells, host, room) { out.push(.In { tab, msg: .Status { msg: .Shells { number: a.tabs[i].status.number, msg: .Laid } } }) }
     }
     out
 }
 
-priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
-    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, glides, rect)
+priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, words: bool, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
+    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, words, glides, rect)
 }
 
 /// Keeps the conversations not on screen within `Cx.memory`: the oldest leave first, then the earlier

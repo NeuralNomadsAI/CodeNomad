@@ -225,13 +225,13 @@ pub fn Live.arrange<Msg>(mut l: Live, at: ui.Id, scene: ui.Scene<Msg>) -> Settle
     let more = false
     walk(nodes, at) { n, id =>
         let key = n.str("key") ?? ""
-        let .Some(box) = scene.rect_of(id) else { return }
+        let .Some(box) = scene.laid_rect(id) else { return }
         let rowed = if n.k == "list" { l.lists.find_index({ x => x.key == key }) } else { Option<u64>.None }
         if rowed is .None && !n.flag("scrollY") { return }
         let y = scene.scroll_of(id)
         let most: f32 = if scene.scroll_range_of(id) is .Some(r) { r.most } else { 0.0 }
         if rowed is .Some(i) && l.lists[i].rows.len() > 0 {
-            for row in n.c { if scene.rect_of(id.child("rows").child(row.str("key") ?? "")) is .Some(r) {
+            for row in n.c { if scene.laid_rect(id.child("rows").child(row.str("key") ?? "")) is .Some(r) {
                 let h = ((r.h + (n.num("gap") ?? 0.0)) * UNIT).to_i64()
                 if row.at_row() < l.lists[i].rows.len() && l.lists[i].rows.height(row.at_row()) != h { let _ = l.lists[i].rows.set(row.at_row(), h); out.again = true }
             } }

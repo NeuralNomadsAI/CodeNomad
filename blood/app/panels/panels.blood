@@ -318,10 +318,10 @@ pub fn permissions(p: cn.client.panel_scripts.Package) -> Vec<cn.panels.Permissi
     out
 }
 
-/// Lays an extension out for the picture just drawn, `room` being the node it fills.
+/// Lays an extension out for the picture being made, `room` being the node it fills.
 pub fn arrange(mut s: State, id: str, room: ui.Id, scene: ui.Scene<cn.app.Msg>) -> Option<Msg> {
     let i = s.find(id) ?? return .None
-    let .Some(r) = scene.rect_of(room) else { return .None }
+    let .Some(r) = scene.laid_rect(room) else { return .None }
     let again = false
     if s.extensions[i].drawn && s.extensions[i].live.wide != r.w {
         let tree = s.extensions[i].tree.clone()

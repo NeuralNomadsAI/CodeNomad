@@ -53,6 +53,8 @@ pub struct App {
     pub gathering: bool = false
     /// When an answer on screen has more words to show, in nanoseconds: `arrange` shows them.
     pub words_due: Option<u64> = .None
+    /// `arrange` runs on the picture being made: words wait for the call after it, which times pictures.
+    pub fitting: bool = false
     /// Tabs closed while a prompt was on its way: its answer still says what to keep of it.
     leaving: Vec<Tab> = []
     /// The server the tabs belong to, and what is kept of each one.
