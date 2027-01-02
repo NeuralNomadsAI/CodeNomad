@@ -134,7 +134,7 @@ async function look(id) {
   const info = await openCode("/api/info")
   return {
     // Its Missions are counted below: one is made from Blood.
-    "the Rust server's folder": files(path.join(root, "server"), /(^|[\\/])(logs|\.git)[\\/]|\.lock$|missions\.sqlite/),
+    "the Rust server's folder": files(path.join(root, "server"), /(^|[\\/])(logs|\.git|memory\.lock[^\\/]*)[\\/]|\.lock$|missions\.sqlite/),
     "OpenCode's configuration": { ...files(process.env.OPENCODE_CONFIG_DIR), ...files(path.join(process.env.XDG_CONFIG_HOME, "opencode")) },
     "OpenCode's process": { pid: info.pid, version: info.version, file: sha(fs.readFileSync(serviceFile)) },
     "Git: checkouts, branches, configuration, exclusions": { list: sha(git("worktree", "list", "--porcelain")), refs: sha(git("for-each-ref")), config: sha(fs.readFileSync(path.join(repository, ".git", "config"))), exclude: sha(fs.readFileSync(path.join(repository, ".git", "info", "exclude"))) },
