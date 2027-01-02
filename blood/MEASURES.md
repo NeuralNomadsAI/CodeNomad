@@ -148,6 +148,16 @@ Everyone gone for 30 seconds: 230 MB private, 64 in RAM.
 
 **A crowd.** 250 short reads at once after the two hours, the PC at 100 %: all answered, 321 ms in the middle and 361 at worst. 250 requests of 20 seconds: all served, and a short read meanwhile takes 17 ms. On a PC of 16 processors or fewer 150 are served at once; one that finds no place for 10 seconds gets 503 with `Retry-After`, where Rust has no limit. After a crowd the server keeps 1,050 to 1,120 MB private for minutes, 96 in RAM (`gaps/server-core.md`).
 
+**With the fork's `std`**, branch `030/thread-memory`, not pinned yet. The same server, `7a70ac4d91`, compiled twice; 2 January 2027.
+
+| MB private (in RAM) | Official `std` | The fork's |
+| --- | --- | --- |
+| After the reads above, ten projects open | 154 (35) | **38** (34) |
+| After 250 requests at once | 1,069 (66) | **166** (72) |
+| a minute or two later | 1,008 (64) | **157** (69) |
+
+Thirty minutes of the two hours' streaming: 55 MB at minute 5, 60 at minute 25; no event missed or doubled. Speed, the same request to both servers in turn so that both see the same PC: processor time 1.00 and 0.99 times for the two searches, 1.06 for the literal search, 0.86 for the sessions, 1.07 for the worktrees read afresh; the Missions overlap. Threads do not change: 86, of which 32 are the pool's, one per processor.
+
 ## Method
 
 `tools/opening.ps1 -Apps EXE,EXE` times the opening: medians of nine starts of each, alternating, with a new profile and the address of a server that does not exist. `tools/heavy.ps1 -App EXE -Server EXE [-Rust] [-Large]` builds an isolated profile with `tools/try.ps1`, fills it with `tools/heavy-fill.mjs`, always the same, and drives the window, 1400 by 900. `tools/heavy-meter.cs` posts the input, reads the pixels to know when a screen stops changing, asks the window every 20 ms whether it answers, and times frames with a breakpoint on the graphics card's `Present`. Both applications talk to the same Rust server and OpenCode 2.6.7. The other starts are medians of five launches; the heavy conversation is opened cold.
