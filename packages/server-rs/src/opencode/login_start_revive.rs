@@ -6,8 +6,10 @@ static LOGIN_UNIT_REVIVE_CLAIM: std::sync::atomic::AtomicBool = std::sync::atomi
 /// lock-out), gated on the acquisition: only a standalone server, only a unit whose
 /// `ExecStart` is the binary acquisition is about to run, only when the unit's
 /// environment covers what the lazy spawn would set, at most once per process.
-/// The revival is abandoned (`Idle`) without starting anything when `still_current()`
-/// turns false. No-op (`Idle`) on Windows/macOS and under test/bench isolation.
+/// It declines (`Idle`) while a login-start route or the background refresh holds the
+/// login-start lock, instead of racing a re-install. The revival is abandoned (`Idle`)
+/// without starting anything when `still_current()` turns false. No-op (`Idle`) on
+/// Windows/macOS and under test/bench isolation.
 pub(crate) async fn revive_opencode_login(
     lifecycle: &crate::opencode::daemon::Lifecycle,
     environment: &[(String, String)],
@@ -38,6 +40,10 @@ pub(super) fn unit_environment_covers(
         && environment.iter().all(|pair| inherited.contains(pair) || pinned.contains(pair))
 }
 
+/// The owner-injectable core of `revive_opencode_login`: a standalone server, an
+/// owner, the inherited environment, the login-start lock (declined when held, never
+/// awaited), the unit's pinned environment covering what acquisition would set, then
+/// `owner.revive_failed`.
 pub(super) async fn revive_opencode_login_with<O: LoginOwner>(
     desktop_daemon: bool,
     owner: Option<&O>,
@@ -52,6 +58,11 @@ pub(super) async fn revive_opencode_login_with<O: LoginOwner>(
     }
     let Some(owner) = owner else { return LoginUnitRevival::Idle };
     let Ok(inherited) = crate::opencode::launch::daemon_environment_with_overrides(None) else {
+        return LoginUnitRevival::Idle;
+    };
+    // A login-start toggle or the background refresh may be rewriting the entry under
+    // the login-start lock: never race it, and never block acquisition behind it.
+    let Ok(_serial) = super::SERIAL.clone().try_lock_owned() else {
         return LoginUnitRevival::Idle;
     };
     // `None`: the unit pins its environment in a form this build does not write.

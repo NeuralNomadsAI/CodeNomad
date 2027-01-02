@@ -8,6 +8,11 @@ use std::{
     time::Duration,
 };
 
+/// The revival try-locks the process-wide login-start lock, so the tests whose outcome
+/// depends on that lock run one at a time.
+static REVIVE_TESTS: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 struct CountingOwner {
     installed: AtomicBool,
     target: std::sync::Mutex<Option<std::path::PathBuf>>,
@@ -576,6 +581,7 @@ fn unit_environment_covers_requires_pins_to_match_and_deltas_to_be_pinned() {
 
 #[tokio::test]
 async fn acquire_revival_scopes_to_standalone_servers_and_matches_the_unit_environment() {
+    let _revive_tests = REVIVE_TESTS.lock().await;
     let binary = std::path::Path::new("/fixture/opencode");
     let claim = AtomicBool::new(false);
     // 1. Desktop-daemon servers never revive: the desktop refresh migrates or removes the entry.
@@ -616,6 +622,7 @@ async fn acquire_revival_scopes_to_standalone_servers_and_matches_the_unit_envir
 
 #[tokio::test]
 async fn acquire_revival_is_claimed_at_most_once_per_process() {
+    let _revive_tests = REVIVE_TESTS.lock().await;
     let binary = std::path::Path::new("/fixture/opencode");
     let claim = AtomicBool::new(false);
     let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
@@ -633,6 +640,7 @@ async fn acquire_revival_is_claimed_at_most_once_per_process() {
 
 #[tokio::test]
 async fn acquire_revival_is_abandoned_when_the_flight_is_no_longer_current() {
+    let _revive_tests = REVIVE_TESTS.lock().await;
     let binary = std::path::Path::new("/fixture/opencode");
     let claim = AtomicBool::new(false);
     let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
@@ -647,6 +655,7 @@ async fn acquire_revival_is_abandoned_when_the_flight_is_no_longer_current() {
 
 #[tokio::test]
 async fn acquire_revival_is_abandoned_when_superseded_before_the_start() {
+    let _revive_tests = REVIVE_TESTS.lock().await;
     let binary = std::path::Path::new("/fixture/opencode");
     let claim = AtomicBool::new(false);
     let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
@@ -659,6 +668,23 @@ async fn acquire_revival_is_abandoned_when_superseded_before_the_start() {
         LoginUnitRevival::Idle
     );
     assert_eq!(owner.starts.load(Ordering::SeqCst), 0);
+    assert!(!claim.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn acquire_revival_declines_while_the_login_start_lock_is_held() {
+    let _revive_tests = REVIVE_TESTS.lock().await;
+    let binary = std::path::Path::new("/fixture/opencode");
+    let claim = AtomicBool::new(false);
+    let environment = crate::opencode::launch::daemon_environment_with_overrides(None).unwrap();
+    let owner = CountingOwner::new(true);
+    // A toggle or refresh holding the login-start lock: the revival declines, it never waits.
+    let _held = super::SERIAL.clone().lock_owned().await;
+    assert_eq!(
+        revive_opencode_login_with(false, Some(&owner), binary, &environment, &claim, &|| true).await,
+        LoginUnitRevival::Idle
+    );
+    assert_eq!(owner.revives.load(Ordering::SeqCst), 0);
     assert!(!claim.load(Ordering::SeqCst));
 }
 
