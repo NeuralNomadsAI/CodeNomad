@@ -1,8 +1,39 @@
 /// The desktop's appearance and language, which `system` and `auto` settings follow.
 namespace cn.host.look
 
-pub shareable extern service LookSys {
-    fn look() -> u32 = "cnh_look"
+pub layer LookSys = { LookOps, cn.host.registry.RegistrySys }
+
+pub shareable extern service LookOps {
+    @target(os: "windows")
+    fn setting(action: u32, size: u32, @ptr mut out: [u32], how: u32) -> i32 = "SystemParametersInfoW"
+    @target(os: "windows")
+    fn ui_language() -> u16 = "GetUserDefaultUILanguage"
+    @target(os: "windows")
+    fn language_name(id: u32, @ptr mut out: [u16], room: i32, flags: u32) -> i32 = "LCIDToLocaleName"
+    @target(os: "macos")
+    fn symbol(library: i64, @ptr name: [u8]) -> u64 = "dlsym"
+    @target(os: "macos")
+    fn copy_word(@ptr mut to: [u64], from: u64, len: u64) -> u64 = "memmove"
+    @target(os: "macos")
+    fn make_text(allocator: u64, @ptr text: [u8], encoding: u32) -> u64 = "CFStringCreateWithCString"
+    @target(os: "macos")
+    fn read_text(text: u64, @ptr mut out: [u8], room: i64, encoding: u32) -> u8 = "CFStringGetCString"
+    @target(os: "macos")
+    fn release(object: u64) = "CFRelease"
+    @target(os: "macos")
+    fn same(a: u64, b: u64) -> u8 = "CFEqual"
+    @target(os: "macos")
+    fn refresh(app: u64) -> u8 = "CFPreferencesAppSynchronize"
+    @target(os: "macos")
+    fn preference(key: u64, app: u64) -> u64 = "CFPreferencesCopyAppValue"
+    @target(os: "macos")
+    fn preference_on(key: u64, app: u64, mut valid: u8) -> u8 = "CFPreferencesGetAppBooleanValue"
+    @target(os: "macos")
+    fn languages() -> u64 = "CFLocaleCopyPreferredLanguages"
+    @target(os: "macos")
+    fn list_len(list: u64) -> i64 = "CFArrayGetCount"
+    @target(os: "macos")
+    fn list_item(list: u64, index: i64) -> u64 = "CFArrayGetValueAtIndex"
 }
 
 @derive(Copy, Eq, Show)
@@ -23,8 +54,85 @@ pub fn Look.tag(l: Look) -> str {
     out
 }
 
+/// `fr-FR`, `fr_FR.UTF-8` or `fr`; a language of three letters, `C` and `POSIX` are 0.
+priv fn language(tag: str) -> u32 {
+    let letters = std.bytes.of_str(tag)
+    if letters.len() < 2 || letters.len() > 2 && letters[2] != 45 && letters[2] != 95 { return 0 }
+    let (a, b) = (letters[0] | 32, letters[1] | 32)
+    if a < 97 || a > 122 || b < 97 || b > 122 { return 0 }
+    a.to_u32() | (b.to_u32() << 8)
+}
+
 /// Reads it now; a caller that must follow changes asks again.
-pub fn read() -> Look needs { LookSys } {
-    let bits = LookSys.look()
-    Look { dark: bits & 1 != 0, contrast: bits & 2 != 0, language: bits >> 8 }
+pub fn read() -> Look needs { LookSys, std.sys.Env } {
+    match std.os.target() {
+        .Windows => windows(),
+        .MacOs => mac(),
+        // Linux desktops only tell through a portal or a settings command: dark, normal contrast.
+        _ => {
+            for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+                let tag = std.sys.Env.var(name) ?? ""
+                if !tag.is_empty() { return Look { language: language(tag) } }
+            }
+            Look {}
+        },
+    }
+}
+
+priv fn windows() -> Look needs { LookSys } {
+    if !(std.os.target() is .Windows) { return Look {} }
+    // Without the value, Windows draws its apps light.
+    let light = cn.host.registry.read("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme")
+    // `HIGHCONTRASTW`: its size, its flags, then the address of a name.
+    let contrast: [u32; 4] = [16, 0, 0, 0]
+    let asked = LookOps.setting(0x42, 16, mut contrast, 0) != 0
+    let name: Vec<u16> = Vec.filled(85, 0)
+    let _ = LookOps.language_name(LookOps.ui_language().to_u32(), mut name, 85, 0)
+    Look {
+        dark: light == .Ok(.Some(cn.host.registry.Value.number(0)))
+        contrast: asked && contrast[1] & 1 != 0
+        language: language(cn.host.win32.narrow(name.view_of()))
+    }
+}
+
+priv const UTF8: u32 = 0x0800_0100
+
+priv fn mac() -> Look needs { LookSys } {
+    if !(std.os.target() is .MacOs) { return Look {} }
+    let out = Look { dark: false }
+    // The domain of every application is a constant of CoreFoundation: its address holds it.
+    let at = LookOps.symbol(-2, std.bytes.of_str("kCFPreferencesAnyApplication\0"))
+    let every: [u64; 1] = [0]
+    if at != 0 { let _ = LookOps.copy_word(mut every, at, 8) }
+    if every[0] != 0 {
+        let (key, dark) = (text("AppleInterfaceStyle\0"), text("Dark\0"))
+        let _ = LookOps.refresh(every[0])
+        let style = LookOps.preference(key, every[0])
+        if style != 0 {
+            out.dark = LookOps.same(style, dark) != 0
+            LookOps.release(style)
+        }
+        LookOps.release(key)
+        LookOps.release(dark)
+    }
+    let (key, access) = (text("increaseContrast\0"), text("com.apple.universalaccess\0"))
+    let _ = LookOps.refresh(access)
+    let valid: u8 = 0
+    out.contrast = LookOps.preference_on(key, access, mut valid) != 0 && valid != 0
+    LookOps.release(key)
+    LookOps.release(access)
+    let list = LookOps.languages()
+    if list != 0 {
+        let tag: Vec<u8> = Vec.filled(32, 0)
+        if LookOps.list_len(list) > 0 && LookOps.read_text(LookOps.list_item(list, 0), mut tag, 32, UTF8) != 0 {
+            out.language = language(std.text.from_utf8_lossy(tag.view_of()).split("\0")[0])
+        }
+        LookOps.release(list)
+    }
+    out
+}
+
+/// A text of CoreFoundation, to release; `s` ends with a zero.
+priv fn text(s: str) -> u64 needs { LookSys } {
+    if std.os.target() is .MacOs { LookOps.make_text(0, std.bytes.of_str(s), UTF8) } else { 0 }
 }

@@ -1,0 +1,211 @@
+/// Sound through winmm. A driver that refuses to give a buffer back keeps it: leaking is the only safe answer.
+namespace cn.host.audio
+
+pub shareable extern service Winmm {
+    @target(os: "windows")
+    fn inputs() -> u32 = "waveInGetNumDevs"
+    @target(os: "windows")
+    fn outputs() -> u32 = "waveOutGetNumDevs"
+    @target(os: "windows")
+    fn event(security: u64, manual: i32, set: i32, name: u64) -> u64 = "CreateEventW"
+    @target(os: "windows")
+    fn in_open(mut device: u64, which: u32, @ptr format: [u8], event: u64, context: u64, flags: u32) -> u32 = "waveInOpen"
+    @target(os: "windows")
+    fn in_prepare(device: u64, header: u64, size: u32) -> u32 = "waveInPrepareHeader"
+    @target(os: "windows")
+    fn in_unprepare(device: u64, header: u64, size: u32) -> u32 = "waveInUnprepareHeader"
+    @target(os: "windows")
+    fn in_add(device: u64, header: u64, size: u32) -> u32 = "waveInAddBuffer"
+    @target(os: "windows")
+    fn in_start(device: u64) -> u32 = "waveInStart"
+    @target(os: "windows")
+    fn in_stop(device: u64) -> u32 = "waveInStop"
+    @target(os: "windows")
+    fn in_reset(device: u64) -> u32 = "waveInReset"
+    @target(os: "windows")
+    fn in_close(device: u64) -> u32 = "waveInClose"
+    @target(os: "windows")
+    fn out_open(mut device: u64, which: u32, @ptr format: [u8], event: u64, context: u64, flags: u32) -> u32 = "waveOutOpen"
+    @target(os: "windows")
+    fn out_prepare(device: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
+    @target(os: "windows")
+    fn out_unprepare(device: u64, header: u64, size: u32) -> u32 = "waveOutUnprepareHeader"
+    @target(os: "windows")
+    fn out_write(device: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
+    @target(os: "windows")
+    fn out_reset(device: u64) -> u32 = "waveOutReset"
+    @target(os: "windows")
+    fn out_close(device: u64) -> u32 = "waveOutClose"
+    @target(os: "windows")
+    fn mci(@ptr command: [u8], @ptr mut reply: [u16], room: u32, window: u64) -> u32 = "mciSendStringW"
+}
+
+/// A `WAVEHDR`: the sound's address, its room and what was recorded (at 12), a word, its flags (at 24).
+priv const HEADER: u64 = 48
+priv const BUFFERS: u64 = 4
+/// `WAVE_MAPPER`: the device chosen in Windows' settings.
+priv const ANY: u32 = 0xffff_ffff
+priv const CALLBACK_EVENT: u32 = 0x5_0000
+
+priv fn winmm_devices(input: bool) -> bool needs { AudioSys } {
+    std.os.target() is .Windows && (if input { Winmm.inputs() } else { Winmm.outputs() }) > 0
+}
+
+/// A `WAVEFORMATEX` of 16-bit PCM.
+priv fn winmm_format(rate: u32, channels: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u16_le(1)
+    out.push_u16_le(channels.to_u16())
+    out.push_u32_le(rate)
+    out.push_u32_le(rate * channels * 2)
+    out.push_u16_le((channels * 2).to_u16())
+    out.push_u16_le(16)
+    out.push_u16_le(0)
+    out
+}
+
+priv fn header(sound: u64, bytes: u64) -> Vec<u8> { cn.host.win32.words([sound, bytes, 0, 0, 0, 0]) }
+
+/// The driver is done with the buffer of this header.
+priv fn done(header: [u8]) -> bool { std.bytes.load_u32_le(header, 24) & 1 != 0 }
+
+/// Records in rolling buffers of `bytes`; started on return.
+priv fn winmm_capture(rate: u32, bytes: u64) -> Option<Capture> needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let event = Winmm.event(0, 0, 0, 0)
+    if event == 0 { return .None }
+    let device: u64 = 0
+    if Winmm.in_open(mut device, ANY, winmm_format(rate, 1).view_of(), event, 0, CALLBACK_EVENT) != 0 {
+        let _ = cn.host.win32.Win32.close(event)
+        return .None
+    }
+    let c = Capture { device, signal: event, memory: cn.host.win32.hold([], BUFFERS * (HEADER + bytes)), bytes }
+    for i in 0..BUFFERS {
+        let at = c.memory + HEADER * i
+        cn.host.win32.Win32.copy_in(at, header(c.memory + HEADER * BUFFERS + bytes * i, bytes).view_of(), HEADER)
+        if Winmm.in_prepare(device, at, 48) != 0 || Winmm.in_add(device, at, 48) != 0 { break }
+        c.queued += 1
+    }
+    if c.queued == BUFFERS && Winmm.in_start(device) == 0 { return .Some(c) }
+    let _ = c.winmm_close()
+    .None
+}
+
+/// Appends the filled buffers in the order they were given, after up to `ms` for a first one. False when the device failed.
+fn Capture.winmm_read(mut c: Capture, mut into: Vec<u8>, ms: u32) -> bool needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return false }
+    let before = into.len()
+    for again in [false, true] {
+        if again && (into.len() > before || ms == 0) { break }
+        if again { let _ = cn.host.win32.Win32.wait_one(c.signal, ms) }
+        while c.queued > 0 {
+            let at = c.memory + HEADER * c.next
+            let now = cn.host.win32.bytes_at(at, HEADER)
+            if !done(now.view_of()) { break }
+            let n = std.num.min(std.bytes.load_u32_le(now.view_of(), 12).to_u64(), c.bytes) / 2 * 2
+            into.append_move(cn.host.win32.bytes_at(c.memory + HEADER * BUFFERS + c.bytes * c.next, n))
+            cn.host.win32.Win32.copy_in(at + 12, [0, 0, 0, 0], 4)
+            c.next = (c.next + 1) % BUFFERS
+            c.queued -= 1
+            if c.flushed { continue }
+            if Winmm.in_add(c.device, at, 48) != 0 { return false }
+            c.queued += 1
+        }
+    }
+    true
+}
+
+/// Gives back the buffers being filled: reads drain them without queueing again.
+fn Capture.winmm_flush(mut c: Capture) -> bool needs { AudioSys } {
+    c.flushed = true
+    std.os.target() is .Windows && Winmm.in_reset(c.device) == 0
+}
+
+fn Capture.winmm_close(c: Capture) -> bool needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return false }
+    let _ = Winmm.in_stop(c.device)
+    let ok = Winmm.in_reset(c.device) == 0
+    let released = true
+    for i in 0..BUFFERS { released = Winmm.in_unprepare(c.device, c.memory + HEADER * i, 48) == 0 && released }
+    // A driver refusing both release and close may still write to the buffers and signal.
+    if Winmm.in_close(c.device) != 0 { return false }
+    if released { let _ = cn.host.win32.Win32.local_free(c.memory) }
+    let _ = cn.host.win32.Win32.close(c.signal)
+    ok && released
+}
+
+priv fn winmm_output(rate: u32, channels: u32) -> Option<Output> needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let event = Winmm.event(0, 0, 0, 0)
+    if event == 0 { return .None }
+    let device: u64 = 0
+    if Winmm.out_open(mut device, ANY, winmm_format(rate, channels).view_of(), event, 0, CALLBACK_EVENT) == 0 {
+        return .Some(Output { device, signal: event })
+    }
+    let _ = cn.host.win32.Win32.close(event)
+    .None
+}
+
+fn Output.winmm_write(mut o: Output, pcm: [u8]) -> bool needs { AudioSys } {
+    if !(std.os.target() is .Windows) || pcm.len() > 0xffff_ffff { return false }
+    // The header, then the sound.
+    let at = cn.host.win32.hold([], HEADER + pcm.len())
+    cn.host.win32.Win32.copy_in(at, header(at + HEADER, pcm.len()).view_of(), HEADER)
+    cn.host.win32.Win32.copy_in(at + HEADER, pcm, pcm.len())
+    if Winmm.out_prepare(o.device, at, 48) != 0 {
+        let _ = cn.host.win32.Win32.local_free(at)
+        return false
+    }
+    if Winmm.out_write(o.device, at, 48) == 0 {
+        o.blocks.push(at)
+        return true
+    }
+    if Winmm.out_unprepare(o.device, at, 48) == 0 { let _ = cn.host.win32.Win32.local_free(at) }
+    false
+}
+
+/// Counts and frees the blocks that ended, after up to `ms` for a first one.
+fn Output.winmm_reclaim(mut o: Output, ms: u32) needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return }
+    let before = o.heard
+    for again in [false, true] {
+        if again && (o.heard > before || ms == 0 || o.blocks.is_empty()) { break }
+        if again { let _ = cn.host.win32.Win32.wait_one(o.signal, ms) }
+        o.winmm_free()
+    }
+}
+
+fn Output.winmm_free(mut o: Output) needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return }
+    while !o.blocks.is_empty() {
+        let at = o.blocks[0]
+        let now = cn.host.win32.bytes_at(at, HEADER)
+        if !done(now.view_of()) || Winmm.out_unprepare(o.device, at, 48) != 0 { break }
+        o.heard += std.bytes.load_u32_le(now.view_of(), 8).to_u64()
+        let _ = try o.blocks.remove(0)
+        let _ = cn.host.win32.Win32.local_free(at)
+    }
+}
+
+/// Silences at once; what it cuts was not heard.
+fn Output.winmm_flush(mut o: Output) needs { AudioSys } {
+    if !(std.os.target() is .Windows) || Winmm.out_reset(o.device) != 0 { return }
+    o.winmm_free()
+    o.heard = 0
+}
+
+fn Output.winmm_close(mut o: Output) -> bool needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return false }
+    o.winmm_flush()
+    if Winmm.out_close(o.device) != 0 { return false }
+    let _ = cn.host.win32.Win32.close(o.signal)
+    o.blocks.is_empty()
+}
+
+/// The reply of an MCI command, `.None` when it failed.
+fn mci(command: str) -> Option<str> needs { AudioSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let reply: Vec<u16> = Vec.filled(64, 0)
+    if Winmm.mci(cn.host.win32.wide(command).view_of(), mut reply, 64, 0) != 0 { return .None }
+    .Some(cn.host.win32.narrow(reply.view_of()))
+}

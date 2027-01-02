@@ -147,7 +147,7 @@ priv fn profile() -> Option<cn.app.platform.data_profiles.Profile> needs { std.s
     .Some(cn.app.platform.data_profiles.select(launch, choices) catch { _ => return .None })
 }
 
-priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg>) needs { ui.WindowHost, cn.host.look.LookSys, cn.host.window.WindowSys } {
+priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg>) needs { ui.WindowHost, std.sys.Env, cn.host.look.LookSys, cn.host.window.WindowSys } {
     // The system's functions are here, not in the application's own update.
     if m is .SystemSettings {
         cn.app.update(mut a, .Look { look: cn.host.look.read() }, mut cmds)

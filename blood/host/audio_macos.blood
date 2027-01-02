@@ -1,0 +1,194 @@
+/// Sound through AudioQueue. macOS says on a thread of its own that it is done with a buffer: the callback only writes the
+/// buffer's address to a pipe, in order, and everything else happens on the caller's thread.
+namespace cn.host.audio
+
+pub shareable extern service AudioQueue {
+    @target(os: "macos")
+    fn property(object: u32, @ptr address: [u32], qualifier_size: u32, qualifier: u64, mut size: u32, mut value: u32) -> i32 = "AudioObjectGetPropertyData"
+    @target(os: "macos")
+    fn input(@ptr format: [u64], done: std.ffi.CFn<fn(u64, u64, u64) -> i32>, teller: u64, run_loop: u64, mode: u64, flags: u32, mut queue: u64) -> i32 = "AudioQueueNewInput"
+    @target(os: "macos")
+    fn output(@ptr format: [u64], done: std.ffi.CFn<fn(u64, u64, u64) -> i32>, teller: u64, run_loop: u64, mode: u64, flags: u32, mut queue: u64) -> i32 = "AudioQueueNewOutput"
+    @target(os: "macos")
+    fn buffer(queue: u64, bytes: u32, mut buffer: u64) -> i32 = "AudioQueueAllocateBuffer"
+    @target(os: "macos")
+    fn free_buffer(queue: u64, buffer: u64) -> i32 = "AudioQueueFreeBuffer"
+    @target(os: "macos")
+    fn add(queue: u64, buffer: u64, packets: u32, descriptions: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    @target(os: "macos")
+    fn start(queue: u64, at: u64) -> i32 = "AudioQueueStart"
+    @target(os: "macos")
+    fn stop(queue: u64, now: u8) -> i32 = "AudioQueueStop"
+    @target(os: "macos")
+    fn reset(queue: u64) -> i32 = "AudioQueueReset"
+    @target(os: "macos")
+    fn dispose(queue: u64, now: u8) -> i32 = "AudioQueueDispose"
+    @target(os: "macos")
+    fn copy_in(to: u64, @ptr from: [u8], len: u64) -> u64 = "memmove"
+    @target(os: "macos")
+    fn copy_out(@ptr mut to: [u8], from: u64, len: u64) -> u64 = "memmove"
+    @target(os: "macos")
+    fn pipe(@ptr mut ends: [i32]) -> i32 = "pipe"
+    @target(os: "macos")
+    fn write(file: i32, @ptr bytes: [u64], len: u64) -> i64 = "write"
+    @target(os: "macos")
+    fn read(file: i32, @ptr mut bytes: [u64], len: u64) -> i64 = "read"
+    @target(os: "macos")
+    fn close(file: i32) -> i32 = "close"
+    @target(os: "macos")
+    fn poll(@ptr mut files: [u64], count: u32, ms: i32) -> i32 = "poll"
+    @target(os: "macos")
+    @c_symbol("cn_host_sound_done") fn done() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+}
+
+/// Recording passes three arguments more, which a function of C may leave.
+@target(os: "macos")
+@c_fn("cn_host_sound_done")
+pub fn sound_done(teller: u64, _queue: u64, buffer: u64) -> i32 needs { AudioQueue } {
+    let _ = AudioQueue.write(teller.to_i32(), [buffer], 8)
+    0
+}
+
+priv fn queue_devices(input: bool) -> bool needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return false }
+    let (size, device): (u32, u32) = (4, 0)
+    // The default device, 'dIn ' or 'dOut', of the system object, in its 'glob' scope.
+    AudioQueue.property(1, [if input { 0x6449_6e20 } else { 0x644f_7574 }, 0x676c_6f62, 0], 0, 0, mut size, mut device) == 0 && device != 0
+}
+
+/// An `AudioStreamBasicDescription` of packed 16-bit PCM, 'lpcm'.
+priv fn queue_format(rate: u32, channels: u32) -> [u64; 5] {
+    let frame = (channels * 2).to_u64()
+    [rate.to_f64().to_bits(), 0x6c70_636d | 12 << 32, frame | 1 << 32, frame | channels.to_u64() << 32, 16]
+}
+
+/// An `AudioQueueBuffer`: its room, the sound's address (at 8), its size (at 16), a word of ours (at 24).
+priv fn queue_buffer(at: u64, len: u64) -> Vec<u8> needs { AudioSys } {
+    let out = Vec.zeroed_u8(len)
+    if std.os.target() is .MacOs && len > 0 { let _ = AudioQueue.copy_out(mut out, at, len) }
+    out
+}
+
+/// A pipe: the end that hears, and the one that tells.
+priv fn queue_signal() -> Option<(u64, u64)> needs { AudioSys } {
+    let ends: [i32; 2] = [0, 0]
+    if std.os.target() is .MacOs && AudioQueue.pipe(mut ends) == 0 { .Some((ends[0].to_u64(), ends[1].to_u64())) } else { .None }
+}
+
+priv fn close_signal(signal: u64, teller: u64) needs { AudioSys } {
+    if std.os.target() is .MacOs { for end in [signal, teller] { let _ = AudioQueue.close(end.to_i32()) } }
+}
+
+/// The next buffer macOS is done with, after up to `ms`; 0 without one.
+priv fn next_done(signal: u64, ms: u32) -> u64 needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    // One `pollfd`, which waits for something to read (POLLIN, 1).
+    let waits: [u64; 1] = [signal | 1 << 32]
+    let buffer: [u64; 1] = [0]
+    if AudioQueue.poll(mut waits, 1, ms.to_i32()) > 0 && AudioQueue.read(signal.to_i32(), mut buffer, 8) == 8 { buffer[0] } else { 0 }
+}
+
+priv fn queue_capture(rate: u32, bytes: u64) -> Option<Capture> needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let (signal, teller) = queue_signal()?
+    let c = Capture { device: 0, signal, teller, bytes }
+    let ok = AudioQueue.input(queue_format(rate, 1), AudioQueue.done(), teller, 0, 0, 0, mut c.device) == 0
+    for _ in 0..BUFFERS {
+        let buffer: u64 = 0
+        ok = ok && AudioQueue.buffer(c.device, bytes.to_u32(), mut buffer) == 0 && AudioQueue.add(c.device, buffer, 0, 0) == 0
+    }
+    if ok && AudioQueue.start(c.device, 0) == 0 { return .Some(c) }
+    let _ = c.queue_close()
+    .None
+}
+
+/// Appends the filled buffers, after up to `ms` for a first one. False when the device failed.
+fn Capture.queue_read(mut c: Capture, mut into: Vec<u8>, ms: u32) -> bool needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return false }
+    let wait = ms
+    loop {
+        let buffer = next_done(c.signal, wait)
+        if buffer == 0 { return true }
+        wait = 0
+        let now = queue_buffer(buffer, 32)
+        into.append_move(queue_buffer(std.bytes.load_u64_le(now.view_of(), 8), std.bytes.load_u32_le(now.view_of(), 16).to_u64() / 2 * 2))
+        if !c.flushed && AudioQueue.add(c.device, buffer, 0, 0) != 0 { return false }
+    }
+}
+
+/// Stopping at once gives back the buffers being filled before it returns.
+fn Capture.queue_flush(mut c: Capture) -> bool needs { AudioSys } {
+    c.flushed = true
+    std.os.target() is .MacOs && AudioQueue.stop(c.device, 1) == 0
+}
+
+fn Capture.queue_close(c: Capture) -> bool needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return false }
+    // Refused, it may still call back: its pipe stays.
+    if c.device != 0 && AudioQueue.dispose(c.device, 1) != 0 { return false }
+    close_signal(c.signal, c.teller)
+    true
+}
+
+priv fn queue_output(rate: u32, channels: u32) -> Option<Output> needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let (signal, teller) = queue_signal()?
+    let o = Output { device: 0, signal, teller }
+    if AudioQueue.output(queue_format(rate, channels), AudioQueue.done(), teller, 0, 0, 0, mut o.device) == 0 && AudioQueue.start(o.device, 0) == 0 {
+        return .Some(o)
+    }
+    let _ = o.queue_close()
+    .None
+}
+
+fn Output.queue_write(mut o: Output, pcm: [u8]) -> bool needs { AudioSys } {
+    if !(std.os.target() is .MacOs) || pcm.len() > 0xffff_ffff { return false }
+    // Nobody may ask what was heard: the pipe must not fill up.
+    o.queue_reclaim(0)
+    let buffer: u64 = 0
+    if AudioQueue.buffer(o.device, pcm.len().to_u32(), mut buffer) != 0 { return false }
+    let _ = AudioQueue.copy_in(std.bytes.load_u64_le(queue_buffer(buffer, 16).view_of(), 8), pcm, pcm.len())
+    let size: Vec<u8> = []
+    size.push_u32_le(pcm.len().to_u32())
+    let _ = AudioQueue.copy_in(buffer + 16, size.view_of(), 4)
+    let _ = AudioQueue.copy_in(buffer + 24, cn.host.win32.words([o.generation]).view_of(), 8)
+    if AudioQueue.add(o.device, buffer, 0, 0) != 0 {
+        let _ = AudioQueue.free_buffer(o.device, buffer)
+        return false
+    }
+    o.pending += 1
+    true
+}
+
+/// Counts and frees the buffers that ended, after up to `ms` for a first one.
+fn Output.queue_reclaim(mut o: Output, ms: u32) needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return }
+    let wait = if o.pending > 0 { ms } else { 0 }
+    loop {
+        let buffer = next_done(o.signal, wait)
+        if buffer == 0 { return }
+        wait = 0
+        let now = queue_buffer(buffer, 32)
+        // One cut by a flush ends too.
+        if std.bytes.load_u64_le(now.view_of(), 24) == o.generation {
+            o.heard += std.bytes.load_u32_le(now.view_of(), 16).to_u64()
+            o.pending -= 1
+        }
+        let _ = AudioQueue.free_buffer(o.device, buffer)
+    }
+}
+
+/// Silences at once; what it cuts was not heard.
+fn Output.queue_flush(mut o: Output) needs { AudioSys } {
+    o.generation += 1
+    o.pending = 0
+    if std.os.target() is .MacOs { let _ = AudioQueue.reset(o.device) }
+}
+
+fn Output.queue_close(mut o: Output) -> bool needs { AudioSys } {
+    if !(std.os.target() is .MacOs) { return false }
+    // Refused, it may still call back: its pipe stays.
+    if o.device != 0 && AudioQueue.dispose(o.device, 1) != 0 { return false }
+    close_signal(o.signal, o.teller)
+    true
+}

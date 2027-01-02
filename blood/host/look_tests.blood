@@ -1,0 +1,15 @@
+namespace cn.host.look
+
+test "the system's language is its two letters" {
+    for (tag, expected) in [("fr-FR", "fr"), ("FR_FR.UTF-8", "fr"), ("en", "en"), ("fil-PH", ""), ("C", ""), ("C.UTF-8", ""), ("POSIX", ""), ("", "")] {
+        assert Look { language: language(tag) }.tag() == expected
+    }
+}
+
+test "the desktop's look is read" {
+    provide { std.sys.Host, LookSys } {
+        let now = read()
+        assert read() == now
+        if std.os.target() is .Windows { assert now.language != 0 }
+    }
+}
