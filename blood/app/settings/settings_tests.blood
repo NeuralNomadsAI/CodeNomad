@@ -92,6 +92,12 @@ test "once connected the windows follow the server's preferences, and read what 
     assert r.app.work.len() == 1 && r.app.work[0].job is .Settings { job: .Store { job: .Read { owner: .State, .. } } }
 }
 
+test "a new account, which saved nothing yet, can change its settings" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.tell(0, .Settings { msg: .Store { msg: .Loaded { owner: .Config, read: 0, doc: doc("{}") } } })
+    assert r.app.cx.prefs.is_object()
+}
+
 test "the header's filters apply a preset and an eye at once, and that eye makes it custom" {
     let r = cn.app.testing.Rig.new(1100.0, 760.0)
     r.key(.Escape, ui.Mods {})

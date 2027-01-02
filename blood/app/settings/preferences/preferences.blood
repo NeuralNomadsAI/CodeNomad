@@ -86,7 +86,11 @@ priv fn publish(d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, 
         if cn.app.settings.appearance.inherited(doc) is .Some(old) { part = if part.is_null() { old.clone() } else { merge(old, part) } }
         fx.act(.SetAppearance { appearance: part })
         fx.act(.SetState { state: doc.clone() })
-    } else { fx.act(.SetPrefs { prefs: part }) }
+    } else {
+        // A new account has chosen nothing yet: that is known, and every page can be changed.
+        if part.is_null() && doc.is_object() { part = cn.client.value.object() }
+        fx.act(.SetPrefs { prefs: part })
+    }
 }
 
 priv fn change(mut d: Doc, owner: cn.client.settings.Owner, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
