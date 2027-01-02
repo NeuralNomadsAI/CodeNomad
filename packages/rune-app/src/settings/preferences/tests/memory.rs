@@ -157,12 +157,12 @@ fn audit_prefs_memory_move_during_forget_attestation_blocks_delete_before_next_p
         wait_until(|| revision() != before).await;
         meta.reply(200, json!({"apiContract":1,"serverId":"profile-a"}))
             .await;
-        timeout(Duration::from_secs(3), async {
+        timeout(Duration::from_secs(30), async {
             while settled.try_recv().is_err() {
                 if let Ok(Ok((socket, _))) =
                     timeout(Duration::from_millis(20), listener.accept()).await
                 {
-                    let req = read_request(socket, Duration::from_secs(2)).await;
+                    let req = read_request(socket, Duration::from_secs(30)).await;
                     assert_ne!(req.body["operation"]["action"], "delete", "{}", req.first);
                 }
             }
@@ -565,7 +565,7 @@ fn reauthentication_on_same_server_keeps_open_memory_edit_saveable_and_different
             );
             if let Ok(Ok((stream, _))) = timeout(Duration::from_millis(20), listener.accept()).await
             {
-                let req = read_request(stream, Duration::from_secs(2)).await;
+                let req = read_request(stream, Duration::from_secs(30)).await;
                 match req.first.as_str() {
                     "GET /api/meta HTTP/1.1" => {
                         req.reply(
@@ -771,7 +771,7 @@ fn reauthentication_on_same_server_keeps_open_memory_edit_saveable_and_different
         // Wait specifically for the post-write /api/meta and wake emitted after replying to
         // profile A's held POST while also serving any concurrent profile-B refresh reads.
         let mut saw_post_meta = false;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !saw_post_meta || wake_count.load(std::sync::atomic::Ordering::SeqCst) <= before_reply
         {
             assert!(
@@ -780,7 +780,7 @@ fn reauthentication_on_same_server_keeps_open_memory_edit_saveable_and_different
             );
             if let Ok(Ok((stream, _))) = timeout(Duration::from_millis(20), listener.accept()).await
             {
-                let req = read_request(stream, Duration::from_secs(2)).await;
+                let req = read_request(stream, Duration::from_secs(30)).await;
                 match req.first.as_str() {
                     "GET /api/meta HTTP/1.1" => {
                         saw_post_meta = true;

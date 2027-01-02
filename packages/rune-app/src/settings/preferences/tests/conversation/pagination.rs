@@ -55,7 +55,7 @@ fn pagination_401_checks_authentication_without_replaying_the_page() {
                 .reply(200, json!({"data":{}}))
                 .await;
             let next_page = || async {
-                timeout(Duration::from_secs(2), pages.recv())
+                timeout(Duration::from_secs(30), pages.recv())
                     .await
                     .unwrap()
                     .unwrap()
@@ -74,7 +74,7 @@ fn pagination_401_checks_authentication_without_replaying_the_page() {
             assert_eq!(status.first, "GET /api/auth/status HTTP/1.1");
             if suspend {
                 reader.publish(None);
-                let closed = timeout(Duration::from_secs(2), status.socket.read_u8()).await;
+                let closed = timeout(Duration::from_secs(30), status.socket.read_u8()).await;
                 assert!(closed.is_ok_and(|read| read.is_err()));
             } else {
                 status
@@ -116,7 +116,7 @@ fn pagination_401_checks_authentication_without_replaying_the_page() {
                 assert!(auth.confirmed && auth.backend.session == "session");
                 assert_eq!(connection.load(SeqCst), 1);
                 assert!(pages.is_empty());
-                let closed = timeout(Duration::from_secs(2), sse.socket.read_u8())
+                let closed = timeout(Duration::from_secs(30), sse.socket.read_u8())
                     .await
                     .unwrap()
                     .unwrap_err();

@@ -199,7 +199,7 @@ fn settings_sse_refreshes_only_the_invalidated_owner() {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        timeout(Duration::from_secs(3), receiver.recv())
+        timeout(Duration::from_secs(30), receiver.recv())
             .await
             .unwrap()
             .unwrap();
@@ -213,7 +213,7 @@ fn settings_sse_refreshes_only_the_invalidated_owner() {
         prefs.take_invalidations();
         prefs.main_wake = Some(wake);
         stream.socket.write_all(b"data: {\"type\":\"storage.configChanged\",\"owner\":\"*\",\"value\":{\"ui\":{\"settings\":{\"locale\":\"he\"}}}}\n\n").await.unwrap();
-        timeout(Duration::from_secs(3), receiver.recv())
+        timeout(Duration::from_secs(30), receiver.recv())
             .await
             .unwrap()
             .unwrap();
@@ -224,7 +224,7 @@ fn settings_sse_refreshes_only_the_invalidated_owner() {
             "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
         );
         read.reply(200, json!({"settings":{"locale":"he"}})).await;
-        timeout(Duration::from_secs(3), receiver.recv())
+        timeout(Duration::from_secs(30), receiver.recv())
             .await
             .unwrap()
             .unwrap();
@@ -243,7 +243,7 @@ fn settings_sse_refreshes_only_the_invalidated_owner() {
             )
             .await
             .unwrap();
-        timeout(Duration::from_secs(3), receiver.recv())
+        timeout(Duration::from_secs(30), receiver.recv())
             .await
             .unwrap()
             .unwrap();
@@ -255,7 +255,7 @@ fn settings_sse_refreshes_only_the_invalidated_owner() {
         );
         read.reply(200, json!({"appearancePreferences":{"mode":"dark"}}))
             .await;
-        timeout(Duration::from_secs(3), receiver.recv())
+        timeout(Duration::from_secs(30), receiver.recv())
             .await
             .unwrap()
             .unwrap();

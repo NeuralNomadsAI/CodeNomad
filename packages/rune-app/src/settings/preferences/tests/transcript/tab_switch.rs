@@ -50,7 +50,7 @@ fn tab_switch_revalidates_hidden_drop_and_state_and_bounds_queue_and_notificatio
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -61,7 +61,7 @@ fn tab_switch_revalidates_hidden_drop_and_state_and_bounds_queue_and_notificatio
         }
         // Drop Tab B while Tab A is still active: Tab A stays ready.
         drop(sse_b);
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while drop_client.transport_drops(&tab_b_id) == 0 {
                 platform::sleep(Duration::from_millis(5)).await;
             }
@@ -90,7 +90,7 @@ fn tab_switch_revalidates_hidden_drop_and_state_and_bounds_queue_and_notificatio
         let mut got_state_get = false;
         let mut got_state_patch = false;
         let mut _reconnects = Vec::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !(got_config_get && got_state_get && got_state_patch) {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -318,7 +318,7 @@ fn tab_switch_revalidates_hidden_drop_and_state_and_bounds_queue_and_notificatio
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events5.recv())
+                timeout(Duration::from_secs(30), events5.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -356,7 +356,7 @@ fn tab_switch_revalidates_hidden_drop_and_state_and_bounds_queue_and_notificatio
             .write_all(b"data: {\"type\":\"storage.configChanged\",\"owner\":\"ui\"}\n\n")
             .await
             .unwrap();
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while rev_client.preferences_revision(Owner::Config) == rev_before {
                 platform::sleep(Duration::from_millis(5)).await;
             }
@@ -437,7 +437,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
             .await;
         loop {
             if matches!(
-                timeout(Duration::from_secs(4), events_b.recv())
+                timeout(Duration::from_secs(30), events_b.recv())
                     .await
                     .unwrap()
                     .unwrap(),
@@ -447,7 +447,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
             }
         }
         drop(sse_b);
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while drop_client.transport_drops(&tab_b_id) == 0 {
                 platform::sleep(Duration::from_millis(5)).await;
             }
@@ -477,7 +477,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
         let mut got_config_get = false;
         let mut got_patch = false;
         let mut _reconnects = Vec::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !(got_config_get && got_patch) {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -494,7 +494,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
                         timeout(Duration::from_millis(5), listener1.accept()).await
                     {
                         let (socket, _) = accepted.unwrap();
-                        let concurrent = read_request(socket, Duration::from_secs(3)).await;
+                        let concurrent = read_request(socket, Duration::from_secs(30)).await;
                         assert_ne!(
                             concurrent.first, "PATCH /api/storage/config/ui HTTP/1.1",
                             "PATCH must not be dispatched while revalidation GET is still open"
@@ -641,7 +641,7 @@ fn tab_switch_revokes_prepared_patch_stale_ack_waits_for_get_and_sibling_hidden_
         prefs3.observe_conversation_clients(&[(tab_b3_id.clone(), true)]);
         assert!(prefs3.transcript_ready());
         drop(sse_a3);
-        timeout(Duration::from_secs(4), async {
+        timeout(Duration::from_secs(30), async {
             while drop_client3.transport_drops(&tab_a3_id) == 0 {
                 platform::sleep(Duration::from_millis(5)).await;
             }

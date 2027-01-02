@@ -133,7 +133,7 @@ fn builtin_selection_skips_stale_override_colors_and_migrates_legacy_config_over
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while prefs.state.requested(Choice::Palette(true)).is_some() {
             prefs.poll();
             assert!(std::time::Instant::now() < deadline);

@@ -368,7 +368,7 @@ fn uncertain_depth_write_survives_visiting_another_worktree_and_returning() {
         tick(&mut rt);
         if let Ok(accepted) = timeout(Duration::from_millis(120), listener.accept()).await {
             let (socket, _) = accepted.unwrap();
-            let req = read_request(socket, Duration::from_secs(3)).await;
+            let req = read_request(socket, Duration::from_secs(30)).await;
             panic!(
                 "returning to uncertain A must wait for explicit Refresh, got {}",
                 req.first

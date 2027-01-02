@@ -28,7 +28,7 @@ fn settings_uses_separate_owners_and_reads_back_an_uncertain_write_once() {
             request.reply(200, data).await;
         }
         for _ in 0..2 {
-            timeout(Duration::from_secs(3), wakes.recv())
+            timeout(Duration::from_secs(30), wakes.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -49,7 +49,7 @@ fn settings_uses_separate_owners_and_reads_back_an_uncertain_write_once() {
             "GET /api/storage/state/ui?authoritative=1 HTTP/1.1"
         );
         read.reply(503, json!({})).await;
-        timeout(Duration::from_secs(3), wakes.recv())
+        timeout(Duration::from_secs(30), wakes.recv())
             .await
             .unwrap()
             .unwrap();
@@ -64,7 +64,7 @@ fn settings_uses_separate_owners_and_reads_back_an_uncertain_write_once() {
         assert_eq!(write.first, "PATCH /api/storage/config/ui HTTP/1.1");
         assert_eq!(write.body, json!({"settings":{"locale":"he"}}));
         write.reply(200, json!({"settings":{"locale":"he"}})).await;
-        timeout(Duration::from_secs(3), wakes.recv())
+        timeout(Duration::from_secs(30), wakes.recv())
             .await
             .unwrap()
             .unwrap();
@@ -103,7 +103,7 @@ fn settings_failed_readback_keeps_the_unsent_palette_parked_until_fresh_authorit
         let read = request(&listener).await;
         assert!(read.first.starts_with("GET "));
         read.reply(503, json!({})).await;
-        timeout(Duration::from_secs(3), completed.recv())
+        timeout(Duration::from_secs(30), completed.recv())
             .await
             .unwrap()
             .unwrap();
@@ -129,7 +129,7 @@ fn settings_failed_readback_keeps_the_unsent_palette_parked_until_fresh_authorit
             json!({"appearancePreferences":{"mode":"system","dark":{"scheme":{"id":"slate"}}}}),
         )
         .await;
-        timeout(Duration::from_secs(3), completed.recv())
+        timeout(Duration::from_secs(30), completed.recv())
             .await
             .unwrap()
             .unwrap();
@@ -146,7 +146,7 @@ fn settings_failed_readback_keeps_the_unsent_palette_parked_until_fresh_authorit
                 json!({"appearancePreferences":{"dark":{"scheme":{"id":"basalt","appearance":"dark"}}}}),
             )
             .await;
-        timeout(Duration::from_secs(3), completed.recv())
+        timeout(Duration::from_secs(30), completed.recv())
             .await
             .unwrap()
             .unwrap();

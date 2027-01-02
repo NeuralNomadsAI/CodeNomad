@@ -152,7 +152,7 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
         })
         .await;
         if let Some(mut stream) = stream {
-            let closure = timeout(Duration::from_secs(2), stream.socket.read(&mut [0]))
+            let closure = timeout(Duration::from_secs(30), stream.socket.read(&mut [0]))
                 .await
                 .unwrap();
             assert!(

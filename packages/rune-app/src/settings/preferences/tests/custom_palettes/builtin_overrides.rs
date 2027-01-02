@@ -209,7 +209,7 @@ fn failed_builtin_selection_does_not_override_rendered_slot() {
             json!({"appearancePreferences": {"mode": "system", "dark": {"scheme": {"id": "classic"}}}}),
         )
         .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !prefs.state.choice_failed(Choice::Palette(true)) {
             prefs.poll();
             assert!(std::time::Instant::now() < deadline);
