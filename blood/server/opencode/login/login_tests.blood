@@ -63,6 +63,22 @@ test "starting OpenCode at login becomes starting the server, for the default fo
     }
 }
 
+test "an entry starts the AppImage this program is mounted from, not its mount" {
+    if !(std.os.target() is .Linux) { return }
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("cn-login-image")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let image = "${std.sys.Fs.resolve(dir.path())?}/CodeNomad.AppImage"
+        std.sys.Fs.close_quiet(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(image), .CreateNew, 493)?)
+        let program = std.sys.Process.self_path()?
+        let mount = cn.server.settings.parent_of(std.sys.Fs.resolve(program)?)
+        assert own([("APPDIR", mount), ("APPIMAGE", image.clone())]) == image
+        // Started from a terminal that lives in another AppImage.
+        assert own([("APPDIR", dir.path().clone()), ("APPIMAGE", image.clone())]) == program
+        assert own([]) == program
+    }
+}
+
 test "the default folder keeps its names, and another one gets its own" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("cn-login-names")?
@@ -124,6 +140,7 @@ test "text that could break out of an entry is refused" {
 }
 
 test "an OpenCode of WSL starts without a shell" {
+    if !std.os.windows() { return }
     let .Some(p) = wsl_program("C:\\Windows", "\\\\wsl.localhost\\Fixture distro\\home\\user\\opencode") else { assert false; return }
     assert p.command == "C:\\Windows\\System32\\wsl.exe"
     assert p.args == ["--distribution", "Fixture distro", "--exec", "/home/user/opencode", "serve", "--service"]

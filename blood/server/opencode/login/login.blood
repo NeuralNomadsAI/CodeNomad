@@ -17,17 +17,20 @@ layer Installed(env: Vec<(str, str)>, server: Spec): Entries needs { cn.server.M
     }
 }
 
-fn own() -> str needs { std.sys.Process } { std.sys.Process.self_path() ?? "" }
-fn beside() -> str needs { std.sys.Process } { cn.server.settings.host_join(cn.server.settings.parent_of(own()), LAUNCHER) }
+/// The file an entry starts. An AppImage is mounted elsewhere at each start: its own file is named instead.
+fn own(env: [(str, str)]) -> str needs { std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Process.self_path() ?? ""
+    let .Some(mount) = cn.server.older_install.held(env, "APPDIR") else { return program }
+    cn.updater.mounted_appimage(program, mount, cn.server.older_install.held(env, "APPIMAGE") ?? "") ?? program
+}
+fn beside() -> str needs { std.sys.Process } { cn.server.settings.host_join(cn.server.settings.parent_of(std.sys.Process.self_path() ?? ""), LAUNCHER) }
 
-/// Whether this computer has such entries. A server of a test never touches them: only a real start has an ID. An
-/// AppImage is mounted elsewhere at each start, and its program is not copied out of it yet.
+/// Whether this computer has such entries. A server of a test never touches them: only a real start has an ID.
 fn is_available(app: cn.server.App) -> bool needs { cn.server.Machine } {
     !app.companion() && !app.launch.start_id.is_empty() && has_entries(app.launch.env.view_of())
 }
 
 fn has_entries(env: [(str, str)]) -> bool needs { cn.server.Machine } {
-    if cn.server.older_install.held(env, "APPDIR").is_some() { return false }
     if std.os.windows() { Task.of(opencode_spec(), env, "").is_some() && cn.server.fs_util.is_file(beside()) } else { Unit.of(opencode_spec(), env).is_some() }
 }
 
@@ -53,7 +56,7 @@ fn read(app: cn.server.App) -> bool needs { cn.server.Machine } fails { Failure 
     defer app.login.release(1)
     let spec = current(app)
     provide { Installed(app.launch.env.clone(), spec.clone()) } {
-        if app.launch.background { read_server(spec.is_default(), server_program(own()))? } else { lift(Entries.read(.Opencode))? is .Owned { .. } }
+        if app.launch.background { read_server(spec.is_default(), server_program(own(app.launch.env.view_of())))? } else { lift(Entries.read(.Opencode))? is .Owned { .. } }
     }
 }
 
@@ -62,7 +65,7 @@ fn set(app: cn.server.App, on: bool) needs { cn.server.Machine } fails { Failure
     defer app.login.release(1)
     let spec = current(app)
     provide { Installed(app.launch.env.clone(), spec.clone()) } {
-        if app.launch.background { set_server(spec.is_default(), if on { .Some(server_program(own())) } else { .None })? }
+        if app.launch.background { set_server(spec.is_default(), if on { .Some(server_program(own(app.launch.env.view_of()))) } else { .None })? }
         else if on { lift(Entries.install(.Opencode, opencode_program(app.opencode)?))? }
         else { lift(Entries.remove(.Opencode))? }
     }
@@ -75,7 +78,7 @@ pub fn refresh(app: cn.server.App) needs { cn.server.Machine } {
     defer app.login.release(1)
     let spec = current(app)
     provide { Installed(app.launch.env.clone(), spec.clone()) } {
-        if app.launch.background { refresh_server(spec.is_default(), server_program(own()), own()) }
+        if app.launch.background { refresh_server(spec.is_default(), server_program(own(app.launch.env.view_of())), own(app.launch.env.view_of())) }
         else if is_on(.Opencode) { if (try opencode_program(app.opencode)) is .Ok(p) { let _ = Entries.install(.Opencode, p) } }
     }
 }
