@@ -59,7 +59,7 @@ priv fn asked(t: Target) -> std.json.Value {
 pub fn failure(b: cn.client.Backend, e: cn.client.Error) -> Failure needs { cn.client.Api } {
     // A proxy or a restarting server also answers 401.
     if e.is_unauthorized() && (try cn.client.settings.remote.auth_status(b)) is .Ok(s) && !s.authenticated { return .SignedOut }
-    if e is .Invalid { why } { .Refused(why.clone()) } else if e is .TooLarge { .. } { .Refused("oversized response") } else { .Later(e.message() ?? "$e") }
+    if e is .Invalid { why } { .Refused(why.clone()) } else if e is .TooLarge { .. } { .Refused("oversized response") } else { .Later(e.wording()) }
 }
 
 priv fn ask(b: cn.client.Backend, move r: cn.client.Request) -> std.json.Value needs { cn.client.Api } fails { Failure } {
@@ -80,7 +80,7 @@ pub fn decode(v: std.json.Value, target: std.json.Value) -> Window fails { Failu
         cn.client.history.AnchorMissing { .. } => fail Failure.AnchorMissing
         cn.client.history.HistoryUnavailable { .. } => fail if cn.client.history.Unreadable.of(v) is .Some(cause) { Failure.Never(cause) } else { Failure.Later("window unavailable") }
         cn.client.history.ResidentLimit { .. } | cn.client.history.ReasoningLimit { .. } => fail Failure.Refused("resident history limit reached")
-        e => fail Failure.Refused(e.message() ?? "$e")
+        e => fail Failure.Refused(e.wording())
     }
     Window { page, facts: facts_of(v.get_view("messages")) }
 }
@@ -124,7 +124,7 @@ pub fn restore(b: cn.client.Backend, first: Option<str>) -> Window needs { cn.cl
                 last.page.running = running(b)? ?? last.page.running
                 return last
             }
-            e => fail Failure.Refused(e.message() ?? "$e")
+            e => fail Failure.Refused(e.wording())
         }
         if joined.len() <= w.page.rows.len() { fail .Refused("history page did not advance") }
         w.page.rows = joined

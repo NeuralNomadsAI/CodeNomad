@@ -352,7 +352,7 @@ pub fn reader_work(move job: ReaderJob, b: cn.client.Backend, tell: |move Reader
         cn.client.git.GitError.OversizedContent => .Failed { read, why: .Key { key: "toolCall.output.tooLarge" } }
         cn.client.git.GitError.UnsupportedImageType => .Failed { read, why: .Key { key: "instanceShell.gitChanges.binaryViewer" } }
         cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .Failed { read, why: .Key { key: "settings.info.actions.failed" } }
-        e => .Failed { read, why: .Raw { text: e.message() ?? "$e" } }
+        e => .Failed { read, why: .Raw { text: e.wording() } }
     })
 }
 

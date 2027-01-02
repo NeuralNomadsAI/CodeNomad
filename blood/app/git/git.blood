@@ -16,7 +16,7 @@ pub enum Why {
 pub fn Why.text(w: Why, t: cn.theme.Theme) -> str {
     match w {
         .Key { key } => t.tr(key).to_owned()
-        .Raw { text } => text.clone()
+        .Raw { text } => t.tr(text).to_owned()
     }
 }
 
@@ -565,7 +565,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         cn.client.git.GitError.OversizedContent => .Failed { ticket, why: .Key { key: "toolCall.output.tooLarge" } }
         cn.client.git.GitError.UnsupportedImageType => .Failed { ticket, why: .Key { key: "filesPanel.binary" } }
         cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .Failed { ticket, why: .Key { key: "settings.info.actions.failed" } }
-        e => .Failed { ticket, why: .Raw { text: e.message() ?? "$e" } }
+        e => .Failed { ticket, why: .Raw { text: e.wording() } }
     })
 }
 

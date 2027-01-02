@@ -2,7 +2,7 @@
 namespace cn.client.worktrees
 
 fn unsent(e: cn.client.Error) -> ActionError {
-    ActionError { status: .None, code: .None, message: "$e", unauthorized: false }
+    ActionError { status: .None, code: .None, message: e.wording(), unauthorized: false }
 }
 
 fn answered(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { ActionError } {

@@ -173,7 +173,7 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
             let raw: str = if error.message.trim().is_empty() {
                 cx.theme.tr("instanceShell.worktree.delete.error.fallback").to_owned()
             } else {
-                error.message.clone()
+                cx.theme.tr(error.message).to_owned()
             }
             let text = if sanitized { cn.client.worktrees.sanitize_error_message(raw) } else { raw }
             if text.trim().is_empty() {

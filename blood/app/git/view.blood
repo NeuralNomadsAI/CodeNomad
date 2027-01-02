@@ -337,7 +337,7 @@ priv fn remove_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
                 v.text("title", t.tr("instanceShell.worktree.delete.error.title"), l.title)
                 v.text("cause", "${t.tr("instanceShell.worktree.delete.error.causeLabel")} ${t.tr(advice.0)}", l.text)
                 v.text("next", "${t.tr("instanceShell.worktree.delete.error.nextStepLabel")} ${t.tr(advice.1)}", l.text)
-                let raw: view str = if error.message.trim().is_empty() { t.tr("instanceShell.worktree.delete.error.fallback") } else { error.message[..] }
+                let raw: view str = if error.message.trim().is_empty() { t.tr("instanceShell.worktree.delete.error.fallback") } else { t.tr(error.message) }
                 v.scroll("raw", ui.Box { h: .Hug, max_h: 96.0 }) { mut v => v.text("text", raw, l.muted) }
                 v.row("copy", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
                     button(cx, mut v, "raw", t.tr("instanceShell.worktree.delete.error.copyRaw"), false, true, .Dialog { msg: .CopyError { sanitized: false } })

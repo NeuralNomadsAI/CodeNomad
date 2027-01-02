@@ -107,7 +107,7 @@ pub fn history_work(move job: HistoryJob, b: cn.client.Backend, tell: |move Hist
                 cn.client.git.GitError.CheckoutUnavailable => .PageFailed { read, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
                 cn.client.git.GitError.OversizedContent => .PageFailed { read, why: .Key { key: "toolCall.output.tooLarge" } }
                 cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.UnsupportedImageType | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .PageFailed { read, why: .Key { key: "settings.info.actions.failed" } }
-                e => .PageFailed { read, why: .Raw { text: e.message() ?? "$e" } }
+                e => .PageFailed { read, why: .Raw { text: e.wording() } }
             })
         }
         .Details { tree, id, read } => tell(try {
@@ -117,7 +117,7 @@ pub fn history_work(move job: HistoryJob, b: cn.client.Backend, tell: |move Hist
             cn.client.git.GitError.CheckoutUnavailable => .DetailsFailed { read, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
             cn.client.git.GitError.OversizedContent => .DetailsFailed { read, why: .Key { key: "toolCall.output.tooLarge" } }
             cn.client.git.GitError.UnconfirmedMutation | cn.client.git.GitError.UnsupportedImageType | cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .DetailsFailed { read, why: .Key { key: "settings.info.actions.failed" } }
-            e => .DetailsFailed { read, why: .Raw { text: e.message() ?? "$e" } }
+            e => .DetailsFailed { read, why: .Raw { text: e.wording() } }
         })
     }
 }

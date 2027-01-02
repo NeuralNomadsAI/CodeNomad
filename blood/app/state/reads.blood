@@ -10,7 +10,7 @@ pub enum Unread {
     Never { key: str }
 }
 
-fn why(e: cn.client.Error) -> str { e.message() ?? "$e" }
+fn why(e: cn.client.Error) -> str { e.wording() }
 
 /// Which part of a conversation.
 pub enum Where { Latest, Cursor { cursor: std.json.Value }, Around { message: str }, Oldest }

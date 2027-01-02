@@ -108,7 +108,7 @@ priv fn paired_with(p: cn.app.platform.data_profiles.Profile) -> Option<str> nee
 priv fn keep_server(bus: cn.app.Bus, ended: cn.host.process_exit.Stop) needs { cn.app.Bell, cn.host.process_exit.ExitSys, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     cn.app.platform.boot.keep_server({ => std.tasks.scope_cancelled() }, { pid => cn.host.process_exit.wait(pid, ended) }, { move report =>
         let msg: cn.app.link.Msg = match move report {
-            .Up { backend } => try { cn.app.link.read(backend)? } catch { e => .Down { why: e.message() ?? "$e" } }
+            .Up { backend } => try { cn.app.link.read(backend)? } catch { e => .Down { why: e.wording() } }
             .Replaced { backend } => .Replaced { backend }
             .Failed { why } => .Down { why }
         }

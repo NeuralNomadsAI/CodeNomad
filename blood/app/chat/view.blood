@@ -38,7 +38,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                 match talk.phase {
                     .Failed { why } => {
-                        v.text("failed", why, muted)
+                        v.text("failed", t.tr(why), muted)
                         cn.theme.button(mut v, t, "retry", t.tr("permissionReceipts.retry"), cn.theme.ButtonLook {}, .Retry)
                     }
                     .Unreadable { key } => v.text("failed", t.tr(key), muted)

@@ -246,7 +246,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     head(s, cx, p, mut v)
     tools_bar(s, cx, p, mut v)
     if p.data.sessions.failed is .Some(why) {
-        cn.theme.note(mut v, t, "failed", why, .Danger, .Banner) { mut v => cn.theme.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), cn.theme.ButtonLook {}, .Refresh) }
+        cn.theme.note(mut v, t, "failed", t.tr(why), .Danger, .Banner) { mut v => cn.theme.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), cn.theme.ButtonLook {}, .Refresh) }
     } else if s.lines.is_empty() {
         if p.data.sessions.complete {
             cn.theme.empty_state(mut v, t, "empty", t.tr(if !s.tools.filtered() { "rune.empty_sessions" } else if s.tools.filter.favorites { "sessionList.favorite.empty" } else { "unifiedPicker.empty" }), "")

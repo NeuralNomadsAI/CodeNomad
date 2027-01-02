@@ -32,6 +32,17 @@ pub fn Error.message(e: Error) -> Option<str> {
     .None
 }
 
+/// What to tell the user: the server's text, else the key of the string every locale words it with. `tr` gives a text
+/// which is no key back as it is.
+pub fn Error.wording(e: Error) -> str {
+    match e {
+        .PinMismatch => "remoteBrowse.tlsPinMismatch"
+        .Offline { .. } | .NotSent { .. } | .Timeout => "remoteBrowse.unreachable"
+        .Invalid { why } => why.clone()
+        _ => e.message() ?? "alertDialog.fallbackTitle.error"
+    }
+}
+
 pub fn invalid(why: str) -> Error { .Invalid(why.clone()) }
 
 priv fn from_http(e: http.ClientError) -> Error {

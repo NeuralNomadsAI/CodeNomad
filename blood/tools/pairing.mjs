@@ -581,7 +581,7 @@ async function apps(kind, appExe, serverExe, older, typed = false) {
       fs.rmSync(path.join(p.dir, 'tls'), { recursive: true })
       await start(p, serverExe)
       app = await open(appExe, dir, l.origin, typed)
-      await until('refusal', () => /PinMismatch|certificat/i.test(app.tree()), 90)
+      await until('refusal', () => /certificat du serveur a chang|Server certificate changed/i.test(app.tree()), 90)
       must((await devices(p)).length === 1 && CARD.test(app.tree()), 'it went on')
     })
   } finally { await app?.close(); await stop(p); p.relay?.close() }

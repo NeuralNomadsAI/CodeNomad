@@ -101,7 +101,7 @@ pub fn catalog(b: cn.client.Backend) -> Catalog needs { cn.client.Api } fails { 
 
 /// What to show of a failed request.
 pub fn refusal_message(e: cn.client.Error) -> str {
-    let .Status { status, body } = e else { return "$e" }
+    let .Status { status, body } = e else { return e.wording() }
     if e.message() is .Some(said) && !said.trim().is_empty() { return said.trim().clone() }
     let text = body.trim().clone()
     if !text.is_empty() && text.len() <= 256 { text } else { "Request failed ($status)" }

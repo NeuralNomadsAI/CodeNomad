@@ -121,7 +121,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.leave("events")
             // The connection card is only on the home screen: an expired sign-in brings it here.
             if why == "unauthorized" { fx.act(.Tell { msg: .Launcher { msg: .SignedOut } }) }
-            fx.act(.SetLink { link: .Failed { why: if why == "unauthorized" { "" } else { why } }, backend: .None })
+            fx.act(.SetLink { link: .Failed { why: if why == "unauthorized" { "" } else { cx.theme.tr(why).to_owned() } }, backend: .None })
             fx.after(RETRY_MS, .Retry)
         }
         // A new password or a restart ends every session. Our own server signs this window in again, and a
@@ -188,10 +188,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
 
 /// What to show of a failed connection.
 pub fn why(t: cn.theme.Theme, e: cn.client.Error) -> str {
-    match e {
-        .Offline { .. } | .NotSent { .. } | .Timeout => t.tr("remoteBrowse.unreachable").to_owned()
-        _ => e.message() ?? "$e"
-    }
+    t.tr(e.wording()).to_owned()
 }
 
 priv fn open(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
@@ -239,7 +236,7 @@ pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) 
             .Err(e) => tell(if e.is_unauthorized() { .Expired } else { .Surveyed { projects: .None } })
         }
         .Renew => tell(match cn.app.platform.boot.renew_session() {
-            .Some(b) => try { read(b)? } catch { e => .Down { why: e.message() ?? "$e" } }
+            .Some(b) => try { read(b)? } catch { e => .Down { why: e.wording() } }
             .None => .Down { why: "unauthorized" }
         })
     }
