@@ -573,6 +573,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     }
     if scene.rect_of(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
+        a.tabs[i].chat.frame_ns = scene.now_ns
         if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
         if cn.app.chat.words_due(a.tabs[i].chat) is .Some(due) { a.words_due = .Some(std.num.min<u64>(due, a.words_due ?? due)) }
     }

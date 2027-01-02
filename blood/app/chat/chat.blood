@@ -43,6 +43,8 @@ pub struct State {
     /// How the answer being written appears, whether it does so little by little, and when.
     flow: Flow = Flow {}
     flows: bool = false
+    /// The time of the frame on screen: the clock where the machine has none.
+    frame_ns: u64 = 0
     pace: Pace = Pace {}
     /// Where the pointer holds the thumb of the scroll bar.
     bar: Option<f32> = .None
@@ -615,7 +617,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     let t: view cn.app.state.Talk = p.data.talk
     s.doc.smooth = glides is .Some(_)
     s.flows = glides is .Some(_)
-    let gliding = s.doc.glide(std.perf.now_ns(), (glides ?? 1.0).to_f64())
+    let gliding = s.doc.glide(clock(s), (glides ?? 1.0).to_f64())
     let was = held_place(mut s)
     let wide = s.doc.width != room.w
     // Before the pages change: the picture shows them as they were.
@@ -1010,6 +1012,12 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
 /// When more of the answer being written is to appear, in nanoseconds.
 pub fn words_due(s: State) -> Option<u64> { if s.flow.behind() { .Some(s.pace.due) } else { .None } }
 
+/// `std.perf.now_ns` answers zero in a browser: the frame's time stands for it there.
+priv fn clock(s: State) -> u64 {
+    let now = std.perf.now_ns()
+    if now > 0u64 { now } else { s.frame_ns }
+}
+
 /// Shows more of the answer being written. Says whether there was something to do.
 priv fn flow_on(mut s: State, t: cn.app.state.Talk) -> bool {
     if !s.flow.behind() { return false }
@@ -1017,7 +1025,8 @@ priv fn flow_on(mut s: State, t: cn.app.state.Talk) -> bool {
     if found is .Some(i) && row_at(t, s.items[i]) is .Some(r) && !t.rows[r].completed {
         let text = source(t.rows[r], s.items[i].show, true)
         let was = s.flow.at
-        let n = s.flow.take(s.items[i].key, text, std.perf.now_ns())
+        let now_ns = clock(s)
+        let n = s.flow.take(s.items[i].key, text, now_ns)
         if n > was { fill(text[0..n], true, true, mut s.items[i], mut s.doc.pages[i]) }
         return n > was
     }
@@ -1075,7 +1084,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
         now[k].due = false
         if kept { s.doc.pages[at].later = 0 }
         let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
-        if live && s.flows && now[k].last && now[k].show is .Words { .. } { text = text[0..s.flow.take(now[k].key, text, std.perf.now_ns())].clone() }
+        if live && s.flows && now[k].last && now[k].show is .Words { .. } { let now_ns = clock(s); text = text[0..s.flow.take(now[k].key, text, now_ns)].clone() }
         if kept { fill(text, open, live, mut now[k], mut s.doc.pages[at]) } else {
             let page = cn.richtext.Page {}
             fill(text, open, live, mut now[k], mut page)
