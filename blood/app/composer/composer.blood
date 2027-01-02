@@ -10,7 +10,7 @@ pub const READY: bool = true
 const RETRY_MS: i64 = 2000
 const MAX_TRIES: u64 = 5
 const SETTLE_MS: i64 = 300
-const MIN_H: f32 = 104.0
+const MIN_H: f32 = 56.0
 
 pub struct State {
     slots: Vec<Slot> = []

@@ -51,11 +51,8 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
                 v.decorative()
             }
         }
-        // The list names the open session; without it, the header does.
-        if docked[0] is .None {
-            v.col("name", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: edges[0], right: edges[1], top: 0.0, bottom: 2.0 } }) { mut v =>
-                v.row("line", ui.Box { h: .Fixed(TITLE_H), justify: .Center }) { mut v => cn.theme.label(mut v, "text", title(a, p), .Small, t.c.text_secondary) }
-            }
+        v.col("name", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: edges[0], right: edges[1], top: 0.0, bottom: 2.0 } }) { mut v =>
+            v.row("line", ui.Box { h: .Fixed(TITLE_H), justify: .Center }) { mut v => cn.theme.label(mut v, "text", title(a, p), .BodyMedium, t.c.text_secondary) }
         }
     }
     line(a, "under-header", mut v)

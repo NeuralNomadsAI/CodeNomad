@@ -172,10 +172,12 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let (model, there) = s.ctl.model_name()
     let level = if s.ctl.snap.current is .Some(now) { variant(now) } else { "" }
     v.row("bar", ui.Box { h: .Fixed(h), align: .Center, style: v.style(ui.Style { bg: .Some(t.c.surface_chrome) }) }) { mut v =>
-        v.grid("choices", ui.Box { h: .Fill }, [.Fr { n: 0.85 }, .Fr { n: 1.35 }, .Fr { n: 0.8 }]) { mut v =>
+        v.grid("choices", ui.Box { h: .Fill }, [.Fr { n: 0.85 }, .Fixed { pt: 1.0 }, .Fr { n: 1.35 }, .Fixed { pt: 1.0 }, .Fr { n: 0.8 }]) { mut v =>
             selector(s, t, "agent", .Agent, "agentSelector.trigger.primary", "agent", or(s.ctl.agent_name(), t.tr("agentSelector.none")), mut v)
+            upright(t, "before-model", mut v)
             let name = if model.is_empty() { t.tr("modelSelector.none").to_owned() } else if there { model } else { t.fill("modelSelector.unavailableModel", [("model", model)]) }
             selector(s, t, "model", .Model, "modelSelector.trigger.primary", "model", name, mut v)
+            upright(t, "before-thinking", mut v)
             selector(s, t, "thinking", .Thinking, "thinkingSelector.label", "variant", or(level, t.tr("thinkingSelector.variant.default")), mut v)
         }
         if dictates(cx) {
@@ -190,7 +192,11 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         upright(t, "before-more", mut v)
         plain(t, "more", t.tr("messageItem.actions.more"), .MoreHorizontal, .None, false, .Nothing, mut v)
         upright(t, "before-stop", mut v)
-        square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !running(p), .Stop, mut v)
+        // Mixed here: `ui` blends in linear light, which washes a translucent red out.
+        let shown: f32 = if running(p) { 1.0 } else { STOP_OFF }
+        let red = ui.Color.from_rgb(STOP_RED, 1.0)
+        let ink = ui.Color.from_rgb(if t.dark { 0x000000 } else { 0xffffff }, 1.0)
+        square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, ui.Color.over_srgb(t.c.surface_chrome, red, 0.85 * shown), ui.Color.over_srgb(t.c.surface_chrome, red, 0.9 * shown), ui.Color.over_srgb(t.c.surface_chrome, ink, shown), !running(p), .Stop, mut v)
         upright(t, "before-send", mut v)
         square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !(s.ear.busy() || s.can_send(cx, p)), .Send { other: false }, mut v)
     }
@@ -252,13 +258,15 @@ priv fn plain(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, ink:
     }
 }
 
-/// Stop, red at all times, fades less than the others when nothing runs.
+/// Stop is the same red in every palette, at all times, and fades less than the others when nothing runs.
+const STOP_RED: u32 = 0xef4444
 const STOP_OFF: f32 = 0.6
 
 /// A filled button as high as the bar.
 priv fn square(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, fill: ui.Color, hover: ui.Color, ink: ui.Color, off: bool, move msg: Msg, mut v: ui.View<Msg>) {
     let side = t.target(cn.theme.CONTROL_H)
-    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if off { fill } else { hover }), opacity: if off { if key == "stop" { STOP_OFF } else { cn.theme.DISABLED_OPACITY } } else { 1.0 } })
+    // Stop comes with its faded colours already mixed.
+    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if off { fill } else { hover }), opacity: if off && key != "stop" { cn.theme.DISABLED_OPACITY } else { 1.0 } })
     v.stack(key, ui.Box { w: .Fixed(side), h: .Fill, style: st }) { mut v =>
         if off { v.describe(ui.DISABLED, "") } else { v.on_click(move msg) }
         v.describe_label(name)
