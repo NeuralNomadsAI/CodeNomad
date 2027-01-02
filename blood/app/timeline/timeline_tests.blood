@@ -413,11 +413,12 @@ test "choosing a search scope leaves the keyboard in the field" {
     let r = loaded(users(3))
     say(mut r, .Open)
     say(mut r, .Query { text: "needle" })
-    r.click(cn.app.testing.popup(0, "timeline").child("search").child("scope").child("where").index(1))
-    assert r.tab().timeline.search.everywhere
-    answer(mut r, 0, 2, .None)
-    r.key(.Enter, ui.Mods {})
-    assert r.tab().timeline.search.selected == .Some(0)
+    let panel = cn.app.testing.popup(0, "timeline").child("search")
+    // A pointer press, which moves the keyboard to what it presses, as `click` does not.
+    let at = r.scene.rect_of(panel.child("scope").child("where").index(1)) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    r.input(.Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    r.input(.Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert r.tab().timeline.search.everywhere && r.scene.focused() == panel.child("top").child("query")
 }
 
 test "the pointer previews a mark it is over, and a press makes it current" {

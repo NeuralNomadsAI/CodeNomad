@@ -54,9 +54,9 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
         }
         v.row("scope", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             cn.theme.segmented(mut v, t, "where", t.tr("history.scope"), [t.tr("history.session").to_owned(), t.tr("history.workspace").to_owned()], if s.everywhere { 1 } else { 0 }, { i => send(.Scope { everywhere: i == 1 }) })
-            v.spacer("gap", .Fill, .Fixed(1.0))
-            cn.theme.checkbox(mut v, t, "technical", t.tr("history.technical"), s.technical, cn.theme.ChoiceLook {}, send(.Technical { on: !s.technical }))
         }
+        // On its own line: beside the two scopes it does not fit.
+        cn.theme.checkbox(mut v, t, "technical", t.tr("history.technical"), s.technical, cn.theme.ChoiceLook {}, send(.Technical { on: !s.technical }))
         let listed: u64 = 0
         for i in 0..s.found.hits.len() { if s.offered(p, i) { listed += 1 } }
         let line = status(s, listed, cx)

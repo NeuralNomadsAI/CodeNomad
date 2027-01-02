@@ -218,9 +218,13 @@ pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: 
             s.reset()
             fx.after(DEBOUNCE_MS, .Search { msg: .Run { seq: s.seq } })
         }
-        .Scope { everywhere } => if s.everywhere != everywhere {
-            s.everywhere = everywhere
-            start(mut s, p, mut fx)
+        .Scope { everywhere } => {
+            // The press moved the keyboard to the segment.
+            fx.focus(field_id())
+            if s.everywhere != everywhere {
+                s.everywhere = everywhere
+                start(mut s, p, mut fx)
+            }
         }
         .Technical { on } => {
             s.technical = on
