@@ -20,6 +20,9 @@ pub struct Data {
     recent_set: Set<str> = Set.new<str>()
     /// The whole project's requests are about to be read.
     scan_due: bool = false
+    /// The read of every checkout's requests under way, and whether another was wanted during it.
+    scanning: bool = false
+    scan_again: bool = false
     /// OpenCode was lost: what it said meanwhile is unknown.
     lost: bool = false
     /// The server has followed OpenCode at least once.
@@ -87,7 +90,8 @@ pub enum Msg {
     /// The request was answered from here.
     Answered { id: str }
     NotAsked { session: str }
-    AllAsks { asks: Asks, open: str, complete: bool }
+    /// `.None` when the read failed or the server can't say.
+    AllAsks { found: Option<(Asks, bool)>, open: str }
     Sessions { read: u64, rows: Vec<Session> }
     Folders { read: u64, folders: Vec<str> }
     AllSessions { read: u64 }
@@ -273,7 +277,11 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             if d.pending.again.contains(session) { d.pending.again.retain { s => s != session }; d.ask(session, mut fx) }
             else if session == d.talk.session { fx.after(again_ms(5), .AskDue { session }) }
         }
-        .AllAsks { asks, open, complete } => d.pending.take_all(asks, open, complete)
+        .AllAsks { found, open } => {
+            d.scanning = false
+            if found is .Some((asks, complete)) { d.pending.take_all(asks, open, complete) }
+            if d.scan_again { d.scan(path, mut fx) }
+        }
         .Sessions { read, rows } => if read == d.sessions.read { d.sessions.take_page(rows) }
         .Folders { read, folders } => if read == d.sessions.read {
             // Their requests are read once for each reading, and again only when the checkouts changed.
@@ -510,8 +518,12 @@ fn Data.ask(mut d: Data, session: str, mut fx: cn.app.Fx<Msg, Job>) {
     fx.run(.Asks { session: session.clone() })
 }
 
+/// One at a time: a second over the same checkouts would only wait behind the first.
 fn Data.scan(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
     d.scan_due = false
+    d.scan_again = d.scanning
+    if d.scanning { return }
+    d.scanning = true
     let folders: Vec<str> = if d.sessions.folders.is_empty() { [path.clone()] } else { d.sessions.folders.clone() }
     fx.run(.AllAsks { open: d.talk.session.clone(), folders })
 }
@@ -633,7 +645,10 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             .Ok(asks) => tell(.Asked { asks })
             .Err(_) => tell(.NotAsked { session })
         }
-        .AllAsks { open, folders } => if move (try read_all_asks(b, folders)) is .Ok(.Some((asks, complete))) { tell(.AllAsks { asks, open, complete }) }
+        .AllAsks { open, folders } => match move (try read_all_asks(b, folders)) {
+            .Ok(found) => tell(.AllAsks { found, open })
+            .Err(_) => tell(.AllAsks { found: .None, open })
+        }
         .Sessions { read, path, from } => match move read_sessions(b, path, read, from, tell) {
             .Some(stopped) => tell(.NoSessions { read, stopped })
             .None => tell(.AllSessions { read })
