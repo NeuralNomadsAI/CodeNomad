@@ -60,8 +60,7 @@ fn to_set_up(problem: str) -> bool { problem == "voice.command.off" || problem =
 
 /// Opens the Voice page of Settings.
 fn set_up(mut fx: cn.app.Fx<Msg, Job>) {
-    fx.act(.Tell { msg: .Settings { msg: .Select { section: .Voice } } })
-    fx.act(.TogglePreferences)
+    fx.act(.ShowSettings { section: .Voice })
     // It may be set up when the user comes back.
     fx.after(5000, .Ear { msg: .Recheck })
 }

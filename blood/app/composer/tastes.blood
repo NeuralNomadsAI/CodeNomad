@@ -6,9 +6,9 @@ const MAX_RECENTS: u64 = 5
 
 /// Each model by its `provider/model`.
 pub struct Tastes {
-    favorites: Vec<str> = []
+    pub favorites: Vec<str> = []
     /// Newest first.
-    recents: Vec<str> = []
+    pub recents: Vec<str> = []
     hidden: Vec<str> = []
     /// Only the favorites are listed.
     only: bool = false

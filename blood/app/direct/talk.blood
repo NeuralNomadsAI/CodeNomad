@@ -214,7 +214,8 @@ priv fn listen(id: u64, b: cn.client.Backend, tell: |move TalkMsg| -> ()) needs 
         return
     }
     let own = base is .Some(dir) && cn.app.settings.speech.reads_with_system(dir)
-    let reads = cn.app.settings.speech.voice_of(caps, .Buffered, .Wav, own, false) == .Some(.Server)
+    let (mode, format) = cn.app.settings.speech.playback_settings(cn.app.settings.speech.read_doc(b, .Server) ?? .Null)
+    let reads = cn.app.settings.speech.voice_of(caps, mode, format, own, false) == .Some(.Server)
     tell(.Ready { id, reads })
     let d = cn.app.speech.Detector {}
     let heard = cn.app.speech.Mic.listen({ pcm =>

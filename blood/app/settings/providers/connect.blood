@@ -53,6 +53,9 @@ pub struct Flow {
     pub waiting: str = ""
     pub problem: Option<Problem> = .None
     pub copied: bool = false
+    /// The sign-in page could not be opened, and the field whose link could not.
+    pub blocked: bool = false
+    pub broken: Option<u64> = .None
     /// The operation awaited.
     pub seq: u64 = 0
 }
@@ -79,6 +82,8 @@ pub enum Step {
     Choose { field: u64, value: str }
     Toggle { field: u64, value: str }
     Link { field: u64 }
+    /// Whether the system opened the sign-in page, or the link of `link`.
+    Visited { link: Option<u64>, ok: bool }
     Submit
     Begun { seq: u64, site: Site, outcome: Begun }
     Code { value: str }
@@ -181,6 +186,8 @@ pub fn Flow.choose(mut f: Flow, method: u64, m: cn.client.settings.provider_auth
     f.waiting = ""
     f.problem = .None
     f.copied = false
+    f.blocked = false
+    f.broken = .None
 }
 
 /// Asks the server to drop the attempt, if one runs.
@@ -195,6 +202,15 @@ pub fn cancel(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 pub fn close(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     cancel(mut s, mut fx)
     s.flow = .None
+}
+
+/// Opens a sign-in page or a field's link, and hears whether the system did.
+priv fn visit(url: str, link: Option<u64>, mut fx: cn.app.Fx<Msg, Job>) {
+    fx.act(.VisitThen {
+        url: url.clone()
+        done: .Settings { msg: .Page { msg: .Providers { msg: .Flow { step: .Visited { link, ok: true } } } } }
+        lost: .Settings { msg: .Page { msg: .Providers { msg: .Flow { step: .Visited { link, ok: false } } } } }
+    })
 }
 
 priv fn fresh(mut s: State) -> u64 {
@@ -222,7 +238,7 @@ pub fn step(mut s: State, move msg: Step, mut fx: cn.app.Fx<Msg, Job>) {
                     flow.attempt = .Some(attempt)
                     flow.stage = if code { .Code } else { .Waiting }
                     s.flow = .Some(flow)
-                    if cn.client.settings.provider_auth.is_http_url(url) { fx.act(.OpenUrl { url }) }
+                    if cn.client.settings.provider_auth.is_http_url(url) { visit(url, .None, mut fx) }
                     if !code { fx.after(0, .Flow { step: .Poll { seq } }) }
                 }
                 .Failed(problem) => {
@@ -300,6 +316,7 @@ pub fn step(mut s: State, move msg: Step, mut fx: cn.app.Fx<Msg, Job>) {
             flow.waiting = ""
             flow.problem = .None
             flow.copied = false
+            flow.blocked = false
             flow.seq = seq
             s.flow = .Some(flow)
         }
@@ -345,9 +362,13 @@ priv fn edit(mut s: State, move msg: Step, mut fx: cn.app.Fx<Msg, Job>) {
             flow.answers.insert(fields[field].key.clone(), list(next))
         }
         .Link { field } => if fields_of(methods[flow.method]) is .Some(fields) && field < fields.len() && fields[field].kind is .External { url } {
-            fx.act(.OpenUrl { url: url.clone() })
+            visit(url.clone(), .Some(field), mut fx)
         }
-        .Open => if flow.attempt is .Some(a) && cn.client.settings.provider_auth.is_http_url(a.url) { fx.act(.OpenUrl { url: a.url.clone() }) }
+        .Open => if flow.attempt is .Some(a) && cn.client.settings.provider_auth.is_http_url(a.url) { visit(a.url.clone(), .None, mut fx) }
+        .Visited { link, ok } => match link {
+            .Some(field) => flow.broken = if ok { .None } else { .Some(field) }
+            .None => flow.blocked = !ok
+        }
         .Copy => if flow.attempt is .Some(a) {
             fx.act(.CopyText { text: a.url.clone() })
             flow.copied = true
@@ -428,6 +449,8 @@ priv fn input(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, hint:
 }
 
 priv fn field(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, f: cn.client.settings.provider_auth.FormField, flow: Flow, enabled: bool) {
+    // A link which is not a web address is not offered.
+    if f.kind is .External { url } && !cn.client.settings.provider_auth.is_http_url(url) { return }
     v.col_at("field", i, ui.Box { gap: 4.0 }) { mut v =>
         let text: str = flow.texts.get_cloned(f.key) ?? ""
         let look = cn.theme.ChoiceLook { disabled: !enabled }
@@ -435,10 +458,11 @@ priv fn field(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, f: cn.client.setti
             .Text { placeholder, format, options, custom, .. } => {
                 if !options.is_empty() {
                     cn.app.settings.note(mut v, t, "title", f.title.clone())
+                    let names = numbered([o.label.clone() for o in options], ["" for _ in options])
                     for j in 0..options.len() {
                         let on = text == options[j].value
                         v.col_at("option", j, ui.Box {}) { mut v =>
-                            cn.theme.radio(mut v, t, "choice", options[j].label, on, look, .Flow { step: .Choose { field: i, value: options[j].value.clone() } })
+                            cn.theme.radio(mut v, t, "choice", names[j], on, look, .Flow { step: .Choose { field: i, value: options[j].value.clone() } })
                         }
                     }
                 }
@@ -463,7 +487,10 @@ priv fn field(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, f: cn.client.setti
                 }
                 if custom { input(mut v, t, "custom", f.title, "", text, false, enabled, { move value => .Flow { step: .Text { field: i, value } } }) }
             }
-            .External { .. } => cn.app.settings.button(mut v, t, "link", f.title.clone(), .Plain, enabled, .Flow { step: .Link { field: i } })
+            .External { .. } => {
+                cn.app.settings.button(mut v, t, "link", f.title.clone(), .Plain, enabled, .Flow { step: .Link { field: i } })
+                if flow.broken == .Some(i) { cn.app.settings.problem(mut v, t, "broken", t.tr("toastHistory.openLinkError")) }
+            }
         }
         if f.description is .Some(d) { cn.app.settings.note(mut v, t, "description", d.clone()) }
     }
@@ -474,14 +501,17 @@ pub fn view(flow: Flow, provider: cn.client.settings.provider_auth.ListedProvide
     let t: view cn.theme.Theme = cx.theme
     let title: str = t.tr("settings.providers.auth.title").to_owned().replace("{provider}", provider.name)
     cn.app.settings.card(mut v, t, "connect", title) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Flow { step: .Close })
         if flow.problem is .Some(p) { cn.app.settings.problem(mut v, t, "problem", p.text(t)) }
         let open = flow.stage == .Prompts
         if provider.methods.len() > 1 {
             cn.app.settings.note(mut v, t, "method-title", t.tr("settings.providers.method.title").to_owned())
+            let names = numbered(
+                [m.display_label(t.tr("settings.providers.method.api").to_owned(), t.tr("settings.providers.method.oauth").to_owned()) for m in provider.methods],
+                ["" for _ in provider.methods])
             for i in 0..provider.methods.len() {
-                let name: str = provider.methods[i].display_label(t.tr("settings.providers.method.api").to_owned(), t.tr("settings.providers.method.oauth").to_owned())
                 v.col_at("method", i, ui.Box {}) { mut v =>
-                    cn.theme.radio(mut v, t, "choice", name, i == flow.method, cn.theme.ChoiceLook { disabled: !open }, .Flow { step: .Method { index: i } })
+                    cn.theme.radio(mut v, t, "choice", names[i], i == flow.method, cn.theme.ChoiceLook { disabled: !open }, .Flow { step: .Method { index: i } })
                 }
             }
         }
@@ -530,6 +560,7 @@ pub fn view(flow: Flow, provider: cn.client.settings.provider_auth.ListedProvide
                 let copy = if flow.copied { "settings.providers.oauth.linkCopied" } else { "settings.providers.oauth.copyLink" }
                 cn.app.settings.button(mut v, t, "copy", t.tr(copy).to_owned(), .Plain, true, .Flow { step: .Copy })
             }
+            if flow.blocked { cn.app.settings.problem(mut v, t, "blocked", t.tr("settings.providers.oauth.popupBlocked")) }
         }
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             cn.app.settings.button(mut v, t, "close", t.tr("settings.providers.actions.close").to_owned(), .Plain, true, .Flow { step: .Close })

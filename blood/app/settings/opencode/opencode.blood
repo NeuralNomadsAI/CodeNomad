@@ -63,7 +63,10 @@ pub struct State {
     pub details: bool = false
     pub troubleshooting: bool = false
     pub confirm_legacy: bool = false
-    pub log_level_failed: bool = false
+    /// The level which could not be saved.
+    pub log_level_failed: Option<str> = .None
+    /// A preference document could not be read: its values are unknown, so nothing is written over them.
+    pub read_failed: bool = false
     pub login: Option<cn.client.settings.opencode_actions.LoginStartState> = .None
     pub login_busy: bool = false
     pub login_error: Option<str> = .None
@@ -75,8 +78,14 @@ pub struct State {
 }
 
 pub enum Msg {
-    Read { reply: Option<Reply>, recheck: bool }
-    Server { level: str, login: Option<cn.client.settings.opencode_actions.LoginStartState>, chosen: str, saved: Vec<Binary> }
+    Read { reply: Option<Reply>, said: bool }
+    /// The server document's log level and executable, the saved paths, and the login start; each none when unread.
+    Server { config: Option<(str, str)>, saved: Option<Vec<Binary>>, login: Option<cn.client.settings.opencode_actions.LoginStartState> }
+    /// Reads them again.
+    Retry
+    /// Writes the refused executable again.
+    Resend
+    Versioned { path: str, version: Option<str> }
     Custom { value: str }
     Add
     Select { path: str }
@@ -102,9 +111,10 @@ pub enum Msg {
 }
 
 pub enum Job {
-    Read { recheck: bool }
+    Read { recheck: bool, said: bool }
     Server
-    Install { legacy: Option<cn.client.settings.opencode_status.LegacyReplacement> }
+    Version { path: str }
+    Install { offer: Offer }
     Service { action: Action }
     Level { level: str }
     Login { on: bool }
@@ -114,50 +124,92 @@ pub enum Job {
 
 pub fn State.busy(s: State) -> bool { s.installing || s.action is .Some(_) }
 
-/// Whether an install or an update is on offer.
-pub fn offered(status: cn.client.settings.opencode_status.OpenCodeStatus) -> bool {
-    status.can_upgrade && (status.update_available || status.state == .Missing || status.state == .UpdateRequired
-        || status.needs_shared_installation || status.foreign_installation || status.legacy_replacement is .Some(_))
+/// An installation on offer. It goes only while the host still makes the same one.
+@derive(Eq)
+pub struct Offer {
+    pub binary: str
+    pub current: Option<str>
+    pub latest: Option<str>
+    pub shared: bool
+    pub foreign: bool
+    pub legacy: Option<cn.client.settings.opencode_status.LegacyReplacement>
 }
 
-priv fn check(mut s: State, recheck: bool, mut fx: cn.app.Fx<Msg, Job>) {
+
+pub fn offer(status: cn.client.settings.opencode_status.OpenCodeStatus) -> Option<Offer> {
+    if !status.can_upgrade { return .None }
+    let .Some(binary) = status.binary_path else { return .None }
+    .Some(Offer {
+        binary: binary.clone(), current: status.current.clone(), latest: status.latest.clone()
+        shared: status.needs_shared_installation, foreign: status.foreign_installation, legacy: status.legacy_replacement.clone()
+    })
+}
+
+priv fn check(mut s: State, recheck: bool, said: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if s.checking { return }
     s.checking = true
     s.feedback = .None
-    fx.run(.Read { recheck })
+    fx.run(.Read { recheck, said })
 }
 
 priv fn keep(mut s: State, move reply: Reply) {
     let Reply { status, extras } = move reply
+    // A release lookup which fails says nothing of the update already offered: its button stays.
+    if status.check_failed && s.status is .Some(old) && old.can_upgrade && old.binary_path == status.binary_path && old.current == status.current {
+        status.can_upgrade = true
+        status.latest = old.latest.clone()
+        status.legacy_replacement = old.legacy_replacement.clone()
+        status.needs_shared_installation = old.needs_shared_installation
+        status.foreign_installation = old.foreign_installation
+    }
     s.status = .Some(status)
     s.extras = extras
     s.failed = false
 }
 
-priv fn install(mut s: State, move legacy: Option<cn.client.settings.opencode_status.LegacyReplacement>, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn install(mut s: State, move asked: Offer, mut fx: cn.app.Fx<Msg, Job>) {
     s.installing = true
     s.error = .None
     s.feedback = .None
-    fx.run(.Install { legacy })
+    fx.run(.Install { offer: asked })
 }
 
 pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Read { reply, recheck } => {
+        .Read { reply, said } => {
             s.checking = false
             match move reply {
                 .Some(found) => {
+                    let clean = said && !found.status.check_failed && found.extras.host != "error" && found.extras.service != "error"
                     keep(mut s, move found)
-                    if recheck { s.feedback = .Some("settings.opencode.setup.checked") }
+                    if clean { s.feedback = .Some("settings.opencode.setup.checked") }
                 }
                 .None => s.failed = true
             }
         }
-        .Server { level, login, chosen, saved } => {
-            s.level = level
-            s.login = login
-            s.executable.chosen = chosen
-            s.executable.saved = saved
+        .Server { config, saved, login } => {
+            s.read_failed = config is .None || saved is .None
+            if move config is .Some(found) {
+                s.level = found.0.clone()
+                s.executable.chosen = found.1.clone()
+            }
+            if move saved is .Some(found) { s.executable.saved = found }
+            if login is .Some(_) {
+                s.login = login
+                s.login_error = .None
+            } else {
+                s.login_error = .Some("settings.loginStart.error.read")
+            }
+            probe(mut s, mut fx)
+        }
+        .Retry => fx.run(.Server)
+        .Resend => if std.mem.replace(mut s.executable.sent, .None) is .Some(sent) {
+            change(mut s, sent.0, copies(sent.1), false, mut fx)
+        }
+        .Versioned { path, version } => {
+            s.executable.probing = false
+            if move version is .Some(found) { s.executable.versions.insert(path, found) }
+            probe(mut s, mut fx)
         }
         .Custom { value } => s.executable.custom = value
         .Add => add(mut s, mut fx)
@@ -171,32 +223,31 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
                     s.executable.saved = saved
                     s.executable.custom = ""
                     // The server answers for the new executable.
-                    check(mut s, true, mut fx)
+                    check(mut s, true, false, mut fx)
+                    probe(mut s, mut fx)
                 }
                 .Err(why) => s.executable.error = why
             }
         }
         .Check => if !s.busy() {
             s.error = .None
-            check(mut s, true, mut fx)
+            check(mut s, true, true, mut fx)
         }
-        .Install => if !s.busy() && !s.checking && s.status is .Some(status) && offered(status) {
+        .Install => if !s.busy() && !s.checking && s.status is .Some(status) && offer(status) is .Some(found) {
             // Removing an old installation is asked first.
-            if status.legacy_replacement is .Some(_) { s.confirm_legacy = true } else { install(mut s, .None, mut fx) }
+            if found.legacy is .Some(_) { s.confirm_legacy = true } else { install(mut s, move found, mut fx) }
         }
         .ConfirmInstall { accept } => {
             let asked = s.confirm_legacy
             s.confirm_legacy = false
-            if accept && asked && !s.busy() && s.status is .Some(status) && status.legacy_replacement is .Some(legacy) {
-                install(mut s, .Some(cn.client.settings.opencode_status.LegacyReplacement {
-                    path: legacy.path.clone(), version: legacy.version.clone(),
-                }), mut fx)
+            if accept && asked && !s.busy() && s.status is .Some(status) && offer(status) is .Some(found) && found.legacy is .Some(_) {
+                install(mut s, move found, mut fx)
             }
         }
         .Installed { error } => {
             s.installing = false
             s.error = error
-            check(mut s, false, mut fx)
+            check(mut s, true, false, mut fx)
         }
         .Service { action } => if !s.busy() && !s.failed {
             s.action = .Some(action)
@@ -208,29 +259,27 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
             s.action = .None
             match move reply {
                 .Some(found) => {
+                    let reloaded = action == .Reload && found.status.state == .Connected
                     keep(mut s, move found)
-                    if action == .Reload { s.feedback = .Some("settings.opencode.setup.reloaded") }
+                    if reloaded { s.feedback = .Some("settings.opencode.setup.reloaded") }
                 }
                 .None => {
                     s.error = .Some("settings.opencode.setup.actionFailed")
-                    check(mut s, false, mut fx)
+                    check(mut s, false, false, mut fx)
                 }
             }
         }
         .Details => s.details = !s.details
         .Troubleshooting => s.troubleshooting = !s.troubleshooting
-        .Levels { at } => fx.popup("levels", .At { id: at })
+        .Levels { at } => if !s.read_failed && !s.level.is_empty() { fx.popup("levels", .At { id: at }) }
         .Level { level } => {
             fx.act(.ClosePopup)
-            if level != s.level {
-                s.log_level_failed = false
+            if level != s.level && !s.read_failed {
+                s.log_level_failed = .None
                 fx.run(.Level { level })
             }
         }
-        .LevelSaved { level, saved } => {
-            s.log_level_failed = !saved
-            if saved { s.level = level }
-        }
+        .LevelSaved { level, saved } => if saved { s.level = level } else { s.log_level_failed = .Some(level) }
         .Login => if !s.login_busy && s.login is .Some(state) && state != .Unavailable {
             s.login_busy = true
             s.login_error = .None
@@ -265,10 +314,15 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
     match e {
         .Online => {
             s.checking = false
-            check(mut s, false, mut fx)
+            check(mut s, false, false, mut fx)
             fx.run(.Server)
         }
         .Offline => s.checking = false
+        // Another client changed a preference.
+        .Server { topic, data, .. } => if (topic == "storage.configChanged" && cn.client.is_at(data, "owner", "server"))
+            || (topic == "storage.stateChanged" && cn.client.is_at(data, "owner", "ui")) {
+            fx.run(.Server)
+        }
         _ => ()
     }
 }
@@ -305,11 +359,17 @@ priv fn filled(t: cn.theme.Theme, key: str, slot: str, value: str) -> str { t.tr
 
 priv fn setup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     cn.app.settings.card(mut v, t, "setup", t.tr("settings.opencode.update.title")) { mut v =>
+        // Between an update and the restart, the state speaks of the old running service.
+        let restarting = !s.failed && s.extras.host == "ready" && s.extras.service == "restart_required"
+        if s.status is .Some(status) && !restarting {
+            cn.app.settings.line(mut v, t, "state", t.tr(if s.failed { "settings.opencode.setup.disconnected" } else { state_key(status.state) }))
+        }
         if s.failed { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.opencode.setup.serviceError")) }
         if s.error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
         let idle = !s.busy() && !s.checking
+        // Without the registry there is one thing to say, and one to do: try again.
+        let unchecked = !s.failed && s.status is .Some(found) && found.check_failed
         if s.status is .Some(status) {
-            if !s.failed { cn.app.settings.line(mut v, t, "state", t.tr(state_key(status.state))) }
             row(mut v, t, "settings.opencode.update.installed", if status.current is .Some(c) { .Some(c.clone()) } else { .None })
             if status.running is .None || status.running != status.current {
                 row(mut v, t, "settings.opencode.setup.daemon", if status.running is .Some(r) { .Some(r.clone()) } else { .None })
@@ -343,7 +403,7 @@ priv fn setup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         }
         if s.status is .Some(status) && !s.failed {
             v.row("primary", ui.Box { gap: 8.0 }) { mut v =>
-                if offered(status) {
+                if offer(status) is .Some(_) {
                     let label: str = if status.legacy_replacement is .Some(legacy) {
                         filled(t, "settings.opencode.setup.legacy.action", "{version}", legacy.version)
                     } else if status.foreign_installation {
@@ -376,12 +436,12 @@ priv fn setup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             }
         }
         v.row("check", ui.Box { gap: 8.0 }) { mut v =>
-            let again = if s.failed { "sessionList.loadError.retry" } else { "settings.opencode.setup.check" }
+            let again = if unchecked { "sessionList.loadError.retry" } else { "settings.opencode.setup.check" }
             cn.app.settings.button(mut v, t, "check", t.tr(again), .Plain, idle, .Check)
-            cn.app.settings.button(mut v, t, "details", t.tr("settings.opencode.setup.diagnostics"), .Plain, true, .Details)
-            cn.app.settings.button(mut v, t, "troubleshooting", t.tr("settings.opencode.setup.troubleshooting"), .Plain, true, .Troubleshooting)
         }
-        if s.details && s.status is .Some(status) {
+        let .Some(status) = s.status else { return }
+        cn.theme.disclosure(mut v, t, "details", t.tr("settings.opencode.setup.diagnostics"), s.details, .Details, { mut _v => () })
+        if s.details {
             row(mut v, t, "settings.opencode.setup.minimum", if status.minimum is .Some(m) { .Some(m.clone()) } else { .None })
             if status.recommended != status.minimum {
                 row(mut v, t, "settings.opencode.setup.recommended", if status.recommended is .Some(r) { .Some(r.clone()) } else { .None })
@@ -391,7 +451,8 @@ priv fn setup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
                 cn.app.settings.problem(mut v, t, "incompatible", t.tr("settings.opencode.setup.$reason"))
             }
         }
-        if s.troubleshooting && s.status is .Some(_) {
+        cn.theme.disclosure(mut v, t, "troubleshooting", t.tr("settings.opencode.setup.troubleshooting"), s.troubleshooting, .Troubleshooting, { mut _v => () })
+        if s.troubleshooting {
             v.row("service", ui.Box { gap: 8.0 }) { mut v =>
                 let ready = !s.failed && !s.busy()
                 cn.app.settings.button(mut v, t, "restart", t.tr("settings.opencode.setup.restartTroubleshooting"), .Plain,
@@ -414,21 +475,28 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         cn.app.settings.setting(mut v, t, "level", t.tr("settings.opencode.logLevel.title")) { mut v =>
             let at = v.scope_id().child("choice")
             let shown: str = if s.level.is_empty() { "-" } else { t.tr(level_key(s.level)).to_owned() }
-            cn.app.settings.picker(mut v, t, "choice", t.tr("settings.opencode.logLevel.title"), shown, .Levels { at })
+            cn.app.settings.picker_when(mut v, t, "choice", t.tr("settings.opencode.logLevel.title"), shown, !s.read_failed && !s.level.is_empty(), .Levels { at })
         }
-        if s.log_level_failed { cn.app.settings.problem(mut v, t, "level-failed", t.tr("settings.preferenceSaveFailed")) }
+        if s.log_level_failed is .Some(level) {
+            cn.app.settings.problem(mut v, t, "level-failed", t.tr("settings.preferenceSaveFailed"))
+            cn.app.settings.button(mut v, t, "level-retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Level { level: level.clone() })
+        } else if s.read_failed {
+            cn.app.settings.problem(mut v, t, "level-failed", t.tr("rune.connect_error"))
+            cn.app.settings.button(mut v, t, "level-retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Retry)
+        }
         v.row("logs-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             cn.app.settings.button(mut v, t, "logs", t.tr("settings.opencode.logs.open"), .Plain, true, .Logs)
             cn.app.settings.about(mut v, t, t.tr("settings.opencode.logs.info"), Option<Msg>.None)
         }
     }
-    if s.login is .Some(state) {
-        cn.app.settings.card(mut v, t, "login", "") { mut v =>
-            let why: view str = if state == .Unavailable { "" } else { t.tr("settings.loginStart.info") }
-            cn.app.settings.explained_switch(mut v, t, "start", t.tr("settings.loginStart.title"), why, state == .On, state != .Unavailable && !s.login_busy, .Login)
-            if state == .Unavailable { cn.app.settings.note(mut v, t, "info", t.tr("settings.loginStart.unavailable")) }
-            if s.login_error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
-        }
+    cn.app.settings.card(mut v, t, "login", "") { mut v =>
+        let unread = s.login_error == .Some("settings.loginStart.error.read")
+        let known = s.login is .Some(state) && state != .Unavailable
+        cn.app.settings.explained_switch(mut v, t, "start", t.tr("settings.loginStart.title"), t.tr("settings.loginStart.info"),
+            s.login == .Some(.On), known && !unread && !s.login_busy, .Login)
+        if s.login == .Some(.Unavailable) { cn.app.settings.note(mut v, t, "info", t.tr("settings.loginStart.unavailable")) }
+        if s.login_error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
+        if unread { cn.app.settings.button(mut v, t, "retry", t.tr("settings.loginStart.retry"), .Plain, true, .Retry) }
     }
 }
 
@@ -497,23 +565,48 @@ priv fn serve(b: cn.client.Backend, action: Action) -> Option<Reply> needs { cn.
     if data is .Some(found) { reply_of(found) } else { .None }
 }
 
+priv fn login_now(b: cn.client.Backend) -> Option<cn.client.settings.opencode_actions.LoginStartState> needs { cn.client.Api } {
+    let state: Option<cn.client.settings.opencode_actions.LoginStartState> = try cn.client.settings.opencode_actions.login_start(b)
+    state
+}
+
+/// The server document's log level, `DEBUG` when it names none of them, and its executable.
+priv fn server_config(doc: std.json.Value) -> (str, str) {
+    let level = cn.client.str_at(doc, "logLevel") ?? ""
+    let known = if level == "DEBUG" || level == "INFO" || level == "WARN" || level == "ERROR" { level.to_owned() } else { LEVELS[0].clone() }
+    let chosen = cn.client.str_at(doc, "opencodeBinary") ?? ""
+    (known, normalized(chosen.to_owned()))
+}
+
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
     match move job {
-        .Read { recheck } => tell(.Read { reply: read(b, recheck), recheck })
+        .Read { recheck, said } => tell(.Read { reply: read(b, recheck), said })
         .Server => {
             let doc: Option<std.json.Value> = try cn.client.settings.Owner.Server.read(b)
-            let level: str = if doc is .Some(d) && cn.client.str_at(d, "logLevel") is .Some(l) { l.to_owned() } else { "" }
-            let login: Option<cn.client.settings.opencode_actions.LoginStartState> = try cn.client.settings.opencode_actions.login_start(b)
-            let chosen = normalized(if doc is .Some(d) && cn.client.str_at(d, "opencodeBinary") is .Some(p) { p.to_owned() } else { "" })
             let state: Option<std.json.Value> = try cn.client.settings.Owner.State.read(b)
-            let saved = if state is .Some(d) { saved_binaries(d) } else { Vec.new<Binary>() }
-            tell(.Server { level, login, chosen, saved })
+            let config: Option<(str, str)> = if doc is .Some(d) { .Some(server_config(d)) } else { .None }
+            let saved: Option<Vec<Binary>> = if state is .Some(d) { .Some(saved_binaries(d)) } else { .None }
+            tell(.Server { config, saved, login: login_now(b) })
         }
-        .Install { legacy } => try {
-            cn.client.settings.opencode_actions.install(b, legacy)?
-            tell(.Installed { error: .None })
-        } catch {
-            e => tell(.Installed { error: .Some(e.message.clone()) })
+        .Version { path } => {
+            let checked: Option<cn.client.settings.opencode_actions.BinaryValidation> =
+                try { .Some(cn.client.settings.opencode_actions.validate_binary(b, path)?) } catch { _ => .None }
+            let version: Option<str> = if checked is .Some(found) && found.valid && found.version is .Some(v) { .Some(v.clone()) } else { .None }
+            tell(.Versioned { path: path.clone(), version })
+        }
+        .Install { offer: asked } => {
+            // The offer is read again: it may have changed since it was drawn.
+            let same = if read(b, false) is .Some(reply) && offer(reply.status) is .Some(made) { made == asked } else { false }
+            if !same {
+                tell(.Installed { error: .Some("settings.opencode.setup.actionFailed") })
+                return
+            }
+            try {
+                cn.client.settings.opencode_actions.install(b, asked.legacy.clone())?
+                tell(.Installed { error: .None })
+            } catch {
+                e => tell(.Installed { error: .Some(e.message.clone()) })
+            }
         }
         .Service { action } => tell(.Served { action, reply: serve(b, action) })
         .Level { level } => {
@@ -526,9 +619,10 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let state = cn.client.settings.opencode_actions.set_login_start(b, on)?
             tell(.LoginSaved { state: .Some(state), error: .None })
         } catch {
+            // The switch shows what the host has now.
             cn.client.settings.opencode_actions.LoginStartError.UnsupportedBinary =>
-                tell(.LoginSaved { state: .None, error: .Some("settings.loginStart.error.unsupported-binary") })
-            _ => tell(.LoginSaved { state: .None, error: .Some("settings.loginStart.error.failed") })
+                tell(.LoginSaved { state: login_now(b), error: .Some("settings.loginStart.error.unsupported-binary") })
+            _ => tell(.LoginSaved { state: login_now(b), error: .Some("settings.loginStart.error.failed") })
         }
         .Executable { path, saved, check: asked } => tell(.Chosen { path: path.clone(), result: apply(b, path, move saved, asked) })
         .Logs => {

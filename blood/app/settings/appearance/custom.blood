@@ -25,9 +25,11 @@ priv fn mode_name(dark: bool) -> str { if dark { "dark" } else { "light" } }
 /// What the appearance has selected: a saved preset's id, `custom`, or a built-in palette.
 pub struct Selection { pub id: str, pub preset: Option<str> }
 
-pub fn selection(appearance: std.json.Value, dark: bool) -> Selection {
+pub fn selection(appearance: std.json.Value, state: std.json.Value, dark: bool) -> Selection {
     let slot = cn.app.settings.member(appearance, mode_name(dark))
-    let preset: Option<str> = if cn.client.str_at(slot, "presetId") is .Some(p) { .Some(p.to_owned()) } else { .None }
+    let preset: Option<str> = .None
+    // A preset deleted elsewhere leaves its colours, as Custom.
+    if cn.client.str_at(slot, "presetId") is .Some(p) && presets(state, dark).any({ x => x.id == p }) { preset = .Some(p.to_owned()) }
     let id = cn.client.str_at(cn.app.settings.member(slot, "scheme"), "id") ?? ""
     let id: str = if id == "custom" || cn.theme.built_in(id, dark) is .Some(_) { id.to_owned() } else { cn.theme.default_palette(dark) }
     Selection { id, preset }
@@ -41,7 +43,7 @@ priv fn override_of(state: std.json.Value, id: str) -> Option<cn.theme.Inputs> {
 pub fn inputs(appearance: std.json.Value, state: std.json.Value, dark: bool) -> cn.theme.Inputs {
     let scheme = cn.app.settings.member(cn.app.settings.member(appearance, mode_name(dark)), "scheme")
     if cn.theme.Inputs.from_json(cn.app.settings.member(scheme, "colors"), true) is .Some(saved) { return saved }
-    let id = selection(appearance, dark).id
+    let id = selection(appearance, state, dark).id
     if override_of(state, id) is .Some(own) { return own }
     if id == "custom" { return cn.theme.Inputs.from_json(cn.app.settings.member(cn.app.settings.member(state, "customColorScheme"), "colors"), true) ?? cn.theme.CUSTOM_INPUTS }
     cn.theme.built_in(id, dark) ?? cn.theme.CUSTOM_INPUTS
@@ -71,8 +73,8 @@ pub fn slot_patch(dark: bool, id: str, colors: std.json.Value, preset: Option<st
 }
 
 /// Saves `colors` over what is selected.
-pub fn save_patch(appearance: std.json.Value, dark: bool, colors: cn.theme.Inputs) -> std.json.Value {
-    let now = selection(appearance, dark)
+pub fn save_patch(appearance: std.json.Value, state: std.json.Value, dark: bool, colors: cn.theme.Inputs) -> std.json.Value {
+    let now = selection(appearance, state, dark)
     let json = colors.to_json()
     if now.preset is .Some(p) {
         return slot_patch(dark, "custom", json, .Some(p.clone()), [("colorSchemePresets", object([(p.clone(), object([("colors", json.clone())]))]))])
@@ -96,8 +98,9 @@ pub fn new_patch(dark: bool, id: str, name: str, colors: cn.theme.Inputs) -> std
     slot_patch(dark, "custom", json, .Some(id.clone()), [("colorSchemePresets", object([(id.clone(), preset)]))])
 }
 
-pub fn delete_patch(state: std.json.Value, dark: bool, id: str) -> std.json.Value {
-    select_patch(state, dark, cn.theme.default_palette(dark), [("colorSchemePresets", object([(id.clone(), .Null)]))])
+/// Removes a preset; its colours stay in use, as Custom.
+pub fn delete_patch(appearance: std.json.Value, state: std.json.Value, dark: bool, id: str) -> std.json.Value {
+    slot_patch(dark, "custom", inputs(appearance, state, dark).to_json(), .None, [("colorSchemePresets", object([(id.clone(), .Null)]))])
 }
 
 /// Selects a built-in palette, with the user's override of it, or their own custom colours.
@@ -123,4 +126,95 @@ pub fn hex_of(colors: cn.theme.Inputs) -> Vec<str> {
     let out: Vec<str> = []
     for f in cn.theme.FIELDS { out.push(cn.theme.format_hex(colors.get(f))) }
     out
+}
+
+/// Whether the list offers the user's own colours (Rust `options`).
+priv fn lists_custom(state: std.json.Value, dark: bool, now: Selection) -> bool {
+    if now.preset is .None && now.id == "custom" { return true }
+    let own = cn.app.settings.member(state, "customColorScheme")
+    let .Some(colors) = cn.theme.Inputs.from_json(cn.app.settings.member(own, "colors"), true) else { return false }
+    let of_dark = cn.client.str_at(own, "appearance") != .Some("light")
+    of_dark == dark && (!of_dark || colors != cn.theme.CUSTOM_INPUTS)
+}
+
+/// The name a new palette starts with: the one it copies, numbered past those `taken`.
+pub fn next_name(source: str, taken: Vec<str>) -> str {
+    let source: str = if source.trim().is_empty() { "Custom" } else { source.trim().clone() }
+    let words = source.split(" ")
+    let base: str = source.clone()
+    let first = 2u64
+    if words.len() > 1 {
+        let number: Option<u64> = try std.num.parse_u64(words[words.len() - 1])
+        if number is .Some(n) {
+            base = source[0..source.len() - words[words.len() - 1].len()].trim().clone()
+            first = n + 1
+        }
+    }
+    let head = ""
+    let letters = 0u64
+    for c in base.chars() {
+        if letters == 74 { break }
+        head.push_char(c)
+        letters += 1
+    }
+    for n in first..first + taken.len() + 1 {
+        let name = "$head $n"
+        if !taken.any({ x => x.lower() == name.lower() }) { return name }
+    }
+    head
+}
+
+/// The 1.x scheme the state still holds: its appearance, palette and colours (Rust `legacy.rs`).
+priv fn legacy(state: std.json.Value) -> Option<(bool, str, std.json.Value)> {
+    let scheme = cn.app.settings.member(state, "colorScheme")
+    let id: str = (cn.client.str_at(state, "colorScheme") ?? cn.client.str_at(scheme, "id") ?? "").to_owned()
+    let colors = cn.theme.Inputs.from_json(cn.app.settings.member(scheme, "colors"), true)
+    let json: std.json.Value = if colors is .Some(c) { c.to_json() } else { .Null }
+    let named = cn.client.str_at(scheme, "appearance") ?? ""
+    if id == "custom" { return .Some((named != "light", id, json)) }
+    if id == "system" {
+        let c = colors?
+        return .Some((named == "dark" || named != "light" && cn.theme.luminance(c.get(.SurfaceBase)) <= 0.4, "custom", json))
+    }
+    for dark in [true, false] { if cn.theme.built_in(id, dark) is .Some(_) { return .Some((dark, id, json)) } }
+    match cn.client.str_at(state, "theme") ?? "" {
+        "light" => .Some((false, "light", .Null))
+        "dark" => .Some((true, "classic", .Null))
+        _ => .None
+    }
+}
+
+/// What the 1.x keys say and `appearancePreferences` does not: shown now, and written with the next choice.
+pub fn inherited(state: std.json.Value) -> Option<std.json.Value> {
+    let saved = cn.app.settings.member(state, "appearancePreferences")
+    let old = legacy(state)
+    let out: std.json.Value = std.json.object().finish()
+    let found = false
+    for dark in [true, false] {
+        if !cn.app.settings.member(saved, mode_name(dark)).is_null() { continue }
+        let id: str = ""
+        let colors: std.json.Value = .Null
+        let preset: std.json.Value = .Null
+        let kept: str = (cn.client.str_at(state, "activeColorSchemePresetId") ?? "").to_owned()
+        for p in presets(state, dark) {
+            if p.id != kept { continue }
+            id = "custom"
+            colors = p.inputs.to_json()
+            preset = string(p.id)
+        }
+        if id.is_empty() && old is .Some(o) && o.0 == dark {
+            id = o.1.clone()
+            colors = o.2.clone()
+        }
+        if id.is_empty() { continue }
+        let scheme = object([("id", string(id)), ("appearance", string(mode_name(dark))), ("colors", colors.clone())])
+        cn.client.value.set(mut out, mode_name(dark), object([("scheme", scheme.clone()), ("presetId", preset.clone())]))
+        found = true
+    }
+    // Only before any choice was made: a new profile follows the system.
+    if saved.is_null() && old is .Some(o) {
+        cn.client.value.set(mut out, "mode", string(mode_name(o.0)))
+        found = true
+    }
+    if found { .Some(out) } else { .None }
 }

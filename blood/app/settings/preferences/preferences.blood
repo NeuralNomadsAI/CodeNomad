@@ -82,6 +82,7 @@ priv fn publish(d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, 
     let doc = d.shown()
     let part: std.json.Value = if doc.get_view(key) is .Some(v) { v.to_owned() } else { .Null }
     if owner == .State {
+        if cn.app.settings.appearance.inherited(doc) is .Some(old) { part = merge(old, part) }
         fx.act(.SetAppearance { appearance: part })
         fx.act(.SetState { state: doc.clone() })
     } else { fx.act(.SetPrefs { prefs: part }) }
@@ -90,8 +91,14 @@ priv fn publish(d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, 
 priv fn change(mut d: Doc, owner: cn.client.settings.Owner, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Patch { patch, .. } => {
+            let asked = patch
+            // A choice of appearance takes along what only the 1.x keys said so far.
+            if owner == .State && asked.get_view("appearancePreferences") is .Some(v) {
+                let chosen: std.json.Value = v.to_owned()
+                if cn.app.settings.appearance.inherited(d.shown()) is .Some(old) { cn.client.value.set(mut asked, "appearancePreferences", stack(old.clone(), chosen)) }
+            }
             let waiting: std.json.Value = if d.next is .Some(p) { p.clone() } else { std.json.object().finish() }
-            d.next = .Some(stack(waiting, patch))
+            d.next = .Some(stack(waiting, asked))
             // A new choice retries the refused one with it.
             if d.failed { requeue(mut d) }
             send(mut d, owner, mut fx)

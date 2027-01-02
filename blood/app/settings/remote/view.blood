@@ -22,16 +22,13 @@ priv fn section(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, body: |mut ui.
     cn.app.settings.card(mut v, t, key, "") { mut v => body(mut v) }
 }
 
-/// The time of an RFC 3339 stamp in UTC, else the stamp itself.
-priv fn clock_time(stamp: str) -> str {
-    if stamp.len() >= 17 && stamp.ends_with("Z") { "${stamp[11..16]} UTC" } else { stamp.clone() }
-}
-
-priv fn ago(t: cn.theme.Theme, stamp: str, now: u64) -> str {
+/// An RFC 3339 stamp as this computer's date and time, else the stamp itself.
+priv fn local_time(cx: cn.app.Cx, stamp: str) -> str {
     let parsed = try std.time.parse_rfc3339(stamp)
     let .Ok(at) = parsed else { return stamp.clone() }
-    if at.ns < 0 { return stamp.clone() }
-    cn.app.launcher.ago(t, (at.ns / 1000000).to_u64(), now)
+    let ms = at.ns / 1000000 + cx.utc_offset * 1000
+    if ms <= 0 { return stamp.clone() }
+    cn.app.chat.stamp(ms.to_u64(), cx.theme.catalogue.locale)
 }
 
 priv fn draw_status(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
@@ -89,8 +86,13 @@ priv fn draw_actions(s: State, t: cn.theme.Theme, status: cn.client.settings.rem
     if s.selected_origin() is .Some(chosen) {
         v.col("direct-link", ui.Box { gap: 4.0 }) { mut v =>
             heading(mut v, t, "title", t.tr("remoteControl.direct.title"), t.tr("remoteControl.direct.origin"))
-            for origin in status.direct_origins {
-                cn.theme.radio(mut v, t, origin, origin, origin == chosen, cn.theme.ChoiceLook { disabled: !ready }, .Origin { origin: origin.clone() })
+            // The recommended address comes first.
+            let first: str = s.direct.recommended_origin() ?? ""
+            for recommended in [true, false] {
+                for origin in status.direct_origins {
+                    if (origin == first) != recommended { continue }
+                    cn.theme.radio(mut v, t, origin, origin, origin == chosen, cn.theme.ChoiceLook { disabled: !ready }, .Origin { origin: origin.clone() })
+                }
             }
             v.row("new", ui.Box {}) { mut v => button(mut v, t, "link", t.tr("remoteControl.direct.newLink"), .Plain, ready, .NewDirectLink) }
         }
@@ -99,7 +101,8 @@ priv fn draw_actions(s: State, t: cn.theme.Theme, status: cn.client.settings.rem
     words(mut v, t, "previews-info", t.tr("remoteControl.previews.info"))
 }
 
-priv fn draw_link(s: State, t: cn.theme.Theme, link: Link, mut v: ui.View<Msg>) {
+priv fn draw_link(s: State, cx: cn.app.Cx, link: Link, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
     heading(mut v, t, "head", t.tr("remoteControl.pairing.title"), t.tr("remoteControl.pairing.description"))
     if link.qr is .Some(qr) { qr_draw(mut v, "qr", t.tr("remoteControl.pairing.qrAlt"), qr, MODULE) }
     cn.theme.label(mut v, "url", link.pairing.url, .Mono, t.c.text_primary)
@@ -107,10 +110,11 @@ priv fn draw_link(s: State, t: cn.theme.Theme, link: Link, mut v: ui.View<Msg>) 
     v.row("actions", ui.Box {}) { mut v =>
         button(mut v, t, "copy", t.tr(if copied { "remoteControl.pairing.copied" } else { "remoteControl.pairing.copy" }), .Plain, !s.writing, .CopyLink { url: link.pairing.url.clone() })
     }
-    words(mut v, t, "expires", t.fill("remoteControl.pairing.expires", [("time", clock_time(link.pairing.expires_at_rfc3339))]))
+    words(mut v, t, "expires", t.fill("remoteControl.pairing.expires", [("time", local_time(cx, link.pairing.expires_at_rfc3339))]))
 }
 
-priv fn draw_pending(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+priv fn draw_pending(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
     let .Some(p) = s.approval.pending else {
         if s.approval.error is .Some(e) { problem(mut v, t, "approval-error", t.tr(e)) }
         return
@@ -118,6 +122,7 @@ priv fn draw_pending(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     let ready = s.online && !s.approval.deciding
     section(mut v, t, "pending") { mut v =>
         heading(mut v, t, "head", t.tr("remoteControl.approval.title"), p.device)
+        if !p.created.is_empty() { words(mut v, t, "since", local_time(cx, p.created)) }
         cn.app.settings.field(mut v, t, "code", t.tr("remoteControl.approval.code"), s.approval.code, ready) { move text => Msg.Approval { msg: .Code { text } } }
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
             button(mut v, t, "approve", t.tr("remoteControl.approval.approve"), .Primary, ready && s.approval.code.trim().len() == 6, .Approval { msg: .Approve })
@@ -130,7 +135,7 @@ priv fn draw_pending(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
 priv fn draw_devices(s: State, cx: cn.app.Cx, devices: [cn.client.settings.remote.Device], mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     heading(mut v, t, "head", t.tr("remoteControl.devices.title"), "")
-    draw_pending(s, t, mut v)
+    draw_pending(s, cx, mut v)
     if devices.is_empty() { cn.theme.empty_state(mut v, t, "empty", t.tr("remoteControl.devices.empty"), "") }
     for device in devices {
         v.col(device.id, ui.Box { gap: 4.0 }) { mut v =>
@@ -145,14 +150,15 @@ priv fn draw_devices(s: State, cx: cn.app.Cx, devices: [cn.client.settings.remot
             if device.approved_by is .Some(by) { words(mut v, t, "approved", t.fill("remoteControl.approval.approvedBy", [("device", by.clone())])) }
             let revoking = device.revocation_pending
                 || (s.needs_read && s.unconfirmed is .Some(.Revoke(id)) && id == device.id)
-            let seen: str = if revoking { t.tr("remoteControl.devices.revocationPending").to_owned() } else { t.fill("remoteControl.devices.lastSeen", [("time", ago(t, device.last_seen_at, cx.now))]) }
+            let seen: str = if revoking { t.tr("remoteControl.devices.revocationPending").to_owned() } else { t.fill("remoteControl.devices.lastSeen", [("time", local_time(cx, device.last_seen_at))]) }
             cn.theme.label(mut v, "seen", seen, .Small, if revoking { t.c.warning } else { t.c.text_muted })
             let editable = s.ready() && s.devices_verified && !revoking
             if s.rename is .Some((id, name)) && id == device.id {
                 cn.app.settings.field(mut v, t, "rename", t.tr("remoteControl.devices.rename"), name, editable) { move text => Msg.RenameText { text } }
                 v.on_key(.Enter, ui.Mods {}, .SaveRename)
+                v.on_key(.Escape, ui.Mods {}, .CancelRename)
                 v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                    let changed = !name.trim().is_empty() && name.trim() != device.name
+                    let changed = device_name(name) is .Some(clean) && clean != device.name
                     button(mut v, t, "save", t.tr("settings.memory.save"), .Primary, editable && changed, .SaveRename)
                     button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, true, .CancelRename)
                 }
@@ -267,6 +273,7 @@ priv fn draw_address(d: Direct, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>
 
 priv fn draw_addresses(d: Direct, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     heading(mut v, t, "head", t.tr("remoteAccess.sections.addresses.label"), "")
+    if s.open_failed { problem(mut v, t, "open-failed", t.tr("settings.info.actions.failed")) }
     if d.meta_error is .Some(e) {
         problem(mut v, t, "error", e.show(t))
         return
@@ -306,12 +313,22 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     section(mut v, t, "status") { mut v => draw_status(s, t, mut v) }
     if !s.online { return }
-    if s.link is .Some(link) { section(mut v, t, "link") { mut v => draw_link(s, t, link, mut v) } }
+    if s.link is .Some(link) { section(mut v, t, "link") { mut v => draw_link(s, cx, link, mut v) } }
     let manageable = if s.status is .Some(x) { x.manageable } else { false }
     if manageable && s.devices is .Some(devices) {
         section(mut v, t, "devices") { mut v => draw_devices(s, cx, devices, mut v) }
-    } else if s.approval.pending is .Some(_) || s.approval.error is .Some(_) {
-        section(mut v, t, "approval") { mut v => draw_pending(s, t, mut v) }
+    } else if s.approval.pending is .Some(_) || s.approval.error is .Some(_) || !s.approval.devices.is_empty() {
+        // Without the right to manage devices, the request and who was approved are still shown.
+        section(mut v, t, "approval") { mut v =>
+            heading(mut v, t, "head", t.tr("remoteControl.devices.title"), "")
+            draw_pending(s, cx, mut v)
+            for i in 0..s.approval.devices.len() {
+                v.col_at("device", i, ui.Box { gap: 4.0 }) { mut v =>
+                    cn.theme.label(mut v, "name", s.approval.devices[i].name, .Label, t.c.text_primary)
+                    if s.approval.devices[i].by is .Some(by) { words(mut v, t, "approved", t.fill("remoteControl.approval.approvedBy", [("device", by.clone())])) }
+                }
+            }
+        }
     }
     let d: view Direct = s.direct
     let open = d.disclosure ?? d.allow_external()

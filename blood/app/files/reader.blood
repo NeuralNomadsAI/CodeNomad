@@ -181,7 +181,7 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
             match s.reader.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
                 .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") {
-                    fx.act(.OpenUrl { url: href.clone() })
+                    fx.act(.Follow { url: href.clone() })
                 } else if linked(s.reader.path, href) is .Some(path) {
                     s.open(path, mut fx)
                 }
@@ -243,7 +243,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
                 }
             }
         }
-        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Edit { msg: .Save })
+        for c in cx.chords("file-save") { v.key(c.key, c.mods, .Edit { msg: .Save }) }
         v.key(.Escape, ui.Mods {}, .CloseFile)
     }
 }

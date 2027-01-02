@@ -12,10 +12,12 @@ pub fn keep_drafts(s: State, store: cn.app.platform.storage.Store) needs { std.s
     let any = false
     if s.pages.memory.kept() is .Some(v) {
         all.push("memory", v.clone())
+        all.push("memoryServer", .Str { value: picked(s, .Memory) })
         any = true
     }
     if s.pages.config_files.kept() is .Some(v) {
         all.push("config", v.clone())
+        all.push("configServer", .Str { value: picked(s, .ConfigFiles) })
         any = true
     }
     let name = cn.app.platform.storage.SETTINGS_DRAFTS_FILE
@@ -33,6 +35,11 @@ pub fn restore_drafts(mut s: State, store: cn.app.platform.storage.Store) needs 
     let found: Option<Vec<u8>> = try { store.load(cn.app.platform.storage.SETTINGS_DRAFTS_FILE, DRAFTS_BYTES)? } catch { _ => .None }
     let .Some(bytes) = found else { return }
     let .Ok(all) = try std.json.Value.parse_bytes(bytes) else { return }
+    // A draft goes back to the server it was typed on.
+    for (page, key) in [(Page.Memory, "memoryServer"), (Page.ConfigFiles, "configServer")] {
+        let id = cn.client.value.text(all, key)
+        if !id.is_empty() { point(mut s, page, move id) }
+    }
     if all.get_view("memory") is .Some(v) { cn.app.settings.memory.restore(mut s.pages.memory, v) }
     if all.get_view("config") is .Some(v) { cn.app.settings.config_files.restore(mut s.pages.config_files, v) }
 }

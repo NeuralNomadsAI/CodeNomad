@@ -130,7 +130,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Archive { id, archived } => fx.run(.Archive { id, archived })
         .Archived { ok, archived } => {
             let key = if archived { "sessionList.archive.error" } else { "sessionList.restore.error" }
-            if !ok { fx.act(.Notify { text: cx.theme.tr(key).to_owned() }) }
+            if !ok { fx.act(.Notify { text: cx.theme.tr(key).to_owned(), category: .Sessions, failed: true }) }
             refresh(mut fx)
         }
         .Text { change } => {
@@ -199,10 +199,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 }
                 s.send(mut fx)
                 if s.sent.is_empty() && s.queue.is_empty() && s.failed > 0 {
-                    fx.act(.Notify { text: cx.theme.count("sessionList.bulkDelete.error", s.failed) })
+                    fx.act(.Notify { text: cx.theme.count("sessionList.bulkDelete.error", s.failed), category: .Sessions, failed: true })
                     s.failed = 0
                 }
-            } else if outcome == .Refused { fx.act(.Notify { text: cx.theme.tr("sessionList.delete.error").to_owned() }) }
+            } else if outcome == .Refused { fx.act(.Notify { text: cx.theme.tr("sessionList.delete.error").to_owned(), category: .Sessions, failed: true }) }
             refresh(mut fx)
         }
         .Ask { id, wait_ms } => if s.pending.contains(id) { fx.run(.Check { id, wait_ms }) }

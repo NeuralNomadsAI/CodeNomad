@@ -24,6 +24,9 @@ pub struct State {
     from: Source = Source {}
     /// The open session whose parents were unfolded.
     revealed: Option<str> = .None
+    /// `autoExpandActiveSubsessions`, and the subsessions of the open one it last saw at work.
+    auto: bool = true
+    active: Map<str, Status> = Map.new<str, Status>()
     /// The matches the filters leave out for being main sessions or subsessions.
     hidden: u64 = 0
     menu: str = ""
@@ -175,7 +178,27 @@ pub fn State.follow(mut s: State, p: cn.app.Project) {
         let line = all.above(id)
         for i in 1..line.len() { let _ = s.unfolded.insert(line[i].clone()) }
     }
+    s.unfold_active(p)
     s.arrange(p)
+}
+
+/// Unfolds the way to a subsession of the open one which starts working or asks; a fold by hand stays
+/// until it changes again.
+priv fn State.unfold_active(mut s: State, p: cn.app.Project) {
+    let active = Map.new<str, Status>()
+    if s.auto && p.session is .Some(selected) {
+        for id in s.said.keys_view() {
+            let now = s.status(id)
+            if id == selected || !(now == .Working || now == .Compacting || now == .Asks) { continue }
+            let line = p.data.sessions.above(id)
+            let at = line.find_index({ x => x == selected }) ?? continue
+            if !(s.active.get_view(id) is .Some(was) && was.to_owned() == now) {
+                for i in 1..at + 1 { let _ = s.unfolded.insert(line[i].clone()) }
+            }
+            active.insert(id.clone(), now)
+        }
+    }
+    s.active = move active
 }
 
 fn State.arrange(mut s: State, p: cn.app.Project) {
@@ -195,6 +218,12 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
         .Prefs => ()
         .Server { topic, data, .. } => if topic == "storage.stateChanged" && cn.client.is_at(data, "owner", "sessionFavorites") { fx.send(.Tools { msg: .Read }) }
         _ => ()
+    }
+    let auto = cx.pref_bool("autoExpandActiveSubsessions", true)
+    if s.auto != auto {
+        s.auto = auto
+        s.unfold_active(p)
+        s.arrange(p)
     }
     if s.sort != sort_of(cx) {
         s.sort = sort_of(cx)

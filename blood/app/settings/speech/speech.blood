@@ -260,6 +260,8 @@ pub enum Msg {
     Leave
     Retry
     RereadDevice
+    /// Providers > Voice, where a provider is connected.
+    AddProvider
     /// A popup opens on the node `at`.
     Menu { name: str, at: ui.Id }
     /// What the picker `name`, or its open list, asks for.
@@ -423,6 +425,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             stop_playback(mut s, mut fx)
             forget_reads(mut s)
             s.device.loaded = false
+            // The engine may have changed elsewhere meanwhile.
+            s.conv.loaded = false
         }
         .Retry => {
             if s.saving is .None { s.save_failed = .None }
@@ -437,6 +441,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             read_server(mut s, cx, mut fx)
         }
         .RereadDevice => read_device(mut s, mut fx)
+        .AddProvider => {
+            fx.act(.ShowSettings { section: .Providers })
+            fx.act(.Tell { msg: .Settings { msg: .Page { msg: .Sound { msg: .Show } } } })
+        }
         .Menu { name, at } => fx.popup(name, .At { id: at })
         .List { name, e } => match e {
             .Toggle { from } => {
@@ -661,6 +669,10 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             forget_reads(mut s)
         }
         .Server { topic, .. } => if topic == "storage.configChanged" { read_server(mut s, cx, mut fx) }
+        .Gap => {
+            if s.cap_state == .Unsupported { s.cap_state = .Idle }
+            read_server(mut s, cx, mut fx)
+        }
         _ => ()
     }
 }

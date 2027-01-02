@@ -79,6 +79,8 @@ pub enum Msg {
     Typing { ev: ui.InputEvent }
     /// The window is closing over a draft.
     AskClose
+    /// Tries the lost connection again.
+    Reconnect
 }
 
 pub enum Job {
@@ -114,7 +116,8 @@ pub fn State.writable(s: State, connected: bool) -> bool {
 }
 
 pub fn State.can_save(s: State, connected: bool) -> bool {
-    s.writable(connected) && s.active is .Some(_) && !s.busy() && s.reading is .None && s.dirty() && !s.too_large()
+    // The discard question is answered first.
+    s.writable(connected) && s.active is .Some(_) && !s.busy() && s.reading is .None && s.confirm is .None && s.dirty() && !s.too_large()
 }
 
 /// What a read or a save taught about a listed file.
@@ -395,6 +398,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Written { id, outcome } => if s.writing is .Some(w) && w.0 == id { written(mut s, move outcome) }
         .Choose { index } => if !s.busy() && s.reading is .None {
             fx.act(.ClosePopup)
+            if s.active == .Some(index) { return }
             s.closing = false
             if s.dirty() {
                 s.confirm = .Some(index)
@@ -403,7 +407,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 s.reload(index)
             }
         }
-        .Reload => if !s.busy() && s.reading is .None && s.active is .Some(index) {
+        .Reload => if !s.busy() && s.reading is .None && s.confirm is .None && s.active is .Some(index) {
             if s.dirty() { s.confirm = .Some(index) } else { s.reload(index) }
         }
         .Edit { text } => {
@@ -431,6 +435,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Files { at } => fx.popup("files", .At { id: at })
         .Typing { ev } => s.typed.push(ev)
+        .Reconnect => fx.act(.Tell { msg: .Link { msg: .Retry } })
         .AskClose => {
             s.closing = true
             s.confirm = .Some(s.active ?? 0)
@@ -469,6 +474,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
             s.reading = .None
             s.goal = .None
             s.confirm = .None
+            s.closing = false
             s.verified = false
         }
         _ => ()

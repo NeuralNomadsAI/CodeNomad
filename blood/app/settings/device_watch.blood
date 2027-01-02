@@ -19,5 +19,5 @@ priv fn announce(mut s: State, cx: cn.app.Cx, move id: str, mut fx: cn.app.Fx<Ms
 
 priv fn work_devices(b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     let read = cn.app.settings.remote.approval_work(.Read, b)
-    if move read is .Read { result: .Ok(.Some(request)), .. } { tell(.DeviceWaiting { id: request.id.clone() }) }
+    if move read is .Read { result: .Ok(waiting), .. } { if waiting.pending is .Some(request) { tell(.DeviceWaiting { id: request.id.clone() }) } }
 }

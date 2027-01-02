@@ -16,6 +16,8 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     let out: Vec<Command<Msg>> = []
     out.push(Command { id: "open-command-palette", group: .System, label: "hotkeys.action.open-command-palette", quiet: true, msg: .Palette { win } })
     out.push(Command { id: "new-instance", group: .Instance, label: "commands.newInstance.label", off: w.tab == 0, msg: .SelectTab { win, tab: 0 } })
+    // The start screen's own, on the same keys.
+    if w.tab == 0 { out.push(Command { id: "browse-folder", group: .Instance, label: "hotkeys.action.browse-folder", msg: .In { tab: win, msg: .Launcher { msg: .Browse } } }) }
     out.push(Command { id: "close-instance", group: .Instance, label: "commands.closeInstance.label", off: at is .None, msg: .CloseTab { tab: w.tab } })
     if at is .Some(_) { out.push(Command { id: "rename-tab", group: .Instance, label: "instanceTab.actions.rename", msg: .RenameTab { tab: w.tab } }) }
     if at is .Some(_) && n > 1 { out.push(Command { id: "tab-to-new-window", group: .Instance, label: "instanceTab.actions.toNewWindow", msg: .SendTab { tab: w.tab, win: 0, stands: .None } }) }
@@ -30,6 +32,27 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     if project { out.push(Command { id: "session-preview", group: .Session, label: "sessionPreview.open.button", quiet: true, msg: .In { tab: w.tab, msg: .Preview { msg: .Toggle } } }) }
     out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow })
     out.push(settings)
+    // Settings' sections by name; some only answer a search, as in Rust.
+    for (id, label, base, section, searched) in [
+        ("open-notification-settings", "commands.openNotificationSettings.label", "", cn.app.settings.Section.Notifications, false),
+        ("open-voice-settings", "voice.live.settings", "commands.openVoiceSettings", .Voice, false),
+        ("open-remote", "settings.nav.remote", "commands.openRemote", .Remote, false),
+        ("open-providers", "settings.nav.providers", "commands.openProviders", .Providers, false),
+        ("switch-to-info", "settings.nav.opencode", "", .OpenCode, false),
+        ("open-about", "commands.openAbout.label", "", .Info, false),
+        ("settings-chat", "settings.nav.chat", "", .Chat, true),
+        ("settings-shortcuts", "settings.nav.hotkeys", "", .Shortcuts, true),
+        ("settings-servers", "settings.nav.servers", "", .Servers, true),
+        ("settings-missions", "settings.nav.missions", "", .Missions, true),
+        ("settings-usage", "settings.usage.title", "", .Stats, true),
+        ("settings-config-files", "settings.nav.configFiles", "", .ConfigFiles, true),
+        ("settings-advanced", "settings.nav.advanced", "", .Advanced, true),
+    ] {
+        if cn.app.settings.listed(a.own.settings, a.cx, section) { out.push(Command { id: id.clone(), group: .System, label: label.clone(), base: base.clone(), searched, msg: .ShowSettings { win, section } }) }
+    }
+    for (id, label, page) in [("open-help", "commands.openHelp.label", ""), ("open-sponsor", "commands.openSponsor.label", "sponsor.html")] {
+        out.push(Command { id: id.clone(), group: .System, label: label.clone(), msg: .Visit { url: cn.app.settings.help_url(a.cx, page) } })
+    }
     if project {
         out.push(Command { id: "toggle-left-panel", group: .System, label: "window.menu.leftPanel", msg: .TogglePanel { win, side: .Left } })
         out.push(Command { id: "toggle-right-panel", group: .System, label: "window.menu.rightPanel", msg: .TogglePanel { win, side: .Right } })

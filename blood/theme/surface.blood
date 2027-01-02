@@ -23,6 +23,13 @@ pub fn card<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, look: CardLook, body: 
     v.col(key, ui.Box { style: st, gap: look.gap }) { mut v => body(mut v) }
 }
 
+/// The fainter line between the rows of a list.
+pub fn row_divider<Msg>(mut v: ui.View<Msg>, t: Theme, key: str) {
+    let st = v.style(ui.Style { bg: .Some(t.c.border_base) })
+    v.rect(key, ui.Box { style: st, h: .Fixed { pt: 1.0 } })
+    v.decorative()
+}
+
 /// A line between two things, across the width.
 pub fn divider<Msg>(mut v: ui.View<Msg>, t: Theme, key: str) {
     let st = v.style(ui.Style { bg: .Some(t.c.border_divider) })

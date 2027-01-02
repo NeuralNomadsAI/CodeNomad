@@ -3,40 +3,66 @@ namespace cn.app.settings.stats
 
 priv const CHART_MAX_H: f32 = 256.0
 
-/// `1,234,567`.
-pub fn grouped(n: u64) -> str {
-    let digits = "$n"
+/// Digits as the language writes them (Rust `usage/numbers.rs`).
+priv fn localized(locale: cn.theme.strings.Locale, ascii: str) -> str {
+    let group: str = match locale { .De | .Es | .PtBr | .Tr => ".", .Fr => "\u{202f}", .Ru => "\u{a0}", _ => "," }
+    let comma = match locale { .De | .Es | .Fr | .PtBr | .Ru | .Tr => true, _ => false }
+    let whole = ascii.find(".") ?? ascii.len()
+    // Spanish leaves four digits together.
+    let together: u64 = if locale == .Es { 4 } else { 3 }
     let out = ""
-    let len = digits.len()
-    for i in 0..len {
-        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
-        out.push_byte(digits.byte(i))
+    for i in 0..ascii.len() {
+        let c = ascii.byte(i)
+        let left = whole.saturating_sub(i)
+        if i > 0 && whole > together && left >= 3 && (if locale == .Ne { (left - 3) % 2 == 0 } else { left % 3 == 0 }) { out.push(group) }
+        if c == '.' && comma { out.push(",") } else if locale == .Ne && c >= '0' && c <= '9' { out.push_scalar(c.to_u32() - 48 + 0x966) } else { out.push_byte(c) }
     }
     out
 }
 
+/// `1,234,567`.
+pub fn grouped(n: u64, locale: cn.theme.strings.Locale = .En) -> str { localized(locale, "$n") }
+
+/// USD with two to four decimals, placed as the language writes it.
+pub fn money(cost: f64, locale: cn.theme.strings.Locale) -> str {
+    let units: u64 = if cost > 0.0 && cost <= 1.0e12 { (cost * 10000.0 + 0.5).to_u64() } else { 0 }
+    let raw = "${units / 10000}.${units / 1000 % 10}${units / 100 % 10}"
+    if units % 100 != 0 { raw.push("${units / 10 % 10}") }
+    if units % 10 != 0 { raw.push("${units % 10}") }
+    let amount = localized(locale, raw)
+    match locale {
+        .Es => "$amount\u{a0}US$$"
+        .Fr => "$amount\u{a0}$$US"
+        .De | .Ru => "$amount\u{a0}$$"
+        .He => "\u{200f}$amount\u{a0}\u{200f}$$"
+        .ZhHans => "US$$$amount"
+        .Ne | .PtBr => "US$$\u{a0}$amount"
+        _ => "$$$amount"
+    }
+}
+
+priv fn tenths_of(n: u64, locale: cn.theme.strings.Locale) -> str { localized(locale, "${n / 10}.${n % 10}") }
+
 /// A tool's median duration, or a dash.
 pub fn duration(t: cn.theme.Theme, ms: Option<f64>) -> str {
-    let .Some(ms) = ms else { return "–" }
-    if !(ms >= 0.0) || ms > 1.0e12 { return "–" }
+    let .Some(ms) = ms else { return "-" }
+    if !(ms >= 0.0) || ms > 1.0e12 { return "-" }
+    let locale = t.catalogue.locale
     if ms < 999.5 {
         let tenths = (ms * 10.0 + 0.5).to_u64()
-        let value = if ms < 10.0 && tenths % 10 != 0 { "${tenths / 10}.${tenths % 10}" } else { "${(ms + 0.5).to_u64()}" }
+        let value = if ms < 10.0 && tenths % 10 != 0 { tenths_of(tenths, locale) } else { grouped((ms + 0.5).to_u64(), locale) }
         return t.tr("settings.usage.durationMs").to_owned().replace("{value}", value)
     }
     if ms < 59950.0 {
-        let tenths = ((ms + 50.0) / 100.0).to_u64()
-        return t.tr("settings.usage.durationSec").to_owned().replace("{value}", "${tenths / 10}.${tenths % 10}")
+        return t.tr("settings.usage.durationSec").to_owned().replace("{value}", tenths_of(((ms + 50.0) / 100.0).to_u64(), locale))
     }
     let s = ((ms + 500.0) / 1000.0).to_u64()
-    t.tr("settings.usage.durationMinSec").to_owned().replace("{min}", grouped(s / 60)).replace("{sec}", "${s % 60}")
+    t.tr("settings.usage.durationMinSec").to_owned().replace("{min}", grouped(s / 60, locale)).replace("{sec}", grouped(s % 60, locale))
 }
 
-/// `2026-12-31 18:05` on this computer.
+/// A time on this computer, as the language writes it.
 priv fn stamp(cx: cn.app.Cx, ms: u64) -> str {
-    let at = std.time.format_rfc3339(std.time.Timestamp { ns: (ms.to_i64() + cx.utc_offset * 1000) * 1_000_000 })
-    if at.len() < 16 { return at }
-    "${at[0..10]} ${at[11..16]}"
+    cn.app.chat.stamp((ms.to_i64() + cx.utc_offset * 1000).to_u64(), cx.theme.catalogue.locale)
 }
 
 priv fn period_name(s: State, t: cn.theme.Theme, days: u64) -> str {
@@ -78,7 +104,10 @@ priv fn cells(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, head: bool, all: [
     v.row_ix(i, ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
         v.text_box("name", all[0], .Fill, .Hug, name)
         for c in 1..all.len() {
-            v.col_at("cell", c, ui.Box { w: .Fixed(width) }) { mut v => v.text_box("text", all[c], .Fill, .Hug, number) }
+            v.col_at("cell", c, ui.Box { w: .Fixed(width) }) { mut v =>
+                v.text_box("text", all[c], .Fill, .Hug, number)
+                if all[c] == "-" { v.describe_label(t.tr("settings.usage.durationUnavailable")) }
+            }
         }
     }
 }
@@ -86,8 +115,9 @@ priv fn cells(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, head: bool, all: [
 priv fn pages(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, total: u64, page: u64, turn: |Nav| -> Msg) {
     let (at, count, start, end) = slice(total, page)
     if count <= 1 { return }
+    let l = t.catalogue.locale
     let summary = t.tr("settings.usage.listRange").to_owned()
-        .replace("{start}", grouped(start + 1)).replace("{end}", grouped(end)).replace("{total}", grouped(total))
+        .replace("{start}", grouped(start + 1, l)).replace("{end}", grouped(end, l)).replace("{total}", grouped(total, l))
     v.col(key, ui.Box { gap: 4.0 }) { mut v =>
         cn.app.settings.note(mut v, t, "summary", summary)
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
@@ -102,11 +132,12 @@ priv fn pages(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, total: u64, page
 priv fn tools(mut v: ui.View<Msg>, t: cn.theme.Theme, columns: u64, s: State, stats: cn.client.settings.stats.Stats) {
     let .Some(tools) = stats.tools else { return }
     let .Some(totals) = tools.totals() else { return }
+    let l = t.catalogue.locale
     v.col("tools", ui.Box { gap: 4.0 }) { mut v =>
         cn.app.settings.heading(mut v, t, "heading", t.tr("settings.usage.toolsHeading"))
         metrics(mut v, t, "totals", columns, [
-            ("settings.usage.toolCalls", grouped(totals.calls)), ("settings.usage.toolSucceeded", grouped(totals.succeeded))
-            ("settings.usage.toolFailed", grouped(totals.failed)), ("settings.usage.toolUnfinished", grouped(totals.unfinished))
+            ("settings.usage.toolCalls", grouped(totals.calls, l)), ("settings.usage.toolSucceeded", grouped(totals.succeeded, l))
+            ("settings.usage.toolFailed", grouped(totals.failed, l)), ("settings.usage.toolUnfinished", grouped(totals.unfinished, l))
         ])
         if tools is .Detail { usage, .. } {
             if usage.is_empty() {
@@ -122,8 +153,8 @@ priv fn tools(mut v: ui.View<Msg>, t: cn.theme.Theme, columns: u64, s: State, st
                     for i in start..end {
                         let u: view cn.client.settings.stats.ToolUsage = usage[i]
                         cells(mut v, t, i - start + 1, false, [
-                            u.name.clone(), grouped(u.totals.calls), grouped(u.totals.succeeded), grouped(u.totals.failed)
-                            grouped(u.totals.unfinished), duration(t, u.duration_p50_ms)
+                            u.name.clone(), grouped(u.totals.calls, l), grouped(u.totals.succeeded, l), grouped(u.totals.failed, l)
+                            grouped(u.totals.unfinished, l), duration(t, u.duration_p50_ms)
                         ])
                     }
                 }
@@ -137,6 +168,7 @@ priv fn models(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, stats: cn.clien
     v.col("models", ui.Box { gap: 4.0 }) { mut v =>
         cn.app.settings.heading(mut v, t, "heading", t.tr("settings.usage.models"))
         let (_, _, start, end) = slice(stats.models.len(), s.models_page)
+        let l = t.catalogue.locale
         v.col("table", ui.Box {}) { mut v =>
             cells(mut v, t, 0, true, [
                 t.tr("settings.usage.model").to_owned(), t.tr("settings.usage.steps").to_owned()
@@ -150,7 +182,7 @@ priv fn models(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, stats: cn.clien
                     name.push(variant)
                 }
                 cells(mut v, t, i - start + 1, false, [
-                    name.clone(), grouped(m.steps), grouped(m.tokens.input), grouped(m.tokens.output), cn.app.chat.dollars(m.cost)
+                    name.clone(), grouped(m.steps, l), grouped(m.tokens.input, l), grouped(m.tokens.output, l), money(m.cost, l)
                 ])
             }
         }
@@ -162,6 +194,7 @@ priv fn activity(mut v: ui.View<Msg>, t: cn.theme.Theme, stats: cn.client.settin
     v.col("activity", ui.Box { gap: 4.0 }) { mut v =>
         cn.app.settings.heading(mut v, t, "heading", t.tr("settings.usage.activity"))
         if stats.activity.is_empty() { return }
+        let l = t.catalogue.locale
         let most: u64 = 1
         for day in stats.activity { most = std.num.max(most, day.steps) }
         let date = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
@@ -169,11 +202,11 @@ priv fn activity(mut v: ui.View<Msg>, t: cn.theme.Theme, stats: cn.client.settin
         v.scroll("days", ui.Box { max_h: CHART_MAX_H, gap: 4.0 }) { mut v =>
             for i in 0..stats.activity.len() {
                 let day: view cn.client.settings.stats.Day = stats.activity[i]
-                let name = "${day.date} · ${t.tr("settings.usage.steps")}: ${grouped(day.steps)}"
+                let name = "${day.date} · ${t.tr("settings.usage.steps")}: ${grouped(day.steps, l)}"
                 v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     v.col("date", ui.Box { w: .Fixed(84.0) }) { mut v => v.text_box("text", day.date, .Fill, .Hug, date) }
                     v.col("bar", ui.Box {}) { mut v => cn.theme.progress(mut v, t, "track", name, (day.steps.to_f64() / most.to_f64()).to_f32(), t.c.accent, 12.0) }
-                    v.col("count", ui.Box { w: .Fixed(56.0) }) { mut v => v.text_box("text", grouped(day.steps), .Fill, .Hug, count) }
+                    v.col("count", ui.Box { w: .Fixed(56.0) }) { mut v => v.text_box("text", grouped(day.steps, l), .Fill, .Hug, count) }
                 }
             }
         }
@@ -188,23 +221,24 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.app.settings.note(mut v, t, "none", t.tr("settings.usage.noProject"))
             return
         }
+        let online = cx.link == .Online
         cn.app.settings.setting(mut v, t, "scopes", t.tr("settings.usage.scopeLabel")) { mut v =>
             cn.theme.segmented(mut v, t, "scope", t.tr("settings.usage.scopeLabel"), [
                 t.tr("settings.usage.scopeService").to_owned(), t.tr("settings.usage.scopeProject").to_owned()
-            ], if s.scope == .Service { 0 } else { 1 }, { i => .Scope { index: i } })
+            ], if s.scope == .Service { 0 } else { 1 }, { i => .Scope { index: i } }, !online)
         }
         cn.app.settings.setting(mut v, t, "modes", t.tr("settings.usage.toolsLabel")) { mut v =>
             cn.theme.segmented(mut v, t, "tools", t.tr("settings.usage.toolsLabel"), [
                 t.tr("settings.usage.toolsNone").to_owned(), t.tr("settings.usage.toolsSummary").to_owned(), t.tr("settings.usage.toolsDetail").to_owned()
-            ], match s.tools { .Off => 0, .Summary => 1, .Detail => 2 }, { i => .Tools { index: i } })
+            ], match s.tools { .Off => 0, .Summary => 1, .Detail => 2 }, { i => .Tools { index: i } }, !online)
         }
         let at = v.scope_id().child("period")
-        cn.app.settings.picker(mut v, t, "period", t.tr("settings.usage.period"), period_name(s, t, s.active_days()), .Periods { at })
+        cn.app.settings.picker_when(mut v, t, "period", t.tr("settings.usage.period"), period_name(s, t, s.active_days()), online, .Periods { at })
         v.row("steps", ui.Box { gap: 8.0 }) { mut v =>
-            cn.app.settings.button(mut v, t, "older", t.tr("settings.usage.periodPrevious"), .Plain, s.can_step_older(cx.now), .Older)
-            cn.app.settings.button(mut v, t, "newer", t.tr("settings.usage.periodNext"), .Plain, s.can_step_newer(), .Newer)
-            if s.anchored() { cn.app.settings.button(mut v, t, "latest", t.tr("settings.usage.periodLatest"), .Plain, true, .Latest) }
-            cn.app.settings.button(mut v, t, "refresh", t.tr("settings.providers.refresh"), .Plain, !s.busy() && cx.link == .Online, .Refresh)
+            cn.app.settings.button(mut v, t, "older", t.tr("settings.usage.periodPrevious"), .Plain, online && s.can_step_older(cx.now), .Older)
+            cn.app.settings.button(mut v, t, "newer", t.tr("settings.usage.periodNext"), .Plain, online && s.can_step_newer(), .Newer)
+            if s.anchored() { cn.app.settings.button(mut v, t, "latest", t.tr("settings.usage.periodLatest"), .Plain, online, .Latest) }
+            cn.app.settings.button(mut v, t, "refresh", t.tr("settings.providers.refresh"), .Plain, online && !s.busy(), .Refresh)
         }
         if s.range() is .Some(range) {
             cn.app.settings.note(mut v, t, "range", "${stamp(cx, range.0)} – ${stamp(cx, range.1)} · ${cx.zone}")
@@ -215,13 +249,14 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.snapshot is .Some(snap) {
             let columns: u64 = if v.width() >= 700.0 { 4 } else { 2 }
             let stats: view cn.client.settings.stats.Stats = snap.stats
+            let l = t.catalogue.locale
             metrics(mut v, t, "metrics", columns, [
-                ("settings.usage.sessions", grouped(stats.sessions)), ("settings.usage.subagents", grouped(stats.subagents))
-                ("settings.usage.prompts", grouped(stats.prompts)), ("settings.usage.steps", grouped(stats.steps))
-                ("settings.usage.input", grouped(stats.tokens.input)), ("settings.usage.output", grouped(stats.tokens.output))
-                ("settings.usage.reasoning", grouped(stats.tokens.reasoning)), ("settings.usage.cacheRead", grouped(stats.tokens.cache_read))
-                ("settings.usage.cacheWrite", grouped(stats.tokens.cache_write)), ("settings.usage.activeDays", grouped(stats.active_days))
-                ("settings.usage.streak", grouped(stats.streak)), ("settings.usage.cost", cn.app.chat.dollars(stats.cost))
+                ("settings.usage.sessions", grouped(stats.sessions, l)), ("settings.usage.subagents", grouped(stats.subagents, l))
+                ("settings.usage.prompts", grouped(stats.prompts, l)), ("settings.usage.steps", grouped(stats.steps, l))
+                ("settings.usage.input", grouped(stats.tokens.input, l)), ("settings.usage.output", grouped(stats.tokens.output, l))
+                ("settings.usage.reasoning", grouped(stats.tokens.reasoning, l)), ("settings.usage.cacheRead", grouped(stats.tokens.cache_read, l))
+                ("settings.usage.cacheWrite", grouped(stats.tokens.cache_write, l)), ("settings.usage.activeDays", grouped(stats.active_days, l))
+                ("settings.usage.streak", grouped(stats.streak, l)), ("settings.usage.cost", money(stats.cost, l))
             ])
             cn.theme.icon_button(mut v, t, "hint", t.tr("settings.usage.cost"), .Info, cn.theme.IconButtonLook { side: 20.0 }, .Help)
             if s.help { cn.app.settings.note(mut v, t, "help", t.tr("settings.usage.costHint")) }

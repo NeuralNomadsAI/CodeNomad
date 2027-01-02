@@ -1,0 +1,34 @@
+/// The squares of a palette and the channels of one colour.
+namespace cn.theme
+
+pub struct Swatch { pub color: ui.Color, pub name: str }
+
+/// A palette's colours as squares on a line, which shrink to fit. `chosen` is the one being edited.
+pub fn swatches<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, items: [Swatch], chosen: Option<u64>, pick: |u64| -> Msg) {
+    let side = t.target(24.0)
+    v.row(key, ui.Box { gap: SPACE_2XS }) { mut v =>
+        let n = items.len()
+        for i in 0..n {
+            let on = chosen == .Some(i)
+            let cell = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover_overlay) })
+            v.row_ix(i, ui.Box { style: cell, w: .Fill, max_w: side, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(pick(i))
+                v.describe_label(items[i].name)
+                if on { v.describe(ui.SELECTED, "") }
+                tip(mut v, t, items[i].name)
+                let face = v.style(ui.Style { bg: .Some(items[i].color), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { t.c.accent } else { t.c.border_base }) })
+                v.rect("face", ui.Box { w: .Fill, max_w: 18.0, h: .Fixed { pt: 18.0 }, style: face })
+            }
+        }
+    }
+}
+
+/// One channel of a colour, 0 to 255: its letter, a slider and the value.
+pub fn color_channel<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, letter: str, value: u8, width: f32, set: |u8| -> Msg) {
+    v.row(key, ui.Box { gap: SPACE_SM, align: .Center }) { mut v =>
+        v.row("letter", ui.Box { w: .Fixed { pt: 16.0 } }) { mut v => label(mut v, "text", letter, .Mono, t.c.text_primary) }
+        let spec = ui.kit.SliderSpec { min: 0.0, max: 255.0, step: 1.0, width }
+        ui.kit.slider(mut v, "slider", name, value.to_f32(), spec, t.mode(), { x => set(std.f32.round(x).to_u64().to_u8()) })
+        v.row("value", ui.Box { w: .Fixed { pt: 28.0 }, justify: .End }) { mut v => label(mut v, "text", "$value", .Mono, t.c.text_primary) }
+    }
+}

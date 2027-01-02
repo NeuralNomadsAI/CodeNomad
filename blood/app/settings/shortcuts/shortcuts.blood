@@ -41,20 +41,23 @@ priv fn stop(mut s: State) {
     s.refused = false
 }
 
-pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Filter { text } => {
             stop(mut s)
             s.filter = text
         }
+        // The button which records also gives up.
         .Start { id, node } => {
-            s.recording = .Some(id)
-            s.refused = false
-            fx.focus(node)
+            if s.recording == .Some(id.clone()) { stop(mut s) } else {
+                s.recording = .Some(id)
+                s.refused = false
+                fx.focus(node)
+            }
         }
         .Press { press } => match move press {
             .Record { rule } => {
-                if s.recording is .Some(id) { fx.act(.PatchPrefs { patch: patch(cn.app.settings.one(id, rules(.Some(rule)))) }) }
+                if s.recording is .Some(id) { fx.act(.PatchPrefs { patch: patch(cn.app.settings.one(id, rules(.Some(by_place(cx, move rule))))) }) }
                 stop(mut s)
             }
             .Refused => s.refused = true
@@ -99,19 +102,21 @@ priv fn listen(mut v: ui.View<Msg>) {
 /// An action's shortcut and its buttons.
 priv fn keys(cx: cn.app.Cx, r: Row, editing: bool, node: ui.Id, mut v: ui.View<Msg>) {
     let t = cx.theme
+    // Nothing is written over preferences not read yet.
+    let known = cx.prefs.is_object()
     v.row("keys", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
         let none: view str = t.tr("hotkeys.empty")
         let ink = v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(t.c.text_muted) })
         v.text_box("binding", if r.binding.is_empty() { none.to_owned() } else { r.binding.clone() }, .Hug, .Hug, ink)
         let clear: view str = t.tr("hotkeys.clear")
-        cn.theme.icon_button(mut v, t, "clear", clear, .XMark, cn.theme.IconButtonLook { disabled: !r.active || r.binding.is_empty() }, .Save { id: r.id.clone(), value: rules(.None) })
+        cn.theme.icon_button(mut v, t, "clear", clear, .XMark, cn.theme.IconButtonLook { disabled: !known || !r.active || r.binding.is_empty() }, .Save { id: r.id.clone(), value: rules(.None) })
         if !r.active { return }
         let text: view str = t.tr(if editing { "hotkeys.capture" } else { "hotkeys.edit" })
         cn.theme.button(mut v, t, "edit", text, cn.theme.ButtonLook { size: t.sized(.Regular) }, .Start { id: r.id.clone(), node })
         v.describe_label(t.fill("hotkeys.captureFor", [("action", r.label.clone())]))
         if editing { listen(mut v) }
         let reset: view str = t.tr("hotkeys.reset")
-        cn.theme.button(mut v, t, "reset", reset, cn.theme.ButtonLook { size: t.sized(.Regular), disabled: !r.overridden }, .Save { id: r.id.clone(), value: .Null })
+        cn.theme.button(mut v, t, "reset", reset, cn.theme.ButtonLook { size: t.sized(.Regular), disabled: !known || !r.overridden }, .Save { id: r.id.clone(), value: .Null })
     }
 }
 
@@ -144,10 +149,10 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.col("shortcuts", ui.Box { gap: 4.0 }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.col("filter", ui.Box { w: .Fill }) { mut v =>
-                cn.app.settings.field(mut v, t, "text", t.tr("hotkeys.filter"), s.filter, true, { move text => .Filter { text } })
+                cn.theme.search_field(mut v, t, "text", t.tr("hotkeys.filter"), s.filter, "", cn.theme.SearchLook {}, { move text => .Filter { text } })
                 if !s.filter.is_empty() { v.on_key(.Escape, ui.Mods {}, .Filter { text: "" }) }
             }
-            cn.app.settings.button(mut v, t, "reset-all", t.tr("hotkeys.resetAll"), .Plain, true, .ResetAll)
+            cn.app.settings.button(mut v, t, "reset-all", t.tr("hotkeys.resetAll"), .Plain, cx.prefs.is_object(), .ResetAll)
         }
         let rows = rows(cx, s.filter)
         if rows.is_empty() { cn.app.settings.note(mut v, t, "none", t.tr("hotkeys.noResults")) }

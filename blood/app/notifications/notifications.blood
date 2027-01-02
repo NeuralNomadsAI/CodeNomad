@@ -84,7 +84,7 @@ pub struct State {
 
 pub enum Msg {
     /// A plain outcome of something the user did.
-    Notice { text: str }
+    Notice { text: str, category: Category = .Projects, failed: bool = false }
     Post { category: Category, variant: Variant, title: str, body: str, lasts_ms: i64 }
     Gone { id: u64 }
     Open
@@ -112,7 +112,7 @@ pub fn unread(s: State) -> u64 { s.history.count { r => !r.read } }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Notice { text } => post(mut s, cx, .Projects, .Info, "", text, LIFETIME_MS, .None, false, mut fx)
+        .Notice { text, category, failed } => post(mut s, cx, category, if failed { .Error } else { .Info }, "", text, LIFETIME_MS, .None, false, mut fx)
         .Post { category, variant, title, body, lasts_ms } => post(mut s, cx, category, variant, title, body, lasts_ms, .None, false, mut fx)
         .Gone { id } => s.toasts.retain { r => r.id != id }
         .Open => fx.popup("history", .Float)
@@ -124,7 +124,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Filter { variant } => s.filter = variant
         .Settings => {
             fx.act(.ClosePopup)
-            fx.act(.TogglePreferences)
+            fx.act(.ShowSettings { section: .Notifications })
         }
         .Verified { cue, label } => {
             // Answered or working again while it was read: the cue is gone.
@@ -155,11 +155,12 @@ priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, 
         s.sent.push((id, spot.clone()))
         fx.act(.Toast { id, title: if record.title.is_empty() { cn.app.TITLE } else { record.title.clone() }, body: record.body.clone() })
     }
-    if to.history {
+    // What failed is always shown and kept, wherever its kind is sent.
+    if to.history || variant == .Error {
         s.history.insert(0, record.clone()) catch { std.NotFound { .. } => () }
         s.history.truncate(HISTORY)
     }
-    if to.screen {
+    if to.screen || variant == .Error {
         s.toasts.push(record)
         while s.toasts.len() > BUBBLES { let _ = s.toasts.remove(0) ?? break }
         fx.after(lasts_ms, .Gone { id })

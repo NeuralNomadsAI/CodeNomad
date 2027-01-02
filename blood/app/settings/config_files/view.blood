@@ -74,16 +74,22 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let connected = cx.link == .Online
     let waiting = s.busy() || s.reading is .Some(_)
     cn.app.settings.card(mut v, t, "files", t.tr("settings.configFiles.title")) { mut v =>
+        if !connected {
+            v.row("lost", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                cn.app.settings.problem(mut v, t, "text", t.tr("rune.connect_error"))
+                cn.app.settings.button(mut v, t, "again", t.tr("sessionList.loadError.retry"), .Plain, true, .Reconnect)
+            }
+        }
         if s.files is .Some(files) {
             if files.is_empty() { cn.app.settings.note(mut v, t, "empty", t.tr("settings.configFiles.empty")) }
             if !files.is_empty() {
                 let at = v.scope_id().child("selector")
                 let shown: str = if s.active is .Some(i) { name_of(files[i]) } else { "" }
-                cn.app.settings.picker(mut v, t, "selector", t.tr("settings.configFiles.selector.label"), shown, .Files { at })
+                cn.app.settings.picker_when(mut v, t, "selector", t.tr("settings.configFiles.selector.label"), shown, connected && !waiting && s.confirm is .None, .Files { at })
                 v.row("toolbar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     cn.app.settings.button(mut v, t, "save", t.tr("settings.configFiles.actions.save"), .Primary, s.can_save(connected), .Save)
                     cn.app.settings.button(mut v, t, "reload", t.tr("settings.configFiles.actions.reload"), .Plain,
-                        s.active is .Some(_) && !waiting && connected, .Reload)
+                        s.active is .Some(_) && !waiting && connected && s.confirm is .None, .Reload)
                     if s.active is .Some(_) {
                         if s.too_large() {
                             cn.app.settings.problem(mut v, t, "state", t.tr("filesPanel.saveTooLarge"))

@@ -102,7 +102,9 @@ test "a failing server stops the sweep and leaves the remaining sessions alone" 
 test "the automatic sweep runs one at a time, only when enabled, and never restarts over a new session" {
     let s = State {}
     let p = project(.None)
-    assert asked(send(mut s, cx([]), p, .Auto { created: "ses_new" })) == "" && !s.sweeping()
+    let off = cx([])
+    off.prefs = std.json.Value.parse(r#"{"autoCleanupBlankSessions":false}"#) ?? .Null
+    assert asked(send(mut s, off, p, .Auto { created: "ses_new" })) == "" && !s.sweeping()
     let c = auto_cx()
     assert asked(send(mut s, c, p, .Auto { created: "ses_new" })) == "list"
     let jobs = send(mut s, c, p, .Listed { number: 1, ids: ["ses_new", "ses_new2", "ses_a"] })

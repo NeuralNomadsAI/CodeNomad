@@ -167,7 +167,7 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
                 cn.theme.icon_button(mut v, t, "settings", "$settings (${PREFERENCES.text()})", .Settings, look, .TogglePreferences { win })
                 draw_area(a, 0, .Notifications, mut v)
                 v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
-                if a.cx.link == .Online { cn.theme.icon_button(mut v, t, "remote", t.tr("instanceTabs.remote.title"), .MonitorUp, look, .Remote { win }) }
+                if a.cx.link == .Online { cn.theme.icon_button(mut v, t, "remote", t.tr("instanceTabs.remote.title"), .MonitorUp, look, .ShowSettings { win, section: .Remote }) }
             }
         }
     }
@@ -231,7 +231,7 @@ priv fn actions(a: App, win: u64, mut v: ui.View<Msg>) {
         for (area, name, icon, end) in lines {
             cn.theme.menu_item(mut v, t, name, cn.theme.MenuItem { label: t.tr(name).to_owned(), icon: .Some(icon), shortcut: end.clone() }, false, .Bar { win, area })
         }
-        if a.cx.link == .Online { cn.theme.menu_item(mut v, t, "remote", cn.theme.MenuItem { label: t.tr("instanceTabs.remote.title").to_owned(), icon: .Some(.MonitorUp) }, false, .Remote { win }) }
+        if a.cx.link == .Online { cn.theme.menu_item(mut v, t, "remote", cn.theme.MenuItem { label: t.tr("instanceTabs.remote.title").to_owned(), icon: .Some(.MonitorUp) }, false, .ShowSettings { win, section: .Remote }) }
     }
 }
 

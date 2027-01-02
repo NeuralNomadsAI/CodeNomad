@@ -17,7 +17,7 @@ fn Bench.say(mut b: Bench, kind: str, data: str) {
 /// The last event again, id included.
 fn Bench.repeat(mut b: Bench, kind: str, data: str) {
     let v = json("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_${b.n}\",\"type\":\"$kind\",\"created\":${1000 + b.n},\"location\":{\"directory\":\"/repo\"},\"data\":$data}}")
-    b.d.hear(v, "/repo", mut b.fx)
+    b.d.hear(v, "/repo", true, mut b.fx)
 }
 
 fn Bench.delta(mut b: Bench, text: str) {
@@ -242,16 +242,16 @@ test "the requests of every checkout are read one pass at a time, and once more 
 
 test "a new checkout reads the checkouts again, not every session" {
     let b = Bench.new()
-    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", mut b.fx)
+    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", true, mut b.fx)
     assert b.fx.jobs.count({ j => j is .Checkouts { .. } }) == 1 && !b.fx.jobs.any { j => j is .Sessions { .. } }
     // Once the reading's checkouts came, only other ones bring the sessions with them.
     b.d.sessions.set_folders(["/repo"])
     b.fx.jobs.clear()
-    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", mut b.fx)
+    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", true, mut b.fx)
     assert b.fx.jobs.any { j => j is .Checkouts { known, .. } && known == ["/repo"] }
     b.fx.jobs.clear()
     b.d.out_of_sight = true
-    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", mut b.fx)
+    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", true, mut b.fx)
     assert b.fx.jobs.is_empty() && b.d.checkouts_due
 }
 

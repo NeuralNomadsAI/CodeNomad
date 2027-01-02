@@ -191,6 +191,8 @@ test "a conversation opened again shows the place it was left at" {
 test "the end stays in view while the agent writes, and a reader further up is left alone" {
     provide { ui.WindowHost } {
         let r = open(0, 60)
+        // Following alone: the hold of a long reply would stop it at the reply's top.
+        r.app.cx.prefs = std.json.Value.parse("{\"holdLongAssistantReplies\":false}") ?? .Null
         live(mut r, "session.step.started", "\"assistantMessageID\":\"msg_new\"")
         live(mut r, "session.text.started", "\"assistantMessageID\":\"msg_new\",\"ordinal\":0")
         for i in 0..80 {

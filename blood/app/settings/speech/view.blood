@@ -14,9 +14,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
     cn.app.settings.card(mut v, t, "dictation", "") { mut v => dictation(s, cx, mut v) }
     cn.app.settings.card(mut v, t, "playback", "") { mut v => playback(s, cx, mut v) }
-    if online {
-        cn.app.settings.card(mut v, t, "conversation", "") { mut v => conversation(s, cx, mut v) }
-    }
+    cn.app.settings.card(mut v, t, "conversation", "") { mut v => conversation(s, cx, mut v) }
 }
 
 /// A named setting with its controls on one line.
@@ -26,8 +24,12 @@ priv fn row(t: cn.theme.Theme, key: str, title: str, mut v: ui.View<Msg>, contro
     }
 }
 
-/// The room of an action button, so that the controls of every row line up.
-priv fn no_action(mut v: ui.View<Msg>) { v.spacer("no-action", .Fixed(26.0), .Fixed(1.0)) }
+/// The room of `buttons` action buttons, so that the controls of every row line up.
+priv fn no_action(buttons: f32, mut v: ui.View<Msg>) { v.spacer("no-action", .Fixed(26.0 * buttons + cn.theme.SPACE_SM * (buttons - 1.0)), .Fixed(1.0)) }
+
+priv fn add_provider(t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    cn.theme.icon_button(mut v, t, "add", t.tr("settings.sound.addProvider"), .Plus, cn.theme.IconButtonLook {}, .AddProvider)
+}
 
 priv fn note(t: cn.theme.Theme, key: str, message: str, mut v: ui.View<Msg>) {
     cn.theme.note(mut v, t, key, t.tr(message), .Danger, .Inline) { mut _v => () }
@@ -64,6 +66,7 @@ priv fn dictation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let online = cx.link == .Online
     row(t, "head", "settings.voice.dictation.title", mut v) { mut v =>
         picker(s, cx, "engine", "settings.voice.dictation.title", mut v)
+        add_provider(t, mut v)
         // The test records for the server's transcription only; a running one keeps its Stop.
         if s.shown_engine() == .Api || s.input != .Idle {
             let (label, enabled) = match s.input {
@@ -74,6 +77,8 @@ priv fn dictation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
             let glyph: cn.theme.Icon = if s.input is .Recording { .. } { .StopSquare } else { .Mic }
             cn.theme.icon_button(mut v, t, "test", t.tr(label), glyph, cn.theme.IconButtonLook { disabled: !enabled }, .TestInput)
+        } else {
+            no_action(1.0, mut v)
         }
     }
     if s.dictation_problem(online) is .Some(key) { note(t, "problem", key, mut v) }
@@ -103,6 +108,7 @@ priv fn playback(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let online = cx.link == .Online
     row(t, "head", "settings.voice.playback.title", mut v) { mut v =>
         picker(s, cx, "reader", "settings.voice.playback.title", mut v)
+        add_provider(t, mut v)
         let (label, enabled) = match s.playback {
             .Idle => ("settings.speech.testPlayback.action", s.can_test_playback(online))
             .Generating { .. } => ("settings.speech.testPlayback.generating", true)
@@ -122,7 +128,7 @@ priv fn playback(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.save_failed == .Some(.PlaybackVoice) { note(t, "voice-error", "settings.speech.save.error", mut v) }
     }
     // The device's voices take neither.
-    if own || !online { return }
+    if own { return }
     let (mode, format) = playback_settings(s.doc.value ?? .Null)
     let support: Option<Support> = if s.caps is .Some(c) && c.available && c.supports_tts && c.tts_configured {
         .Some(playback_support(mode, format, c))
@@ -130,12 +136,12 @@ priv fn playback(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     row(t, "mode-row", "settings.speech.playbackMode.title", mut v) { mut v =>
         info(t, "info-mode", "settings.speech.playbackMode.title", mut v)
         picker(s, cx, "mode", "settings.speech.playbackMode.title", mut v)
-        no_action(mut v)
+        no_action(2.0, mut v)
     }
     if support == .Some(.NoStreaming) { note(t, "no-streaming", "settings.speech.compatibility.streamingUnavailable", mut v) }
     row(t, "format-row", "settings.speech.ttsFormat.title", mut v) { mut v =>
         picker(s, cx, "format", "settings.speech.ttsFormat.title", mut v)
-        no_action(mut v)
+        no_action(2.0, mut v)
     }
     if support == .Some(.BadFormat) { note(t, "bad-format", "voice.command.unsupportedFormat", mut v) }
     if s.save_failed == .Some(.Options) { note(t, "options-error", "settings.speech.save.error", mut v) }
@@ -152,7 +158,7 @@ priv fn voice_field(s: State, t: cn.theme.Theme, card: Card, d: Draft, enabled: 
             let word = if s.saving == .Some(card) { "settings.speech.save.saving" } else { "settings.speech.save.action" }
             button(t, "save", word, enabled, .SaveVoice { card }, mut v)
         }
-        no_action(mut v)
+        no_action(2.0, mut v)
     }
 }
 
@@ -160,7 +166,8 @@ priv fn conversation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     row(t, "head", "settings.voice.conversation.title", mut v) { mut v =>
         picker(s, cx, "conversation", "settings.voice.conversation.title", mut v)
-        no_action(mut v)
+        add_provider(t, mut v)
+        no_action(1.0, mut v)
     }
     if s.conversation_problem() is .Some(key) { note(t, "problem", key, mut v) }
     if s.conv.read_failed {

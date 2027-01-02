@@ -2,17 +2,7 @@
 namespace cn.app.settings.shortcuts
 
 /// Whether the application binds the action through `Cx.chords`; the others cannot be edited.
-priv fn bound(id: str) -> bool {
-    if id.starts_with("app-tab-") || id.starts_with("session-tab-") || id.starts_with("open-workspace-") { return true }
-    match id[..] {
-        "open-command-palette" | "new-instance" | "close-instance" | "instance-prev" | "instance-next" => true
-        "session-new" | "session-prev" | "session-next" | "close-session" | "cleanup-blank-sessions" => true
-        "thinking" | "thinking-default-visibility" | "diff-view-split" | "diff-view-unified" | "token-usage-visibility" => true
-        "tool-output-default-visibility" | "diagnostics-default-visibility" | "tool-inputs-visibility" | "auto-cleanup-blank-sessions" => true
-        _ => false
-    }
-}
-
+priv fn bound(id: str) -> bool { id != "remove-session-tools-and-reasoning" }
 @derive(Eq, Show)
 pub struct Conflict { pub shortcut: str, pub actions: str }
 
@@ -144,6 +134,17 @@ pub fn press(key: ui.KeyIn, mods: ui.Mods) -> Press {
     // F6 moves between the window's regions.
     if key == (.F { n: 6 }) && !chorded { return .Refused }
     if named(key) is .Some(name) { saved(name, mods) } else { .Ignored }
+}
+
+/// Digits and brackets are saved by their place, which is how they are bound, whatever the layout types there.
+fn by_place(cx: cn.app.Cx, move rule: std.json.Value) -> std.json.Value {
+    let name: str = cn.client.value.text(rule, "key")
+    let place = name.clone()
+    for i in 0..9u64 { if cx.digit_row & (1u32 << i.to_u32()) != 0 && name == std.text.from_scalar(cn.app.agent.AZERTY[i]) { place = "${i + 1}" } }
+    for i in 0..cx.placed.len() { if cx.placed[i] != cn.app.PLACED.byte(i).to_u32() && name == std.text.from_scalar(cx.placed[i]) { place = cn.app.PLACED[i..i + 1].clone() } }
+    let out = rule
+    cn.client.value.set(mut out, "key", cn.client.value.string(place))
+    out
 }
 
 /// A character typed without a chord arrives as text.

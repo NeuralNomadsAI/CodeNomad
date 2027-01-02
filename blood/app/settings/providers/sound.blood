@@ -1,4 +1,5 @@
-/// Settings > Providers > Voice: the server's voice providers and their keys.
+/// Settings > Providers > Voice: the server's voice providers and their keys. A page of its own: it follows a
+/// server rather than the project.
 namespace cn.app.settings.providers
 
 /// The form's fields, in order; each index names one.
@@ -91,7 +92,8 @@ pub fn SndForm.patch(f: SndForm) -> Option<std.json.Value> {
     let typed_key = false
     let url_sent = false
     for field in 0..6u64 {
-        if !(f.asks(field) || (!f.connecting && field == SND_KEY)) { continue }
+        // Connecting OpenAI or Gemini asks for the key alone, and saves the suggested conversation model with it.
+        if !(f.asks(field) || (field == SND_KEY && !f.connecting) || (field == SND_LIVE && known)) { continue }
         let value = f.fields[field].trim()
         let differs = if field == SND_KEY { !value.is_empty() } else { value != f.opened[field] }
         if !differs { continue }
@@ -121,6 +123,10 @@ pub struct Snd {
     pub open: bool = false
     pub caps: Option<cn.client.settings.speech.Capabilities> = .None
     seq: u64 = 0
+    /// Numbers saves.
+    ops: u64 = 0
+    /// The provider the chosen conversation engine talks through, blank for none.
+    talks: str = ""
     pub loading: bool = false
     pub failed: bool = false
     /// The last save failed.
@@ -135,8 +141,10 @@ pub struct Snd {
 
 pub enum SndMsg {
     Toggle
+    /// Opens it, from the Voice page's "+".
+    Show
     Refresh
-    Loaded { seq: u64, caps: Option<cn.client.settings.speech.Capabilities> }
+    Loaded { seq: u64, caps: Option<cn.client.settings.speech.Capabilities>, talks: str }
     List { at: ui.Id }
     Pick { id: str }
     Connect
@@ -155,18 +163,18 @@ pub enum SndJob {
     Save { seq: u64, patch: std.json.Value }
 }
 
-priv fn snd_load(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
-    if !s.snd.open { return }
-    s.snd.seq += 1
-    s.snd.loading = true
-    s.snd.failed = false
-    fx.run(.Snd { job: .Load { seq: s.snd.seq } })
+priv fn snd_load(mut d: Snd, mut fx: cn.app.Fx<SndMsg, SndJob>) {
+    if !d.open { return }
+    d.seq += 1
+    d.loading = true
+    d.failed = false
+    fx.run(.Load { seq: d.seq })
 }
 
 /// Drops what was typed and disarms a removal.
-priv fn snd_leave(mut s: State) {
-    s.snd.form = .None
-    s.snd.confirm = ""
+pub fn sound_leave(mut d: Snd) {
+    d.form = .None
+    d.confirm = ""
 }
 
 /// The picker's entry: the chosen one while it is still offered, else the first; `.None` is the compatible service.
@@ -177,69 +185,71 @@ priv fn snd_offered(d: Snd) -> Option<u64> {
     caps.sound_providers.find_index { p => !snd_connected(p) }
 }
 
-priv fn snd_save(mut s: State, move patch: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.snd.writing is .Some(_) { return }
-    s.ops += 1
-    s.snd.writing = .Some(s.ops)
-    s.snd.rejected = false
-    fx.run(.Snd { job: .Save { seq: s.ops, patch } })
+priv fn snd_save(mut d: Snd, move patch: std.json.Value, mut fx: cn.app.Fx<SndMsg, SndJob>) {
+    if d.writing is .Some(_) { return }
+    d.ops += 1
+    d.writing = .Some(d.ops)
+    d.rejected = false
+    fx.run(.Save { seq: d.ops, patch })
 }
 
-priv fn snd_update(mut s: State, cx: cn.app.Cx, move msg: SndMsg, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn sound_update(mut d: Snd, cx: cn.app.Cx, move msg: SndMsg, mut fx: cn.app.Fx<SndMsg, SndJob>) {
     match move msg {
         .Toggle => {
-            s.snd.open = !s.snd.open
-            if s.snd.open {
-                snd_load(mut s, mut fx)
+            d.open = !d.open
+            if d.open {
+                snd_load(mut d, mut fx)
             } else {
-                snd_leave(mut s)
-                s.snd.rejected = false
+                sound_leave(mut d)
+                d.rejected = false
             }
         }
-        .Refresh => snd_load(mut s, mut fx)
-        .Loaded { seq, caps } => {
-            if seq != s.snd.seq { return }
-            s.snd.loading = false
-            if move caps is .Some(found) { s.snd.caps = .Some(found) } else { s.snd.failed = true }
+        .Show => if !d.open { sound_update(mut d, cx, .Toggle, mut fx) }
+        .Refresh => snd_load(mut d, mut fx)
+        .Loaded { seq, caps, talks } => {
+            if seq != d.seq { return }
+            d.talks = talks
+            d.loading = false
+            if move caps is .Some(found) { d.caps = .Some(found) } else { d.failed = true }
         }
         .List { at } => fx.popup("snd-offered", .At { id: at })
         .Pick { id } => {
             fx.act(.ClosePopup)
-            s.snd.chosen = .Some(id)
+            d.chosen = .Some(id)
         }
         .Connect => {
-            let at = snd_offered(s.snd)
+            let at = snd_offered(d)
             let form = match at {
                 .Some(i) => {
-                    let .Some(caps) = s.snd.caps else { return }
+                    let .Some(caps) = d.caps else { return }
                     snd_edit(caps.sound_providers[i], true)
                 }
                 // Never a removed provider's id: a selection may still name it.
                 .None => snd_form("custom-${cx.now}", true, false, ["", "", "", "", "", ""]),
             }
-            s.snd.form = .Some(form)
-            s.snd.rejected = false
+            d.form = .Some(form)
+            d.rejected = false
         }
         .Edit { id } => {
-            let .Some(caps) = s.snd.caps else { return }
+            let .Some(caps) = d.caps else { return }
             let .Some(i) = caps.sound_providers.find_index({ p => p.id == id }) else { return }
-            s.snd.form = .Some(snd_edit(caps.sound_providers[i], false))
-            s.snd.confirm = ""
-            s.snd.rejected = false
+            d.form = .Some(snd_edit(caps.sound_providers[i], false))
+            d.confirm = ""
+            d.rejected = false
         }
         .Field { field, value } => {
-            let form = s.snd.form.take() ?? return
+            let form = d.form.take() ?? return
             form.fields[field] = value
-            s.snd.form = .Some(form)
+            d.form = .Some(form)
         }
         .Submit => {
-            if s.snd.form is .Some(form) && form.patch() is .Some(patch) { snd_save(mut s, move patch, mut fx) }
+            if d.form is .Some(form) && form.patch() is .Some(patch) { snd_save(mut d, move patch, mut fx) }
         }
-        .Close => snd_leave(mut s)
-        .Ask { id } => s.snd.confirm = id
-        .Cancel => s.snd.confirm = ""
+        .Close => sound_leave(mut d)
+        .Ask { id } => d.confirm = id
+        .Cancel => d.confirm = ""
         .Remove => {
-            let id = std.mem.take(mut s.snd.confirm)
+            let id = std.mem.take(mut d.confirm)
             if id.is_empty() { return }
             // A known service keeps its entry: only its key goes.
             let entry: std.json.Value = if snd_fixed(id) {
@@ -249,24 +259,26 @@ priv fn snd_update(mut s: State, cx: cn.app.Cx, move msg: SndMsg, mut fx: cn.app
             } else {
                 .Null
             }
-            snd_save(mut s, snd_patch(id, entry), mut fx)
+            snd_save(mut d, snd_patch(id, entry), mut fx)
         }
         .Saved { seq, ok } => {
-            if s.snd.writing != .Some(seq) { return }
-            s.snd.writing = .None
-            s.snd.rejected = !ok
-            if ok { s.snd.form = .None }
-            snd_load(mut s, mut fx)
+            if d.writing != .Some(seq) { return }
+            d.writing = .None
+            d.rejected = !ok
+            if ok { d.form = .None }
+            snd_load(mut d, mut fx)
         }
     }
 }
 
-priv fn snd_work(move job: SndJob, b: cn.client.Backend, tell: |move SndMsg| -> ()) needs { cn.client.Api } {
+pub fn sound_work(move job: SndJob, b: cn.client.Backend, tell: |move SndMsg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs } {
     match move job {
         .Load { seq } => {
             let caps: Option<cn.client.settings.speech.Capabilities> =
                 try { cn.client.settings.speech.read_capabilities(b)? } catch { _ => .None }
-            tell(.Loaded { seq, caps })
+            let talks: str = ""
+            if caps is .Some(c) && cn.app.direct.chosen_engine(b, c) is .Some(engine) { talks = engine.sound_provider() ?? "" }
+            tell(.Loaded { seq, caps, talks })
         }
         .Save { seq, patch } => {
             let ok = match cn.app.settings.speech.patch_doc(b, .Server, patch) {
@@ -315,7 +327,13 @@ priv fn snd_dialog(d: Snd, form: SndForm, t: cn.theme.Theme, mut v: ui.View<SndM
         cn.app.settings.heading(mut v, t, "title", title)
         cn.app.settings.button(mut v, t, "close", t.tr("settings.providers.actions.close"), .Plain, free, .Close)
     }
-    if d.rejected { cn.app.settings.problem(mut v, t, "save-failed", t.tr("settings.speech.save.error")) }
+    v.key(.Escape, ui.Mods {}, .Close)
+    if d.rejected {
+        // The server refuses an address it can't use.
+        let url = form.fields[SND_URL].trim()
+        let refused = !snd_fixed(form.id) && !url.is_empty() && !cn.client.settings.provider_auth.is_http_url(url)
+        cn.app.settings.problem(mut v, t, "save-failed", t.tr(if refused { "sessionPreview.open.invalidUrl" } else { "settings.speech.save.error" }))
+    }
     for field in 0..6u64 {
         if !(form.asks(field) || (!form.connecting && field == SND_KEY)) { continue }
         v.col_at("field", field, ui.Box { gap: 2.0 }) { mut v =>
@@ -324,7 +342,8 @@ priv fn snd_dialog(d: Snd, form: SndForm, t: cn.theme.Theme, mut v: ui.View<SndM
             let hint = snd_hint(t, form, field)
             let look = cn.theme.FieldLook { disabled: !free }
             if field == SND_KEY {
-                let submit: Option<SndMsg> = .Some(.Submit)
+                // Enter submits where the key is the only field.
+                let submit: Option<SndMsg> = if form.connecting && snd_fixed(form.id) { .Some(.Submit) } else { .None }
                 cn.theme.password_field(mut v, t, "input", name, hint, form.fields[field], look, move submit,
                     { move value => .Field { field, value } })
             } else {
@@ -336,7 +355,20 @@ priv fn snd_dialog(d: Snd, form: SndForm, t: cn.theme.Theme, mut v: ui.View<SndM
     cn.app.settings.button(mut v, t, "save", t.tr(action), .Primary, free && form.patch() is .Some(_), .Submit)
 }
 
-priv fn snd_view(d: Snd, t: cn.theme.Theme, mut v: ui.View<SndMsg>) {
+pub fn sound_event(mut d: Snd, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<SndMsg, SndJob>) {
+    match e {
+        .Online => {
+            d.writing = .None
+            snd_load(mut d, mut fx)
+        }
+        .Session => snd_load(mut d, mut fx)
+        .Offline => sound_leave(mut d)
+        _ => ()
+    }
+}
+
+pub fn sound_draw(d: Snd, cx: cn.app.Cx, mut v: ui.View<SndMsg>) {
+    let t: view cn.theme.Theme = cx.theme
     cn.app.settings.card(mut v, t, "sound", "") { mut v =>
         cn.theme.disclosure(mut v, t, "head", t.tr("settings.nav.voice"), d.open, .Toggle) { mut _v => () }
         if !d.open { return }
@@ -394,9 +426,10 @@ priv fn snd_view(d: Snd, t: cn.theme.Theme, mut v: ui.View<SndMsg>) {
                 if does.is_empty() { does = t.tr("settings.voice.conversation.modelMissing").to_owned() }
                 cn.app.settings.note(mut v, t, "abilities", does)
                 if d.confirm == p.id {
+                    v.key(.Escape, ui.Mods {}, .Cancel)
                     let ask: str = t.tr("folderSelection.remoteProject.removeConfirm").to_owned().replace("{name}", p.name)
                     cn.app.settings.problem(mut v, t, "ask", ask)
-                    let used = caps.stt_provider == .Some(p.id.clone()) || caps.tts_provider == .Some(p.id.clone())
+                    let used = d.talks == p.id || caps.stt_provider == .Some(p.id.clone()) || caps.tts_provider == .Some(p.id.clone())
                     if used { cn.app.settings.note(mut v, t, "used", t.tr("settings.sound.inUse")) }
                     v.row("answer", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                         cn.app.settings.button(mut v, t, "yes", t.tr("folderSelection.servers.remove"), .Danger, free, .Remove)
@@ -409,7 +442,8 @@ priv fn snd_view(d: Snd, t: cn.theme.Theme, mut v: ui.View<SndMsg>) {
     }
 }
 
-priv fn snd_popup(d: Snd, t: cn.theme.Theme, mut v: ui.View<SndMsg>) {
+pub fn sound_popup(d: Snd, cx: cn.app.Cx, _name: str, mut v: ui.View<SndMsg>) {
+    let t: view cn.theme.Theme = cx.theme
     let .Some(caps) = d.caps else { return }
     let chosen = snd_offered(d)
     cn.app.settings.options(mut v, "offered") { mut v =>

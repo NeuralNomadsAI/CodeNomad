@@ -401,7 +401,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             fx.act(.CloseTab { tab })
         }
-        .CheckoutFailed { why } => fx.act(.Notify { text: "${cx.theme.tr("commands.openWorkspace.failed.title")}: ${cx.theme.tr(why)}" })
+        .CheckoutFailed { why } => fx.act(.Notify { text: "${cx.theme.tr("commands.openWorkspace.failed.title")}: ${cx.theme.tr(why)}", failed: true })
         .OpenRelease { url } => fx.act(.OpenUrl { url: url.clone() })
         .InstallRelease => fx.act(.Tell { msg: .Updates { msg: .Install } })
         .Address { text } => s.address = text

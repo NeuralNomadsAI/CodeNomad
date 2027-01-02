@@ -346,11 +346,13 @@ pub fn event(mut p: cn.app.Project, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.a
         .Offline => p.data.sessions.waits.clear()
         .Session => {
             let session = p.session.clone() ?? ""
+            // Seeing a conversation sees the subagents under it, unless their marks are kept.
+            if !keeps_subagent_marks(cx) { p.data.sessions.see_under(session) }
             p.data.open(session, mut fx)
         }
         .Server { data, .. } => {
             p.data.out_of_sight = !p.shown
-            p.data.hear(data, p.path, mut fx)
+            p.data.hear(data, p.path, keeps_subagent_marks(cx), mut fx)
             if cn.client.stream.change_of(data) is .Deleted { session, .. } { close(mut p, session, mut fx) }
         }
         _ => ()
@@ -369,6 +371,11 @@ pub fn seen(mut p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     p.data.checkouts_due = false
     p.data.read_checkouts(p.path, mut fx)
 }
+
+priv fn keeps_subagent_marks(cx: cn.app.Cx) -> bool { cx.pref_bool("keepUnseenSubagentIdleStatus", true) }
+
+/// How long a subagent stays marked as unseen when its mark isn't kept.
+const SUBAGENT_MARK_MS: i64 = 5000
 
 /// The conversation doesn't exist any more.
 fn close(mut p: cn.app.Project, session: str, mut fx: cn.app.Fx<Msg, Job>) {
@@ -555,7 +562,7 @@ fn Data.is_new(mut d: Data, id: str) -> bool {
     true
 }
 
-fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+fn Data.hear(mut d: Data, v: std.json.Value, path: str, keep_marks: bool, mut fx: cn.app.Fx<Msg, Job>) {
     match cn.client.stream.change_of(v) {
         .Status { connected, .. } => {
             let back = std.mem.replace(mut d.lost, !connected) && connected
@@ -595,7 +602,10 @@ fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, J
     }
     let busy = if route.session is .Some(s) { d.sessions.is_busy(s) } else { false }
     if d.sessions.hear(kind, e, now) && route.session is .Some(s) { fx.run(.OneSession { id: s.clone(), since: now }) }
-    if route.session is .Some(s) && busy && !own && kind != "session.execution.interrupted" && !d.sessions.is_busy(s) { d.sessions.set_unseen(s, true) }
+    if route.session is .Some(s) && busy && !own && kind != "session.execution.interrupted" && !d.sessions.is_busy(s) {
+        d.sessions.set_unseen(s, true)
+        if !keep_marks && d.sessions.find(s) is .Some(r) && r.parent is .Some(_) { fx.after(SUBAGENT_MARK_MS, .Seen { session: s.clone() }) }
+    }
     if kind == "form.created" && cn.client.is_at(e, "data.form.sessionID", "global") && !d.scan_due {
         d.scan_due = true
         fx.after(100, .ScanDue)

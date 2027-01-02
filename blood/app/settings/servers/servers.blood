@@ -16,6 +16,8 @@ pub struct State {
     pub servers: Vec<Profile> = []
     /// The stored list was read: nothing is written before.
     pub loaded: bool = false
+    /// The last read failed.
+    pub failed: bool = false
     /// What the host lets this window do, from its `/api/meta`.
     pub usable: bool = false
     pub manageable: bool = false
@@ -64,6 +66,13 @@ pub enum Msg {
     EditSkipTls
     Save
     Cancel
+    /// The editor's close button.
+    Close
+    /// The editor's window went away.
+    Closed
+    Open { id: str }
+    ListAliases { at: ui.Id }
+    ChooseAlias { host: str }
     Remove { id: str }
     CancelRemove
     ConfirmRemove
@@ -113,6 +122,16 @@ priv fn clear_add_error(mut s: State) {
 priv fn find(s: State, id: str) -> Option<Profile> {
     for p in s.servers { if p.id == id { return .Some(p.duplicate()) } }
     .None
+}
+
+/// Leaving the section forgets what was typed and what failed.
+pub fn leave(mut s: State) {
+    s.editor = .None
+    s.confirm_remove = .None
+    s.form = .None
+    s.add_input = ""
+    clear_add_error(mut s)
+    s.row_error = .None
 }
 
 priv fn copy_all(list: [Profile]) -> Vec<Profile> { [p.duplicate() for p in list] }
@@ -286,8 +305,12 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
             s.manageable = manageable
             s.secrets = secrets
             s.loaded = true
+            s.failed = false
         }
-        .ReadFailed { read } => if read == s.read { s.loaded = false }
+        .ReadFailed { read } => if read == s.read {
+            s.loaded = false
+            s.failed = true
+        }
         .Aliases { hosts } => s.ssh_aliases = hosts
         .AddInput { text } => {
             s.add_input = text
@@ -326,6 +349,15 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
             } else {
                 fx.act(.ClosePopup)
             }
+        }
+        .Close => close_editor(mut s, mut fx)
+        // A save still running then reports under the list.
+        .Closed => s.editor = .None
+        .Open { id } => if !s.busy && find(s, id) is .Some(_) { fx.act(.OpenServer { id }) }
+        .ListAliases { at } => fx.popup("aliases", .At { id: at })
+        .ChooseAlias { host } => {
+            fx.act(.ClosePopup)
+            retarget(mut s, move host, true)
         }
         .Remove { id } => if !s.busy { s.confirm_remove = .Some(id) }
         .CancelRemove => s.confirm_remove = .None
@@ -378,11 +410,16 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    if !s.usable { return }
+    if !s.usable && !s.failed { return }
     let t: view cn.theme.Theme = cx.theme
     let idle = s.loaded && !s.busy
     cn.app.settings.card(mut v, t, "servers", "") { mut v =>
         cn.app.settings.heading(mut v, t, "title", t.tr("folderSelection.servers.title"))
+        if s.failed {
+            cn.app.settings.problem(mut v, t, "read-failed", t.tr("rune.connect_error"))
+            cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Refresh)
+        }
+        if !s.usable { return }
         if s.manageable {
             v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("input", ui.Box.fill()) { mut v =>
@@ -403,6 +440,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.row_error is .Some(key) { cn.app.settings.problem(mut v, t, "row-error", t.tr(key)) }
         if s.confirm_remove is .Some(id) && find(s, id) is .Some(p) {
             v.col("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .CancelRemove)
                 cn.app.settings.line(mut v, t, "question", t.fill("folderSelection.remoteProject.removeConfirm", [("name", display_name(p, s.servers))]))
                 v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
                     cn.app.settings.button(mut v, t, "no", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !s.busy, .CancelRemove)
@@ -418,6 +456,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     cn.app.settings.note(mut v, t, "url", p.base_url)
                 }
                 if s.signed == p.id { cn.app.settings.note(mut v, t, "signed", t.tr("instanceShell.connection.connected")) }
+                cn.app.settings.button(mut v, t, "open", t.tr("settings.servers.open"), .Plain, idle, .Open { id: p.id.clone() })
                 cn.app.settings.button(mut v, t, "signin", t.tr("authRecovery.signIn"), .Plain, idle, .SignIn { id: p.id.clone() })
                 if s.manageable {
                     cn.app.settings.button(mut v, t, "edit", t.tr("folderSelection.remoteProject.edit"), .Plain, idle, .Edit { id: p.id.clone() })
@@ -432,11 +471,22 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     let .Some(ed) = s.editor else { return }
     let t: view cn.theme.Theme = cx.theme
+    if name == "aliases" {
+        cn.app.settings.options(mut v, "aliases") { mut v =>
+            for i in 0..s.ssh_aliases.len() {
+                v.col_at("row", i, ui.Box {}) { mut v =>
+                    let host: str = s.ssh_aliases[i].clone()
+                    cn.app.settings.option(mut v, t, "option", s.ssh_aliases[i], host == ed.ssh_host, .ChooseAlias { host })
+                }
+            }
+        }
+        return
+    }
     let free = !s.busy
-    cn.theme.dialog(mut v, t, "editor", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }).to_owned(), cn.theme.WindowLook { width: 420.0 }, .Cancel, { mut v =>
+    cn.theme.dialog(mut v, t, "editor", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }).to_owned(), cn.theme.WindowLook { width: 420.0 }, .Close, { mut v =>
         cn.app.settings.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
         cn.app.settings.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
         cn.app.settings.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
@@ -445,8 +495,10 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
         cn.app.settings.line(mut v, t, "ssh-label", t.tr("folderSelection.servers.dialog.sshHost"))
         cn.app.settings.field(mut v, t, "ssh", t.tr("folderSelection.servers.dialog.sshHost"), ed.ssh_host, free) { move text => Msg.EditSsh { text } }
         cn.app.settings.note(mut v, t, "ssh-hint", t.tr("folderSelection.servers.dialog.sshHint"))
-        for i in 0..std.num.min<u64>(s.ssh_aliases.len(), 8) {
-            cn.app.settings.button(mut v, t, s.ssh_aliases[i], s.ssh_aliases[i], .Plain, free, .EditSsh { text: s.ssh_aliases[i].clone() })
+        if !s.ssh_aliases.is_empty() {
+            let at = v.scope_id().child("aliases")
+            let label = t.tr("rune.servers.sshAliases")
+            cn.app.settings.picker_when(mut v, t, "aliases", label, label, free, .ListAliases { at })
         }
         let pinned = if ed.original is .Some(o) { o.tls_pin.is_some() } else { false }
         cn.app.settings.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), ed.skip_tls, free && !pinned, .EditSkipTls)

@@ -78,15 +78,17 @@ pub fn transcribe(b: cn.client.Backend, clip: Clip) -> Option<str> needs { cn.cl
 
 /// The whole of the server's reading of `text`.
 pub fn synthesize(b: cn.client.Backend, text: str, format: Format) -> Option<Clip> needs { cn.client.Api } {
+    // The player takes WAV everywhere and MP3 on Windows alone, so another format is not asked for.
+    let playable: Format = if format == .Mp3 && std.os.target() is .Windows { .Mp3 } else { .Wav }
     try {
         let body = std.json.object()
         body.push("text", .Str(text.trim().clone()))
-        body.push("format", .Str(format.name()))
+        body.push("format", .Str(playable.name()))
         let r = cn.client.post("api/speech/synthesize/stream").json(body.finish().encode())
             .timeout(SYNTHESIZE_TIMEOUT_MS).max(MAX_SYNTHESIZED_BYTES)
         let reply = cn.client.ask(b, r)?
         if reply.body.is_empty() { return .None }
         let mime = (reply.headers.get("Content-Type") ?? "").trim().clone()
-        .Some(Clip { mime: if mime.is_empty() { format.mime() } else { mime }, bytes: reply.body.clone() })
+        .Some(Clip { mime: if mime.is_empty() { playable.mime() } else { mime }, bytes: reply.body.clone() })
     } catch { _ => .None }
 }

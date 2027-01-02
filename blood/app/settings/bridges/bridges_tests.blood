@@ -176,7 +176,10 @@ test "unpairing and removing are confirmed first; the pickers write what was pic
 }
 
 priv fn page_draw(p: Page, mut v: ui.View<Msg>) {
-    v.col("window", ui.Box.fill()) { mut v => draw(p.s, p.cx, mut v) }
+    v.col("window", ui.Box.fill()) { mut v =>
+        draw(p.s, p.cx, mut v)
+        popup(p.s, p.cx, "confirm:telegram", mut v)
+    }
 }
 
 test "the whole card draws, a confirmation included" {

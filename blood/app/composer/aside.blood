@@ -82,7 +82,7 @@ fn State.aside_said(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: As
         .Reading { ev } => {
             match s.aside.answer.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
-                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("mailto:") { fx.act(.OpenUrl { url: href }) }
+                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("mailto:") { fx.act(.Follow { url: href }) }
                 _ => ()
             }
             s.aside.stale = true
@@ -165,6 +165,8 @@ fn State.draw_aside(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<M
     let t: view cn.theme.Theme = cx.theme
     let a: view Aside = s.aside
     v.col("aside", ui.Box { w: .Fixed(s.aside_w()), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        // The field tells Enter itself.
+        for c in cx.chords("aside-send") { if c.key != .Enter && cx.link == .Online { v.key(c.key, c.mods, .Aside { msg: .Ask }) } }
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.text_box("title", t.tr("promptInput.btw.title"), .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) }))
             cn.theme.close_button(mut v, t, "close", t.tr("promptInput.btw.close"), .Aside { msg: .Close })

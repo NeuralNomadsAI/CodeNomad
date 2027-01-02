@@ -177,7 +177,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: M
         .Stopped { id, ok } => {
             s.stopping.retain { x => x != id }
             if !ok {
-                fx.act(.Notify { text: _cx.theme.tr("instanceShell.backgroundProcesses.error").to_owned() })
+                fx.act(.Notify { text: _cx.theme.tr("instanceShell.backgroundProcesses.error").to_owned(), category: .Sessions, failed: true })
                 return
             }
             s.rows.retain { r => r.id != id }

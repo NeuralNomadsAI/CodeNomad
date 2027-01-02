@@ -3,10 +3,17 @@ namespace cn.app.settings.remote
 
 const APPROVALS: str = "api/remote-control/device-requests"
 
-pub struct Request { pub id: str, pub device: str }
+/// `created` is the server's RFC 3339 stamp.
+pub struct Request { pub id: str, pub device: str, pub created: str = "" }
+
+/// A device already paired, as this endpoint lists it.
+pub struct Approved { pub name: str, pub by: Option<str> }
+
+pub struct Waiting { pub pending: Option<Request> = .None, pub devices: Vec<Approved> = [] }
 
 pub struct Approval {
     pub pending: Option<Request> = .None
+    pub devices: Vec<Approved> = []
     pub code: str = ""
     pub error: Option<str> = .None
     pub reading: bool = false
@@ -19,7 +26,7 @@ pub enum ApprovalMsg {
     Code { text: str }
     Approve
     Refuse
-    Read { decision_error: Option<str>, result: std.Result<Option<Request>, str> }
+    Read { decision_error: Option<str>, result: std.Result<Waiting, str> }
 }
 
 pub enum ApprovalJob {
@@ -58,7 +65,9 @@ pub fn update_approval(mut a: Approval, epoch: u64, move msg: ApprovalMsg, mut f
             a.reading = false
             a.deciding = false
             match move result {
-                .Ok(pending) => {
+                .Ok(found) => {
+                    let Waiting { pending, devices } = move found
+                    a.devices = devices
                     let before: str = if a.pending is .Some(p) { p.id.clone() } else { "" }
                     let now: str = if pending is .Some(p) { p.id.clone() } else { "" }
                     if before != now {
@@ -74,6 +83,7 @@ pub fn update_approval(mut a: Approval, epoch: u64, move msg: ApprovalMsg, mut f
                 // An old request cannot be decided after a failed read.
                 .Err(e) => {
                     a.pending = .None
+                    a.devices = []
                     a.error = if decision_error is .Some(_) { decision_error } else { .Some(e) }
                 }
             }
@@ -103,17 +113,27 @@ priv fn refusal(r: cn.client.Reply) -> str {
 }
 
 /// The waiting request. A server without pairing requests (404 or 501) has none.
-priv fn pending_request(b: cn.client.Backend) -> std.Result<Option<Request>, str> needs { cn.client.Api } {
+priv fn pending_request(b: cn.client.Backend) -> std.Result<Waiting, str> needs { cn.client.Api } {
     let sent = try cn.client.Api.send(b, cn.client.get("${b.base}$APPROVALS").max(32768))
     let .Ok(reply) = sent else { return .Err("remoteBrowse.pairingUnavailable") }
-    if reply.status == 404 || reply.status == 501 { return .Ok(.None) }
+    if reply.status == 404 || reply.status == 501 { return .Ok(Waiting {}) }
     if !reply.is_ok() { return .Err(refusal(reply)) }
     let parsed = try reply.json()
     let .Ok(v) = parsed else { return .Err("remoteBrowse.pairingUnavailable") }
-    let .Some(p) = v.get_view("pending") else { return .Ok(.None) }
-    let .Some(id) = cn.client.str_at(p, "id") else { return .Ok(.None) }
+    let devices: Vec<Approved> = []
+    if v.get_view("devices") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            let .Some(row) = list.at_view(i) else { break }
+            let .Some(name) = cn.client.str_at(row, "name") else { continue }
+            let by: Option<str> = if cn.client.str_at(row, "approvedBy") is .Some(a) { .Some("$a") } else { .None }
+            devices.push(Approved { name: "$name", by })
+        }
+    }
+    let .Some(p) = v.get_view("pending") else { return .Ok(Waiting { devices }) }
+    let .Some(id) = cn.client.str_at(p, "id") else { return .Ok(Waiting { devices }) }
     let device: str = if cn.client.str_at(p, "device") is .Some(d) { "$d" } else { "" }
-    .Ok(.Some(Request { id: "$id", device }))
+    let created: str = if cn.client.str_at(p, "createdAt") is .Some(c) { "$c" } else { "" }
+    .Ok(Waiting { pending: .Some(Request { id: "$id", device, created }), devices })
 }
 
 /// `.Some` with the message of a refused decision.

@@ -17,7 +17,7 @@ priv fn send(mut s: cn.app.settings.providers.State, move msg: cn.app.settings.p
     let fx = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>()
     cn.app.settings.providers.update(mut s, cx("ws1"), move msg, mut fx)
     let urls = 0u64
-    for a in fx.acts { if a is .OpenUrl { .. } { urls += 1 } }
+    for a in fx.acts { if a is .VisitThen { .. } { urls += 1 } }
     Did { jobs: std.mem.take(mut fx.jobs), urls }
 }
 

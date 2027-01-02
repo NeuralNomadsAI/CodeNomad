@@ -28,6 +28,8 @@ pub enum What {
     Repair
     RemoveModel { id: str, name: str }
     ResetModels
+    /// Reading the depth again after a save nothing confirmed.
+    RefreshDepth
 }
 
 pub struct State {
@@ -47,6 +49,11 @@ pub struct State {
     pub scope: Option<cn.client.missions.Template> = .None
     pub writing: bool = false
     pub refused: bool = false
+    /// The preference last written, and what the library says while it is.
+    pub wrote: str = ""
+    pub status: str = ""
+    /// The roles are unfolded.
+    pub profiles: bool = false
     pub confirm: Option<Confirm> = .None
     /// The saved configuration shown.
     pub selected: str = ""
@@ -61,6 +68,8 @@ pub enum Msg {
     Depth { seq: u64, snapshot: Option<cn.client.settings.missions.DepthSnapshot>, problem: Option<Problem> }
     Scopes { at: ui.Id }
     Scope { index: u64 }
+    Profiles
+    Providers
     Pick { role: str, field: Field, at: ui.Id }
     Search { text: str }
     /// A row of the open list.
@@ -127,7 +136,60 @@ pub struct Row {
     pub choice: cn.client.settings.missions.ExecutionChoice
     pub name: str
     pub chosen: bool
+    /// An agent's kind and what it is for.
+    pub detail: str = ""
+    /// What a search also reads: an id, a whole description.
+    pub find: str = ""
 }
+
+priv fn clipped(text: str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for ch in text.chars() {
+        if k == n {
+            out.push("\u{2026}")
+            break
+        }
+        out.push_char(ch)
+        k += 1
+    }
+    out
+}
+
+/// The catalogue's name of a model, else its reference.
+pub fn State.model_name(s: State, m: cn.client.settings.missions.ModelId) -> str {
+    let found: Option<str> = if s.catalog is .Some(c) { c.all_model_names.lookup((m.provider_id.clone(), m.id.clone())) } else { .None }
+    found ?? "${m.provider_id}/${m.id}"
+}
+
+priv fn State.has_variant(s: State, m: cn.client.settings.missions.ModelId, variant: str) -> bool {
+    let .Some(c) = s.catalog else { return true }
+    for x in c.models {
+        if x.provider_id == m.provider_id && x.id == m.id { return x.variants.contains(variant) }
+    }
+    true
+}
+
+/// A thinking level belongs to its model: choosing another one than the role runs with drops it (Rust `pickers.rs`).
+priv fn State.with_model(s: State, role: str, c: cn.client.settings.missions.ExecutionChoice, v: cn.client.settings.missions.Choice<cn.client.settings.missions.ModelId>) -> cn.client.settings.missions.ExecutionChoice {
+    let variant: cn.client.settings.missions.Choice<str> = c.variant.clone()
+    if v is .Value(id) {
+        let same = if s.model_of(role) is .Some(m) { m.provider == id.provider_id && m.id == id.id } else { false }
+        if !same {
+            if s.scope is .None {
+                variant = .Inherit
+            } else if variant is .Value(_) {
+                variant = .Default
+            } else if variant is .Inherit && cn.client.settings.missions.inherited_variant_for(s.defaults().view_of(), s.scope, role) is .Some(held) && !s.has_variant(id, held) {
+                variant = .Default
+            }
+        }
+    }
+    cn.client.settings.missions.ExecutionChoice { agent: c.agent.clone(), model: v.clone(), variant }
+}
+
+/// A level can be chosen once a model is known, or to drop one already saved.
+pub fn State.can_think(s: State, role: str) -> bool { s.model_of(role) is .Some(_) || !(s.own().role_or_default(role).variant is .Inherit) }
 
 /// The model a role runs with, its own or inherited.
 priv fn State.model_of(s: State, role: str) -> Option<cn.client.missions.Model> {
@@ -149,20 +211,27 @@ pub fn State.rows(s: State, t: cn.theme.Theme, role: str, field: Field) -> Vec<R
             out.push(Row { choice: with_agent(own, .Default), name: t.tr("agentSelector.none").to_owned(), chosen: own.agent is .Default || (!scenario && own.agent is .Inherit) })
             if s.catalog is .Some(c) {
                 for a in cn.client.settings.missions.legal_profile_agents(c.agents.view_of(), role == "coordinator", .Native) {
-                    out.push(Row { choice: with_agent(own, .Value(a.id.clone())), name: a.name.clone(), chosen: own.agent == .Value(a.id.clone()) })
+                    let about = clipped(a.description, 50)
+                    if a.mode == "subagent" {
+                        let badge = t.tr("agentSelector.badge.subagent").to_owned()
+                        about = if about.is_empty() { badge } else { "$badge \u{b7} $about" }
+                    }
+                    out.push(Row { choice: with_agent(own, .Value(a.id.clone())), name: a.name.clone(), chosen: own.agent == .Value(a.id.clone()), detail: about, find: "${a.id} ${a.description}" })
                 }
             }
         }
         .Model => {
-            if scenario {
-                out.push(Row { choice: with_model(own, .Inherit), name: t.tr("missions.depth.inherit").to_owned(), chosen: own.model is .Inherit })
+            // Compare's two arms name their own model: nothing to inherit.
+            let inherits = scenario && !(s.scope == .Some(.Compare) && (role == "model-a" || role == "model-b"))
+            if inherits {
+                out.push(Row { choice: s.with_model(role, own, .Inherit), name: t.tr("missions.depth.inherit").to_owned(), chosen: own.model is .Inherit })
             }
-            out.push(Row { choice: with_model(own, .Default), name: t.tr("modelSelector.none").to_owned(), chosen: own.model is .Default || (!scenario && own.model is .Inherit) })
+            out.push(Row { choice: s.with_model(role, own, .Default), name: t.tr("modelSelector.none").to_owned(), chosen: own.model is .Default || (!inherits && own.model is .Inherit) })
             if s.catalog is .Some(c) {
                 for m in c.models {
                     let id = cn.client.settings.missions.ModelId { provider_id: m.provider_id.clone(), id: m.id.clone() }
                     let chosen = own.model == .Value(id.clone())
-                    out.push(Row { choice: with_model(own, .Value(id)), name: "${m.provider_name} · ${m.name}", chosen })
+                    out.push(Row { choice: s.with_model(role, own, .Value(id)), name: "${m.provider_name} · ${m.name}", chosen, find: m.id.clone() })
                 }
             }
         }
@@ -188,12 +257,6 @@ priv fn with_agent(c: cn.client.settings.missions.ExecutionChoice, v: cn.client.
     cn.client.settings.missions.ExecutionChoice { agent: v.clone(), model: c.model.clone(), variant: c.variant.clone() }
 }
 
-/// A thinking level belongs to its model.
-priv fn with_model(c: cn.client.settings.missions.ExecutionChoice, v: cn.client.settings.missions.Choice<cn.client.settings.missions.ModelId>) -> cn.client.settings.missions.ExecutionChoice {
-    let variant: cn.client.settings.missions.Choice<str> = if c.model == v { c.variant.clone() } else { .Inherit }
-    cn.client.settings.missions.ExecutionChoice { agent: c.agent.clone(), model: v.clone(), variant }
-}
-
 priv fn with_variant(c: cn.client.settings.missions.ExecutionChoice, v: cn.client.settings.missions.Choice<str>) -> cn.client.settings.missions.ExecutionChoice {
     cn.client.settings.missions.ExecutionChoice { agent: c.agent.clone(), model: c.model.clone(), variant: v.clone() }
 }
@@ -217,6 +280,8 @@ priv fn write(mut s: State, key: str, value: std.json.Value, move expected: cn.c
     patch.push(key, value)
     s.writing = true
     s.refused = false
+    s.wrote = key.clone()
+    s.status = ""
     fx.run(.Patch { patch: patch.finish(), expected: move expected })
 }
 
@@ -247,6 +312,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
     match move msg {
         .Config { seq, config } => if seq == s.seq {
             s.unread = config is .None
+            if s.status == "missions.models.reloading" { s.status = "" }
             if move config is .Some(found) { s.config = .Some(found) }
         }
         .Catalog { seq, catalog } => if seq == s.seq {
@@ -254,8 +320,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if move catalog is .Some(found) { s.catalog = .Some(found) }
         }
         .Depth { seq, snapshot, problem } => if seq == s.seq && !s.depth_writing {
-            s.depth_problem = problem
+            // An unconfirmed save stays said until the depth is asked for again.
+            if s.depth_problem != .Some(.Uncertain) { s.depth_problem = problem }
             if problem is .None { s.depth = snapshot }
+        }
+        .Profiles => s.profiles = !s.profiles
+        .Providers => {
+            fx.act(.ClosePopup)
+            fx.act(.ShowSettings { section: .Providers })
         }
         .Scopes { at } => fx.popup("scopes", .At { id: at })
         .Scope { index } => {
@@ -282,7 +354,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             let over = expected(s, DELETE)
             write(mut s, DELETE, .Bool { value: next }, move over, mut fx)
         }
-        .Ask { what } => if s.can_write(connected) {
+        .Ask { what } => if (what == .RefreshDepth && connected) || s.can_write(connected) {
             let key = match what { .ResetProfiles | .Repair => DEFAULTS, _ => MODELS }
             let over = expected(s, key)
             s.confirm = .Some(Confirm { what, expected: over })
@@ -295,6 +367,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Confirm => {
             let .Some(asked) = std.mem.replace(mut s.confirm, .None) else { return }
             fx.act(.ClosePopup)
+            if asked.what == .RefreshDepth {
+                s.depth_problem = .None
+                read(mut s, cx, mut fx)
+                return
+            }
             if !s.can_write(connected) { return }
             let Confirm { what, expected: over } = move asked
             match what {
@@ -307,12 +384,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                     let next = cn.client.settings.missions.remove_mission_model_value(s.models().view_of(), id)
                     s.selected = ""
                     write(mut s, MODELS, next, move over, mut fx)
+                    s.status = "missions.models.removing"
                 }
-                .ResetModels => write(mut s, MODELS, .List { items: std.buf.new<std.json.Value>() }, move over, mut fx)
+                .ResetModels => {
+                    write(mut s, MODELS, .List { items: std.buf.new<std.json.Value>() }, move over, mut fx)
+                    s.status = "missions.models.resetting"
+                }
+                .RefreshDepth => ()
             }
         }
         .Written { saved } => {
             s.writing = false
+            s.status = ""
             s.refused = saved is .None
             if move saved is .Some(found) { s.config = .Some(found) } else { read(mut s, cx, mut fx) }
         }
@@ -322,7 +405,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if !connected || s.depth_writing || s.depth_problem is .Some(_) { return }
             let .Some(snapshot) = s.depth else { return }
             let .Some(project) = snapshot.project else { return }
-            if project.depth == depth { return }
+            // Inheriting again also removes a setting with no value.
+            if project.depth == depth && !(depth is .None && project.empty_experimental) { return }
             s.depth_writing = true
             s.depth_saved = false
             fx.run(.WriteDepth { workspace: s.workspace.clone(), directory: snapshot.directory.clone(), depth, expectation: project.expectation.clone() })
@@ -340,8 +424,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.selected = id
         }
         .Reload => {
+            if s.refused && s.wrote == MODELS && connected { s.status = "missions.models.reloading" }
             s.refused = false
-            s.depth_problem = .None
+            if s.depth_problem != .Some(.Uncertain) { s.depth_problem = .None }
             s.depth_saved = false
             read(mut s, cx, mut fx)
         }
@@ -357,10 +442,11 @@ priv fn enter(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     if workspace != s.workspace || session != s.session {
         s.catalog = .None
         s.depth = .None
+        s.depth_problem = .None
         s.workspace = workspace
         s.session = session
     }
-    s.depth_problem = .None
+    if s.depth_problem != .Some(.Uncertain) { s.depth_problem = .None }
     s.depth_saved = false
     s.refused = false
     read(mut s, cx, mut fx)
@@ -377,6 +463,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
         .Online => {
             // No answer comes for a write the old connection carried.
             s.writing = false
+            if s.depth_writing { s.depth_problem = .Some(.Uncertain) }
             s.depth_writing = false
             enter(mut s, cx, mut fx)
         }
@@ -385,13 +472,10 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             if workspace != s.workspace || session != s.session { enter(mut s, cx, mut fx) }
         }
         .Offline => leave(mut s)
-        .Server { topic, .. } => if topic == "storage.configChanged" && !s.writing {
-            s.seq += 1
-            fx.run(.Config { seq: s.seq })
-            if !s.workspace.is_empty() {
-                fx.run(.Catalog { seq: s.seq, workspace: s.workspace.clone(), session: s.session.clone() })
-                fx.run(.Depth { seq: s.seq, workspace: s.workspace.clone(), session: s.session.clone() })
-            }
+        .Server { topic, data, .. } => {
+            let kind: str = if cn.client.stream.route_of(data) is .Some(route) { route.native.clone() } else { topic.clone() }
+            let listed = kind == "model.updated" || kind == "provider.updated" || kind == "agent.updated" || kind == "plugin.updated" || kind == "models-dev.refreshed"
+            if (kind == "storage.configChanged" || listed) && !s.writing { read(mut s, cx, mut fx) }
         }
         _ => ()
     }
@@ -400,8 +484,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
 priv fn depth_problem(e: cn.client.settings.missions.DepthError) -> Problem {
     match e {
         .Unsupported => .Unsupported
-        .Conflict => .Failed
-        .Failed => .Uncertain
+        .Conflict | .Failed => .Uncertain
     }
 }
 

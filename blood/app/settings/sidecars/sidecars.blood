@@ -41,7 +41,9 @@ pub struct State {
     pub unsure: Option<Unsure> = .None
     /// The window shows this computer's own server: only it has the direct HTTPS switch.
     pub own_server: bool = true
-    pub direct_https: Option<bool> = .None
+    /// The server lets this window open SideCars.
+    pub allowed: bool = false
+    pub direct_https: bool = false
     pub https_pending: bool = false
 }
 
@@ -67,6 +69,9 @@ pub enum Msg {
     /// Gives it a tab.
     Open { id: str }
     Written { outcome: Outcome }
+    /// Opens it in the system browser.
+    Browse { url: str }
+    Host { allowed: bool }
     Direct { on: Option<bool> }
     ToggleDirect
 }
@@ -74,6 +79,7 @@ pub enum Msg {
 pub enum Job {
     Read { seq: u64 }
     Write { op: Op }
+    ReadHost
     ReadDirect
     SetDirect { on: bool }
 }
@@ -259,22 +265,27 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
             write(mut s, .Delete { id }, mut fx)
         }
         .Written { outcome } => written(mut s, move outcome, mut fx)
+        .Browse { url } => fx.act(.OpenUrl { url })
+        .Host { allowed } => s.allowed = allowed
         .Direct { on } => {
             s.https_pending = false
-            if on is .Some(_) { s.direct_https = on }
+            s.direct_https = on ?? s.direct_https
         }
-        .ToggleDirect => if s.own_server && !s.https_pending && s.direct_https is .Some(on) {
+        .ToggleDirect => if s.own_server && !s.https_pending {
             s.https_pending = true
-            fx.run(.SetDirect { on: !on })
+            fx.run(.SetDirect { on: !s.direct_https })
         }
     }
 }
 
 pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
-        .Online => {
+        .Online | .Gap => {
             read(mut s, true, mut fx)
-            if s.own_server { fx.run(.ReadDirect) }
+            if s.own_server {
+                fx.run(.ReadHost)
+                fx.run(.ReadDirect)
+            }
         }
         .Server { topic, data, .. } => match topic {
             "sidecar.updated" => if data.get_view("sidecar") is .Some(v) && cn.client.sidecars.parse(v) is .Some(row) {
@@ -298,7 +309,11 @@ priv fn base_path(s: State) -> str {
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    let free = !s.busy()
+    let online = cx.backend is .Some(_) && cx.link == .Online
+    let free = !s.busy() && online
+    let writable = !s.blocked() && online
+    let relayed = cx.backend is .Some(b) && b.relay is .Some(_)
+    let base: str = if cx.backend is .Some(b) { b.base.clone() } else { "" }
     cn.app.settings.card(mut v, t, "form", "") { mut v =>
         cn.app.settings.heading(mut v, t, "title", t.tr("settings.section.sidecars.title"))
         cn.app.settings.line(mut v, t, "name-label", t.tr("sidecars.form.name"))
@@ -321,9 +336,9 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.form_error is .Some(e) { cn.app.settings.problem(mut v, t, "error", t.tr(e)) }
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
             let label = t.tr(if s.editing.is_empty() { "sidecars.form.add" } else { "folderSelection.servers.dialog.save" })
-            cn.app.settings.button(mut v, t, "submit", label, .Primary, !s.blocked(), .Submit)
+            cn.app.settings.button(mut v, t, "submit", label, .Primary, writable, .Submit)
             if !s.editing.is_empty() {
-                cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .CancelEdit)
+                cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !s.busy(), .CancelEdit)
             }
         }
     }
@@ -350,17 +365,20 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     cn.app.settings.note(mut v, t, "status", t.tr(if x.running { "sidecars.status.running" } else { "sidecars.status.stopped" }))
                 }
                 let mine = if s.writing is .Some((.Delete { id }, _)) { id == x.id } else { false }
-                if x.running {
-                    cn.app.settings.button(mut v, t, "open", t.tr("sessionPreview.open.confirm"), .Plain, true, .Open { id: x.id.clone() })
+                let ready = x.running && online && !mine
+                // A SideCar tab knows no server: only this computer's have a preview.
+                cn.app.settings.button(mut v, t, "open", t.tr("sessionPreview.open.confirm"), .Plain, ready && s.own_server && (s.allowed || relayed), .Open { id: x.id.clone() })
+                if s.own_server {
+                    cn.app.settings.button(mut v, t, "browse", t.tr("remoteAccess.address.open"), .Plain, ready && s.allowed, .Browse { url: cn.client.sidecars.shell_url(base, x.id) })
                 }
                 cn.app.settings.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, free && !mine, .Edit { id: x.id.clone() })
-                cn.app.settings.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, !s.blocked(), .Delete { id: x.id.clone() })
+                cn.app.settings.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, writable, .Delete { id: x.id.clone() })
             }
         }
     }
-    if s.own_server && s.direct_https is .Some(on) {
+    if s.own_server {
         cn.app.settings.card(mut v, t, "direct", "") { mut v =>
-            cn.app.settings.switch(mut v, t, "switch", t.tr("sidecars.directHttps.title"), on, !s.https_pending, .ToggleDirect)
+            cn.app.settings.switch(mut v, t, "switch", t.tr("sidecars.directHttps.title"), s.direct_https, !s.https_pending && online, .ToggleDirect)
             cn.app.settings.note(mut v, t, "info", t.tr("sidecars.directHttps.info"))
         }
     }
@@ -382,6 +400,12 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             } catch { e => tell(.Loaded { seq, items: [], complete: false, error: .Some(cn.client.sidecars.refusal_message(e)) }) }
         }
         .Write { op } => tell(.Written { outcome: run_write(b, move op) })
+        .ReadHost => {
+            let answer = try cn.client.ask_json(b, cn.client.get("api/meta"))
+            if move answer is .Ok(meta) {
+                tell(.Host { allowed: cn.client.bool_at(meta, "localRequest") == .Some(true) || cn.client.bool_at(meta, "sidecarsAllowed") == .Some(true) })
+            }
+        }
         .ReadDirect => tell(.Direct { on: direct(b) })
         .SetDirect { on } => {
             let body = cn.client.value.with(cn.client.value.object(), "sidecarsOverDirectHttps", .Bool(on))

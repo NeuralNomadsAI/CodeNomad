@@ -89,12 +89,17 @@ pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, 
 pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
     let .Some(u) = s.usage else { return .None }
     let top: Option<f64> = .None
-    for w in u.windows { if w.used is .Some(x) && x > (top ?? -1.0) { top = .Some(x) } }
+    for w in u.windows { if !hidden(cx, w.name) && w.used is .Some(x) && x > (top ?? -1.0) { top = .Some(x) } }
     let .Some(x) = top else { return .None }
     .Some(percent(cx, x))
 }
 
 priv fn percent(cx: cn.app.Cx, x: f64) -> str { cx.theme.fill("providerUsage.usedPercent", [("percent", "${x.round().to_i64()}")]) }
+
+/// The credit balance shows only when Settings > Advanced asks for it.
+priv fn hidden(cx: cn.app.Cx, key: str) -> bool {
+    (key == "credits_balance" || key.starts_with("credits_balance:")) && !cx.pref_bool("showProviderUsageCreditBalance", false)
+}
 
 priv fn window_name(cx: cn.app.Cx, key: str) -> str {
     let id = "providerUsage.windows.$key"
@@ -118,6 +123,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
     for i in 0..u.windows.len() {
         let w: view Window = u.windows[i]
+        if hidden(cx, w.name) { continue }
         v.col_at("window", i, ui.Box { gap: 2.0 }) { mut v =>
             let name = window_name(cx, w.name)
             let amount = if !w.value.is_empty() { w.value.clone() } else if w.used is .Some(x) { percent(cx, x) } else { cx.theme.tr("providerUsage.unavailableValue").to_owned() }

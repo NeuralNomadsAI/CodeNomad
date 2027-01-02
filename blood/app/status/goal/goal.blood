@@ -66,7 +66,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Ms
         .Sent { error } => {
             s.pending = false
             if error is .Some(why) {
-                fx.act(.Notify { text: if why.is_empty() { cx.theme.tr("instanceShell.goal.error").to_owned() } else { why.clone() } })
+                fx.act(.Notify { text: if why.is_empty() { cx.theme.tr("instanceShell.goal.error").to_owned() } else { why.clone() }, category: .Sessions, failed: true })
             }
             read(mut s, t, mut fx)
         }

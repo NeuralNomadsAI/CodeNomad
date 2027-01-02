@@ -2,6 +2,7 @@
 namespace cn.app.settings.remote
 
 const STATE_ERROR: str = "remoteControl.state.error"
+const APPROVAL_POLL_MS: i64 = 5000
 
 /// A message of ours, or the server's own words.
 pub enum Text { Key(str), Raw(str) }
@@ -93,6 +94,12 @@ pub struct State {
     pub direct_origin: Option<str> = .None
     pub copied: Option<str> = .None
     pub approval: Approval = Approval {}
+    /// The page is about a saved server.
+    pub away: bool = false
+    /// A read of its pairing requests is due.
+    watching: bool = false
+    /// The system did not open the last address.
+    pub open_failed: bool = false
     pub direct: Direct = Direct {}
 }
 
@@ -129,6 +136,9 @@ pub enum Msg {
     CancelRename
     CopyLink { url: str }
     OpenLink { url: str }
+    /// Whether the system opened it.
+    Opened { ok: bool }
+    PollApproval { conn: u64 }
     Leave
     Poll { gen: u64 }
     Expire { gen: u64 }
@@ -483,8 +493,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .RenameText { text } => if s.rename is .Some((id, _)) { s.rename = .Some((id.clone(), text)) }
         .SaveRename => if s.rename is .Some((id, name)) && s.ready() && s.devices_verified && has_device(s, id) {
-            let clean: str = name.trim().clone()
-            if !clean.is_empty() { write(mut s, .Rename(id.clone(), clean.clone()), .Rename(id.clone(), clean), mut fx) }
+            if device_name(name) is .Some(clean) && s.devices is .Some(list) && !list.any({ d => d.id == id && d.name == clean }) {
+                write(mut s, .Rename(id.clone(), clean.clone()), .Rename(id.clone(), clean), mut fx)
+            }
         }
         .CancelRename => {
             if s.rename is .Some((id, _)) && s.mutation_error is .Some((.Rename(failed, _), _)) && failed == id {
@@ -497,7 +508,19 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.copied = .Some(url.clone())
             fx.act(.CopyText { text: url })
         }
-        .OpenLink { url } => fx.act(.OpenUrl { url })
+        .OpenLink { url } => {
+            s.open_failed = false
+            fx.act(.VisitThen {
+                url
+                done: .Settings { msg: .Page { msg: .Remote { msg: .Opened { ok: true } } } }
+                lost: .Settings { msg: .Page { msg: .Remote { msg: .Opened { ok: false } } } }
+            })
+        }
+        .Opened { ok } => s.open_failed = !ok
+        .PollApproval { conn } => if conn == s.conn {
+            s.watching = false
+            if s.shown { read_approval(mut s, mut fx) }
+        }
         .Leave => {
             s.shown = false
             s.direct.close_password()
@@ -514,6 +537,23 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Approval { msg } => update_approval(mut s.approval, s.epoch, move msg, mut fx)
     }
     schedule(mut s, mut fx)
+    watch_approval(mut s, mut fx)
+}
+
+/// A saved server sends no events: its pairing requests are read on a timer.
+priv fn watch_approval(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.away || !s.shown || !s.online || s.watching { return }
+    s.watching = true
+    fx.after(APPROVAL_POLL_MS, .PollApproval { conn: s.conn })
+}
+
+/// The name a device can take, as the server accepts it.
+pub fn device_name(raw: str) -> Option<str> {
+    let trimmed = raw.trim().clone()
+    if trimmed.is_empty() || cn.client.apis.has_control(trimmed) { return .None }
+    let name = std.text.join(std.text.split_whitespace(trimmed), " ")
+    if !cn.client.within_utf16_units(name, 80) { return .None }
+    .Some(name)
 }
 
 priv fn has_device(s: State, id: str) -> bool {
@@ -539,6 +579,8 @@ priv fn disconnect(mut s: State) {
     s.unverify()
     s.clear_link()
     s.approval = Approval {}
+    s.watching = false
+    s.open_failed = false
     s.direct.disconnect()
 }
 
@@ -554,6 +596,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             read(mut s, false, mut fx)
             read_approval(mut s, mut fx)
             refresh_direct(mut s.direct, s.epoch, mut fx)
+            watch_approval(mut s, mut fx)
         }
         .Offline => {
             s.online = false

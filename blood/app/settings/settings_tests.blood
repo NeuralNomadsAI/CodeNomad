@@ -119,7 +119,7 @@ priv fn type_in(mut r: cn.app.testing.Rig, move msg: cn.app.settings.appearance.
 test "typed colours override a built-in palette until reset, and make a palette of the user's own" {
     let r = cn.app.testing.Rig.new(1100.0, 760.0)
     r.settings(.General)
-    let actions = cn.app.testing.page(.General, "appearance").child("colors").child("actions")
+    let actions = cn.app.testing.page(.General, "appearance").child("appearance").child("colors").child("workbench").child("actions")
     let before = surface(r)
     type_in(mut r, .Hex { i: 0, text: "#101010" })
     r.click(actions.child("save"))
@@ -132,6 +132,7 @@ test "typed colours override a built-in palette until reset, and make a palette 
     r.click(actions.child("save"))
     assert surface(r) == 0x202020 && cn.app.settings.appearance.presets(r.app.cx.ui_state, dark(r)).len() == 1
     r.click(actions.child("delete"))
-    r.click(actions.child("confirm"))
-    assert surface(r) == before && cn.app.settings.appearance.presets(r.app.cx.ui_state, dark(r)).is_empty()
+    r.click(cn.app.testing.popup(0, "settings").child("appearance").child("confirm").child("footer").child("act"))
+    // Its colours stay in use, as Custom.
+    assert surface(r) == 0x202020 && surface(r) != before && cn.app.settings.appearance.presets(r.app.cx.ui_state, dark(r)).is_empty()
 }

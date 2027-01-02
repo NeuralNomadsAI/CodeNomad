@@ -117,12 +117,19 @@ priv fn keep_server(bus: cn.app.Bus, ended: cn.host.process_exit.Stop) needs { c
 /// What the window's state asks of the desktop.
 priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
     let local = a.cx.backend is .Some(b) && cn.client.loopback_origin(b.base).is_some()
+    // The icon counts unread notifications, or under `iconShowsSessionStatus` the conversations waiting or finished.
+    let status = a.cx.pref_bool("iconShowsSessionStatus", false)
     let working = false
-    let waiting: u32 = 0
+    let waiting: u32 = if status { 0 } else { cn.app.notifications.unread(a.own.notifications).to_u32() }
     for t in a.tabs {
         let (busy, unseen) = t.project.data.sessions.summary()
         working = working || busy
-        waiting += unseen
+        if status {
+            let asking = Set.new<str>()
+            for x in t.project.data.pending.permissions { let _ = asking.insert(x.session_id.clone()) }
+            for x in t.project.data.pending.forms { let _ = asking.insert(cn.app.state.owner(x)) }
+            waiting += unseen + asking.len().to_u32()
+        }
     }
     cn.app.platform.desktop.Now {
         awake: cn.app.platform.desktop.awake(local, a.cx.pref_bool("keepComputerAwake", false), working)
@@ -346,6 +353,7 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         said.append_move(scripts.turn(mut a, a.cx.now))
         if again || !said.is_empty() { r.wake_now() }
         for m in move said {
+            if m is .SystemSettings && sender is .Some(s) { a.cx.toasts_blocked = s.enabled() == .Some(false) }
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }
         // What the views are asked now is done at the next turn, which nothing else may bring.

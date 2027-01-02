@@ -151,7 +151,7 @@ fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut
                 s.tools.apply(now.clone())
                 s.arrange(p)
             } else {
-                fx.act(.Notify { text: cx.theme.tr("sessionList.favorite.error").to_owned() })
+                fx.act(.Notify { text: cx.theme.tr("sessionList.favorite.error").to_owned(), category: .Sessions, failed: true })
             }
         }
     }

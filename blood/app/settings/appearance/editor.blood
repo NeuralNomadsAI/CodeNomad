@@ -6,15 +6,17 @@ const MAX_PRESETS: u64 = 50
 /// What is being typed. `draft` counts only while its selection is the one shown.
 pub struct Editor {
     pub draft: Option<Draft> = .None
-    /// The colour whose code is shown.
+    /// The colour its window edits.
     pub selected: u64 = 0
     pub name: str = ""
     pub creating: bool = false
-    pub deleting: bool = false
+    /// The choice waiting for the typed colours to be given up.
+    pub next: Option<Msg> = .None
 }
 
 pub enum Edit {
     Pick { i: u64 }
+    Done
     Hex { i: u64, text: str }
     Name { text: str }
     New
@@ -23,6 +25,7 @@ pub enum Edit {
     Reset
     Delete
     Confirm { yes: bool }
+    Discard { yes: bool }
 }
 
 priv fn capped(text: str) -> str {
@@ -37,7 +40,7 @@ priv fn capped(text: str) -> str {
 }
 
 priv fn selection_key(cx: cn.app.Cx, dark: bool) -> str {
-    let now = selection(cx.appearance, dark)
+    let now = selection(cx.appearance, cx.ui_state, dark)
     "${mode_name(dark)}:${now.id}:${now.preset ?? ""}"
 }
 
@@ -46,18 +49,46 @@ priv fn typed(e: Editor, cx: cn.app.Cx, dark: bool) -> Vec<str> {
     hex_of(inputs(cx.appearance, cx.ui_state, dark))
 }
 
+/// Something typed which another choice, page or closing would lose.
+pub fn unsaved(e: Editor, cx: cn.app.Cx) -> bool {
+    let is_dark = dark(cx.appearance, cx.look)
+    e.creating || parsed(typed(e, cx, is_dark)) != .Some(inputs(cx.appearance, cx.ui_state, is_dark))
+}
+
 priv fn Editor.leave(mut e: Editor) {
     e.draft = .None
     e.name = ""
     e.creating = false
-    e.deleting = false
+    e.next = .None
+}
+
+/// The appearance the whole application shows while colours are typed: `.Null` for the saved one, none to keep
+/// the last while a code is incomplete.
+priv fn preview(e: Editor, cx: cn.app.Cx) -> Option<std.json.Value> {
+    let is_dark = dark(cx.appearance, cx.look)
+    let .Some(d) = e.draft else { return .Some(.Null) }
+    if d.of != selection_key(cx, is_dark) { return .Some(.Null) }
+    let colors = parsed(d.hex.clone())?
+    let now = selection(cx.appearance, cx.ui_state, is_dark)
+    let shown: std.json.Value = if cx.appearance.is_object() { cx.appearance.clone() } else { std.json.object().finish() }
+    let slot = std.json.object()
+    let scheme = std.json.object()
+    scheme.push("id", .Str { value: now.id.clone() })
+    scheme.push("colors", colors.to_json())
+    slot.push("scheme", scheme.finish())
+    cn.client.value.set(mut shown, mode_name(is_dark), slot.finish())
+    .Some(shown)
 }
 
 pub fn edit(mut e: Editor, cx: cn.app.Cx, move msg: Edit, mut fx: cn.app.Fx<Msg, Job>) {
     let is_dark = dark(cx.appearance, cx.look)
-    let now = selection(cx.appearance, is_dark)
+    let now = selection(cx.appearance, cx.ui_state, is_dark)
     match move msg {
-        .Pick { i } => e.selected = i
+        .Pick { i } => {
+            e.selected = i
+            fx.popup("color", .Dialog)
+        }
+        .Done => fx.act(.ClosePopup)
         .Hex { i, text } => {
             let hex = typed(e, cx, is_dark)
             hex[i] = text
@@ -67,8 +98,9 @@ pub fn edit(mut e: Editor, cx: cn.app.Cx, move msg: Edit, mut fx: cn.app.Fx<Msg,
         .New => {
             if presets(cx.ui_state, is_dark).len() >= MAX_PRESETS { return }
             e.creating = true
-            e.deleting = false
-            e.name = ""
+            let taken: Vec<str> = []
+            for dark in [true, false] { for p in presets(cx.ui_state, dark) { taken.push(p.name.clone()) } }
+            e.name = next_name(shown_name(cx, is_dark), taken)
         }
         .Cancel => e.leave()
         .Save => {
@@ -78,77 +110,63 @@ pub fn edit(mut e: Editor, cx: cn.app.Cx, move msg: Edit, mut fx: cn.app.Fx<Msg,
                 if name.is_empty() { return }
                 fx.act(.PatchState { patch: new_patch(is_dark, "preset-${cx.now}", name.clone(), colors) })
             } else {
-                fx.act(.PatchState { patch: save_patch(cx.appearance, is_dark, colors) })
+                fx.act(.PatchState { patch: save_patch(cx.appearance, cx.ui_state, is_dark, colors) })
             }
             e.leave()
         }
         .Reset => {
-            fx.act(.PatchState { patch: reset_patch(is_dark, now.id) })
+            // Custom has no override to drop: its own colours go back to the first ones.
+            let patch = if now.id == "custom" { save_patch(cx.appearance, cx.ui_state, is_dark, cn.theme.CUSTOM_INPUTS) } else { reset_patch(is_dark, now.id) }
+            fx.act(.PatchState { patch })
             e.leave()
         }
-        .Delete => e.deleting = true
+        .Delete => fx.popup("delete", .Dialog)
         .Confirm { yes } => {
-            e.deleting = false
+            fx.act(.ClosePopup)
             if yes && now.preset is .Some(id) {
-                fx.act(.PatchState { patch: delete_patch(cx.ui_state, is_dark, id) })
+                fx.act(.PatchState { patch: delete_patch(cx.appearance, cx.ui_state, is_dark, id) })
                 e.leave()
             }
         }
-    }
-}
-
-pub fn editor(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    let t: view cn.theme.Theme = cx.theme
-    let is_dark = dark(cx.appearance, cx.look)
-    let now = selection(cx.appearance, is_dark)
-    let hex = typed(e, cx, is_dark)
-    let saved = inputs(cx.appearance, cx.ui_state, is_dark)
-    let per: u64 = if v.width() < 440.0 { 7 } else { 14 }
-    v.col("swatches", ui.Box { gap: 6.0 }) { mut v =>
-        for line in 0..14 / per {
-            v.row_at("line", line, ui.Box { gap: 6.0 }) { mut v =>
-                for i in line * per..(line + 1) * per {
-                    let field: view cn.theme.ColorField = cn.theme.FIELDS[i]
-                    let chosen = i == e.selected
-                    let shown = cn.theme.parse_hex(hex[i]) ?? saved.get(field)
-                    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(shown, 1.0)), radius: 4.0, border_w: if chosen { 2.0 } else { 1.0 }, border: .Some(if chosen { t.c.text_primary } else { t.c.border_base }) })
-                    v.col(field.key(), ui.Box { w: .Fixed(t.target(24.0)), h: .Fixed(t.target(24.0)), style }) { mut v =>
-                        v.on_click(.Colors { msg: .Pick { i } })
-                        v.describe_label(t.tr(field.label_key()))
-                        if chosen { v.describe(ui.SELECTED, "") }
-                    }
-                }
+        .Discard { yes } => {
+            fx.act(.ClosePopup)
+            let next = e.next.take()
+            if yes && next is .Some(msg) {
+                e.leave()
+                fx.send(move msg)
             }
         }
     }
-    let field: view cn.theme.ColorField = cn.theme.FIELDS[e.selected]
-    let name = t.tr(field.label_key())
-    let i = e.selected
-    cn.app.settings.setting(mut v, t, "color", name) { mut v =>
-        v.col("box", ui.Box { w: .Fixed(96.0) }) { mut v => cn.app.settings.field(mut v, t, "hex", name, hex[i], true, { move text => .Colors { msg: .Hex { i, text } } }) }
-    }
-    let colors = parsed(hex)
-    if e.creating {
-        let title = t.tr("settings.appearance.colorScheme.custom.name")
-        cn.app.settings.setting(mut v, t, "name", title) { mut v =>
-            cn.app.settings.field(mut v, t, "field", title, e.name, true, { move text => .Colors { msg: .Name { text } } })
-        }
-    }
-    if e.deleting && now.preset is .Some(id) {
-        let mut_name: str = ""
-        for p in presets(cx.ui_state, is_dark) { if p.id == id { mut_name = p.name.clone() } }
-        cn.app.settings.line(mut v, t, "confirm", t.fill("settings.appearance.colorScheme.custom.deleteConfirm", [("name", mut_name)]))
-    }
-    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-        if e.deleting {
-            cn.app.settings.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, true, .Colors { msg: .Confirm { yes: false } })
-            cn.app.settings.button(mut v, t, "confirm", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, true, .Colors { msg: .Confirm { yes: true } })
-            return
-        }
+    if preview(e, cx) is .Some(appearance) { fx.act(.PreviewAppearance { appearance: appearance.clone() }) }
+}
+
+priv fn shown_name(cx: cn.app.Cx, dark: bool) -> str {
+    let now = selection(cx.appearance, cx.ui_state, dark)
+    if now.preset is .Some(id) { for p in presets(cx.ui_state, dark) { if p.id == id { return p.name.clone() } } }
+    cx.theme.tr(if now.id == "custom" { "settings.appearance.palette.saved" } else { label_of(now.id, dark) }).to_owned()
+}
+
+priv fn palette_list(cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let at = v.scope_id().child("trigger")
+    cn.theme.picker(mut v, t, "trigger", t.tr("settings.appearance.colorScheme.title"), shown_name(cx, dark(cx.appearance, cx.look)), "", cn.theme.SelectLook { width: 160.0 }, false, .Palettes { at })
+    v.on_key(.Up, ui.Mods {}, .Step { by: -1 })
+    v.on_key(.Down, ui.Mods {}, .Step { by: 1 })
+}
+
+/// What can be done with the palette in use.
+priv fn actions(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let is_dark = dark(cx.appearance, cx.look)
+    let now = selection(cx.appearance, cx.ui_state, is_dark)
+    let saved = inputs(cx.appearance, cx.ui_state, is_dark)
+    let colors = parsed(typed(e, cx, is_dark))
+    let original = cn.theme.built_in(now.id, is_dark) ?? cn.theme.CUSTOM_INPUTS
+    v.row("actions", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
         if now.preset is .Some(_) && !e.creating {
             cn.app.settings.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Plain, true, .Colors { msg: .Delete })
         }
-        if now.preset is .None && !e.creating && override_of(cx.ui_state, now.id) is .Some(_) {
+        if now.preset is .None && !e.creating && (saved != original || now.id != "custom" && override_of(cx.ui_state, now.id) is .Some(_)) {
             cn.app.settings.button(mut v, t, "reset", t.tr("settings.appearance.colorScheme.custom.reset"), .Plain, true, .Colors { msg: .Reset })
         }
         if e.creating {
@@ -156,8 +174,59 @@ pub fn editor(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         } else {
             cn.app.settings.button(mut v, t, "new", t.tr("settings.appearance.colorScheme.custom.new"), .Plain, presets(cx.ui_state, is_dark).len() < MAX_PRESETS, .Colors { msg: .New })
         }
-        let changed = colors is .Some(c) && c != inputs(cx.appearance, cx.ui_state, is_dark)
-        let ready = if e.creating { colors is .Some(_) && !e.name.trim().is_empty() } else { changed }
-        cn.app.settings.button(mut v, t, "save", t.tr("settings.appearance.colorScheme.custom.save"), .Primary, ready, .Colors { msg: .Save })
+        if e.creating || colors is .Some(c) && c != saved {
+            let ready = colors is .Some(_) && (!e.creating || !e.name.trim().is_empty())
+            cn.app.settings.button(mut v, t, "save", t.tr("settings.appearance.colorScheme.custom.save"), .Primary, ready, .Colors { msg: .Save })
+        }
+    }
+}
+
+/// The palette in use: its list, its colours and what can be done with them.
+pub fn editor(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let is_dark = dark(cx.appearance, cx.look)
+    let now = selection(cx.appearance, cx.ui_state, is_dark)
+    let hex = typed(e, cx, is_dark)
+    let saved = inputs(cx.appearance, cx.ui_state, is_dark)
+    let items: Vec<cn.theme.Swatch> = []
+    for i in 0..14 {
+        let field: view cn.theme.ColorField = cn.theme.FIELDS[i]
+        items.push(cn.theme.Swatch { color: ui.Color.from_rgb(cn.theme.parse_hex(hex[i]) ?? saved.get(field), 1.0), name: t.tr(field.label_key()).to_owned() })
+    }
+    let wide = v.width() >= 760.0
+    let chosen: Option<u64> = .None
+    v.row("workbench", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        palette_list(cx, mut v)
+        if wide { v.col("strip", ui.Box {}) { mut v => cn.theme.swatches(mut v, t, "swatches", items.view_of(), chosen, { i => .Colors { msg: .Pick { i } } }) } }
+        if !wide { v.spacer("gap", .Fill, .Fixed(1.0)) }
+        actions(e, cx, mut v)
+    }
+    if !wide { cn.theme.swatches(mut v, t, "swatches", items.view_of(), chosen, { i => .Colors { msg: .Pick { i } } }) }
+    if e.creating {
+        let label = t.tr("settings.appearance.colorScheme.custom.name")
+        cn.app.settings.setting(mut v, t, "name", label) { mut v =>
+            cn.app.settings.field(mut v, t, "field", label, e.name, true, { move text => .Colors { msg: .Name { text } } })
+        }
+    }
+}
+
+/// The window of one colour: its code and its three channels.
+priv fn color(e: Editor, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let is_dark = dark(cx.appearance, cx.look)
+    let i = e.selected
+    let field: view cn.theme.ColorField = cn.theme.FIELDS[i]
+    let name = t.tr(field.label_key())
+    let hex = typed(e, cx, is_dark)
+    let shown = cn.theme.parse_hex(hex[i]) ?? inputs(cx.appearance, cx.ui_state, is_dark).get(field)
+    let w = cn.theme.dialog_width(mut v, 280.0)
+    cn.app.dialog_title(mut v, t, w, name, .Colors { msg: .Done })
+    v.col("color", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        cn.app.settings.field(mut v, t, "hex", name, hex[i], true, { move text => .Colors { msg: .Hex { i, text } } })
+        for (letter, shift) in [("R", 16u32), ("G", 8u32), ("B", 0u32)] {
+            cn.theme.color_channel(mut v, t, letter, "$name $letter", letter, ((shown >> shift) & 255).to_u8(), w - 24.0 - 60.0, { x =>
+                .Colors { msg: .Hex { i, text: cn.theme.format_hex((shown & (0xFFFFFF ^ (255u32 << shift))) | (x.to_u32() << shift)) } }
+            })
+        }
     }
 }

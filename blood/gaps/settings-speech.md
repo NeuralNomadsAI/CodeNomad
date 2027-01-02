@@ -1,5 +1,6 @@
-- Hex preparation (download size, progress, cancel, resume) is not ported; only an already verified install (`Devices.hex_ready`) can be chosen.
-- No "+" to Settings > Providers on the cards: a page cannot select another section.
-- One server only: Rust keeps playback mode, format and the microphone switch on this computer's server and voices on the selected one.
-- Live voice consent and the capabilities change notice to other windows belong to the conversation runtime; neither is ported.
+- Hex can be neither prepared (download size, progress, cancel, resume) nor chosen: nothing sets `Devices.hex_ready` (the local dictation engine).
+- System dictation is never offered: nothing sets `Devices.dictation` (`app-speech.md`).
+- Up and Down on a closed picker do not change the choice (Rust `step_closed`): `theme`'s select and `rows.picker`, every page.
+- With another server picked, playback mode, format and the microphone switch are that server's; Rust keeps them on this computer's and only the voices follow the picker (`settings/target.blood`).
+- The capabilities change notice to other windows belongs to the conversation runtime and is not ported.
 - The page has no API key field.

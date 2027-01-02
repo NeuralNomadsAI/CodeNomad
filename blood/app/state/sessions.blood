@@ -169,6 +169,12 @@ pub fn Sessions.is_unseen(s: Sessions, id: str) -> bool {
     if s.activity.get_view(id) is .Some(a) { a.unseen } else { false }
 }
 
+/// Clears the marks of what runs under `id`, when it is a main conversation.
+fn Sessions.see_under(mut s: Sessions, id: str) {
+    if !(s.find(id) is .Some(r) && r.parent is .None) { return }
+    for under in s.under(id) { if under != id { s.set_unseen(under, false) } }
+}
+
 fn Sessions.owns(s: Sessions, directory: str) -> bool {
     s.folders.is_empty() || s.roots.holding(directory) is .Some(_)
 }

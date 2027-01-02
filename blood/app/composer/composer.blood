@@ -17,6 +17,7 @@ pub struct State {
     field: cn.richtext.Input = cn.richtext.Input {}
     /// Typed and not applied yet: `catch_up` does it before the next picture.
     typed: Vec<ui.InputEvent> = []
+    newline: bool = false
     fonts: Option<cn.richtext.Fonts> = .None
     host: u64 = 0
     /// The slot the field shows, and its `reset` then.
@@ -94,6 +95,8 @@ enum Recall { Waiting, Asked, Done }
 pub enum Msg {
     Nothing
     Typing { ev: ui.InputEvent }
+    /// A new line asked by a shortcut other than Enter.
+    Newline
     /// `other` queues what would steer, and the reverse.
     Send { other: bool = false }
     Stop
@@ -213,6 +216,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
     match move msg {
         .Nothing => ()
         .Typing { ev } => s.typed.push(ev)
+        .Newline => s.newline = true
         .Send { other } => s.send(cx, p, other, mut fx)
         .Escape => s.escaped(cx, p, mut fx)
         .Blur => s.leave_field(p, mut fx)
@@ -316,6 +320,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Created { n, session } => {
             let i = s.slot("")
             if s.slots[i].out is .Some(o) && o.n == n {
+                fx.act(.Tell { msg: .Status { msg: .Cleanup { msg: .Auto { created: session.clone() } } } })
                 let j = s.slot(session)
                 s.slots[j].out = std.mem.replace(mut s.slots[i].out, .None)
                 s.slots[i].rev += 1
@@ -377,8 +382,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Focus => fx.focus(field_id())
         .Providers => {
             fx.act(.ClosePopup)
-            fx.act(.Tell { msg: .Settings { msg: .Select { section: .Providers } } })
-            fx.act(.TogglePreferences)
+            fx.act(.ShowSettings { section: .Providers })
         }
         .Past { older } => s.step(p, older)
         .ExitShell => if s.find(here(p)) is .Some(i) && s.slots[i].draft.shell {
@@ -386,7 +390,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.slots[i].rev += 1
         }
         .Command { name } => { let _ = s.command(cx, p, name, mut fx) }
-        .NotBackgrounded => fx.act(.Notify { text: cx.theme.tr("promptInput.background.error.message").to_owned() })
+        .NotBackgrounded => fx.act(.Notify { text: cx.theme.tr("promptInput.background.error.message").to_owned(), category: .Sessions, failed: true })
         .NotLiked { folder, agent, model } => s.unliked.push((folder.clone(), agent.clone(), model.clone()))
         .Wrote { folder, n, ok } => {
             if ok { s.unliked.retain { u => u.0 != folder } }
@@ -466,17 +470,17 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .NotSaved { session } => {
             if s.find(session) is .Some(i) { s.slots[i].rev += 1 }
             // Said once, tried again until it works.
-            if !std.mem.replace(mut s.unkept, true) { fx.act(.Notify { text: cx.theme.tr("filesPanel.draftLimit").to_owned() }) }
+            if !std.mem.replace(mut s.unkept, true) { fx.act(.Notify { text: cx.theme.tr("filesPanel.draftLimit").to_owned(), category: .Files, failed: true }) }
             s.keeping = true
             fx.after(5000, .Keep)
         }
         .Recalled { slots } => {
-            if slots.any({ x => x.lost }) { fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned() }) }
+            if slots.any({ x => x.lost }) { fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned(), category: .Files, failed: true }) }
             s.put_back(slots)
         }
         .NotRecalled => {
             s.recall = .Done
-            fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned() })
+            fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned(), category: .Files, failed: true })
         }
     }
     // The field shows this conversation, even before anything is typed.
@@ -832,8 +836,13 @@ priv fn shifted(i: u64, at: Span, n: u64) -> u64 { if i >= at.z { i - at.z + at.
 pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
     s.read_answers(p, mut fx)
     let typed = std.mem.replace(mut s.typed, [])
-    let stale = !typed.is_empty()
+    let stale = !typed.is_empty() || s.newline
     for ev in typed { s.typing(cx, p, ev, mut fx) }
+    if std.mem.replace(mut s.newline, false) && s.fonts is .Some(f) {
+        let at = s.slot(here(p))
+        s.field.insert(f, "\n")
+        s.edited(at, cx, p, mut fx)
+    }
     let i = s.slot(here(p))
     if std.mem.replace(mut s.take, .None) is .Some(row) {
         s.taken(i, row.0, row.1, row.2, cx, p, mut fx)

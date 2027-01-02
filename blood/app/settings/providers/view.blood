@@ -1,10 +1,8 @@
 /// The provider list, one provider's models, and the page's popups.
 namespace cn.app.settings.providers
 
-/// The names of a provider's connections; twins are numbered in an order activating one keeps.
-pub fn account_names(p: cn.client.settings.provider_auth.ListedProvider) -> Vec<str> {
-    let labels: Vec<str> = [p.connection_label(c) for c in p.connections]
-    let keys: Vec<str> = [c.identity_key() for c in p.connections]
+/// Twin labels are numbered in the order of their keys, then of the list.
+pub fn numbered(labels: Vec<str>, keys: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for i in 0..labels.len() {
         let twins = 0u64
@@ -12,11 +10,21 @@ pub fn account_names(p: cn.client.settings.provider_auth.ListedProvider) -> Vec<
         for j in 0..labels.len() {
             if labels[j] != labels[i] { continue }
             twins += 1
-            if keys[j] < keys[i] { before += 1 }
+            if keys[j] < keys[i] || (keys[j] == keys[i] && j < i) { before += 1 }
         }
         out.push(if twins > 1 { "${labels[i]} (${before + 1})" } else { labels[i].clone() })
     }
     out
+}
+
+/// The names of a provider's connections, numbered in an order activating one keeps.
+pub fn account_names(p: cn.client.settings.provider_auth.ListedProvider) -> Vec<str> {
+    numbered([p.connection_label(c) for c in p.connections], [c.identity_key() for c in p.connections])
+}
+
+/// The connect picker's labels, in the order of `offered`.
+priv fn offered_names(s: cn.client.settings.provider_auth.CatalogSnapshot, offered: Vec<u64>) -> Vec<str> {
+    numbered([s.providers[i].name.clone() for i in offered], ["" for _ in offered])
 }
 
 priv fn summary(t: cn.theme.Theme, p: cn.client.settings.provider_auth.ListedProvider) -> str {
@@ -29,53 +37,58 @@ priv fn summary(t: cn.theme.Theme, p: cn.client.settings.provider_auth.ListedPro
 
 priv fn account(s: State, t: cn.theme.Theme, p: cn.client.settings.provider_auth.ListedProvider, mut v: ui.View<Msg>) {
     let enabled = !s.frozen()
-    let active: Option<cn.client.settings.provider_auth.Connection> = .None
     let names = account_names(p)
-    if !names.is_empty() {
-        cn.app.settings.setting(mut v, t, "account", t.tr("settings.accounts.current")) { mut v =>
+    let current: str = if names.is_empty() { "" } else { names[0].clone() }
+    let rename_at = v.scope_id().child("rename-field")
+    cn.app.settings.setting(mut v, t, "account", t.tr("settings.accounts.current")) { mut v =>
+        v.row("controls", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
             let at = v.scope_id().child("choice")
-            if p.credential_count() > 0 && enabled {
-                cn.app.settings.picker(mut v, t, "choice", t.tr("settings.accounts.current"), names[0], .Accounts { at, id: p.id.clone() })
-            } else {
-                cn.app.settings.line(mut v, t, "choice", names[0])
+            cn.app.settings.picker_when(mut v, t, "choice", t.tr("settings.accounts.current"), current, enabled && p.credential_count() > 0,
+                .Accounts { at, id: p.id.clone() })
+            cn.app.settings.about(mut v, t, t.tr("settings.accounts.global"), Option<Msg>.None)
+            let look = cn.theme.IconButtonLook { disabled: !enabled }
+            if p.can_connect() {
+                cn.theme.icon_button(mut v, t, "add", t.tr("settings.accounts.add"), .Plus, look, .Connect { id: p.id.clone() })
             }
-        }
-    }
-    v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        if p.can_connect() {
-            cn.app.settings.button(mut v, t, "add", t.tr("settings.accounts.add"), .Plain, enabled, .Connect { id: p.id.clone() })
-        }
-        if p.connections.len() > 0 {
-            match p.connections[0] {
-                .Credential { id, label, .. } => {
-                    cn.app.settings.button(mut v, t, "rename", t.tr("settings.accounts.rename"), .Plain, enabled,
-                        .StartRename { id: p.id.clone(), credential: id.clone(), label: label.clone() })
-                    cn.app.settings.button(mut v, t, "remove", t.tr("settings.accounts.remove"), .Danger, enabled,
-                        .Remove { id: p.id.clone(), credential: id.clone() })
+            if p.connections.len() > 0 {
+                match p.connections[0] {
+                    .Credential { id, label, .. } => {
+                        cn.theme.icon_button(mut v, t, "rename", t.tr("settings.accounts.rename"), .Pencil, look,
+                            .StartRename { id: p.id.clone(), credential: id.clone(), label: label.clone(), at: rename_at })
+                        cn.theme.icon_button(mut v, t, "remove", t.tr("settings.accounts.remove"), .Trash, look,
+                            .Remove { id: p.id.clone(), credential: id.clone() })
+                    }
+                    .Env { .. } => cn.theme.chip(mut v, t, "env", t.tr("settings.providers.source.env"), .Neutral)
                 }
-                .Env { .. } => cn.theme.chip(mut v, t, "env", t.tr("settings.providers.source.env"), .Neutral)
             }
         }
     }
     if s.rename is .Some(r) && r.provider == p.id {
         cn.app.settings.field(mut v, t, "rename-field", t.tr("settings.accounts.label"), r.text, enabled, { move value => .RenameText { value } })
+        v.on_key(.Enter, ui.Mods {}, .SaveRename)
         v.row("rename-actions", ui.Box { gap: 8.0 }) { mut v =>
-            let ready = enabled && cn.client.settings.provider_auth.credential_label(r.text) is .Some(_)
+            let ready = enabled && r.dirty && cn.client.settings.provider_auth.credential_label(r.text) is .Some(_)
             cn.app.settings.button(mut v, t, "save", t.tr("settings.configFiles.actions.save"), .Primary, ready, .SaveRename)
             cn.app.settings.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, enabled, .CancelRename)
         }
     }
     if p.account_selection.supported && p.credential_count() > 1 {
         let on = p.account_selection.enabled
-        cn.app.settings.switch(mut v, t, "auto", t.tr("settings.accounts.autoSelect"), on, enabled, .AutoSelect { id: p.id.clone(), enabled: !on })
-        cn.app.settings.note(mut v, t, "auto-hint", t.tr("settings.accounts.autoSelectHint"))
+        cn.app.settings.explained_switch(mut v, t, "auto", t.tr("settings.accounts.autoSelect"), t.tr("settings.accounts.autoSelectHint"), on, enabled,
+            .AutoSelect { id: p.id.clone(), enabled: !on })
     }
 }
 
 priv fn catalogue(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
-    cn.app.settings.card(mut v, t, "providers", t.tr("settings.providers.models.title")) { mut v =>
+    cn.app.settings.card(mut v, t, "providers", "") { mut v =>
+        cn.theme.disclosure(mut v, t, "head", t.tr("settings.providers.models.title"), !s.folded, .Fold) { mut _v => () }
+        if s.folded { return }
         if s.front is .None {
             cn.app.settings.note(mut v, t, "none", t.tr("settings.providers.empty.noInstance"))
+            return
+        }
+        if s.managing is .Some(id) && s.provider_index(id) is .Some(p) && s.snapshot is .Some(snapshot) {
+            models(s, t, snapshot.providers[p], mut v)
             return
         }
         if s.loading && s.snapshot is .None { cn.theme.loading(mut v, t, "loading", t.tr("settings.providers.loading")) }
@@ -87,14 +100,20 @@ priv fn catalogue(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         v.row("connect", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             let next = s.connectable()
             let name: str = ""
-            if next is .Some(id) && s.provider_index(id) is .Some(p) { name = snapshot.providers[p].name.clone() }
-            let at = v.scope_id().child("choice")
-            cn.app.settings.picker(mut v, t, "choice", t.tr("settings.providers.selectProvider"), name, .Providers { at })
-            cn.app.settings.button(mut v, t, "button", t.tr("settings.providers.actions.connect"), .Primary,
-                next is .Some(_) && !s.frozen(), .Connect { id: next ?? "" })
+            let offered = configurable(snapshot)
+            let names = offered_names(snapshot, offered)
+            for k in 0..offered.len() { if next == .Some(snapshot.providers[offered[k]].id.clone()) { name = names[k].clone() } }
+            let ready = next is .Some(_) && !s.frozen()
+            v.col("input", ui.Box.fill()) { mut v =>
+                let at = v.scope_id().child("choice")
+                let label = t.tr("settings.providers.selectProvider")
+                cn.theme.picker(mut v, t, "choice", label, name, label, cn.theme.SelectLook { disabled: !ready }, false, .Providers { at })
+            }
+            cn.app.settings.button(mut v, t, "button", t.tr("settings.providers.actions.connect"), .Primary, ready, .Connect { id: next ?? "" })
         }
         let listed = 0u64
-        for p in snapshot.providers {
+        for i in 0..snapshot.providers.len() {
+            let p: view cn.client.settings.provider_auth.ListedProvider = snapshot.providers[i]
             if !p.is_configured() { continue }
             listed += 1
             v.col_at("provider", listed, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
@@ -116,7 +135,9 @@ priv fn catalogue(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
 
 priv fn models(s: State, t: cn.theme.Theme, p: cn.client.settings.provider_auth.ListedProvider, mut v: ui.View<Msg>) {
     let title: str = t.tr("settings.providers.modelVisibility.title").to_owned().replace("{provider}", p.name)
-    cn.app.settings.card(mut v, t, "models", title) { mut v =>
+    v.col("models", ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.heading(mut v, t, "title", title)
+        v.key(.Escape, ui.Mods {}, if s.search.is_empty() { Msg.Back } else { Msg.Search { value: "" } })
         cn.app.settings.button(mut v, t, "back", t.tr("settings.providers.modelVisibility.back"), .Plain, true, .Back)
         cn.app.settings.note(mut v, t, "subtitle", t.tr("settings.providers.modelVisibility.subtitle"))
         let ready = s.visibility.interactive()
@@ -164,14 +185,11 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     if s.flow is .Some(flow) && s.provider_index(flow.site.integration) is .Some(p) && s.snapshot is .Some(snapshot) {
         view(flow, snapshot.providers[p], cx, mut v)
-    } else if s.managing is .Some(id) && s.provider_index(id) is .Some(p) && s.snapshot is .Some(snapshot) {
-        models(s, t, snapshot.providers[p], mut v)
     } else {
         catalogue(s, t, mut v)
         let placed = s.front is .Some(_)
         v.scope("web", { (move m: WebMsg) -> Msg => .Web { msg: m } }) { mut v => web_view(s.web, placed, t, mut v) }
         v.scope("img", { (move m: ImgMsg) -> Msg => .Img { msg: m } }) { mut v => img_view(s.img, placed, t, mut v) }
-        v.scope("snd", { (move m: SndMsg) -> Msg => .Snd { msg: m } }) { mut v => snd_view(s.snd, t, mut v) }
     }
 }
 
@@ -186,18 +204,16 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         v.scope("img", { (move m: ImgMsg) -> Msg => .Img { msg: m } }) { mut v => img_popup(s.img, t, mut v) }
         return
     }
-    if name == "snd-offered" {
-        v.scope("snd", { (move m: SndMsg) -> Msg => .Snd { msg: m } }) { mut v => snd_popup(s.snd, t, mut v) }
-        return
-    }
     let .Some(snapshot) = s.snapshot else { return }
     if name == "connectable" {
         let chosen = s.connectable() ?? ""
+        let offered = configurable(snapshot)
+        let names = offered_names(snapshot, offered)
         cn.app.settings.options(mut v, "connectable") { mut v =>
-            for i in 0..snapshot.providers.len() {
-                if !snapshot.providers[i].is_configurable() { continue }
+            for k in 0..offered.len() {
+                let i = offered[k]
                 v.col_at("row", i, ui.Box {}) { mut v =>
-                    cn.app.settings.option(mut v, t, "option", snapshot.providers[i].name, snapshot.providers[i].id == chosen,
+                    cn.app.settings.option(mut v, t, "option", names[k], snapshot.providers[i].id == chosen,
                         .Pick { id: snapshot.providers[i].id.clone() })
                 }
             }
@@ -206,8 +222,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         let names = account_names(snapshot.providers[p])
         cn.app.settings.options(mut v, "accounts") { mut v =>
             for i in 0..names.len() {
-                // An environment connection cannot be chosen.
-                let .Some(credential) = snapshot.providers[p].connections[i].credential_id() else { continue }
+                let credential: str = snapshot.providers[p].connections[i].credential_id() ?? ""
                 v.col_at("row", i, ui.Box {}) { mut v =>
                     cn.app.settings.option(mut v, t, "option", names[i], i == 0, .Activate { id: s.listing.clone(), credential })
                 }

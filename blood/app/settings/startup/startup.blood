@@ -12,6 +12,8 @@ pub struct Profiles {
     pub pinned: bool
     /// Those a window holds.
     pub busy: Vec<str> = []
+    /// In the order of `names`.
+    pub usage: Vec<Usage> = []
 }
 
 pub struct State {
@@ -42,10 +44,12 @@ pub enum Msg {
     Create
     Choose { name: str }
     Done { said: Option<(str, bool)> }
-    AskRemove { name: str }
+    /// `keep` is the Cancel button about to appear, which takes the focus.
+    AskRemove { name: str, keep: ui.Id }
     Keep
     Remove
     Restart
+    Refresh
 }
 
 pub enum Job {
@@ -108,7 +112,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             run(mut s, .Choose { name }, mut fx)
         }
         .Choose { name } => run(mut s, .Choose { name }, mut fx)
-        .AskRemove { name } => s.confirm = name
+        .AskRemove { name, keep } => {
+            s.confirm = name
+            fx.focus(keep)
+        }
+        .Refresh => read(cx, mut fx)
         .Keep => s.confirm = ""
         .Remove => if cx.store is .Some(store) && !s.confirm.is_empty() {
             let name = std.mem.replace(mut s.confirm, "")
@@ -141,29 +149,67 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         let text = t.fill(said.0, [("count", "1")])
         if said.1 { cn.app.settings.problem(mut v, t, "said", text) } else { cn.app.settings.note(mut v, t, "said", text) }
     }
-    if s.profiles is .Some(p) { profiles(s, p, t, mut v) }
+    if s.profiles is .Some(p) {
+        profiles(s, p, cx, mut v)
+    } else {
+        cn.app.settings.problem(mut v, t, "unlisted", t.tr("settings.appearance.startup.otherProfiles.loadError"))
+    }
 }
 
-priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+/// Size, last use and whether another window holds it.
+priv fn details(p: Profiles, i: u64, cx: cn.app.Cx) -> str {
+    let t: view cn.theme.Theme = cx.theme
+    let parts: Vec<str> = []
+    if i < p.usage.len() {
+        let u: view Usage = p.usage[i]
+        let size = size_label(u.bytes, t.catalogue.locale.tag())
+        parts.push(if u.complete { size } else { t.fill("settings.appearance.startup.otherProfiles.sizeAtLeast", [("size", size)]) })
+        if u.used > 0 { parts.push(t.fill("settings.appearance.startup.profiles.lastUsed", [("date", cn.app.status.when(cx, u.used))])) }
+    }
+    if p.busy.contains(p.names[i]) && p.names[i] != p.current { parts.push(t.tr("settings.appearance.startup.otherProfiles.status.inUse").to_owned()) }
+    std.text.join(parts, " \u{b7} ")
+}
+
+priv fn size_label(bytes: u64, locale: str) -> str {
+    let french = locale.starts_with("fr")
+    let units: [str; 5] = if french { ["o", "ko", "Mo", "Go", "To"] } else { ["B", "KB", "MB", "GB", "TB"] }
+    let unit: u64 = 1
+    let i: u64 = 0
+    while bytes / unit >= 1000 && i < 4 {
+        unit *= 1000
+        i += 1
+    }
+    if i == 0 { return "$bytes ${units[0]}" }
+    let tenths = (bytes * 10 + unit / 2) / unit
+    let mark = if french || locale == "pt-BR" { "," } else { "." }
+    "${tenths / 10}$mark${tenths % 10} ${units[i]}"
+}
+
+priv fn profiles(s: State, p: Profiles, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
     let summary = t.fill("settings.appearance.startup.profiles.summary", [("name", profile_label(t, p.current))])
     cn.theme.disclosure(mut v, t, "profiles", summary, s.open, .Disclose) { mut _v => }
     if !s.open { return }
     v.col("list", ui.Box { gap: 4.0 }) { mut v =>
         cn.app.settings.note(mut v, t, "next", t.tr("settings.appearance.startup.profiles.nextLaunch"))
-        for name in p.names {
+        for i in 0..p.names.len() {
+            let name: str = p.names[i].clone()
             let label = profile_label(t, name)
             let open = name == p.current
             let used = p.busy.contains(name)
             let mark = if open { " (${t.tr("settings.appearance.startup.profiles.open")})" }
-                else if used { " · ${t.tr("settings.appearance.startup.otherProfiles.status.inUse")}" }
+                else if name == p.next && !p.pinned { " (${t.tr("settings.appearance.startup.profiles.next")})" }
                 else { "" }
-            cn.theme.list_row(mut v, t, name, "$label$mark", cn.theme.RowLook { selected: name == p.next }, .Choose { name: name.clone() }) { mut v =>
-                cn.theme.row_text(mut v, t, "$label$mark", "")
+            let more = details(p, i, cx)
+            let look = cn.theme.RowLook { selected: name == p.next && !p.pinned, disabled: p.pinned || s.busy }
+            cn.theme.list_row(mut v, t, name, "$label$mark, $more", look, .Choose { name: name.clone() }) { mut v =>
+                cn.theme.row_text(mut v, t, "$label$mark", more)
             }
             if !open && name != cn.webview.DEFAULT_PROFILE_KEY {
+                let keep = v.scope_id().child("confirm").child("keep")
                 v.row("delete-$name", ui.Box { justify: .End }) { mut v =>
                     let remove = t.fill("settings.appearance.startup.profiles.delete", [("name", label.clone())])
-                    cn.app.settings.button(mut v, t, "button", remove, .Plain, !s.busy && !used, .AskRemove { name: name.clone() })
+                    cn.app.settings.button(mut v, t, "button", remove, .Plain, !s.busy && !used, .AskRemove { name: name.clone(), keep })
                 }
             }
         }
@@ -176,6 +222,7 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
             v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
                 cn.app.settings.button(mut v, t, "keep", t.tr("settings.appearance.startup.profiles.cancel"), .Plain, !s.busy, .Keep)
                 cn.app.settings.button(mut v, t, "remove", t.tr("settings.appearance.startup.profiles.confirmAction"), .Danger, !s.busy, .Remove)
+                v.on_key(.Escape, ui.Mods {}, Msg.Keep)
             }
         }
         if !p.pinned && p.next != p.current {
@@ -191,6 +238,7 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
             v.col("name-box", ui.Box {}) { mut v =>
                 cn.app.settings.field(mut v, t, "name", hint, s.name, !s.busy) { move text => .Name { text } }
                 v.on_key(.Enter, ui.Mods {}, Msg.Create)
+                v.on_key(.Escape, ui.Mods {}, Msg.Cancel)
             }
             if s.invalid { cn.app.settings.problem(mut v, t, "invalid", t.tr("settings.appearance.startup.profiles.invalidName")) }
             v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
@@ -202,6 +250,9 @@ priv fn profiles(s: State, p: Profiles, t: cn.theme.Theme, mut v: ui.View<Msg>) 
             v.row("actions", ui.Box {}) { mut v =>
                 cn.app.settings.button(mut v, t, "new", t.tr("settings.appearance.startup.profiles.new"), .Plain, !s.busy, .New { field })
             }
+        }
+        v.row("refresh", ui.Box {}) { mut v =>
+            cn.app.settings.button(mut v, t, "button", t.tr("settings.appearance.startup.profiles.refresh"), .Plain, !s.busy, .Refresh)
         }
     }
 }
@@ -236,7 +287,9 @@ priv fn read_profiles(store: cn.app.platform.storage.Store) -> Option<Profiles> 
             busy.push(name.clone())
         }
     }
-    .Some(Profiles { current, next: next.key.clone(), names, pinned: next.pinned, busy })
+    let measured: Vec<Usage> = []
+    for name in names { measured.push(usage(next, name)) }
+    .Some(Profiles { current, next: next.key.clone(), names, pinned: next.pinned, busy, usage: measured })
 }
 
 priv fn remove(store: cn.app.platform.storage.Store, name: str) -> Option<(str, bool)> needs { std.sys.Env, std.sys.Fs } {

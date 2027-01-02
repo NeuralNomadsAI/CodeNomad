@@ -38,8 +38,7 @@ pub fn spoken_text(m: cn.client.Message) -> str {
     if out.is_empty() { m.body.clone() } else { out }
 }
 
-/// Who reads aloud here, and the format to ask the server for: the server's voice when it can give a sound this computer
-/// plays, else the computer's own.
+/// Who reads aloud here, and the saved format: the server's voice when it can play the saved way, else the computer's own.
 pub fn reader(b: cn.client.Backend) -> Option<(cn.app.settings.speech.Voice, cn.app.settings.speech.Format)> needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
     let here = cn.app.settings.speech.Audio.devices()
     if !here.playback { return .None }
@@ -48,8 +47,8 @@ pub fn reader(b: cn.client.Backend) -> Option<(cn.app.settings.speech.Voice, cn.
         .Loaded(c) => .Some(c)
         _ => .None
     }
-    let format: cn.app.settings.speech.Format = if caps is .Some(c) && c.tts_formats.any({ f => f == "wav" }) { .Wav } else { .Mp3 }
-    .Some((cn.app.settings.speech.voice_of(caps, .Buffered, format, own, here.system_voice)?, format))
+    let (mode, format) = cn.app.settings.speech.playback_settings(cn.app.settings.speech.read_doc(b, .Server) ?? .Null)
+    .Some((cn.app.settings.speech.voice_of(caps, mode, format, own, here.system_voice)?, format))
 }
 
 fn make(b: Option<cn.client.Backend>, text: str, language: str) -> Option<cn.app.settings.speech.Clip> needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {

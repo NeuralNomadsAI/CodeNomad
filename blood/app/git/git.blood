@@ -331,7 +331,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 .Discard { d } => if here { s.changes.finish_bulk(d.revision) }
                 .Commit { draft, .. } => if here { s.committed(draft) }
                 .Amend { draft, .. } => if here { s.committed(draft) }
-                .Init { .. } => fx.act(.Notify { text: cx.theme.tr("filesPanel.gitInit.success").to_owned() })
+                .Init { .. } => fx.act(.Notify { text: cx.theme.tr("filesPanel.gitInit.success").to_owned(), category: .Files })
             }
             // The head moved: the inventory names the new one.
             s.read_trees(true, mut fx)
@@ -441,7 +441,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Placed { moved } => {
             s.placing = false
-            if !moved { fx.act(.Notify { text: cx.theme.tr("sessionList.worktreeMove.error").to_owned() }) }
+            if !moved { fx.act(.Notify { text: cx.theme.tr("sessionList.worktreeMove.error").to_owned(), category: .Files, failed: true }) }
             s.read_trees(true, mut fx)
             if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
         }

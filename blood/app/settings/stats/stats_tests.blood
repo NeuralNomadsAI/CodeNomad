@@ -101,6 +101,6 @@ test "durations and counts read as the Rust application writes them" {
     let t = cn.theme.Theme.built_in("", true, false, false, .En)
     assert grouped(1234567) == "1,234,567" && grouped(12) == "12"
     assert duration(t, .Some(0.0)) == "0 ms" && duration(t, .Some(1500.0)) == "1.5 s" && duration(t, .Some(61000.0)) == "1m 1s"
-    assert duration(t, .None) == "–"
+    assert duration(t, .None) == "-"
     assert slice(60, 9) == (2, 3, 50, 60)
 }

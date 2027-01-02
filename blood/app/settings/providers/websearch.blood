@@ -204,7 +204,8 @@ priv fn web_view(w: Web, placed: bool, t: cn.theme.Theme, mut v: ui.View<WebMsg>
             let shown: str = ""
             if web_selected(w) is .Some(i) { shown = "${snapshot.integrations[i].name} (${snapshot.integrations[i].id})" }
             let at = v.scope_id().child("service")
-            cn.app.settings.picker(mut v, t, "service", t.tr("toolCall.websearch.provider"), shown, .List { name: "service", at })
+            cn.app.settings.picker_when(mut v, t, "service", t.tr("toolCall.websearch.provider"), shown, free && !snapshot.integrations.is_empty(),
+                .List { name: "service", at })
             cn.app.settings.button(mut v, t, "button", t.tr("settings.providers.actions.connect"), .Primary, w.can_connect(), .Connect)
         }
         if snapshot.integrations.find_index({ i => i.id == w.connecting }) is .Some(i) {
@@ -256,7 +257,7 @@ priv fn web_view(w: Web, placed: bool, t: cn.theme.Theme, mut v: ui.View<WebMsg>
                 cn.app.settings.setting(mut v, t, "row", t.tr(level.message())) { mut v =>
                     let at = v.scope_id().child("choice")
                     let shown = selection_label(t, snapshot, defaults.levels[i].selection)
-                    cn.app.settings.picker(mut v, t, "choice", t.tr(level.message()), shown, .List { name: level.key(), at })
+                    cn.app.settings.picker_when(mut v, t, "choice", t.tr(level.message()), shown, free, .List { name: level.key(), at })
                 }
                 if level == .Global { cn.app.settings.note(mut v, t, "hint", t.tr("settings.websearch.defaultHint")) }
                 if !defaults.levels[i].path.is_empty() { cn.app.settings.note(mut v, t, "path", defaults.levels[i].path.clone()) }

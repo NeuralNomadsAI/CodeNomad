@@ -216,7 +216,7 @@ test "an approval needs six characters, and its error stays with its request" {
     assert s.approval.error == .None
 }
 
-priv fn pending(id: str) -> Option<Request> { .Some(Request { id: id.clone(), device: "Tablet" }) }
+priv fn pending(id: str) -> Waiting { Waiting { pending: .Some(Request { id: id.clone(), device: "Tablet" }) } }
 
 priv fn answers(move job: Job) -> Vec<Msg> needs { cn.client.Api, std.sys.Clock, std.sys.Random } fails { cn.client.Error } {
     let out: Vec<Msg> = []

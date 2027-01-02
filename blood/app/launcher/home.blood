@@ -128,7 +128,7 @@ priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
         device_rows(s, cx, mut v)
         if s.at is .None && s.meta.has("sidecars") {
             v.spacer("rest", .Fill, .Fill)
-            divider(mut v, t, "end")
+            cn.theme.row_divider(mut v, t, "end")
             source_row(mut v, t, "sidecars", .AppWindow, t.tr("settings.nav.sidecars").to_owned(), false, .SideCars) { mut _v => }
         }
     }
@@ -152,7 +152,7 @@ priv fn add_server(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.theme.checkbox(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), s.server_skip_tls, cn.theme.ChoiceLook {}, .ServerSkipTls)
         }
     }
-    divider(mut v, t, "under-add")
+    cn.theme.row_divider(mut v, t, "under-add")
 }
 /// What the button for a new tab offers on a right click (Rust `new_instance_launcher`).
 fn recent_popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -181,7 +181,7 @@ priv fn recent_card(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>, b
                 v.on_key(.Enter, ui.Mods {}, .OpenFirst)
                 v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
             }
-            divider(mut v, t, "under-search")
+            cn.theme.row_divider(mut v, t, "under-search")
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
             let note = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
@@ -228,7 +228,7 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, mut v: ui.V
             let more = v.scope_id().child("more")
             cn.theme.icon_button(mut v, t, "more", t.tr("folderSelection.recent.actions"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_SMALL_H) }, .Menu { path: r.path.clone(), at: more, sidecar: r.sidecar })
         }
-        divider(mut v, t, "under")
+        cn.theme.row_divider(mut v, t, "under")
     }
 }
 

@@ -110,8 +110,8 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
         .Created { name, placed } => {
             s.dialogs.create = Create {}
             fx.act(.Dismiss { name: "create-tree" })
-            fx.act(.Notify { text: cx.theme.fill("instanceShell.worktree.create.success", [("slug", name)]) })
-            if !placed { fx.act(.Notify { text: cx.theme.tr("sessionList.worktreeMove.error").to_owned() }) }
+            fx.act(.Notify { text: cx.theme.fill("instanceShell.worktree.create.success", [("slug", name)]), category: .Files })
+            if !placed { fx.act(.Notify { text: cx.theme.tr("sessionList.worktreeMove.error").to_owned(), category: .Files, failed: true }) }
             s.read_trees(true, mut fx)
             if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
         }
@@ -158,7 +158,7 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
             let name = s.label_of(slug)
             s.dialogs.remove = Remove {}
             fx.act(.Dismiss { name: "remove-tree" })
-            fx.act(.Notify { text: cx.theme.fill("instanceShell.worktree.delete.success", [("slug", name)]) })
+            fx.act(.Notify { text: cx.theme.fill("instanceShell.worktree.delete.success", [("slug", name)]), category: .Files })
             s.read_trees(true, mut fx)
         }
         .RemoveFailed { error } => {
@@ -177,10 +177,10 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
             }
             let text = if sanitized { cn.client.worktrees.sanitize_error_message(raw) } else { raw }
             if text.trim().is_empty() {
-                fx.act(.Notify { text: cx.theme.tr("instanceShell.worktree.delete.error.copyFailure").to_owned() })
+                fx.act(.Notify { text: cx.theme.tr("instanceShell.worktree.delete.error.copyFailure").to_owned(), category: .Copy, failed: true })
             } else {
                 fx.act(.CopyText { text })
-                fx.act(.Notify { text: cx.theme.tr(if sanitized { "instanceShell.worktree.delete.error.copySanitizedSuccess" } else { "instanceShell.worktree.delete.error.copySuccess" }).to_owned() })
+                fx.act(.Notify { text: cx.theme.tr(if sanitized { "instanceShell.worktree.delete.error.copySanitizedSuccess" } else { "instanceShell.worktree.delete.error.copySuccess" }).to_owned(), category: .Copy })
             }
         }
         .Close => {

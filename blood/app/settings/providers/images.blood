@@ -74,7 +74,10 @@ priv fn img_update(mut s: State, move msg: ImgMsg, mut fx: cn.app.Fx<Msg, Job>) 
             if seq != s.img.seq { return }
             s.img.loading = false
             match move read {
-                .Found(found) => s.img.snapshot = .Some(found)
+                .Found(found) => {
+                    s.img.snapshot = .Some(found)
+                    s.img.unsupported = false
+                }
                 .Unsupported => {
                     s.img.snapshot = .None
                     s.img.unsupported = true
@@ -162,7 +165,7 @@ priv fn img_view(i: Img, placed: bool, t: cn.theme.Theme, mut v: ui.View<ImgMsg>
         if snapshot.generation is .Some(g) {
             cn.app.settings.setting(mut v, t, "generation", t.tr("settings.images.generation.title")) { mut v =>
                 let at = v.scope_id().child("choice")
-                cn.app.settings.picker(mut v, t, "choice", t.tr("settings.images.generation.title"), img_label(t, g, g.global), .List { at })
+                cn.app.settings.picker_when(mut v, t, "choice", t.tr("settings.images.generation.title"), img_label(t, g, g.global), enabled, .List { at })
             }
             cn.app.settings.note(mut v, t, "generation-info", t.tr("settings.images.generation.info"))
             if g.overridden is .Some(o) {

@@ -6,7 +6,7 @@ priv fn tell(mut r: cn.app.testing.Rig, move msg: Msg) { r.tell(0, .Settings { m
 priv fn saved(r: cn.app.testing.Rig) -> Vec<str> {
     let out: Vec<str> = []
     for w in r.app.work {
-        if w.job is .Settings { job: .Page { job: .Voice { job: .Save { patch, .. } } } } { out.push(patch.encode()) }
+        if w.job is .Settings { job: .Aimed { job: .Voice { job: .Save { patch, .. } }, .. } } { out.push(patch.encode()) }
     }
     out
 }
@@ -30,5 +30,5 @@ test "a picker opens its list, a choice is saved, and leaving the section ends a
     tell(mut r, .TestInput)
     r.app.work.clear()
     r.tell(0, .Settings { msg: .Select { section: .General } })
-    assert r.app.work.view_of().any({ w => w.job is .Settings { job: .Page { job: .Voice { job: .StopListening { keep: false, .. } } } } })
+    assert r.app.work.view_of().any({ w => w.job is .Settings { job: .Aimed { job: .Voice { job: .StopListening { keep: false, .. } }, .. } } })
 }

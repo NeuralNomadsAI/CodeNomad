@@ -98,8 +98,8 @@ priv fn opencode(mut r: cn.app.testing.Rig) {
     let status: Option<cn.client.settings.opencode_status.OpenCodeStatus> = try cn.client.settings.opencode_status.parse(found)
     if status is .Some(s) {
         let reply = cn.app.settings.opencode.Reply { status: s, extras: cn.app.settings.opencode.extras(found) }
-        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Read { reply: .Some(reply), recheck: false } } } })
-        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Server { level: "INFO", login: .Some(.Off), chosen: "opencode2", saved: [] } } } })
+        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Read { reply: .Some(reply), said: false } } } })
+        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Server { config: .Some(("INFO", "opencode2")), saved: .Some([]), login: .Some(.Off) } } } })
     }
 }
 
@@ -448,7 +448,7 @@ priv fn servers(mut r: cn.app.testing.Rig) {
 
 priv fn sidecars(mut r: cn.app.testing.Rig) {
     r.app.own.settings.pages.sidecars = cn.app.settings.sidecars.State {
-        direct_https: .Some(false),
+        direct_https: false,
         cache: cn.app.settings.sidecars.Cache {
             loaded: true,
             items: [cn.client.sidecars.SideCar { id: "docs", name: "Docs", port: 4000, insecure: true, prefix_mode: .Strip, running: true, created_at: "", updated_at: "" }],

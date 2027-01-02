@@ -157,7 +157,7 @@ pub fn keep_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Edi
         }
         .NotPersisted { directory, path } => {
             // Said once, tried again until it works.
-            if !std.mem.replace(mut s.unkept, true) { fx.act(.Notify { text: cx.theme.tr("filesPanel.draftLimit").to_owned() }) }
+            if !std.mem.replace(mut s.unkept, true) { fx.act(.Notify { text: cx.theme.tr("filesPanel.draftLimit").to_owned(), category: .Files, failed: true }) }
             if !s.changed.any({ c => c.0 == directory && c.1 == path }) { s.changed.push((directory.clone(), path.clone())) }
             s.keep_soon(5000, mut fx)
         }

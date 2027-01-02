@@ -107,7 +107,7 @@ priv fn report(cx: cn.app.Cx, title: str, f: Failure, mut fx: cn.app.Fx<Msg, Job
         "temporary_not_temporary" | "temporary_not_found" => cx.theme.tr("temporaryInstance.error.notTemporary").to_owned()
         _ => if f.said.is_empty() { cx.theme.tr("rune.open_error").to_owned() } else { f.said.clone() }
     }
-    fx.act(.Notify { text: "${cx.theme.tr(title)}: $why" })
+    fx.act(.Notify { text: "${cx.theme.tr(title)}: $why", failed: true })
 }
 
 pub fn popup(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {

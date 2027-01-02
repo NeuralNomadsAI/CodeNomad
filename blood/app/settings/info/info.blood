@@ -6,6 +6,10 @@ const STACKED: f32 = 560.0
 const NAME_W: f32 = 220.0
 
 pub struct State {
+    /// The picked server's cards, below the picker; else this computer's.
+    pub server: bool = false
+    /// The picked server is a saved one.
+    pub away: bool = false
     pub meta: Option<std.json.Value> = .None
     pub opencode: Option<cn.client.settings.opencode_status.OpenCodeStatus> = .None
     pub loading: bool = false
@@ -17,6 +21,11 @@ pub struct State {
     pub confirm_stop: bool = false
     pub troubleshooting: bool = false
     pub feed_failed: bool = false
+    /// The version the server installs, while it does.
+    pub expected: Option<str> = .None
+    /// Whether the published issue form still takes the fields; none until read.
+    pub form: Option<bool> = .None
+    pub saving: bool = false
 }
 
 pub enum Notice {
@@ -38,6 +47,11 @@ pub enum Msg {
     InstallRelease
     Report
     Support
+    Form { fits: Option<bool> }
+    Save
+    Saved { failed: bool }
+    RemoteAccess
+    FeedHelp
     Feeds { at: ui.Id }
     Feed { feed: str }
     FeedSaved { saved: bool }
@@ -45,8 +59,10 @@ pub enum Msg {
     Checked { offer: Option<cn.client.settings.server_admin.UpdateCheck>, error: Option<cn.client.settings.server_admin.AdminError> }
     Install
     Installed { apply: Option<cn.client.settings.server_admin.UpdateApply>, error: Option<cn.client.settings.server_admin.AdminError> }
+    /// The updated server answers, or the message key of why it does not.
+    Awaited { failed: Option<str> }
     Restart
-    Restarted { lost: Option<bool> }
+    Restarted { failed: Option<str> }
     Stop
     StopChoice { accept: bool }
     Stopped { error: Option<cn.client.settings.server_admin.AdminError> }
@@ -54,12 +70,17 @@ pub enum Msg {
 }
 
 pub enum Job {
-    Read
+    /// This computer's diagnostics also name OpenCode.
+    Read { opencode: bool }
     Feed { feed: str }
     Check { target: cn.client.settings.server_admin.UpdateTarget }
     Install { target: cn.client.settings.server_admin.UpdateTarget, offer: Option<cn.client.settings.server_admin.UpdateCheck> }
+    Await { expected: Option<str>, before: Option<str> }
     Restart
-    Stop
+    /// `probe` asks again whether the server is still there.
+    Stop { probe: bool }
+    Form
+    Save { name: str, text: str }
 }
 
 priv fn capable(meta: std.json.Value, name: str) -> bool {
@@ -71,8 +92,8 @@ priv fn capable(meta: std.json.Value, name: str) -> bool {
 }
 
 /// What the server can update itself: its own desktop app seen from elsewhere, or a standalone server.
-pub fn update_target(meta: std.json.Value) -> Option<cn.client.settings.server_admin.UpdateTarget> {
-    if capable(meta, "desktop-update") && cn.client.bool_at(meta, "localRequest") == .Some(false) { return .Some(.Desktop) }
+pub fn update_target(meta: std.json.Value, away: bool) -> Option<cn.client.settings.server_admin.UpdateTarget> {
+    if capable(meta, "desktop-update") && (away || cn.client.bool_at(meta, "localRequest") == .Some(false)) { return .Some(.Desktop) }
     if cn.client.bool_at(meta, "serverSelfUpdate.supported") == .Some(true) { .Some(.Server) } else { .None }
 }
 
@@ -96,7 +117,30 @@ priv fn notice_of(e: cn.client.settings.server_admin.AdminError) -> Notice {
 priv fn read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.loading { return }
     s.loading = true
-    fx.run(.Read)
+    fx.run(.Read { opencode: !s.server })
+}
+
+priv fn check_update(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.server || s.busy { return }
+    let .Some(meta) = s.meta else { return }
+    let .Some(target) = update_target(meta, s.away) else { return }
+    s.busy = true
+    s.offer = .None
+    s.notice = .Some(.Checking)
+    fx.run(.Check { target })
+}
+
+priv fn await_update(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.busy = true
+    let before: Option<str> = if s.meta is .Some(meta) { value(meta, "startId") } else { .None }
+    fx.run(.Await { expected: s.expected.clone(), before })
+}
+
+priv fn said(text: str, failed: bool) -> cn.app.AreaMsg { .Notifications { msg: .Notice { text: text.clone(), category: .Settings, failed } } }
+
+/// Opens a page in the browser, and says `lost` when the system would not.
+priv fn visit(url: str, lost: str, mut fx: cn.app.Fx<Msg, Job>) {
+    fx.act(.VisitThen { url: url.clone(), done: .Settings { msg: .Arranged }, lost: said(lost, true) })
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -110,24 +154,49 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 if s.notice is .Some(.Stopped) { s.notice = .None; s.busy = false }
             }
             s.opencode = opencode
+            // A server which can update itself is asked at once what it offers.
+            if !s.failed && s.notice is .None && s.offer is .None { check_update(mut s, mut fx) }
         }
         .Refresh => {
+            if !s.server {
+                fx.act(.Tell { msg: .Updates { msg: .Check } })
+            } else if s.notice is .Some(.Stopped) {
+                s.notice = .None
+                s.busy = false
+            }
             read(mut s, mut fx)
-            fx.act(.Tell { msg: .Updates { msg: .Check } })
         }
         .Copy => if s.meta is .Some(meta) {
-            fx.act(.CopyText { text: report(cx.theme, meta, s.opencode, this_client(), today(cx.now)) })
-            fx.act(.Notify { text: cx.theme.tr("settings.info.diagnostics.copied").to_owned() })
+            fx.act(.CopyThen {
+                text: report(cx.theme, meta, s.opencode, this_client(), today(cx.now))
+                done: said(cx.theme.tr("settings.info.diagnostics.copied").to_owned(), false)
+                lost: .Some(said(cx.theme.tr("settings.info.diagnostics.copyFailed").to_owned(), true))
+            })
+        }
+        .Save => if !s.saving && s.meta is .Some(meta) {
+            s.saving = true
+            let name = "codenomad-diagnostics-${today(cx.now).replace(":", "-")}.txt"
+            fx.run(.Save { name, text: report(cx.theme, meta, s.opencode, this_client(), today(cx.now)) })
+        }
+        .Saved { failed } => {
+            s.saving = false
+            if failed { fx.act(.Notify { text: cx.theme.tr("settings.info.actions.failed").to_owned(), category: .Settings, failed: true }) }
         }
         .Download => if s.meta is .Some(meta) {
             let page = if cn.app.updates.shown(cx.release, release_offer(meta)) is .Some((_, url)) { url.clone() } else { "https://github.com/${cn.updater.REPOSITORY}/releases" }
-            fx.act(.OpenUrl { url: page })
+            visit(page, cx.theme.tr("settings.info.actions.failed"), mut fx)
         }
         .InstallRelease => fx.act(.Tell { msg: .Updates { msg: .Install } })
+        .Form { fits } => s.form = fits
         .Report => if s.meta is .Some(meta) {
-            fx.act(.OpenUrl { url: bug_link(meta, s.opencode, .None, this_client()) })
+            visit(bug_link(meta, s.opencode, s.form, this_client()), cx.theme.tr("settings.info.actions.failed"), mut fx)
         }
-        .Support => fx.act(.OpenUrl { url: "https://neuralnomadsai.github.io/CodeNomad/sponsor.html" })
+        .Support => {
+            let url = cn.app.settings.help_url(cx, "sponsor.html")
+            visit(url, cx.theme.tr("commands.openSponsor.failed").to_owned().replace("{url}", url), mut fx)
+        }
+        .FeedHelp => visit(cn.app.settings.help_url(cx, "updates.html#feed"), cx.theme.tr("settings.info.actions.failed"), mut fx)
+        .RemoteAccess => fx.act(.ShowSettings { section: .Remote })
         .Feeds { at } => fx.popup("feeds", .At { id: at })
         .Feed { feed } => {
             fx.act(.ClosePopup)
@@ -143,12 +212,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             read(mut s, mut fx)
             fx.act(.Tell { msg: .Updates { msg: .Check } })
         }
-        .Check => if !s.busy && s.meta is .Some(meta) && update_target(meta) is .Some(target) {
-            s.busy = true
-            s.offer = .None
-            s.notice = .Some(.Checking)
-            fx.run(.Check { target })
-        }
+        .Check => check_update(mut s, mut fx)
         .Checked { offer, error } => {
             s.busy = false
             s.notice = .None
@@ -164,8 +228,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
             s.offer = offer
         }
-        .Install => if !s.busy && s.meta is .Some(meta) && update_target(meta) is .Some(target) {
+        .Install => if !s.busy && s.meta is .Some(meta) && update_target(meta, s.away) is .Some(target) {
             let offer = std.mem.take(mut s.offer)
+            s.expected = if offer is .Some(o) && o.next_version is .Some(next) { .Some(next.clone()) } else { .None }
             s.busy = true
             s.notice = .Some(.Updating)
             fx.run(.Install { target, offer })
@@ -173,10 +238,23 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Installed { apply, error } => {
             s.busy = false
             s.notice = .None
-            if error is .Some(e) { s.notice = .Some(notice_of(e)) }
+            if error is .Some(e) {
+                if e == .Transport {
+                    // The reply was lost, perhaps to the restart itself.
+                    s.notice = .Some(.Checking)
+                    await_update(mut s, mut fx)
+                } else if e == .Unavailable(.Some("offer_changed")) {
+                    check_update(mut s, mut fx)
+                } else {
+                    s.notice = .Some(notice_of(e))
+                }
+            }
             if apply is .Some(done) {
                 if done.restarting {
+                    if done.to is .Some(to) { s.expected = .Some(to.clone()) }
                     s.notice = .Some(.Restarting)
+                    await_update(mut s, mut fx)
+                    return
                 } else if done.outcome == "up_to_date" {
                     s.notice = .Some(.UpToDate)
                 } else if done.to is .Some(next) {
@@ -185,18 +263,20 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 read(mut s, mut fx)
             }
         }
+        .Awaited { failed } => {
+            s.busy = false
+            s.expected = .None
+            s.notice = if failed is .Some(why) { .Some(.Failed { why: why.clone() }) } else { .None }
+            read(mut s, mut fx)
+        }
         .Restart => if !s.busy {
             s.busy = true
             s.notice = .Some(.Restarting)
             fx.run(.Restart)
         }
-        .Restarted { lost } => {
+        .Restarted { failed } => {
             s.busy = false
-            s.notice = match lost {
-                .Some(true) => .Some(.Failed { why: "remoteBrowse.unreachable" })
-                .Some(false) => .Some(.Failed { why: "settings.info.actions.failed" })
-                .None => .None
-            }
+            s.notice = if failed is .Some(why) { .Some(.Failed { why: why.clone() }) } else { .None }
             read(mut s, mut fx)
         }
         .Stop => if !s.busy {
@@ -207,7 +287,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             if accept && s.confirm_stop && !s.busy {
                 s.busy = true
-                fx.run(.Stop)
+                fx.run(.Stop { probe: !s.away })
             }
             s.confirm_stop = false
         }
@@ -228,6 +308,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
         .Online => {
             s.loading = false
             read(mut s, mut fx)
+            if !s.server && s.form is .None { fx.run(.Form) }
         }
         .Offline => s.loading = false
         _ => ()
@@ -235,10 +316,11 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
 }
 
 priv fn this_client() -> Client {
+    let arm = match std.os.host_cpu() { .X86_64 => false, .Aarch64 => true }
     let os: str = match std.os.target() {
-        .Windows => "Windows"
-        .MacOs => "macOS"
-        .Linux => "Linux"
+        .Windows => if arm { "Windows arm64" } else { "Windows x64" }
+        .MacOs => if arm { "macOS arm64" } else { "macOS x64" }
+        .Linux => if arm { "Linux aarch64" } else { "Linux x86_64" }
         _ => "-"
     }
     Client { runtime: "Blood", platform: "desktop", os }
@@ -267,7 +349,7 @@ priv fn about(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: ui.View<
     cn.app.settings.card(mut v, t, "about", t.tr("settings.section.info.title")) { mut v =>
         let server = value(meta, "serverVersion")
         row(mut v, t, "settings.info.version.app", if server is .Some(_) { server.clone() } else { value(meta, "ui.version") })
-        if value(meta, "ui.version") is .Some(ui) { row(mut v, t, "settings.info.version.ui", .Some(ui.clone())) }
+        row(mut v, t, "settings.info.version.ui", .Some(value(meta, "ui.version") ?? cn.updater.VERSION.clone()))
         if value(meta, "ui.source") is .Some(source) && source != "missing" { row(mut v, t, "settings.info.version.uiSource", .Some(source.clone())) }
         let client = this_client()
         row(mut v, t, "settings.info.runtime.type", .Some(client.runtime.clone()))
@@ -309,7 +391,7 @@ priv fn updates(s: State, cx: cn.app.Cx, meta: std.json.Value, mut v: ui.View<Ms
             cn.app.settings.setting(mut v, t, "feed", t.tr("settings.info.updates.feed")) { mut v =>
                 let at = v.scope_id().child("choice")
                 v.row("line", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    cn.app.settings.about(mut v, t, t.tr("settings.info.updates.feed.help"), Option<Msg>.None)
+                    cn.app.settings.about(mut v, t, t.tr("settings.info.updates.feed.help"), .Some(.FeedHelp))
                     cn.app.settings.picker(mut v, t, "choice", t.tr("settings.info.updates.feed"), t.tr("settings.info.updates.feed.$feed"), .Feeds { at })
                 }
             }
@@ -341,15 +423,28 @@ priv fn notice(s: State, t: cn.theme.Theme, desktop: bool, mut v: ui.View<Msg>) 
     cn.app.settings.note(mut v, t, "notice", line)
 }
 
+/// The picked server's update, and what names it when it is a saved one.
 priv fn server_update(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: ui.View<Msg>) {
-    let .Some(target) = update_target(meta) else { return }
-    let desktop = target == .Desktop
+    let target = update_target(meta, s.away)
+    if target is .None && !s.away { return }
+    let desktop = target == .Some(.Desktop)
     cn.app.settings.card(mut v, t, "server", t.tr(if desktop { "settings.info.server.desktopUpdate" } else { "settings.info.server.update" })) { mut v =>
+        if s.away {
+            row(mut v, t, "settings.info.version.server", value(meta, "serverVersion"))
+            row(mut v, t, "settings.info.server.os", server_os(meta))
+            row(mut v, t, "settings.info.server.arch", value(meta, "system.arch"))
+            row(mut v, t, "settings.info.server.root", value(meta, "workspaceRoot"))
+        }
+        if (s.away || desktop) && value(meta, "system.hostname") is .Some(host) { row(mut v, t, "settings.info.server.hostname", .Some(host.clone())) }
+        if target is .None {
+            if s.notice is .None { cn.app.settings.note(mut v, t, "unavailable", t.tr("settings.info.server.updateUnavailable")) }
+            return
+        }
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            // The desktop app installs only what a check offered.
+            let nothing = s.notice is .Some(.UpToDate) || (desktop && !(s.notice is .Some(.Available { .. })))
+            cn.app.settings.button(mut v, t, "install", t.tr(if desktop { "settings.info.server.updateApp" } else { "settings.info.server.update" }), .Primary, !s.busy && !nothing, .Install)
             cn.app.settings.button(mut v, t, "check", t.tr("settings.info.updates.refresh"), .Plain, !s.busy, .Check)
-            if s.notice is .Some(.Available { .. }) {
-                cn.app.settings.button(mut v, t, "install", t.tr("releases.desktop.install"), .Primary, !s.busy, .Install)
-            }
         }
         notice(s, t, desktop, mut v)
     }
@@ -360,7 +455,8 @@ priv fn diagnostics(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         cn.app.settings.note(mut v, t, "privacy", t.tr("settings.info.diagnostics.privacy"))
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
             let ready = s.meta is .Some(_)
-            cn.app.settings.button(mut v, t, "copy", t.tr("settings.info.diagnostics.copy"), .Plain, ready, .Copy)
+            cn.app.settings.button(mut v, t, "copy", t.tr("settings.info.diagnostics.copy"), .Plain, ready && !s.saving, .Copy)
+            cn.app.settings.button(mut v, t, "save", t.tr("settings.info.diagnostics.download"), .Plain, ready && !s.saving, .Save)
             cn.app.settings.button(mut v, t, "report", t.tr("settings.info.diagnostics.reportBug"), .Primary, ready, .Report)
         }
     }
@@ -371,7 +467,7 @@ priv fn troubleshooting(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v
     let stop = capable(meta, "server-shutdown")
     if !restart && !stop { return }
     cn.app.settings.card(mut v, t, "troubleshooting", "") { mut v =>
-        cn.app.settings.button(mut v, t, "fold", t.tr("settings.opencode.setup.troubleshooting"), .Plain, true, .Troubleshooting)
+        cn.theme.disclosure(mut v, t, "fold", t.tr("settings.opencode.setup.troubleshooting"), s.troubleshooting, .Troubleshooting, { mut _v => () })
         if s.troubleshooting {
             v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
                 if restart { cn.app.settings.button(mut v, t, "restart", t.tr("settings.info.server.restart"), .Plain, !s.busy, .Restart) }
@@ -379,7 +475,7 @@ priv fn troubleshooting(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v
             }
         }
         // Without a server update card, what a restart or stop answered shows here.
-        if update_target(meta) is .None { notice(s, t, false, mut v) }
+        if update_target(meta, s.away) is .None { notice(s, t, false, mut v) }
     }
 }
 
@@ -402,11 +498,36 @@ priv fn connectivity(s: State, t: cn.theme.Theme, meta: std.json.Value, mut v: u
             }
         }
         cn.app.settings.note(mut v, t, "disclaimer", t.tr("settings.info.connectivity.disclaimer"))
+        cn.app.settings.button(mut v, t, "remote", t.tr("settings.nav.remote"), .Plain, true, .RemoteAccess)
     }
+}
+
+priv fn draw_server(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    // A saved server which does not answer, or was stopped, offers only to ask again.
+    if s.away && (s.failed || s.notice is .Some(.Stopped)) {
+        if s.failed {
+            cn.app.settings.problem(mut v, t, "failed", t.tr("settings.info.connectivity.loadFailed"))
+        } else {
+            cn.app.settings.note(mut v, t, "notice", t.tr("loadingScreen.status.stopped"))
+        }
+        cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, !s.loading, .Refresh)
+        return
+    }
+    let meta: view std.json.Value = if s.meta is .Some(m) { m } else {
+        // This computer's failure already shows on its own cards.
+        if s.away { cn.app.settings.note(mut v, t, "loading", t.tr("rune.loading")) }
+        return
+    }
+    server_update(s, t, meta, mut v)
+    troubleshooting(s, t, meta, mut v)
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
+    if s.server {
+        draw_server(s, t, mut v)
+        return
+    }
     if s.failed { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.info.connectivity.loadFailed")) }
     let meta: view std.json.Value = if s.meta is .Some(m) { m } else {
         if s.loading { cn.app.settings.note(mut v, t, "loading", t.tr("remoteAccess.addresses.loading")) }
@@ -418,9 +539,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     cn.app.settings.card(mut v, t, "support", t.tr("settings.info.support.title")) { mut v =>
         cn.app.settings.button(mut v, t, "open", t.tr("settings.info.support.open"), .Plain, true, .Support)
     }
-    server_update(s, t, meta, mut v)
     diagnostics(s, t, mut v)
-    troubleshooting(s, t, meta, mut v)
     connectivity(s, t, meta, mut v)
 }
 
@@ -435,21 +554,20 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             }
         }
     } else if name == "stop" {
-        v.col("stop", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
-            cn.app.settings.line(mut v, t, "question", t.tr("settings.info.server.stop.confirm"))
-            v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                cn.app.settings.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, true, .StopChoice { accept: false })
-                cn.app.settings.button(mut v, t, "confirm", t.tr("settings.info.server.stop"), .Danger, true, .StopChoice { accept: true })
-            }
-        }
+        let stop = t.tr("settings.info.server.stop").to_owned()
+        cn.theme.confirm(mut v, t, "confirm", stop.clone(), t.tr("settings.info.server.stop.confirm").to_owned(), stop.clone(), true, .StopChoice { accept: false }, .StopChoice { accept: true })
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, cn.host.files.FilesSys, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     match move job {
-        .Read => {
+        .Read { opencode: wanted } => {
             let meta: Option<std.json.Value> = try cn.client.settings.metadata_of(b)
-            let opencode: Option<cn.client.settings.opencode_status.OpenCodeStatus> = try cn.client.settings.opencode_status_of(b, false)
+            let opencode: Option<cn.client.settings.opencode_status.OpenCodeStatus> = .None
+            if wanted {
+                let found: Option<cn.client.settings.opencode_status.OpenCodeStatus> = try cn.client.settings.opencode_status_of(b, false)
+                opencode = found
+            }
             tell(.Read { meta, opencode })
         }
         .Feed { feed } => {
@@ -468,22 +586,82 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         } catch {
             e => tell(.Installed { apply: .None, error: .Some(e) })
         }
-        .Restart => tell(.Restarted { lost: restarted(b) })
-        .Stop => try {
-            cn.client.settings.server_admin.shutdown(b)?
-            tell(.Stopped { error: .None })
-        } catch {
-            e => tell(.Stopped { error: .Some(e) })
+        .Await { expected, before } => tell(.Awaited { failed: updated(b, expected, before) })
+        .Restart => tell(.Restarted { failed: restarted(b) })
+        .Stop { probe } => match try cn.client.settings.server_admin.shutdown(b) {
+            .Err(e) => tell(.Stopped { error: .Some(e) })
+            .Ok(_) => {
+                tell(.Stopped { error: .None })
+                // The connection can outlive the server: ask once whether it is still there.
+                if probe {
+                    std.sys.Clock.sleep(std.time.millis(3000))
+                    let meta: Option<std.json.Value> = try cn.client.settings.metadata_of(b)
+                    if meta is .Some(_) { tell(.Read { meta, opencode: .None }) }
+                }
+            }
+        }
+        .Form => tell(.Form { fits: published_form() })
+        .Save { name, text } => {
+            let .Some(path) = cn.host.files.choose_save(name) else {
+                tell(.Saved { failed: false })
+                return
+            }
+            let written = try std.sys.Fs.write(path, std.bytes.of_str(text))
+            tell(.Saved { failed: written.is_err() })
         }
     }
 }
 
-/// Restarts and waits for the new server: nothing when it answers, else whether it was lost.
-priv fn restarted(b: cn.client.Backend) -> Option<bool> needs { cn.client.Api, std.sys.Clock } {
-    let interval = cn.client.settings.server_admin.RESTART_POLL_MS
-    let limit = cn.client.settings.server_admin.RESTART_TIMEOUT_MS
+/// Reads the published bug form; none when GitHub does not answer.
+priv fn published_form() -> Option<bool> needs { http.Client } {
+    let request = http.ClientRequest.get(cn.client.settings.info.BUG_SOURCE).with_max_response_bytes(cn.client.settings.info.BUG_SOURCE_LIMIT)
+        .with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 })
+    let named = try request.with_header("User-Agent", "CodeNomad")
+    let .Ok(request) = move named else { return .None }
+    let sent = try http.Client.execute(request)
+    let .Ok(reply) = move sent else { return .None }
+    if reply.status != 200 { return .None }
+    cn.client.settings.info.inspect_form(std.text.from_utf8_lossy(reply.body))
+}
+
+/// Restarts and waits for the new server: nothing when it answers, else the message of why not.
+priv fn restarted(b: cn.client.Backend) -> Option<str> needs { cn.client.Api, std.sys.Clock } {
     let asked = try cn.client.settings.server_admin.restart_with_start_id(b, false)
-    let .Ok(before) = asked else { return .Some(false) }
-    let waited = try cn.client.settings.server_admin.wait_for_restart(b, before.clone(), interval, limit)
-    if waited is .Err(e) { .Some(e.lost) } else { .None }
+    if asked is .Err(e) {
+        return .Some(if e is .Server(why) { why.clone() } else { "settings.info.actions.failed" })
+    }
+    let .Ok(before) = asked else { return .Some("settings.info.actions.failed") }
+    waited(b, before.clone())
+}
+
+priv fn waited(b: cn.client.Backend, before: Option<str>) -> Option<str> needs { cn.client.Api, std.sys.Clock } {
+    let answered = try cn.client.settings.server_admin.wait_for_restart(b, before.clone(),
+        cn.client.settings.server_admin.RESTART_POLL_MS, cn.client.settings.server_admin.RESTART_TIMEOUT_MS)
+    if answered is .Err(e) { .Some(if e.lost { "remoteBrowse.unreachable" } else { "settings.info.actions.failed" }) } else { .None }
+}
+
+/// Waits for the server to answer as `expected`, or as a new one when the version is unknown. Answers of
+/// the old server count towards giving up only while it installs nothing.
+priv fn updated(b: cn.client.Backend, expected: Option<str>, before: Option<str>) -> Option<str> needs { cn.client.Api, std.sys.Clock } {
+    let .Some(version) = expected else { return waited(b, before.clone()) }
+    let delay: u64 = 2
+    let idle: u64 = 0
+    while true {
+        std.sys.Clock.sleep(std.time.millis((delay * 1000).to_i64()))
+        let answer: Option<std.json.Value> = try cn.client.settings.metadata_of(b)
+        if answer is .Some(meta) {
+            if value(meta, "serverVersion") == .Some(version.clone()) { break }
+            if cn.client.bool_at(meta, "updateInProgress") == .Some(true) {
+                idle = 0
+            } else if idle >= cn.client.settings.server_admin.INSTALL_TIMEOUT_MS / 1000 {
+                return .Some("settings.info.connectivity.loadFailed")
+            } else {
+                idle += delay
+            }
+        } else {
+            idle = 0
+        }
+        delay = std.num.min<u64>(delay * 2, 16)
+    }
+    .None
 }

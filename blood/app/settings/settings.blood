@@ -85,8 +85,10 @@ pub struct State {
 }
 
 pub enum Msg {
-    /// The window opened.
-    Opened
+    /// The window opened, from a tab: its saved server, empty for this computer's, and its project there.
+    Opened { server: str = "", front: Option<cn.app.Front> = .None }
+    /// The Escape key.
+    Escape
     /// The window is to close.
     Close
     /// `Cx.front` changed.
@@ -114,29 +116,44 @@ pub enum Job {
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Opened => {
+        .Opened { server, front } => {
             s.shown = true
+            opened_from(mut s, move server, move front)
             appear(mut s, cx, mut fx)
         }
-        .Close => if s.pages.memory.dirty() {
-            update(mut s, cx, .Select { section: .General }, mut fx)
-            update_page(mut s, cx, .Memory { msg: .AskClose }, mut fx)
-        } else if s.pages.config_files.dirty() || s.pages.config_files.has_unconfirmed_write() {
-            // The draft needs its owner's word first.
-            update(mut s, cx, .Select { section: .ConfigFiles }, mut fx)
-            update_page(mut s, cx, .ConfigFiles { msg: .AskClose }, mut fx)
+        .Escape => if s.section == .General && s.pages.memory.draft is .Some(_) {
+            page_update(mut s, cx, .Memory { msg: .Cancel }, mut fx)
         } else {
-            close(mut s, cx, mut fx)
+            update(mut s, cx, .Close, mut fx)
+        }
+        .Close => if !writing(s) {
+            if s.pages.memory.dirty() {
+                show(mut s, cx, .General, mut fx)
+                page_update(mut s, cx, .Memory { msg: .AskClose }, mut fx)
+            } else if cn.app.settings.appearance.unsaved(s.pages.appearance.colors, cx) {
+                show(mut s, cx, .General, mut fx)
+                page_update(mut s, cx, .Appearance { msg: .Leave { to: .None } }, mut fx)
+            } else if s.pages.config_files.dirty() {
+                // The draft needs its owner's word first.
+                show(mut s, cx, .ConfigFiles, mut fx)
+                page_update(mut s, cx, .ConfigFiles { msg: .AskClose }, mut fx)
+            } else {
+                close(mut s, cx, mut fx)
+            }
         }
         .Front => if s.shown {
             for page in s.section.pages() { page_event(mut s, cx, page, .Session, mut fx) }
         }
         .Select { section } => {
             fx.act(.ClosePopup)
-            if section != s.section {
-                leave(mut s, cx, mut fx)
-                s.section = section
-                appear(mut s, cx, mut fx)
+            // A draft or a save in progress is not walked away from.
+            let stays = writing(s) || s.pages.memory.dirty() || (s.section == .Servers && s.pages.servers.form is .Some(_))
+            if !stays && listed(s, cx, section) {
+                if section != s.section && s.section == .General && cn.app.settings.appearance.unsaved(s.pages.appearance.colors, cx) {
+                    page_update(mut s, cx, .Appearance { msg: .Leave { to: .Some(section) } }, mut fx)
+                } else {
+                    show(mut s, cx, section, mut fx)
+                }
             }
         }
         .Sections { at } => fx.popup("sections", .At { id: at })
@@ -153,7 +170,20 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Store { msg } => store(mut s, cx, move msg, mut fx)
         .Arranged => ()
     }
+    follow_memory(mut s, cx, mut fx)
     aim_jobs(s, mut fx)
+}
+
+/// A memory or config file save is in progress.
+priv fn writing(s: State) -> bool {
+    s.pages.config_files.busy() || (s.pages.memory.draft is .Some(d) && d.busy)
+}
+
+priv fn show(mut s: State, cx: cn.app.Cx, section: Section, mut fx: cn.app.Fx<Msg, Job>) {
+    if section == s.section { return }
+    leave(mut s, cx, mut fx)
+    s.section = section
+    appear(mut s, cx, mut fx)
 }
 
 priv fn close(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
@@ -172,8 +202,13 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) needs 
     }
     if s.section != .ConfigFiles { return }
     let f = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
-    cn.app.settings.config_files.catch_up(mut s.pages.config_files, cx, mut f)
+    if !away(s, .ConfigFiles) {
+        cn.app.settings.config_files.catch_up(mut s.pages.config_files, cx, mut f)
+    } else if away_cx(s, cx, .ConfigFiles) is .Some(x) {
+        cn.app.settings.config_files.catch_up(mut s.pages.config_files, x, mut f)
+    }
     take(mut fx, move f, .ConfigFiles, { move m => .ConfigFiles { msg: m } }, { move j => .ConfigFiles { job: j } })
+    aim_jobs(s, mut fx)
 }
 
 /// Lays a page's editor out. Says whether to draw again.
@@ -195,10 +230,8 @@ priv fn leave(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
 /// Tells the pages that just came on screen to read.
 priv fn appear(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     if cx.link != .Online { return }
-    for page in s.section.pages() {
-        if aimable(page) { fx.run(.Target { job: .List }) }
-        page_event(mut s, cx, page, .Online, mut fx)
-    }
+    if s.section.pages().any({ p => routed(p) }) { fx.run(.Target { job: .List }) }
+    for page in s.section.pages() { page_event(mut s, cx, page, .Online, mut fx) }
 }
 
 priv fn store(mut s: State, cx: cn.app.Cx, move msg: cn.app.settings.preferences.Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -221,16 +254,30 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
     keep(mut fx, move f)
     watch_devices(e, mut fx)
     if !s.shown { return }
-    // Another connection: its saved servers may not be these.
     if e is .Offline {
-        let away: Vec<Page> = [p.page for p in s.targets.picks if !p.id.is_empty()]
-        for page in away { aim(mut s, cx, page, "", mut fx) }
+        for page in s.section.pages() { if away(s, page) { leave_page(mut s, cx, page, mut fx) } }
+        aim_jobs(s, mut fx)
+        drop_admissions(mut s)
     }
+    // Another connection: its saved servers may not be these.
+    if e is .Online && s.targets.picks.any({ p => !p.id.is_empty() }) { fx.run(.Target { job: .List }) }
     for page in s.section.pages() { page_event(mut s, cx, page, e, mut fx) }
     aim_jobs(s, mut fx)
 }
 
-priv fn listed(section: Section) -> bool { !section.pages().is_empty() }
+/// Whether the server offers the section; all are listed until it said what it offers.
+pub fn listed(s: State, cx: cn.app.Cx, section: Section) -> bool {
+    let meta: view std.json.Value = s.targets.host
+    if meta.is_null() { return true }
+    match section {
+        .Servers => servers_usable(meta) && cn.client.bool_at(cx.prefs, "multiBackend") != .Some(false)
+        .ConfigFiles => cn.app.launcher.meta_of(meta).has("config-files") || s.pages.config_files.dirty()
+        // A saved server's tab shows that server's figures.
+        .Stats => !s.targets.tab.is_empty() || cn.app.launcher.meta_of(meta).has("service-usage")
+        _ => true
+    }
+}
+
 
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
@@ -240,6 +287,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let chrome = v.style(ui.Style { bg: .Some(c.surface_chrome) })
     let narrow = v.width() < NARROW
     v.row("frame", ui.Box.fill()) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
         if !narrow {
             v.col("nav", ui.Box { w: .Fixed(NAV_W), h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
                 v.col("title", ui.Box { h: .Fixed(t.target(HEADER_H)), justify: .Center, pad: ui.Insets.xy(cn.theme.SPACE_LG, 0.0) }) { mut v =>
@@ -248,7 +296,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 cn.theme.divider(mut v, t, "under")
                 v.scroll("sections", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
                     v.describe_label(t.tr("settings.navigationAriaLabel"))
-                    entries(s, t, mut v)
+                    entries(s, cx, mut v)
                 }
             }
             v.rect("nav-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
@@ -282,9 +330,10 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn entries(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+priv fn entries(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
     for section in SECTIONS {
-        if !listed(section) { continue }
+        if !listed(s, cx, section) { continue }
         let name = t.tr(section.label_key())
         cn.theme.list_row(mut v, t, section.label_key(), name, cn.theme.RowLook { selected: section == s.section }, .Select { section }) { mut v =>
             cn.theme.icon(mut v, "icon", section.icon(), 16.0, t.c.text_secondary)
@@ -295,13 +344,13 @@ priv fn entries(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
 
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     if name == "sections" {
-        v.col("sections", ui.Box { w: .Fixed(NAV_W), gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v => entries(s, cx.theme, mut v) }
+        v.col("sections", ui.Box { w: .Fixed(NAV_W), gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v => entries(s, cx, mut v) }
         return
     }
     popup_aimed(s, cx, name, mut v)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+pub fn work(move job: Job, b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, cn.host.files.FilesSys, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     match move job {
         .Page { job } => work_page(move job, b, { move m => tell(.Page { msg: m }) })
         .Aimed { page, turn, on, job } => {

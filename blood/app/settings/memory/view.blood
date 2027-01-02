@@ -62,7 +62,9 @@ priv fn count(t: cn.theme.Theme, n: u64, limit: u64) -> str {
 }
 
 priv fn editor(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, d: Draft, connected: bool) {
+    if s.entries.any({ e => e.id == d.id && e.flagged }) { cn.app.settings.note(mut v, t, "excluded", t.tr("settings.memory.excluded")) }
     cn.app.settings.field(mut v, t, "title", t.tr("settings.memory.entryTitle"), d.title, !d.busy, { move text => .Title { text } })
+    cn.app.settings.note(mut v, t, "titleLength", count(t, letters(d.title), 60))
     if !cn.client.settings.memory.valid_title(d.title) { cn.app.settings.problem(mut v, t, "titleInvalid", t.tr("settings.memory.titleInvalid")) }
     let names: Vec<str> = []
     let chosen = 0u64
@@ -106,7 +108,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let connected = cx.link == .Online
     cn.app.settings.card(mut v, t, "memory", "") { mut v =>
-        cn.app.settings.explained_switch(mut v, t, "enabled", t.tr("settings.memory.title"), t.tr("settings.memory.info"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
+        cn.app.settings.switch_with_help(mut v, t, "enabled", t.tr("settings.memory.title"), t.tr("settings.memory.info"), .Some(.Help { url: cn.app.settings.help_url(cx, "settings.html#agent-memory") }), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
         if s.draft is .Some(d) {
             editor(mut v, t, s, d, connected)
             return
@@ -116,23 +118,46 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.app.settings.button(mut v, t, "retry", t.tr("settings.memory.retry"), .Plain, !s.loading, .Retry)
         }
         if s.enabled != .Some(true) { return }
-        let scopes: [str; 2] = [t.tr("settings.memory.global").to_owned(), t.tr("settings.memory.project").to_owned()]
-        cn.theme.segmented(mut v, t, "scopes", t.tr("settings.memory.scope"), scopes, if s.scope == .Project { 1 } else { 0 }, { index => .Scope { index } })
+        let scopes: Vec<str> = [t.tr("settings.memory.global").to_owned()]
+        if s.front is .Some(_) || s.scope == .Project { scopes.push(t.tr("settings.memory.project").to_owned()) }
+        v.row("toolbar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("scope", ui.Box {}) { mut v =>
+                cn.theme.segmented(mut v, t, "scopes", t.tr("settings.memory.scope"), scopes.view_of(), if s.scope == .Project { 1 } else { 0 }, { index => .Scope { index } })
+            }
+            cn.app.settings.button(mut v, t, "tidy", t.tr("settings.memory.tidy"), .Plain, s.can_tidy(connected), .Tidy)
+            cn.app.settings.about(mut v, t, t.tr("settings.memory.tidyInfo"), Option<Msg>.None)
+        }
+        if s.tidy[slot(s.scope)] == .Failed { cn.app.settings.problem(mut v, t, "tidyFailed", t.tr("settings.memory.tidyFailed")) }
         if s.scope == .Project && s.front is .None {
             cn.app.settings.note(mut v, t, "noProject", t.tr("settings.memory.noProject"))
             return
         }
-        cn.app.settings.heading(mut v, t, "scope", "${t.tr("settings.memory.entries")} \u{b7} ${count(t, s.entries.len(), s.scope.limit())}")
-        if s.loading && s.entries.is_empty() {
-            cn.app.settings.note(mut v, t, "loading", t.tr("settings.memory.loading"))
-        } else if s.entries.is_empty() && s.error is .None {
-            cn.app.settings.note(mut v, t, "empty", t.tr("settings.memory.empty"))
+        if s.scope == .Project && !connected {
+            cn.app.settings.note(mut v, t, "offline", t.tr("settings.memory.error.unavailable"))
+            return
         }
+        if s.entries.is_empty() {
+            if s.loading {
+                cn.app.settings.note(mut v, t, "loading", t.tr("settings.memory.loading"))
+            } else if s.error is .None {
+                cn.app.settings.note(mut v, t, "empty", t.tr("settings.memory.empty"))
+            }
+            return
+        }
+        let title = "${t.tr("settings.memory.entries")} \u{b7} ${count(t, s.entries.len(), s.scope.limit())}"
+        cn.theme.disclosure(mut v, t, "entries", title, s.expanded, .Fold) { mut v =>
+            for key in ["settings.memory.new", "settings.memory.modified"] {
+                if s.entries.any({ e => badge(e, s.meta.seen) == .Some(key.clone()) }) { cn.theme.chip(mut v, t, key, t.tr(key), .Neutral) }
+            }
+            if s.entries.any({ e => e.flagged }) { cn.theme.chip(mut v, t, "flagged", t.tr("settings.memory.flagged"), .Warning) }
+        }
+        if !s.expanded { return }
         for i in 0..s.entries.len() {
             let e: view cn.client.settings.memory.Entry = s.entries[i]
             v.col("entry-$i", ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
                 v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     cn.app.settings.line(mut v, t, "title", e.title.clone())
+                    if badge(e, s.meta.seen) is .Some(key) { cn.theme.chip(mut v, t, "badge", t.tr(key), .Neutral) }
                     cn.app.settings.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, true, .Edit { id: e.id.clone() })
                     cn.app.settings.button(mut v, t, "forget", t.tr("settings.memory.forget"), .Plain, connected, .Forget { id: e.id.clone() })
                 }
@@ -143,9 +168,12 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         }
     }
 }
-
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
+    if name == "tidy" {
+        let scope = t.tr(if s.scope == .Project { "settings.memory.project" } else { "settings.memory.global" })
+        cn.theme.confirm(mut v, t, "confirm", t.tr("settings.memory.tidy").to_owned(), t.tr("settings.memory.tidyConfirm").to_owned().replace("{scope}", scope), t.tr("settings.memory.tidy").to_owned(), false, .Tidying { accept: false }, .Tidying { accept: true })
+    }
     if name != "forget" { return }
     let .Some(asked) = s.forget else { return }
     v.col("forget", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>

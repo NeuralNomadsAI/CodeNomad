@@ -74,7 +74,7 @@ priv fn control(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: s
 priv const SHIFT_A: [u32; 2] = ['A', 'a']
 
 /// What AZERTY's unshifted digit keys type.
-priv const AZERTY: [u32; 9] = ['&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç']
+pub const AZERTY: [u32; 9] = ['&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç']
 
 /// The keys which choose the `n`th answer: the digit, the digit with Shift, and AZERTY's character
 /// where `row` says that digit key types it, since `ui` names no physical key.

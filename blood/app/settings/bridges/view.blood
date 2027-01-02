@@ -162,6 +162,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.theme.empty_state(mut v, t, "unavailable", tr(t, "settings.chat.bridgesUnavailable"), "")
         } else if !online(cx) {
             cn.theme.note(mut v, t, "offline", tr(t, "rune.connect_error"), .Danger, .Box, { mut _v => })
+            cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Reconnect)
         } else {
             cn.theme.loading(mut v, t, "loading", tr(t, "rune.loading"))
         }
@@ -379,9 +380,6 @@ priv fn advanced(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<
             if c.token_form { portal(t, k, mut v) }
         }
         if c.token_form { token_form(c, t, k, mut v) }
-        if c.confirm is .Some(.Delete) {
-            confirm(c, t, tr(t, who(k, "removeConfirmTitle")), tr(t, who(k, "removeConfirmBody")), tr(t, who(k, "remove")), mut v)
-        }
     }
 }
 
@@ -393,31 +391,32 @@ priv fn paired(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<Ca
         for i in 0..s.chats.len() {
             let chat: view Chat = s.chats[i]
             let name = chat_name(t, k, chat)
-            v.col_at("chat", i, ui.Box { gap: 8.0 }) { mut v =>
+            v.col_at("chat", i, ui.Box {}) { mut v =>
                 item(mut v, t, "item", name, chat_meta(t, k, chat, s.default_place == chat.id), "", paired_by(t, k, chat)) { mut v =>
                     button(mut v, t, "unpair", tr(t, places_key(k, "unpair")), .Secondary, c.ready(), .Ask { confirm: .Unpair { place: chat.id.clone() } })
-                }
-                if c.confirm is .Some(.Unpair { place }) && place == chat.id {
-                    let title = t.fill(places_key(k, "unpairConfirmTitle"), [("name", name.clone())])
-                    confirm(c, t, title, tr(t, places_key(k, "unpairConfirmBody")), tr(t, places_key(k, "unpair")), mut v)
                 }
             }
         }
     }
 }
 
-priv fn confirm(c: Card, t: cn.theme.Theme, title: str, body: str, apply: str, mut v: ui.View<CardMsg>) {
-    cn.theme.card(mut v, t, "confirm", cn.theme.CardLook { border: .Some(t.c.error), pad: 8.0 }) { mut v =>
-        heading(mut v, t, "title", title)
-        muted(mut v, t, "body", body)
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            button(mut v, t, "no", tr(t, "remoteAccess.password.actions.cancel"), .Secondary, !c.busy(), .Cancel)
-            button(mut v, t, "yes", apply, .Danger, c.ready(), .Confirm)
+/// The question before removing a bridge or unpairing a place.
+priv fn question(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    match c.confirm {
+        .Some(.Delete) => cn.theme.confirm(mut v, t, "confirm", tr(t, who(k, "removeConfirmTitle")), tr(t, who(k, "removeConfirmBody")), tr(t, who(k, "remove")), true, .Cancel, .Confirm)
+        .Some(.Unpair { place }) => {
+            let .Some(s) = c.status else { return }
+            for chat in s.chats {
+                if chat.id != place { continue }
+                let title = t.fill(places_key(k, "unpairConfirmTitle"), [("name", chat_name(t, k, chat))])
+                cn.theme.confirm(mut v, t, "confirm", title, tr(t, places_key(k, "unpairConfirmBody")), tr(t, places_key(k, "unpair")), true, .Cancel, .Confirm)
+            }
         }
+        .None => ()
     }
 }
 
-/// The pickers and the info tips: `default:telegram`, `thread:slack`, `info:discord`.
+/// The pickers, the info tips and the questions: `default:telegram`, `info:discord`, `confirm:slack`.
 pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     for k in KINDS {
         if !name.ends_with(k.name()) { continue }
@@ -427,6 +426,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
 }
 
 priv fn menu(c: Card, t: cn.theme.Theme, k: Kind, name: str, mut v: ui.View<CardMsg>) {
+    if name.starts_with("confirm:") { return question(c, t, k, mut v) }
     if name.starts_with("info:") {
         v.col("info", ui.Box { w: .Fixed(280.0), pad: ui.Insets.all(12.0) }) { mut v =>
             say(mut v, "text", tr(t, key(k, "info")), .Label, t.c.text_primary)

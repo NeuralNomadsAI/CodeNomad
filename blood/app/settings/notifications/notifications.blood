@@ -9,7 +9,7 @@ pub enum Msg {
 
 pub enum Job { Nothing }
 
-const CELL_W: f32 = 72.0
+const CELL_W: f32 = 96.0
 
 pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
@@ -22,6 +22,8 @@ pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx
 pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let known = cx.prefs.is_object()
+    // Only Windows delivers them so far.
+    let supported = std.os.target() is .Windows
     cn.app.settings.card(mut v, t, "routing", t.tr("settings.notifications.routing.caption")) { mut v =>
         v.row("head", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             v.col("category", ui.Box {}) { mut v => cn.app.settings.note(mut v, t, "text", t.tr("settings.notifications.routing.category")) }
@@ -30,6 +32,7 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 v.row(key, ui.Box { w: .Fixed(CELL_W), align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
                     let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
                     v.text("name", t.tr("settings.notifications.routing.$key"), st)
+                    cn.app.settings.about(mut v, t, t.tr("settings.notifications.routing.$key.info"), Option<Msg>.None)
                 }
             }
         }
@@ -41,7 +44,7 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     let on = sends(cx.prefs, c, d)
                     v.row(d.key(), ui.Box { w: .Fixed(CELL_W), align: .Center, justify: .Center }) { mut v =>
                         let label = "$name: ${t.tr("settings.notifications.routing.${d.key()}")}"
-                        cn.theme.checkbox(mut v, t, "box", label, on, cn.theme.ChoiceLook { text: false, disabled: !known }, .Set { patch: route_patch(cx.prefs, c, d, !on) })
+                        cn.theme.checkbox(mut v, t, "box", label, on, cn.theme.ChoiceLook { text: false, disabled: !known || d == .System && !supported }, .Set { patch: route_patch(cx.prefs, c, d, !on) })
                     }
                 }
             }
@@ -53,7 +56,12 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
     cn.app.settings.card(mut v, t, "system", t.tr("settings.notifications.system.title")) { mut v =>
         let on = cx.pref_bool("osNotificationsAllowWhenVisible", false)
-        cn.app.settings.check(mut v, t, "focused", t.tr("settings.notifications.allowVisible.title"), "", .None, on, known, .Set { patch: cn.app.settings.one("osNotificationsAllowWhenVisible", .Bool { value: !on }) })
+        cn.app.settings.check(mut v, t, "focused", t.tr("settings.notifications.allowVisible.title"), "", .None, on, known && supported, .Set { patch: cn.app.settings.one("osNotificationsAllowWhenVisible", .Bool { value: !on }) })
+        if !supported {
+            cn.app.settings.note(mut v, t, "unsupported", t.tr("settings.notifications.unsupportedNote"))
+        } else if cx.toasts_blocked {
+            cn.app.settings.problem(mut v, t, "denied", t.tr("settings.notifications.messages.permissionRequestDenied"))
+        }
     }
 }
 

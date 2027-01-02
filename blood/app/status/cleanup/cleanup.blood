@@ -99,7 +99,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             advance(mut s, cx, p, Sweep { number: s.number, auto: false, conn: b.conn, queue: ids.clone() }, mut fx)
         }
         .Auto { created } => {
-            if !cx.pref_bool("autoCleanupBlankSessions", false) { return }
+            if !cx.pref_bool("autoCleanupBlankSessions", true) { return }
             // A running sweep is reused, so a second new session never restarts one that
             // could delete the first.
             if s.sweep is .Some(_) { return spare(mut s, move created) }
@@ -160,7 +160,7 @@ priv fn protected(w: Sweep, cx: cn.app.Cx, p: cn.app.Project, id: str) -> bool {
 priv fn advance(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move w: Sweep, mut fx: cn.app.Fx<Msg, Job>) {
     // Another connection: the sweep is dropped with it.
     if !(p.backend is .Some(b) && b.conn == w.conn) { return }
-    if w.stopped is .Some(_) || (w.auto && !cx.pref_bool("autoCleanupBlankSessions", false)) {
+    if w.stopped is .Some(_) || (w.auto && !cx.pref_bool("autoCleanupBlankSessions", true)) {
         w.queue.clear()
         w.proven.clear()
     }
@@ -193,14 +193,14 @@ priv fn advance(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move w: Sweep, m
 
 priv fn finish(move w: Sweep, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     if w.deleted > 0 {
-        fx.act(.Notify { text: cx.theme.count("sessionState.cleanup.toast", w.deleted) })
+        fx.act(.Notify { text: cx.theme.count("sessionState.cleanup.toast", w.deleted), category: .Sessions })
         fx.act(.Tell { msg: .Sidebar { msg: .Refresh } })
     }
     // The automatic sweep says nothing of an outage: the connection shows it.
     if w.auto { return }
     if w.stopped is .Some(why) && why != .Unauthorized {
         let key = if why == .RouteUnavailable { "instanceShell.worktree.unavailable" } else { "remoteRestore.unreachable" }
-        fx.act(.Notify { text: cx.theme.tr(key).to_owned() })
+        fx.act(.Notify { text: cx.theme.tr(key).to_owned(), category: .Sessions, failed: true })
     }
 }
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {

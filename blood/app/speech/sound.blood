@@ -128,9 +128,11 @@ pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>
     defer drop_switch(move switch)
 
     fn devices() -> cn.app.settings.speech.Devices {
+        let microphone = Device.microphone()
+        let playback = Device.speaker()
         cn.app.settings.speech.Devices {
-            microphone: Device.microphone()
-            playback: Device.speaker()
+            microphone, playback
+            live: microphone && playback
             system_voice: cn.host.system_voice.available()
         }
     }

@@ -97,6 +97,7 @@ pub enum CardMsg {
 
 pub enum Msg {
     Recheck
+    Reconnect
     CopyReset
     Card { k: Kind, msg: CardMsg }
     Read { k: Kind, n: u64, status: Result<Status, Failure>, threads: Option<Vec<Thread>> }
@@ -124,7 +125,7 @@ priv fn save_token(mut s: State, cx: cn.app.Cx, k: Kind, mut fx: cn.app.Fx<Msg, 
         else if configured { bot.is_empty() && app.is_empty() }
         else { bot.is_empty() || app.is_empty() }
     if missing {
-        s.cards[i].token_error = key(k, "error.invalidToken")
+        s.cards[i].token_error = refused_token(k)
         return
     }
     s.cards[i].token_error = ""
@@ -141,6 +142,17 @@ pub fn Card.is_open(c: Card) -> bool { c.open ?? (if c.status is .Some(s) { s.co
 priv fn Card.awaits_pairing(c: Card) -> bool { c.verified && c.status is .Some(s) && s.pairing is .Some(_) }
 
 pub fn key(k: Kind, rest: str) -> str { "remoteControl.${k.name()}.$rest" }
+
+priv fn refused_token(k: Kind) -> str { key(k, if k == .Slack { "error.invalidTokens" } else { "error.invalidToken" }) }
+
+priv fn asking(s: State) -> Vec<bool> { [c.confirm is .Some(_) for c in s.cards] }
+
+/// Closes the question of a card which no longer asks it.
+priv fn withdraw(s: State, asked: Vec<bool>, mut fx: cn.app.Fx<Msg, Job>) {
+    for k in KINDS {
+        if asked[k.index()] && s.cards[k.index()].confirm is .None { fx.act(.Dismiss { name: "bridges/confirm:${k.name()}" }) }
+    }
+}
 
 priv fn action_error(k: Kind, f: Failure) -> str {
     key(k, match f {
@@ -252,7 +264,9 @@ priv fn write(mut s: State, cx: cn.app.Cx, k: Kind, kind: Writing, move call: Ca
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     adopt(mut s, cx)
+    let asked = asking(s)
     match move msg {
+        .Reconnect => fx.act(.Tell { msg: .Link { msg: .Retry } })
         .Recheck => {
             s.recheck = false
             if s.shown {
@@ -275,6 +289,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             settle(mut s, cx, k, mut fx)
         }
     }
+    withdraw(s, asked, mut fx)
 }
 
 /// After an answer: the read it asked for, and the next look at a code another server is waiting for.
@@ -379,6 +394,7 @@ priv fn card(mut s: State, cx: cn.app.Cx, k: Kind, move msg: CardMsg, mut fx: cn
         .Ask { confirm } => {
             s.cards[i].close_token_form()
             s.cards[i].confirm = .Some(confirm)
+            fx.popup("confirm:${k.name()}", .Dialog)
         }
         .Confirm => {
             match s.cards[i].confirm {
@@ -412,6 +428,7 @@ priv fn read(mut c: Card, k: Kind, move status: Result<Status, Failure>, move th
             c.threads = []
             c.selected = ""
             c.verified = false
+            c.confirm = .None
             c.code = .None
             c.tested = .None
             c.error = ""
@@ -433,7 +450,7 @@ priv fn wrote(mut c: Card, k: Kind, move answer: Result<Answer, Failure>) {
     }
     match move answer {
         .Err(f) => {
-            if w.kind == .Token { c.token_error = if f == .Invalid { key(k, "error.invalidToken") } else { config_error(k, f) } }
+            if w.kind == .Token { c.token_error = if f == .Invalid { refused_token(k) } else { config_error(k, f) } }
             else if w.kind == .Config { c.error = config_error(k, f) }
             else { c.error = action_error(k, f) }
             c.pending = true
@@ -489,11 +506,9 @@ priv fn apply(mut c: Card, k: Kind, move st: Status, clear_error: bool) {
         for chat in st.chats { if chat.id == place { paired = true } }
         if !paired { c.confirm = .None }
     }
+    if !st.configured { c.confirm = .None }
     // Discord and Slack fold their advanced part when another client removes the bridge.
-    if k != .Telegram && c.status is .Some(was) && was.configured && !st.configured {
-        c.advanced = false
-        c.confirm = .None
-    }
+    if k != .Telegram && c.status is .Some(was) && was.configured && !st.configured { c.advanced = false }
     // Slack closes a form the new status settles.
     if k == .Slack {
         if c.status is .Some(was) && was.configured && !st.configured { c.close_token_form() }
@@ -508,12 +523,14 @@ priv fn apply(mut c: Card, k: Kind, move st: Status, clear_error: bool) {
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    let asked = asking(s)
     match e {
         .Online => {
             adopt(mut s, cx)
             s.shown = true
             for k in KINDS { refresh(mut s, cx, k, mut fx) }
         }
+        .Gap => if s.shown { for k in KINDS { refresh(mut s, cx, k, mut fx) } }
         .Offline => for c in mut s.cards {
             c.verified = false
             c.reading = .None
@@ -526,6 +543,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
         }
         _ => ()
     }
+    withdraw(s, asked, mut fx)
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {

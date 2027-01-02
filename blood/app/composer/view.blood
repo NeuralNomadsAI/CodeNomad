@@ -49,6 +49,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         for (name, older, usual) in [("prompt-history-prev", true, ui.KeyIn.Up), ("prompt-history-next", false, .Down)] {
             for c in cx.chords(name) { if c != (cn.app.Chord { key: usual, mods: ui.Mods {} }) { v.key(c.key, c.mods, .Past { older }) } }
         }
+        for c in cx.chords("prompt-newline") { if c.key != .Enter { v.key(c.key, c.mods, .Newline) } }
         for c in cx.chords("prompt-exit-shell") { if c != ESCAPE { v.key(c.key, c.mods, .ExitShell) } }
         for c in cx.chords("prompt-blur") { if c != ESCAPE { v.key(c.key, c.mods, .Blur) } }
         for c in cx.chords("session-abort") { if c != ESCAPE { v.key(c.key, c.mods, .Abort) } }

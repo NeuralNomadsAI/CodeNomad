@@ -142,7 +142,7 @@ pub fn ended(mut s: State, cx: cn.app.Cx, p: cn.app.Project, session: str, id: s
     if s.busy.find_index({ b => b.0 == id && b.1 == what }) is .Some(i) { let _ = s.busy.swap_remove(i) catch { _ => ("", what) } }
     match move end {
         .Failed => {
-            fx.act(.Notify { text: cx.theme.tr(failure(what)).to_owned() })
+            fx.act(.Notify { text: cx.theme.tr(failure(what)).to_owned(), category: .Sessions, failed: true })
             // It may have been done all the same.
             if what != .Copy && what != .Fork { fx.act(cn.app.state.ask(.Retry)) }
         }

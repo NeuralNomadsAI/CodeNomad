@@ -144,7 +144,7 @@ test "on a narrower one a menu stands for the application's buttons" {
     r.click(bar.child("more"))
     r.click(ui.key("window").child("popup").index(0).child("place").child("panel").child("actions").child("settings.title"))
     assert r.app.wins[0].popups.is_empty() && r.app.wins.any({ w => w.settings })
-    r.send(.Remote { win: r.app.wins[0].id })
+    r.send(.ShowSettings { win: r.app.wins[0].id, section: .Remote })
     assert r.app.own.settings.section == .Remote && r.app.wins.len() == 2
 }
 

@@ -15,6 +15,12 @@ pub struct Executable {
     pub busy: bool = false
     /// Why the last change was refused: a message key, or the server's own words.
     pub error: str = ""
+    /// The last change asked for: its path and list, to write them again.
+    pub sent: Option<(str, Vec<Binary>)> = .None
+    /// The versions found of paths saved without one, the paths already asked, and whether one is being.
+    pub versions: Map<str, str> = Map.new<str, str>()
+    pub tried: Set<str> = Set.new<str>()
+    pub probing: bool = false
 }
 
 pub fn normalized(path: str) -> str {
@@ -48,10 +54,48 @@ pub fn with_choice(saved: Vec<Binary>, path: str) -> Vec<Binary> {
 }
 
 priv fn change(mut s: State, path: str, move saved: Vec<Binary>, check: bool, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.executable.busy { return }
+    // A list which was not read would be written over.
+    if s.executable.busy || s.read_failed { return }
     s.executable.busy = true
     s.executable.error = ""
+    s.executable.sent = .Some((path.clone(), copies(saved)))
     fx.run(.Executable { path: path.clone(), saved, check })
+}
+
+/// Reads the version of a listed executable saved without one, one at a time.
+priv fn probe(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.executable.probing || s.read_failed || s.executable.chosen.is_empty() { return }
+    let paths: Vec<str> = [AUTOMATIC.clone()]
+    for b in with_choice(s.executable.saved, s.executable.chosen) { if b.version.is_empty() { paths.push(b.path.clone()) } }
+    for path in paths {
+        if !s.executable.tried.insert(path.clone()) { continue }
+        s.executable.probing = true
+        fx.run(.Version { path: path.clone() })
+        return
+    }
+}
+
+/// The version to show beside a path: the host's own for the one it runs, else the one found or saved.
+priv fn version_of(s: State, path: str) -> str {
+    if s.status is .Some(status) && status.current is .Some(current) {
+        let own: str = if status.has_installation_source { AUTOMATIC.clone() } else if status.binary_path is .Some(p) { p.clone() } else { "" }
+        if own == path { return current.clone() }
+    }
+    if s.executable.versions.get_view(path) is .Some(found) { return found.to_owned() }
+    if s.executable.saved.find_index({ b => b.path == path }) is .Some(i) { s.executable.saved[i].version.clone() } else { "" }
+}
+
+/// One choice: its radio, its version and, for a saved path, the button which forgets it.
+priv fn binary_line(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>, name: str, path: str, free: bool, saved: bool) {
+    cn.theme.radio(mut v, t, "choice", name, s.executable.chosen == path, cn.theme.ChoiceLook { disabled: !free }, .Select { path: path.clone() })
+    let version = version_of(s, path)
+    if !version.is_empty() {
+        let label: str = t.tr("opencodeBinarySelector.versionLabel").to_owned().replace("{version}", version)
+        cn.app.settings.note(mut v, t, "version", label)
+    }
+    if saved {
+        cn.app.settings.button(mut v, t, "remove", t.tr("opencodeBinarySelector.actions.removeTitle"), .Plain, free, .Remove { path: path.clone() })
+    }
 }
 
 /// Checks the typed path, then selects it.
@@ -59,6 +103,8 @@ priv fn add(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.executable.custom.trim().is_empty() { return }
     let path = normalized(s.executable.custom)
     let saved = with_choice(s.executable.saved, path)
+    // A path typed again is asked its version again.
+    let _ = s.executable.tried.remove(path)
     change(mut s, path, move saved, true, mut fx)
 }
 
@@ -115,27 +161,15 @@ priv fn apply(b: cn.client.Backend, path: str, move saved: Vec<Binary>, check: b
 }
 
 priv fn binaries_card(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
-    if s.executable.chosen.is_empty() { return }
+    if s.executable.chosen.is_empty() && !s.read_failed { return }
     cn.app.settings.card(mut v, t, "executable", t.tr("opencodeBinarySelector.title")) { mut v =>
+        if s.executable.probing { cn.app.settings.note(mut v, t, "versions", t.tr("opencodeBinarySelector.status.checkingVersions")) }
         let automatic: str = t.tr("opencodeBinarySelector.display.systemPath").to_owned().replace("{name}", AUTOMATIC)
-        let free = !s.executable.busy && !s.busy()
-        v.row("automatic", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            cn.theme.radio(mut v, t, "choice", automatic, s.executable.chosen == AUTOMATIC,
-                cn.theme.ChoiceLook { disabled: !free }, .Select { path: AUTOMATIC.clone() })
-        }
-        let shown = with_choice(s.executable.saved, s.executable.chosen)
+        let free = !s.executable.busy && !s.busy() && !s.read_failed
+        v.row("automatic", ui.Box { gap: 8.0, align: .Center }) { mut v => binary_line(s, t, mut v, automatic, AUTOMATIC, free, false) }
+        let shown = if s.executable.chosen.is_empty() { copies(s.executable.saved) } else { with_choice(s.executable.saved, s.executable.chosen) }
         for i in 0..shown.len() {
-            let path = shown[i].path.clone()
-            v.row_at("saved", i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                cn.theme.radio(mut v, t, "choice", path, s.executable.chosen == path,
-                    cn.theme.ChoiceLook { disabled: !free }, .Select { path: path.clone() })
-                if !shown[i].version.is_empty() {
-                    let label: str = t.tr("opencodeBinarySelector.versionLabel").to_owned().replace("{version}", shown[i].version)
-                    cn.app.settings.note(mut v, t, "version", label)
-                }
-                cn.app.settings.button(mut v, t, "remove", t.tr("opencodeBinarySelector.actions.removeTitle"), .Plain, free,
-                    .Remove { path: path.clone() })
-            }
+            v.row_at("saved", i, ui.Box { gap: 8.0, align: .Center }) { mut v => binary_line(s, t, mut v, shown[i].path, shown[i].path, free, true) }
         }
         let placeholder: str = t.tr("opencodeBinarySelector.customPath.placeholder").to_owned().replace("{name}", AUTOMATIC)
         v.row("custom", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -147,6 +181,12 @@ priv fn binaries_card(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         if s.executable.busy { cn.app.settings.note(mut v, t, "checking", t.tr("opencodeBinarySelector.status.checking")) }
         if !s.executable.error.is_empty() {
             cn.app.settings.problem(mut v, t, "error", t.tr(s.executable.error))
+            if s.executable.error == "settings.preferenceSaveFailed" {
+                cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, free, .Resend)
+            }
+        } else if s.read_failed {
+            cn.app.settings.problem(mut v, t, "error", t.tr("rune.connect_error"))
+            cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Retry)
         }
     }
 }

@@ -386,7 +386,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Periods { at } => fx.popup("periods", .At { id: at })
         .Period { days } => {
             fx.act(.ClosePopup)
-            period(mut s, cx, days, mut fx)
+            // The list may have been open when the connection dropped.
+            if cx.link == .Online { period(mut s, cx, days, mut fx) }
         }
         .Older => if s.can_step_older(cx.now) {
             let was = s.is_default()

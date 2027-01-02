@@ -12,6 +12,10 @@ pub enum Msg {
     Palette { id: str, dark: bool }
     Preset { id: str, dark: bool }
     Colors { msg: Edit }
+    /// The arrows on the palette list.
+    Step { by: i64 }
+    /// Settings leaves the page `to` another, or closes, over typed colours.
+    Leave { to: Option<cn.app.settings.Section> }
 }
 
 pub enum Job { Nothing }
@@ -23,20 +27,33 @@ const CONTRAST_NAMES: [str; 3] = ["settings.appearance.palette.auto", "settings.
 
 priv fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
 
-/// The patch of `appearancePreferences` that selects a built-in palette.
-pub fn palette_patch(id: str, dark: bool) -> std.json.Value {
-    let key = if dark { "dark" } else { "light" }
-    let scheme = std.json.object()
-    scheme.push("id", text(id))
-    scheme.push("appearance", text(key))
-    scheme.push("colors", .Null)
-    let slot = std.json.object()
-    slot.push("scheme", scheme.finish())
-    slot.push("presetId", .Null)
-    cn.app.settings.one(key, slot.finish())
-}
+struct Choice { key: str, label: str, msg: Msg, chosen: bool }
 
+/// The palettes the list offers for an appearance, in its order.
+priv fn choices(cx: cn.app.Cx, dark: bool) -> Vec<Choice> {
+    let t: view cn.theme.Theme = cx.theme
+    let now = selection(cx.appearance, cx.ui_state, dark)
+    let out: Vec<Choice> = []
+    for p in cn.theme.PALETTES {
+        if p.dark != dark { continue }
+        out.push(Choice { key: p.id.clone(), label: t.tr(p.label).to_owned(), msg: .Palette { id: p.id.clone(), dark }, chosen: now.preset is .None && p.id == now.id })
+    }
+    if lists_custom(cx.ui_state, dark, now) {
+        out.push(Choice { key: "custom", label: t.tr("settings.appearance.palette.saved").to_owned(), msg: .Palette { id: "custom", dark }, chosen: now.preset is .None && now.id == "custom" })
+    }
+    for p in presets(cx.ui_state, dark) {
+        out.push(Choice { key: p.id.clone(), label: p.name.clone(), msg: .Preset { id: p.id.clone(), dark }, chosen: now.preset == .Some(p.id.clone()) })
+    }
+    out
+}
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    // Another palette, appearance or page would drop what is typed: ask first.
+    if (msg is .Mode { .. } || msg is .Palette { .. } || msg is .Preset { .. } || msg is .Leave { .. }) && unsaved(s.colors, cx) {
+        fx.act(.ClosePopup)
+        s.colors.next = .Some(move msg)
+        fx.popup("discard", .Dialog)
+        return
+    }
     match move msg {
         .Languages { at } => fx.popup("languages", .At { id: at })
         .Palettes { at } => fx.popup("palettes", .At { id: at })
@@ -57,6 +74,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             }
         }
         .Colors { msg } => edit(mut s.colors, cx, move msg, mut fx)
+        .Step { by } => {
+            let all = choices(cx, dark(cx.appearance, cx.look))
+            let at = all.find_index { c => c.chosen } ?? return
+            let next = at.to_i64() + by
+            if next < 0 || next.to_u64() >= all.len() { return }
+            let found = all.remove(next.to_u64()) ?? return
+            let Choice { msg, .. } = move found
+            fx.send(move msg)
+        }
+        .Leave { to } => if to is .Some(section) { fx.act(.ShowSettings { section }) } else { fx.act(.TogglePreferences) }
     }
 }
 
@@ -73,6 +100,29 @@ priv fn names(t: cn.theme.Theme, keys: [str]) -> Vec<str> {
     out
 }
 
+priv fn mode_choice(cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let title = t.tr("settings.appearance.palette.mode")
+    v.row("mode", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text("name", title, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) }))
+        let labels = names(t, MODE_NAMES)
+        cn.theme.segmented(mut v, t, "choice", title, labels.view_of(), chosen(MODES, mode(cx.appearance)), { i => .Mode { mode: MODES[i].clone() } })
+    }
+}
+
+priv fn contrast_choice(cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let title = t.tr("settings.appearance.contrast.title")
+    v.row("contrast", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text("name", title, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) }))
+        let value = cn.client.str_at(cx.prefs, "highContrast") ?? "auto"
+        let info = t.tr("settings.appearance.contrast.info").to_owned()
+        if value == "auto" { info = "$info ${t.tr(if cx.look.contrast { "settings.appearance.contrast.current.on" } else { "settings.appearance.contrast.current.off" })}" }
+        cn.app.settings.about(mut v, t, info, Option<Msg>.None)
+        let labels = names(t, CONTRAST_NAMES)
+        cn.theme.segmented(mut v, t, "choice", title, labels.view_of(), chosen(CONTRASTS, value), { i => .Contrast { value: CONTRASTS[i].clone() } })
+    }
+}
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     cn.app.settings.card(mut v, t, "language", "") { mut v =>
@@ -82,39 +132,41 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.app.settings.picker(mut v, t, "trigger", title, locale(cx.prefs, cx.look).name(), .Languages { at })
         }
     }
-    cn.app.settings.card(mut v, t, "appearance", "") { mut v =>
-        let mode_title = t.tr("settings.appearance.palette.mode")
-        cn.app.settings.setting(mut v, t, "mode", mode_title) { mut v =>
-            let labels = names(t, MODE_NAMES)
-            cn.theme.segmented(mut v, t, "choice", mode_title, labels.view_of(), chosen(MODES, mode(cx.appearance)), { i => .Mode { mode: MODES[i].clone() } })
+    cn.app.settings.card(mut v, t, "appearance", t.tr("settings.appearance.colorScheme.title")) { mut v =>
+        if v.width() >= 760.0 {
+            v.row("choices", ui.Box { align: .Center }) { mut v =>
+                mode_choice(cx, mut v)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                contrast_choice(cx, mut v)
+            }
+        } else {
+            v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
+                mode_choice(cx, mut v)
+                contrast_choice(cx, mut v)
+            }
         }
-        let contrast_title = t.tr("settings.appearance.contrast.title")
-        cn.app.settings.setting(mut v, t, "contrast", contrast_title) { mut v =>
-            let labels = names(t, CONTRAST_NAMES)
-            let value = cn.client.str_at(cx.prefs, "highContrast") ?? "auto"
-            cn.theme.segmented(mut v, t, "choice", contrast_title, labels.view_of(), chosen(CONTRASTS, value), { i => .Contrast { value: CONTRASTS[i].clone() } })
-        }
-        let title = t.tr("settings.appearance.colorScheme.title")
         cn.theme.divider(mut v, t, "palette-rule")
-        cn.app.settings.setting(mut v, t, "palette", title) { mut v =>
-            let is_dark = dark(cx.appearance, cx.look)
-            let now = selection(cx.appearance, is_dark)
-            let name: str = t.tr(if now.id == "custom" { "settings.appearance.colorScheme.option.custom" } else { label_of(now.id, is_dark) }).to_owned()
-            if now.preset is .Some(id) { for p in presets(cx.ui_state, is_dark) { if p.id == id { name = p.name.clone() } } }
-            let at = v.scope_id().child("trigger")
-            cn.app.settings.picker(mut v, t, "trigger", title, name, .Palettes { at })
-        }
+        v.scope("colors", { (move m: Msg) -> Msg => m }) { mut v => editor(s.colors, cx, mut v) }
     }
-    cn.app.settings.card(mut v, t, "colors", "") { mut v => editor(s.colors, cx, mut v) }
 }
-
 priv fn label_of(id: str, dark: bool) -> str {
     for p in cn.theme.PALETTES { if p.id == id && p.dark == dark { return p.label.clone() } }
     ""
 }
 
-pub fn popup(_s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
+    if name == "color" { color(s.colors, cx, mut v) }
+    if name == "delete" {
+        let now = selection(cx.appearance, cx.ui_state, dark(cx.appearance, cx.look))
+        let named: str = ""
+        for p in presets(cx.ui_state, dark(cx.appearance, cx.look)) { if now.preset == .Some(p.id.clone()) { named = p.name.clone() } }
+        let title = t.tr("settings.appearance.colorScheme.custom.delete").to_owned()
+        cn.theme.confirm(mut v, t, "confirm", title.clone(), t.fill("settings.appearance.colorScheme.custom.deleteConfirm", [("name", named)]), title.clone(), true, .Colors { msg: .Confirm { yes: false } }, .Colors { msg: .Confirm { yes: true } })
+    }
+    if name == "discard" {
+        cn.theme.confirm(mut v, t, "confirm", t.tr("settings.configFiles.confirmDiscard.confirmLabel").to_owned(), t.tr("settings.configFiles.confirmDiscard.message").to_owned(), t.tr("settings.configFiles.confirmDiscard.confirmLabel").to_owned(), true, .Colors { msg: .Discard { yes: false } }, .Colors { msg: .Discard { yes: true } })
+    }
     if name == "languages" {
         cn.app.settings.options(mut v, "languages") { mut v =>
             let current = locale(cx.prefs, cx.look)
@@ -125,21 +177,13 @@ pub fn popup(_s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     }
     if name == "palettes" {
         cn.app.settings.options(mut v, "palettes") { mut v =>
-            let is_dark = dark(cx.appearance, cx.look)
-            let now = selection(cx.appearance, is_dark)
-            for p in cn.theme.PALETTES {
-                if p.dark != is_dark { continue }
-                cn.app.settings.option(mut v, t, p.id, t.tr(p.label), now.preset is .None && p.id == now.id, .Palette { id: p.id.clone(), dark: is_dark })
-            }
-            let own = now.preset is .None && now.id == "custom"
-            cn.app.settings.option(mut v, t, "custom", t.tr("settings.appearance.colorScheme.option.custom"), own, .Palette { id: "custom", dark: is_dark })
-            for p in presets(cx.ui_state, is_dark) {
-                cn.app.settings.option(mut v, t, p.id, p.name, now.preset == .Some(p.id.clone()), .Preset { id: p.id.clone(), dark: is_dark })
+            for c in move choices(cx, dark(cx.appearance, cx.look)) {
+                let Choice { key, label, msg, chosen } = move c
+                cn.app.settings.option(mut v, t, key, label, chosen, move msg)
             }
         }
     }
 }
-
 pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
     match job { .Nothing => () }
 }

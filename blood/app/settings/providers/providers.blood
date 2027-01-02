@@ -14,6 +14,8 @@ pub struct State {
     /// The provider whose accounts the popup lists.
     pub listing: str = ""
     pub flow: Option<Flow> = .None
+    /// The Models group is closed.
+    pub folded: bool = false
     ops: u64 = 0
     /// The account write in flight.
     pub writing: Option<u64> = .None
@@ -26,10 +28,10 @@ pub struct State {
     pub visibility: Visibility = Visibility {}
     pub web: Web = Web {}
     pub img: Img = Img {}
-    pub snd: Snd = Snd {}
 }
 
-pub struct Rename { pub provider: str, pub credential: str, pub text: str }
+/// `dirty` once typed in: only then is there something to save.
+pub struct Rename { pub provider: str, pub credential: str, pub text: str, pub dirty: bool = false }
 
 pub enum Write {
     Activate { credential: str }
@@ -47,7 +49,9 @@ pub enum Msg {
     Flow { step: Step }
     Accounts { at: ui.Id, id: str }
     Activate { id: str, credential: str }
-    StartRename { id: str, credential: str, label: str }
+    Fold
+    /// `at` is the name field the rename shows.
+    StartRename { id: str, credential: str, label: str, at: ui.Id }
     RenameText { value: str }
     SaveRename
     CancelRename
@@ -63,7 +67,6 @@ pub enum Msg {
     ConfigSaved { id: u64, outcome: cn.client.settings.PatchOutcome }
     Web { msg: WebMsg }
     Img { msg: ImgMsg }
-    Snd { msg: SndMsg }
     /// The page goes off screen.
     Leave
 }
@@ -79,7 +82,6 @@ pub enum Job {
     SaveConfig { id: u64, patch: std.json.Value }
     Web { job: WebJob }
     Img { job: ImgJob }
-    Snd { job: SndJob }
 }
 
 pub fn State.provider_index(s: State, id: str) -> Option<u64> {
@@ -96,8 +98,17 @@ pub fn State.frozen(s: State) -> bool { s.loading || s.failed is .Some(_) || s.b
 pub fn State.connectable(s: State) -> Option<str> {
     let .Some(snapshot) = s.snapshot else { return .None }
     if snapshot.providers.any({ p => p.id == s.chosen && p.is_configurable() }) { return .Some(s.chosen.clone()) }
-    for p in snapshot.providers { if p.is_configurable() { return .Some(p.id.clone()) } }
-    .None
+    let offered = configurable(snapshot)
+    if offered.is_empty() { return .None }
+    .Some(snapshot.providers[offered[0]].id.clone())
+}
+
+/// The providers the connect picker offers, in the order of their ids.
+pub fn configurable(s: cn.client.settings.provider_auth.CatalogSnapshot) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.providers.len() { if s.providers[i].is_configurable() { out.push(i) } }
+    out.sort_by { a, b => std.text.lower(s.providers[a].id).cmp(std.text.lower(s.providers[b].id)) }
+    out
 }
 
 /// Reads the catalogue again; what is on screen stays meanwhile.
@@ -159,7 +170,7 @@ priv fn write(mut s: State, id: str, move change: Write, mut fx: cn.app.Fx<Msg, 
     fx.run(.Write { seq: s.ops, site, write: change })
 }
 
-pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Loaded { seq, snapshot, problem } => {
             if seq != s.seq { return }
@@ -194,16 +205,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             let active = s.provider_index(id) is .Some(p) && s.snapshot is .Some(snapshot) && snapshot.providers[p].connections.len() > 0
                 && snapshot.providers[p].connections[0].credential_id() == .Some(credential.clone())
-            if !active { write(mut s, id, .Activate { credential }, mut fx) }
+            // An environment connection is listed without a credential: choosing it changes nothing.
+            if !active && !credential.is_empty() { write(mut s, id, .Activate { credential }, mut fx) }
         }
-        .StartRename { id, credential, label } => if !s.frozen() { s.rename = .Some(Rename { provider: id, credential, text: label }) }
+        .Fold => s.folded = !s.folded
+        .StartRename { id, credential, label, at } => if !s.frozen() {
+            s.rename = .Some(Rename { provider: id, credential, text: label })
+            fx.act(.Focus { id: at })
+        }
         .RenameText { value } => {
             let r = s.rename.take() ?? return
             r.text = value
+            r.dirty = true
             s.rename = .Some(r)
         }
         .CancelRename => s.rename = .None
-        .SaveRename => if s.rename is .Some(r) && cn.client.settings.provider_auth.credential_label(r.text) is .Some(label) {
+        .SaveRename => if s.rename is .Some(r) && r.dirty && cn.client.settings.provider_auth.credential_label(r.text) is .Some(label) {
             write(mut s, r.provider.clone(), .Rename { credential: r.credential.clone(), label }, mut fx)
         }
         .Remove { id, credential } => write(mut s, id, .Remove { credential }, mut fx)
@@ -255,14 +272,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Web { msg } => web_update(mut s, move msg, mut fx)
         .Img { msg } => img_update(mut s, move msg, mut fx)
-        .Snd { msg } => snd_update(mut s, cx, move msg, mut fx)
         .Leave => {
             close(mut s, mut fx)
             s.rename = .None
             s.managing = .None
             s.web.connecting = ""
             s.web.key = ""
-            snd_leave(mut s)
         }
     }
 }
@@ -280,7 +295,6 @@ priv fn follow(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     s.load(mut fx)
     web_load(mut s, mut fx)
     img_load(mut s, mut fx)
-    snd_load(mut s, mut fx)
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
@@ -289,7 +303,6 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             s.writing = .None
             s.web.writing = .None
             s.img.writing = .None
-            s.snd.writing = .None
             s.visibility.invalidate()
             follow(mut s, cx, mut fx)
             pump(mut s, mut fx)
@@ -301,7 +314,6 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             s.loading = false
             web_reset(mut s)
             img_reset(mut s)
-            snd_leave(mut s)
         }
         .Server { topic, workspace, data } => {
             if topic == "storage.configChanged" {
@@ -365,7 +377,6 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         }
         .Web { job } => web_work(move job, b, { move msg => tell(.Web { msg }) })
         .Img { job } => img_work(move job, b, { move msg => tell(.Img { msg }) })
-        .Snd { job } => snd_work(move job, b, { move msg => tell(.Snd { msg }) })
         .ReadConfig { id } => {
             let document: Option<std.json.Value> = try cn.client.settings.Owner.Config.read(b)
             tell(.ConfigRead { id, document })

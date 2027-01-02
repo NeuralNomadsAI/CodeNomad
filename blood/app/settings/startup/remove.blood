@@ -23,6 +23,40 @@ fn held(p: cn.app.platform.data_profiles.Profile, folder: str) -> bool needs { s
     } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound) }
 }
 
+/// What a profile's folders hold: bytes, whether all could be read, and the last write (ms).
+pub struct Usage { pub bytes: u64 = 0, pub complete: bool = true, pub used: i64 = 0 }
+
+/// Adds `root` to `u`, never through a link; `skip` is a child of `root` left out.
+fn measure(mut u: Usage, root: str, skip: str) needs { std.sys.Fs } {
+    let stack: Vec<str> = [root.clone()]
+    let seen: u64 = 0
+    while stack.try_pop() is .Some(path) {
+        seen += 1
+        if seen > 100_000 { u.complete = false; break }
+        try {
+            let stat = std.sys.Fs.lstat(path)?
+            if stat.kind is .Dir {
+                for e in std.sys.Fs.list(path)? {
+                    if path != root || e.name != skip { stack.push(cn.app.platform.join(path, e.name)) }
+                }
+            } else if stat.kind is .File {
+                u.bytes += stat.len
+            }
+            u.used = std.num.max<i64>(u.used, stat.modified.ns / 1_000_000)
+        } catch { std.sys.IoError { kind, .. } => if !(kind is .NotFound) { u.complete = false } }
+    }
+}
+
+/// The folders of `name` which `remove_profile` deletes; for the default profile, its own.
+pub fn usage(p: cn.app.platform.data_profiles.Profile, name: str) -> Usage needs { std.sys.Fs } {
+    let folder = folder_of(p, name)
+    let web = cn.app.platform.join(p.data_dir, "${cn.webview.TAURI_STABLE_IDENTIFIER}-v2")
+    let u = Usage {}
+    measure(mut u, cn.app.platform.join(p.data_dir, folder), "")
+    if folder == "default" { measure(mut u, web, "scopes") } else { measure(mut u, cn.app.platform.join(web, "scopes/$folder"), "") }
+    u
+}
+
 /// Deletes what this application stored for `name`: never the default profile, the open one (`open` is
 /// its folder), one a window holds, or anything which is not a plain folder.
 pub fn remove_profile(p: cn.app.platform.data_profiles.Profile, name: str, open: str) -> Removal needs { std.sys.Fs } {

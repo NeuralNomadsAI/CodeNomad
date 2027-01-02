@@ -83,6 +83,8 @@ pub struct State {
     sought: bool = false
     /// The end was asked for while older messages are on screen.
     to_end: bool = false
+    /// The page of the reply whose top the view last stopped at, which it does once.
+    held_reply: str = ""
     /// The edge last asked for, and the `shape` then: the same one is not asked twice.
     asked: Option<(u64, Edge)> = .None
     fonts: Option<cn.richtext.Fonts> = .None
@@ -201,13 +203,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Deleted { session, key, ok } => if session == t.session {
             s.deleting.retain { k => k != key }
-            if !ok { fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned() }) }
+            if !ok { fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned(), category: .Sessions, failed: true }) }
             // It may have been done all the same.
             fx.act(cn.app.state.ask(.Retry))
         }
         .Media { msg } => media(mut s, cx, p, move msg, mut fx)
         .NoWait { session } => fx.run(.NoWait { session })
-        .NotBackgrounded => fx.act(.Notify { text: cx.theme.tr("promptInput.background.error.message").to_owned() })
+        .NotBackgrounded => fx.act(.Notify { text: cx.theme.tr("promptInput.background.error.message").to_owned(), category: .Sessions, failed: true })
         .Do { id, what } => act(mut s, t, id, what, mut fx)
         .Voice { found } => s.voice = found
         .Ended { session, id, what, end } => ended(mut s, cx, p, session, id, what, move end, mut fx)
@@ -384,7 +386,7 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
             // The dialog stays open as long as the user likes: a thread of its own.
             fx.follow("save", .Media { session: p.data.talk.session.clone(), job: .Save { item } })
         }
-        .Unsaved => fx.act(.Notify { text: cx.theme.tr("rune.save_error").to_owned() })
+        .Unsaved => fx.act(.Notify { text: cx.theme.tr("rune.save_error").to_owned(), category: .Files, failed: true })
         .Step { by } => if cn.app.chat.media.neighbour(p.data.talk.rows, s.pictures.showing(), by) is .Some((key, item)) {
             s.pictures.show(cx.images, p.win, key, item)
         }
@@ -401,7 +403,7 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
             cut = true
             fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } })
         }
-        .Unread => fx.act(.Notify { text: cx.theme.tr("messageItem.actions.speak.error.generate").to_owned() })
+        .Unread => fx.act(.Notify { text: cx.theme.tr("messageItem.actions.speak.error.generate").to_owned(), category: .Sessions, failed: true })
     }
     // The conversation mode reads the next answer once this one is over.
     if s.pictures.playback() != before { fx.act(.Tell { msg: .Composer { msg: .Aloud { msg: .Sound { on: s.pictures.playback() is .Some(_), cut } } } }) }
@@ -429,7 +431,7 @@ priv fn delete(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, key: str, call
             for p in t.rows[r].parts { if p is .Tool(x) && x.id == call { found += 1 } }
         }
         if found != 1 {
-            fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned() })
+            fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned(), category: .Sessions, failed: true })
             return
         }
         targets.push(cn.client.message_actions.PrunePartTarget { message_id: message.clone(), identity: .Tool { id: call.clone() } })
@@ -692,6 +694,10 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
             if !wide && !s.doc.follow && was is .Some(y) && held_place(mut s) is .Some(now) && now != y {
                 if s.doc.list.scroll_by(now - y) { lay(mut s, t, room) }
             }
+            if hold_reply(mut s, cx, t) {
+                lay(mut s, t, room)
+                again = true
+            }
         }
     }
     if !s.items.is_empty() {
@@ -705,6 +711,24 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     if picture_shown(mut s, cx, p) || linked { again = true }
     want(mut s, cx, p)
     if again || gliding || words || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
+}
+
+/// A reply being written which grows taller than the view stops the following at its top (`holdLongAssistantReplies`).
+priv fn hold_reply(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk) -> bool {
+    if !s.doc.follow || !t.running || !cx.pref_bool("holdLongAssistantReplies", true) { return false }
+    let i = s.items.len()
+    while i > 0 {
+        i -= 1
+        if !(s.items[i].show is .Words { .. }) { continue }
+        let .Some(r) = row_at(t, s.items[i]) else { return false }
+        if t.rows[r].role != "assistant" || t.rows[r].completed || s.items[i].key == s.held_reply { return false }
+        if ui.engine.points(s.doc.list.rows.top(i)) - s.doc.offset() >= -0.5 { return false }
+        s.held_reply = s.items[i].key.clone()
+        s.doc.follow = false
+        let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i))
+        return true
+    }
+    false
 }
 
 /// Lays out what the view shows, once the text of those pages and of their neighbours is set.

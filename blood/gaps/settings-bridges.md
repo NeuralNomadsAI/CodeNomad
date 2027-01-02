@@ -1,1 +1,2 @@
+- Another server can be picked while a bridge write is in flight, which drops its outcome; Rust refuses (`settings/target.blood`, `holds`).
 - The request layer (`app/settings/bridges/requests.blood`) belongs in `cn.client`.

@@ -30,6 +30,8 @@ pub struct Cx {
     pub held: Vec<str> = []
     /// The open tabs of the window's server, set for the notifications and link areas only.
     pub open: Vec<OpenTab> = []
+    /// The system refuses this application's notifications.
+    pub toasts_blocked: bool = false
     /// One of the application's windows has the keyboard.
     pub focused: bool = false
     /// Unix milliseconds, refreshed by the loop.
@@ -176,6 +178,10 @@ pub struct Command<M> {
     off: bool = false
     /// It only has a shortcut: the palette doesn't list it.
     quiet: bool = false
+    /// The palette lists it only once something is typed.
+    searched: bool = false
+    /// Where its `.description` and `.keywords` are, when `label` is not `x.label`.
+    base: str = ""
     /// Its shortcut, when it is not in `ACTIONS`.
     keys: Vec<Chord> = []
     msg: M
@@ -206,10 +212,14 @@ pub enum Act {
     Dismiss { name: str }
     /// Focuses the node at `path` inside this area's popup `name`.
     FocusPopup { name: str, path: Vec<str> }
+    /// Focuses a node of the area's own picture, once it is drawn.
+    Focus { id: ui.Id }
     OpenProject { workspace: str, name: str, path: str, server: str = "" }
     /// The user named a folder: its tabs show it.
     NameProject { path: str, name: str, server: str = "" }
     CloseTab { tab: u64 }
+    /// Closes Settings and shows the start screen on a saved server.
+    OpenServer { id: str }
     /// Shows a SideCar in the preview of the tab Settings was opened from.
     OpenSideCar { car: cn.client.sidecars.SideCar }
     OpenSession { tab: u64, session: Option<str> }
@@ -219,7 +229,7 @@ pub enum Act {
     Tell { msg: AreaMsg }
     /// Sends the other tabs on the same folder of the same server a message of that area.
     Share { msg: AreaMsg }
-    Notify { text: str }
+    Notify { text: str, category: cn.app.notifications.Category = .Projects, failed: bool = false }
     CopyText { text: str }
     /// As `CopyText`, and `done` comes back to the area's tab once the clipboard holds the text, or `lost` when it never will.
     CopyThen { text: str, done: AreaMsg, lost: Option<AreaMsg> = .None }
@@ -243,6 +253,8 @@ pub enum Act {
     DockPanel { id: str }
     /// Shows a web page in the system browser.
     OpenUrl { url: str }
+    /// A link the user followed: in the preview of its project, or outside under `openLinksExternally`.
+    Follow { url: str }
     /// As `OpenUrl`, and `done` or `lost` comes back to the area's tab, as the system opened it or not.
     VisitThen { url: str, done: AreaMsg, lost: AreaMsg }
     /// Shows the conversation of a folder, when its project is open.
@@ -251,6 +263,8 @@ pub enum Act {
     Leave { key: str }
     /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
     PatchAppearance { patch: std.json.Value }
+    /// The appearance every window shows instead of the saved one while colours are typed; `.Null` ends it.
+    PreviewAppearance { appearance: std.json.Value }
     /// A merge patch of `Cx.ui_state`, as `PatchPrefs`.
     PatchState { patch: std.json.Value }
     /// Appends to the tab's prompt: its areas get `Event.Prefill`.
