@@ -635,7 +635,7 @@ pub fn refont(mut s: State) {
 pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<Msg> needs { ui.WindowHost } {
     let t: view cn.app.state.Talk = p.data.talk
     s.doc.smooth = glides is .Some(_)
-    s.flows = glides is .Some(_)
+    s.flows = glides is .Some(_) && end_seen(s, t)
     let gliding = s.doc.glide(clock(s), (glides ?? 1.0).to_f64())
     let was = held_place(mut s)
     let wide = s.doc.width != room.w
@@ -644,7 +644,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     // What the timeline, the history and the clock have to be told. A new word or a page laid out for the first time is
     // right in the picture that follows: asking for a second one each time made half the pictures of a scroll be drawn twice.
     let again = s.all || s.remade || s.shape != t.shape || s.doc.width != room.w || s.doc.view_h != room.h
-    let now = std.perf.now_ns()
+    let now = clock(s)
     let words = false
     if settle(mut s, t, cx) { size = true } else if s.flow.behind() && s.pace.ready(now) {
         words = flow_on(mut s, t)
@@ -1047,6 +1047,14 @@ priv fn clock(s: State) -> u64 {
     if now > 0u64 { now } else { s.frame_ns }
 }
 
+/// Whether the last line being written is on screen, or there is none. Under the view its words come as they are told:
+/// one by one, each would ask for a picture where nothing changes.
+priv fn end_seen(s: State, t: cn.app.state.Talk) -> bool {
+    if s.doc.follow { return true }
+    let .Some((i, _)) = being_written(s, t) else { return true }
+    i >= s.doc.pages.len() || ui.engine.points(s.doc.list.rows.top(i)) + s.doc.pages[i].height() - s.doc.offset() < s.doc.view_h + 1.0
+}
+
 /// Shows more of the answer being written. Says whether there was something to do.
 priv fn flow_on(mut s: State, t: cn.app.state.Talk) -> bool {
     if !s.flow.behind() { return false }
@@ -1116,7 +1124,10 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, theme: cn.theme.Theme, from: u6
         now[k].due = false
         if kept { s.doc.pages[at].later = 0 }
         let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
-        if live && s.flows && now[k].last && now[k].show is .Words { .. } { let now_ns = clock(s); text = text[0..s.flow.take(now[k].key, text, now_ns)].clone() }
+        if live && now[k].last && now[k].show is .Words { .. } {
+            let now_ns = clock(s)
+            if s.flows { text = text[0..s.flow.take(now[k].key, text, now_ns)].clone() } else { s.flow = Flow {} }
+        }
         if kept { fill(text, open, live, mut now[k], mut s.doc.pages[at]) } else {
             let page = cn.richtext.Page {}
             fill(text, open, live, mut now[k], mut page)

@@ -418,3 +418,39 @@ test "the tools that follow a finished text stay in view, and an answer let go e
         }
     }
 }
+
+/// Adds `n` lines to the answer being written. Says whether some of their words waited to appear.
+fn waits(mut r: cn.app.testing.Rig, n: u64) -> bool needs { ui.WindowHost } {
+    let any = false
+    for _ in 0..n {
+        live(mut r, "session.text.delta", "\"assistantMessageID\":\"msg_new\",\"ordinal\":0,\"delta\":\"A line of the answer.\\n\\n\"")
+        if cn.app.chat.words_due(r.tab().chat) is .Some(_) { any = true }
+    }
+    any
+}
+
+/// Lets the words on their way appear.
+fn shown(mut r: cn.app.testing.Rig) needs { ui.WindowHost } {
+    while cn.app.chat.words_due(r.tab().chat) is .Some(_) { r.lay() }
+}
+
+test "words that appear under the view wake nothing, and appear little by little again at the end" {
+    provide { ui.WindowHost } {
+        let r = open(0, 60)
+        r.scene.prefer(.Full)
+        live(mut r, "session.step.started", "\"assistantMessageID\":\"msg_new\"")
+        live(mut r, "session.text.started", "\"assistantMessageID\":\"msg_new\",\"ordinal\":0")
+        assert waits(mut r, 4)
+        let _ = waits(mut r, 60)
+        shown(mut r)
+        assert !r.tab().chat.doc.follow && cn.app.chat.below(r.tab().chat) > 100.0
+        // What was on its way when the view stopped.
+        let _ = waits(mut r, 4)
+        shown(mut r)
+        let high = r.tab().chat.doc.list.rows.total()
+        assert !waits(mut r, 4)
+        assert r.tab().chat.doc.list.rows.total() > high
+        tell(mut r, .Latest)
+        assert waits(mut r, 4) && at_end(r)
+    }
+}
