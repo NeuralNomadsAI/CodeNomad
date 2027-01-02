@@ -3,7 +3,7 @@ Package {
     name: "cn.richtext"
     caps: []
     deps: [
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_gpu", "blood_ui_job", "blood_ui_live_relayout_cb", "ui_drag_enter", "ui_drag_leave", "ui_drag_over", "ui_drop", "ui_drop_query", "ui_drop_release", "ui_drop_retain"] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_gpu", "blood_ui_job", "blood_ui_live_relayout_cb", "blood_ui_a11y_win", "blood_ui_uia_from_point", "blood_ui_uia_m3", "blood_ui_uia_m4", "blood_ui_uia_m5", "blood_ui_uia_m6", "blood_ui_uia_m7", "blood_ui_uia_m8", "blood_ui_uia_query", "blood_ui_uia_release", "blood_ui_uia_retain", "ui_drag_enter", "ui_drag_leave", "ui_drag_over", "ui_drop", "ui_drop_query", "ui_drop_release", "ui_drop_retain"] }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "motion", source: .Blood }
         Dep { name: "md", source: .Blood }
