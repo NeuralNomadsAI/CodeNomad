@@ -21,14 +21,14 @@ impl Http {
         &self,
         project_id: &str,
         entries: impl IntoIterator<Item = (String, String, u64)>,
-    ) {
+    ) -> bool {
         self.record_session_meta_at(
             project_id,
             &self.begin_session_archive_read(),
             entries
                 .into_iter()
                 .map(|(session_id, directory, updated)| (session_id, directory, updated, 0)),
-        );
+        )
     }
 
     /// Record session directory, updated timestamp, and creation timestamp.
@@ -36,8 +36,8 @@ impl Http {
         &self,
         project_id: &str,
         entries: impl IntoIterator<Item = (String, String, u64, u64)>,
-    ) {
-        self.record_session_meta_at(project_id, &self.begin_session_archive_read(), entries);
+    ) -> bool {
+        self.record_session_meta_at(project_id, &self.begin_session_archive_read(), entries)
     }
 
     pub(crate) fn record_session_meta_at(
@@ -45,10 +45,10 @@ impl Http {
         project_id: &str,
         read: &SessionArchiveRead,
         entries: impl IntoIterator<Item = (String, String, u64, u64)>,
-    ) {
+    ) -> bool {
         const MAX_SESSION_META: usize = 65_536;
         let Some(mut archive) = self.session_read_guard(read) else {
-            return;
+            return false;
         };
         let mut store = self.6.session_meta.lock().unwrap();
         let mut changed = false;
@@ -106,6 +106,7 @@ impl Http {
         if changed {
             self.6.session_meta_version.fetch_add(1, Ordering::Relaxed);
         }
+        changed
     }
 
     pub fn session_directory(&self, project_id: &str, session_id: &str) -> Option<String> {

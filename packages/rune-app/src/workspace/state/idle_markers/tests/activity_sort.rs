@@ -77,14 +77,17 @@ fn live_execution_hints_advance_session_meta_and_reorder_closed_sidebar() {
         changed
     };
 
+    // Start boundary on ses_b advances updated and lifts ses_b above ses_a.
     assert!(apply(
         &mut state,
-        VecDeque::from([
-            hint("ws1", "ses_b", SessionActivityKind::Working, Some(2000)),
-            hint("ws1", "ses_b", SessionActivityKind::Idle, Some(2500)),
-        ]),
+        VecDeque::from([hint(
+            "ws1",
+            "ses_b",
+            SessionActivityKind::Working,
+            Some(2000)
+        )]),
     ));
-    assert_eq!(conn.cached_session_updated(&project, "ses_b"), 2500);
+    assert_eq!(conn.cached_session_updated(&project, "ses_b"), 2000);
     assert_eq!(
         conn.cached_session_directory(&project, "ses_b").as_deref(),
         Some("/repo")
@@ -94,24 +97,72 @@ fn live_execution_hints_advance_session_meta_and_reorder_closed_sidebar() {
         ["ses_b", "ses_a"]
     );
 
+    // Start boundary on ses_a lifts ses_a back above ses_b.
     assert!(apply(
         &mut state,
-        VecDeque::from([
-            hint("ws1", "ses_a", SessionActivityKind::Working, Some(3000)),
-            hint("ws1", "ses_a", SessionActivityKind::Idle, Some(3500)),
-        ]),
+        VecDeque::from([hint(
+            "ws1",
+            "ses_a",
+            SessionActivityKind::Working,
+            Some(3000)
+        )]),
     ));
     assert_eq!(
         crate::shell::visible_session_ids_for_test(&state),
         ["ses_a", "ses_b"]
     );
 
+    // 20 consecutive step events on already-working ses_b leave version and order unchanged.
+    let version_before_steps = conn.client.session_meta_version();
+    let steps: VecDeque<_> = (0..20)
+        .map(|_| hint("ws1", "ses_b", SessionActivityKind::Working, None))
+        .collect();
+    assert!(apply(&mut state, steps));
+    assert_eq!(conn.client.session_meta_version(), version_before_steps);
+    assert_eq!(
+        crate::shell::visible_session_ids_for_test(&state),
+        ["ses_a", "ses_b"]
+    );
+
+    // End boundary on ses_b bumps version and lifts ses_b above ses_a.
+    assert!(apply(
+        &mut state,
+        VecDeque::from([hint("ws1", "ses_b", SessionActivityKind::Idle, Some(4000))]),
+    ));
+    assert!(conn.client.session_meta_version() > version_before_steps);
+    assert_eq!(
+        crate::shell::visible_session_ids_for_test(&state),
+        ["ses_b", "ses_a"]
+    );
+
+    // Older/unchanged timestamp does not bump session_meta_version or mutate meta.
+    let version_before_stale = conn.client.session_meta_version();
+    assert!(apply(
+        &mut state,
+        VecDeque::from([hint("ws1", "ses_b", SessionActivityKind::Idle, Some(3500))]),
+    ));
+    assert_eq!(conn.client.session_meta_version(), version_before_stale);
+    assert_eq!(conn.cached_session_updated(&project, "ses_b"), 4000);
+    assert!(!conn.client.record_session_meta(
+        &project.id,
+        [("ses_b".to_owned(), "/repo".to_owned(), 4000)]
+    ));
+
+    // End boundary on ses_a lifts ses_a above ses_b; auth fence blocks further updates.
+    assert!(apply(
+        &mut state,
+        VecDeque::from([hint("ws1", "ses_a", SessionActivityKind::Idle, Some(5000))]),
+    ));
+    assert_eq!(
+        crate::shell::visible_session_ids_for_test(&state),
+        ["ses_a", "ses_b"]
+    );
     state.screen.launcher_mut().unwrap().authentication_required = true;
     assert!(apply(
         &mut state,
         VecDeque::from([hint("ws1", "ses_b", SessionActivityKind::Idle, Some(9000))]),
     ));
-    assert_eq!(conn.cached_session_updated(&project, "ses_b"), 2500);
+    assert_eq!(conn.cached_session_updated(&project, "ses_b"), 4000);
     assert_eq!(
         crate::shell::visible_session_ids_for_test(&state),
         ["ses_a", "ses_b"]

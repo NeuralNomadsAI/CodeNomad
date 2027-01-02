@@ -286,12 +286,18 @@ impl Signals {
             (Some(id), _) if id != "global" && valid_id(id) => id,
             _ => return false,
         };
-        let updated = match &kind {
-            SessionActivityKind::Working
-            | SessionActivityKind::Compacting
-            | SessionActivityKind::Idle
-            | SessionActivityKind::Interrupted
-            | SessionActivityKind::Renamed(_) => event_timestamp(event),
+        let updated = match event["type"].as_str() {
+            Some(
+                "session.execution.started"
+                | "session.execution.succeeded"
+                | "session.execution.failed"
+                | "session.renamed",
+            ) => event_timestamp(event),
+            Some("session.execution.interrupted")
+                if data["reason"].as_str() != Some("shutdown") =>
+            {
+                event_timestamp(event)
+            }
             _ => None,
         };
         self.push_session_activity(workspace, session, kind, directory, updated);
@@ -307,51 +313,54 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn activity_events_carry_native_timestamps_and_ignore_non_activity_events() {
+    fn activity_events_carry_native_timestamps_only_at_exchange_boundaries() {
         let (watch, _task) = CatalogueWatch::new(
             Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
             Arc::new(|| {}),
         );
-        for event in [
+        let mut events = vec![
             json!({"type": "session.execution.started", "created": 101, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.step.started", "created": 102, "data": {"sessionID": "s1"}}),
             json!({"type": "session.execution.succeeded", "created": 103, "data": {"sessionID": "s1"}}),
             json!({"type": "session.execution.failed", "created": 104, "data": {"sessionID": "s1"}}),
             json!({"type": "session.execution.interrupted", "created": 105, "data": {"sessionID": "s1"}}),
+            json!({"type": "session.renamed", "created": 109, "data": {"sessionID": "s1", "title": "Title"}}),
+            json!({"type": "session.execution.interrupted", "created": 110, "data": {"sessionID": "s1", "reason": "shutdown"}}),
             json!({"type": "session.compaction.started", "created": 106, "data": {"sessionID": "s1"}}),
             json!({"type": "session.compaction.ended", "created": 107, "data": {"sessionID": "s1"}}),
             json!({"type": "session.compaction.failed", "created": 108, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.renamed", "created": 109, "data": {"sessionID": "s1", "title": "Title"}}),
             json!({"type": "session.execution.started", "data": {"sessionID": "s1"}}),
             json!({"type": "session.execution.started", "created": 0, "data": {"sessionID": "s1"}}),
             json!({"type": "session.archived", "created": 201, "data": {"sessionID": "s1"}}),
             json!({"type": "session.deleted", "created": 202, "data": {"sessionID": "s1"}}),
             json!({"type": "session.moved", "created": 203, "data": {"sessionID": "s1"}}),
             json!({"type": "permission.asked", "created": 204, "data": {"sessionID": "s1", "id": "p1"}}),
-        ] {
-            watch.signals.observe_session_activity("ws1", &event);
+        ];
+        for step in 0..20u64 {
+            events.push(json!({"type": "session.step.started", "created": 300 + step, "data": {"sessionID": "s1"}}));
+        }
+        for event in &events {
+            watch.signals.observe_session_activity("ws1", event);
         }
         let (_, hints) = watch.take_session_activity();
         let got: Vec<_> = hints.into_iter().map(|h| h.updated).collect();
-        assert_eq!(
-            got,
-            [
-                Some(101),
-                Some(102),
-                Some(103),
-                Some(104),
-                Some(105),
-                Some(106),
-                Some(107),
-                Some(108),
-                Some(109),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ]
-        );
+        let mut expected = vec![
+            Some(101),
+            Some(103),
+            Some(104),
+            Some(105),
+            Some(109),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ];
+        expected.extend(std::iter::repeat_n(None, 20));
+        assert_eq!(got, expected);
     }
 }

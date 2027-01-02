@@ -768,9 +768,9 @@ pub(super) fn apply_hints_for_source(
                 && !hint.session.is_empty()
             {
                 let dir = hint.directory.clone().unwrap_or_default();
-                conn.client
+                catalogue_changed |= conn
+                    .client
                     .record_session_meta(&ws_id, [(hint.session.clone(), dir, updated)]);
-                catalogue_changed = true;
             }
             if let Some(dir) = &hint.directory {
                 activity_changed |=

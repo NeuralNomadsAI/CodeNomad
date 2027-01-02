@@ -15,32 +15,10 @@ use std::{
     hash::{Hash, Hasher},
     rc::Rc,
 };
-use unicode_normalization::UnicodeNormalization;
 use worktree::{
     Checkouts, build_checkouts, checkout_for_dir, hash_worktree_options, worktree_label_for_dir,
 };
 pub(super) use worktree::{WorktreeOption, worktree_filter_options, worktree_matches_dir};
-
-/// Lower case without Latin accents, to match what was typed against a title. Only a Latin
-/// letter is taken apart: が, क़, שׁ and й are letters of their own.
-fn fold(text: &str) -> String {
-    if text.is_ascii() {
-        return text.to_ascii_lowercase();
-    }
-    let accent = |c: char| ('\u{300}'..='\u{36f}').contains(&c);
-    let mut latin = false;
-    let mut bare = String::with_capacity(text.len());
-    for c in text.chars() {
-        if latin && accent(c) {
-            continue;
-        }
-        let mut parts = c.nfd();
-        let base = parts.next().unwrap_or(c);
-        latin = base.is_ascii_alphabetic() && parts.all(accent);
-        bare.push(if latin { base } else { c });
-    }
-    bare.to_lowercase()
-}
 
 #[derive(PartialEq, Eq)]
 struct SearchProjectionKey {
@@ -81,7 +59,11 @@ pub(in crate::shell) struct ProjectionCache {
     key: ProjectionKey,
     rows: Rc<Vec<VisibleRow>>,
     hidden_match_count: usize,
+    activity_updated: Option<Rc<HashMap<String, u64>>>,
+    deferred_activity: bool,
 }
+
+pub(super) use sort::has_deferred_activity_reorder;
 
 pub(super) struct VisibleRow {
     pub(super) id: String,
@@ -143,6 +125,7 @@ fn project_node(
     archived_set: &HashSet<String>,
     children_map: &HashMap<String, Vec<ChildSession>>,
     meta_map: &HashMap<String, SessionMeta>,
+    activity_map: Option<&HashMap<String, u64>>,
     checkouts: Option<&Checkouts<'_>>,
     sort_by: SessionSort,
     untitled: &str,
@@ -164,7 +147,11 @@ fn project_node(
     let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
     let mut branch_live = branch_needs_input || node_is_live(live_ids, &id, selected_id);
     let meta = meta_map.get(&id);
-    let updated = child_updated.max(meta.map_or(0, |m| m.updated));
+    let meta_updated = activity_map.map_or_else(
+        || meta.map_or(0, |m| m.updated),
+        |m| m.get(&id).copied().unwrap_or(0),
+    );
+    let updated = child_updated.max(meta_updated);
     let mut branch_updated = updated;
     let created = sort::effective_created(meta, child_updated);
     let worktree_label = checkouts.map_or_else(String::new, |c| {
@@ -183,6 +170,7 @@ fn project_node(
                 archived_set,
                 children_map,
                 meta_map,
+                activity_map,
                 checkouts,
                 sort_by,
                 untitled,
@@ -228,46 +216,6 @@ fn project_node(
     })
 }
 
-fn flatten_projected_siblings(
-    s: &State,
-    siblings: Vec<ProjectedNode>,
-    emitted: &mut HashSet<String>,
-    out: &mut Vec<VisibleRow>,
-) {
-    let mut sibling_slots = Vec::with_capacity(siblings.len());
-    for node in siblings {
-        if !emitted.insert(node.id.clone()) {
-            continue;
-        }
-        let has_children = node
-            .children
-            .iter()
-            .any(|child| !emitted.contains(&child.id));
-        let expanded = has_children && session_actions::is_expanded(s, &node.id);
-        sibling_slots.push(out.len());
-        out.push(VisibleRow {
-            id: node.id,
-            title: node.title,
-            depth: node.depth,
-            is_subsession: node.is_subsession,
-            has_children,
-            expanded,
-            parent_archived: node.archived,
-            descendants: node.descendants,
-            pos_in_set: 0,
-            set_size: 0,
-        });
-        if expanded {
-            flatten_projected_siblings(s, node.children, emitted, out);
-        }
-    }
-    let set_size = sibling_slots.len();
-    for (index, slot) in sibling_slots.into_iter().enumerate() {
-        out[slot].pos_in_set = index + 1;
-        out[slot].set_size = set_size;
-    }
-}
-
 struct FilterCandidate {
     id: String,
     title: String,
@@ -286,6 +234,7 @@ fn collect_filter_candidates(
     archived_set: &HashSet<String>,
     children_map: &HashMap<String, Vec<ChildSession>>,
     meta_map: &HashMap<String, SessionMeta>,
+    activity_map: Option<&HashMap<String, u64>>,
     pending_input_ids: &HashSet<&str>,
     checkouts: &Checkouts<'_>,
     active_worktree: Option<&WorktreeOption>,
@@ -312,7 +261,11 @@ fn collect_filter_candidates(
     let archived = archived_set.contains(&id);
     let meta = meta_map.get(&id);
     let directory = meta.map_or("", |m| m.directory.as_str());
-    let updated = child_updated.max(meta.map_or(0, |m| m.updated));
+    let meta_updated = activity_map.map_or_else(
+        || meta.map_or(0, |m| m.updated),
+        |m| m.get(&id).copied().unwrap_or(0),
+    );
+    let updated = child_updated.max(meta_updated);
     let created = sort::effective_created(meta, child_updated);
     let archive_ok = archive_filter
         .constraint()
@@ -380,6 +333,7 @@ fn collect_filter_candidates(
                 archived_set,
                 children_map,
                 meta_map,
+                activity_map,
                 pending_input_ids,
                 checkouts,
                 active_worktree,
@@ -465,11 +419,20 @@ pub(super) fn visible_rows_with_options(
     let remote_complete = l.show_search && Search::exhaustive(s, l);
     let title_pass_only_complete = l.show_search && Search::title_pass_only_complete(s, l);
     let sort_by = session_actions::sort_by(s);
+    let scope = backend
+        .zip(project)
+        .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation()));
+    let tab_key = s.workspace.as_ref().map(|ui| ui.active_key().to_owned());
+    let live_meta_version = if l.show_search || sort_by != SessionSort::Name {
+        backend.map_or(0, |b| b.session_meta_version())
+    } else {
+        0
+    };
+    let (meta_version, held_activity, deferred_activity) =
+        sort::resolve_activity_hold(s, l, sort_by, &scope, &tab_key, live_meta_version);
     let key = ProjectionKey {
-        scope: backend
-            .zip(project)
-            .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation())),
-        tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
+        scope,
+        tab_key,
         show_search: l.show_search,
         sort_by,
         worktree_options_hash: if l.show_search || sort_by == SessionSort::Worktree {
@@ -477,11 +440,7 @@ pub(super) fn visible_rows_with_options(
         } else {
             0
         },
-        meta_version: if l.show_search || sort_by != SessionSort::Name {
-            backend.map_or(0, |b| b.session_meta_version())
-        } else {
-            0
-        },
+        meta_version,
         locale: if l.show_search || matches!(sort_by, SessionSort::Name | SessionSort::Worktree) {
             locale()
         } else {
@@ -514,13 +473,19 @@ pub(super) fn visible_rows_with_options(
             ),
         }),
     };
-    if let Some(cached) = s.session_actions.projection_cache.borrow().as_ref()
-        && cached.key == key
     {
-        return (Rc::clone(&cached.rows), cached.hidden_match_count);
+        let mut cache = s.session_actions.projection_cache.borrow_mut();
+        if let Some(cached) = cache.as_mut()
+            && cached.key == key
+        {
+            if deferred_activity {
+                cached.deferred_activity = true;
+            }
+            return (Rc::clone(&cached.rows), cached.hidden_match_count);
+        }
     }
 
-    let (rows, hidden_match_count) = compute_visible_rows(
+    let (rows, hidden_match_count, activity_updated) = compute_visible_rows(
         s,
         l,
         worktree_options,
@@ -530,12 +495,15 @@ pub(super) fn visible_rows_with_options(
         remote_rows,
         remote_complete,
         title_pass_only_complete,
+        held_activity,
     );
     let rows = Rc::new(rows);
     *s.session_actions.projection_cache.borrow_mut() = Some(ProjectionCache {
         key,
         rows: Rc::clone(&rows),
         hidden_match_count,
+        activity_updated,
+        deferred_activity,
     });
     (rows, hidden_match_count)
 }
@@ -551,7 +519,8 @@ fn compute_visible_rows(
     remote_rows: Option<&[codenomad_client::catalog::Session]>,
     remote_complete: bool,
     title_pass_only_complete: bool,
-) -> (Vec<VisibleRow>, usize) {
+    held_activity: Option<Rc<HashMap<String, u64>>>,
+) -> (Vec<VisibleRow>, usize, Option<Rc<HashMap<String, u64>>>) {
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let catalogue = || l.sessions.iter().chain(&l.linked.rows);
@@ -564,17 +533,29 @@ fn compute_visible_rows(
                 roots.push(row);
             }
         }
-        let (archived_set, children_map, meta_map) = if sort_by == SessionSort::Name {
-            let (archived, children) = backend
-                .zip(project)
-                .map(|(backend, project)| backend.project_session_tree_snapshot(project))
-                .unwrap_or_default();
-            (archived, children, HashMap::new())
-        } else {
-            backend
-                .zip(project)
-                .map(|(backend, project)| backend.project_session_filter_snapshot(project))
-                .unwrap_or_default()
+        let (archived_set, children_map, meta_map, activity_updated) = match sort_by {
+            SessionSort::Name => {
+                let (a, c) = backend
+                    .zip(project)
+                    .map(|(b, p)| b.project_session_tree_snapshot(p))
+                    .unwrap_or_default();
+                (a, c, HashMap::new(), None)
+            }
+            SessionSort::Activity => {
+                let (a, c) = backend
+                    .zip(project)
+                    .map(|(b, p)| b.project_session_tree_snapshot(p))
+                    .unwrap_or_default();
+                let u = sort::load_activity_updated(backend, project, &roots, &c, held_activity);
+                (a, c, HashMap::new(), Some(u))
+            }
+            SessionSort::Created | SessionSort::Worktree => {
+                let (a, c, m) = backend
+                    .zip(project)
+                    .map(|(b, p)| b.project_session_filter_snapshot(p))
+                    .unwrap_or_default();
+                (a, c, m, None)
+            }
         };
         let checkouts = (sort_by == SessionSort::Worktree)
             .then(|| build_checkouts(worktree_options, project.map(|p| p.path.as_str())));
@@ -590,6 +571,7 @@ fn compute_visible_rows(
                 &archived_set,
                 &children_map,
                 &meta_map,
+                activity_updated.as_deref(),
                 checkouts.as_ref(),
                 sort_by,
                 untitled,
@@ -611,11 +593,11 @@ fn compute_visible_rows(
         sort::sort_projected_nodes(s, &mut projected_roots, sort_by, untitled);
         let mut emitted = HashSet::new();
         let mut rows = Vec::with_capacity(projected_roots.len());
-        flatten_projected_siblings(s, projected_roots, &mut emitted, &mut rows);
-        return (rows, 0);
+        sort::flatten_projected_siblings(s, projected_roots, &mut emitted, &mut rows);
+        return (rows, 0, activity_updated);
     }
 
-    let filter = fold(l.search.text.trim());
+    let filter = sort::fold(l.search.text.trim());
     let searching = !filter.is_empty();
     let raw_wt_filter = session_actions::worktree_filter(s);
     let active_worktree = (!raw_wt_filter.is_empty()).then(|| {
@@ -651,6 +633,7 @@ fn compute_visible_rows(
             &archived_set,
             &children_map,
             &meta_map,
+            held_activity.as_deref(),
             &pending_input_ids,
             &checkouts,
             active_worktree,
@@ -681,6 +664,17 @@ fn compute_visible_rows(
 
     sort::sort_filter_candidates(s, &mut matches, sort_by, untitled);
 
+    let activity_updated = (sort_by == SessionSort::Activity).then(|| {
+        held_activity.unwrap_or_else(|| {
+            Rc::new(
+                matches
+                    .iter()
+                    .filter(|c| c.updated > 0)
+                    .map(|c| (c.id.clone(), c.updated))
+                    .collect(),
+            )
+        })
+    });
     let total_matches = matches.len();
     matches.retain(|c| {
         if c.is_subsession {
@@ -711,7 +705,7 @@ fn compute_visible_rows(
             set_size,
         })
         .collect();
-    (rows, hidden_match_count)
+    (rows, hidden_match_count, activity_updated)
 }
 
 pub(super) fn selected_session(s: &State) -> Option<&str> {

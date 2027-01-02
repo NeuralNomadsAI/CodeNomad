@@ -305,6 +305,15 @@ impl Backend {
         self.client.session_updated(&project.id, session_id)
     }
 
+    /// Snapshots non-zero `updated` timestamps for `ids` in `project` under one lock.
+    pub fn session_updated_for_ids<'a>(
+        &self,
+        project: &Project,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> std::collections::HashMap<String, u64> {
+        self.client.session_updated_for_ids(&project.id, ids)
+    }
+
     /// Snapshot effective family activity (`latestUpdated` across unarchived descendants) for all
     /// cached sessions in `project` with a single pass.
     pub fn cached_session_activity_map(
