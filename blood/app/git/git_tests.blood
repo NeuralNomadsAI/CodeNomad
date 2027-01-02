@@ -99,9 +99,9 @@ test "a discard only runs once confirmed: Cancel, Escape and Enter keep the file
         let r = loaded()
         ask_discard(mut r)
         settle(mut r)
-        assert r.scene.focused() == dialog("discard").child("buttons").child("cancel") && writes(r).is_empty()
+        assert r.scene.focused() == dialog("discard").child("footer").child("cancel") && writes(r).is_empty()
         match cases[i] {
-            "cancel" => r.click(dialog("discard").child("buttons").child("cancel"))
+            "cancel" => r.click(dialog("discard").child("footer").child("cancel"))
             "escape" => r.key(.Escape, ui.Mods {})
             _ => r.key(.Enter, ui.Mods {})
         }
@@ -109,7 +109,7 @@ test "a discard only runs once confirmed: Cancel, Escape and Enter keep the file
     }
     let r = loaded()
     ask_discard(mut r)
-    r.click(dialog("discard").child("buttons").child("confirm"))
+    r.click(dialog("discard").child("footer").child("confirm"))
     assert writes(r) == ["discard unstaged src/a.rs also="] && !r.shows(dialog("discard"))
 }
 
@@ -288,7 +288,7 @@ test "removing a worktree: never the root, confirmed by its button only, forced 
     assert !r.shows(dialog("remove-tree"))
     removal(mut r, "feat")
     settle(mut r)
-    assert r.scene.focused() == dialog("remove-tree").child("buttons").child("cancel")
+    assert r.scene.focused() == dialog("remove-tree").child("footer").child("cancel")
     r.key(.Enter, ui.Mods {})
     assert removals(r).is_empty()
 
@@ -302,7 +302,7 @@ test "removing a worktree: never the root, confirmed by its button only, forced 
     git(mut r, .Dialog { msg: .Target { slug: "fix" } })
     git(mut r, .Dialog { msg: .ConfirmRemove { slug: "feat" } })
     assert !r.tab().git.dialogs.remove.force && removals(r).is_empty()
-    r.click(dialog("remove-tree").child("buttons").child("confirm"))
+    r.click(dialog("remove-tree").child("footer").child("confirm"))
     assert removals(r) == ["fix force=false"]
 }
 
@@ -324,7 +324,7 @@ test "a removal whose target disappears closes, unless its outcome is still to b
     r.key(.Escape, ui.Mods {})
     git(mut r, .Dialog { msg: .RemoveFailed { error: cn.client.worktrees.ActionError.invalid("contains modified or untracked files") } })
     git(mut r, .Trees { read: r.tab().git.trees_read, trees: only_root() })
-    assert r.shows(dialog("remove-tree").child("error")) && r.tab().git.dialogs.remove.gone
+    assert r.shows(dialog("remove-tree").child("body").child("error")) && r.tab().git.dialogs.remove.gone
     r.app.work.clear()
     git(mut r, .Dialog { msg: .ConfirmRemove { slug: "feat" } })
     assert removals(r).is_empty()

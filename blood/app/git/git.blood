@@ -407,7 +407,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.discard is .None { return }
             fx.act(.Dismiss { name: "discard" })
             fx.popup("discard", .Dialog)
-            fx.act(.FocusPopup { name: "discard", path: ["discard", "buttons", "cancel"] })
+            fx.act(.FocusPopup { name: "discard", path: ["discard", "footer", "cancel"] })
         }
         .CancelDiscard => s.drop_discard(mut fx)
         .ConfirmDiscard => {

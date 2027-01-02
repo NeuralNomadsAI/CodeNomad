@@ -187,6 +187,9 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, r: cn.app.git.R
     v.row(r.id, ui.Box { h: .Fixed(t.target(32.0)), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
         let id = r.id.clone()
         v.on_click(.Select { id: id.clone(), toggle: false, range: false })
+        v.on_key(.Space, ui.Mods { shift: true }, .Select { id: id.clone(), toggle: false, range: true })
+        v.on_key(.Space, ui.Mods { cmd: true }, .Select { id: id.clone(), toggle: true, range: false })
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Select { id: id.clone(), toggle: true, range: false })
         v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
             if e.mods.shift {
                 .Send(.Select { id: id.clone(), toggle: false, range: true })
@@ -275,10 +278,8 @@ priv fn discard_dialog(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut 
     let sections = if d.also_unstaged.is_empty() { section_name(t, d.section) } else { both.clone() }
     let scope = "$sections · ${t.count("gitPanel.files", d.ids.len())}"
     let deleted: view str = t.tr("window.menu.native.delete")
-    let w = cn.theme.dialog_width(mut v, DIALOG_W)
-    cn.app.dialog_title(mut v, t, w, t.tr("instanceShell.gitChanges.discard.title").to_owned(), .CancelDiscard)
-    v.col("discard", ui.Box { w: .Fixed(w), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.text("message", t.fill("instanceShell.gitChanges.discard.confirmMessage", [("label", scope)]), l.text)
+    cn.theme.dialog(mut v, t, "discard", t.tr("instanceShell.gitChanges.discard.title").to_owned(), cn.theme.WindowLook { width: DIALOG_W }, .CancelDiscard, { mut v =>
+        v.text("message", t.fill("instanceShell.gitChanges.discard.confirmMessage", [("label", scope.clone())]), l.text)
         v.scroll("paths", ui.Box { h: .Hug, max_h: 240.0 }) { mut v =>
             for i in 0..d.paths.len() {
                 let path: view str = d.paths[i]
@@ -288,11 +289,10 @@ priv fn discard_dialog(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut 
                 v.col_at("path", i, ui.Box { h: .Hug }) { mut v => v.text("text", line, l.muted) }
             }
         }
-        v.row("buttons", ui.Box { h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
-            button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, true, .CancelDiscard)
-            destroy(cx, mut v, "confirm", t.tr("temporaryInstance.close.discard"), s.can_use_checked_index(p) && s.changes.still(d), .ConfirmDiscard)
-        }
-    }
+    }, { mut v =>
+        button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, true, .CancelDiscard)
+        destroy(cx, mut v, "confirm", t.tr("temporaryInstance.close.discard"), s.can_use_checked_index(p) && s.changes.still(d), .ConfirmDiscard)
+    })
 }
 
 priv fn tree_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
@@ -333,19 +333,16 @@ priv fn create_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     let c = t.c
     let d: view cn.app.git.Create = s.dialogs.create
     if !d.open { return }
-    let w = cn.theme.dialog_width(mut v, DIALOG_W)
-    cn.app.dialog_title(mut v, t, w, t.tr("instanceShell.worktree.create.fromCurrentBranch").to_owned(), .Dialog { msg: .Close })
-    v.col("create-tree", ui.Box { w: .Fixed(w), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "create-tree", t.tr("instanceShell.worktree.create.fromCurrentBranch").to_owned(), cn.theme.WindowLook { width: DIALOG_W }, .Dialog { msg: .Close }, { mut v =>
         v.text("about", t.tr("instanceShell.worktree.create.description"), l.muted)
         v.text("from", t.fill("sessionList.worktree.tooltip", [("worktree", s.label_of(s.session_slug))]), l.muted)
         cn.theme.text_field(mut v, t, "name", t.tr("instanceShell.worktree.create.name"), t.tr("instanceShell.worktree.create.name"), d.name, cn.theme.FieldLook {}, { move text => .Dialog { msg: .Name { text: text.clone() } } })
         v.on_key(.Enter, ui.Mods {}, .Dialog { msg: .SubmitCreate })
         if d.error is .Some(why) { v.text("error", why.text(cx.theme), l.bad) }
-        v.row("buttons", ui.Box { h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
-            button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, !d.submitting, .Dialog { msg: .Close })
-            button(cx, mut v, "confirm", t.tr("instanceShell.worktree.create.action"), true, !d.submitting && cn.client.worktrees.valid_new_slug(d.name), .Dialog { msg: .SubmitCreate })
-        }
-    }
+    }, { mut v =>
+        button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, !d.submitting, .Dialog { msg: .Close })
+        button(cx, mut v, "confirm", t.tr("instanceShell.worktree.create.action"), true, !d.submitting && cn.client.worktrees.valid_new_slug(d.name), .Dialog { msg: .SubmitCreate })
+    })
 }
 
 /// The messages naming why a removal failed and what to do.
@@ -369,9 +366,7 @@ priv fn remove_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     if !d.open { return }
     let removable = s.removable()
     let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
-    let w = cn.theme.dialog_width(mut v, DIALOG_W)
-    cn.app.dialog_title(mut v, t, w, t.tr("instanceShell.worktree.delete.action").to_owned(), .Dialog { msg: .Close })
-    v.col("remove-tree", ui.Box { w: .Fixed(w), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    cn.theme.dialog(mut v, t, "remove-tree", t.tr("instanceShell.worktree.delete.action").to_owned(), cn.theme.WindowLook { width: DIALOG_W }, .Dialog { msg: .Close }, { mut v =>
         v.text("about", t.tr("instanceShell.worktree.delete.description"), l.muted)
         v.text("target", t.fill("instanceShell.worktree.delete.target", [("slug", s.label_of(d.target))]), l.text)
         if removable.len() > 1 {
@@ -400,9 +395,8 @@ priv fn remove_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
                 }
             }
         }
-        v.row("buttons", ui.Box { h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
-            button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, !d.submitting, .Dialog { msg: .Close })
-            destroy(cx, mut v, "confirm", t.tr("instanceShell.worktree.delete.action"), s.online && !d.submitting && !d.gone && removable.contains(d.target), .Dialog { msg: .ConfirmRemove { slug: d.target.clone() } })
-        }
-    }
+    }, { mut v =>
+        button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, !d.submitting, .Dialog { msg: .Close })
+        destroy(cx, mut v, "confirm", t.tr("instanceShell.worktree.delete.action"), s.online && !d.submitting && !d.gone && removable.contains(d.target), .Dialog { msg: .ConfirmRemove { slug: d.target.clone() } })
+    })
 }

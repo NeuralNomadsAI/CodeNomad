@@ -94,7 +94,7 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
             fx.act(.Dismiss { name: "trees" })
             fx.act(.Dismiss { name: "create-tree" })
             fx.popup("create-tree", .Dialog)
-            fx.act(.FocusPopup { name: "create-tree", path: ["create-tree", "name"] })
+            fx.act(.FocusPopup { name: "create-tree", path: ["create-tree", "body", "name"] })
         }
         .Name { text } => if !s.dialogs.create.submitting {
             s.dialogs.create.name = text
@@ -127,7 +127,7 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
             // Escape may have hidden it while the request ran.
             fx.act(.Dismiss { name: "create-tree" })
             fx.popup("create-tree", .Dialog)
-            fx.act(.FocusPopup { name: "create-tree", path: ["create-tree", "name"] })
+            fx.act(.FocusPopup { name: "create-tree", path: ["create-tree", "body", "name"] })
         }
         .OpenRemove { slug } => {
             if !s.online || !s.removable().contains(slug) { return }
@@ -137,7 +137,7 @@ pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: D
             fx.act(.Dismiss { name: "trees" })
             fx.act(.Dismiss { name: "remove-tree" })
             fx.popup("remove-tree", .Dialog)
-            fx.act(.FocusPopup { name: "remove-tree", path: ["remove-tree", "buttons", "cancel"] })
+            fx.act(.FocusPopup { name: "remove-tree", path: ["remove-tree", "footer", "cancel"] })
         }
         .CanForce { yes } => s.dialogs.remove.can_force = yes
         .Target { slug } => {
