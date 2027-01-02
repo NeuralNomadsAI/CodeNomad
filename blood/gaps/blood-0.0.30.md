@@ -1,4 +1,4 @@
 - `check` accepts an indexed read of a list holding `std.sys.Poller` values, then `build` and `test` refuse the definition (`invalid_bir`, rule 33): move the values in one pass instead (`server/listen.blood`). Validate a Blood upgrade by building and testing, not by `check` alone.
 - `blood rewrite` runs on Linux and macOS only: run it in the WSL distro `blood-build` on a copy of the tree and apply the diff.
-- `ui.desktop.open_files` links on Windows since 0.0.30, but shows its dialog without an owner window (`IFileOpenDialog_Show(dlg, NULL)`): `cn.host.desktop.pick_file` stays until it takes one.
+- `ui.desktop.open_files` links on Windows since 0.0.30, but shows its dialog without an owner window (`IFileOpenDialog_Show(dlg, NULL)`): `cn.host.files.choose_kind` stays until it takes one.
 - In `pkg/ui/win_shell_tests.blood`, the shell's smoke test fails on this PC with v0.0.30 itself (`handles_delta=15`). On `join-0.0.30` the renderer's may fail on `dcomp_resize` too, without a leak: 1,000 resizes give what 50 do, 110 handles of the graphics driver, which fast start loads meanwhile, and 2 of the glyph memory.

@@ -1,9 +1,13 @@
 /// Identity stamps of plain files and directories, never through a link (host-process/src/file_stamp).
 namespace cn.host.file_stamp
 
-pub shareable extern service StampSys {
-    fn plain_directory(path: [u8]) -> bool = "cnh_plain_directory"
-    fn file_stamp(path: [u8], mut out: [u8], mut size: u64) -> u64 = "cnh_file_stamp"
+pub layer StampSys = { StampOps, std.os.Libc, cn.host.win32.Win32 }
+
+pub shareable extern service StampOps {
+    @target(os: "windows")
+    fn information(file: u64, @ptr mut out: [u32]) -> i32 = "GetFileInformationByHandle"
+    @target(os: "windows")
+    fn basic(file: u64, kind: i32, @ptr mut out: [i64], room: u32) -> i32 = "GetFileInformationByHandleEx"
 }
 
 /// Equal stamps mean the same, unchanged file.
@@ -14,13 +18,45 @@ pub struct FileStamp {
     pub node_stamp: str
 }
 
-/// `.None` unless `path` is a plain file.
-pub fn file_stamp(path: str) -> Option<FileStamp> needs { StampSys } {
-    let out: Vec<u8> = Vec.filled(160, 0)
-    let len: u64 = 0
-    let n = StampSys.file_stamp(path, mut out, mut len)
-    if n == 0 { return .None }
-    .Some(FileStamp { len, node_stamp: std.text.from_utf8_lossy(out.view_of()[0..n]) })
+struct Seen { folder: bool, device: u64, number: u64, size: u64, written: i64, changed: i64 }
+
+priv fn since(t: std.os.Timespec) -> i64 { t.sec * 1_000_000_000 + t.nsec }
+
+/// From ticks of 100 ns since 1601.
+priv fn since_1601(ticks: i64) -> i64 { (ticks - 116_444_736_000_000_000) * 100 }
+
+priv fn whole(high: u32, low: u32) -> u64 { high.to_u64() * 0x1_0000_0000 + low.to_u64() }
+
+priv fn look(path: str) -> Option<Seen> needs { StampSys } {
+    if path.is_empty() || path.contains("\0") { return .None }
+    if std.os.target() is .Windows { return look_windows(path) }
+    let st = std.sys.CStat { words: [0; 18] }
+    if std.os.lstat_code(path, mut st) != 0 { return .None }
+    let kind = std.sys.stat_mode(st) & 0o170000
+    if kind != 0o040000 && kind != 0o100000 { return .None }
+    .Some(Seen {
+        folder: kind == 0o040000, device: std.sys.stat_dev(st), number: std.sys.stat_ino(st), size: std.sys.stat_size(st).to_u64(),
+        written: since(std.sys.stat_mtime(st)), changed: since(std.sys.stat_ctime(st)),
+    })
 }
 
-pub fn is_plain_directory(path: str) -> bool needs { StampSys } { StampSys.plain_directory(path) }
+priv fn look_windows(path: str) -> Option<Seen> needs { StampSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    // Its attributes only, shared with everyone; the link itself when it is one, and folders too.
+    let file = cn.host.win32.Win32.open_file(std.sys.utf8_to_utf16_nul(path).view_of(), 0x80, 7, .None, 3, 0x0220_0000, 0)
+    if file == 0xffff_ffff_ffff_ffff { return .None }
+    defer { let _ = cn.host.win32.Win32.close(file) }
+    let info: Vec<u32> = Vec.filled(13, 0)
+    let times: Vec<i64> = Vec.filled(5, 0)
+    if StampOps.information(file, mut info) == 0 || info[0] & 0x400 != 0 || StampOps.basic(file, 0, mut times, 40) == 0 { return .None }
+    .Some(Seen { folder: info[0] & 0x10 != 0, device: info[7].to_u64(), number: whole(info[11], info[12]), size: whole(info[8], info[9]), written: since_1601(times[2]), changed: since_1601(times[3]) })
+}
+
+/// `.None` unless `path` is a plain file.
+pub fn file_stamp(path: str) -> Option<FileStamp> needs { StampSys } {
+    let s = look(path)?
+    if s.folder { return .None }
+    .Some(FileStamp { len: s.size, node_stamp: "${s.device}:${s.number}:${s.size}:${s.written}:${s.changed}" })
+}
+
+pub fn is_plain_directory(path: str) -> bool needs { StampSys } { if look(path) is .Some(s) { s.folder } else { false } }

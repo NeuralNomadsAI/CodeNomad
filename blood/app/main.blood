@@ -152,7 +152,7 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.host.look.LookSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.host.files.FilesSys, cn.host.look.LookSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let profile = profile()
@@ -333,7 +333,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
         if !later.is_empty() { again = true }
         for (win, m) in move later { let _ = r.send(mut a, win, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) } }
         if std.mem.replace(mut a.pick, .None) is .Some(tab) {
-            let path = cn.host.desktop.pick_file(a.cx.theme.tr("panelExtensions.install").to_owned(), "zip")
+            let path = cn.host.files.choose_kind(a.cx.theme.tr("panelExtensions.install").to_owned(), "zip")
             said.push(.In { tab, msg: .Panels { msg: .Shop { msg: .Picked { path } } } })
         }
         said.append_move(scripts.turn(mut a, a.cx.now))

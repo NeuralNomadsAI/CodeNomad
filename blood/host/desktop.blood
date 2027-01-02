@@ -2,13 +2,19 @@
 /// Windows voice typing (rune-app/src/platform/wake_lock, host-process/src/voice_typing).
 namespace cn.host.desktop
 
-pub shareable extern service DesktopSys {
-    fn wake_acquire(reason: [u8], display: bool) -> u64 = "cnh_wake_acquire"
-    fn wake_release(handle: u64) = "cnh_wake_release"
-    fn foreground_window() -> i64 = "cnh_foreground_window"
-    fn voice_typing() -> i32 = "cnh_voice_typing"
-    fn pick_file(title: [u8], extension: [u8], mut out: [u8]) -> u64 = "cnh_pick_file"
-    fn open_url(url: [u8]) -> i32 = "cnh_open_url"
+pub layer DesktopSys = { DesktopOps, cn.host.win32.Win32 }
+
+pub shareable extern service DesktopOps {
+    @target(os: "windows")
+    fn power_request(@ptr context: [u64]) -> u64 = "PowerCreateRequest"
+    @target(os: "windows")
+    fn power_set(request: u64, kind: i32) -> i32 = "PowerSetRequest"
+    @target(os: "windows")
+    fn key_state(key: i32) -> i16 = "GetAsyncKeyState"
+    @target(os: "windows")
+    fn send_keys(count: u32, @ptr inputs: [u64], size: i32) -> u32 = "SendInput"
+    @target(os: "windows")
+    fn execute(@ptr mut ask: [u64]) -> i32 = "ShellExecuteExW"
 }
 
 /// Holds sleep off until `release`.
@@ -20,7 +26,7 @@ pub linear struct KeepAwake {
 /// `display` also keeps the screen on. `.None` when this system cannot.
 pub fn KeepAwake.acquire(reason: str, display: bool) -> Option<KeepAwake> needs { DesktopSys, std.sys.Process } {
     if std.os.target() is .Windows {
-        let handle = DesktopSys.wake_acquire(reason, display)
+        let handle = stay_awake(reason, display)
         return if handle == 0 { .None } else { .Some(KeepAwake { handle, child: .None }) }
     }
     let cmd = if std.os.target() is .Linux {
@@ -53,14 +59,21 @@ pub fn KeepAwake.release(move k: KeepAwake) needs { DesktopSys, std.sys.Process 
     let KeepAwake { handle, child } = move k
     match move child {
         .Some(c) => c.abort(),
-        .None => DesktopSys.wake_release(handle),
+        .None => if std.os.target() is .Windows { let _ = cn.host.win32.Win32.close(handle) },
     }
 }
 
-/// The `HWND` in front, when it is one of this process's windows. Windows only.
-pub fn foreground_window() -> Option<i64> needs { DesktopSys } {
-    let window = DesktopSys.foreground_window()
-    if window == 0 { .None } else { .Some(window) }
+/// A power request, which belongs to its handle and not to the thread; 0 when refused.
+priv fn stay_awake(reason: str, display: bool) -> u64 needs { DesktopSys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let text = cn.host.win32.hold(cn.host.win32.wide(reason).view_of(), 0)
+    defer { let _ = cn.host.win32.Win32.local_free(text) }
+    // Version 0, with a plain text; then the system (1), and the screen (0).
+    let request = DesktopOps.power_request([0x1_0000_0000, text, 0, 0])
+    if request == 0xffff_ffff_ffff_ffff { return 0 }
+    if DesktopOps.power_set(request, 1) != 0 && (!display || DesktopOps.power_set(request, 0) != 0) { return request }
+    let _ = cn.host.win32.Win32.close(request)
+    0
 }
 
 /// Sends Win+H, which opens voice typing or closes it. `.None` sends nothing and asks for another
@@ -68,24 +81,23 @@ pub fn foreground_window() -> Option<i64> needs { DesktopSys } {
 /// it. `.Some(false)` is Windows refusing the input, and every other system.
 pub fn open_voice_typing() -> Option<bool> needs { DesktopSys } {
     if !(std.os.target() is .Windows) { return .Some(false) }
-    let sent = DesktopSys.voice_typing()
-    if sent < 0 { .None } else { .Some(sent == 1) }
-}
-
-/// Asks the user for a file of this extension, over the window in front; returns once the dialog closes. Windows only:
-/// the dialog of `ui.desktop` has no owner window in Blood 0.0.30, so it falls behind ours, which stays usable meanwhile.
-pub fn pick_file(title: str, extension: str) -> Option<str> needs { DesktopSys } {
-    let out: Vec<u8> = Vec.filled(16384, 0)
-    let n = DesktopSys.pick_file(title, extension, mut out)
-    if n == 0 { return .None }
-    .Some(std.text.from_utf8_lossy(out.view_of()[0..n]))
+    if cn.host.win32.front_window() == 0 { return .None }
+    // Shift, Ctrl, Alt and both Windows keys.
+    for key in [0x10i32, 0x11, 0x12, 0x5b, 0x5c] { if DesktopOps.key_state(key) < 0 { return .None } }
+    // INPUT: a key (1), then its code, and 2 in the upper half to let it go.
+    let keys: Vec<u64> = []
+    for key in [0x5bu64, 0x48, 0x2_0000_0048, 0x2_0000_005b] { for word in [1u64, key, 0, 0, 0] { keys.push(word) } }
+    let sent = DesktopOps.send_keys(4, keys.view_of(), 40)
+    // Never leaves a key down.
+    if sent > 0 && sent < 4 { let _ = DesktopOps.send_keys(2, keys.view_of()[10..20], 40) }
+    .Some(sent == 4)
 }
 
 /// Opens a web address in the system browser, without a shell to interpret it. Says whether the system took it:
 /// on Linux and macOS, whether its opener started and did not refuse within a fifth of a second.
 pub fn open_url(url: str) -> bool needs { DesktopSys, std.sys.Process } {
     if !(url.starts_with("https://") || url.starts_with("http://")) { return false }
-    if std.os.target() is .Windows { return DesktopSys.open_url(url) == 1 }
+    if std.os.target() is .Windows { return open_windows(url) }
     let cmd = std.sys.command(if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" })
     cmd.args.push(url.clone())
     let started = try std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })
@@ -103,4 +115,16 @@ pub fn open_url(url: str) -> bool needs { DesktopSys, std.sys.Process } {
         }
     }
     true
+}
+
+priv fn open_windows(url: str) -> bool needs { DesktopSys } {
+    if !(std.os.target() is .Windows) || url.contains("\0") { return false }
+    let verb = cn.host.win32.wide("open")
+    let at = cn.host.win32.hold(verb.view_of(), 0)
+    defer { let _ = cn.host.win32.Win32.local_free(at) }
+    let file = cn.host.win32.hold(cn.host.win32.wide(url).view_of(), 0)
+    defer { let _ = cn.host.win32.Win32.local_free(file) }
+    // SHELLEXECUTEINFOW: a refusal is answered, not shown (SEE_MASK_FLAG_NO_UI).
+    let ask: Vec<u64> = [112 + 0x400 * 0x1_0000_0000, 0, at, file, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+    DesktopOps.execute(mut ask) != 0
 }
