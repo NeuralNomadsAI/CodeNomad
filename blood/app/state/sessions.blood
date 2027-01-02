@@ -67,6 +67,9 @@ pub struct Sessions {
     foldered: u64 = 0
     /// Another reading was asked for meanwhile: it starts once this one ends.
     again: bool = false
+    /// Where the reading that stopped goes on, and how many times in a row one did.
+    resume: Option<Resume> = .None
+    failures: u64 = 0
 }
 
 pub fn Sessions.find(s: Sessions, id: str) -> Option<view Session> {
@@ -250,6 +253,7 @@ fn Sessions.finish(mut s: Sessions) {
     s.complete = true
     s.loading = false
     s.failed = .None
+    s.failures = 0
     s.rev += 1
 }
 

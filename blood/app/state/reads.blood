@@ -91,15 +91,31 @@ fn read_project(b: cn.client.Backend, path: str) -> Option<str> needs { cn.clien
 const PAGE: u64 = 1000
 /// Asked for again when so many don't fit in one answer.
 const SMALL_PAGE: u64 = 200
+const PAGE_MS: u64 = 120_000
+
+/// The place a reading of the list reached, to go on from there.
+@derive(Eq)
+pub struct Resume {
+    project: Option<str> = .None
+    scope: u64 = 0
+    /// .None: the scope from its start.
+    cursor: Option<str> = .None
+    size: u64 = 1000
+}
+
+/// Why a reading stopped, and where; .None: it starts over.
+@derive(Eq)
+pub struct Stopped { why: str, at: Option<Resume> = .None }
 
 /// One page of a list, and the size the next ones are asked at.
 fn read_list(b: cn.client.Backend, q: cn.client.Request, size: u64) -> (std.json.Value, u64) needs { cn.client.Api } fails { cn.client.Error } {
-    let ask = q.clone().query("limit", "$size").max(8 * 1024 * 1024)
+    // A page can take a busy OpenCode half a minute; the server itself waits five.
+    let ask = q.clone().query("limit", "$size").max(8 * 1024 * 1024).timeout(PAGE_MS)
     let v = cn.client.ask_json(b, ask) catch {
         e => {
             // The server refuses an answer of more than 8 MB.
             if size == SMALL_PAGE || e.status() != 502 { fail e }
-            return (cn.client.ask_json(b, q.clone().query("limit", "$SMALL_PAGE").max(8 * 1024 * 1024))?, SMALL_PAGE)
+            return (cn.client.ask_json(b, q.clone().query("limit", "$SMALL_PAGE").max(8 * 1024 * 1024).timeout(PAGE_MS))?, SMALL_PAGE)
         }
     }
     (v, size)
@@ -125,60 +141,86 @@ fn tell_folders(mut listing: Vec<std.tasks.Task<Vec<str>, cn.client.Error>>, wai
 }
 
 /// Reads every session of the project, giving each page as it comes. The checkouts, which Git can take seconds to
-/// list, are read beside the first roots.
-fn read_sessions(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api, std.tasks.Tasks } fails { cn.client.Error } {
+/// list, are read beside the first roots. `from`: where an earlier try stopped, its checkouts already told.
+fn read_sessions(b: cn.client.Backend, path: str, read: u64, from: Option<Resume>, tell: |move Msg| -> ()) -> Option<Stopped> needs { cn.client.Api, std.tasks.Tasks } {
+    if from is .Some(at) { return go_on(b, path, at.clone(), read, tell) }
     scope {
         let listing = Vec.new_linear<std.tasks.Task<Vec<str>, cn.client.Error>>()
         listing.push_linear(fork {
             let (owned, _) = read_folders(b, path)?
             owned
         })
-        let opened = fork { read_roots(b, cn.client.get(b.instance("session")).query("directory", path))? }
-        let rest: Result<(), cn.client.Error> = try {
-            let rows = opened.join()?
-            tell(.Sessions { read, rows })
-            read_rest(b, path, read, mut listing, tell)?
+        let head: Result<Resume, cn.client.Error> = try read_head(b, path, read, tell)
+        let stopped: Option<(cn.client.Error, Option<Resume>)> = match move head {
+            .Ok(at) => read_pages(b, path, at.clone(), mut listing, read, tell)
+            .Err(e) => .Some((e, .None))
         }
         // Waited for whatever failed.
         let checkouts: Result<(), cn.client.Error> = try tell_folders(mut listing, true, read, tell)
         listing.drain_with { move t => std.tasks.Task.cancel(move t) }
-        rest?
-        checkouts?
+        // Without them, a later try starts over.
+        if checkouts is .Err(e) { return .Some(Stopped { why: why(e) }) }
+        if move stopped is .Some((e, at)) { .Some(Stopped { why: why(e), at }) } else { .None }
     }
 }
 
-/// The project's roots, then every page of its sessions.
-fn read_rest(b: cn.client.Backend, path: str, read: u64, mut listing: Vec<std.tasks.Task<Vec<str>, cn.client.Error>>, tell: |move Msg| -> ()) needs { cn.client.Api, std.tasks.Tasks } fails { cn.client.Error } {
-    let list = cn.client.get(b.instance("session"))
-    let id = read_project(b, path)?
-    if id is .Some(id) {
-        let rows = read_roots(b, list.clone().query("project", id.clone()))?
+/// The pages which an earlier try did not get to.
+fn go_on(b: cn.client.Backend, path: str, move at: Resume, read: u64, tell: |move Msg| -> ()) -> Option<Stopped> needs { cn.client.Api, std.tasks.Tasks } {
+    let listing = Vec.new_linear<std.tasks.Task<Vec<str>, cn.client.Error>>()
+    let stopped = read_pages(b, path, at, mut listing, read, tell)
+    listing.drain_with { move t => std.tasks.Task.cancel(move t) }
+    if move stopped is .Some((e, at)) { .Some(Stopped { why: why(e), at }) } else { .None }
+}
+/// The folder's roots, then the project and its roots.
+fn read_head(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) -> Resume needs { cn.client.Api } fails { cn.client.Error } {
+    let opened = read_roots(b, cn.client.get(b.instance("session")).query("directory", path))?
+    tell(.Sessions { read, rows: opened })
+    let project = read_project(b, path)?
+    if project is .Some(id) {
+        let rows = read_roots(b, cn.client.get(b.instance("session")).query("project", id.clone()))?
         tell(.Sessions { read, rows })
     }
-    let scopes: Vec<cn.client.Request> = if id is .Some(id) {
-        // Those of the folder which OpenCode files under no project come after.
-        [list.clone().query("project", id), list.clone().query("project", "global").query("directory", path)]
-    } else { [list.clone().query("directory", path)] }
-    let size = PAGE
-    for i in 0..scopes.len() {
-        let q = scopes[i].clone().query("order", "desc")
-        let seen = Set.new<str>()
-        for _ in 0..1000 {
-            let (reply, fits) = read_list(b, q.clone(), size) catch {
-                // Older versions refuse the second scope.
-                e => if i > 0 && seen.is_empty() { break } else { fail e }
-            }
-            size = fits
-            let (rows, next) = read_page(reply)?
-            tell(.Sessions { read, rows })
-            tell_folders(mut listing, false, read, tell)?
-            let .Some(cursor) = next else { break }
-            if !seen.insert(cursor.clone()) { fail cn.client.invalid("session pagination does not advance") }
-            q = list.clone().query("cursor", cursor)
-        }
-    }
+    Resume { project }
 }
 
+/// Every page of the project's sessions from `at` on; what stops them comes with the place reached.
+fn read_pages(b: cn.client.Backend, path: str, move at: Resume, mut listing: Vec<std.tasks.Task<Vec<str>, cn.client.Error>>, read: u64, tell: |move Msg| -> ()) -> Option<(cn.client.Error, Option<Resume>)> needs { cn.client.Api, std.tasks.Tasks } {
+    let list = cn.client.get(b.instance("session"))
+    let scopes: Vec<cn.client.Request> = if at.project is .Some(id) {
+        // Those of the folder which OpenCode files under no project come after.
+        [list.clone().query("project", id.clone()), list.clone().query("project", "global").query("directory", path)]
+    } else { [list.clone().query("directory", path)] }
+    let seen = Set.new<str>()
+    for _ in 0..1000 {
+        if at.scope >= scopes.len() { break }
+        let q = if at.cursor is .Some(c) { list.clone().query("cursor", c.clone()) } else { scopes[at.scope].clone().query("order", "desc") }
+        let page: Result<(Vec<Session>, Option<str>, u64), cn.client.Error> = try {
+            let (reply, fits) = read_list(b, q, at.size)?
+            let (rows, next) = read_page(reply)?
+            (rows, next, fits)
+        }
+        match move page {
+            .Ok((rows, next, fits)) => {
+                at.size = fits
+                tell(.Sessions { read, rows })
+                if (try tell_folders(mut listing, false, read, tell)) is .Err(e) { return .Some((e, .None)) }
+                if next is .Some(c) {
+                    if !seen.insert(c.clone()) { return .Some((cn.client.invalid("session pagination does not advance"), .None)) }
+                } else { at.scope += 1 }
+                at.cursor = next
+            }
+            .Err(e) => {
+                // Older versions refuse the second scope.
+                if at.scope > 0 && at.cursor is .None && e.status() == 400 { at.scope += 1; continue }
+                // The server forgot the place: this scope starts again. A page too slow to come is asked smaller.
+                if e.status() == 403 { at.cursor = .None }
+                if e is .Timeout { at.size = SMALL_PAGE }
+                return .Some((e, .Some(at)))
+            }
+        }
+    }
+    .None
+}
 /// The last used sessions: what may have appeared while the server was not yet following OpenCode.
 fn read_recent(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api } fails { cn.client.Error } {
     let list = cn.client.get(b.instance("session"))

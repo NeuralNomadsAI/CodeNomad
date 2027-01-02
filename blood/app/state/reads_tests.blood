@@ -48,7 +48,7 @@ test "every session of a Git project is read, page after page, and an older serv
             let b = Bench.new()
             b.d.refresh("/repo", mut b.fx)
             let read = b.d.sessions.read
-            b.does(.Sessions { read, path: "/repo" })
+            b.does(.Sessions { read, path: "/repo", from: .None })
             assert b.d.sessions.complete && b.d.sessions.failed is .None && b.d.sessions.folders.len() == 2
             assert b.d.sessions.rows.len() == (if refused { 2u64 } else { 3 })
         }

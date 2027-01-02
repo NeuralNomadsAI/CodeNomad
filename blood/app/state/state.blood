@@ -89,7 +89,7 @@ pub enum Msg {
     Sessions { read: u64, rows: Vec<Session> }
     Folders { read: u64, folders: Vec<str> }
     AllSessions { read: u64 }
-    NoSessions { read: u64, why: str }
+    NoSessions { read: u64, stopped: Stopped }
     SessionsDue { read: u64 }
     OneSession { since: u64, row: Session }
     Active { since: u64, ids: Vec<str>, complete: bool }
@@ -110,7 +110,7 @@ pub enum Job {
     Queue { session: str, read: u64 }
     Asks { session: str }
     AllAsks { open: str, folders: Vec<str> }
-    Sessions { read: u64, path: str }
+    Sessions { read: u64, path: str, from: Option<Resume> }
     OneSession { id: str, since: u64 }
     Active { since: u64 }
     Recent { read: u64, path: str }
@@ -187,7 +187,7 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         .Latest => if d.talk.newer is .Some(_) { d.go(.Latest, mut fx) }
         .Reload => d.refresh(path, mut fx)
         .Retry => {
-            if d.sessions.failed is .Some(_) { d.read_sessions(path, mut fx) }
+            if d.sessions.failed is .Some(_) { d.resume_sessions(path, mut fx) }
             d.talk.failures = 0
             d.read_talk(.Latest, mut fx)
         }
@@ -273,7 +273,7 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         .Sessions { read, rows } => if read == d.sessions.read { d.sessions.take_page(rows) }
         .Folders { read, folders } => if read == d.sessions.read {
             // Their requests are read once for each reading, and again only when the checkouts changed.
-            let news = d.sessions.foldered != read || d.sessions.folders != folders
+            let news = d.sessions.folders != folders || (d.sessions.foldered != read && d.sessions.failures == 0)
             d.sessions.set_folders(folders)
             if news { d.scan(path, mut fx) }
         }
@@ -282,15 +282,18 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             d.unsaved += 1
             if std.mem.replace(mut d.sessions.again, false) { d.read_sessions(path, mut fx) }
         }
-        .NoSessions { read, why } => if read == d.sessions.read {
+        .NoSessions { read, stopped } => if read == d.sessions.read {
             d.sessions.loading = false
-            if std.mem.replace(mut d.sessions.again, false) { d.read_sessions(path, mut fx); return }
-            d.sessions.failed = .Some(why)
-            fx.after(again_ms(6), .SessionsDue { read })
+            d.sessions.resume = stopped.at.clone()
+            d.sessions.failures += 1
+            // One slow page over a list already there is not worth a word.
+            if d.sessions.failures > 1 || d.sessions.rows.is_empty() { d.sessions.failed = .Some(stopped.why.clone()) }
+            // 5 s, 10 s, 20 s, 40 s, then every minute: a server already busy is not asked without a pause.
+            fx.after(std.num.min<i64>(5_000i64 << std.num.min<u64>(d.sessions.failures - 1, 4).to_i64(), 60_000), .SessionsDue { read })
             d.sessions.rev += 1
         }
         .Listed { list } => d.sessions.show(list)
-        .SessionsDue { read } => if read == d.sessions.read && !d.sessions.loading { d.read_sessions(path, mut fx) }
+        .SessionsDue { read } => if read == d.sessions.read && !d.sessions.loading { d.resume_sessions(path, mut fx) }
         .OneSession { since, row } => {
             let newer = d.sessions.find(row.id) is .Some(r) && r.changed > since
             let gone = d.sessions.gone.get_view(row.id) is .Some(at) && at > since
@@ -374,8 +377,18 @@ fn Data.read_sessions(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
     d.sessions.read += 1
     d.sessions.since = d.count
     d.sessions.loading = true
+    d.sessions.resume = .None
     d.sessions.rev += 1
-    fx.run(.Sessions { read: d.sessions.read, path: path.clone() })
+    fx.run(.Sessions { read: d.sessions.read, path: path.clone(), from: .None })
+}
+
+/// Goes on with the reading that stopped, or starts one.
+fn Data.resume_sessions(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let from = std.mem.replace(mut d.sessions.resume, .None)
+    if from is .None || d.sessions.loading { d.read_sessions(path, mut fx); return }
+    d.sessions.loading = true
+    d.sessions.rev += 1
+    fx.run(.Sessions { read: d.sessions.read, path: path.clone(), from })
 }
 
 /// Another conversation is on screen. The one leaving stays at hand.
@@ -610,9 +623,9 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             .Err(_) => tell(.NotAsked { session })
         }
         .AllAsks { open, folders } => if move (try read_all_asks(b, folders)) is .Ok(.Some((asks, complete))) { tell(.AllAsks { asks, open, complete }) }
-        .Sessions { read, path } => {
-            let done = try read_sessions(b, path, read, tell)
-            match move done { .Ok(_) => tell(.AllSessions { read }), .Err(e) => tell(.NoSessions { read, why: why(e) }) }
+        .Sessions { read, path, from } => match move read_sessions(b, path, read, from, tell) {
+            .Some(stopped) => tell(.NoSessions { read, stopped })
+            .None => tell(.AllSessions { read })
         }
         .OneSession { id, since } => {
             let row = try {

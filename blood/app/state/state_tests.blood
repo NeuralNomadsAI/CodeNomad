@@ -224,6 +224,19 @@ test "a new checkout reads the checkouts again, not every session" {
     assert b.fx.jobs.count({ j => j is .Checkouts { .. } }) == 1 && !b.fx.jobs.any { j => j is .Sessions { .. } }
 }
 
+test "a reading of the sessions that stopped goes on from where it was, after a longer wait each time" {
+    let b = Bench.new()
+    b.d.refresh("/repo", mut b.fx)
+    let read = b.d.sessions.read
+    let at = Resume { cursor: .Some("c1") }
+    for wait in [5_000u64, 10_000, 20_000] {
+        b.fx.jobs.clear()
+        b.msg(.NoSessions { read, stopped: Stopped { why: "slow", at: .Some(at.clone()) } })
+        assert b.due() == wait
+        assert b.fx.jobs.any { j => j is .Sessions { read: r, from: .Some(f), .. } && r == read && f == at }
+    }
+}
+
 test "the saved list shows what was, until the server says what is" {
     let b = Bench.new()
     for r in [listed("ses_a", 2), listed("ses_b", 1), listed("ses_gone", 3)] { b.d.sessions.put(r.clone()) }
@@ -298,11 +311,11 @@ test "a conversation opened while OpenCode is stalled is read once it answers, h
         b.msg(.Unread { session: "ses_a", read: b.d.talk.read, why: .Retry { why: "stalled" } })
         b.msg(.NoQueue { session: "ses_a", read: b.d.talk.queue_read })
         b.msg(.NotAsked { session: "ses_a" })
-        b.msg(.NoSessions { read: b.d.sessions.read, why: "stalled" })
+        b.msg(.NoSessions { read: b.d.sessions.read, stopped: Stopped { why: "stalled" } })
         // It says so, and goes on.
         assert (b.d.talk.phase is .Failed(_)) == (n > 4)
         let ms = b.due()
-        assert ms > 0 && ms <= 10_000
+        assert ms > 0 && ms <= 60_000
         assert b.fx.jobs.count({ j => j is .Talk { .. } }) == 1 && b.fx.jobs.count({ j => j is .Queue { .. } }) == 1
         assert b.fx.jobs.count({ j => j is .Asks { .. } }) == 1 && b.fx.jobs.count({ j => j is .Sessions { .. } }) == 1
     }
