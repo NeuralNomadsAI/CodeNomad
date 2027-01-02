@@ -130,6 +130,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         .Err(e) => { std.sys.Stdio.eprintln("Local pair command unavailable: $e"); .None },
     }
     if direct is .Some(_) && !asked.remote_control && !app.launch.devices.disabled && std.sys.Stdio.is_tty(1) { say(pair.hint(asked.config, asked.usual)) }
+    let bridge = register(app)
     scope {
         // Their reads cannot be interrupted: the process ends without them.
         let input = fork { read_commands(app, asked.native_parent) }
@@ -138,6 +139,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         let tunnel = fork { if asked.remote_control { cn.server.remote_control.start_at_launch(app, asked.config, asked.usual) } }
         let memory = fork { if asked.config == host.config_file("", app.launch.home, "") { host.take_memory(app, settings.parent_of(asked.usual)) } }
         run_with(app, listener, remote)
+        if move bridge is .Some(r) { let _ = r.withdraw() }
         requests.join_ok()
         tunnel.join_ok()
         if move direct is .Some(lock) { pair.close_direct(app, move lock) }
@@ -148,6 +150,17 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         memory.join_ok()
     }
     0
+}
+
+/// Says this server runs, in `automation-bridges/`, as every CodeNomad of this user does. It serves nothing at the
+/// address it names there.
+priv fn register(app: App) -> Option<cn.server.automation.Record> needs { Machine } {
+    let .Ok(token) = try cn.server.push.random_token(32) else { return .None }
+    let folder = cn.server.older_install.bridges_folder(app.launch.env.view_of())
+    match try cn.server.automation.publish(folder, app.launch.port, token) {
+        .Ok(record) => .Some(record),
+        .Err(e) => { std.sys.Stdio.eprintln("This server cannot register for the others to see it: $e"); .None },
+    }
 }
 
 /// The last words of the server, and its exit code.
