@@ -246,10 +246,17 @@ fn join_words(mut out: Vec<(u64, u64)>, s: str, from: u64, to: u64) {
 }
 
 /// One side of a diff being written.
-struct Sheet { b: Block, old: syntax.Lexer, new: syntax.Lexer }
+struct Sheet { b: Block, old: syntax.Lexer, new: syntax.Lexer, markdown: bool }
 
-fn sheet(lang: str, wrap: bool) -> Sheet {
-    Sheet { b: Block { role: .Code, panel: true, wrap, lang: lang.clone() }, old: syntax.start(lang), new: syntax.start(lang) }
+fn sheet(lang: str, wrap: bool, markdown: bool) -> Sheet {
+    Sheet { b: Block { role: .Code, panel: true, wrap, lang: lang.clone() }, old: syntax.start(lang), new: syntax.start(lang), markdown }
+}
+
+/// `# Title` to `###### Title`: `syntax` has no Markdown, and titles are what one looks for.
+fn is_title(line: str) -> bool {
+    let n = 0u64
+    while n < line.len() && line.byte(n) == 35u8 { n += 1u64 }
+    n >= 1u64 && n <= 6u64 && n < line.len() && line.byte(n) == 32u8
 }
 
 fn Sheet.add(mut s: Sheet, row: Row, text: str, words: Vec<(u64, u64)>) {
@@ -266,6 +273,7 @@ fn Sheet.add(mut s: Sheet, row: Row, text: str, words: Vec<(u64, u64)>) {
         .Same => { syntax.lex_line(mut s.old, text, mut spans); spans.clear(); syntax.lex_line(mut s.new, text, mut spans) }
         .Blank => (),
     }
+    if s.markdown && !(row.kind is .Skip) && is_title(text) { spans = [syntax.Span { start: 0u64, end: text.len(), tone: .Keyword }] }
     let mark = if row.kind is .Removed { REMOVED_WORD } else { ADDED_WORD }
     let (at, i, j) = (0u64, 0u64, 0u64)
     while at < text.len() {
@@ -291,8 +299,10 @@ fn Sheet.add(mut s: Sheet, row: Row, text: str, words: Vec<(u64, u64)>) {
 /// `skipped` says how many lines are not shown, `{}` being the number.
 pub fn FileDiff.page(d: FileDiff, split: bool, wrap: bool, skipped: str) -> Page {
     let lang = language_of(d.path)
-    let left = sheet(lang, wrap || split)
-    let right = sheet(lang, true)
+    let name = std.text.ascii_lower_str(d.path.clone())
+    let markdown = name.ends_with(".md") || name.ends_with(".markdown")
+    let left = sheet(lang, wrap || split, markdown)
+    let right = sheet(lang, true, markdown)
     let none: Vec<(u64, u64)> = []
     let i = 0u64
     let n = d.lines.len()

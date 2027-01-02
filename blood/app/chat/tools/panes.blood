@@ -3,8 +3,6 @@
 namespace cn.app.chat.tools
 
 const LINE: f32 = 18.0
-/// The narrowest card that shows two files side by side.
-const COMPACT_DIFF_W: f32 = 640.0
 /// Panes kept; the oldest quarter goes beyond that, and is built again when seen.
 const KEPT: u64 = 64
 
@@ -51,7 +49,7 @@ pub fn shown_part(s: str, budget: u64) -> view str from { s } {
     if at > floor { s[..at] } else { s[..cut] }
 }
 
-/// Whether the diff in pane `key` stands in two columns. Narrow cards are unified unless asked.
+/// Whether the diff in pane `key` stands in two columns. In a narrow window it is unified unless asked.
 fn split_of(s: State, prefs: std.json.Value, key: str) -> bool {
     if s.compact { s.is_open("split:$key", false) } else { (cn.client.str_at(prefs, "diffViewMode") ?? "") != "unified" }
 }
@@ -129,17 +127,17 @@ pub fn seek(mut s: State, card: str, terms: Vec<str>) {
 }
 
 /// Lays out the panes of a call on screen, `width` wide. `rev` changes with the call. Says whether
-/// the picture has to be drawn again.
-pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32) -> bool needs { ui.WindowHost } {
+/// the picture has to be drawn again. `narrow` is the window's, not the card's.
+pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32, narrow: bool = false) -> bool needs { ui.WindowHost } {
     if s.fonts is .None || s.host != host {
         s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces(LINE)))
         s.host = host
         s.panes.clear()
         s.fitted.clear()
     }
-    s.compact = width <= COMPACT_DIFF_W
+    s.compact = narrow
     let key = key_of(message, tool.id)
-    let stamp = "$rev/${s.version}/$width/$view_h/${delivery.ended}/${delivery.report.len()}/${cn.client.str_at(prefs, "diffViewMode") ?? ""}/${mode(prefs, tool.name)}/${mode(prefs, "inputs")}"
+    let stamp = "$rev/${s.version}/$narrow/$width/$view_h/${delivery.ended}/${delivery.report.len()}/${cn.client.str_at(prefs, "diffViewMode") ?? ""}/${mode(prefs, tool.name)}/${mode(prefs, "inputs")}"
     if s.fitted.get_view_str(key) is .Some(old) && old == stamp { return false }
     s.fitted.insert(key.clone(), stamp)
     let changed = false
@@ -155,7 +153,8 @@ fn State.lay(mut s: State, prefs: std.json.Value, move w: Want, width: f32, view
         }
         let doc = cn.richtext.Doc.new([cn.richtext.Page {}])
         doc.follow = w.live
-        doc.space = cn.richtext.Space { panel_x: 8.0, panel_y: 6.0 }
+        // A diff's line numbers sit against the card's frame.
+        doc.space = if w.shape == .Diff { cn.richtext.Space { panel_x: 0.0, panel_y: 0.0 } } else { cn.richtext.Space { panel_x: 8.0, panel_y: 6.0 } }
         s.panes.push(Pane { key: w.key.clone(), doc })
     }
     let .Some(i) = s.panes.find_index({ p => p.key == w.key }) else { return false }
@@ -239,7 +238,9 @@ pub fn pane(s: State, t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
     let .Some(f) = s.fonts else { return }
     v.col(key, ui.Box { h: .Fixed(p.height + p.inset), pad: ui.Insets.xy(p.inset, p.inset / 2.0) }) { mut v =>
         let k = key.clone()
-        p.doc.draw(mut v, "doc", f, cn.app.rich.inks(t, if p.doc.pages[0].blocks.len() > 0 && !p.doc.pages[0].blocks[0].rows.is_empty() { .Diff } else { .Prose }), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Pane { key: k.clone(), ev } })
+        let inks = cn.app.rich.inks(t, if p.doc.pages[0].blocks.len() > 0 && !p.doc.pages[0].blocks[0].rows.is_empty() { .Diff } else { .Prose })
+        // The card already frames the pane.
+        p.doc.draw(mut v, "doc", f, cn.richtext.Inks { panel_line: t.c.surface_code.with_alpha(0.0), ..inks }, { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Pane { key: k.clone(), ev } })
     }
     if p.hidden > 0 {
         let step = std.num.min(p.hidden, cn.richtext.REVEAL_UNITS)

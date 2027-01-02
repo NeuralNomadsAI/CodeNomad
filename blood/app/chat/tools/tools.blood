@@ -242,32 +242,56 @@ fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, ope
                 action(t, "background", .ArrowRightSquare, t.tr("promptInput.background.title"), .Background, mut v)
             }
         }
-        status_mark(t, "status", state, t.tr(state.key()), !compact, mut v)
         let spent: Option<u64> = if delivery.ended > 0 && tool.started is .Some(from) { .Some(delivery.ended.saturating_sub(from)) }
             else if delivery.running && tool.started is .Some(from) && c.now > 0 { .Some(c.now.saturating_sub(from)) }
             else { elapsed(tool, c.now) }
-        if spent is .Some(ms) { v.text_box("duration", duration_text(t, ms), .Hug, .Hug, muted) }
-        let reveal = v.style(if t.touch || compact { ui.Style {} } else { ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true } })
-        v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: reveal }) { mut v =>
-            let child = child_of(tool)
-            if is_subagent(tool) && !child.is_empty() && p.session != .Some(child.clone()) {
-                action(t, "goto", .ArrowUpRight, t.tr("messageBlock.tool.goToSession.label"), .Session { id: child.clone() }, mut v)
+        let aside = t.touch || compact
+        // With a mouse, the buttons come over the state under the pointer, so that they take no room until then.
+        let over = !aside && (status(tool) != .Pending || has_input(tool.input))
+        if aside {
+            header_state(t, state, spent, !compact, ui.Style {}, mut v)
+            v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v => header_actions(s, c, p, tool, open, remove, mut v) }
+        } else {
+            v.stack("end", ui.Box { w: .Hug }) { mut v =>
+                let away = if over { ui.Style { hover_opacity: .Some(0.0), pressed_opacity: .Some(0.0), inherit_hover: true } } else { ui.Style {} }
+                v.row("state", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v => header_state(t, state, spent, true, away, mut v) }
+                let shown = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true })
+                v.row("over", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+                    v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: shown }) { mut v => header_actions(s, c, p, tool, open, remove, mut v) }
+                }
             }
-            if has_input(tool.input) && tool.name != "question" {
-                let ik = "${c.key}/input"
-                action(t, "arguments", .Code, t.tr("toolCall.header.showInputTitle"), .Open { key: ik, open: true }, mut v)
-            }
-            if status(tool) != .Pending && (!output(tool).0.trim().is_empty() || (is_apply_patch(tool) && files(tool) > 0) || cn.client.len_at(tool.metadata, "todos") > 0) {
-                action(t, "copy", .Copy, t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
-            }
-            let ok = "${c.key}/output"
-            if open && s.panes.any({ x => x.key == ok }) && output(tool).1 != "diff" {
-                let on = wraps(s, ok)
-                action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$ok", open: !on }, mut v)
-            }
-            delete_action(t, remove, c.key, [(c.message.clone(), c.call.clone())], mut v)
         }
     }
+}
+
+fn header_state(t: cn.theme.Theme, state: Status, spent: Option<u64>, word: bool, look: ui.Style, mut v: ui.View<Msg>) {
+    let muted = text_style(mut v, .Small, t.c.text_muted)
+    let look = v.style(look)
+    v.row("spent", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: look }) { mut v =>
+        status_mark(t, "status", state, t.tr(state.key()), word, mut v)
+        if spent is .Some(ms) { v.text_box("duration", duration_text(t, ms), .Hug, .Hug, muted) }
+    }
+}
+
+fn header_actions(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, remove: Remove, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let child = child_of(tool)
+    if is_subagent(tool) && !child.is_empty() && p.session != .Some(child.clone()) {
+        action(t, "goto", .ArrowUpRight, t.tr("messageBlock.tool.goToSession.label"), .Session { id: child.clone() }, mut v)
+    }
+    if has_input(tool.input) && tool.name != "question" {
+        let ik = "${c.key}/input"
+        action(t, "arguments", .Code, t.tr("toolCall.header.showInputTitle"), .Open { key: ik, open: true }, mut v)
+    }
+    if status(tool) != .Pending && (!output(tool).0.trim().is_empty() || (is_apply_patch(tool) && files(tool) > 0) || cn.client.len_at(tool.metadata, "todos") > 0) {
+        action(t, "copy", .Copy, t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
+    }
+    let ok = "${c.key}/output"
+    if open && s.panes.any({ x => x.key == ok }) && output(tool).1 != "diff" {
+        let on = wraps(s, ok)
+        action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$ok", open: !on }, mut v)
+    }
+    delete_action(t, remove, c.key, [(c.message.clone(), c.call.clone())], mut v)
 }
 
 /// A line between two sections of a card.
@@ -308,9 +332,10 @@ fn diff_bar(s: State, c: Ctx, key: str, path: str, section: Section, mut v: ui.V
         let name = if path.is_empty() { t.tr("toolCall.diff.label").to_owned() } else { t.fill("toolCall.diff.label.withPath", [("path", "${cn.app.link.tail(path)}")]) }
         v.text_box("path", name, .Fill, .Fixed(16.0), plain)
         action(t, "patch", .Copy, t.tr("toolCall.diff.copyPatch"), c.copier(section), mut v)
-        action(t, "mode", if split { .Rows } else { .Split }, t.tr(if split { "toolCall.diff.switchToUnified" } else { "toolCall.diff.switchToSplit" }), .Split { key: key.clone(), split: !split }, mut v)
+        action(t, "mode", if split { .Rows } else { .Columns }, t.tr(if split { "toolCall.diff.switchToUnified" } else { "toolCall.diff.switchToSplit" }), .Split { key: key.clone(), split: !split }, mut v)
         action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$key", open: !on }, mut v)
     }
+    rule(t, 4, mut v)
 }
 
 /// Padded content inside the frame.
@@ -350,9 +375,13 @@ fn output_section(s: State, c: Ctx, tool: cn.client.content.Tool, lang: str, tit
     let t: view cn.theme.Theme = c.t
     v.col("output", ui.Box {}) { mut v =>
         let open = !titled || s.is_open(key, true)
-        if titled { section_head(c, key, t.tr("toolCall.io.output"), if lang == "text" { "" } else { lang }, .Some(open), .None, mut v) }
+        // A diff has its own title under this one.
+        if titled { section_head(c, key, t.tr("toolCall.io.output"), if lang == "text" || lang == "diff" { "" } else { lang }, .Some(open), .None, mut v) }
         if !open { return }
-        if lang == "diff" { diff_bar(s, c, key, path_of(tool), .Output, mut v) }
+        if lang == "diff" {
+            if titled { rule(t, 3, mut v) }
+            diff_bar(s, c, key, path_of(tool), .Output, mut v)
+        }
         pane(s, t, key, mut v)
     }
 }
