@@ -347,3 +347,68 @@ priv fn younger() needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, 
 test "a process is younger than a date only when it started after it" {
     provide { std.sys.Host, cn.server.memory.Native } { younger() }
 }
+
+const CONTEXT: str = "\"context\":{\"windowId\":\"main\",\"windowInstance\":\"m1\",\"sessionId\":\"ses_1\"}"
+const STATUS: str = "\"status\":{\"state\":\"ready\",\"nativeIdentity\":\"rune:test\",\"runId\":\"run-1\",\"windowId\":\"main\",\"windowInstance\":\"m1\"}"
+
+/// A window of the application, as it polls and answers, until `over`.
+priv fn window(app: cn.server.App, over: std.sync.Atomic<bool>) needs { cn.server.Machine } {
+    let headers = [("content-type", "application/json")]
+    while !over.load(.Acquire) {
+        let polled = cn.server.call(app, "GET", "/api/native-developer/channel?window=run-1", [], "")
+        if polled.status == 204 {
+            std.sys.Clock.sleep(std.time.millis(10))
+            continue
+        }
+        if polled.status != 200 { break }
+        let asked = json_of(polled.body)
+        let id = if asked.get_view("id") is .Some(v) { v.as_str() ?? "" } else { "" }
+        let method = if asked.get_view("method") is .Some(v) { v.as_str() ?? "" } else { "" }
+        let value = if method == "developer.status" { "{$STATUS,\"logs\":[]}" }
+            else if method == "developer.targets" { "{$STATUS,\"windows\":[{\"windowId\":\"main\",\"windowInstance\":\"m1\",\"state\":\"open\"}]}" }
+            else if polled.body.contains("\"action\":\"context\"") { "{$CONTEXT}" }
+            else if polled.body.contains("\"action\":\"inspect\"") { "{$CONTEXT,\"snapshot\":\"- button Save [ref=e1]\",\"diagnostics\":[],\"document\":\"d1\",\"target\":{\"title\":\"CodeNomad\",\"url\":\"app\"}}" }
+            else if polled.body.contains("\"document\":\"d1\"") { "{\"clicked\":true}" }
+            else { "{\"error\":\"no document\",\"stage\":\"document\"}" }
+        let reply = cn.server.call(app, "POST", "/api/native-developer/channel/$id/reply", headers, "{\"type\":\"ok\",\"value\":$value}")
+        if reply.status != 204 { break }
+    }
+}
+
+priv fn said(app: cn.server.App, name: str, input: str) -> str needs { cn.server.Machine } {
+    match call(app, "ses_1", name, json_of(input), { => false }) {
+        .Ok(parts) => parts.encode(),
+        .Err(why) => why.clone(),
+    }
+}
+
+test "a conversation inspects a window over its channel, then acts on it until it is written to from another tab" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{ port: 9899 })
+        defer app.close()
+        let over = std.sync.Atomic.new(false)
+        scope {
+            let shown = fork { window(app, over) }
+            for _ in 0..500 {
+                if app.automation.seen() { break }
+                std.sys.Clock.sleep(std.time.millis(10))
+            }
+            let early = said(app, "act", "{\"action\":\"click\",\"ref\":\"e1\"}")
+            let listed = said(app, "inspect", "{\"targets\":true}")
+            let seen = said(app, "inspect", "{}")
+            let clicked = said(app, "act", "{\"action\":\"click\",\"ref\":\"e1\"}")
+            app.automation.follow("ses_1")
+            let late = said(app, "screenshot", "{}")
+            let gone = cn.server.call(app, "DELETE", "/api/native-developer/channel?window=run-1", [], "")
+            over.store(true, .Release)
+            shown.join_ok()
+            assert early.starts_with("inspect-required")
+            assert listed.contains("rune:test/run-1/main/m1")
+            assert seen.contains("button Save [ref=e1]")
+            assert clicked.contains("clicked")
+            assert late.starts_with("inspect-required")
+            assert gone.status == 204
+        }
+        assert cn.server.ask(app, "GET", "/api/native-developer/channel", [], "").status == 401
+    }
+}

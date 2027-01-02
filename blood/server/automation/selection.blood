@@ -6,6 +6,7 @@ pub const BAD_TARGET: str = "Use a window identifier returned by inspect({target
 const COLLAPSED: str = "A line ending in (+N hidden) collapses that element: inspect its ref to expand it. (+N more) stands for omitted siblings: inspect their parent's ref, or use query to find them."
 
 /// The latest inspection of a conversation; `pin` is its receipt.
+@derive(Eq)
 pub struct Inspected { pub target: Target, pub pin: Option<str> }
 
 struct Choosing { session: str, ticket: u64 }

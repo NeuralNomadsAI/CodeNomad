@@ -43,6 +43,8 @@ pub struct App {
     pub settings: cn.server.settings.Settings
     pub extensions: cn.server.extensions.Jobs
     pub last_tabs: LastTabs
+    /// The application windows attached for `inspect`, `act` and `screenshot`.
+    pub automation: cn.server.automation.Desk
     pub sidecar_status: sidecars.Statuses
     /// `observe` each event of OpenCode's stream, `forget` when it is lost.
     pub wake: host.Wake
@@ -100,6 +102,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
             cn.server.speech.speech_env(launch.env, std.os.windows())),
         extensions: cn.server.extensions.Jobs.new(),
         last_tabs: LastTabs.new(),
+        automation: cn.server.automation.Desk.new(),
         sidecar_status: sidecars.Statuses.new(),
         wake: host.Wake.new(),
         pair: cn.server.pair.Desk.new(),
@@ -149,6 +152,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
         worktrees,
         settings: _,
         last_tabs,
+        automation,
         sidecar_status,
         wake,
         pair,
@@ -189,6 +193,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
     last_tabs.close()
+    cn.server.automation.Desk.close(move automation)
     sidecar_status.close()
     wake.close()
     pair.close()
@@ -221,6 +226,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if cn.server.push.route(app, mut ex)? { return true }
     if meta.route(app, mut ex)? { return true }
     if native_browser.route(app, mut ex)? { return true }
+    if cn.server.automation.route(app, mut ex)? { return true }
     if storage.route(app, mut ex)? { return true }
     if sidecars.route(app, mut ex)? { return true }
     if cn.server.saved.route(app, mut ex)? { return true }
@@ -291,6 +297,9 @@ pub fn capabilities() -> Vec<str> {
     all.push("integrations")
     all.push("service-usage")
     all.push("provider-usage")
+    all.push("workspace-files")
+    all.push("history-prefetch")
+    all.push("opencode-admin")
     all
 }
 

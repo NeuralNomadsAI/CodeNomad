@@ -444,7 +444,8 @@ fn Job.admitted(mut j: Job, app: cn.server.App, mut ex: cn.server.Ex, record: Op
     match sent {
         .Ok(status) => {
             if status < 200 || status >= 300 { return }
-            if w.input.is_some() { let _ = app.last_tabs.set(j.session ?? "", j.workspace) }
+            // Written to from another tab: what was inspected before allows no action any more.
+            if w.input.is_some() && app.last_tabs.set(j.session ?? "", j.workspace) { app.automation.follow(j.session ?? "") }
             // OpenCode took it: a receipt that cannot be kept changes nothing to that.
             if answer is .Ok(.Some(given)) && record is .Some(r) {
                 cn.server.sessions.confirm_answer(app, j.link, j.workspace, r.folder, given) catch { x => std.sys.Stdio.eprintln("Permission confirmed; receipt persistence failed: ${x.status}") }

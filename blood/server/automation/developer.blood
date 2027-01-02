@@ -1,0 +1,235 @@
+/// `inspect`, `act` and `screenshot` as this server gives them to OpenCode: one window per conversation, asked over its
+/// channel. Rust `automation/developer.rs` and `developer/tools.rs`, without the bridge between them. Restarting the
+/// application (`act` `restart`) is not ported.
+namespace cn.server.automation
+
+const TARGETS: u64 = 16
+const PROBE_NS: u64 = 2_000_000_000
+const NATIVE_NS: u64 = 90_000_000_000
+const GONE_BEFORE_ANSWER: str = "The window closed or disconnected before answering. An action may have run: check the open windows first"
+
+priv fn word(s: str) -> std.json.Value { std.json.Value.Str(s.clone()) }
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value {
+    let found = v.get_view(key) ?? return std.json.Value.Null
+    found.to_owned()
+}
+
+priv fn member_text(v: std.json.Value, key: str) -> Option<str> {
+    let found = v.get_view(key) ?? return .None
+    found.as_str()
+}
+
+/// `object` with `key` set to `value`.
+priv fn put(object: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != key { out.push(keys[i].clone(), values[i].clone()) } }
+    }
+    out.push(key, value.clone())
+    out.finish()
+}
+
+fn Desk.selected(d: Desk, session: str) -> Option<Inspected> { d.choices.with({ c => c.selections.get(session) }) }
+
+/// Answers a call of `session` with the MCP content of its result, or the words of its error. `stop` gives it up.
+pub fn call(app: cn.server.App, session: str, name: str, input: std.json.Value, stop: () -> bool) -> Result<std.json.Value, str> needs { cn.server.Machine } {
+    match name {
+        "inspect" => inspect(app, session, input, { => stop() }),
+        "act" => {
+            let command = match move (try developer(input)) { .Ok(c) => c, .Err(e) => return .Err(e.message.clone()) }
+            on_inspected(app, session, command, { => stop() })
+        }
+        "screenshot" => on_inspected(app, session, put(std.json.Value.Null, "action", word("screenshot")), { => stop() }),
+        _ => .Err("Unknown tool".clone()),
+    }
+}
+
+priv fn inspect(app: cn.server.App, session: str, input: std.json.Value, stop: () -> bool) -> Result<std.json.Value, str> needs { cn.server.Machine } {
+    let selector: Option<Target> = if input.get_view("target") is .Some(v) {
+        .Some(parse_target(v.as_str() ?? "") ?? return .Err(BAD_TARGET.clone()))
+    } else { .None }
+    let list = member(input, "targets").as_bool() ?? false
+    let has_ref = input.get_view("ref").is_some()
+    if list && (selector.is_some() || has_ref || input.get_view("query").is_some()) || selector.is_some() && has_ref {
+        return .Err("List targets or inspect a window; use a ref only in the inspected window".clone())
+    }
+    let command = match move (try developer(put(input, "action", word("inspect")))) { .Ok(c) => c, .Err(e) => return .Err(e.message.clone()) }
+    if list { return .Ok(text_content(listing(windows(app, session, { => stop() })[..]))) }
+    if command.get_view("ref").is_some() {
+        let before = app.automation.selected(session)
+        let answer = on_inspected(app, session, command, { => stop() })
+        return if app.automation.selected(session) == before { answer.clone() } else { .Err(STALE_INSPECTION.clone()) }
+    }
+    let choice: u64 = app.automation.choices.with({ mut c => c.selections.choose(session) })
+    let answer = select(app, session, command, selector, choice, { => stop() })
+    app.automation.choices.with({ mut c => c.selections.done(session, choice) })
+    answer
+}
+
+/// A new inspection: of the named window, else of the last one inspected, else of the best one for this conversation.
+priv fn select(app: cn.server.App, session: str, command: std.json.Value, selector: Option<Target>, choice: u64, stop: () -> bool) -> Result<std.json.Value, str> needs { cn.server.Machine } {
+    let ticket: Option<u64> = app.automation.choices.with({ mut c => c.pins.begin(session, .None) })
+    let token: Option<str> = .None
+    let explicit: Option<Target> = .None
+    let target: Target = if selector is .Some(named) {
+        let found = status(app, named, { => stop() })
+        if found != .Some(named.clone()) { return .Err("target-gone: The selected window is unavailable; list the targets again".clone()) }
+        explicit = .Some(named.clone())
+        named.clone()
+    } else {
+        let last = app.automation.selected(session)
+        if last is .Some(l) && l.pin is .Some(pin) {
+            token = .Some(pin.clone())
+            l.target.clone()
+        } else {
+            let best: Target = if last is .Some(l) { l.target.clone() } else {
+                match move best_window(windows(app, session, { => stop() })[..], app.last_tabs.get(session)) {
+                    .Ok(t) => t,
+                    .Err(why) => return .Err(why.clone()),
+                }
+            }
+            explicit = .Some(best.clone())
+            best
+        }
+    }
+    if !app.automation.choices.with({ c => c.selections.newest(session, choice) }) { return .Err(STALE_INSPECTION.clone()) }
+    let result = match move drive(app, session, command, token, explicit, ticket, { => stop() }) { .Ok(r) => r, .Err(why) => return .Err(why.clone()) }
+    if !target.matches(member(result, "context")) { return .Err("target-gone: The inspection returned a different window; list the targets again".clone()) }
+    let inspected = Inspected { target: target.clone(), pin: member_text(result, "pin") }
+    if !app.automation.choices.with({ mut c => c.selections.publish(session, choice, inspected.clone()) }) { return .Err(STALE_INSPECTION.clone()) }
+    .Ok(result_content(result))
+}
+
+/// On the window of the conversation's last inspection, with its receipt.
+priv fn on_inspected(app: cn.server.App, session: str, command: std.json.Value, stop: () -> bool) -> Result<std.json.Value, str> needs { cn.server.Machine } {
+    let .Some(inspected) = app.automation.selected(session) else {
+        return .Err("inspect-required: Run codenomad.inspect before acting on or restarting CodeNomad".clone())
+    }
+    let .Some(pin) = inspected.pin else {
+        return .Err("inspect-required: The backend did not return an inspection receipt; update CodeNomad and inspect again".clone())
+    }
+    match move drive(app, session, command, .Some(pin.clone()), .None, .None, { => stop() }) {
+        .Ok(result) => .Ok(result_content(result)),
+        .Err(why) => .Err(why.clone()),
+    }
+}
+
+/// The window the host describes when asked for `target`.
+priv fn status(app: cn.server.App, target: Target, stop: () -> bool) -> Option<Target> needs { cn.server.Machine } {
+    match app.automation.ask("developer.status", target.native_params(), PROBE_NS, { => stop() }) {
+        .Ok(native) => ready_target(native),
+        .Err(_) => .None,
+    }
+}
+
+priv fn unavailable(exact: bool, why: str) -> str {
+    if exact { "target-gone: $TARGET_GONE" } else if why.is_empty() { "no-window: No ready CodeNomad window for this backend".clone() }
+    else { "no-window: $why" }
+}
+
+/// One `developer.execute` on `target`.
+priv fn execute(app: cn.server.App, target: Target, session: str, document: Option<str>, command: std.json.Value, timeout_ns: u64, stop: () -> bool) -> std.json.Value needs { cn.server.Machine } fails { Failure } {
+    let params = put(put(target.native_params(), "sessionID", word(session)), "command", command)
+    if document is .Some(d) { params = put(params, "document", word(d)) }
+    let done = match app.automation.ask("developer.execute", params, timeout_ns, { => stop() }) {
+        .Ok(v) => v.clone(),
+        // The action itself can close the window, which then cannot answer.
+        .Err(why) => fail Failure.Action { message: if why == DETACHED { GONE_BEFORE_ANSWER.clone() } else { why.clone() } },
+    }
+    let .Some(error) = member_text(done, "error") else { return done }
+    match member_text(done, "stage") ?? "" {
+        "target" => fail Failure.Gone { message: error.clone() }
+        "document" => fail Failure.Document { message: error.clone() }
+        _ => fail Failure.Action { message: error.clone() }
+    }
+}
+
+priv fn failed_words(f: Failure, exact: bool) -> str {
+    match f {
+        .Gone { message } => if exact { unavailable(true, "") } else { message.clone() },
+        .Document { message } => "stale-document: $message",
+        .Action { message } => message.clone(),
+    }
+}
+
+/// One command of a conversation, on the window of its receipt or the one it names.
+priv fn drive(app: cn.server.App, session: str, command: std.json.Value, token: Option<str>, explicit: Option<Target>, ticket: Option<u64>, stop: () -> bool) -> Result<std.json.Value, str> needs { cn.server.Machine } {
+    let fresh = selects_window(command)
+    let pin: Option<Pin> = if token is .Some(t) { app.automation.choices.with({ c => c.pins.get(session, t) }) } else { .None }
+    if pin.is_none() && explicit.is_none() {
+        if token.is_some() { return .Err("target-gone: The inspection is unavailable; choose a window in inspect({targets:true})".clone()) }
+        if !fresh { return .Err("inspect-required: Run codenomad.inspect before acting on this window".clone()) }
+    }
+    let exact: Option<Target> = if explicit is .Some(t) { .Some(t.clone()) } else if pin is .Some(p) { .Some(p.target.clone()) } else { .None }
+    let asked: std.json.Value = if exact is .Some(t) { t.native_params() } else { std.json.object().finish() }
+    let native = match app.automation.ask("developer.status", asked, PROBE_NS, { => stop() }) {
+        .Ok(v) => v.clone(),
+        .Err(why) => return .Err(unavailable(exact.is_some(), why)),
+    }
+    let .Some(target) = ready_target(native) else { return .Err(unavailable(exact.is_some(), "")) }
+    if exact is .Some(e) && e != target { return .Err(unavailable(true, "")) }
+    if !fresh && !(pin is .Some(p) && p.target == target) { return .Err("inspect-required: Run codenomad.inspect before acting on this window".clone()) }
+    let recover = explicit.is_some() && fresh
+    let .Some(access) = app.automation.choices.with({ c => c.pins.access(target.run_id, recover) }) else {
+        return .Err("Developer CDP run is closed; inspect again".clone())
+    }
+    let document: Option<str> = if !fresh && pin is .Some(p) { p.document.clone() } else { .None }
+    let action = member_text(command, "action") ?? ""
+    let done = try { execute(app, target, session, document, command, NATIVE_NS, { => stop() })? } catch { f => return .Err(failed_words(f, exact.is_some())) }
+    if (action == "inspect" || action == "screenshot") && target.window_instance.is_some() && status(app, target, { => stop() }) != .Some(target.clone()) {
+        return .Err(unavailable(exact.is_some(), ""))
+    }
+    if action != "inspect" { return .Ok(done) }
+    let read = try { inspection_document(target, done, document)? } catch { f => return .Err(failed_words(f, exact.is_some())) }
+    let out = read.done.clone()
+    if ticket is .Some(t) {
+        let issued = new_id()
+        let receipt = Pin { target: target.clone(), document: read.document.clone() }
+        if !app.automation.choices.with({ mut c => c.pins.publish(session, t, access, receipt.clone(), issued.clone()) }) {
+            return .Err(STALE_INSPECTION.clone())
+        }
+        out = put(out, "pin", word(issued))
+    }
+    let diagnostics: Vec<std.json.Value> = []
+    if member(out, "diagnostics") is .List { items } { for i in 0..items.len() { diagnostics.push(items[i].clone()) } }
+    let logs: Vec<std.json.Value> = []
+    if member(native, "logs") is .List { items } { for i in 0..items.len() { logs.push(items[i].clone()) } }
+    app.diagnostics.with({ recent => recent.extend(mut diagnostics, logs[..]) })
+    .Ok(put(out, "diagnostics", cn.server.usage.list(move diagnostics)))
+}
+
+/// The windows this conversation can be shown in, each with its identifier.
+priv fn windows(app: cn.server.App, session: str, stop: () -> bool) -> Vec<Listed> needs { cn.server.Machine } {
+    let first: Option<Target> = .None
+    let rows: Vec<std.json.Value> = []
+    for native in app.automation.ask_all("developer.targets", PROBE_NS, { => stop() }) {
+        let .Some(ready) = ready_target(native) else { continue }
+        if first is .None { first = .Some(ready.clone()) }
+        let computer = member_text(native, "computer")
+        let .List { items } = member(native, "windows") else { continue }
+        for i in 0..std.num.min(items.len(), TARGETS) {
+            let row = items[i].clone()
+            let .Some(id) = member_text(row, "windowId") else { continue }
+            let target = Target {
+                native_identity: ready.native_identity.clone(), run_id: ready.run_id.clone(), window_id: id.clone(),
+                window_instance: member_text(row, "windowInstance"),
+            }
+            let open = member_text(row, "state") == .Some("open")
+            let context: Option<std.json.Value> = .None
+            match move (try execute(app, target, session, .None, put(std.json.Value.Null, "action", word("context")), PROBE_NS, { => stop() })) {
+                .Ok(done) => {
+                    let found = member(done, "context")
+                    if target.matches(found) { context = .Some(found) } else if open { continue }
+                }
+                .Err(.Gone { .. }) => if open { continue },
+                .Err(_) => (),
+            }
+            let focused = member(row, "focused").as_bool() ?? false
+            rows.push(inventory_row(target, focused, session, context, computer, member_text(row, "title"), open))
+        }
+    }
+    let .Some(found) = first else { return [] }
+    let all = put(put(put(std.json.Value.Null, "available", std.json.Value.Bool(true)), "nativeIdentity", word(found.native_identity)), "runId", word(found.run_id))
+    listed_windows(put(all, "windows", cn.server.usage.list(move rows)))
+}

@@ -1,12 +1,13 @@
 /// The tools of this server's own areas, and the task that gives them to OpenCode.
 namespace cn.server.agent_tools
 
-/// Direct, conversation search and the preview give theirs once they reach OpenCode from here.
+/// Direct, conversation search and the browser `preview` give theirs once they reach OpenCode from here.
 layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
     fn definitions(area: Area) -> Vec<std.json.Value> {
         match area {
             .Help => [cn.server.help.tool_definition()]
             .Memory => [cn.server.memory.tool_definition()]
+            .Preview => cn.server.automation.definitions()
             _ => []
         }
     }
@@ -14,11 +15,13 @@ layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
         match name {
             "help" => match try cn.server.help.tool_call(input) { .Ok(t) => .Done(t.clone()), .Err(.Topic { message }) => .Refused(message.clone()) }
             "memory" => match cn.server.memory.agent_call(app, session, input, { => cancel.is_cancelled() }) { .Ok(t) => .Done(t.clone()), .Err(message) => .Refused(message.clone()) }
+            "inspect" | "act" | "screenshot" => match cn.server.automation.call(app, session, name, input, { => cancel.is_cancelled() }) { .Ok(parts) => .Content(parts.clone()), .Err(message) => .Refused(message.clone()) }
             _ => .Unknown
         }
     }
     fn memory_enabled() -> bool { (try cn.server.memory.enabled(app.settings)).unwrap_or(false) }
-    fn preview_available() -> bool { false }
+    /// Once a window of the application answers this server.
+    fn preview_available() -> bool { app.automation.seen() }
     fn missions_on() -> bool { false }
     fn alone() -> bool { cn.server.automation.alone(cn.server.older_install.bridges_folder(app.launch.env.view_of())) }
 }
