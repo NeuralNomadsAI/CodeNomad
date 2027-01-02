@@ -269,11 +269,9 @@ priv fn card(cx: cn.app.Cx, mut v: ui.View<Msg>, r: Record, when: str, move clos
 
 pub fn toasts(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if s.toasts.is_empty() { return }
-    let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let box = v.style(ui.Style { overlay: true, bg: .Some(cx.theme.c.surface_overlay), border_w: 1.0, border: .Some(cx.theme.c.border_base), radius: 6.0, clip_children: true, shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24 })
-    v.col("layer", ui.Box { h: .Fill, align: .End, justify: .End, gap: 8.0, pad: ui.Insets.all(16.0), style: over }) { mut v =>
+    cn.theme.toast_layer(mut v) { mut v =>
         for r in s.toasts {
-            v.col_at("toast", r.id, ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 32.0)), style: box }) { mut v =>
+            cn.theme.toast(mut v, cx.theme, r.id) { mut v =>
                 if r.spot is .Some(spot) {
                     v.on_click(.Follow { spot: spot.clone() })
                     v.describe_click_label(r.body)
