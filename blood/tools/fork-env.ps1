@@ -6,6 +6,8 @@ $bloodVersion = [regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\..\workspac
 $bloodHome = "$env:LOCALAPPDATA\Programs\Blood$(if ($bloodVersion -ne '0.0.28') { "-$bloodVersion" })"
 if (!(Test-Path "$bloodHome\bin\blood.exe")) { throw "Blood $bloodVersion is not installed in $bloodHome (tools\upgrade.ps1)" }
 $env:PATH = "$bloodHome\bin;$env:PATH"
+# Blood targets AVX2 machines by default. Set here: `std`, shared by every worktree, is compiled for it too.
+if (!$env:BLOOD_CPU) { $env:BLOOD_CPU = 'x86-64-v2' }
 
 # Blood accepts a locked commit only from a repository whose release tag is that commit: one served
 # repository per fork commit, holding that commit alone: cut from the clone at each read, it takes minutes on a busy PC and Blood gives up.
@@ -28,6 +30,23 @@ function Use-Fork([string]$Sha) {
         if (Test-Path $making) { Remove-Item $making -Recurse -Force }
     }
     $env:BLOOD_PKG_OFFICIAL_REPO = $served
+
+    # The compiler stays official and takes the `std` it is given: that of the same commit, compiled once (15 s).
+    $store = "$(Split-Path $forkRepo)\std\$bloodVersion-$(git -C $served rev-parse "${tag}:std")"
+    if (!(Test-Path "$store\sysroot.k2")) {
+        $making = "$store.$PID"
+        New-Item -ItemType Directory "$making\src" -Force | Out-Null
+        $env:GIT_INDEX_FILE = "$making\index"
+        git -C $served -c core.autocrlf=false --work-tree="$making\src" checkout -q -f $tag -- std
+        $env:GIT_INDEX_FILE = $null
+        Set-Content "$making\src\workspace.blood" 'Workspace { members: ["std"] }'
+        Push-Location "$making\src"
+        try { $said = blood --no-color build --std-store "$making\store" 2>&1 } finally { Pop-Location }
+        if (!(Test-Path "$making\store\sysroot.k2")) { throw "the fork's std does not compile: $said" }
+        try { [IO.Directory]::Move("$making\store", $store) } catch { if (!(Test-Path $store)) { throw } }
+        Remove-Item $making -Recurse -Force
+    }
+    $env:BLOOD_STD_STORE = $store
 }
 
 # A copy of the sources has no lock until it makes one.

@@ -8,11 +8,23 @@ public=$(realpath "${CN_PUBLIC:?the built web interface, which a phone opens fro
 cd "$(dirname "$0")/.."
 mkdir -p out
 export PATH="/opt/blood-$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood):$PATH"
+# Blood targets AVX2 machines by default; before `std`, which is compiled for it too.
+export BLOOD_CPU="${BLOOD_CPU:-x86-64-v2}"
 # In WSL, the fork commit package.lock pins, as tools/fork-env.ps1 serves it (FORK.md).
 served="/mnt/r/cn-blood/blood-fork/served/$(sed -n '/commit: "/{s/.*"\(.*\)".*/\1/p;q;}' package.lock).git"
-[ -d "$served" ] && export BLOOD_PKG_OFFICIAL_REPO="$served"
-# Blood targets AVX2 machines by default.
-export BLOOD_CPU="${BLOOD_CPU:-x86-64-v2}"
+if [ -d "$served" ]; then
+  export BLOOD_PKG_OFFICIAL_REPO="$served"
+  tag=$(git -C "$served" tag)
+  export BLOOD_STD_STORE="$HOME/.cache/cn-blood-std/$tag-$(git -C "$served" rev-parse "$tag:std")"
+  if [ ! -e "$BLOOD_STD_STORE/sysroot.k2" ]; then
+    src=$(mktemp -d)
+    git -C "$served" archive "$tag" std | tar -x -C "$src"
+    echo 'Workspace { members: ["std"] }' > "$src/workspace.blood"
+    mkdir -p "$(dirname "$BLOOD_STD_STORE")"
+    (cd "$src" && BLOOD_STD_STORE= blood --no-color build --std-store "$BLOOD_STD_STORE")
+    rm -rf "$src"
+  fi
+fi
 # A member only for the time of the build, as in desktop.ps1.
 cp workspace.blood workspace.blood.before
 trap 'mv workspace.blood.before workspace.blood' EXIT

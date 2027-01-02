@@ -2,8 +2,8 @@
 
 What Blood lacks is built in the fork, in Blood, or the feature is left out: no workaround in `cn.app`.
 
-- The compiler is official; packages come from our commit, and `tools/fork-env.ps1` points Blood at the one `package.lock` pins.
-- So anything under `pkg/` can change or be added (`ui`'s Blood, C and shaders); the compiler and `std` cannot.
+- The compiler is official; packages and `std` come from our commit, and `tools/fork-env.ps1` points Blood at the one `package.lock` pins.
+- So anything under `pkg/` can change or be added (`ui`'s Blood, C and shaders), and `std/`, runtime included: `fork-env.ps1` compiles it once per version (`blood build --std-store`). The compiler cannot, nor what it writes itself into a program: the size of an arena (`__blood_arena_cap`), the program's entry. A change to `std` has every worktree compile again from nothing.
 - A new package is `pkg/<name>/`; the application declares `Dep { name: "<name>", source: .Blood }` and `fork.ps1` pins its commit and hash in `package.lock`.
 - Borrowed code keeps its licence file there, and `pkg/<name>/ORIGIN` names the source, commit and licence. On its branch, commit it unchanged first and each change after: an update is then the upstream difference.
 - Clone: `R:\cn-blood\blood-fork\repo`. Never `git gc` or `prune` it: the repositories it served for 0.0.28 borrow its objects. Without it, `fork-env.ps1` fetches the pinned commit from the public fork.
