@@ -18,8 +18,8 @@ pub struct State {
     search: u64 = 0
     /// What each call was last laid out from.
     fitted: Map<str, str> = Map.new()
-    /// Too narrow for two columns.
-    compact: bool = false
+    /// A narrow window, which has no room for two columns. The application sets it.
+    pub narrow: bool = false
     /// The subagents followed, and those to read now.
     children: Vec<Child> = []
     reads: Vec<str> = []
@@ -97,8 +97,8 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
             return .Later { msg: .Drag { key } }
         }
         .Split { key, split } => {
-            // Two columns or one is the reader's setting, except on a narrow card.
-            if s.compact { s.open.insert("split:$key", split) }
+            // Two columns or one is the reader's setting, except in a narrow window.
+            if s.narrow { s.open.insert("split:$key", split) }
             else {
                 let value = cn.client.value.string(if split { "split" } else { "unified" })
                 return .Act { act: .PatchPrefs { patch: cn.client.value.with(cn.client.value.object(), "diffViewMode", value) } }
@@ -332,8 +332,9 @@ fn diff_bar(s: State, c: Ctx, key: str, path: str, section: Section, mut v: ui.V
         let name = if path.is_empty() { t.tr("toolCall.diff.label").to_owned() } else { t.fill("toolCall.diff.label.withPath", [("path", "${cn.app.link.tail(path)}")]) }
         v.text_box("path", name, .Fill, .Fixed(16.0), plain)
         action(t, "patch", .Copy, t.tr("toolCall.diff.copyPatch"), c.copier(section), mut v)
-        action(t, "mode", if split { .Rows } else { .Columns }, t.tr(if split { "toolCall.diff.switchToUnified" } else { "toolCall.diff.switchToSplit" }), .Split { key: key.clone(), split: !split }, mut v)
-        action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$key", open: !on }, mut v)
+        action(t, "mode", if split { .Columns } else { .Rows }, t.tr(if split { "toolCall.diff.switchToUnified" } else { "toolCall.diff.switchToSplit" }), .Split { key: key.clone(), split: !split }, mut v)
+        // Two columns always wrap.
+        cn.theme.icon_button(mut v, t, "wrap", t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .WrapText, cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0, disabled: split }, .Open { key: "wrap:$key", open: !on })
     }
     rule(t, 4, mut v)
 }

@@ -51,7 +51,7 @@ pub fn shown_part(s: str, budget: u64) -> view str from { s } {
 
 /// Whether the diff in pane `key` stands in two columns. In a narrow window it is unified unless asked.
 fn split_of(s: State, prefs: std.json.Value, key: str) -> bool {
-    if s.compact { s.is_open("split:$key", false) } else { (cn.client.str_at(prefs, "diffViewMode") ?? "") != "unified" }
+    if s.narrow { s.is_open("split:$key", false) } else { (cn.client.str_at(prefs, "diffViewMode") ?? "") != "unified" }
 }
 
 fn wraps(s: State, key: str) -> bool { s.is_open("wrap:$key", true) }
@@ -127,17 +127,16 @@ pub fn seek(mut s: State, card: str, terms: Vec<str>) {
 }
 
 /// Lays out the panes of a call on screen, `width` wide. `rev` changes with the call. Says whether
-/// the picture has to be drawn again. `narrow` is the window's, not the card's.
-pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32, narrow: bool = false) -> bool needs { ui.WindowHost } {
+/// the picture has to be drawn again.
+pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32) -> bool needs { ui.WindowHost } {
     if s.fonts is .None || s.host != host {
         s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces(LINE)))
         s.host = host
         s.panes.clear()
         s.fitted.clear()
     }
-    s.compact = narrow
     let key = key_of(message, tool.id)
-    let stamp = "$rev/${s.version}/$narrow/$width/$view_h/${delivery.ended}/${delivery.report.len()}/${cn.client.str_at(prefs, "diffViewMode") ?? ""}/${mode(prefs, tool.name)}/${mode(prefs, "inputs")}"
+    let stamp = "$rev/${s.version}/${s.narrow}/$width/$view_h/${delivery.ended}/${delivery.report.len()}/${cn.client.str_at(prefs, "diffViewMode") ?? ""}/${mode(prefs, tool.name)}/${mode(prefs, "inputs")}"
     if s.fitted.get_view_str(key) is .Some(old) && old == stamp { return false }
     s.fitted.insert(key.clone(), stamp)
     let changed = false

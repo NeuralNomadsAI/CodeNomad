@@ -535,6 +535,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(talk_id().child("rail")) is .Some(room) && cn.app.timeline.arrange(mut a.tabs[i].timeline, host, room.h) {
         out.push(.In { tab, msg: .Timeline { msg: .Sized } })
     }
+    if scene.rect_of(ui.key("window")) is .Some(whole) { a.tabs[i].chat.cards.narrow = whole.w <= COMPACT_W }
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
