@@ -101,7 +101,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
                 .Gone => break,
                 .Waiting => (),
             }
-            if std.sys.Clock.now() >= until || ex.wait(.Some(10_000_000)) is .Closed { break }
+            // Every window waits here all day: a shorter look keeps an idle computer awake. A bell rung by `Holds` would need none.
+            if std.sys.Clock.now() >= until || ex.wait(.Some(50_000_000)) is .Closed { break }
         }
         ex.send(204, "", "")
         return true
