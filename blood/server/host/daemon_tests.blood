@@ -88,13 +88,6 @@ test "the application's server ends with its last window, and becomes a companio
         std.sys.Fs.write_atomic(record, "{\"pid\":0}")?
         assert !another_serves(usual, data)
 
-        let config = std.path.join(data, "config.yaml")
-        quiet_companion(config)
-        assert std.sys.Fs.read_text(config)?.contains("osNotificationsEnabled: false")
-        std.sys.Fs.write_atomic(config, "mine")?
-        quiet_companion(config)
-        assert std.sys.Fs.read_text(config)? == "mine"
-
         let held = std.path.join(data, "window.lock")
         let app = cn.server.App.new(.{ data: data.clone(), start_id: "start", auth: .{ skip: true }, env: [("CODENOMAD_WINDOW_LOCK", held.clone())] })
         defer app.close()
@@ -126,5 +119,54 @@ test "a log someone chose is written where its own path says" {
         defer log.close()
         log.write(.Info, "app", "hello")
         assert std.sys.Fs.read_text(file)?.contains("[app] hello")
+    }
+}
+
+fn in_dir(dir: str, name: str) -> str { std.path.join(dir, name) }
+
+test "a user of the Rust application finds their settings, memory and extensions, once, and its folder is as it was" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let (to, from) = (in_dir(dir.path(), "blood"), in_dir(dir.path(), "rust"))
+        std.sys.Fs.make_dir_all(in_dir(to, "instances"))?
+        for name in ["instances", "panel-script-notes", "memory"] { std.sys.Fs.make_dir_all(in_dir(from, name))? }
+        let theirs = "server:\n  serverId: rust\n  listeningMode: all\n  httpsPort: 9898\n  memoryEnabled: true\nui:\n  theme: dark\n  settings:\n    a: 1\n    b: 2\n"
+        std.sys.Fs.write_atomic(in_dir(from, "config.yaml"), theirs)?
+        std.sys.Fs.write_atomic(in_dir(from, "state.yaml"), "ui: [damaged")?
+        std.sys.Fs.write_atomic(in_dir(from, "panel-scripts.json"), "{}")?
+        std.sys.Fs.write_atomic(in_dir(in_dir(from, "panel-script-notes"), "n.json"), "note")?
+        std.sys.Fs.write_atomic(in_dir(in_dir(from, "instances"), "v2+a.json"), r#"{"messageHistory":["old","both"],"agentModelSelections":{"x":1}}"#)?
+        std.sys.Fs.write_atomic(in_dir(from, "telegram-bridge.json"), "{}")?
+        std.sys.Fs.write_atomic(in_dir(to, "config.yaml"), "server:\n  serverId: blood\nui:\n  settings:\n    a: 9\n")?
+        std.sys.Fs.write_atomic(in_dir(in_dir(to, "instances"), "v2+a.json"), r#"{"messageHistory":["new","both"]}"#)?
+        let repo = cn.server.memory.Repo { directory: in_dir(from, "memory"), environment: cn.server.memory.git_environment(std.sys.Env.vars()) }
+        cn.server.memory.initialize(repo)?
+
+        let trouble = take_over(from, to, std.sys.Env.vars())
+        // The damaged one is tried again at the next start, and nothing else.
+        assert trouble.len() == 1 && trouble[0].starts_with("state.yaml: ")
+        let config = cn.server.settings.read_document(in_dir(to, "config.yaml"))?
+        let (server, ui) = (cn.server.settings.at(config, "server"), cn.server.settings.at(config, "ui"))
+        assert cn.server.settings.text_of(server, "serverId") == .Some("blood") && cn.server.settings.at(server, "memoryEnabled").as_bool() == .Some(true)
+        assert !cn.server.settings.has(server, "listeningMode") && !cn.server.settings.has(server, "httpsPort")
+        assert cn.server.settings.text_of(ui, "theme") == .Some("dark")
+        let settings = cn.server.settings.at(ui, "settings")
+        assert cn.server.settings.at(settings, "a").as_u64() == .Some(9) && cn.server.settings.at(settings, "b").as_u64() == .Some(2)
+        assert std.sys.Fs.read_text(in_dir(in_dir(to, "instances"), "v2+a.json"))? == r#"{"messageHistory":["new","both","old"],"agentModelSelections":{"x":1}}"#
+        assert std.sys.Fs.read_text(in_dir(in_dir(to, "panel-script-notes"), "n.json"))? == "note"
+        assert !std.sys.Fs.exists(in_dir(to, "telegram-bridge.json"))?
+        assert std.sys.Fs.read_text(in_dir(from, "config.yaml"))? == theirs
+
+        std.sys.Fs.write_atomic(in_dir(from, "state.yaml"), "ui:\n  recentFolders:\n    - path: /a\n")?
+        std.sys.Fs.remove(in_dir(to, "panel-scripts.json"))?
+        assert take_over(from, to, std.sys.Env.vars()).is_empty()
+        assert std.sys.Fs.read_text(in_dir(to, "state.yaml"))?.contains("/a") && !std.sys.Fs.exists(in_dir(to, "panel-scripts.json"))?
+
+        // Without a Rust application, nothing comes later either.
+        let alone = in_dir(dir.path(), "alone")
+        std.sys.Fs.make_dir_all(alone)?
+        assert take_over(in_dir(dir.path(), "none"), alone, std.sys.Env.vars()).is_empty() && take_over(from, alone, std.sys.Env.vars()).is_empty()
+        assert !std.sys.Fs.exists(in_dir(alone, "config.yaml"))?
     }
 }

@@ -33,8 +33,25 @@ until its next start. `serve --companion` (or `CLI_COMPANION=1`) asks for it. `t
 | Running Missions | Work twice on the same conversations |
 | Agents and skills of extensions beside OpenCode's configuration | Rewrite the shared ledger |
 
+The system's notifications are left to the other application too: the Blood window sends none while the other server runs.
+
 Missions are seen and used from both: a companion passes each request on to the server `runtime.json` names, signed in with the token written there, and
 gives its own windows the events that come back (`server/missions/beside.blood`). It opens nothing there: a project not open in the other application says so.
+
+## The first start
+
+The Blood application's usual profile copies once what the Rust one has, and nothing is asked. It never writes in the Rust folders, what Blood's already hold
+stays, and `taken-over`, in each folder, says what is done: what could not be read is tried again at the next start, and `server.log` names it.
+
+- **Server** (`server/host/take_over.blood`): `config.yaml` and `state.yaml` (theme, shortcuts, preferences, palettes, recent folders, models, saved servers,
+  speech, variables, SideCars), `instances/`, `memory/` with its history, `voice/`, panel scripts with their notes, HTML panels, permission decisions.
+- **Application** (`app/take_over.blood`): windows and their place, tabs, unsent texts, widths of the panels, whether windows come back, the speech choice of the device.
+- **Not copied, for one server only:** the server's identity and its network listener, paired devices, certificates, push subscriptions, messenger bridges,
+  Missions, Direct threads, Remote Control, quota waits.
+- **Not copied, for lack of a place or a key that fits:** files attached to unsent texts, unsaved file edits, unread and new marks, preview addresses and
+  sign-ins, the zoom of the window, sign-ins to saved servers, temporary folders, downloaded speech models.
+
+Afterwards the two go their own ways: a change in one is not seen by the other.
 
 ## Server: settings
 
@@ -117,27 +134,26 @@ Statistics have no file: both servers compute them from OpenCode's conversations
 
 ## Application
 
-Except the first row, the Blood application neither reads nor writes these: its user starts with empty windows, and the
-Rust application finds everything as it left it. Importing them is not ported.
+The Blood application writes none of these. What it copies at its first start is said above.
 
 | Where | Form, written by | Blood keeps its own in `CodeNomad-Blood` | What a user does not find in Blood |
 | --- | --- | --- | --- |
 | `<data>/right-panel-customization.json` (or `RUNE_STATE_DIR`) | JSON: tab and section order, hidden ones | Read until the first change, then its own copy in `~/.config/codenomad-blood` | Nothing |
-| `<app>/windows-v1.json` and `.lock` | JSON: windows, tabs, active one | `windows.json` | Open windows and tabs |
-| `<app>/state.json` and `state.lock` | JSON: drafts, unread marks, expanded items, filters | `state.json` | Drafts, unread marks |
+| `<app>/windows-v1.json` and `.lock` | JSON: windows, tabs, active one | `windows.json` | Nothing |
+| `<app>/state.json` and `state.lock` | JSON: drafts, unread marks, expanded items, filters | `state.json`, `composer-drafts/` | Unread marks |
 | `<app>/composer-draft-blobs/` | Files named by SHA-256: images of drafts | Same name | Images of drafts |
 | `<app>/outlines-v1.json` | JSON: reading places and conversation outlines | Same name | Reading places |
 | `<app>/workspace-file-drafts.json` | JSON: unsaved file edits | Same name | Unsaved file edits |
 | `<app>/preview-history.json` | JSON: addresses opened in previews | Same name | Preview history |
 | `<app>/recent-transcripts-v1.json` | JSON cache of conversations | Same name | Nothing: read again |
-| `<app>/restore-enabled.json`, `window-policy.json` | JSON: whether windows come back | `restore-enabled.json` | The choice |
-| `<app>/window-frame.json` | JSON: size and place | In `windows.json` | Size and place |
-| `<app>/panel-layout.json` | JSON: widths of side panels | Same name | Widths |
+| `<app>/restore-enabled.json`, `window-policy.json` | JSON: whether windows come back | `restore-enabled.json` | Nothing |
+| `<app>/window-frame.json` | JSON: size and place | In `windows.json` | The zoom |
+| `<app>/panel-layout.json` | JSON: widths of side panels | Same name | Nothing |
 | `<app>/preferences.json`, `memory-seen.json`, `mission-task-seen.json` | JSON: Preferences window, new marks | None | New marks |
 | `<app>/paired-device.json` | JSON: secret of a remote server this computer paired with | Same name | The pairing: pair again |
 | `<app>/.rune-host.json` and `.lock` | JSON: the server the application started | None: read from `runtime.json` | Nothing |
 | `profile-selection/choices.json` in the roaming folder | JSON: profile of the next start | Same name | The chosen profile |
-| `device-speech/choice.json`, `choices.lock`, `read-with-system`, `ready.json` and models | JSON and files: speech on this device | Same names; models are downloaded again | The choice, the downloaded model |
+| `device-speech/choice.json`, `choices.lock`, `read-with-system`, `ready.json` and models | JSON and files: speech on this device | Same names; models are downloaded again | The downloaded model |
 | `voice-conversation-engines.json` | JSON: conversation engine by server | Same name | The choice |
 | `client-state.json` of older applications | JSON: tabs and drafts of 1.x | Not read | Nothing the Rust application has not imported |
 | WebView profiles in `EBWebView` | Chromium folders: cookies of previews | Own folders | Sign-ins made in previews |

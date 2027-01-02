@@ -1,0 +1,117 @@
+/// The first start of a user of the Rust application: their windows, tabs, unsent prompts and this device's choices are copied
+/// once from its folders, as an update would keep them. Nothing is written there. The settings are the server's to take
+/// (`server/host/take_over.blood`).
+namespace cn.app
+
+const TAKEN_FILE: str = "taken-over"
+const RUST_FOLDER: str = "CodeNomad"
+/// The most of any of its files that is read.
+const TAKEN_LIMIT: u64 = 8_388_608
+
+/// Only in the usual profile: the others are new ones here.
+pub fn take_over(s: cn.app.platform.storage.Store, p: cn.app.platform.data_profiles.Profile) needs { std.sys.Fs } {
+    if p.scope() != "default" { return }
+    let _: Option<()> = try {
+        if std.sys.Fs.exists(cn.app.platform.join(s.dir, TAKEN_FILE))? { return }
+        let from = rust_folder(p.data_dir, ["rune", "default"])
+        if std.sys.Fs.exists(from)? { take_windows(s, from)? }
+        let (theirs, mine) = (rust_folder(p.app_dir, ["device-speech"]), cn.app.platform.join(p.app_dir, "device-speech"))
+        for name in ["choice.json", "read-with-system"] { copy_missing(theirs, mine, name)? }
+        cn.app.platform.storage.save_file(s.dir, TAKEN_FILE, 8, std.bytes.of_str("1\n"))?
+    }
+}
+
+/// A folder of the Rust application, from this one's `dir`, which has the same place under another name.
+priv fn rust_folder(dir: str, inside: [str]) -> str {
+    let out = cn.app.platform.join(std.path.parent_in(cn.app.platform.native_flavor(), dir) ?? "", RUST_FOLDER)
+    for name in inside { out = cn.app.platform.join(out, name) }
+    out
+}
+
+priv fn copy_missing(from: str, to: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, cn.app.platform.storage.Error } {
+    if std.sys.Fs.exists(cn.app.platform.join(to, name))? || !std.sys.Fs.exists(cn.app.platform.join(from, name))? { return }
+    cn.app.platform.storage.prepare_directory(to)?
+    if cn.app.platform.storage.read_file(from, name, TAKEN_LIMIT)? is .Some(bytes) { cn.app.platform.storage.save_file(to, name, TAKEN_LIMIT, bytes)? }
+}
+
+/// A damaged file counts as a missing one.
+priv fn read_json(dir: str, name: str) -> std.json.Value needs { std.sys.Fs } {
+    let .Ok(.Some(bytes)) = try cn.app.platform.storage.read_file(dir, name, TAKEN_LIMIT) else { return .Null }
+    std.json.Value.parse_bytes(bytes) catch { _ => .Null }
+}
+
+priv fn take_windows(s: cn.app.platform.storage.Store, from: str) needs { std.sys.Fs } fails { std.sys.IoError, cn.app.platform.storage.Error } {
+    copy_missing(from, s.dir, "restore-enabled.json")?
+    let registry = read_json(from, "windows-v1.json")
+    let active = cn.client.value.text(registry, "active")
+    let ids = cn.app.status.strings(registry, "windows")
+    // The one used last is the first to show.
+    ids.sort_by_key { id => if id == active { 0u64 } else { 1 } }
+    let wins: Vec<SavedWin> = []
+    for id in ids {
+        if wins.len() >= MAX_WINS || id.contains("/") || id.contains("\\") || id.contains("..") { continue }
+        let dir = if id == "main" { from.clone() } else { cn.app.platform.join(from, "window-$id") }
+        if wins.is_empty() { copy_missing(dir, s.dir, WIDTHS_FILE)? }
+        let drafts: Vec<cn.app.platform.storage.DraftFile> = []
+        wins.push(taken_win(read_json(dir, "state.json"), read_json(dir, "window-frame.json"), "taken-${wins.len()}", mut drafts))
+        for d in drafts { let _ = s.save_draft(s.generation()?, d, "", { _ => [] })? }
+    }
+    if wins.is_empty() { return }
+    s.update(LAYOUT_FILE, LAYOUT_LIMIT) { old => encode_layouts(with_taken(if old is .Some(bytes) { decode_layouts(bytes) } else { [] }, wins)) }?
+}
+
+/// One window of the Rust application. `key` starts the keys of its tabs, and the names of their `drafts`.
+pub fn taken_win(state: std.json.Value, frame: std.json.Value, key: str, mut drafts: Vec<cn.app.platform.storage.DraftFile>) -> SavedWin {
+    let w = SavedWin {}
+    let (place, size) = (list_in(frame, "position"), list_in(frame, "contentSize"))
+    if place.len() == 2 && size.len() == 2 {
+        w.stands = .Some(cn.webview.Standing { x: place[0].to_i32(), y: place[1].to_i32(), width: size[0].to_i32(), height: size[1].to_i32(), maximized: cn.client.bool_at(frame, "maximized") == .Some(true) })
+    }
+    let at = cn.client.u64_at(state, "session.activeTabIndex") ?? 0
+    w.at = MAX_TABS
+    if cn.client.at(state, "session.tabs") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let t: view std.json.Value = items[i]
+            let path = cn.client.value.text(t, "folder")
+            let sidecar = cn.client.value.text(t, "sidecarId")
+            if sidecar.is_empty() && !cn.client.apis.absolute(path) { continue }
+            if i == at {
+                w.at = w.tabs.len()
+                let panel = cn.client.value.text(cn.client.at(t, "viewState") ?? .Null, "rightPanelTab")
+                for a in PANELS { if tab_id(a) == panel { w.panel = a } }
+            }
+            let name = cn.client.value.text(t, "projectName")
+            if name.is_empty() { name = cn.client.server_path.basename(path) }
+            let id = "$key-$i"
+            w.tabs.push(SavedTab { key: id.clone(), path: path.clone(), name, session: cn.client.value.text(t, "activeSessionId"), server: cn.client.value.text(t, "backendId"), identity: cn.client.value.text(t, "serverId"), sidecar })
+            let typed = t.get_view("drafts") ?? continue
+            let .Object { keys, .. } = typed else { continue }
+            let shells = cn.app.status.strings(t, "shellDrafts")
+            for k in 0..keys.len() {
+                let (session, text) = (keys[k].clone(), cn.client.value.text(typed, keys[k]))
+                if text.trim().is_empty() { continue }
+                // Without a server: a draft typed before it said which one it is. The tab of its folder takes it.
+                drafts.push(cn.app.composer.draft_of(id, path, if session == "__no_session_draft__" { "" } else { session.clone() }, text, shells.contains(session)))
+            }
+        }
+    }
+    w.at = std.num.min<u64>(w.at, w.tabs.len())
+    w
+}
+
+/// Blood's own windows stay, and get the folders they do not show.
+pub fn with_taken(old: Vec<Layout>, taken: Vec<SavedWin>) -> Vec<Layout> {
+    if old.is_empty() { return [Layout { wins: taken.clone() }] }
+    let out = old.clone()
+    if out[0].wins.is_empty() { out[0].wins = taken.clone(); return out }
+    for w in taken {
+        for t in w.tabs {
+            let open = out[0].wins.any({ x => x.tabs.any({ y => if t.sidecar.is_empty() { y.server == t.server && cn.client.server_path.same(y.path, t.path) } else { y.sidecar == t.sidecar } }) })
+            if open || out[0].wins[0].tabs.len() >= MAX_TABS { continue }
+            // On the launcher, `at` is the number of tabs.
+            if out[0].wins[0].at == out[0].wins[0].tabs.len() { out[0].wins[0].at += 1 }
+            out[0].wins[0].tabs.push(t.clone())
+        }
+    }
+    out
+}

@@ -110,6 +110,12 @@ priv fn Slot.encode(s: Slot, server: str, root: str) -> cn.app.platform.storage.
     f
 }
 
+/// The file of a text typed in the Rust application, for the tab `key`.
+pub fn draft_of(key: str, root: str, session: str, text: str, shell: bool) -> cn.app.platform.storage.DraftFile {
+    let slot = Slot { session: session.clone(), draft: Draft { text: text.clone(), shell } }
+    cn.app.platform.storage.DraftFile { name: file_name(key, session, true), ..slot.encode("", root) }
+}
+
 /// The files of pastes and attachments a draft names, wherever they are in it.
 priv fn blobs_of(v: std.json.Value, mut out: Vec<str>) {
     match v {

@@ -157,6 +157,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
     defer r.close()
     let profile = profile()
     a.cx.store = if profile is .Some(p) { try cn.app.platform.storage.Store.open(p.state_dir()) } else { .None }
+    if a.cx.store is .Some(s) && profile is .Some(p) { cn.app.take_over(s, p) }
     if a.cx.store is .Some(s) { a.cx.generation = s.generation() catch { _ => 0 } }
     if a.cx.store is .Some(s) && (cn.app.platform.storage.read_file(s.dir, cn.app.WIDTHS_FILE, 8192) catch { _ => Option<Vec<u8>>.None }) is .Some(bytes) {
         a.widths = cn.app.decode_widths(bytes)
@@ -326,7 +327,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
         // What the views are asked now is done at the next turn, which nothing else may bring.
         if a.tabs.any({ t => !t.preview.commands.is_empty() }) { r.wake_now() }
         for t in move std.mem.replace(mut a.toasts, []) {
-            if sender is .Some(s) {
+            // The other CodeNomad tells the same things.
+            if sender is .Some(s) && !(profile is .Some(p) && cn.app.platform.host.rust_runs(p.home)) {
                 match move s.show(t.title, t.body, t.id, false) {
                     .Some(shown) => posted.push_linear(move shown)
                     .None => ()

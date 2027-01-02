@@ -69,6 +69,14 @@ pub fn read_record(data_dir: str) -> Option<Record> needs { std.sys.Fs } {
     } catch { _ => .None }
 }
 
+/// Whether the Rust application's server runs on this computer, as it does while one of its windows is open.
+pub fn rust_runs(home: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let dir = cn.app.platform.join(cn.app.platform.join(home, ".config"), "codenomad")
+    let .Some(record) = read_record(dir) else { return false }
+    // Only `ESRCH` proves it gone.
+    try { std.sys.Process.kill(record.pid, 0)?; true } catch { std.os.Errno { code } => code != std.os.ESRCH }
+}
+
 /// Whether a server holds `server.lock`: the file's own lock, which `std.sys.Fs.lock_path` is not.
 /// The Windows server also opens it without sharing, so there a refused open counts.
 pub fn lock_held(data_dir: str) -> bool needs { std.sys.Fs } {

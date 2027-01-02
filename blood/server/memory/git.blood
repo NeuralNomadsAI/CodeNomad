@@ -143,6 +143,23 @@ pub fn initialize(repo: Repo) needs { std.sys.Process, std.sys.Fs } fails { Memo
     validate_branch(repo)?
 }
 
+/// Copies the memory of the data folder `from`, with its history, to `to`, which has none. Git reads the commits: a write
+/// under way there is not seen by halves, and nothing is written there.
+pub fn copy_repository(from: str, to: str, vars: Vec<(str, str)>) needs { std.sys.Process, std.sys.Fs } fails { MemoryError } {
+    let (source, target) = (std.path.join(from, "memory"), std.path.join(to, "memory"))
+    if !validate_layout(source)? || validate_layout(target)? { return }
+    let partial = "$target.part"
+    try {
+        if std.sys.Fs.exists(partial)? { std.sys.Fs.remove_tree(partial)? }
+    } catch { _ => fail storage() }
+    let repo = Repo { directory: partial.clone(), environment: git_environment(vars) }
+    if head(Repo { directory: source.clone(), environment: repo.environment.clone() })? is .None { return }
+    initialize(repo)?
+    let _ = run(repo, ["fetch", "--quiet", "--no-tags", "--update-head-ok", std.path.join(source, ".git"), "$BRANCH:$BRANCH"])?
+    let _ = run(repo, ["reset", "--quiet", "--hard"])?
+    try { std.sys.Fs.rename(partial, target)? } catch { _ => fail storage() }
+}
+
 pub fn head(repo: Repo) -> Option<str> needs { std.sys.Process } fails { MemoryError } {
     let refs = run(repo, ["for-each-ref", "--format=%(refname) %(objecttype) %(objectname)", BRANCH])?
     for line in refs.split("\n") {

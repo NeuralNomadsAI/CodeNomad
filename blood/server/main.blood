@@ -61,7 +61,10 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
     let lock: Option<cn.server.fs_util.FileLock> = if asked.desktop_daemon { .Some(host.lock_profile(asked.data)?) } else { .None }
     defer if move lock is .Some(l) { l.release() }
     let companion = asked.companion || asked.desktop_daemon && host.another_serves(asked.usual, asked.data)
-    if companion { host.quiet_companion(asked.config) }
+    // Only in the usual folder: a trial's or a second profile's has nothing to do with the user's settings.
+    let untaken: Vec<str> = if asked.config == host.config_file("", releases.home, "") {
+        host.take_over(settings.parent_of(asked.usual), asked.data, releases.env)
+    } else { [] }
     let config = settings.Settings.open(settings.Location.resolve(asked.config, "", "")) catch { _ => fail host.usage("The settings could not be opened") }
     let saved = asked.saved_listener(config)
     let wanted = saved.clone()
@@ -91,6 +94,7 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
     }
     launch.devices.disabled = asked.remote_disabled
     let app = App.new(launch)
+    for what in untaken { app.log.write(.Warn, "app", "Not taken over from the other CodeNomad: $what") }
     let code = serve_app(app, wanted, listener, remote)
     app.close()
     std.sys.Net.close_quiet(move listener)

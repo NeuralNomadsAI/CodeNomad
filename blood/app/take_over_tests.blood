@@ -1,0 +1,52 @@
+/// What the first start takes from the Rust application's windows.
+namespace cn.app
+
+fn in_dir(dir: str, name: str) -> str { cn.app.platform.join(dir, name) }
+fn saved_tab(key: str, path: str) -> SavedTab { SavedTab { key: key.clone(), path: path.clone(), name: "" } }
+
+test "the windows, tabs, widths and unsent prompts of the Rust application come back once" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = if std.os.target() is .Windows { "C:\\repo" } else { "/repo" }
+        let q = std.json.encode(root)
+        let (local, roaming) = (in_dir(dir.path(), "local"), in_dir(dir.path(), "roaming"))
+        let from = in_dir(in_dir(in_dir(local, "CodeNomad"), "rune"), "default")
+        let win = in_dir(from, "window-two")
+        std.sys.Fs.make_dir_all(win)?
+        std.sys.Fs.make_dir_all(in_dir(in_dir(roaming, "CodeNomad"), "device-speech"))?
+        std.sys.Fs.write_atomic(in_dir(in_dir(in_dir(roaming, "CodeNomad"), "device-speech"), "choice.json"), "{}")?
+        std.sys.Fs.write_atomic(in_dir(from, "windows-v1.json"), r#"{"version":1,"windows":["main","two","../out"],"active":"two"}"#)?
+        std.sys.Fs.write_atomic(in_dir(from, "state.json"), "damaged")?
+        std.sys.Fs.write_atomic(in_dir(win, WIDTHS_FILE), encode_widths([.Some(444.0), .None]))?
+        std.sys.Fs.write_atomic(in_dir(win, "window-frame.json"), r#"{"version":1,"position":[34,22],"contentSize":[2336,1318],"maximized":false}"#)?
+        let state = "{\"session\":{\"activeTabIndex\":2,\"tabs\":[{\"kind\":\"blank\"},{\"folder\":$q,\"drafts\":{\"__no_session_draft__\":\"hello\",\"ses_1\":\" \"}},{\"folder\":$q,\"activeSessionId\":\"ses_2\",\"viewState\":{\"rightPanelTab\":\"files\"}}]}}"
+        std.sys.Fs.write_atomic(in_dir(win, "state.json"), state)?
+
+        let p = cn.app.platform.data_profiles.select(.{ home: dir.path().clone(), cwd: dir.path().clone(), os: std.os.target(), app_data: roaming.clone(), local_data: local.clone() }, "")?
+        // macOS has one folder for both, under the home.
+        if std.os.target() is .MacOs { return }
+        let s = cn.app.platform.storage.Store.open(p.state_dir())?
+        take_over(s, p)
+        let all = read_layouts(s)
+        assert all.len() == 1 && all[0].server.is_empty() && all[0].wins.len() == 2
+        let w = all[0].wins[0].clone()
+        assert w.tabs.len() == 2 && w.at == 1 && w.tabs[1].session == "ses_2" && w.tabs[0].name == "repo" && w.panel == Area.Files
+        assert w.stands == .Some(cn.webview.Standing { x: 34, y: 22, width: 2336, height: 1318, maximized: false })
+        let drafts = s.take_drafts(w.tabs[0].key, [], [], { _ => true })?
+        assert drafts.len() == 1 && std.bytes.to_str(drafts[0].bytes)?.contains("hello")
+        assert std.sys.Fs.exists(in_dir(s.dir, WIDTHS_FILE))? && std.sys.Fs.exists(in_dir(in_dir(p.app_dir, "device-speech"), "choice.json"))?
+        assert std.sys.Fs.read_text(in_dir(win, "state.json"))? == state
+
+        std.sys.Fs.remove(in_dir(s.dir, LAYOUT_FILE))?
+        take_over(s, p)
+        assert read_layouts(s).is_empty()
+    }
+}
+
+test "windows Blood has already stay, and get the folders they do not show" {
+    let old: Vec<Layout> = [Layout { server: "srv", wins: [SavedWin { tabs: [saved_tab("a", "/one")], at: 1 }] }]
+    let all = with_taken(old, [SavedWin { tabs: [saved_tab("b", "/one"), saved_tab("c", "/two")] }])
+    assert all.len() == 1 && all[0].server == "srv" && all[0].wins.len() == 1
+    assert [t.key.clone() for t in all[0].wins[0].tabs] == ["a", "c"] && all[0].wins[0].at == 2
+}

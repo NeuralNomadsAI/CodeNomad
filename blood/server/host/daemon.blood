@@ -62,12 +62,6 @@ pub fn another_serves(usual: str, data: str) -> bool needs { cn.server.Machine }
     pid != 0 && pid < 0xFFFF_FFFF && cn.server.remote_control.ProcessNative.pid_alive(pid.to_u32()) != 0
 }
 
-/// Two windows would show every notification twice: this one starts without, until the user turns them on.
-pub fn quiet_companion(config: str) needs { cn.server.Machine } {
-    if std.sys.Fs.exists(config) ?? true { return }
-    cn.server.fs_util.write_private(config, "ui:\n  settings:\n    osNotificationsEnabled: false\n") catch { _ => () }
-}
-
 /// Whether a window holds `lock`.
 fn has_window(lock: str) -> bool needs { std.sys.Fs } {
     let got = try cn.server.fs_util.try_lock_file(lock)

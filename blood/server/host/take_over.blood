@@ -1,0 +1,105 @@
+/// The first start of a user of the Rust application: their settings, memory, extensions and choices are copied once from its
+/// folder, as an update would keep them. Nothing is ever written there. What Blood's folder already has stays.
+///
+/// Not copied, because only one server may have it: the network listener, the paired devices and their certificates, the push
+/// subscriptions, the messenger bridges, the Missions and the Direct threads (`blood/DATA.md`).
+namespace cn.server.host
+
+/// What was copied, a name on each line: no later start copies it again.
+const TAKEN_FILE: str = "taken-over"
+const TAKEN: [str; 9] = [
+    "config.yaml", "state.yaml", "instances", "memory", "voice", "panel-scripts.json", "panel-extensions.json", "panel-script-notes", "permission-receipts",
+]
+
+/// Copies what `to`, Blood's usual folder, lacks from `from`, the Rust server's. Returns what could not be copied: it is tried
+/// again at the next start.
+pub fn take_over(from: str, to: str, env: Vec<(str, str)>) -> Vec<str> needs { cn.server.Machine } {
+    let marker = std.path.join(to, TAKEN_FILE)
+    let trouble: Vec<str> = []
+    let done = try { if std.sys.Fs.exists(marker)? { std.sys.Fs.read_text(marker)?.split("\n") } else { [] } } catch { _ => return trouble }
+    let before = done.len()
+    for name in TAKEN {
+        if done.contains(name) { continue }
+        let why = try { take(name, from, to, env)?; "" } catch {
+            std.sys.IoError { .. } => "unreadable"
+            cn.server.memory.MemoryError { message, .. } => message.clone()
+        }
+        if why.is_empty() { done.push(name.clone()) } else { trouble.push("$name: $why") }
+    }
+    if done.len() > before { std.sys.Fs.write_atomic(marker, std.text.join(done, "\n")) catch { e => { trouble.push("$TAKEN_FILE: $e"); () } } }
+    trouble
+}
+
+fn take(name: str, from: str, to: str, env: Vec<(str, str)>) needs { cn.server.Machine } fails { std.sys.IoError, cn.server.memory.MemoryError } {
+    let (theirs, mine) = (std.path.join(from, name), std.path.join(to, name))
+    if !std.sys.Fs.exists(theirs)? { return }
+    if name.ends_with(".yaml") { settings_of(theirs, mine) catch { e => fail cn.server.memory.refuse(.Unreadable, e.message()) } }
+    else if name == "memory" { cn.server.memory.copy_repository(from, to, env)? }
+    else if name == "voice" { if voices(from, to, env) is .Some((theirs, mine)) { missing_of(theirs, mine)? } }
+    else if name == "instances" {
+        for entry in std.sys.Fs.list(theirs)? {
+            if entry.kind is .File && !entry.name.ends_with(".lock") { choices_of(std.path.join(theirs, entry.name), std.path.join(mine, entry.name))? }
+        }
+    } else { missing_of(theirs, mine)? }
+}
+
+/// A settings file: the Rust server's values where `to` has none.
+fn settings_of(from: str, to: str) needs { cn.server.Machine } fails { cn.server.settings.Failure } {
+    let theirs = cn.server.settings.read_document(from)?
+    // This server has an identity of its own, and only the local address.
+    for (owner, key) in [("server", "serverId"), ("server", "listeningMode"), ("server", "httpsPort"), ("ui", "deviceTabs")] {
+        let part = cn.server.settings.at(theirs, owner)
+        if !part.is_object() { continue }
+        cn.server.settings.remove(mut part, key)
+        cn.server.settings.put(mut theirs, owner, part)
+    }
+    cn.server.settings.write_document(to, fill(cn.server.settings.read_document(to)?, theirs))?
+}
+
+/// A project's agents, models and sent messages.
+fn choices_of(from: str, to: str) needs { cn.server.Machine } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(to)? { missing_of(from, to)?; return }
+    // One that is not text is left as it is.
+    let mine = cn.server.settings.json(std.bytes.to_str(std.sys.Fs.read(to)?) ?? "")
+    let theirs = cn.server.settings.json(std.bytes.to_str(std.sys.Fs.read(from)?) ?? "")
+    if mine.is_object() && theirs.is_object() { std.sys.Fs.write_atomic(to, fill(mine, theirs).encode())? }
+}
+
+/// `mine`, completed by `theirs`. The recent folders and the sent messages are lists the user goes back through: both are kept.
+pub fn fill(mine: std.json.Value, theirs: std.json.Value) -> std.json.Value {
+    let out = mine.clone()
+    for key in cn.server.settings.keys_of(theirs) {
+        let (own, other) = (cn.server.settings.at(mine, key), cn.server.settings.at(theirs, key))
+        if !cn.server.settings.has(mine, key) { cn.server.settings.put(mut out, key, other) }
+        else if own.is_object() && other.is_object() { cn.server.settings.put(mut out, key, fill(own, other)) }
+        else if (key == "recentFolders" || key == "messageHistory") && own.is_array() && other.is_array() {
+            let all = cn.server.settings.items_of(own)
+            for x in cn.server.settings.items_of(other) { if !all.any({ y => names(y) == names(x) }) { all.push(x.clone()) } }
+            cn.server.settings.put(mut out, key, cn.server.settings.jlist(all))
+        }
+    }
+    out
+}
+
+priv fn names(v: std.json.Value) -> str { cn.server.settings.text_of(v, "path") ?? v.encode() }
+
+/// The voice choices of the application's usual profile, which each server keeps under a name made from its settings file.
+priv fn voices(from: str, to: str, env: Vec<(str, str)>) -> Option<(str, str)> {
+    let .At(mine) = cn.server.speech.desktop_voice_dir(env, cn.server.settings.Location.resolve(to, "", ""), std.os.windows()) else { return .None }
+    let key = cn.server.settings.profile_key(std.os.windows(), std.path.join(from, "config.yaml"), "", "stable", .None) ?? return .None
+    .Some((std.path.join(std.path.join(from, "voice"), key), mine))
+}
+
+/// Copies a file or a folder, without what is already there. Links are left.
+fn missing_of(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(from)? { return }
+    let kind = std.sys.Fs.lstat(from)?.kind
+    if kind is .Dir {
+        std.sys.Fs.make_dir_all(to)?
+        for entry in std.sys.Fs.list(from)? { missing_of(std.path.join(from, entry.name), std.path.join(to, entry.name))? }
+    } else if kind is .File && !from.ends_with(".lock") && !std.sys.Fs.exists(to)? {
+        std.sys.Fs.make_dir_all(cn.server.settings.parent_of(to))?
+        // Whole or not at all: a copy cut short would count as present.
+        std.sys.Fs.write_atomic(to, std.sys.Fs.read(from)?)?
+    }
+}
