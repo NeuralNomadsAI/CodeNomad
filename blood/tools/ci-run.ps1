@@ -17,16 +17,19 @@ function Mac-Runs {
     , $found
 }
 
-while ($true) {
-    $busy = Mac-Runs
-    if ($null -ne $busy -and !$busy.Count) { break }
-    Start-Sleep 120
-}
 $sha = git rev-parse HEAD
-$env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'Never'
-git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q -f origin "HEAD:refs/heads/$branch"
-if ($LASTEXITCODE) { 'push failed'; exit 1 }
-"pushed $($sha.Substring(0, 10))"
+# Already pushed: run again, this takes up the watch of its run.
+if ((git ls-remote origin "refs/heads/$branch") -notmatch $sha) {
+    while ($true) {
+        $busy = Mac-Runs
+        if ($null -ne $busy -and !$busy.Count) { break }
+        Start-Sleep 120
+    }
+    $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'Never'
+    git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q -f origin "HEAD:refs/heads/$branch"
+    if ($LASTEXITCODE) { 'push failed'; exit 1 }
+    "pushed $($sha.Substring(0, 10))"
+}
 for ($i = 0; !$id -and $i -lt 30; $i++) {
     Start-Sleep 5
     $id = gh run list -R $repository -b $branch -c $sha --json databaseId --jq '.[0].databaseId'
