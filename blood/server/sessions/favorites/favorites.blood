@@ -20,7 +20,7 @@ pub struct Favorites {
 }
 
 pub fn Favorites.new() -> Favorites needs { std.sys.Random } {
-    Favorites { writes: std.sync.Mutex.new(0u64), source: (std.Uuid.v4() ?? std.Uuid.nil()).text() }
+    Favorites { writes: std.sync.Mutex.new(1u64), source: (std.Uuid.v4() ?? std.Uuid.nil()).text() }
 }
 
 pub fn Favorites.close(move f: Favorites) { let _ = f.writes.into_inner() }

@@ -93,6 +93,7 @@ priv fn shares_checkout(app: cn.server.App, a: str, b: str) -> bool needs { cn.s
 /// `GET .../permission-receipts`.
 pub fn receipts_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     if !ex.on(.Get, "/api/workspaces/:id/sessions/:session/permission-receipts") { return false }
+    ex.set("cache-control", "no-store")
     let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
     let wanted = receipts.wanted(session, ex.query) ?? fail cn.server.fs_util.refusal(400, "Invalid permission receipt query")
     let (status, body) = receipts_page(app, tab, session, wanted) catch {

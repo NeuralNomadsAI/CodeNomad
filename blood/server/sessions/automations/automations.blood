@@ -132,6 +132,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 }
 
 priv fn list(app: cn.server.App, mut ex: cn.server.Ex) -> Result<str, Denied> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    // Its refusals leave this function early.
+    ex.set("cache-control", "no-store")
     let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
     if !cn.server.sessions.is_session_id(session) || session.len() > 512 { fail cn.server.fs_util.refusal(400, "Invalid session ID") }
     let foreign = cn.server.fs_util.refusal(403, "Session does not belong to workspace")

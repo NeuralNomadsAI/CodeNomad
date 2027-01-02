@@ -22,11 +22,11 @@ test "favorites are shared with the other servers through state.yaml" {
         for (id, expected) in [("ses_theirs", true), ("ses_parent", true), ("ses_other", false)] { assert is_protected(app, id) == expected }
         let held = read(app) catch { _ => return }
         let got = cn.server.call(app, "GET", list, [], "")
-        assert got.status == 200 && got.body.starts_with("{\"records\":{\"ses_theirs\":[]},\"source\":\"") && got.body.ends_with("\",\"revision\":0}")
+        assert got.status == 200 && got.body.starts_with("{\"records\":{\"ses_theirs\":[]},\"source\":\"") && got.body.ends_with("\",\"revision\":1}")
 
         // Another favorite, then the numbers each answer carries: a late answer keeps that of its own records.
         let kept = keep(app, scope, "ses_ours", ["ses_root"]) catch { _ => return }
-        assert shown(app, kept, scope).ends_with("\"revision\":1}") && shown(app, held, scope) == got.body
+        assert shown(app, kept, scope).ends_with("\"revision\":2}") && shown(app, held, scope) == got.body
         let doc = cn.server.settings.read_document(state)?
         assert cn.server.settings.at(cn.server.settings.at(doc, "ui"), "theme").as_str() == .Some("dark") && cn.server.settings.at(cn.server.settings.at(cn.server.settings.at(doc, OWNER), scope), "ses_ours").encode() == "[\"ses_root\"]"
 

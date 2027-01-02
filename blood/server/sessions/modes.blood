@@ -137,7 +137,14 @@ pub fn mode_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.s
     let invalid = cn.server.fs_util.refusal(400, "Invalid conversation permission mode request")
     if !is_ordinary(session) { fail invalid }
     let asked: Option<permissions.Mode> = if writes { .Some(asked_mode(mut ex) ?? fail invalid) } else { .None }
-    let l = lineage(app, tab, session)?
+    let l = lineage(app, tab, session) catch {
+        r => {
+            // The clients read OpenCode's tag of a conversation it does not have.
+            if r.status != 404 || r.message != "Session not found" { fail r }
+            ex.json(404, "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":${history.json_str(session)},\"message\":\"Session not found\"}")
+            return true
+        }
+    }
     let root = l.chain[l.chain.len() - 1].clone()
     let id = at(root, "id").as_str() ?? fail modes_unavailable()
     if writes {
