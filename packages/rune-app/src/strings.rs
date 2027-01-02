@@ -53,7 +53,7 @@ pub fn system_locale() -> &'static str {
     rune_theme_codenomad::catalogue::canonical_locale(system_locale_tag())
 }
 
-thread_local! {
+std::thread_local! {
     static RENDER_FORMAT_LOCALE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
