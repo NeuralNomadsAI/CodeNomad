@@ -1,4 +1,4 @@
-# Runs blood with this machine's toolchain and a cache per worktree, leaving 16 GB of RAM to the user.
+# Runs blood with this machine's toolchain, leaving 16 GB of RAM to the user.
 # Usage: pwsh -NoProfile -File blood\tools\bl.ps1 check .   (from any folder of the worktree)
 $env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;$env:LOCALAPPDATA\Programs\LLVM\bin;$env:PATH"
 $env:BLOOD_CC = "$env:LOCALAPPDATA\Programs\LLVM\bin\clang.exe"
@@ -7,7 +7,8 @@ $env:BLOOD_CPU = 'x86-64-v2'
 $env:SOURCE_DATE_EPOCH = '1767225600'
 . "$PSScriptRoot\fork-env.ps1"
 $root = Split-Path $PSScriptRoot
-$env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\' + (Split-Path (Split-Path $root) -Leaf)
+# One cache for every worktree: a new one starts with what the others compiled, and Blood keeps each one's results apart.
+$env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\shared'; $env:BLOOD_CACHE_MAX_GB = '150'
 Set-Location $root
 # Children inherit it: the user's own programs come first.
 if (!$env:CN_LANDING) { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' }

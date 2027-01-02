@@ -7,7 +7,7 @@ if ($LASTEXITCODE) { exit 1 }
 $env:BLOOD_PKG_OFFICIAL_REPO = $null
 Use-Fork $sha
 $root = Split-Path $PSScriptRoot
-$env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\' + (Split-Path (Split-Path $root) -Leaf)
+$env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\shared'; $env:BLOOD_CACHE_MAX_GB = '150'
 Set-Location $root
 & "$env:LOCALAPPDATA\Programs\Blood\bin\blood.exe" pkg update
 exit $LASTEXITCODE
