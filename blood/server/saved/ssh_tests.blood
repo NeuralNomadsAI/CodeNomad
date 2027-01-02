@@ -14,6 +14,15 @@ test "a destination or an address cannot add options or forwards to ssh" {
     }
 }
 
+test "a paired device's cookie goes over HTTPS only, through SSH too" {
+    for (origin, sent) in [("https://a", true), ("ssh:dev|https://a", true), ("http://a", false), ("ssh:dev|http://a", false)] {
+        let credential = Credential { origin: origin.clone(), skip: false, pin: "", key: "", server: "", ssh_key: "", legacy: false,
+            secret: .Device { cookie: "c=1" } }
+        let made = try signed(credential, "c=1")
+        assert (made is .Ok(_)) == sent
+    }
+}
+
 test "what ssh says before it leaves names the failure" {
     for (said, code) in [("Host key verification failed.", "ssh_host_key"),
         ("No ED25519 host key is known for dev and you have requested strict checking.", "ssh_host_key"),

@@ -224,7 +224,8 @@ fn signed(credential: Credential, cookie: str) -> Vec<(str, str)> fails { Fault 
     if !cookie.is_empty() { out.push(("cookie", cookie.clone())) }
     if !credential.server.is_empty() { out.push((SERVER_ID, credential.server.clone())) }
     if credential.secret is .Device { .. } {
-        if !credential.origin.starts_with("https://") { fail .Invalid }
+        // Over SSH the scope reads `ssh:host|origin`.
+        if credential.origin.starts_with("http://") || credential.origin.contains("|http://") { fail .Invalid }
         out.push(("x-codenomad-server-request", "1"))
     }
     out
