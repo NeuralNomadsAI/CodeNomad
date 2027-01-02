@@ -73,7 +73,13 @@ pub fn corner(cx: cn.app.Cx, conversation: f32) -> bool {
     cx.pref_bool("scrollControlsInTimelineCorner", false) && cx.pref_bool("showMessageTimeline", true) && conversation + WIDTH + 1.0 >= MIN_CONVERSATION_W
 }
 
-pub fn draw_corner(cx: cn.app.Cx, mut v: ui.View<Msg>) {
+/// Whether the transcript stands at its oldest message, and at its latest.
+pub fn ends(chat: cn.app.chat.State, t: cn.app.state.Talk) -> (bool, bool) {
+    if chat.doc.view_h <= 0.0 { return (true, true) }
+    (t.older is .None && chat.doc.offset() < 1.0, t.newer is .None && cn.app.chat.below(chat) < 1.0)
+}
+
+pub fn draw_corner(cx: cn.app.Cx, reached: (bool, bool), mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let back = v.style(ui.Style { bg: .Some(c.surface_secondary) })
     let edge = v.style(ui.Style { bg: .Some(c.border_base) })
@@ -81,9 +87,12 @@ pub fn draw_corner(cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.row("corner", ui.Box { w: .Fixed(WIDTH + 1.0), h: .Fixed(CORNER_H - 1.0), align: .Center, style: back }) { mut v =>
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
         // The Rust application's 9-point arrows.
-        let look = cn.theme.IconButtonLook { side: WIDTH / 2.0, glyph: 9.0 }
-        cn.theme.icon_button(mut v, cx.theme, "first", cx.theme.tr("messageSection.scroll.toFirstAriaLabel"), .ScrollToFirst, look, .First)
-        cn.theme.icon_button(mut v, cx.theme, "latest", cx.theme.tr("messageSection.scroll.toLatestAriaLabel"), .ScrollToLatest, look, .Latest)
+        // An arrow whose end is reached fades, and can still be pressed.
+        let faded: Option<ui.Color> = .Some(cn.theme.glass(c.surface_secondary, c.text_secondary, 0.25))
+        let first = cn.theme.IconButtonLook { side: WIDTH / 2.0, glyph: 9.0, ink: if reached.0 { faded } else { .None } }
+        let latest = cn.theme.IconButtonLook { side: WIDTH / 2.0, glyph: 9.0, ink: if reached.1 { faded } else { .None } }
+        cn.theme.icon_button(mut v, cx.theme, "first", cx.theme.tr("messageSection.scroll.toFirstAriaLabel"), .ScrollToFirst, first, .First)
+        cn.theme.icon_button(mut v, cx.theme, "latest", cx.theme.tr("messageSection.scroll.toLatestAriaLabel"), .ScrollToLatest, latest, .Latest)
     }
 }
 

@@ -427,13 +427,13 @@ pub fn closed(mut s: State, name: str) {
     }
 }
 
-pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, reached: (bool, bool), mut v: ui.View<Msg>) {
     if p.session is .None { return }
     if !cx.pref_bool("showMessageTimeline", true) { return }
     if s.marks.len() > 0 && cx.pref_bool("scrollControlsInTimelineCorner", false) {
         v.col("column", ui.Box { h: .Fill }) { mut v =>
             draw_rail(s, cx, p, CORNER_H, mut v)
-            draw_corner(cx, mut v)
+            draw_corner(cx, reached, mut v)
         }
     } else if s.marks.len() > 0 {
         draw_rail(s, cx, p, 0.0, mut v)

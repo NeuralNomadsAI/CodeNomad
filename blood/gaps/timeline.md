@@ -1,1 +1,0 @@
-- The corner's First and Latest don't dim at the end already reached: the transcript does not say where it is.
