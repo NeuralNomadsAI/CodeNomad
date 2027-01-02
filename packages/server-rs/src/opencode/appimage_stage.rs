@@ -19,7 +19,7 @@ mod units;
 use units::SERVER_UNIT_DESCRIPTION;
 use units::read_unit_protected_exes;
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
-pub(super) use units::{default_systemd_unit_file, parse_owned_unit_exe};
+pub(super) use units::{default_systemd_unit_file, parse_owned_unit_exe, parse_systemd_exec_start};
 
 #[cfg(test)]
 #[path = "appimage_stage_tests.rs"]

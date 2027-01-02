@@ -295,7 +295,7 @@ export async function withLoginStartRoutes(account, cli, run) {
         const body = await response.text()
         assert.equal(response.status, 200, body)
         return JSON.parse(body).state
-      })
+      }, http, root)
     } finally {
       try { await http?.dispose() } finally { await host?.stop() }
     }

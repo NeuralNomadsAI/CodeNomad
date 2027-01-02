@@ -18,7 +18,7 @@ fn is_systemd_abs_path(raw: &str) -> bool {
     Path::new(raw).is_absolute() || (cfg!(windows) && raw.starts_with('/'))
 }
 
-fn parse_systemd_exec_start(value: &str) -> Option<PathBuf> {
+pub fn parse_systemd_exec_start(value: &str) -> Option<PathBuf> {
     let trimmed = value.trim_start();
     let (quoted, rest) = trimmed.strip_prefix('"').map_or((false, trimmed), |r| (true, r));
     let (mut out, mut chars, mut closed) = (String::with_capacity(rest.len()), rest.chars(), !quoted);

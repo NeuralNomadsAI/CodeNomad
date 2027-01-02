@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, open, readFile, readdir, readlink, rm } from "node:fs/promises"
+import { lstat, mkdir, open, readFile, readdir, readlink, rm } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
@@ -59,6 +59,8 @@ const escapeUnit = value => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"'
 const commandLine = [cli, "serve", "--service"].map(value => `"${escapeUnit(value).replaceAll("$", () => "$$")}"`).join(" ")
 const plannedUnitDigest = () => digestOf(`[Unit]
 Description=CodeNomad: start OpenCode at login
+StartLimitIntervalSec=120s
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -116,7 +118,7 @@ const registration = async state => {
 }
 assert.equal(await linger(), "no")
 
-await withLoginStartRoutes(account, cli, async route => {
+await withLoginStartRoutes(account, cli, async (route, _http, _root) => {
   let state, removed = false, portEdited = false
   const verifyOwnedUnit = async () => {
     assert.ok(state.proof, "The fixture receipt must identify its unit")
@@ -241,6 +243,8 @@ await withLoginStartRoutes(account, cli, async route => {
       const contents = await readFile(unit, "utf8")
       assert.match(contents, /^Restart=on-abnormal\nRestartPreventExitStatus=SIGKILL$/m)
       assert.match(contents, /^WantedBy=default.target$/m)
+      assert.match(contents, /^StartLimitIntervalSec=120s$/m)
+      assert.match(contents, /^StartLimitBurst=5$/m)
     } catch (error) {
       await cleanup.cleanup()
       throw error
@@ -326,6 +330,73 @@ await withLoginStartRoutes(account, cli, async route => {
     daemon = await proof()
     await unitMutation(["kill", "--signal=KILL", "--kill-whom=main", name])
     await stopped(daemon.restarts)
+
+    // A-1: a dedicated fixture server's acquisition revives the failed unit. SIGKILL left
+    // it failed with no daemon running; opening a workspace makes that server acquire,
+    // which resets the unit and starts it instead of spawning its own child daemon. The
+    // server is stopped before A-3, so no surviving events::bridge respawns the daemon
+    // while A-3's SIGKILL settles the unit into its failed state.
+    await cleanup.mutate(() => withLoginStartRoutes(account, cli, async (_route, reviveHttp, reviveRoot) => {
+      await verifyManagerEnvironment()
+      await verifyOwnedUnit()
+      assert.equal((await show()).ActiveState, "failed", "SIGKILL leaves the login unit failed")
+      const workspace = path.join(reviveRoot, "revive")
+      await mkdir(workspace)
+      const response = await reviveHttp.fetch("/api/workspaces", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: workspace }),
+        signal: AbortSignal.timeout(90_000),
+      })
+      const opened = await response.text()
+      assert.equal(response.status, 201, `Workspace opening failed: ${opened}`)
+      await until(async () => (await show()).ActiveState === "active",
+        "the server acquisition revives the failed login unit", 60_000)
+      await proof()
+    }))
+
+    // A-3: the toggle starts from a real pending failure: the daemon is SIGKILLed so
+    // the unit sits failed with nothing holding the port. Enabling against the real
+    // failed state must clear it at install time and leave the unit enabled and
+    // inactive — install without start; toggling off removes, re-enabling re-installs
+    // (write, daemon-reload, enable, reset-failed) without starting it.
+    await cleanup.mutate(async () => {
+      await verifyManagerEnvironment()
+      await verifyOwnedUnit()
+      assert.equal((await show()).ActiveState, "active", "the A-1 revival left the login unit running")
+      daemon = await proof()
+      await unitMutation(["kill", "--signal=KILL", "--kill-whom=main", name])
+      await stopped(daemon.restarts)
+      assert.equal((await show()).ActiveState, "failed", "SIGKILL must leave a real failed state before the toggle")
+      // Enable first against the real failure: install-time reset-failed must clear it
+      // without starting the unit.
+      assert.equal(await route(true), "on")
+      await verifyOwnedUnit()
+      const cleared = await show()
+      assert.equal(cleared.UnitFileState, "enabled", "enabling against a failed unit must keep it enabled")
+      assert.equal(cleared.ActiveState, "inactive", "install-time reset-failed must clear the failure without starting")
+      assert.equal(cleared.MainPID, "0", "no daemon may run after enabling against a failed unit")
+      await verifyWantsLink()
+      await removeUnit()
+      // Reset before the re-install so a failure inside it (a route(true) error after the
+      // unit file was written, or a unitProof() error) still lets dispose stop and remove
+      // the written unit: !removed selects the planned-file branch and a missing proof
+      // skips the inode comparison.
+      removed = false // The re-install makes the unit file present again for dispose.
+      state.proof = undefined
+      assert.equal(await route(true), "on")
+      state.proof = await unitProof()
+      assert.equal(state.proof?.digest, state.plannedUnit, "the re-installed unit must match the planned digest")
+      await verifyLocalProfilePath(receipt, true)
+      await writeLoginReceipt(receipt, state)
+      await verifyPlannedFile()
+      const task = await show()
+      assert.equal(task.UnitFileState, "enabled", "re-installing must enable the unit")
+      assert.equal(task.ActiveState, "inactive", "re-installing must not start the unit")
+      assert.equal(task.MainPID, "0", "no daemon may run under the re-installed unit")
+      assert.ok((await lstat(link)).isSymbolicLink(), "the default target must link to the re-installed unit")
+      await verifyWantsLink()
+    })
 
     await cleanup.mutate(() => unitMutation(["start", name]))
     daemon = await proof()

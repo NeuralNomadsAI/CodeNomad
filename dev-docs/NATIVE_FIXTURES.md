@@ -316,6 +316,17 @@ On Linux, disable linger before the test and end the account's last login sessio
 between `install` and `run`. If interrupted between phases, use `cleanup` in place
 of `run` to remove the test unit and restore the service profile.
 
+The Linux `run` phase also kills the daemon with SIGKILL (restart is prevented, so
+the unit ends `failed` with no daemon running), then opens a workspace through a
+dedicated fixture server (stopped before the second SIGKILL, so no surviving
+event bridge respawns the daemon while the unit settles into `failed`): the
+server's acquisition must reset and start the failed unit, and the daemon it
+adopts must be the one systemd started. A second SIGKILL leaves the unit
+`failed` again; enabling the entry while it is failed must clear that failure
+at install time and leave the unit enabled and inactive, never started. The
+installed unit carries `StartLimitIntervalSec=120s` and `StartLimitBurst=5`,
+asserted at install time.
+
 ## When a fixture child exits zero with malformed JSONL
 
 Inspect the `native-fixture-run-*` directory logged by
