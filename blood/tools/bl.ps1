@@ -36,11 +36,13 @@ while (Quiet-Owner) { Start-Sleep 1 }
 $run = Start-Unseen (Get-Command blood -CommandType Application | Select-Object -First 1).Source $args $root
 if (!$env:CN_LANDING) { [void]$run.WaitForExit(700); $admit.ReleaseMutex() }
 
+# What it is asked to do, after options such as --no-color.
+$verb = @($args) -notlike '-*' | Select-Object -First 1
 # A normal check stays under 3 GB. A runaway one starves every other task.
-$cap = $(if ($args[0] -in 'build', 'run', 'profile', 'bench') { 14GB } else { 8GB })
+$cap = $(if ($verb -in 'build', 'run', 'profile', 'bench') { 14GB } else { 8GB })
 while (!$run.WaitForExit(500)) {
     $run.Refresh()
-    if ($args[0] -eq 'test' -and $run.TotalProcessorTime.TotalMinutes -gt 30) {
+    if ($verb -eq 'test' -and $run.TotalProcessorTime.TotalMinutes -gt 30) {
         $run.Kill($true)
         "bl.ps1 stopped tests after 30 minutes of processor time: one of them never ends. Find it by running your folders one at a time, and fix the loop, which may be in the application itself."
         exit 98
