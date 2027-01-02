@@ -1,7 +1,7 @@
 // The model of try.ps1: an OpenAI-compatible server on this machine that streams a fixed answer. Nothing leaves the PC.
 // "tool" in a prompt makes it call the shell first, then answer in a line; "long" makes the answer about 400 lines; "slow" streams it slowly; "picture" makes it read picture.png first.
 // For what waits for the user: "permission" calls the shell and writes a file in one turn, both to be asked about;
-// "command" calls the shell alone; "question" asks three things; "delegate" has a subagent do "permission",
+// "command" calls the shell alone; "background" leaves a ticking shell running; "question" asks three things; "delegate" has a subagent do "permission",
 // "explore" has one answer slowly.
 // "agent tools" calls each tool this computer's CodeNomad gives, and returns what each answered.
 // Each call is numbered, so that the repository tells what ran: a commit "trial-N", a file "trial-N.txt".
@@ -60,6 +60,7 @@ function calls(prompt, tools) {
   if (/\bexplore\b/.test(prompt)) return call(offered(/^(subagent|task)$/), { agent: "general", description: "Read the files", prompt: "A slow look" })
   if (/\bpermission\b/.test(prompt)) return [...call(shell, shellCall()), ...call(write, writeCall())]
   if (/\bcommand\b/.test(prompt)) return call(shell, shellCall())
+  if (/\bbackground\b/.test(prompt)) return call(shell, { command: "node -e \"let n=0;setInterval(()=>console.log('tick '+(++n)),1000)\"", description: "Tick", background: true })
   if (/\bquestion\b/.test(prompt)) return call(offered(/^question$/), questions)
   if (/\btool\b/.test(prompt)) return call(shell, { command: "git log --stat", description: "Read the history" })
   if (/\bpicture\b/.test(prompt)) return call(offered(/^read$/), { path: "picture.png" })
