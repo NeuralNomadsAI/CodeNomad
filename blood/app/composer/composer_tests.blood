@@ -734,3 +734,28 @@ test "a conversation without a model of its own shows the one it runs: its agent
         }
     }
 }
+
+test "a prompt sent from the top of a long answer shows the end again, and that answer is not held twice" {
+    provide { ui.WindowHost } {
+        for how in ["steer", "queue"] {
+            let r = open("ses_a")
+            r.app.cx.prefs = json("{\"followUpBehavior\":\"$how\"}")
+            cn.app.chat.tests.put(mut r, cn.app.chat.tests.read(0, 60))
+            answer(mut r, true, [])
+            live(mut r, "session.step.started", ",\"assistantMessageID\":\"msg_new\"")
+            live(mut r, "session.text.started", ",\"assistantMessageID\":\"msg_new\",\"ordinal\":0")
+            let more = ",\"assistantMessageID\":\"msg_new\",\"ordinal\":0,\"delta\":\"A line of the answer.\\n\\n\""
+            for _ in 0..60 { live(mut r, "session.text.delta", more) }
+            assert !r.tab().chat.doc.follow && cn.app.chat.below(r.tab().chat) > 100.0
+            r.app.work.clear()
+            r.input(.Focus { id: input() })
+            write(mut r, "next")
+            press(mut r, .Enter)
+            assert sent(r) == ["next"]
+            for _ in 0..20 {
+                assert cn.app.chat.below(r.tab().chat) < 0.1
+                live(mut r, "session.text.delta", more)
+            }
+        }
+    }
+}

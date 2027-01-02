@@ -393,3 +393,28 @@ test "the scroll bar takes the pointer on itself only: beside it, the text is pr
         assert r.tab().chat.bar is .None
     }
 }
+
+test "the tools that follow a finished text stay in view, and an answer let go early is not held" {
+    provide { ui.WindowHost } {
+        let r = open(0, 60)
+        let all = read(0, 60)
+        let parts: Vec<cn.client.content.Part> = [.Text(cn.client.content.Text.new(.None, "I look.", .Closed))]
+        for i in 0..40 { parts.push(.Tool(cn.client.content.Tool { id: "call_$i", name: "tracker_find", status: "completed", output: "found $i" })) }
+        all.page.rows.push(cn.client.Message { id: "msg_60", role: "assistant", completed: false, body: "I look.", usage: .None, parts })
+        put(mut r, all)
+        // The reading says nothing of the turn: it goes on.
+        live(mut r, "session.execution.started", "\"x\":0")
+        assert talk(r).running
+        assert place(r, "msg_60/w0") < 0.0
+        assert at_end(r)
+
+        let r = open(0, 60)
+        live(mut r, "session.step.started", "\"assistantMessageID\":\"msg_new\"")
+        live(mut r, "session.text.started", "\"assistantMessageID\":\"msg_new\",\"ordinal\":0")
+        for i in 0..80 {
+            live(mut r, "session.text.delta", "\"assistantMessageID\":\"msg_new\",\"ordinal\":0,\"delta\":\"${words(i, 12)}\\n\\n\"")
+            if i == 2 { tell(mut r, .Latest) }
+            assert at_end(r)
+        }
+    }
+}

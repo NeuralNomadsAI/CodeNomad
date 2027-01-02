@@ -85,7 +85,7 @@ pub struct State {
     sought: bool = false
     /// The end was asked for while older messages are on screen.
     to_end: bool = false
-    /// The page of the reply whose top the view last stopped at, which it does once.
+    /// The message whose top the view last stopped at, or that the reader let go: it is not held again.
     held_reply: str = ""
     /// The edge last asked for, and the `shape` then: the same one is not asked twice.
     asked: Option<(u64, Edge)> = .None
@@ -292,6 +292,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         // The timeline knows where the first message is, loaded or not.
         .First => fx.act(.Tell { msg: .Timeline { msg: .First } })
         .Latest => {
+            if being_written(s, t) is .Some((_, r)) { s.held_reply = t.rows[r].id.clone() }
             s.doc.follow = true
             s.goal = .None
             s.pinned = false
@@ -718,19 +719,27 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
 /// A reply being written which grows taller than the view stops the following at its top (`holdLongAssistantReplies`).
 priv fn hold_reply(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk) -> bool {
     if !s.doc.follow || !t.running || !cx.pref_bool("holdLongAssistantReplies", true) { return false }
+    let .Some((i, r)) = being_written(s, t) else { return false }
+    if t.rows[r].id == s.held_reply || ui.engine.points(s.doc.list.rows.top(i)) - s.doc.offset() >= -0.5 { return false }
+    s.held_reply = t.rows[r].id.clone()
+    s.doc.follow = false
+    let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i))
+    true
+}
+
+/// The page whose text is being written and the row of its message. A text that ended has none: what follows it is what to see.
+priv fn being_written(s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
     let i = s.items.len()
     while i > 0 {
         i -= 1
-        if !(s.items[i].show is .Words { .. }) { continue }
-        let .Some(r) = row_at(t, s.items[i]) else { return false }
-        if t.rows[r].role != "assistant" || t.rows[r].completed || s.items[i].key == s.held_reply { return false }
-        if ui.engine.points(s.doc.list.rows.top(i)) - s.doc.offset() >= -0.5 { return false }
-        s.held_reply = s.items[i].key.clone()
-        s.doc.follow = false
-        let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i))
-        return true
+        let .Words { from, to } = s.items[i].show else { continue }
+        let r = row_at(t, s.items[i])?
+        let m: view cn.client.Message = t.rows[r]
+        if m.role != "assistant" || m.completed { return .None }
+        for k in from..std.num.min<u64>(to, m.parts.len()) { if m.parts[k] is .Text(x) && x.provenance != .Closed && !x.text.trim().is_empty() { return .Some((i, r)) } }
+        return if m.parts.is_empty() && !m.body.trim().is_empty() { .Some((i, r)) } else { .None }
     }
-    false
+    .None
 }
 
 /// Lays out what the view shows, once the text of those pages and of their neighbours is set.

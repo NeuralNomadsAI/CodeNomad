@@ -600,6 +600,7 @@ fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, other: bool, mut f
     let delivery = follow_up(cx, p, other)
     let fresh: Option<Fresh> = if session.is_empty() { .Some(Fresh { directory: p.path.clone(), agent: s.agent.clone(), model: s.model.clone() }) } else { .None }
     fx.run(.Send { session, n: s.n, last: s.last, draft, kind, delivery, fresh, rule: s.rule(p) })
+    fx.act(.Tell { msg: .Chat { msg: .Latest } })
 }
 
 /// Runs `compact`, `undo`, `redo` or `background` on the open conversation, or says why it can't.
