@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds out/codenomad (application) and out/codenomad-rs (server). Needs `blood`, Clang 19+, wgpu-native in
+# Builds out/codenomad: the application, which holds its server (proved by one-linux.sh). Needs `blood`, Clang 19+, wgpu-native in
 # /usr/local and the development packages listed in D:\diskitude-blood's .github/workflows/build.yml.
-# CN_PUBLIC is the built web interface (scripts/rune/bundle-web.mjs), which goes inside the server.
+# CN_PUBLIC is the built web interface (scripts/rune/bundle-web.mjs), which goes inside the program.
 # Publishes nothing: a Blood build is never offered to users of the Rust application.
 set -euo pipefail
 public=$(realpath "${CN_PUBLIC:?the built web interface, which a phone opens from a pairing link}")
@@ -9,8 +9,10 @@ cd "$(dirname "$0")/.."
 mkdir -p out
 # Blood targets AVX2 machines by default.
 export BLOOD_CPU="${BLOOD_CPU:-x86-64-v2}"
-for target in cn.app.main.main:codenomad cn.server.main:codenomad-rs; do
-  blood --no-color build "${target%:*}" -o "out/${target#*:}"
-  strip "out/${target#*:}"
-done
-node tools/pack-ui.mjs out/codenomad-rs "$public"
+# A member only for the time of the build, as in desktop.ps1.
+cp workspace.blood workspace.blood.before
+trap 'mv workspace.blood.before workspace.blood' EXIT
+sed -i 's|members: \["\*", |&"app/desktop", |' workspace.blood
+blood --no-color build cn.desktop.main "$@" -o out/codenomad
+strip out/codenomad
+node tools/pack-ui.mjs out/codenomad "$public"
