@@ -12,8 +12,8 @@ Set-Location $root
 # Children inherit it: the user's own programs come first.
 if (!$env:CN_LANDING) { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' }
 
-# What stays free for the user, in GB. R:\cn-blood\keep-free.txt changes it for every task at once.
-$keep = try { [int][IO.File]::ReadAllText('R:\cn-blood\keep-free.txt') } catch { 16 }
+# What stays free for the user, in GB. R:\cn-blood\keep-free.txt changes it for every task at once, those that wait included.
+function Keep { try { [int][IO.File]::ReadAllText('R:\cn-blood\keep-free.txt') } catch { 16 } }
 
 . "$PSScriptRoot\quiet.ps1"
 
@@ -27,7 +27,7 @@ if (!$env:CN_LANDING) {
     while ($(
         $young = @(Get-Process blood -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-3) }).Count
         $os = Get-CimInstance Win32_OperatingSystem
-        (Quiet-Owner) -or $os.FreePhysicalMemory / 1MB - 2 * $young -lt $keep -or $os.FreeVirtualMemory / 1MB -lt 8
+        (Quiet-Owner) -or $os.FreePhysicalMemory / 1MB - 2 * $young -lt (Keep) -or $os.FreeVirtualMemory / 1MB -lt 8
     )) { Start-Sleep 2 }
 }
 while (Quiet-Owner) { Start-Sleep 1 }
