@@ -10,3 +10,4 @@
 - Transcript: dragging across the popup's buttons to set several rows at once is not ported, nor is the `/thinking` search word of the palette.
 - Theme "system" and contrast "auto" follow Windows as it changes, and macOS when a window takes the focus; on Linux they mean dark and normal contrast (needs the settings portal).
 - Shortcuts: the names read from the keyboard layout are written for macOS, never built or tried there. An accent key on Linux chooses by `dead-keys` of our fork (anomalyco/blood#15007 on Windows).
+- Appearance: the colour sliders are red whatever the palette: `ui`'s slider only takes light or dark.

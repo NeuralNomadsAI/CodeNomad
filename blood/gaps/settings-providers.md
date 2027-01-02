@@ -18,3 +18,4 @@
 - The bug link is built without reading the published issue form.
 - No diagnostics file download (no save dialog), no desktop self-update, no saved-server picker.
 - Runtime platform reads "desktop": the architecture is not asked of the machine.
+- Web search: with the default Disabled and the project set to Exa, the card reads "Search in this project: Disabled" (the value is the server's; not looked into).

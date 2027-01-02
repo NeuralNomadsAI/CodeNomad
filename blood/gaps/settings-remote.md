@@ -9,3 +9,5 @@
 - Servers: the SSH aliases are a plain list, without the filtering of Rust's combobox: `theme` has none.
 - The Web and mobile settings shell (`settings/web*`) is not ported: this application is the desktop.
 - The HTTPS port field says that empty means 9898. A Blood server then uses 9798: the texts are those of the Rust application, and the server does not say its default. `/api/meta` would have to.
+- Servers: after Settings removes a saved server, a new start screen still lists it under its first name until a server is added there.
+- Servers: after this computer's server restarts, a saved server's tab can stay on "Connecting…".
