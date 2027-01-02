@@ -83,3 +83,34 @@ test "clicks arrive from threads that Blood did not start" {
         assert clicks.next(0xFFFF_FFFF) is .None
     }
 }
+
+// A click cannot be made unseen. Windows calls the same kind of object the same way when a toast is taken down.
+@target(os: "windows")
+test "Windows itself calls a listener it was given" {
+    provide { std.sys.Host, ToastSys } {
+        assert cn.host.winrt.join(false)
+        defer cn.host.winrt.RuntimeOps.leave()
+        let profile = "cnh-heard-${std.sys.Process.pid()}"
+        let clicks = Clicks.open()
+        let delivery = Delivery.for_profile(.Some(profile), clicks) ?? fail std.NotFound {}
+        defer {
+            forget(delivery.identity)
+            for key in ["Software\\Classes\\AppUserModelId", "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings"] {
+                let _ = cn.host.registry.remove("$key\\${delivery.identity}")
+            }
+        }
+        // Turned off for the whole account: Windows has nothing to call.
+        if delivery.enabled() != .Some(false) {
+            let (notifier, toast) = (Delivery.notifier(delivery), made(toast_xml("cn.host test", "no popup")))
+            let quiet = cn.host.win32.seen(toast, "9dfb9fd1-143a-490e-90bf-b9fba7132de7")
+            assert cn.host.win32.call(quiet, 10, [1]) >= 0
+            // IToastNotification.add_Dismissed.
+            let token: u64 = 0
+            assert cn.host.win32.get(toast, 9, [handler(clicks, 9, "61c2402f-0ed0-5a18-ab69-59f4aa99a368")], mut token) >= 0
+            assert cn.host.win32.call(notifier, 6, [toast]) >= 0
+            assert cn.host.win32.call(notifier, 7, [toast]) >= 0
+            assert clicks.next(10_000) == .Some(9)
+            for object in [quiet, toast, notifier] { cn.host.win32.release(object) }
+        }
+    }
+}

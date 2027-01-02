@@ -56,6 +56,8 @@ pub struct State {
     pub call: Option<Call> = .None
     /// The consents given that only this application keeps.
     agreed: Vec<str> = []
+    /// The last message of each thread at the last list; `.None` before the first.
+    heard: Option<Vec<(str, str)>> = .None
     /// The number of the list read in flight, or 0.
     listing: u64 = 0
     list_again: bool = false
@@ -77,6 +79,8 @@ pub enum Msg {
     Filter { needs_only: bool }
     Search { text: str }
     Open { id: str }
+    /// A click on a thread's notification.
+    Reveal { thread: str }
     Back
     Reload
     Conversation
@@ -140,6 +144,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Filter { needs_only } => s.needs_only = needs_only
         .Search { text } => s.query = text
         .Open { id } => show(mut s, id, mut fx)
+        .Reveal { thread } => {
+            if !s.open { open(mut s, mut fx) }
+            show(mut s, thread, mut fx)
+        }
         .Back => {
             s.view = ""
             s.reading = 0
@@ -165,6 +173,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Listed { read, threads } => {
             if read != s.listing { return }
             listed(mut s, move threads)
+            alert(mut s, cx, mut fx)
             if s.list_again { list(mut s, mut fx) }
         }
         .ListFailed { read } => {
@@ -356,6 +365,23 @@ priv fn listed(mut s: State, move threads: Vec<Thread>) {
     s.loaded = true
     s.list_failed = false
     s.slots.retain { x => x.id == s.view || s.threads.find_index({ t => t.id == x.id }) is .Some(_) }
+}
+
+/// Tells the system of an agent's message which arrived unread, outside the thread being read; not of
+/// what the first list held.
+priv fn alert(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let first = s.heard is .None
+    let heard: Vec<(str, str)> = []
+    for t in s.threads {
+        if t.messages.is_empty() { continue }
+        let last: view Message = t.messages[t.messages.len() - 1]
+        let at = (t.id.clone(), last.id.clone())
+        let known = s.heard is .Some(before) && before.contains(at)
+        heard.push(move at)
+        if first || known || t.unread == 0 || last.from_user || (s.open && s.view == t.id && cx.focused) { continue }
+        fx.act(.Alert { thread: t.id.clone(), title: title_of(t, cx) })
+    }
+    s.heard = .Some(heard)
 }
 
 priv fn summary(t: Thread) -> Thread {

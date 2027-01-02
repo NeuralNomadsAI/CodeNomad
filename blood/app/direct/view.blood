@@ -37,7 +37,7 @@ pub fn trigger(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let n = s.unread()
     let name = t.tr("direct.title").to_owned()
-    cn.theme.icon_button(mut v, t, "open", if n > 0 { "$name, ${t.count("direct.unread", n)}" } else { name.clone() }, .Conversation,
+    cn.theme.icon_button(mut v, t, "open", if n > 0 { "$name, ${t.fill("direct.unread", [("count", "$n")])}" } else { name.clone() }, .Conversation,
         cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0, open: .Some(s.open) }, .Toggle)
     if n > 0 { cn.theme.chip(mut v, t, "unread", "$n", .Accent) }
 }
@@ -167,7 +167,7 @@ priv fn row(t: Thread, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             if t.needs_reply { cn.theme.chip(mut v, cx.theme, "needs", cx.theme.tr("direct.badge.needsReply"), .Warning) }
             if t.unread > 0 {
                 cn.theme.chip(mut v, cx.theme, "unread", "${t.unread}", .Accent)
-                v.describe_label(cx.theme.count("direct.unread", t.unread))
+                v.describe_label(cx.theme.fill("direct.unread", [("count", "${t.unread}")]))
             }
         }
     }
@@ -187,7 +187,7 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         sign(cx, "back", .ArrowLeft, cx.theme.tr("direct.back"), .Back, mut v)
         if other > 0 {
             cn.theme.chip(mut v, cx.theme, "others", "$other", .Accent)
-            v.describe_label(cx.theme.count("direct.unread", other))
+            v.describe_label(cx.theme.fill("direct.unread", [("count", "$other")]))
         }
         let title = v.style(ink(cx, .Button, c.text_primary))
         let agent = v.style(ink(cx, .Small, c.message_assistant_border))

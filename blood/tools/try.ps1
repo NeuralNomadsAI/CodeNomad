@@ -90,6 +90,8 @@ $modelPort = Wait-For 'the trial model' { if ($model.HasExited) { throw (Get-Con
 $env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"permissions":[{"action":"shell","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"}],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{},"trial2":{}}}}}'
 # Disabling it refuses direct pairing too; no tunnel opens without `--remote-control`.
 if (!$Pair) { $env:CODENOMAD_REMOTE_CONTROL = 'disabled' }
+# A hidden desktop does not hide a Windows notification: it pops up on the user's.
+if (!$Visible) { $env:CODENOMAD_QUIET_TOASTS = '1' }
 # A debug build of the server runs Missions only when asked; everything it writes for them stays in this profile.
 $env:CODENOMAD_MISSIONS_ENGINE = 'server'
 

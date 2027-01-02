@@ -276,3 +276,17 @@ test "the title bar opens Direct and shows what is unread" {
     let button = ui.key("window").child("frame").child("bar").child("tools").child("direct").child("unread")
     assert r.shows(button)
 }
+
+test "an agent's message which arrives unread is told to the system once, and not what the first list held" {
+    let r = inbox()
+    assert r.app.toasts.is_empty()
+    let arrived = line(A, "Release notes", 3, true, 6)
+    arrived.messages = [msg("m9", "Ready to ship?")]
+    for _ in 0..2 {
+        send(mut r, .Reload)
+        let read = list_read(mut r)
+        send(mut r, .Listed { read, threads: [arrived.clone()] })
+    }
+    assert r.app.toasts.len() == 1 && r.app.toasts[0].title == "Release notes"
+    assert !r.app.toasts[0].body.contains("ship")
+}

@@ -9,7 +9,7 @@ const TOLD: u64 = 256
 
 /// Where a notice leads.
 @derive(Eq)
-pub struct Spot { pub workspace: str, pub session: Option<str> = .None }
+pub struct Spot { pub workspace: str, pub session: Option<str> = .None, pub thread: str = "" }
 
 @derive(Eq)
 pub struct Cue {
@@ -124,6 +124,10 @@ priv fn tab_of(cx: cn.app.Cx, spot: Spot) -> Option<u64> {
 
 /// Brings the window forward at once, then opens the conversation when it is still there.
 priv fn follow(cx: cn.app.Cx, spot: Option<Spot>, mut fx: cn.app.Fx<Msg, Job>) {
+    if spot is .Some(at) && !at.thread.is_empty() {
+        fx.act(.OpenDirect { thread: at.thread.clone() })
+        return
+    }
     let tab: Option<u64> = if spot is .Some(at) { tab_of(cx, at) } else { .None }
     fx.act(.Reveal { tab: tab ?? 0 })
     if spot is .Some(at) && at.session is .Some(_) && tab is .Some(id) && (cx.open.find_index { t => t.tab == id }) is .Some(i) {

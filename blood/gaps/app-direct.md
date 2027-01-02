@@ -2,7 +2,7 @@
 - A thread opens at its first message: `ui.View.scroll` can neither start at its end nor be given an offset. Drawing the messages through `cn.richtext.Doc` (`follow`) once an area can lay text out would fix it.
 - Message text is plain and not selectable: `cn.richtext` has no Markdown parser yet.
 - The reply field holds one line and takes no files; sent images show as their names. Needs the composer's attachments and multi-line input.
-- No system alerts and no alert taps: `cn.host` has no notification interface for the app yet.
+- A read thread's system alert stays in the notification centre: `cn.host.notifications` does not remove one by name.
 - A sign-in that expired is not reported to the application: `Act` has no request for it.
 - "Open the conversation" finds an open project by its folder or one above it; a worktree elsewhere needs the server's ownership.
 - Question forms with `when` or external fields are answered in the conversation.

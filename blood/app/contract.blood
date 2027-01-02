@@ -275,6 +275,10 @@ pub enum Act {
     // From the areas of the shell only.
     /// A notification of the system; a click on it comes back with `id`.
     Toast { id: u64, title: str, body: str }
+    /// From the `direct` area only: a message waits in a thread.
+    Alert { thread: str, title: str }
+    /// Brings the Direct window forward on a thread.
+    OpenDirect { thread: str }
     /// Brings the window of `tab` forward, or the first one, and shows the tab and `session` there.
     Reveal { tab: u64, session: Option<str> = .None }
     /// The server answered: who it is, `.None` for the same one, and the projects it has open.

@@ -18,12 +18,15 @@ pub struct Now {
     /// Conversations that finished unseen, for the taskbar, and how that reads aloud.
     pub waiting: u32 = 0
     pub label: str = ""
+    /// The bar under the taskbar icon, as `cn.host.window.set_badge` takes it.
+    pub bar: u64 = 0
 }
 
 pub linear struct Keeper {
     wanted: bool = false
     awake: Option<cn.host.desktop.KeepAwake>
     badge: u32 = 0
+    bar: u64 = 0
     /// The window that carries the count.
     on: u64 = 0
     /// When the system last refused the count, as on a desktop without a taskbar.
@@ -41,8 +44,8 @@ pub fn Keeper.tick(mut k: Keeper, window: u64, now: Now) needs { cn.host.window.
     }
     // A refusal takes a millisecond: it is asked again a second later, not at every turn.
     let at = std.perf.now_ns()
-    if (now.waiting == k.badge && (now.waiting == 0 || window == k.on)) || (k.refused > 0 && at - k.refused < 1_000_000_000) { return }
-    if cn.host.window.set_badge(window, now.waiting, now.label) { k.badge = now.waiting; k.on = window; k.refused = 0 } else { k.refused = at }
+    if (now.waiting == k.badge && now.bar == k.bar && (now.waiting == 0 && now.bar == 0 || window == k.on)) || (k.refused > 0 && at - k.refused < 1_000_000_000) { return }
+    if cn.host.window.set_badge(window, now.waiting, now.label, now.bar) { k.badge = now.waiting; k.bar = now.bar; k.on = window; k.refused = 0 } else { k.refused = at }
 }
 
 fn Keeper.wake(mut k: Keeper, move next: Option<cn.host.desktop.KeepAwake>) needs { cn.host.desktop.DesktopSys, std.sys.Process } {

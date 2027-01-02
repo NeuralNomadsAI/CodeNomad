@@ -5,6 +5,7 @@ pub const READY: bool = true
 const HISTORY: u64 = 50
 const BUBBLES: u64 = 3
 const LIFETIME_MS: i64 = 10000
+const HELD_MS: i64 = 3000
 const DAY_MS: u64 = 86_400_000
 
 @derive(Copy, Eq, Show)
@@ -77,6 +78,8 @@ pub struct State {
     confirmed: bool = false
     waiting: Vec<Cue> = []
     reading: Vec<Cue> = []
+    /// The pointer or the keyboard is on a bubble: none leaves.
+    held: bool = false
     told: Vec<str> = []
     /// The system notifications sent, and where a click on each leads.
     sent: Vec<(u64, Option<Spot>)> = []
@@ -85,9 +88,14 @@ pub struct State {
 pub enum Msg {
     /// A plain outcome of something the user did.
     Notice { text: str, category: Category = .Projects, failed: bool = false }
+    /// A message waits in a Direct thread: the system says so, without its text.
+    Direct { thread: str, title: str }
     Post { category: Category, variant: Variant, title: str, body: str, lasts_ms: i64 }
     Gone { id: u64 }
-    Open
+    Expired { id: u64 }
+    Hold { held: bool }
+    /// t: the bell, under which the list opens.
+    Open { at: Option<ui.Id> = .None }
     Close
     Read { id: u64 }
     Delete { id: u64 }
@@ -113,9 +121,21 @@ pub fn unread(s: State) -> u64 { s.history.count { r => !r.read } }
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Notice { text, category, failed } => post(mut s, cx, category, if failed { .Error } else { .Info }, "", text, LIFETIME_MS, .None, false, mut fx)
+        .Direct { thread, title } => if route(cx.prefs, .DirectMessages).system && may_interrupt(cx) {
+            s.next += 1
+            let id = s.next
+            system(mut s, id, .Some(Spot { workspace: "", thread }), title, cx.theme.tr("push.alert.directMessage").to_owned(), mut fx)
+        }
         .Post { category, variant, title, body, lasts_ms } => post(mut s, cx, category, variant, title, body, lasts_ms, .None, false, mut fx)
-        .Gone { id } => s.toasts.retain { r => r.id != id }
-        .Open => fx.popup("history", .Float)
+        .Gone { id } => {
+            s.toasts.retain { r => r.id != id }
+            // A bubble closed under the pointer never says it left.
+            s.held = false
+        }
+        .Expired { id } => if s.held { fx.after(HELD_MS, .Expired { id }) } else { s.toasts.retain { r => r.id != id } }
+        .Hold { held } => s.held = held
+        // Under the bell, a click elsewhere closes it; from the menu of a narrow window it floats.
+        .Open { at } => fx.popup("history", if at is .Some(id) { .At { id } } else { .Float })
         .Close => fx.act(.ClosePopup)
         .Read { id } => { if (s.history.find_index { r => r.id == id }) is .Some(i) { s.history[i].read = true } }
         .Delete { id } => s.history.retain { r => r.id != id }
@@ -150,11 +170,7 @@ priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, 
     s.next += 1
     let id = s.next
     let record = Record { id, variant, title: title.trim().clone(), body: text.clone(), at: cx.now, read: seen, spot: spot.clone() }
-    if to.system && may_interrupt(cx) {
-        if s.sent.len() >= CUES { let _ = s.sent.remove(0) ?? return }
-        s.sent.push((id, spot.clone()))
-        fx.act(.Toast { id, title: if record.title.is_empty() { cn.app.TITLE } else { record.title.clone() }, body: record.body.clone() })
-    }
+    if to.system && may_interrupt(cx) { system(mut s, id, spot, record.title.clone(), record.body.clone(), mut fx) }
     // What failed is always shown and kept, wherever its kind is sent.
     if to.history || variant == .Error {
         s.history.insert(0, record.clone()) catch { std.NotFound { .. } => () }
@@ -163,8 +179,15 @@ priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, 
     if to.screen || variant == .Error {
         s.toasts.push(record)
         while s.toasts.len() > BUBBLES { let _ = s.toasts.remove(0) ?? break }
-        fx.after(lasts_ms, .Gone { id })
+        fx.after(lasts_ms, .Expired { id })
     }
+}
+
+/// A notification of the system, whose click leads to `spot`.
+priv fn system(mut s: State, id: u64, spot: Option<Spot>, title: str, body: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.sent.len() >= CUES { let _ = s.sent.remove(0) ?? return }
+    s.sent.push((id, spot.clone()))
+    fx.act(.Toast { id, title: if title.is_empty() { cn.app.TITLE } else { title.clone() }, body: body.clone() })
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
@@ -214,7 +237,8 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let name = if n == 0 { cx.theme.tr("toastHistory.title").to_owned() } else { "${cx.theme.tr("toastHistory.title")} (${cx.theme.fill("toastHistory.unread", [("count", "$n")])})" }
     let count = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.accent) })
     v.row("bell", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
-        cn.theme.icon_button(mut v, cx.theme, "open", name, .Bell, cn.theme.IconButtonLook {}, .Open)
+        let id = v.scope_id().child("open")
+        cn.theme.icon_button(mut v, cx.theme, "open", name, .Bell, cn.theme.IconButtonLook {}, .Open { at: .Some(id) })
         if n > 0 { v.text("count", "$n", count) }
     }
 }
@@ -255,6 +279,14 @@ pub fn toasts(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                     v.describe_click_label(r.body)
                 }
                 card(cx, mut v, r, "", .Gone { id: r.id })
+                let held = s.held
+                v.on_input { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
+                    match ev.kind {
+                        .Move | .Focus => if held { .Pass } else { .Send(.Hold { held: true }) }
+                        .Leave | .Blur => .Send(.Hold { held: false })
+                        _ => .Pass
+                    }
+                }
             }
         }
     }
@@ -341,5 +373,5 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
 pub fn sample(mut r: cn.app.testing.Rig) {
     r.tell(0, .Notifications { msg: .Notice { text: "Cleaned up 3 empty sessions." } })
     r.tell(0, .Notifications { msg: .Post { category: .Opencode, variant: .Error, title: "OpenCode", body: "The provider refused the request: quota reached.", lasts_ms: 10000 } })
-    r.tell(0, .Notifications { msg: .Open })
+    r.tell(0, .Notifications { msg: .Open { at: .None } })
 }

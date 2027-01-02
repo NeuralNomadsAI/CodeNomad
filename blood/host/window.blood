@@ -221,16 +221,20 @@ pub fn raise_window(window: u64) -> bool needs { WindowSys } {
     WindowOps.bring_forward(window) != 0
 }
 
-/// The count over the taskbar icon, which zero removes; `label` is what a screen reader says.
-pub fn set_badge(window: u64, count: u32, label: str) -> bool needs { WindowSys } {
+/// The count over the taskbar icon, which zero removes; `label` is what a screen reader says. `progress` is the
+/// bar under the icon: 0 none, 1 moving, 8 full and amber.
+pub fn set_badge(window: u64, count: u32, label: str, progress: u64) -> bool needs { WindowSys } {
     if !(std.os.target() is .Windows) || WindowOps.exists(window) == 0 { return false }
     let com = cn.host.win32.Win32.com_start(0, 2) >= 0
     let bar = cn.host.win32.make("56fdf344-fd6d-11d0-958a-006097c9a090", "ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf")
     let done = bar != 0 && {
         let icon = if count > 0 { disc(count) } else { 0 }
         let said = cn.host.win32.hold(cn.host.win32.wide(label).view_of(), 0)
-        // ITaskbarList3: HrInit, then SetOverlayIcon.
-        let set = cn.host.win32.call(bar, 3, []) >= 0 && (count == 0 || icon != 0) && cn.host.win32.call(bar, 18, [window, icon, said]) >= 0
+        // ITaskbarList3: HrInit, SetProgressValue and SetProgressState, then SetOverlayIcon.
+        let started = cn.host.win32.call(bar, 3, []) >= 0
+        // A value ends the moving bar, so it comes before the state.
+        if started && progress == 8 { let _ = cn.host.win32.call(bar, 9, [window, 1, 1]) }
+        let set = started && cn.host.win32.call(bar, 10, [window, progress]) >= 0 && (count == 0 || icon != 0) && cn.host.win32.call(bar, 18, [window, icon, said]) >= 0
         let _ = cn.host.win32.Win32.local_free(said)
         if icon != 0 { let _ = WindowOps.drop_icon(icon) }
         set

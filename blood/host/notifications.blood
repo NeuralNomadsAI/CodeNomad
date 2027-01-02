@@ -71,7 +71,7 @@ pub fn Delivery.for_profile(profile: Option<str>, clicks: Clicks) -> Option<Deli
 const MANAGER: str = "Windows.UI.Notifications.ToastNotificationManager"
 
 /// The object that shows this sender's toasts; 0 when refused. Release it.
-priv fn Delivery.notifier(d: Delivery) -> u64 needs { ToastSys } {
+fn Delivery.notifier(d: Delivery) -> u64 needs { ToastSys } {
     let manager = cn.host.winrt.factory(MANAGER, "50ac103f-d235-4598-bbef-98fe4d1a3ad4")
     if manager == 0 { return 0 }
     defer cn.host.win32.release(manager)
@@ -181,10 +181,16 @@ pub fn forget(identity: str) needs { ToastSys } {
 /// One listener. It is never freed: Windows may still be calling it while the toast is hidden, and 120 bytes per
 /// notification cost less than counting who holds it. Count them if notifications ever come by the million.
 priv fn listener(clicks: Clicks, id: u64) -> u64 needs { ToastSys } {
+    // The handler of a toast's activation.
+    handler(clicks, id, "ab54de2d-97d9-5528-b6ad-105afe156530")
+}
+
+/// A listener of the event whose handler's interface is `event`.
+priv fn handler(clicks: Clicks, id: u64, event: str) -> u64 needs { ToastSys } {
     let at = cn.host.win32.hold([], 120)
     let held = cn.host.win32.words([at + 40, at, clicks.port, id, 0, ToastOps.query().raw(), ToastOps.hold().raw(), ToastOps.drop().raw(), ToastOps.said().raw()])
-    // IUnknown, IAgileObject (any thread may call it), and the handler of a toast's activation.
-    for name in ["00000000-0000-0000-c000-000000000046", "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90", "ab54de2d-97d9-5528-b6ad-105afe156530"] { held.push_bytes(cn.host.win32.guid(name).view_of()) }
+    // IUnknown, IAgileObject (any thread may call it), and the event's.
+    for name in ["00000000-0000-0000-c000-000000000046", "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90", event.clone()] { held.push_bytes(cn.host.win32.guid(name).view_of()) }
     cn.host.win32.Win32.copy_in(at, held.view_of(), held.len())
     at
 }
