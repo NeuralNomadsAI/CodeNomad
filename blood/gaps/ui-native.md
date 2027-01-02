@@ -1,11 +1,10 @@
 # The C of `ui` on Windows, and how to replace it
 
-Our application contains four C files of `pkg/ui/win`, 15,900 lines. Blood can do everything they do. Nothing here needs a change of the compiler or of `std`.
+Our application contains three C files of `pkg/ui/win`, 10,700 lines. Blood can do everything they do, and already draws. Nothing here needs a change of the compiler or of `std`.
 
 | File | Lines | What it does | Called by the system | COM |
 | --- | --- | --- | --- | --- |
 | `shell_win.c` | 6,158 | Windows, messages, keyboard, IME, title bar, displays, DirectComposition | The message procedure, the list of displays | 24 calls |
-| `d3d12_win.c` | 5,110 | Graphics: device, pictures, images, glyph pages on the card, lost card, PNG | Its two threads | 128 calls |
 | `text_win.c` | 2,769 | DirectWrite: fonts, shaping, glyph drawing, glyph pages in memory | 15 methods of two small objects | 93 calls |
 | `uia_win.c` | 1,796 | The accessible tree read by Narrator and by our tests | 60 methods of 8 interfaces, on any thread | None |
 
@@ -29,8 +28,8 @@ Our application contains four C files of `pkg/ui/win`, 15,900 lines. Blood can d
 ## The risk in speed
 
 - **Calls:** none. A thousand calls through `DispCallFunc` take 25 µs, out of the 16 ms of a picture. So `DispCallFunc` everywhere, and programs grant nothing.
-- **Loops over what is drawn:** none for graphics. On 619 frames of a conversation of 2,000 messages, sorting and copying takes 19.1 µs a frame in Blood and 20.3 in C, with the same bytes sent to the card. `for x in xs` copies each item: `let x: view T = xs[i]` is what closes the gap. Text, which looks up every run in its cache, is still to measure.
-- **Opening:** the first picture leaves 109 ms after the start. A `std.hot` table or a first arena made on the way would show there.
+- **Loops over what is drawn:** none for graphics. On 619 frames of a conversation of 2,000 messages, sorting and copying takes 19.1 µs a frame in Blood and 20.3 in C, with the same bytes sent to the card. `for x in xs` copies each item: `let x: view T = xs[i]` is what closes the gap. Whole pictures, in thousands of processor cycles of the drawing thread: 2,560 in Blood and 2,600 in C with 180 boxes, 110 lines and 12 images, 1,400 and 1,320 with 20 boxes. Frames a second can't tell them apart: two copies of the same program differ more. Text, which looks up every run in its cache, is still to measure.
+- **Opening:** none for graphics. On a busy machine the window shows after 187 ms in Blood, and after 187 and 164 ms for two copies of the same program in C. A `std.hot` table or a first arena made on the way would show there.
 
 ## The order
 
@@ -38,7 +37,7 @@ From the top down: the window calls graphics and accessibility, graphics calls t
 
 1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 57 lines of Blood for 115 of C, with opening and frames unchanged. Branches `ui-blood-clipboard` and, for 0.0.30, `030/clipboard-blood`.
 2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step: only 355 of its 6,158 lines do without the state of a window, and most of those are called by the rest.
-
+3. **Graphics**: done, 3,370 lines of Blood for 5,110 of C. Branch `030/graphics-blood`. C enters by one exported function, `blood_ui_gpu`, until the window is in Blood too.
 4. **Text** (`text_win.c`).
 5. **Accessibility** (`uia_win.c`): on no fast path, and on its own once the window is in Blood.
 
@@ -48,6 +47,7 @@ Each step is a branch of the fork, and keeps `ui`'s own tests: the 28 of `win_sh
 
 ## What could stop it
 
+- A `@budget` holds for the whole call, what C calls back included, and a callback can't lift it: under `max_heap_allocs: 0`, the first allocation stops the program. C programs linked with a library of Blood don't show it, `ui`'s tests on a real window do.
 - `@c_fn` callbacks are lost by `blood test` when nothing else reaches them (anomalyco/blood#12100).
 - A new version of Blood can change these C files, and their changes are then carried over by hand. From 0.0.28 to 0.0.30: 19 lines of `shell_win.c`, none of the three others.
 - macOS (`metal_mac.m`, `shell_mac.m`) and Linux keep their C. This page is for Windows.

@@ -6,6 +6,6 @@ Package {
     deps: [
         Dep { name: "cn.richtext", allow_ffi: true }
         Dep { name: "mermaid", source: .Blood }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_gpu", "blood_ui_job", "blood_ui_live_relayout_cb", "ui_drag_enter", "ui_drag_leave", "ui_drag_over", "ui_drop", "ui_drop_query", "ui_drop_release", "ui_drop_retain"] }
     ]
 }
