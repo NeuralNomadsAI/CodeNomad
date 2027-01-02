@@ -10,6 +10,8 @@ pub struct Layout {
     loaded: bool = false
     /// The section whose tip is open.
     tip: str = ""
+    /// The section held by its grip, where the pointer is, and whether the order changed.
+    held: Option<(str, f32, bool)> = .None
 }
 
 pub enum LayoutMsg {
@@ -17,6 +19,11 @@ pub enum LayoutMsg {
     Toggle { id: str }
     Move { id: str, down: bool }
     Reset
+    /// The grip of id is held, the pointer at y.
+    Hold { id: str, y: f32 }
+    /// The held section takes the place of id.
+    Over { id: str }
+    Drop
     Loaded { order: Vec<str>, hidden: Vec<str> }
 }
 
@@ -51,6 +58,7 @@ fn tip_key(id: str) -> Option<str> {
         "goal" => .Some("instanceShell.rightPanel.sections.goal.tooltip")
         "automations" => .Some("instanceShell.rightPanel.sections.automations.tooltip")
         "tokens" => .Some("instanceShell.rightPanel.sections.tokens.tooltip")
+        "permissions" => .Some("permissions.info.label")
         "provider-usage" => .Some("providerUsage.tooltip")
         "background-processes" => .Some("instanceShell.rightPanel.sections.backgroundProcesses.tooltip")
         "jobs" => .Some("jobStatus.tooltip")
@@ -58,7 +66,6 @@ fn tip_key(id: str) -> Option<str> {
         "plugins" => .Some("instanceShell.rightPanel.sections.plugins.tooltip")
         _ => .None
     }
-        "permissions" => .Some("permissions.info.label")
 }
 
 /// The saved order first, then what it doesn't name.
@@ -82,6 +89,34 @@ fn Layout.moved(l: Layout, id: str, down: bool) -> Option<Vec<str>> {
     order[i] = other
     for id in l.order { if !order.contains(id) { order.push(id.clone()) } }
     .Some(order)
+}
+
+/// The order with id where t is.
+fn Layout.placed(l: Layout, id: str, at: str) -> Option<Vec<str>> {
+    let order = l.ordered()
+    let to = order.find_index({ x => x == at })?
+    let from = order.find_index({ x => x == id })?
+    let _ = order.remove(from) ?? return .None
+    order.insert(to, id.clone()) catch { std.NotFound { .. } => return .None }
+    for other in l.order { if !order.contains(other) { order.push(other.clone()) } }
+    .Some(order)
+}
+
+/// The section whose half the held one has passed, with the list of sections at list.
+fn Layout.passed(l: Layout, list: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> Option<str> {
+    let .Some(held) = l.held else { return .None }
+    let order = l.ordered()
+    let from = order.find_index({ x => x == held.0 })?
+    let found: Option<str> = .None
+    for i in 0..order.len() {
+        if i == from || !l.shows(order[i]) { continue }
+        let .Some(r) = rect(list.child(order[i].clone())) else { continue }
+        if r.h <= 0.0 { continue }
+        let mid = r.y + r.h / 2.0
+        if i > from && held.1 > mid { found = .Some(order[i].clone()) }
+        if i < from && held.1 < mid && found is .None { found = .Some(order[i].clone()) }
+    }
+    found
 }
 
 fn Layout.shows(l: Layout, id: str) -> bool { !l.hidden.contains(id) }
@@ -109,6 +144,23 @@ fn layout_update(mut l: Layout, move msg: LayoutMsg, mut fx: cn.app.Fx<Msg, Job>
         .Reset => {
             l.order.clear()
             l.hidden.clear()
+        }
+        .Hold { id, y } => {
+            let moved = if l.held is .Some(h) { h.2 } else { false }
+            l.held = .Some((id, y, moved))
+            return
+        }
+        .Over { id } => {
+            let .Some(h) = l.held else { return }
+            let order = l.placed(h.0, id) ?? return
+            l.order = order
+            l.held = .Some((h.0.clone(), h.1, true))
+            return
+        }
+        .Drop => {
+            let changed = if l.held is .Some(h) { h.2 } else { false }
+            l.held = .None
+            if !changed { return }
         }
     }
     fx.run(.Layout { job: .Save { order: l.order.clone(), hidden: l.hidden.clone() } })

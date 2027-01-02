@@ -29,6 +29,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right")
     let seen = a.tabs[i].status.in_view(side.child("status"), { id => scene.rect_of(id) })
     if !seen.is_empty() { out.push(.In { tab, msg: .Status { msg: .InView { ids: seen } } }) }
+    if a.tabs[i].status.passed(side.child("status"), { id => scene.rect_of(id) }) is .Some(id) { out.push(.In { tab, msg: .Status { msg: .Layout { msg: .Over { id } } } }) }
     if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
         if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
     }

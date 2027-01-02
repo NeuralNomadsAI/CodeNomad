@@ -214,6 +214,9 @@ priv fn record(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
 }
 
 /// Forgets everything about the conversation shown before.
+/// Where the section held by its grip now belongs.
+pub fn State.passed(s: State, root: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> Option<str> { s.layout.passed(root.child("sections"), rect) }
+
 priv fn retarget(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.number += 1
     s.read = []
@@ -390,6 +393,15 @@ priv fn totals_line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label_key: str
     }
 }
 
+            v.col("grip", ui.Box { w: .Fixed(16.0), align: .Center }) { mut v =>
+                // A click on the grip folds nothing.
+                v.on_click(.Layout { msg: .Drop })
+                v.describe_click_label(cx.theme.tr("instanceShell.rightPanel.customize.dragToReorder"))
+                v.on_drag { e =>
+                    if e.kind == .End || e.kind == .Cancel { .Some(.Layout { msg: .Drop }) } else { .Some(.Layout { msg: .Hold { id: id.clone(), y: e.y } }) }
+                }
+                cn.theme.icon(mut v, "dots", .GripVertical, 12.0, c.text_muted, cn.theme.IconLook {})
+            }
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_muted), pad: ui.Insets.all(12.0) })
     if cx.link is .Failed { why } { v.text("link", why, muted) }
