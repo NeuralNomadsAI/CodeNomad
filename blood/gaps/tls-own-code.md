@@ -25,6 +25,8 @@ Blood's `crypto.awslc` is no help here: it is AWS-LC again, now with RSA, P-256 
 
 4 and 5, then `cn.tls` on Blood's code, while 6 and 7 are built beside it; 2, 3, 9 and 10 are compared on the way. Row 11 runs on every piece.
 
+Row 6 is not checked for timing leaks: neither its signing nor its prime-making code (`pkg/tls/rsa_prime.blood`) has been through `tools/ctgrind` or `tools/binsec`.
+
 ## TLS 1.2
 
 There is no row 8. Not built: Pascal pairs his own devices only. Without it we no longer reach, or are no longer reached by, what speaks nothing newer:
