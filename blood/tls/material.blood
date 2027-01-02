@@ -153,6 +153,10 @@ priv fn saved(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error }
     }
 }
 
+priv fn removed(path: str) needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { path, kind } => fail .Io(std.sys.IoError { path, kind }) }
+}
+
 /// Empty when absent or no text.
 priv fn text(bytes: Option<Vec<u8>>) -> str { std.text.from_utf8(bytes ?? []) ?? "" }
 
@@ -254,16 +258,10 @@ pub fn material(s: Settings) -> Material needs { Native, std.sys.Clock, std.sys.
     let (key, _) = kept_key(std.path.join(s.dir, "server-key.pem"), mut warnings)?
     let server_key = key_id(key)
    let certificate = text(saved(leaf_path)?)
-    let ca = std.sys.Fs.read_text(ca_path) ?? ""
+    let ca = text(saved(ca_path)?)
     // Nothing is written while the leaf and its authority are good: the folder may be read-only.
     let renew = new_authority || !fresh(ca, 0, []) || !fresh(certificate, MARGIN_DAYS, names)
         || key_in(certificate) != server_key
-
-    // The authority outlives what it signs, and is the one of the saved key.
-    if renew && (!fresh(ca, LEAF_DAYS, []) || key_in(ca) != key_id(ca_key)) {
-        ca = authority(ca_key, ca)?
-        write_private(ca_path, ca)?
-    }
 
     let first = text(saved(first_path)?)
     if key_in(first) != server_key { first = "" }
@@ -271,7 +269,14 @@ pub fn material(s: Settings) -> Material needs { Native, std.sys.Clock, std.sys.
         // Applications older than key recognition know the first leaf only: kept before it goes.
         if first == "" && key_in(certificate) == server_key {
             write_private(first_path, certificate)?
-            first = certificate
+            first = certificate.clone()
+        }
+        // The authority outlives what it signs, and is the one of the saved key.
+        if !fresh(ca, LEAF_DAYS, []) || key_in(ca) != key_id(ca_key) {
+            ca = authority(ca_key, ca)?
+            // A start cut here must leave no leaf of the former authority beside the new one.
+            if certificate != "" { removed(leaf_path)? }
+            write_private(ca_path, ca)?
         }
         let cn = if s.name == "127.0.0.1" || s.ip == "0.0.0.0" || s.ip == "::" { "localhost" } else { s.name.clone() }
         certificate = issue(key, ca, ca_key, cn, false, names, now() - 60, now() + LEAF_DAYS * DAY)?

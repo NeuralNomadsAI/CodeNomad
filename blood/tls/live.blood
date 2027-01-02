@@ -38,14 +38,14 @@ pub shareable service Endpoint {
     /// protocol, as every browser does, is shown `m.chain`; a paired application offers none and is
     /// shown `m.paired`.
     fn serve(m: Material) -> tls.Server fails { Error }
-    /// The pinned server's public key once a connection has shown it the pinned leaf: store it beside
-    /// the pin, and give both to `Pin.new` the next time.
+    /// The public key of the layer's own pinned server once a connection has shown it the pinned leaf:
+    /// store it beside the pin, and give both to `Pin.new` the next time.
     fn learned_key() -> Option<str>
     /// A session that trusts `trust` alone, whatever the layer's own pin, for a program that reaches
     /// several servers through one layer. Offers `http/1.1`, except to a pinned server, which shows its
     /// paired certificate only to who offers nothing.
     fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error }
-    /// The public key of the pinned server this connection reached: `learned_key` of one connection.
+    /// The public key of the pinned server this connection reached, `open_to`'s included.
     fn key_of(c: tls.Conn) -> Option<str>
 }
 
@@ -54,8 +54,12 @@ pub enum Trust { Pinned { pin: Pin }, Roots { store: tls.TrustStore }, Unchecked
 
 priv fn refused() -> tls.Error { .Protocol { rule: .IllegalParameter, at: .ClientHello } }
 
-/// The keys pinned servers showed beside their pinned leaf: the last, and that of each open connection.
-priv struct Seen { priv last: Option<str> = .None, priv keys: Vec<(u32, u32, str)> = [] }
+/// An open connection to a pinned server. `own`: to the layer's pin, not one given to `open_to`. `key` is
+/// empty until the server has shown the pinned leaf or key.
+priv struct Reached { priv slot: u32, priv gen: u32, priv own: bool, priv key: str }
+
+/// `last`: the key the layer's own pinned server showed.
+priv struct Seen { priv last: Option<str> = .None, priv open: Vec<Reached> = [] }
 
 priv fn id_of(hex: str) -> Option<[u8; 32]> {
     let .Ok(bytes) = try std.enc.hex_decode_vec(hex) else { return .None }
@@ -87,15 +91,26 @@ priv fn connect_trusting(store: tls.UnauditedStore, name: tls.ServerName, move t
 priv fn connect_through(store: tls.UnauditedStore, pin: Option<Pin>, seen: std.sync.Mutex<Seen>, name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>, alpn: [str], now: std.time.Timestamp) -> tls.Conn needs { std.sys.Random } fails { tls.Error } {
     let .Some(p) = pin else { return connect(store, name, roots, alpn, now)? }
     let last = std.sync.Mutex.with<Seen, Option<str>>(seen) { mut s => s.last.clone() }
-    connect_trusting(store, name, pinned(p.leaf, last ?? p.key)?, alpn, now)?
+    let c = connect_trusting(store, name, pinned(p.leaf, last ?? p.key)?, alpn, now)?
+    note(store, seen, c, true)
+    c
 }
 
-priv fn connect_to(store: tls.UnauditedStore, name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn needs { std.sys.Random } fails { tls.Error } {
+priv fn connect_to(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn needs { std.sys.Random } fails { tls.Error } {
     match trust {
-        .Pinned { pin } => connect_trusting(store, name, pinned(pin.leaf, pin.key)?, [], now)?
+        .Pinned { pin } => {
+            let c = connect_trusting(store, name, pinned(pin.leaf, pin.key)?, [], now)?
+            note(store, seen, c, false)
+            c
+        }
         .Roots { store: roots } => connect_trusting(store, name, roots.clone(), ["http/1.1"], now)?
         .Unchecked => connect_trusting(store, name, tls.TrustStore.unchecked(), ["http/1.1"], now)?
     }
+}
+
+priv fn note(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, c: tls.Conn, own: bool) {
+    let .Some((slot, gen)) = c.parts(tls.unaudited_store_issuer(store)) else { return }
+    std.sync.Mutex.with<Seen, ()>(seen) { mut s => s.open.push(Reached { slot, gen, own, key: "" }) }
 }
 
 priv fn advance(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } {
@@ -103,8 +118,11 @@ priv fn advance(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, c: tls.Co
     if step is .Established { peer } && peer.pinned_key is .Some(key) && c.parts(tls.unaudited_store_issuer(store)) is .Some((slot, gen)) {
         let found = std.enc.hex_str(key)
         std.sync.Mutex.with<Seen, ()>(seen) { mut s =>
-            s.last = .Some(found.clone())
-            s.keys.push((slot, gen, found))
+            for i in 0..s.open.len() {
+                if s.open[i].slot != slot || s.open[i].gen != gen { continue }
+                if s.open[i].own { s.last = .Some(found.clone()) }
+                s.open[i].key = found.clone()
+            }
         }
     }
     step
@@ -113,14 +131,14 @@ priv fn advance(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, c: tls.Co
 priv fn key_seen(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, c: tls.Conn) -> Option<str> {
     let .Some((slot, gen)) = c.parts(tls.unaudited_store_issuer(store)) else { return .None }
     std.sync.Mutex.with<Seen, Option<str>>(seen) { mut s =>
-        for k in s.keys { if k.0 == slot && k.1 == gen { return .Some(k.2.clone()) } }
+        for r in s.open { if r.slot == slot && r.gen == gen && r.key != "" { return .Some(r.key.clone()) } }
         .None
     }
 }
 
 priv fn forget(store: tls.UnauditedStore, seen: std.sync.Mutex<Seen>, c: tls.Conn) {
     let .Some((slot, gen)) = c.parts(tls.unaudited_store_issuer(store)) else { return }
-    std.sync.Mutex.with<Seen, ()>(seen) { mut s => s.keys.retain { k => k.0 != slot || k.1 != gen } }
+    std.sync.Mutex.with<Seen, ()>(seen) { mut s => s.open.retain { r => r.slot != slot || r.gen != gen } }
 }
 
 /// The PEM blocks of `text` whose first line ends as `begins`, without what `openssl` writes around them.
@@ -148,7 +166,7 @@ priv fn blocks(text: str, begins: str) -> Vec<str> {
 priv fn private_key(pem: str) -> Option<tls.ServerKey> {
     let found = blocks(pem, "PRIVATE KEY")
     if found.is_empty() { return .None }
-    let .Ok(key) = try tls.ServerKey.from_pem(std.bytes.of_str(found[0])) else { return .None }
+    let .Ok(key) = try tls.ServerKey.from_kept_pem(std.bytes.of_str(found[0])) else { return .None }
     .Some(move key)
 }
 
@@ -186,7 +204,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { std.sys.Random } {
 
     fn serve(m: Material) -> tls.Server fails { Error } { listen(store, m)? }
     fn learned_key() -> Option<str> { std.sync.Mutex.with<Seen, Option<str>>(seen) { mut s => s.last.clone() } }
-    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { connect_to(store, name, trust, now)? }
+    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { connect_to(store, seen, name, trust, now)? }
     fn key_of(c: tls.Conn) -> Option<str> { key_seen(store, seen, c) }
 
     fn open_client(
@@ -222,7 +240,7 @@ pub layer Open: tls.Tls, Endpoint needs { std.sys.Random } {
 
     fn serve(m: Material) -> tls.Server fails { Error } { listen(store, m)? }
     fn learned_key() -> Option<str> { std.sync.Mutex.with<Seen, Option<str>>(seen) { mut s => s.last.clone() } }
-    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { connect_to(store, name, trust, now)? }
+    fn open_to(name: tls.ServerName, trust: Trust, now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { connect_to(store, seen, name, trust, now)? }
     fn key_of(c: tls.Conn) -> Option<str> { key_seen(store, seen, c) }
 
     fn open_client(

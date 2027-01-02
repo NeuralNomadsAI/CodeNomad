@@ -257,6 +257,52 @@ test "the pinned leaf corrects a wrong recalled key" {
     }
 }
 
+test "the key one pinned server showed is never another's" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("cn-tls-two-pins")?
+        defer temp.close_quiet()
+        let other = std.r#test.TempDir.with_prefix("cn-tls-second")?
+        defer other.close_quiet()
+        with_keys(temp.path(), CA_KEY, SERVER_KEY)?
+        with_keys(other.path(), OTHER_CA_KEY, OTHER_SERVER_KEY)?
+        let ours = material(settings(temp.path(), ""))?
+        let theirs = material(settings(other.path(), ""))?
+        let name = tls.ServerName.parse("localhost")?
+        let none = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.new())
+        defer std.sync.Shared.release<tls.TrustStore>(move none)
+        provide { Live(.Some(pin_of(ours.chain)?)) } {
+            let server = Endpoint.serve(theirs)?
+            defer tls.Tls.close_server(move server)
+            let up: Vec<u8> = []
+            let down: Vec<u8> = []
+            let there = tls.Tls.accept(server, [0; 32])?
+            defer tls.Tls.close(move there)
+            let here = Endpoint.open_to(name, .Pinned { pin: pin_of(theirs.chain)? }, std.sys.Clock.wall())?
+            defer tls.Tls.close(move here)
+            for _ in 0..3 {
+                if !tls.Tls.is_alive(here) { let _ = tls.Tls.step(here, mut down, mut up)? }
+                if !tls.Tls.is_alive(there) { let _ = tls.Tls.step(there, mut up, mut down)? }
+            }
+            assert Endpoint.key_of(here) == .Some(read_leaf(theirs.chain)?.key) && Endpoint.learned_key() is .None
+
+            // The layer's own pin still refuses that server.
+            up.clear()
+            down.clear()
+            let again = tls.Tls.accept(server, [0; 32])?
+            defer tls.Tls.close(move again)
+            let wrong = tls.Tls.open_client(name, none, [], [], [], [0; 32], std.sys.Clock.wall())?
+            defer tls.Tls.close(move wrong)
+            let refused = try {
+                for _ in 0..3 {
+                    let _ = tls.Tls.step(wrong, mut down, mut up)?
+                    if !tls.Tls.is_alive(again) { let _ = tls.Tls.step(again, mut up, mut down)? }
+                }
+                false
+            } catch { tls.Error.Cert { fault: .UnknownIssuer, .. } => true, _ => false }
+            assert refused
+        }
+    }
+}
 // Makes RSA keys, in seconds each for a development build.
 @timeout(ms: 180_000)
 test "unusable keys are replaced and a read error is not" {
@@ -311,6 +357,46 @@ test "keys restored from elsewhere do not stop the server" {
     }
 }
 
+// Makes an RSA key, in seconds for a development build.
+@timeout(ms: 180_000)
+test "a start cut short never leaves a leaf beside another authority" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("cn-tls-cut")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
+        let _ = material(settings(dir, ""))?
+        std.sys.Fs.remove(std.path.join(dir, "ca-key.pem"))?
+        // The new authority is saved, then no certificate can be made for this name.
+        assert (try material(settings(dir, "é"))) is .Err(Error.Invalid(_))
+        let started = material(settings(dir, ""))?
+        assert meet(started, .None, file(dir, "ca-cert.pem")?, "localhost", ["http/1.1"])?.peer.chain_len == 1
+    }
+}
+
+/// Takes the right to read `path` from everybody; its folder still lets it be replaced.
+priv fn unreadable(path: str) -> bool needs { Native } {
+    if !(std.os.target() is .Windows) { return Native.chmod(c_text(path) ?? [], 0) == 0 }
+    let rights: u64 = 0
+    if Native.rights_in(std.sys.utf8_to_utf16_nul("D:P(A;;SD;;;OW)"), 1, mut rights, 0) == 0 { return false }
+    let done = Native.set_rights(std.sys.utf8_to_utf16_nul(path), 0x8000_0004, rights)
+    let _ = Native.local_free(rights)
+    done != 0
+}
+
+test "an authority that cannot be read is not replaced" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("cn-tls-unread")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
+        let _ = material(settings(dir, ""))?
+        let leaf = file(dir, "server-cert.pem")?
+        assert unreadable(std.path.join(dir, "ca-cert.pem"))
+        assert (try material(settings(dir, ""))) is .Err(Error.Io { .. })
+        assert file(dir, "server-cert.pem")? == leaf
+    }
+}
 test "a leaf still good is left alone, and an expired authority keeps its key and name" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-authority")?
