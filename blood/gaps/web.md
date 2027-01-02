@@ -4,7 +4,7 @@ A phone or a browser that opens the pairing link gets the Rust application (Rune
 
 ## Verdict
 
-Reachable with a Web host of our own in the fork (`ui.web`, branch `030/web-host`): the application's screens draw in the browser as in the Windows window, and on an emulated iPhone and Android phone they scroll and take typing. A way to the server is missing. Do not promise the Web before a real phone has tried it.
+Reachable with a Web host of our own in the fork (`ui.web`, branch `030/web-host`): the application's screens draw in the browser as in the Windows window, and on an emulated iPhone and Android phone they scroll and take typing. A first path to the server works on a desktop browser, through the Blood server's pairing link; most jobs are not run. Do not promise the Web before a real phone has tried it.
 
 ## What works
 
@@ -13,25 +13,37 @@ Reachable with a Web host of our own in the fork (`ui.web`, branch `030/web-host
 - On an emulated iPhone (WebKit) and Android phone (Chromium): a finger scrolls with its glide, a hold is the right button, the composer takes the phone's keyboard with composition.
 - Ready in about 1 s from localhost.
 
-## Does not compile
+## Link
 
-The whole application (`cn.app.main.open`) type-checks for wasm32 and fails at link, on:
+The application behind one export links for wasm32 with `--allow-undefined`, leaving 55 imports for the page to supply:
 
-- Blood: a function whose address is taken with `@c_symbol` is declared as data, and `wasm-ld` refuses the type mismatch (`ui`'s relayout callback).
-- Symbols nothing defines in a browser (counted over all linked objects, so some may be dead code; counted with AWS-LC still linked, so to be counted again):
-
-| Symbols | What |
+| Imports | What |
 |---|---|
-| 40 | `ui`'s native host |
-| 32 | `cn.host`: window, second launch, notifications, sound, clipboard |
-| 29 | C library: files, sockets, DNS |
-| 26 | Web view |
-| 7 | QuickJS bridge, clock, window handle |
+| 35 | C library: files, sockets, DNS, entropy |
+| 13 | `ui`'s native host |
+| 3 | QuickJS bridge |
+| 3 | Collation |
+| 1 | Clock |
+
+Three things stand in the way:
+
+- Blood (anomalyco/blood#3023): a function whose address is taken with `@c_symbol` is declared as data and `wasm-ld` refuses the mismatch: `cn_ws_resolve` (`ws/net.blood`) and `ui`'s relayout callback, reached by the desktop's window loop. A Web entry calls neither.
+- A foreign function limited to `@target(os: "linux"/"macos")` and reachable from the entry is refused (`geteuid`, second launch). A Web entry does not reach the desktop's `open`.
+- Only a program root provides layers: the wiring belongs in the exported function.
+
+## The first path
+
+A Web package (`cn.web`: the application, a loop on the browser's one thread, a `cn.client.Api` over synchronous requests, events from `EventSource`) runs the Blood application against the server that serves it: sessions listed, one opened, a message sent to the trial model, its answer streamed and stopped. Tried on the Rust server and on the Blood server through its pairing link, both with `--ui-dir`, on a desktop Chromium. The pairing page is the one of the built Rust interface (`remote-pair.html`).
+
+- Blood cannot suspend on wasm32, so a request is synchronous and the screen waits for it. JSPI (Chrome 137, Firefox 153, Safari 27) would not.
+- Only the jobs of that path run. A lasting job cannot: it would never give the thread back.
+- `cn.app.speech.Calls.Host` in an exported function is refused (`worker_violation`, without naming the service): voice is a silent layer there. Probe such refusals with one export for each candidate in one build.
+- `ui.web` drops a wake asked while it draws: the page defers it.
 
 ## Missing in Blood's Web host (`pkg/ui/web`)
 
 - No pinch. A hardware keyboard's shortcuts are not checked.
-- No fetch, event stream, storage or clipboard command.
+- No fetch, event stream, storage or clipboard command: a page answers its own imports (`uiWebEnv`).
 - No `ui.app.run`: no files, notifications.
 - Images and icon meshes are not drawn. Static text cannot be selected. Only controls reach screen readers.
 - The page, not `ui.web`, follows `visualViewport` and the safe areas around the phone's keyboard. Older browsers without `roundRect` are likely to fail to draw.
@@ -39,8 +51,9 @@ The whole application (`cn.app.main.open`) type-checks for wasm32 and fails at l
 
 ## Missing in our code
 
-- The application's loop. Blood's wasm has one thread; `app/bus.blood` runs 8 workers and blocks on channels, and `cn.client` opens sockets. The Web needs its own bus and HTTP and event-stream adapter (fetch, `EventSource`, same origin, the device cookie).
-- A Web entry beside `layer Desk`, serving the files.
+- `cn.web` (`blood/web/`) is on branch `web-entry`, not in the workspace: its lock needs `ui.web`.
+- The other areas' jobs, lasting jobs, storage, clipboard, files.
+- A bundle of the build as the server takes one: pairing page, compressed files, manifest.
 
 ## Blood on wasm32
 
@@ -68,18 +81,16 @@ What a browser lacks, by size (lines of the `cn.app` files that use it, out of 7
 | First load, Brotli | Bytes |
 |---|---|
 | Rust 2.2.0, whole application | 17.8 MB (wasm 17.2 MB) |
-| Blood, first screen only, `--dev` | 6.9 MB (25 MB raw) |
-| Blood, a button, a field and a list, `--dev` | 0.71 MB (2.0 MB raw) |
+| Blood, `cn.web` on the application, `--release` | 4.5 MB (wasm 4.4 MB, 19.3 MB raw) |
 
-The Blood figures are not a comparison yet: `--dev`, and no server work, transcript or settings in them.
+Not a like-for-like comparison: the Blood build lacks images, fonts, diagrams, highlighting and most jobs.
 
 ## Order
 
 2. Scrolling, long press and typing on a real iPhone and Android phone.
-3. The server: fetch and event stream behind `cn.client.Api`, a single-threaded bus, pairing.
-4. The rest by use: clipboard, images, attachments, keyboard and safe areas, notifications, audio.
-5. Accessibility and selection of the transcript.
+3. The rest by use: clipboard, images, attachments, keyboard and safe areas, notifications, audio.
+4. Accessibility and selection of the transcript.
 
 ## Reproduce
 
-Scripts in `R:\cn-blood\web-proof`: `build-app.ps1` (the application, in a scratch copy of `blood/` without its native sources and archives), `talk-shot.mjs` (the 200-message conversation, desktop and phone sizes), `probe.mjs` (the wheel), `phone\proof.mjs` and `phone\longpress.mjs` (fingers and typing, served by `phone\serve.mjs <host> <port>`). The undefined symbols are in `ld\undefined.txt`.
+Scripts in `R:\cn-blood\web-proof`: `build-app.ps1` (the application, in a scratch copy of `blood/` without its native sources and archives), `talk-shot.mjs` (the 200-message conversation, desktop and phone sizes), `probe.mjs` (the wheel), `phone\proof.mjs` and `phone\longpress.mjs` (fingers and typing, served by `phone\serve.mjs <host> <port>`). `build-web.ps1` and `web-try.ps1` (`cn.web` on a real server with the trial model). The imports are in `ld\imports.txt`.
