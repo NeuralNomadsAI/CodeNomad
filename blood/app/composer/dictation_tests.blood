@@ -170,6 +170,20 @@ test "the first shortcut of all finds out whether it can dictate, then records" 
     }
 }
 
+test "a shortcut let go too fast to be heard still answers the next time" {
+    provide { ui.WindowHost } {
+        let r = listening()
+        r.app.cx.now = 10_000
+        ear(mut r, .Shortcut)
+        r.app.cx.now += 500
+        ear(mut r, .Shortcut)
+        assert ears(mut r) == ["listen"]
+        r.app.cx.now += 5000
+        ear(mut r, .Shortcut)
+        assert ears(mut r) == ["end"]
+    }
+}
+
 priv fn middle(r: cn.app.testing.Rig, id: ui.Id) -> (f32, f32) {
     let at = r.scene.rect_of(id) ?? ui.Rect.zero()
     (at.x + at.w / 2.0, at.y + at.h / 2.0)

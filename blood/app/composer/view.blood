@@ -82,7 +82,8 @@ priv fn field(s: State, shell: bool, escape: bool, cx: cn.app.Cx, mut v: ui.View
     let look = cn.theme.AreaLook { role: .Body, min_h: MIN_H + 2.0, max_h: most + 2.0, warning: shell, edges: !listing }
     cn.theme.text_area(mut v, t, "input", t.tr("rune.prompt"), t.tr(if shell { "promptInput.placeholder.shell" } else { "promptInput.placeholder.default" }), s.field, look, { move change => .Typing { change } })
     if s.ear.keyed {
-        v.on_input_masked(ui.InputMask.of(.KeyUp).with(.Blur)) { (move _ev: ui.InputEvent) -> ui.Reply<Msg> => .Send(.Ear { msg: .Released }) }
+        // Linux tells of Ctrl, Shift and Alt only.
+        v.on_input_masked(ui.InputMask.of(.KeyUp).with(.Mods).with(.Blur)) { (move _ev: ui.InputEvent) -> ui.Reply<Msg> => .Send(.Ear { msg: .Released }) }
     }
     if listing {
         for key in [ui.KeyIn.Up, .Down, .Enter, .Tab, .Escape] { v.on_key(key, ui.Mods {}, .List { key }) }

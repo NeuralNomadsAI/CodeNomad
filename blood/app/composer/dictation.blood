@@ -22,6 +22,8 @@ pub struct Ear {
     long: bool = false
     /// The shortcut is down.
     keyed: bool = false
+    /// When it last said so.
+    keyed_at: u64 = 0
     /// The shortcut waits to know whether anything can be dictated.
     asked: bool = false
     /// Why nothing can be dictated, as a message key; empty when it can, `.None` until it is known.
@@ -122,8 +124,10 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
         } else if s.ear.busy() { s.pressed(cx, p, mut fx) }
         .Long { id } => if id == s.ear.id { s.ear.long = true }
         .Shortcut => {
-            // The key repeats while it is down.
-            if s.ear.keyed { return }
+            // The key repeats while it is down. Quiet for longer, it was let go before the window could hear it.
+            let repeats = s.ear.keyed && cx.now < s.ear.keyed_at + cn.app.agent.HELD_MS.to_u64()
+            s.ear.keyed_at = cx.now
+            if repeats { return }
             s.ear.keyed = true
             let begins = !s.ear.busy()
             if begins && !dictates(cx) { fx.act(voice_mode("dictation")) }
