@@ -5,19 +5,7 @@ namespace cn.app.timeline
 pub const KEPT: u64 = 512
 
 /// At most `limit` characters of `text`, trimmed, with `.` when cut.
-pub fn cut(text: view str, limit: u64) -> str {
-    let out = ""
-    let n: u64 = 0
-    for ch in text.trim().chars() {
-        if n == limit {
-            out.push(".")
-            break
-        }
-        n += 1
-        out.push_char(ch)
-    }
-    out
-}
+pub fn cut(text: view str, limit: u64) -> str { cn.theme.clipped(text.trim(), limit) }
 
 /// Runs of white space as one space.
 fn one_line(text: str) -> str {

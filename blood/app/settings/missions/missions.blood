@@ -142,20 +142,6 @@ pub struct Row {
     pub find: str = ""
 }
 
-priv fn clipped(text: str, n: u64) -> str {
-    let out = ""
-    let k: u64 = 0
-    for ch in text.chars() {
-        if k == n {
-            out.push("\u{2026}")
-            break
-        }
-        out.push_char(ch)
-        k += 1
-    }
-    out
-}
-
 /// The catalogue's name of a model, else its reference.
 pub fn State.model_name(s: State, m: cn.client.settings.missions.ModelId) -> str {
     let found: Option<str> = if s.catalog is .Some(c) { c.all_model_names.lookup((m.provider_id.clone(), m.id.clone())) } else { .None }
@@ -211,7 +197,7 @@ pub fn State.rows(s: State, t: cn.theme.Theme, role: str, field: Field) -> Vec<R
             out.push(Row { choice: with_agent(own, .Default), name: t.tr("agentSelector.none").to_owned(), chosen: own.agent is .Default || (!scenario && own.agent is .Inherit) })
             if s.catalog is .Some(c) {
                 for a in cn.client.settings.missions.legal_profile_agents(c.agents.view_of(), role == "coordinator", .Native) {
-                    let about = clipped(a.description, 50)
+                    let about = cn.theme.clipped(a.description, 50)
                     if a.mode == "subagent" {
                         let badge = t.tr("agentSelector.badge.subagent").to_owned()
                         about = if about.is_empty() { badge } else { "$badge \u{b7} $about" }

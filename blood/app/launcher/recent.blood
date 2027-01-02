@@ -22,15 +22,6 @@ pub fn display_path(path: str) -> str {
     "~${rest[end..]}"
 }
 
-/// How long ago `at` was, both in milliseconds.
-pub fn ago(t: cn.theme.Theme, at: u64, now: u64) -> str {
-    let minutes = (if now > at { now - at } else { 0 }) / 60_000
-    if minutes >= 1440 { return t.fill("time.relative.daysAgoShort", [("count", "${minutes / 1440}")]) }
-    if minutes >= 60 { return t.fill("time.relative.hoursAgoShort", [("count", "${minutes / 60}")]) }
-    if minutes > 0 { return t.fill("time.relative.minutesAgoShort", [("count", "$minutes")]) }
-    t.tr("time.relative.justNow").to_owned()
-}
-
 /// Whether the name or the path holds the query, whatever the case.
 pub fn matches(r: Recent, query: str) -> bool {
     let q = std.text.lower(query.trim())

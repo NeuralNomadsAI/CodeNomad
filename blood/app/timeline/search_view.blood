@@ -95,7 +95,7 @@ priv fn preview(s: Search, p: cn.app.Project, cx: cn.app.Cx, h: cn.client.search
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.text_box("title", name(s, p, cx, h.session), .Fill, .Fixed(16.0), title)
             if s.titles.get_view(h.session) is .Some(l) && !l.worktree.is_empty() { v.text("worktree", l.worktree, muted) }
-            if other.about.age is .Some(age) { v.text("age", cn.app.launcher.ago(cx.theme, 0, age), muted) }
+            if other.about.age is .Some(age) { v.text("age", cn.theme.ago(cx.theme, 0, age), muted) }
             cn.theme.button(mut v, t, "open", t.tr("history.openSession"), cn.theme.ButtonLook { size: t.sized(.Small) }, send(.OpenSession))
         }
         if !other.read { v.text("reading", t.tr("messageSection.search.searching"), muted) }

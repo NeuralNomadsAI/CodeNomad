@@ -208,7 +208,7 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, mut v: ui.V
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
     let stopped = r.sidecar && s.running(r.path) is .None
     let sub: str = if !r.sidecar { display_path(r.path) } else if !stopped { t.tr("folderSelection.recent.sidecar").to_owned() } else { "${t.tr("folderSelection.recent.sidecar")} · ${t.tr("sidecars.status.stopped")}" }
-    let when = if r.at == 0 { "" } else { ago(t, r.at, s.now) }
+    let when = if r.at == 0 { "" } else { cn.theme.ago(t, r.at, s.now) }
     v.col(r.path, ui.Box {}) { mut v =>
         v.row("line", ui.Box { align: .Center, gap: 8.0, style: row }) { mut v =>
             if !stopped { v.on_click(if r.sidecar { Msg.OpenSideCar { id: r.path.clone() } } else { Msg.Open { path: r.path.clone(), name: r.name.clone() } }) }

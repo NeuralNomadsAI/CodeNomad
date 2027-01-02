@@ -102,7 +102,7 @@ fn device_card(s: State, cx: cn.app.Cx, d: Device, mut v: ui.View<Msg>, box: ui.
                     v.row("meta", ui.Box { gap: 8.0 }) { mut v =>
                         v.text_box("path", sub, .Fill, .Hug, muted)
                         if tab.open { v.text("elsewhere", t.tr("folderSelection.recent.openElsewhere"), muted) }
-                        if tab.at != 0 { v.text("when", ago(t, tab.at, s.now), muted) }
+                        if tab.at != 0 { v.text("when", cn.theme.ago(t, tab.at, s.now), muted) }
                     }
                 }
             }

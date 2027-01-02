@@ -177,12 +177,8 @@ pub fn short_title(raw: str) -> str {
 /// "5 minutes ago" from the catalogue, then the date after a week.
 pub fn ago(t: cn.theme.Theme, updated: u64, now: u64) -> str {
     if updated == 0 { return "" }
-    let past = if now > updated { (now - updated) / 1000 } else { 0 }
-    if past < 60 { return t.tr("time.relative.justNow").to_owned() }
-    if past < 3600 { return t.fill("time.relative.minutesAgoShort", [("count", "${past / 60}")]) }
-    if past < 86_400 { return t.fill("time.relative.hoursAgoShort", [("count", "${past / 3600}")]) }
-    if past < 7 * 86_400 { return t.fill("time.relative.daysAgoShort", [("count", "${past / 86_400}")]) }
-    date(updated)
+    if now > updated && now - updated >= 7 * 86_400_000 { return date(updated) }
+    cn.theme.ago(t, updated, now)
 }
 
 /// `2020-01-15 09:00`.

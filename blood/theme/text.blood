@@ -13,3 +13,27 @@ pub fn cut_label<Msg>(mut v: ui.View<Msg>, key: str, text: str, role: Role, ink:
     let st = v.style(ui.Style { font: f, color: .Some(ink) })
     v.text_box(key, text, .Fill, .Fixed { pt: f.line_height }, st)
 }
+
+/// How long ago `at` was, both in milliseconds.
+pub fn ago(t: Theme, at: u64, now: u64) -> str {
+    let minutes = (if now > at { now - at } else { 0 }) / 60_000
+    if minutes >= 1440 { return t.fill("time.relative.daysAgoShort", [("count", "${minutes / 1440}")]) }
+    if minutes >= 60 { return t.fill("time.relative.hoursAgoShort", [("count", "${minutes / 60}")]) }
+    if minutes > 0 { return t.fill("time.relative.minutesAgoShort", [("count", "$minutes")]) }
+    t.tr("time.relative.justNow").to_owned()
+}
+
+/// The first `n` characters of a longer text, and an ellipsis.
+pub fn clipped(text: view str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for ch in text.chars() {
+        if k == n {
+            out.push("\u{2026}")
+            break
+        }
+        out.push_char(ch)
+        k += 1
+    }
+    out
+}
