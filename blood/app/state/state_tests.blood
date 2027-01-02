@@ -242,10 +242,17 @@ test "the saved list shows what was, until the server says what is" {
     for r in [listed("ses_a", 2), listed("ses_b", 1), listed("ses_gone", 3)] { b.d.sessions.put(r.clone()) }
     b.say("session.execution.started", "{\"sessionID\":\"ses_a\"}")
     b.say("session.execution.started", "{\"sessionID\":\"ses_b\"}")
+    let kid = listed("ses_kid", 1)
+    kid.parent = .Some("ses_a")
+    b.d.sessions.put(kid)
     let file = merge_listed(.None, b.d.sessions.listing("srv", "/repo"))
     let next = Bench.new()
     for l in decode_listed(file) { next.msg(.Listed { list: l.clone() }) }
     assert next.d.sessions.rows.len() == 3 && next.d.sessions.is_busy("ses_a") && next.d.sessions.is_busy("ses_b")
+    // The arrow of what held others is there at once, and unfolding it reads them.
+    assert next.d.sessions.may_hold("ses_a") && !next.d.sessions.may_hold("ses_b")
+    next.msg(.Kids { id: "ses_a" })
+    assert next.fx.jobs.any { j => j is .Kids { id, .. } && id == "ses_a" }
     next.d.refresh("/repo", mut next.fx)
     next.msg(.Active { since: next.d.count, ids: ["ses_a"], complete: false })
     assert next.d.sessions.is_busy("ses_a") && !next.d.sessions.is_busy("ses_b")
@@ -253,7 +260,7 @@ test "the saved list shows what was, until the server says what is" {
     assert next.fx.jobs.any { j => j is .Asks { session } && session == "ses_a" }
     next.msg(.Sessions { read: next.d.sessions.read, rows: [listed("ses_a", 2), listed("ses_b", 1)] })
     next.msg(.AllSessions { read: next.d.sessions.read })
-    assert next.d.sessions.rows.len() == 2 && next.d.sessions.find("ses_gone") is .None
+    assert next.d.sessions.rows.len() == 2 && next.d.sessions.find("ses_gone") is .None && !next.d.sessions.may_hold("ses_a")
 }
 
 test "a session works, waits, ends unseen, and is seen once opened" {

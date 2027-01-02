@@ -54,6 +54,8 @@ pub struct Sessions {
     places: Map<str, u64> = Map.new<str, u64>()
     /// The sessions right under each one, listed or not, and the main ones under "".
     kids: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    /// Those which had sessions under them at the last visit, until the whole list says.
+    hinted: Set<str> = Set.new<str>()
     stopped: Set<str> = Set.new<str>()
     activity: Map<str, Activity> = Map.new<str, Activity>()
     /// By session, as the server last said.
@@ -81,6 +83,9 @@ pub fn Sessions.place(s: Sessions, id: str) -> Option<u64> { if s.places.get_vie
 
 /// The sessions right under `id`, or the main ones for "".
 pub fn Sessions.kids_of(s: Sessions, id: str) -> Option<view Vec<str>> { s.kids.get_view(id) }
+
+/// Whether sessions not read yet are expected under `id`.
+pub fn Sessions.may_hold(s: Sessions, id: str) -> bool { s.hinted.contains(id) }
 
 /// A session, then all those under it.
 pub fn Sessions.under(s: Sessions, id: str) -> Vec<str> {
@@ -251,6 +256,7 @@ fn Sessions.finish(mut s: Sessions) {
     for id in missing { s.take_out(id) }
     s.gone.retain { (_: str, at: u64) -> bool => at > since }
     s.complete = true
+    s.hinted.clear()
     s.loading = false
     s.failed = .None
     s.failures = 0

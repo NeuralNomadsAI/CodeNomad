@@ -64,7 +64,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Forward => fx.act(cn.app.state.ask(.Forward))
         .Open { id } => fx.act(.OpenSession { tab: p.tab, session: .Some(id) })
         .Fold { id } => {
-            if !s.unfolded.remove(id) { let _ = s.unfolded.insert(id) }
+            if !s.unfolded.remove(id) {
+                let _ = s.unfolded.insert(id.clone())
+                // Before the whole list came, those under it may not be read.
+                if !p.data.sessions.complete { fx.act(cn.app.state.ask(.Kids { id })) }
+            }
             s.arrange(p)
         }
         .New => fx.act(.OpenSession { tab: p.tab, session: .None })

@@ -13,8 +13,9 @@ $root = "$Pictures\profile"
 $desktop = "cn-lists-$PID"
 . "$PSScriptRoot\steps.ps1"
 
-# A root of the opened folder, one of another checkout, and the two states set below.
-$marks = [ordered]@{ 'first rows' = 'First trial session'; 'other checkouts' = 'Fix the flaky test 60'; 'asks' = 'Needs Permission'; 'works' = "'Working" }
+# A root of the opened folder, one of another checkout, the two states set below, and the arrow of a session with others
+# under it. A read of the window takes 0.2 to 0.4 s: a time is that of the read which saw the mark, no finer.
+$marks = [ordered]@{ 'first rows' = 'First trial session'; 'other checkouts' = 'Fix the flaky test 60'; 'asks' = 'Needs Permission'; 'works' = "'Working"; 'arrows' = 'Expand session' }
 # From now, when each mark was first in the window.
 function Time-Marks([int] $seconds = 90) {
     $since = [Diagnostics.Stopwatch]::StartNew()
@@ -69,7 +70,7 @@ try {
         Drive 'window:CodeNomad', 'watch', 'on:Open' | Out-Null
         $at = Time-Marks
         Shot 'opened'
-        Report 'opened' $at $from @{ 'first rows' = 1500; 'other checkouts' = 3000; 'asks' = 7000; 'works' = 2500; 'whole list' = 20000 }
+        Report 'opened' $at $from @{ 'first rows' = 1500; 'other checkouts' = 3000; 'asks' = 7000; 'works' = 2500; 'arrows' = 5000; 'whole list' = 20000 }
     }
     Step 'the next launch' {
         Wait-Until 'an answer to have ended' { !(Has 'Working') } 90 | Out-Null
@@ -87,7 +88,12 @@ try {
         Press-Card 'Connect' 'Se connecter'
         $at = Time-Marks
         Shot 'launched'
-        Report 'next launch' $at $from @{ 'first rows' = 1000; 'other checkouts' = 1000; 'asks' = 1500; 'works' = 1500; 'whole list' = 20000 }
+        # Before the whole list came, unfolding asks for what is under the session.
+        Press 'Expand session'
+        $under = Wait-Until 'what is under the session to be asked for' { Get-Content "$root\slow.log" | Where-Object { $_ -match 'api/session\?.*parentID=ses_' -and [long]$_.Split(' ')[0] -ge $from } | Select-Object -First 1 } 10
+        if ($under.Split(' ')[2] -ne '200') { throw "next launch: unfolding was refused ($under)" }
+        Wait-Until 'a session under the unfolded one' { Has 'Look for slow queries 1' } 10 | Out-Null
+        Report 'next launch' $at $from @{ 'first rows' = 1000; 'other checkouts' = 1000; 'asks' = 1500; 'works' = 1500; 'arrows' = 1000; 'whole list' = 20000 }
     }
 } catch {
     if ($_.Exception.Message -ne 'stop') { $script:failed++; "FAIL  $($_.Exception.Message)" }

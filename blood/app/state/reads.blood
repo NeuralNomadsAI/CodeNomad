@@ -229,6 +229,13 @@ fn read_recent(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> (
     let (rows, _) = read_page(v)?
     tell(.Sessions { read, rows })
 }
+/// The sessions right under one, which OpenCode files in its folder.
+fn read_kids(b: cn.client.Backend, id: str, directory: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api } fails { cn.client.Error } {
+    let q = cn.client.get(b.instance("session")).query("directory", directory).query("parentID", id).query("order", "desc")
+    let (v, _) = read_list(b, q, SMALL_PAGE)?
+    let (rows, _) = read_page(v)?
+    tell(.Sessions { read, rows })
+}
 /// The running sessions, and whether they are all known.
 fn read_active(b: cn.client.Backend) -> (Vec<str>, bool) needs { cn.client.Api } fails { cn.client.Error } {
     let out: Vec<str> = []

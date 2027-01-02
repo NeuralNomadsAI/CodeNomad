@@ -16,6 +16,8 @@ struct Listed {
     rows: Vec<Session> = []
     /// What some of them were doing: "w" working, "c" compacting, "u" unseen.
     said: Vec<(str, str)> = []
+    /// Which of them had sessions under them: their arrow is there before those are read.
+    parents: Vec<str> = []
 }
 
 fn Sessions.listing(s: Sessions, server: str, root: str) -> Listed {
@@ -39,13 +41,17 @@ fn Sessions.listing(s: Sessions, server: str, root: str) -> Listed {
         for one in line { if s.find(one) is .Some(r) && taken.insert(one.clone()) { out.rows.push(r.to_owned()) } }
         out.said.push((id.clone(), mark))
     }
+    for r in out.rows {
+        if s.kids_of(r.id) is .Some(l) && l.any({ k => s.find(k) is .Some(kid) && !kid.archived }) { out.parents.push(r.id.clone()) }
+    }
     out
 }
 
 /// Shows what was saved, under what has already been read.
 fn Sessions.show(mut s: Sessions, move list: Listed) {
     if s.complete { return }
-    let Listed { folders, rows, said, .. } = move list
+    let Listed { folders, rows, said, parents, .. } = move list
+    for id in move parents { let _ = s.hinted.insert(id) }
     if s.folders.is_empty() {
         s.roots = cn.client.server_path.Roots.of(folders)
         s.folders = folders
@@ -87,6 +93,9 @@ fn encode_listed(all: Vec<Listed>) -> Vec<u8> {
         o.push("folders", list_of(folders))
         o.push("rows", list_of(rows))
         o.push("said", list_of(said))
+        let parents: Vec<std.json.Value> = []
+        for id in l.parents { parents.push(cn.client.value.string(id)) }
+        o.push("parents", list_of(parents))
         let line = o.finish().encode()
         // The last ones used come first.
         if out.len() + line.len() + 2 > LISTED_FILE { break }
@@ -126,6 +135,9 @@ fn decode_listed(bytes: [u8]) -> Vec<Listed> {
                 let id = cell(all[j], 0)
                 if cn.client.history.valid_id(id) { l.said.push((id, cell(all[j], 1))) }
             }
+        }
+        if v.get_view("parents") is .Some(.List { items: all }) {
+            for j in 0..std.num.min<u64>(all.len(), LISTED_ROWS) { if all[j] is .Str(id) && cn.client.history.valid_id(id) { l.parents.push(id.clone()) } }
         }
         out.push(l)
     }

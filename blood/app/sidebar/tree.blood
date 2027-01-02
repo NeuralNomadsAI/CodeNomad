@@ -86,7 +86,7 @@ priv fn State.level(s: State, all: cn.app.state.Sessions, kin: Map<str, Kin>, id
     for x in items {
         let r: view cn.app.state.Session = all.rows[x.row]
         let gone = archived || r.archived
-        let children = depth < cn.app.state.MAX_DEPTH && all.kids_of(r.id) is .Some(l) && l.any { kid => keeps(all, kin, kid, gone) }
+        let children = depth < cn.app.state.MAX_DEPTH && (all.may_hold(r.id) || (all.kids_of(r.id) is .Some(l) && l.any { kid => keeps(all, kin, kid, gone) }))
         let open = children && s.unfolded.contains(r.id)
         out.push(Line { id: r.id.clone(), depth, children, open, below: if kin.get_view(r.id) is .Some(k) { k.below } else { .Quiet } })
         if open && all.kids_of(r.id) is .Some(l) { s.level(all, kin, l.view_of(), depth + 1, gone, mut out) }
