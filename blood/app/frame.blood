@@ -191,22 +191,26 @@ priv fn right(a: App, w: Win, width: ui.Sizing, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let c = t.c
     v.col("right", ui.Box { w: width, h: .Fill, style: v.style(panel_style(a, width)) }) { mut v =>
-        v.row("head", ui.Box { h: .Fixed(cn.theme.PANEL_HEADER_H), align: .End, gap: 4.0, pad: ui.Insets { left: if width is .Fill { corner_w(t) } else { 8.0 }, right: corner_w(t), top: 0.0, bottom: 0.0 } }) { mut v =>
-            let tabs: Vec<cn.theme.Tab> = []
-            let all = a.shown_panels()
-            for area in all { tabs.push(cn.theme.Tab { title: t.tr(panel_name(area)).to_owned(), closable: false }) }
-            cn.theme.tab_strip(mut v, t, "tabs", tabs, if w.customizing { .None } else { all.find_index { x => x == w.panel } }, cn.theme.TabsLook { panel: true }, w.panel_strip, { e => Msg.PanelStrip { win: w.id, e } })
-            v.col("customize-place", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: cn.theme.PANEL_HEADER_H - HEADER_LINE } }) { mut v =>
-                cn.theme.icon_button(mut v, t, "customize", t.tr("instanceShell.rightPanel.customize.toggle"), .SlidersHorizontal, cn.theme.IconButtonLook { on: .Some(w.customizing) }, .Customize { win: w.id })
-            }
-            if a.tab_at(w.tab) is .Some(i) {
-                v.col("extend-place", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: cn.theme.PANEL_HEADER_H - HEADER_LINE } }) { mut v =>
-                    panels(w.tab, "extend", mut v) { mut v => cn.app.panels.trigger(a.tabs[i].panels, a.cx, w.panel == .Panels, mut v) }
+        // The line lies under the tabs: the chosen one reaches over it and joins its panel.
+        let head: f32 = cn.theme.PANEL_HEADER_H + 1.0
+        v.stack("top", ui.Box { h: .Fixed(head) }) { mut v =>
+            v.col("under-place", ui.Box { h: .Fill, justify: .End }) { mut v => line(a, "under", mut v) }
+            v.row("head", ui.Box { h: .Fixed(head), align: .End, gap: 4.0, pad: ui.Insets { left: if width is .Fill { corner_w(t) } else { 8.0 }, right: corner_w(t), top: 0.0, bottom: 0.0 } }) { mut v =>
+                let tabs: Vec<cn.theme.Tab> = []
+                let all = a.shown_panels()
+                for area in all { tabs.push(cn.theme.Tab { title: t.tr(panel_name(area)).to_owned(), closable: false }) }
+                cn.theme.tab_strip(mut v, t, "tabs", tabs, if w.customizing { .None } else { all.find_index { x => x == w.panel } }, cn.theme.TabsLook { panel: true }, w.panel_strip, { e => Msg.PanelStrip { win: w.id, e } })
+                v.col("customize-place", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: head - HEADER_LINE } }) { mut v =>
+                    cn.theme.icon_button(mut v, t, "customize", t.tr("instanceShell.rightPanel.customize.toggle"), .SlidersHorizontal, cn.theme.IconButtonLook { on: .Some(w.customizing) }, .Customize { win: w.id })
+                }
+                if a.tab_at(w.tab) is .Some(i) {
+                    v.col("extend-place", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: head - HEADER_LINE } }) { mut v =>
+                        panels(w.tab, "extend", mut v) { mut v => cn.app.panels.trigger(a.tabs[i].panels, a.cx, w.panel == .Panels, mut v) }
+                    }
                 }
             }
         }
         extension_tabs(a, w, mut v)
-        line(a, "under", mut v)
         if w.customizing { customize(a, w, mut v) } else if w.panel == .Status { still("status", a.stamp(w.tab, .Status), mut v) { mut v => draw_area(a, w.tab, .Status, mut v) } } else { draw_area(a, w.tab, w.panel, mut v) }
     }
 }

@@ -158,6 +158,7 @@ fn extension_tabs(a: App, w: Win, mut v: ui.View<Msg>) {
                 }
             }
         }
+        cn.theme.divider(mut v, t, "line")
     }
 }
 

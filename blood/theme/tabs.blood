@@ -180,8 +180,10 @@ priv fn tab_width<Msg>(mut v: ui.View<Msg>, t: Theme, one: Tab, on: bool) -> f32
 /// The projects' tabs, then the button for a new one. The wheel scrolls them, the arrows go from tab to tab, and
 /// Alt+Shift with an arrow moves the tab itself. A middle click closes it. By touch, a drag scrolls tabs that do not fit.
 pub fn tab_strip<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, tabs: [Tab], chosen: Option<u64>, look: TabsLook, s: TabsState, send: |TabEvent| -> Msg) {
-    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
+    // A panel's bar leaves what is behind it: its line, which only the chosen tab covers.
+    let bar = v.style(ui.Style { bg: if look.panel { .None } else { .Some(t.c.surface_secondary) } })
     let h = tab_bar_h(t) - 4.0
+    let tall = if look.panel { h + 1.0 } else { h }
     let widths: Vec<f32> = []
     let total: f32 = 0.0
     for i in 0..tabs.len() {
@@ -193,10 +195,10 @@ pub fn tab_strip<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, k
     let (places, to) = tab_places(widths, s.held, shift)
     let moving = s.held is .Some(hold) && hold.moved
     if moving { v.key(.Escape, ui.Mods {}, send(.Release)) }
-    v.row(key, ui.Box { style: bar, h: .Fixed { pt: h + 4.0 }, align: .End, gap: SPACE_XS }) { mut v =>
+    v.row(key, ui.Box { style: bar, h: .Fixed { pt: tall + 4.0 }, align: .End, gap: SPACE_XS }) { mut v =>
         if !tabs.is_empty() {
             let clip = v.style(ui.Style { clip_children: true })
-            v.stack("view", ui.Box { style: clip, h: .Fixed { pt: h }, max_w: total }) { mut v =>
+            v.stack("view", ui.Box { style: clip, h: .Fixed { pt: tall }, max_w: total }) { mut v =>
                 // `ui` only scrolls down: here the tabs stick out of the start of a box that ends where they do.
                 v.row("reel", ui.Box { w: .Fixed { pt: total - shift }, h: .Fill, justify: .End }) { mut v =>
                     v.stack("all", ui.Box { w: .Fixed { pt: total }, h: .Fill }) { mut v =>
@@ -251,8 +253,9 @@ priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64
         // The tooltip has no width, but the gap after it has.
         pad: if look.panel { ui.Insets.xy(SPACE_LG, 0.0) } else { ui.Insets { left: if t.touch || one.detail.is_empty() { SPACE_MD } else { SPACE_MD - SPACE_SM }, right: SPACE_XS, top: 0.0, bottom: 0.0 } }
     })
-    v.row_ix(i, ui.Box { style: at, h: .Fill }) { mut v =>
-        v.row("tab", ui.Box { style: st, w: .Fixed { pt: w - 1.0 }, h: .Fixed { pt: h }, gap: SPACE_SM, align: .Center }) { mut v =>
+    v.row_ix(i, ui.Box { style: at, h: .Fill, align: .Start }) { mut v =>
+        let tall = if on && look.panel { h + 1.0 } else { h }
+        v.row("tab", ui.Box { style: st, w: .Fixed { pt: w - 1.0 }, h: .Fixed { pt: tall }, gap: SPACE_SM, align: .Center }) { mut v =>
             v.on_click(send(.Pick { at: i, keys: false }))
             if !look.panel { v.on_right_click(send(.Menu { at: i })) }
             let window_w = v.vp().w

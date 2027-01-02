@@ -497,7 +497,7 @@ priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let open = a.tabs_in(win)
     let chosen: Option<u64> = if a.wins[w].tab == 0 { .Some(open.len()) } else { open.find_index { t => t == a.wins[w].tab } }
     if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
-    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("head").child("tabs")
+    let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("top").child("head").child("tabs")
     let panel = a.wins[w].panel
     if a.wins[w].panel_strip.follow(scene, side, a.shown_panels().find_index { x => x == panel }, a.cx.theme.rtl()) { moved = true }
     // The dock's shortcuts step aside while a field or the composer has the keyboard; `ui` does not
