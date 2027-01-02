@@ -2,4 +2,3 @@
 - No workspace choice: the Rust form has none.
 - The node view has no "Zoom to area", and draws the link between two rounds of a loop solid, not dashed.
 - A remote server with no saved configurations does not offer the host's.
-- Rune's earlier unread marks are not imported.

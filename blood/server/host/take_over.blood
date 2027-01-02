@@ -7,8 +7,10 @@ namespace cn.server.host
 
 /// What was copied, a name on each line: no later start copies it again.
 const TAKEN_FILE: str = "taken-over"
-const TAKEN: [str; 9] = [
-    "config.yaml", "state.yaml", "instances", "memory", "voice", "panel-scripts.json", "panel-extensions.json", "panel-script-notes", "permission-receipts",
+const MEMORY: str = "memory"
+/// The memory comes after them, once the server answers (`take_memory`).
+const TAKEN: [str; 8] = [
+    "config.yaml", "state.yaml", "instances", "voice", "panel-scripts.json", "panel-extensions.json", "panel-script-notes", "permission-receipts",
 ]
 
 /// Copies what `to`, Blood's usual folder, lacks from `from`, the Rust server's. Returns what could not be copied: it is tried
@@ -30,11 +32,21 @@ pub fn take_over(from: str, to: str, env: Vec<(str, str)>) -> Vec<str> needs { c
     trouble
 }
 
+/// The same for the memory, whose history can take many seconds to read. The windows are told once it is there.
+pub fn take_memory(app: cn.server.App, from: str) needs { cn.server.Machine } {
+    let marker = std.path.join(app.launch.data, TAKEN_FILE)
+    let done: str = std.sys.Fs.read_text(marker) ?? ""
+    if done.split("\n").contains(MEMORY) { return }
+    let why = try { cn.server.memory.take_over(app, from)?; "" } catch { cn.server.memory.MemoryError { message, .. } => message.clone() }
+    if app.stops() { return }
+    if !why.is_empty() { app.log.write(.Warn, "app", "Not taken over from the other CodeNomad: $MEMORY: $why"); return }
+    std.sys.Fs.write_atomic(marker, if done.is_empty() { MEMORY } else { "$done\n$MEMORY" }) catch { e => { app.log.write(.Warn, "app", "$TAKEN_FILE: $e"); () } }
+}
+
 fn take(name: str, from: str, to: str, env: Vec<(str, str)>) needs { cn.server.Machine } fails { std.sys.IoError, cn.server.memory.MemoryError } {
     let (theirs, mine) = (std.path.join(from, name), std.path.join(to, name))
     if !std.sys.Fs.exists(theirs)? { return }
     if name.ends_with(".yaml") { settings_of(theirs, mine) catch { e => fail cn.server.memory.refuse(.Unreadable, e.message()) } }
-    else if name == "memory" { cn.server.memory.copy_repository(from, to, env)? }
     else if name == "voice" { if voices(from, to, env) is .Some((theirs, mine)) { missing_of(theirs, mine)? } }
     else if name == "instances" {
         for entry in std.sys.Fs.list(theirs)? {

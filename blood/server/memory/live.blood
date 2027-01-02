@@ -31,6 +31,16 @@ pub fn wanted_for(app: cn.server.App, session: str) -> Option<bool> needs { cn.s
 /// A hint for the open interfaces, without content: what they show may be out of date.
 fn changed(app: cn.server.App) needs { cn.server.Machine } { cn.server.publish(app, "{\"type\":\"memory.changed\"}") }
 
+/// Copies the memory of the data folder `from` if this server has none. Saves and reads under the lock wait meanwhile.
+pub fn take_over(app: cn.server.App, from: str) needs { cn.server.Machine } fails { MemoryError } {
+    let store = store_of(app)
+    let guard = acquire(store.directory, store.own, { => app.stops() })?
+    let done = try copy_repository(from, store.base, app.launch.env.clone())
+    guard.release()?
+    if move done is .Err(e) { fail e }
+    changed(app)
+}
+
 /// The `memory` tool called by a conversation. Cancelled before its journal is written, a change is not made; after that, it is.
 pub fn agent_call(app: cn.server.App, session: str, input: std.json.Value, cancelled: () -> bool) -> Result<str, str> needs { cn.server.Machine } {
     let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())

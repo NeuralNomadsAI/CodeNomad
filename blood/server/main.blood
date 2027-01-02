@@ -134,6 +134,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         let signals = fork { host.obey_signals(app) }
         let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app, if asked.companion { "" } else { asked.usual }) } }
         let tunnel = fork { if asked.remote_control { cn.server.remote_control.start_at_launch(app, asked.config, asked.usual) } }
+        let memory = fork { if asked.config == host.config_file("", app.launch.home, "") { host.take_memory(app, settings.parent_of(asked.usual)) } }
         run_with(app, listener, remote)
         requests.join_ok()
         tunnel.join_ok()
@@ -142,6 +143,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         std.sys.Process.exit(leave(app, asked))
         input.join_ok()
         signals.join_ok()
+        memory.join_ok()
     }
     0
 }

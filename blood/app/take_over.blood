@@ -4,6 +4,8 @@
 namespace cn.app
 
 const TAKEN_FILE: str = "taken-over"
+/// What is in it. The first alphas wrote 1 before they took the zoom, the unsaved edits and the Mission results seen.
+const TAKEN_ALL: str = "2\n"
 const RUST_FOLDER: str = "CodeNomad"
 /// The most of any of its files that is read.
 const TAKEN_LIMIT: u64 = 8_388_608
@@ -12,12 +14,13 @@ const TAKEN_LIMIT: u64 = 8_388_608
 pub fn take_over(s: cn.app.platform.storage.Store, p: cn.app.platform.data_profiles.Profile) needs { std.sys.Fs } {
     if p.scope() != "default" { return }
     let _: Option<()> = try {
-        if std.sys.Fs.exists(cn.app.platform.join(s.dir, TAKEN_FILE))? { return }
+        let before: str = if std.sys.Fs.exists(cn.app.platform.join(s.dir, TAKEN_FILE))? { std.sys.Fs.read_text(cn.app.platform.join(s.dir, TAKEN_FILE)) ?? TAKEN_ALL } else { "" }
+        if before == TAKEN_ALL { return }
         let from = rust_folder(p.data_dir, ["rune", "default"])
-        if std.sys.Fs.exists(from)? { take_windows(s, from)? }
+        if std.sys.Fs.exists(from)? { take_windows(s, from, !before.is_empty())? }
         let (theirs, mine) = (rust_folder(p.app_dir, ["device-speech"]), cn.app.platform.join(p.app_dir, "device-speech"))
         for name in ["choice.json", "read-with-system"] { copy_missing(theirs, mine, name)? }
-        cn.app.platform.storage.save_file(s.dir, TAKEN_FILE, 8, std.bytes.of_str("1\n"))?
+        cn.app.platform.storage.save_file(s.dir, TAKEN_FILE, 8, std.bytes.of_str(TAKEN_ALL))?
     }
 }
 
@@ -40,7 +43,8 @@ priv fn read_json(dir: str, name: str) -> std.json.Value needs { std.sys.Fs } {
     std.json.Value.parse_bytes(bytes) catch { _ => .Null }
 }
 
-priv fn take_windows(s: cn.app.platform.storage.Store, from: str) needs { std.sys.Fs } fails { std.sys.IoError, cn.app.platform.storage.Error } {
+/// `again`: the windows, tabs and unsent prompts came with a first alpha, and may have changed since.
+priv fn take_windows(s: cn.app.platform.storage.Store, from: str, again: bool) needs { std.sys.Fs } fails { std.sys.IoError, cn.app.platform.storage.Error } {
     copy_missing(from, s.dir, "restore-enabled.json")?
     let registry = read_json(from, "windows-v1.json")
     let active = cn.client.value.text(registry, "active")
@@ -66,10 +70,10 @@ priv fn take_windows(s: cn.app.platform.storage.Store, from: str) needs { std.sy
             if !cn.app.platform.storage.valid_digest(digest) { return .None }
             (try cn.app.platform.storage.read_file(cn.app.platform.join(dir, cn.app.platform.storage.BLOB_DIR), digest, cn.app.platform.storage.MAX_BLOB_BYTES)).ok() ?? .None
         }))
-        for d in drafts { let _ = s.save_draft(s.generation()?, d, "", { bytes => cn.app.composer.named(bytes) })? }
+        if !again { for d in drafts { let _ = s.save_draft(s.generation()?, d, "", { bytes => cn.app.composer.named(bytes) })? } }
         for t in wins[wins.len() - 1].tabs { if t.sidecar.is_empty() { cn.app.missions.take_seen(s, seen, t.server, t.identity, t.path)? } }
     }
-    if wins.is_empty() { return }
+    if again || wins.is_empty() { return }
     s.update(LAYOUT_FILE, LAYOUT_LIMIT) { old => encode_layouts(with_taken(if old is .Some(bytes) { decode_layouts(bytes) } else { [] }, wins)) }?
 }
 

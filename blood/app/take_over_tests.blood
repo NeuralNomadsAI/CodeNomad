@@ -55,6 +55,12 @@ test "the windows, tabs, widths and unsent prompts of the Rust application come 
         std.sys.Fs.remove(in_dir(s.dir, LAYOUT_FILE))?
         take_over(s, p)
         assert read_layouts(s).is_empty()
+
+        // After a first alpha, only what it did not take.
+        std.sys.Fs.write_atomic(in_dir(s.dir, TAKEN_FILE), "1\n")?
+        std.sys.Fs.remove(in_dir(s.dir, ZOOM_FILE))?
+        take_over(s, p)
+        assert read_layouts(s).is_empty() && std.sys.Fs.read_text(in_dir(s.dir, ZOOM_FILE))? == "12"
     }
 }
 

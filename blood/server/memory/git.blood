@@ -6,6 +6,8 @@ namespace cn.server.memory
 priv const BRANCH: str = "refs/heads/main"
 priv const OUTPUT_LIMIT: u64 = 1_048_576
 priv const TIMEOUT: u64 = 15_000_000_000
+/// A copy reads thousands of small files: 7 s for 1,900 changes on a fast disk.
+priv const COPY_TIMEOUT: u64 = 300_000_000_000
 
 pub enum GitError {
     /// No Git in the server's PATH.
@@ -20,6 +22,7 @@ pub enum GitError {
 pub struct Repo {
     pub directory: str,
     pub environment: Vec<str>,
+    pub patience: u64 = TIMEOUT,
 }
 
 /// The server's environment without any Git override.
@@ -83,7 +86,7 @@ priv fn command(repo: Repo, args: Vec<str>, index: Option<str>) -> std.sys.Comma
     }
     if index is .Some(file) { env.push("GIT_INDEX_FILE=$file") }
     cmd.env = .Some(env)
-    std.sys.timeout(mut cmd, TIMEOUT)
+    std.sys.timeout(mut cmd, repo.patience)
     cmd
 }
 
@@ -152,7 +155,7 @@ pub fn copy_repository(from: str, to: str, vars: Vec<(str, str)>) needs { std.sy
     try {
         if std.sys.Fs.exists(partial)? { std.sys.Fs.remove_tree(partial)? }
     } catch { _ => fail storage() }
-    let repo = Repo { directory: partial.clone(), environment: git_environment(vars) }
+    let repo = Repo { directory: partial.clone(), environment: git_environment(vars), patience: COPY_TIMEOUT }
     if head(Repo { directory: source.clone(), environment: repo.environment.clone() })? is .None { return }
     initialize(repo)?
     let _ = run(repo, ["fetch", "--quiet", "--no-tags", "--update-head-ok", std.path.join(source, ".git"), "$BRANCH:$BRANCH"])?
