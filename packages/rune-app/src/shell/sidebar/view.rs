@@ -371,7 +371,7 @@ pub fn view(
             surface
         });
     let list_scroll = s.tool_diff_preferences.session_list_scroll.clone();
-    pane.child(
+    pane.child(crate::scroll_hover::track_other_scroller_hover(
         layout::thin_scroll_bar(
             col()
                 .full_width()
@@ -384,22 +384,8 @@ pub fn view(
                     list_scroll.set((at.offset[1], at.max[1]));
                 })
                 .child(items),
-        )
-        .on_hover_change(move |s: &mut State, hovered, tx| {
-            if hovered {
-                s.tool_diff_preferences.hovered_other_scrollers |=
-                    crate::scroll_hover::HOVER_SESSION_LIST;
-                tx.live_only();
-            } else {
-                s.tool_diff_preferences.hovered_other_scrollers &=
-                    !crate::scroll_hover::HOVER_SESSION_LIST;
-                if super::projection::has_deferred_activity_reorder(s) {
-                    tx.instant();
-                } else {
-                    tx.live_only();
-                }
-            }
-        }),
-    )
+        ),
+        crate::scroll_hover::HOVER_SESSION_LIST,
+    ))
     .children(open_menu_overlay)
 }

@@ -204,7 +204,7 @@ fn row_y(rt: &Runtime<crate::State>, id: &str) -> f32 {
 }
 
 #[test]
-fn closed_activity_sort_holds_order_while_pointer_hovers_list_and_applies_on_leave() {
+fn closed_activity_sort_reorders_immediately_while_pointer_hovers_list() {
     let (mut rt, project, backend) = two_session_runtime();
     assert!(row_y(&rt, "ses_a") < row_y(&rt, "ses_b"));
     assert_eq!(visible_session_ids(&rt.state), ["ses_a", "ses_b"]);
@@ -223,18 +223,23 @@ fn closed_activity_sort_holds_order_while_pointer_hovers_list_and_applies_on_lea
         0
     );
 
+    // Start boundary on ses_b lifts it immediately even while hovering a row.
     backend.client.record_session_meta(
         &project.id,
         [("ses_b".to_owned(), "/repo".to_owned(), 2000)],
     );
     rt.update(|s, _| {
-        workspace::fixture_session_marker(s, "ses_b", None, workspace::SessionRowStatus::Idle);
+        workspace::fixture_session_marker(s, "ses_b", None, workspace::SessionRowStatus::Working);
     });
     settle(&mut rt);
-    assert!(row_y(&rt, "ses_a") < row_y(&rt, "ses_b"));
-    assert_eq!(visible_session_ids(&rt.state), ["ses_a", "ses_b"]);
+    assert_ne!(
+        rt.state.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST,
+        0
+    );
+    assert!(row_y(&rt, "ses_b") < row_y(&rt, "ses_a"));
+    assert_eq!(visible_session_ids(&rt.state), ["ses_b", "ses_a"]);
 
-    // Leaving the row while staying inside empty list space still holds the order.
+    // End boundary on ses_a lifts it immediately while hovering empty list space.
     rt.pointer_move(
         list_rect[0] + list_rect[2] * 0.5,
         list_rect[1] + list_rect[3] - 20.0,
@@ -244,198 +249,20 @@ fn closed_activity_sort_holds_order_while_pointer_hovers_list_and_applies_on_lea
         rt.state.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST,
         0
     );
-    assert!(row_y(&rt, "ses_a") < row_y(&rt, "ses_b"));
-    assert_eq!(visible_session_ids(&rt.state), ["ses_a", "ses_b"]);
-
-    // Leaving the session list flushes the deferred reorder and redraws row positions.
-    rt.pointer_move(list_rect[0] + list_rect[2] + 200.0, list_rect[1] + 200.0);
-    settle(&mut rt);
-    assert_eq!(
-        rt.state.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST,
-        0
-    );
-    assert!(row_y(&rt, "ses_b") < row_y(&rt, "ses_a"));
-    assert_eq!(visible_session_ids(&rt.state), ["ses_b", "ses_a"]);
-}
-
-#[test]
-fn closed_activity_sort_holds_order_while_row_menu_is_open_and_applies_on_close() {
-    let (mut rt, project, backend) = two_session_runtime();
-    rt.update(|s, _| {
-        workspace::fixture_session_marker(s, "ses_a", None, workspace::SessionRowStatus::Working);
-    });
-    settle(&mut rt);
-    assert!(row_y(&rt, "ses_a") < row_y(&rt, "ses_b"));
-
-    let list_rect = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("session-list"))
-        .expect("session-list")
-        .rect;
-    let (ax, ay) = rt.find("session-ses_a").expect("session-ses_a");
-    rt.pointer_move(ax, ay);
-    settle(&mut rt);
-    let (tx, ty) = rt
-        .find("session-actions-ses_a:trigger")
-        .expect("session-actions-ses_a:trigger");
-    rt.pointer_move(tx, ty);
-    rt.pointer_down(tx, ty);
-    rt.pointer_up(tx, ty);
-    settle(&mut rt);
-    assert!(rt.find("session-actions-ses_a:menu").is_some());
-    assert!(
-        rt.state
-            .screen
-            .launcher()
-            .unwrap()
-            .open_session_menu
-            .is_some()
-    );
-
-    // Move pointer outside the list without clicking so only the open menu holds the order.
-    rt.pointer_move(list_rect[0] + list_rect[2] + 200.0, list_rect[1] + 200.0);
-    settle(&mut rt);
-    assert_eq!(
-        rt.state.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST,
-        0
-    );
-    assert!(
-        rt.state
-            .screen
-            .launcher()
-            .unwrap()
-            .hovered_session_row
-            .is_none()
-    );
-    assert!(
-        rt.state
-            .screen
-            .launcher()
-            .unwrap()
-            .open_session_menu
-            .is_some()
-    );
-
     backend.client.record_session_meta(
         &project.id,
-        [("ses_b".to_owned(), "/repo".to_owned(), 2000)],
+        [("ses_a".to_owned(), "/repo".to_owned(), 3000)],
     );
     rt.update(|s, _| {
-        workspace::fixture_session_marker(s, "ses_b", None, workspace::SessionRowStatus::Idle);
+        workspace::fixture_session_marker(s, "ses_a", None, workspace::SessionRowStatus::Idle);
     });
     settle(&mut rt);
     assert!(row_y(&rt, "ses_a") < row_y(&rt, "ses_b"));
     assert_eq!(visible_session_ids(&rt.state), ["ses_a", "ses_b"]);
-
-    let escape = rune::KeyEvent {
-        key: rune::Key::Escape,
-        mods: rune::Mods::default(),
-    };
-    rt.key(escape.clone());
-    settle(&mut rt);
-    rt.key_up(escape);
-    settle(&mut rt);
-    assert!(rt.find("session-actions-ses_a:menu").is_none());
-    assert!(
-        rt.state
-            .screen
-            .launcher()
-            .unwrap()
-            .open_session_menu
-            .is_none()
-    );
-    assert!(row_y(&rt, "ses_b") < row_y(&rt, "ses_a"));
-    assert_eq!(visible_session_ids(&rt.state), ["ses_b", "ses_a"]);
 }
 
 #[test]
-fn open_search_filter_change_while_hovering_list_uses_live_activity_timestamps() {
-    let (mut rt, project, backend) = two_session_runtime();
-    backend.client.record_session_meta(
-        &project.id,
-        [("ses_c".to_owned(), "/repo".to_owned(), 2500)],
-    );
-    rt.update(|s, tx| {
-        let l = s.screen.launcher_mut().unwrap();
-        l.sessions.push(Session {
-            id: "ses_c".into(),
-            title: "Zulu".into(),
-        });
-        l.sessions_revision += 1;
-        l.show_search = true;
-        l.search = rune::edit::TextEdit::new("A");
-        tx.instant();
-    });
-    settle(&mut rt);
-    let row_a = rt.find("session-row-ses_a").expect("session-row-ses_a");
-    rt.pointer_move(row_a.0, row_a.1);
-    settle(&mut rt);
-    assert_ne!(
-        rt.state.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST,
-        0
-    );
-
-    rt.update(|s, tx| {
-        s.screen.launcher_mut().unwrap().search = rune::edit::TextEdit::new("");
-        tx.instant();
-    });
-    settle(&mut rt);
-    assert!(row_y(&rt, "ses_c") < row_y(&rt, "ses_a"));
-    assert!(row_y(&rt, "ses_a") < row_y(&rt, "ses_b"));
-    assert_eq!(visible_session_ids(&rt.state), ["ses_c", "ses_a", "ses_b"]);
-}
-
-#[test]
-fn closed_activity_sort_page_append_while_hovering_preserves_held_rows_and_sorts_new_rows() {
-    let (mut rt, project, backend) = two_session_runtime();
-    let list_rect = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("session-list"))
-        .expect("session-list")
-        .rect;
-    let row_a = rt.find("session-row-ses_a").expect("session-row-ses_a");
-    rt.pointer_move(row_a.0, row_a.1);
-    settle(&mut rt);
-
-    backend.client.record_session_meta(
-        &project.id,
-        [
-            ("ses_b".to_owned(), "/repo".to_owned(), 2000),
-            ("ses_c".to_owned(), "/repo".to_owned(), 800),
-            ("ses_d".to_owned(), "/repo".to_owned(), 850),
-        ],
-    );
-    rt.update(|s, tx| {
-        let l = s.screen.launcher_mut().unwrap();
-        l.sessions.push(Session {
-            id: "ses_c".into(),
-            title: "C".into(),
-        });
-        l.sessions.push(Session {
-            id: "ses_d".into(),
-            title: "D".into(),
-        });
-        l.sessions_revision += 1;
-        tx.instant();
-    });
-    settle(&mut rt);
-    assert_eq!(
-        visible_session_ids(&rt.state),
-        ["ses_a", "ses_b", "ses_d", "ses_c"]
-    );
-
-    rt.pointer_move(list_rect[0] + list_rect[2] + 200.0, list_rect[1] + 200.0);
-    settle(&mut rt);
-    assert_eq!(
-        visible_session_ids(&rt.state),
-        ["ses_b", "ses_a", "ses_d", "ses_c"]
-    );
-}
-
-#[test]
-fn closed_activity_sort_edge_cases_zero_ties_live_archived_child_and_hidden_sidebar() {
+fn closed_activity_sort_preserves_zero_timestamp_order_and_lifts_live_archived_child() {
     let mut s = ready_project_state();
     let project = s.screen.launcher().unwrap().project.clone().unwrap();
     let backend = test_backend(&project.id, "session");
@@ -484,25 +311,4 @@ fn closed_activity_sort_edge_cases_zero_ties_live_archived_child_and_hidden_side
         workspace::SessionRowStatus::Working,
     );
     assert_eq!(ids(&s), ["ses_second", "ses_first"]);
-
-    // Hidden sidebar never holds the activity order even if hover flags remain set.
-    let (mut rt, project, backend) = two_session_runtime();
-    let row_a = rt.find("session-row-ses_a").expect("session-row-ses_a");
-    rt.pointer_move(row_a.0, row_a.1);
-    settle(&mut rt);
-    assert_ne!(
-        rt.state.tool_diff_preferences.hovered_other_scrollers & HOVER_SESSION_LIST,
-        0
-    );
-    rt.update(|s, tx| {
-        crate::shell::panels::toggle(s, 0, tx);
-    });
-    settle(&mut rt);
-    assert!(!rt.state.shell.visible(0));
-    rt.state.tool_diff_preferences.hovered_other_scrollers |= HOVER_SESSION_LIST;
-    backend.client.record_session_meta(
-        &project.id,
-        [("ses_b".to_owned(), "/repo".to_owned(), 2000)],
-    );
-    assert_eq!(visible_session_ids(&rt.state), ["ses_b", "ses_a"]);
 }
