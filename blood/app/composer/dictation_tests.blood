@@ -152,6 +152,24 @@ test "the shortcut held down records until it is let go, whatever its repeats" {
     }
 }
 
+test "the first shortcut of all finds out whether it can dictate, then records" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        ear(mut r, .Shortcut)
+        assert r.app.work.any({ w => w.job is .Composer { job: .CheckEar } }) && ears(mut r).is_empty()
+        ear(mut r, .Checked { problem: "" })
+        assert r.shows(button("mic")) && ears(mut r) == ["listen"]
+        // Still down when the answer came: its release ends it.
+        ear(mut r, .Long { id: r.tab().composer.ear.id })
+        ear(mut r, .Released)
+        assert ears(mut r) == ["end"]
+        ear(mut r, .Heard { id: r.tab().composer.ear.id, words: .Ok("") })
+        // Another check starts nothing.
+        ear(mut r, .Checked { problem: "" })
+        assert ears(mut r).is_empty()
+    }
+}
+
 priv fn middle(r: cn.app.testing.Rig, id: ui.Id) -> (f32, f32) {
     let at = r.scene.rect_of(id) ?? ui.Rect.zero()
     (at.x + at.w / 2.0, at.y + at.h / 2.0)

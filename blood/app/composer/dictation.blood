@@ -22,6 +22,8 @@ pub struct Ear {
     long: bool = false
     /// The shortcut is down.
     keyed: bool = false
+    /// The shortcut waits to know whether anything can be dictated.
+    asked: bool = false
     /// Why nothing can be dictated, as a message key; empty when it can, `.None` until it is known.
     problem: Option<str> = .None
     /// Send was asked meanwhile: whether with the other delivery.
@@ -124,19 +126,31 @@ fn State.hear(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EarMsg, 
             if s.ear.keyed { return }
             s.ear.keyed = true
             let begins = !s.ear.busy()
-            if !s.ear.busy() && !dictates(cx) { fx.act(voice_mode("dictation")) }
+            if begins && !dictates(cx) { fx.act(voice_mode("dictation")) }
+            fx.focus(field_id())
+            // Nothing is known the first time, and what was missing may be there now.
+            if begins && s.ear.problem != .Some("") {
+                s.ear.asked = true
+                return fx.run(.CheckEar)
+            }
             s.pressed(cx, p, mut fx)
             if begins { s.hold(mut fx) }
-            fx.focus(field_id())
         }
         .Released => s.released(cx, p, mut fx)
         .Recheck => fx.run(.CheckEar)
         // Words already on their way still reach their draft.
         .Hidden => {
+            s.ear.asked = false
             if s.records() { s.hush(mut fx) }
             s.hang_up(cx, mut fx)
         }
-        .Checked { problem } => s.ear.problem = .Some(problem)
+        .Checked { problem } => {
+            s.ear.problem = .Some(problem)
+            if std.mem.replace(mut s.ear.asked, false) && !s.ear.busy() {
+                s.pressed(cx, p, mut fx)
+                if s.ear.keyed { s.hold(mut fx) }
+            }
+        }
         .Opened { id } => if id == s.ear.id && s.ear.step == .Opening { s.ear.step = .Recording }
         // The longest recording ends by itself.
         .Written { id } => if id == s.ear.id && s.ear.busy() { s.ear.step = .Writing }
@@ -198,6 +212,7 @@ fn State.released(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app
 fn State.hush(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.ear.busy() { fx.run(.EndEar { id: s.ear.id, keep: false }) }
     s.ear.rest()
+    s.ear.asked = false
     s.ear.send = .None
     s.ear.leaves = .None
 }
