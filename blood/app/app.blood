@@ -573,6 +573,20 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     out
 }
 
+/// The fonts changed: the areas that measure their own text do it again at their next `arrange`.
+pub fn App.refont(mut a: App) {
+    a.seen += 1
+    for i in 0..a.tabs.len() {
+        cn.app.chat.refont(mut a.tabs[i].chat)
+        cn.app.composer.refont(mut a.tabs[i].composer)
+        cn.app.git.refont(mut a.tabs[i].git)
+        cn.app.files.refont(mut a.tabs[i].files)
+        cn.app.agent.refont(mut a.tabs[i].agent)
+        cn.app.timeline.refont(mut a.tabs[i].timeline)
+        cn.app.status.shells.refont(mut a.tabs[i].status.shells)
+    }
+}
+
 priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
     cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, glides, rect)
 }

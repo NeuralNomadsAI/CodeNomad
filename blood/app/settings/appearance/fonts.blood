@@ -1,0 +1,108 @@
+/// The interface's fonts: the families typed here, and the faces of `ui` they give.
+namespace cn.app.settings.appearance
+
+const MAX_FAMILY: u64 = 256
+
+/// Families separated by commas; empty is the system's own.
+@derive(Eq)
+pub struct Families { pub sans: str = "", pub mono: str = "" }
+
+pub struct Fonts {
+    /// What is being typed, until it is saved.
+    pub draft: Option<Families> = .None
+    pub help: bool = false
+}
+
+pub enum FontEdit {
+    Help
+    Sans { text: str }
+    Mono { text: str }
+    Save
+    Reset
+}
+
+/// The family names in `raw`, without quotes or empty entries.
+pub fn family(raw: str) -> str {
+    let out = ""
+    for part in raw.split(",") {
+        let name = ""
+        for c in part.chars() {
+            let code: u32 = c
+            let control = code < 32 || (code >= 127 && code < 160)
+            if !control && c != '"' && c != '\'' && c != '\\' { name.push_char(c) }
+        }
+        if name.trim().is_empty() { continue }
+        if !out.is_empty() { out.push(", ") }
+        out.push(name.trim())
+    }
+    let cut = capped(out, MAX_FAMILY).trim_end()
+    cut.strip_suffix(",") ?? cut
+}
+
+pub fn families(prefs: std.json.Value) -> Families {
+    Families { sans: family(cn.client.str_at(prefs, "uiFontFamily") ?? ""), mono: family(cn.client.str_at(prefs, "monoFontFamily") ?? "") }
+}
+
+/// What `Runner.font` takes: the family of every face the application draws with.
+pub fn Families.faces(f: Families) -> Vec<(u8, str)> {
+    let out: Vec<(u8, str)> = [(ui.FACE_USER, cn.app.rich.italic(f.sans))]
+    for face in [ui.FACE_REGULAR, ui.FACE_MEDIUM, ui.FACE_SEMIBOLD, ui.FACE_BOLD, ui.FACE_LIGHT] { out.push((face, f.sans.clone())) }
+    for face in [ui.FACE_MONO, ui.FACE_TABULAR_MONO] { out.push((face, f.mono.clone())) }
+    out
+}
+
+priv fn families_patch(f: Families) -> std.json.Value {
+    let out = std.json.object()
+    for (key, name) in [("uiFontFamily", f.sans.clone()), ("monoFontFamily", f.mono.clone())] { out.push(key, if name.is_empty() { .Null } else { text(name) }) }
+    out.finish()
+}
+
+pub fn edit_fonts(mut s: Fonts, cx: cn.app.Cx, move msg: FontEdit, mut fx: cn.app.Fx<Msg, Job>) {
+    let typed = s.draft.clone() ?? families(cx.prefs)
+    match move msg {
+        .Help => s.help = !s.help
+        .Sans { text } => s.draft = .Some(Families { sans: capped(text, MAX_FAMILY), mono: typed.mono.clone() })
+        .Mono { text } => s.draft = .Some(Families { sans: typed.sans.clone(), mono: capped(text, MAX_FAMILY) })
+        .Save => {
+            s.draft = .None
+            fx.act(.PatchPrefs { patch: families_patch(Families { sans: family(typed.sans), mono: family(typed.mono) }) })
+        }
+        .Reset => {
+            s.draft = .None
+            fx.act(.PatchPrefs { patch: families_patch(Families {}) })
+        }
+    }
+}
+
+pub fn draw_fonts(s: Fonts, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let info = t.tr("settings.appearance.fonts.info")
+    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        cn.app.settings.heading(mut v, t, "title", t.tr("settings.appearance.fonts.title"))
+        cn.theme.icon_button(mut v, t, "info", info, .Info, cn.theme.IconButtonLook { side: 20.0, open: .Some(s.help) }, .Fonts { msg: .Help })
+    }
+    if s.help { cn.app.settings.note(mut v, t, "help", info) }
+    let saved = families(cx.prefs)
+    let typed = s.draft.clone() ?? saved.clone()
+    let hint = t.tr("settings.appearance.fonts.defaultPlaceholder")
+    let sans = t.tr("settings.appearance.fonts.ui")
+    cn.app.settings.setting(mut v, t, "sans", sans) { mut v =>
+        cn.theme.text_field(mut v, t, "field", sans, hint, typed.sans, cn.theme.FieldLook { width: cn.app.settings.control_w(mut v) }, { move text => .Fonts { msg: .Sans { text } } })
+        v.on_key(.Enter, ui.Mods {}, .Fonts { msg: .Save })
+    }
+    let mono = t.tr("settings.appearance.fonts.mono")
+    cn.app.settings.setting(mut v, t, "mono", mono) { mut v =>
+        cn.theme.text_field(mut v, t, "field", mono, hint, typed.mono, cn.theme.FieldLook { width: cn.app.settings.control_w(mut v) }, { move text => .Fonts { msg: .Mono { text } } })
+        v.on_key(.Enter, ui.Mods {}, .Fonts { msg: .Save })
+    }
+    let now = Families { sans: family(typed.sans), mono: family(typed.mono) }
+    let plain = Families {}
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        if saved != plain || now != plain {
+            cn.app.settings.button(mut v, t, "reset", t.tr("settings.appearance.colorScheme.custom.reset"), .Plain, true, .Fonts { msg: .Reset })
+        }
+        if now != saved {
+            cn.app.settings.button(mut v, t, "save", t.tr("settings.appearance.colorScheme.custom.save"), .Primary, true, .Fonts { msg: .Save })
+        }
+    }
+}

@@ -88,6 +88,9 @@ pub fn State.preview(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, x: Mark) -> 
     if peek.title.is_empty() && body.is_empty() { .None } else { .Some((peek, body)) }
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) { s.peek.fonts = .None }
+
 /// Between two pictures: lays the preview out. Says whether its height changed.
 priv fn lay(mut peek: Peek, host: u64) -> bool needs { ui.WindowHost } {
     let stale = if peek.fonts is .Some(f) { f.0 != host } else { true }

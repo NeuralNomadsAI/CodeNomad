@@ -13,9 +13,12 @@ pub const CODE_HEAD: f32 = 26.0
 
 pub fn space() -> cn.richtext.Space { cn.richtext.Space { panel_x: 8.0, panel_y: 8.0, panel_head: CODE_HEAD } }
 
-/// The italic face, which `ui` has none of: it goes to `ui.FACE_USER`.
-pub fn italic() -> str {
-    match std.os.target() { .Windows => "C:/Windows/Fonts/segoeuii.ttf", .MacOs => "/System/Library/Fonts/SFNSItalic.ttf", _ => "sans-serif:italic" }
+/// The italic face, which `ui` has none of: it goes to `ui.FACE_USER`. `families` are the interface's, or empty.
+pub fn italic(families: str = "") -> str {
+    let out = ""
+    for name in families.split(",") { if !name.trim().is_empty() { out.push("${name.trim()}:italic,") } }
+    out.push(match std.os.target() { .Windows => "C:/Windows/Fonts/segoeuii.ttf", .MacOs => "/System/Library/Fonts/SFNSItalic.ttf", _ => "sans-serif:italic" })
+    out
 }
 
 /// Gives it to a window opened without a runner, before its text is measured.

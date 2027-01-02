@@ -1,7 +1,7 @@
-/// Settings › General: language and appearance.
+/// Settings › General: language, appearance and fonts.
 namespace cn.app.settings.appearance
 
-pub struct State { pub colors: Editor = Editor {} }
+pub struct State { pub colors: Editor = Editor {}, pub fonts: Fonts = Fonts {} }
 
 pub enum Msg {
     Languages { at: ui.Id }
@@ -16,6 +16,7 @@ pub enum Msg {
     Step { by: i64 }
     /// Settings leaves the page `to` another, or closes, over typed colours.
     Leave { to: Option<cn.app.settings.Section> }
+    Fonts { msg: FontEdit }
 }
 
 pub enum Job { Nothing }
@@ -84,6 +85,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.send(move msg)
         }
         .Leave { to } => if to is .Some(section) { fx.act(.ShowSettings { section }) } else { fx.act(.TogglePreferences) }
+        .Fonts { msg } => edit_fonts(mut s.fonts, cx, move msg, mut fx)
     }
 }
 
@@ -148,6 +150,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         cn.theme.divider(mut v, t, "palette-rule")
         v.scope("colors", { (move m: Msg) -> Msg => m }) { mut v => editor(s.colors, cx, mut v) }
     }
+    cn.app.settings.card(mut v, t, "fonts", "") { mut v => draw_fonts(s.fonts, cx, mut v) }
 }
 priv fn label_of(id: str, dark: bool) -> str {
     for p in cn.theme.PALETTES { if p.id == id && p.dark == dark { return p.label.clone() } }

@@ -163,6 +163,15 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
+/// Gives every window the fonts chosen in the settings, when they changed.
+priv fn dress(mut r: ui.app.Runner<u64, cn.app.Msg>, mut a: cn.app.App, mut worn: Option<cn.app.settings.appearance.Families>) needs { ui.WindowHost } {
+    let wanted = cn.app.settings.appearance.families(a.cx.prefs)
+    if worn == .Some(wanted.clone()) { return }
+    for (face, spec) in wanted.faces() { r.font(face, spec) }
+    a.refont()
+    worn = .Some(wanted)
+}
+
 priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.host.second_launch.Owner, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.host.files.FilesSys, cn.host.look.LookSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
@@ -208,7 +217,8 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
     let pause: u64 = 0
     // When the next picture is compared: that takes a fifth of the time at most, or a build for trials would stand still.
     let due: u64 = 0
-    r.font(ui.FACE_USER, cn.app.rich.italic())
+    let worn: Option<cn.app.settings.appearance.Families> = .None
+    dress(mut r, mut a, mut worn)
     while r.next(
         mut a,
         { a, mut sh =>
@@ -268,6 +278,7 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         },
     ) {
         if a.wins.is_empty() { break }
+        dress(mut r, mut a, mut worn)
         a.cx.now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
         let focused = false
         for w in a.wins { if r.window(w.id) is .Some(info) && info.focused { focused = true } }

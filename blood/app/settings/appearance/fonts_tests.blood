@@ -1,0 +1,42 @@
+/// The interface's fonts, chosen in Settings.
+namespace cn.app.settings.appearance_tests
+
+priv fn saved(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+test "font names are kept as a list, without quotes or empty entries" {
+    assert cn.app.settings.appearance.family(" \"JetBrains Mono\" ,, 'Noto Sans' , ") == "JetBrains Mono, Noto Sans"
+    assert cn.app.settings.appearance.family(" , ") == ""
+    let long = ""
+    for _ in 0..300 { long.push("é") }
+    assert cn.app.settings.appearance.family(long).len() == 512
+}
+
+test "every face of the interface follows its family, and the italic stays readable without one" {
+    let f = cn.app.settings.appearance.families(saved("{\"uiFontFamily\":\"Georgia\",\"monoFontFamily\":\"Courier New\"}"))
+    let faces = f.faces()
+    for (face, spec) in faces {
+        if face == ui.FACE_USER { assert spec.starts_with("Georgia:italic,") && spec.len() > 15 }
+        else { assert spec == (if face == ui.FACE_MONO || face == ui.FACE_TABULAR_MONO { "Courier New" } else { "Georgia" }) }
+    }
+    assert faces.len() == 8
+    for (face, spec) in cn.app.settings.appearance.families(.Null).faces() { assert spec.is_empty() == (face != ui.FACE_USER) }
+}
+
+test "a font is typed, saved with Enter and reset" {
+    provide { std.sys.Host } {
+        let r = cn.app.testing.Rig.new(1100.0, 760.0)
+        r.settings(.General)
+        let card = cn.app.testing.page(.General, "appearance").child("fonts")
+        let field = card.child("sans").child("control").child("field")
+        assert r.shows(field) && !r.shows(card.child("actions").child("save"))
+        r.input(.Focus { id: field })
+        r.input(.Commit { text: "Georgia" })
+        assert r.shows(card.child("actions").child("save"))
+        r.key(.Enter, ui.Mods {})
+        assert cn.client.str_at(r.app.cx.prefs, "uiFontFamily") == .Some("Georgia")
+        assert !r.shows(card.child("actions").child("save"))
+        r.click(card.child("actions").child("reset"))
+        assert cn.client.str_at(r.app.cx.prefs, "uiFontFamily") is .None
+        assert !r.shows(card.child("actions").child("reset"))
+    }
+}

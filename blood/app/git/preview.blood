@@ -311,6 +311,9 @@ fn State.rebuild(mut s: State, f: cn.richtext.Fonts, more: str) needs { ui.Windo
     else { s.reader.doc.splice(0, shown, move pages) }
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) { s.reader.host = 0 }
+
 /// Lays the diff out for the room it has, between two pictures.
 pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<Msg> needs { ui.WindowHost } {
     let changed = s.reader.doc.width != room.w || s.reader.doc.view_h != room.h

@@ -882,6 +882,9 @@ pub fn State.settle_drafts(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut f
     s.keep_soon(cx, p, mut fx)
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) { s.aside.host = 0 }
+
 /// Takes the room the last picture gave the prompt. `host` is the window's text host. Says whether to draw again.
 pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.WindowHost } {
     if s.room == room && s.aside.host == host { return false }

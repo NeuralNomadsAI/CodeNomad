@@ -28,11 +28,11 @@ pub enum Edit {
     Discard { yes: bool }
 }
 
-priv fn capped(text: str) -> str {
+priv fn capped(text: str, most: u64) -> str {
     let out = ""
     let n: u64 = 0
     for c in text.chars() {
-        if n == 80 { break }
+        if n == most { break }
         out.push_char(c)
         n += 1
     }
@@ -94,7 +94,7 @@ pub fn edit(mut e: Editor, cx: cn.app.Cx, move msg: Edit, mut fx: cn.app.Fx<Msg,
             hex[i] = text
             e.draft = .Some(Draft { of: selection_key(cx, is_dark), hex })
         }
-        .Name { text } => e.name = capped(text)
+        .Name { text } => e.name = capped(text, 80)
         .New => {
             if presets(cx.ui_state, is_dark).len() >= MAX_PRESETS { return }
             e.creating = true

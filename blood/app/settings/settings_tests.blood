@@ -17,7 +17,7 @@ test "a merge patch merges objects, removes with null and replaces the rest" {
 }
 
 test "the gear opens Settings, a choice shows at once, and later ones wait for the write in flight" {
-    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    let r = cn.app.testing.Rig.new(1100.0, 1100.0)
     r.click(ui.key("window").child("frame").child("bar").child("tools").child("settings"))
     r.front = r.app.wins.len() - 1
     r.draw()

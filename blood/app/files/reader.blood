@@ -114,6 +114,9 @@ pub fn State.close_file(mut s: State) {
     s.reader = Reader { fonts: move kept, host: s.reader.host, wrap: s.reader.wrap, dirty: true }
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) { s.reader.host = 0 }
+
 /// Lays the file out for the room it has, between two pictures.
 pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<Msg> needs { ui.WindowHost } {
     let changed = s.reader.doc.width != room.w || s.reader.doc.view_h != room.h

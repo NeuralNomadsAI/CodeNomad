@@ -7,7 +7,7 @@ What differs to the eye between CodeNomad in Rust and in Blood: same server, dat
 | Where | Rust | Blood | `ui.kit` alone | Advice | Why |
 | --- | --- | --- | --- | --- | --- |
 | Tokens and permission mode of Status | Chips, with a line of totals; two wide buttons | One line per count, no totals; two small buttons | - | Match Rust | The totals are missing |
-| Missing entries | Edit menu, worktree in the composer, Fonts | None of them | - | Fix | Actions lost, not a matter of taste |
+| Missing entries | Worktree in the composer | None of them | - | Fix | Actions lost, not a matter of taste |
 
 ## Choices
 

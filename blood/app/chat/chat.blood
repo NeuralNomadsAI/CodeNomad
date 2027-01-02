@@ -623,6 +623,12 @@ pub fn scrolled(d: cn.richtext.Doc) -> cn.theme.Scrolled {
     cn.theme.Scrolled { at: d.offset(), view: d.view_h, total: ui.engine.points(d.list.rows.total()) }
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) {
+    s.host = 0
+    s.cards.refont()
+}
+
 /// Lays out the pages for the room they have. Runs between two pictures, with the text measures the
 /// other functions lack. `glides` is in pixels per point where things may move, `rect` finds a node of the last picture. A message
 /// back asks for another.

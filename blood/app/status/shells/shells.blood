@@ -279,6 +279,9 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) { s.host = 0 }
+
 /// Lays the output out for the room it has, between two pictures. Says whether it changed.
 pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.WindowHost } {
     let .Some(o) = std.mem.replace(mut s.open, .None) else { return false }

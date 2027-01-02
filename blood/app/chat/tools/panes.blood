@@ -127,6 +127,9 @@ pub fn seek(mut s: State, card: str, terms: Vec<str>) {
     s.version += 1
 }
 
+/// The window's fonts changed.
+pub fn State.refont(mut s: State) { s.host = 0 }
+
 /// Lays out the panes of a call on screen, `width` wide. `rev` changes with the call. Says whether
 /// the picture has to be drawn again.
 pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool, delivery: Delivery, rev: u64, host: u64, width: f32, view_h: f32) -> bool needs { ui.WindowHost } {

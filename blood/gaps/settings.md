@@ -1,7 +1,7 @@
 - A `ui` write does not clear the search cache, and a write of the saved servers does not reconcile the preview owners: those areas have no entry for it yet.
 - Notifications: choosing a system notification does not ask the OS for permission (needed on macOS), and a drag does not check several boxes at once. Needs the platform's notification service.
 - Appearance: colours are edited as hex codes and RGB sliders, without a colour picker.
-- Appearance: interface fonts are not ported: `ui_text_register_face` refuses faces below `ui.FACE_USER`, so an app cannot replace the built-in families.
+- Appearance: interface fonts: on Android `ui` takes font files only, so a family typed there changes nothing. macOS is written, never built or tried.
 - Advanced: environment variables are not locked on a server without atomic preference patches (no capability check).
 - Missions: a saved server's model list does not put its favorite and recent models first: its `ui` state is not read (`settings/target.blood` `away_cx`).
 - Info: the server log shows its last 16 KiB.

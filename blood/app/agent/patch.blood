@@ -45,6 +45,9 @@ fn patch_page(text: str, path: str, whole: bool) -> cn.richtext.Page {
     page
 }
 
+/// The window's fonts changed.
+pub fn refont(mut s: State) { s.patch.host = 0 }
+
 /// Lays out the patch on screen, between two pictures. `dock` is the id of the dock. Says whether to draw again.
 pub fn arrange(mut s: State, host: u64, dock: ui.Id, rect: |ui.Id| -> Option<ui.Rect>) -> bool needs { ui.WindowHost } {
     let .Some(i) = s.permission_at() else { return false }
