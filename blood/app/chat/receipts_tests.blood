@@ -41,6 +41,8 @@ test "decisions that cannot be read say it once, and are all read again once one
         let asked: Vec<str> = []
         for w in r.app.work { if w.job is .Chat { job: .Answers { message, .. } } && !message.is_empty() { asked.push(message.clone()) } }
         assert asked.len() > 1
+        // The last on screen says it: what shows under it later pushes no other answer out of view.
+        asked.reverse()
         for id in asked { tell(mut r, .Answers { session: "ses_a", message: id.clone(), more: false, found: .None }) }
         let lines = 0u64
         for i in r.tab().chat.items { if i.key.ends_with("/r") { lines += 1 } }
