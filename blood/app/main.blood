@@ -179,6 +179,7 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
     let first = true
+    let layout_read: u64 = 0
     // Read once at the start, then at each of the system's messages.
     bus.say(.SystemSettings)
     // No message is taken before.
@@ -287,8 +288,12 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
-                let keys = [slot.sh.chord_char(c.to_u32()) for c in std.bytes.of_str(cn.app.PLACED)]
-                if keys != a.cx.placed && !keys.contains(0) { later.push((slot.id, .Placed { keys })) }
+                // Windows is asked for each character: once a second follows a change of layout.
+                if a.cx.now >= layout_read + 1000 {
+                    layout_read = a.cx.now
+                    let keys = [slot.sh.chord_char(c.to_u32()) for c in std.bytes.of_str(cn.app.PLACED)]
+                    if keys != a.cx.placed && !keys.contains(0) { later.push((slot.id, .Placed { keys })) }
+                }
                 if a.cx.images.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) {
                     let wrote = slot.sh.clipboard_write(text)
