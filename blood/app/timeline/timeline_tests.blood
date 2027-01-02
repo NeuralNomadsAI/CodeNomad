@@ -409,6 +409,17 @@ test "choosing a hit of the open conversation keeps the panel; Escape closes it"
     assert r.shows(panel) && r.tab().timeline.search.selected == .Some(0)
 }
 
+test "choosing a search scope leaves the keyboard in the field" {
+    let r = loaded(users(3))
+    say(mut r, .Open)
+    say(mut r, .Query { text: "needle" })
+    r.click(cn.app.testing.popup(0, "timeline").child("search").child("scope").child("where").index(1))
+    assert r.tab().timeline.search.everywhere
+    answer(mut r, 0, 2, .None)
+    r.key(.Enter, ui.Mods {})
+    assert r.tab().timeline.search.selected == .Some(0)
+}
+
 test "the pointer previews a mark it is over, and a press makes it current" {
     let r = loaded(users(5))
     let tab = r.tab().project.tab
