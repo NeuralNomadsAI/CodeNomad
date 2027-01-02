@@ -6,6 +6,11 @@ test "app locales name espeak voices" {
     }
 }
 
+test "a voice of the same tag comes before one of the same language" {
+    assert suits("fr-FR", "fr-fr") == 2 && suits("fr-CA", "fr") == 1 && suits("fr-CA", "fr-FR") == 1
+    assert suits("fil-PH", "fi") == 0 && suits("en-US", "fr-FR") == 0
+}
+
 test "only mono PCM16 is taken, whatever the data size claims" {
     let head: Vec<u8> = b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\xff\xff\xff\xff\x10\x00\x20\x00".to_vec()
     let spoken = parse_mono_wav(head.view_of()) ?? fail std.NotFound {}
