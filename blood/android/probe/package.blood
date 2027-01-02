@@ -25,7 +25,6 @@ Package {
                 "gen/speech.c",
                 "gen/window_posix.c",
                 "gen/look.c",
-                "gen/files.c",
                 "gen/hwnd_posix.c",
             ]
             include_dirs: ["gen"]

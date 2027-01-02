@@ -1,19 +1,162 @@
 /// Files the user hands over: the system's open dialog, and the files or the picture on the clipboard.
 namespace cn.host.files
 
-pub shareable extern service FilesSys {
-    fn pick() -> u64 = "cnh_files_pick"
-    fn save(name: [u8]) -> u64 = "cnh_files_save"
-    fn clip_files() -> u64 = "cnh_clip_files"
-    fn clip_png() -> u64 = "cnh_clip_png"
-    fn len(handle: u64) -> u64 = "cnh_bytes_len"
-    fn take(handle: u64, mut out: [u8]) -> bool = "cnh_bytes_take"
+/// What files need of the system.
+pub layer FilesSys = { FilesOps, cn.host.win32.Win32 }
+
+pub shareable extern service FilesOps {
+    @target(os: "windows")
+    fn ask_open(ask: u64) -> i32 = "GetOpenFileNameW"
+    @target(os: "windows")
+    fn ask_save(ask: u64) -> i32 = "GetSaveFileNameW"
+    @target(os: "windows")
+    fn clip_open(window: u64) -> i32 = "OpenClipboard"
+    @target(os: "windows")
+    fn clip_close() -> i32 = "CloseClipboard"
+    @target(os: "windows")
+    fn clip_has(kind: u32) -> i32 = "IsClipboardFormatAvailable"
+    @target(os: "windows")
+    fn clip_get(kind: u32) -> u64 = "GetClipboardData"
+    @target(os: "windows")
+    fn clip_kind(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
+    @target(os: "windows")
+    fn dropped(drop: u64, index: u32, @ptr mut out: [u16], room: u32) -> u32 = "DragQueryFileW"
+    @target(os: "windows")
+    fn lock(memory: u64) -> u64 = "GlobalLock"
+    @target(os: "windows")
+    fn unlock(memory: u64) -> i32 = "GlobalUnlock"
+    @target(os: "windows")
+    fn size(memory: u64) -> u64 = "GlobalSize"
+    @target(os: "windows")
+    fn memory_stream(memory: u64, owned: i32, mut stream: u64) -> i32 = "CreateStreamOnHGlobal"
+    @target(os: "windows")
+    fn stream_memory(stream: u64, mut memory: u64) -> i32 = "GetHGlobalFromStream"
+    @target(os: "windows")
+    fn gdi_start(mut token: u64, @ptr input: [u64], output: u64) -> i32 = "GdiplusStartup"
+    @target(os: "windows")
+    fn gdi_stop(token: u64) = "GdiplusShutdown"
+    @target(os: "windows")
+    fn image_of(bitmap: u64, palette: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromHBITMAP"
+    @target(os: "windows")
+    fn image_save(image: u64, stream: u64, @ptr encoder: [u8], options: u64) -> i32 = "GdipSaveImageToStream"
+    @target(os: "windows")
+    fn image_free(image: u64) -> i32 = "GdipDisposeImage"
+    @target(os: "windows")
+    fn pause(ms: u32) = "Sleep"
 }
 
-priv fn bytes_of(handle: u64) -> Option<Vec<u8>> needs { FilesSys } {
-    if handle == 0 { return .None }
-    let out = Vec.zeroed_u8(FilesSys.len(handle))
-    if FilesSys.take(handle, mut out) { .Some(out) } else { .None }
+// Flags of the dialogs: the Explorer style without its "read-only" box, leaving the current folder alone.
+const PLAIN: u32 = 0x8_000c
+const SEVERAL: u32 = 0x200
+const MUST_EXIST: u32 = 0x1800
+const ASK_REPLACE: u32 = 0x802
+const NOT_RECENT: u32 = 0x200_0000
+
+/// A Windows file dialog over this process's window. `name` is what it proposes, `ending` the only
+/// extension it shows.
+priv fn dialog(save: bool, flags: u32, title: str, name: str, ending: str) -> Vec<str> needs { FilesSys } {
+    if !(std.os.target() is .Windows) { return [] }
+    let room: u64 = 65_536
+    // Three texts after the 152 bytes of OPENFILENAMEW: the title, the filter, the chosen names.
+    let titled = cn.host.win32.wide(title)
+    let kinds = cn.host.win32.wide("*.$ending\0*.$ending\0")
+    let proposed = cn.host.win32.wide(name)
+    if proposed.len() >= room * 2 { return [] }
+    let at = cn.host.win32.hold([], 152 + titled.len() + kinds.len() + room * 2)
+    defer { let _ = cn.host.win32.Win32.local_free(at) }
+    let kinds_at = at + 152 + titled.len()
+    let names_at = kinds_at + kinds.len()
+    let ask: Vec<u8> = []
+    for word in [
+        152u64, cn.host.win32.front_window(), 0, if ending.is_empty() { 0 } else { kinds_at }, 0, 0, names_at, room, 0, 0, 0,
+        if title.is_empty() { 0 } else { at + 152 }, (flags | PLAIN).to_u64(), if save && !ending.is_empty() { kinds_at + 4 } else { 0 }, 0, 0, 0, 0, 0,
+    ] { ask.push_u64_le(word) }
+    for part in [titled, kinds, proposed] { ask.push_bytes(part.view_of()) }
+    cn.host.win32.Win32.copy_in(at, ask.view_of(), ask.len())
+    let com = cn.host.win32.Win32.com_start(0, 6) >= 0
+    let chosen = if save { FilesOps.ask_save(at) } else { FilesOps.ask_open(at) }
+    if com { cn.host.win32.Win32.com_stop() }
+    if chosen == 0 { [] } else { whole(cn.host.win32.texts_at(names_at)) }
+}
+
+/// One file is a whole path; several are a folder, then each name.
+priv fn whole(names: Vec<str>) -> Vec<str> {
+    if names.len() < 2 { return names.clone() }
+    let folder = if names[0].ends_with("\\") { names[0].clone() } else { "${names[0]}\\" }
+    Vec.from_fn(names.len() - 1, { i => "$folder${names[i + 1]}" })
+}
+
+/// Asks the user for one file of this extension. Windows only: the dialog of `ui.desktop` has no owner window in Blood 0.0.30,
+/// so it falls behind ours, which stays usable meanwhile.
+pub fn choose_kind(title: str, ending: str) -> Option<str> needs { FilesSys } {
+    dialog(false, MUST_EXIST | NOT_RECENT, title, "", ending).get_cloned(0)
+}
+
+/// Another program may hold the clipboard for a moment.
+priv fn clipboard() -> bool needs { FilesSys } {
+    if !(std.os.target() is .Windows) { return false }
+    for _ in 0..10 {
+        if FilesOps.clip_open(0) != 0 { return true }
+        FilesOps.pause(20)
+    }
+    false
+}
+
+priv fn clip_files() -> Vec<str> needs { FilesSys } {
+    if !(std.os.target() is .Windows) || FilesOps.clip_has(15) == 0 || !clipboard() { return [] }
+    defer { let _ = FilesOps.clip_close() }
+    let drop = FilesOps.clip_get(15)
+    let path: Vec<u16> = Vec.filled(32_768, 0)
+    let out: Vec<str> = []
+    if drop == 0 { return out }
+    for i in 0..FilesOps.dropped(drop, 0xffff_ffff, mut path, 0) {
+        if FilesOps.dropped(drop, i, mut path, 32_768) > 0 { out.push(cn.host.win32.narrow(path.view_of())) }
+    }
+    out
+}
+
+/// What a block of the system's shared memory holds, up to `len` bytes.
+priv fn shared(memory: u64, len: u64) -> Option<Vec<u8>> needs { FilesSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let at = FilesOps.lock(memory)
+    if at == 0 { return .None }
+    defer { let _ = FilesOps.unlock(memory) }
+    .Some(cn.host.win32.bytes_at(at, std.num.min(len, FilesOps.size(memory))))
+}
+
+/// The picture as a PNG: the program's own when it gave one.
+priv fn clip_png() -> Option<Vec<u8>> needs { FilesSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let png = FilesOps.clip_kind(std.sys.utf8_to_utf16_nul("PNG").view_of())
+    if FilesOps.clip_has(png) == 0 && FilesOps.clip_has(2) == 0 || !clipboard() { return .None }
+    defer { let _ = FilesOps.clip_close() }
+    let given = if FilesOps.clip_has(png) != 0 { FilesOps.clip_get(png) } else { 0 }
+    if given != 0 { if shared(given, std.u64.MAX) is .Some(bytes) { return .Some(bytes) } }
+    let bitmap = FilesOps.clip_get(2)
+    if bitmap == 0 { .None } else { png_of(bitmap) }
+}
+
+/// GDI+'s PNG encoder, {557cf406-1a04-11d3-9a73-0000f81ef32e}.
+const PNG: [u8; 16] = [0x06, 0xf4, 0x7c, 0x55, 0x04, 0x1a, 0xd3, 0x11, 0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e]
+
+priv fn png_of(bitmap: u64) -> Option<Vec<u8>> needs { FilesSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let token: u64 = 0
+    if FilesOps.gdi_start(mut token, [1, 0, 0], 0) != 0 { return .None }
+    defer FilesOps.gdi_stop(token)
+    let image: u64 = 0
+    if FilesOps.image_of(bitmap, 0, mut image) != 0 { return .None }
+    defer { let _ = FilesOps.image_free(image) }
+    let stream: u64 = 0
+    if FilesOps.memory_stream(0, 1, mut stream) < 0 { return .None }
+    defer cn.host.win32.release(stream)
+    let memory: u64 = 0
+    if FilesOps.image_save(image, stream, PNG, 0) != 0 || FilesOps.stream_memory(stream, mut memory) < 0 { return .None }
+    // IStream.Stat, without the name: the size is the third word. The memory itself is larger.
+    let stat = cn.host.win32.hold([], 80)
+    defer { let _ = cn.host.win32.Win32.local_free(stat) }
+    if cn.host.win32.call(stream, 12, [stat, 1]) < 0 { return .None }
+    shared(memory, cn.host.win32.word_at(stat + 16))
 }
 
 priv fn paths(text: str, ending: str) -> Vec<str> { [p.to_owned() for p in std.text.split_views(text, ending.clone()) if !p.is_empty()] }
@@ -27,7 +170,7 @@ priv fn printed(name: str, args: Vec<str>) -> Option<str> needs { std.sys.Proces
 
 /// Lets the user choose files, for as long as it takes.
 pub fn choose() -> Vec<str> needs { FilesSys, std.sys.Process } {
-    if std.os.target() is .Windows { return paths(std.text.from_utf8_lossy(bytes_of(FilesSys.pick()) ?? []), "\0") }
+    if std.os.target() is .Windows { return dialog(false, SEVERAL | MUST_EXIST, "", "", "") }
     let out = if std.os.target() is .MacOs {
         printed("osascript", ["-e", "set out to \"\"", "-e", "repeat with f in (choose file with multiple selections allowed)", "-e", "set out to out & POSIX path of f & linefeed", "-e", "end repeat", "-e", "out"])
     } else {
@@ -39,7 +182,7 @@ pub fn choose() -> Vec<str> needs { FilesSys, std.sys.Process } {
 /// Lets the user say where to save a file, proposing `name`; none when they give up. The dialog asks
 /// before a file is replaced.
 pub fn choose_save(name: str) -> Option<str> needs { FilesSys, std.sys.Process } {
-    if std.os.target() is .Windows { return paths(std.text.from_utf8_lossy(bytes_of(FilesSys.save(std.bytes.of_str(name).view_of())) ?? []), "\0").get_cloned(0) }
+    if std.os.target() is .Windows { return dialog(true, ASK_REPLACE, "", name, std.path.extension_in(.Windows, name) ?? "").get_cloned(0) }
     let out = if std.os.target() is .MacOs {
         printed("osascript", ["-e", "POSIX path of (choose file name default name \"${name.replace("\\", "\\\\").replace("\"", "\\\"")}\")"])
     } else {
@@ -49,12 +192,12 @@ pub fn choose_save(name: str) -> Option<str> needs { FilesSys, std.sys.Process }
 }
 
 /// The files copied in the system's file manager. Windows only.
-pub fn copied() -> Vec<str> needs { FilesSys } { paths(std.text.from_utf8_lossy(bytes_of(FilesSys.clip_files()) ?? []), "\0") }
+pub fn copied() -> Vec<str> needs { FilesSys } { clip_files() }
 
 /// The picture on the clipboard, as a PNG.
 pub fn picture() -> Option<Vec<u8>> needs { FilesSys, std.sys.Process } {
     match std.os.target() {
-        .Windows => bytes_of(FilesSys.clip_png())
+        .Windows => clip_png()
         .Linux => {
             // As text: what a command prints is read as UTF-8.
             let text = printed("sh", ["-c", "{ wl-paste --type image/png 2>/dev/null || xclip -selection clipboard -t image/png -o; } | base64 -w0"]) ?? return .None
