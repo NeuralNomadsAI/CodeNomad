@@ -286,7 +286,8 @@ impl AccountService {
             "session.execution.started" | "session.execution.interrupted" | "session.archived" | "session.deleted"
         ) && let Some(session_id) = event["data"]["sessionID"].as_str()
         {
-            app.provider_usage.waits.forget(session_id);
+            // Off this loop: the events of every window follow.
+            app.provider_usage.waits.forget(app, session_id);
         }
         if !matches!(
             kind,
@@ -341,7 +342,7 @@ impl AccountService {
                 inner.marks.switched(integration_id, created, cred);
                 drop(inner);
                 if chosen {
-                    app.provider_usage.waits.forget_integration(integration_id);
+                    drop(app.provider_usage.waits.forget_integration(app, integration_id));
                 }
             }
             return;

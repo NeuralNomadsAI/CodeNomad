@@ -50,7 +50,7 @@ Sie können für einen Anbieter mehrere Anmeldungen speichern.
 
 Die Unterhaltung zeigt **Kontingent erschöpft**. Ist die Zurücksetzung innerhalb von 26 Stunden angekündigt, startet CodeNomad die Unterhaltung zu diesem Zeitpunkt neu; **Abbrechen** im Hinweis verhindert das. Bei Anbietern aus der Tabelle oben muss dafür **Konto automatisch auswählen** aktiviert sein, was zwei gespeicherte Konten voraussetzt; bei anderen ist nichts nötig.
 
-Ist **Konto automatisch auswählen** aktiviert und ein anderes Konto frei, wechselt CodeNomad und startet sofort neu.
+Ist **Konto automatisch auswählen** aktiviert und ein anderes Konto frei, wechselt CodeNomad und startet sofort neu. Kann der Neustart nicht gesendet werden, versucht CodeNomad es erneut und zeigt den Hinweis an.
 
 Unteragenten, Unterhaltungen von Missionen, Runden, die Sie gestoppt haben, und Unterhaltungen, die inzwischen weitergegangen sind, werden nicht neu gestartet. Prüfen Sie nach einem Fehlschlag die Unterhaltung, bevor Sie etwas erneut senden.
 

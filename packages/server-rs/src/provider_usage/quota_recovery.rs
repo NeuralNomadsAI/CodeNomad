@@ -579,6 +579,14 @@ fn restamp_after_manual_change(
     }
 }
 
+/// When `error` itself announces a reset within reach, how long until a restart is due for it.
+pub(super) fn announced_delay(session_id: &str, error: &Value, now: u64) -> Option<u64> {
+    let body = error["body"].as_str().or_else(|| error["response"]["body"].as_str());
+    let reset_at = error_reset(error, body, error["message"].as_str(), now);
+    let spent = SnapshotReset { exhausted: true, reset_at };
+    schedule_retry(session_id, true, None, spent, None, now, now)["delayMs"].as_u64()
+}
+
 pub(super) fn schedule_retry(
     session_id: &str,
     confirmed: bool,

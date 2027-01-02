@@ -49,6 +49,34 @@ async fn a_root_turn_failed_on_quota_is_restarted_under_one_message_id() {
 
 const SESSION: &str = "ses_1";
 
+fn refused(h: &TestHarness) {
+    let failure = json!({"sessionID": SESSION, "error": {"type": "provider.quota", "status": 429}});
+    event(h, "evt_refused", "session.execution.failed", failure);
+}
+
+fn start_timer(h: &TestHarness) -> (CancellationToken, tokio::task::JoinHandle<()>) {
+    let stop = CancellationToken::new();
+    (stop.clone(), tokio::spawn(crate::provider_usage::quota_wait::run(h.app.clone(), stop)))
+}
+
+/// The next announcement of the waits.
+async fn announced(h: &TestHarness, sub: &crate::events::Sub) -> Value {
+    let next = async {
+        loop {
+            match h.app.events.pop(sub) {
+                crate::events::Next::Frame(text) => {
+                    let frame: Value = serde_json::from_str(&text).unwrap();
+                    if frame["owner"] == "quotaWaits" {
+                        return frame["value"].clone();
+                    }
+                }
+                _ => sub.ready.notified().await,
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), next).await.unwrap()
+}
+
 async fn settled(h: &TestHarness) {
     let state = h.app.provider_usage.accounts.connection_state(&h.endpoint);
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -189,7 +217,9 @@ async fn an_unreadable_quota_at_the_hour_restarts_the_turn() {
     let at = now_ms();
     let [integration, provider, model] = ["openai", "openai", "model-1"].map(str::to_owned);
     let waits = &h.app.provider_usage.waits;
-    waits.set(SESSION, Wait { at, due: at, tries: 0, integration, usage_only: false, provider, model }, waits.mark());
+    let mut wait =
+        Wait { at, due: at, tries: 0, integration, usage_only: false, provider, model, immediate: false, write: 0 };
+    drop(waits.set(&h.app, SESSION, &mut wait, waits.mark()));
     waits.wake(&h.app, at).await;
     assert_eq!(sent(&h), 1);
 }
@@ -285,28 +315,261 @@ async fn a_second_refusal_sent_before_the_change_does_not_leave_the_new_account(
 async fn the_waits_are_announced_and_cancelling_one_removes_it() {
     let (h, wait) = all_full("evt_shown").await;
     let sub = h.app.events.subscribe();
-    let stop = CancellationToken::new();
-    let timer = tokio::spawn(crate::provider_usage::quota_wait::run(h.app.clone(), stop.clone()));
-    let announced = || async {
-        loop {
-            match h.app.events.pop(&sub) {
-                crate::events::Next::Frame(text) => {
-                    let frame: Value = serde_json::from_str(&text).unwrap();
-                    if frame["owner"] == "quotaWaits" {
-                        return frame["value"].clone();
-                    }
-                }
-                _ => sub.ready.notified().await,
-            }
-        }
-    };
-    let first = tokio::time::timeout(Duration::from_secs(10), announced()).await.unwrap();
-    assert_eq!(first[SESSION]["at"], wait.at);
+    let (stop, timer) = start_timer(&h);
+    assert_eq!(announced(&h, &sub).await[SESSION]["at"], wait.at);
     let uri = format!("/api/quota-waits/{SESSION}");
     let (status, ..) = send_route(h.app.clone(), h.principal.clone(), Method::DELETE, &uri, None).await;
     assert_eq!(status, Status::NO_CONTENT);
-    let then = tokio::time::timeout(Duration::from_secs(10), announced()).await.unwrap();
-    assert_eq!(then, json!({}));
+    assert_eq!(announced(&h, &sub).await, json!({}));
     stop.cancel();
     timer.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_server_killed_while_the_account_changes_still_restarts_the_turn() {
+    let h = accounts([100.0, 20.0, 20.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    let (seen, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    h.state.lock().unwrap().activate_seen = Some(seen.clone());
+    h.state.lock().unwrap().activate_release = Some(release.clone());
+    let sub = h.app.events.subscribe();
+    let (stop, timer) = start_timer(&h);
+    assert_eq!(announced(&h, &sub).await, json!({}));
+    refused(&h);
+    seen.notified().await;
+    // What a server killed now leaves behind.
+    let file = h.app.data.join("quota-waits.json");
+    let left = std::fs::read(&file).ok();
+    release.notify_one();
+    settled(&h).await;
+    stop.cancel();
+    timer.await.unwrap();
+    // A normal switch shows no quota notice.
+    while let crate::events::Next::Frame(text) = h.app.events.pop(&sub) {
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        assert!(frame["owner"] != "quotaWaits" || frame["value"] == json!({}), "{text}");
+    }
+    match left {
+        Some(bytes) => std::fs::write(&file, bytes).unwrap(),
+        None => drop(std::fs::remove_file(&file)),
+    }
+    h.state.lock().unwrap().synthetics.clear();
+    h.app.provider_usage.waits.restart_server(&h.app.data);
+    let later = now_ms() + 120_000;
+    h.app.provider_usage.waits.wake(&h.app, later).await;
+    h.app.provider_usage.waits.wake(&h.app, later).await;
+    assert_eq!(sent(&h), 1);
+    let restart = h.state.lock().unwrap().synthetics[0].clone();
+    assert_eq!((&restart["id"], &restart["metadata"]["waited"]), (&json!("msg_2_quota"), &json!(false)));
+}
+
+#[tokio::test]
+async fn a_restart_that_could_not_be_sent_is_tried_again() {
+    let h = accounts([100.0, 20.0, 20.0]).await;
+    h.app.inner.lock().unwrap().workspaces.clear();
+    h.state.lock().unwrap().fail_synthetic = true;
+    refused(&h);
+    settled(&h).await;
+    let wait = h.app.provider_usage.waits.get(SESSION).expect("no restart owed");
+    // Put off: the notice shows it at once, with Cancel.
+    let sub = h.app.events.subscribe();
+    let (stop, timer) = start_timer(&h);
+    assert_eq!(announced(&h, &sub).await[SESSION]["at"], wait.at);
+    stop.cancel();
+    timer.await.unwrap();
+    h.app.provider_usage.waits.wake(&h.app, wait.at).await;
+    let put_off = h.app.provider_usage.waits.get(SESSION).unwrap();
+    assert_eq!(put_off.at, wait.at + 120_000);
+    h.state.lock().unwrap().fail_synthetic = false;
+    h.app.provider_usage.waits.wake(&h.app, put_off.at).await;
+    assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 1));
+    assert_eq!(h.state.lock().unwrap().synthetics[0]["metadata"]["waited"], false);
+}
+
+#[tokio::test]
+async fn what_the_user_does_cancels_the_restart_past_a_server_restart() {
+    for (kind, data) in [
+        ("session.execution.interrupted", json!({"sessionID": SESSION})),
+        ("session.archived", json!({"sessionID": SESSION})),
+        ("credential.switched", json!({"integrationID": "openai", "credentialID": "three"})),
+    ] {
+        // Waiting for the reset, and owed at once.
+        for used in [[100.0; 3], [100.0, 20.0, 20.0]] {
+            let h = accounts(used).await;
+            h.app.inner.lock().unwrap().workspaces.clear();
+            h.state.lock().unwrap().fail_synthetic = true;
+            refused(&h);
+            settled(&h).await;
+            let sub = h.app.events.subscribe();
+            let (stop, timer) = start_timer(&h);
+            announced(&h, &sub).await;
+            stop.cancel();
+            timer.await.unwrap();
+            // Killed as soon as the event's own write is done: the timer gets no turn to write.
+            event(&h, "evt_then", kind, data.clone());
+            let file = h.app.data.join("quota-waits.json");
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while std::fs::read_to_string(&file).is_ok_and(|text| text.contains(SESSION)) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            h.state.lock().unwrap().fail_synthetic = false;
+            h.app.provider_usage.waits.restart_server(&h.app.data);
+            h.app.provider_usage.waits.wake(&h.app, now_ms() + 2 * 3_600_000).await;
+            assert_eq!((h.app.provider_usage.waits.get(SESSION), sent(&h)), (None, 0), "{kind} {used:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_second_refusal_that_comes_to_nothing_keeps_the_restart_already_owed() {
+    let (h, wait) = all_full("evt_first").await;
+    // The account now asks to sign in again: nothing can take over.
+    h.state.lock().unwrap().needs_auth.insert("one".into());
+    refused(&h);
+    settled(&h).await;
+    assert_eq!(h.app.provider_usage.waits.get(SESSION), Some(wait));
+}
+
+#[tokio::test]
+async fn a_server_killed_while_usage_is_read_waits_for_the_announced_reset() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness("agy-agent", "agy-agent", vec![]).await;
+    let (seen, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    h.state.lock().unwrap().model = "gemini-neon".into();
+    h.state.lock().unwrap().plugin_hold = Some((seen.clone(), release.clone()));
+    let error = json!({"type": "provider.quota", "status": 429, "retryAfterMs": 3_600_000});
+    let refused_at = now_ms();
+    event(&h, "evt_usage", "session.execution.failed", json!({"sessionID": SESSION, "error": error}));
+    seen.notified().await;
+    // What a server killed now leaves behind.
+    let file = h.app.data.join("quota-waits.json");
+    let left = std::fs::read(&file).expect("nothing owed on disk");
+    release.notify_one();
+    settled(&h).await;
+    std::fs::write(&file, left).unwrap();
+    h.app.provider_usage.waits.restart_server(&h.app.data);
+    h.app.provider_usage.waits.wake(&h.app, refused_at + 120_000).await;
+    assert_eq!(sent(&h), 0);
+    h.app.provider_usage.waits.wake(&h.app, refused_at + 3_600_000 + 60_000).await;
+    assert_eq!(sent(&h), 1);
+    assert_eq!(h.state.lock().unwrap().synthetics[0]["metadata"]["waited"], true);
+}
+
+#[tokio::test]
+async fn a_cancellation_that_cannot_be_saved_says_so_and_keeps_the_wait() {
+    let (h, wait) = all_full("evt_full").await;
+    let file = h.app.data.join("quota-waits.json");
+    // A folder in its place refuses the write.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let uri = format!("/api/quota-waits/{SESSION}");
+    let cancel = || send_route(h.app.clone(), h.principal.clone(), Method::DELETE, &uri, None);
+    assert_eq!(cancel().await.0, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(h.app.provider_usage.waits.get(SESSION), Some(wait));
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(cancel().await.0, Status::NO_CONTENT);
+    assert_eq!(
+        (h.app.provider_usage.waits.get(SESSION), std::fs::read_to_string(&file).unwrap().as_str()),
+        (None, "{}")
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_or_parsed_is_never_written_over() {
+    let (h, wait) = all_full("evt_full").await;
+    let file = h.app.data.join("quota-waits.json");
+    let kept = std::fs::read(&file).unwrap();
+    // It cannot be read: nothing is taken in, and a later read finds it.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    h.app.provider_usage.waits.restart_server(&h.app.data);
+    assert_eq!(h.app.provider_usage.waits.get(SESSION), None);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &kept).unwrap();
+    let sub = h.app.events.subscribe();
+    let (stop, timer) = start_timer(&h);
+    assert_eq!(announced(&h, &sub).await[SESSION]["at"], wait.at);
+    stop.cancel();
+    timer.await.unwrap();
+    // It does not parse: set aside.
+    std::fs::write(&file, "{broken").unwrap();
+    h.app.provider_usage.waits.restart_server(&h.app.data);
+    assert_eq!(std::fs::read_to_string(file.with_extension("json.unreadable")).unwrap(), "{broken");
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn a_row_written_again_is_not_the_one_read_before() {
+    let (h, wait) = all_full("evt_full").await;
+    let waits = &h.app.provider_usage.waits;
+    // A reset wait dated by the error can have the very values of the row noted before it.
+    let mut again = wait.clone();
+    let _ = waits.set(&h.app, SESSION, &mut again, waits.mark()).1.await;
+    let _ = waits.replace(&h.app, SESSION, &wait, None).await;
+    assert!(waits.get(SESSION).is_some());
+}
+
+#[tokio::test]
+async fn a_cancellation_of_a_file_that_cannot_be_read_changes_nothing() {
+    let (h, wait) = all_full("evt_full").await;
+    let file = h.app.data.join("quota-waits.json");
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    h.app.provider_usage.waits.restart_server(&h.app.data);
+    let cancel = async |session: &str| {
+        let uri = format!("/api/quota-waits/{session}");
+        send_route(h.app.clone(), h.principal.clone(), Method::DELETE, &uri, None).await.0
+    };
+    assert_eq!(cancel(SESSION).await, Status::SERVICE_UNAVAILABLE);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &kept).unwrap();
+    // Another cancellation reads the file: the refused one left the wait there.
+    assert_eq!(cancel("ses_other").await, Status::NO_CONTENT);
+    assert_eq!(h.app.provider_usage.waits.get(SESSION).map(|kept| kept.at), Some(wait.at));
+    assert!(std::fs::read_to_string(&file).unwrap().contains(SESSION));
+}
+
+#[tokio::test]
+async fn a_second_refusal_killed_midway_keeps_the_restart_owed_at_the_reset() {
+    let (h, _) = all_full("evt_first").await;
+    let calls = {
+        let mut s = h.state.lock().unwrap();
+        s.restarted_once = true;
+        s.quota_delay = Duration::from_millis(500);
+        s.quota_calls.len()
+    };
+    let refused_at = now_ms();
+    refused(&h);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while h.state.lock().unwrap().quota_calls.len() == calls {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // What a server killed now leaves behind.
+    let file = h.app.data.join("quota-waits.json");
+    let left = std::fs::read(&file).unwrap();
+    settled(&h).await;
+    h.state.lock().unwrap().quota_delay = Duration::ZERO;
+    std::fs::write(&file, left).unwrap();
+    meter(&h, "one", 5.0);
+    h.app.provider_usage.waits.restart_server(&h.app.data);
+    h.app.provider_usage.waits.wake(&h.app, refused_at + 120_000).await;
+    assert_eq!(sent(&h), 1);
+}
+
+#[tokio::test]
+async fn an_event_of_a_conversation_without_a_wait_wakes_nothing() {
+    let (h, _) = all_full("evt_full").await;
+    let waits = &h.app.provider_usage.waits;
+    waits.woken().await;
+    event(&h, "evt_other", "session.archived", json!({"sessionID": "ses_other"}));
+    assert!(!waits.woken().await);
+    event(&h, "evt_gone", "session.archived", json!({"sessionID": SESSION}));
+    assert!(waits.woken().await);
 }

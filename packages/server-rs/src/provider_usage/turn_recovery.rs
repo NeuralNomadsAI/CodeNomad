@@ -9,7 +9,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Endpoint,
-    quota_recovery::{Ask, SnapshotReset, decide_retry, extract_reset_from_snapshot, is_quota_refusal, schedule_retry},
+    quota_recovery::{
+        Ask, SnapshotReset, announced_delay, decide_retry, extract_reset_from_snapshot, is_quota_refusal,
+        schedule_retry,
+    },
     quota_wait::Wait,
     read_snapshot_for_session,
     selection::{
@@ -75,32 +78,45 @@ pub(super) fn observe(app: &Shared, endpoint: &Arc<Endpoint>, state: &Arc<Connec
         match refusal {
             Refusal::Retrying { quota: false } => on_rate_refusal(&app, &endpoint, &session_id).await,
             Refusal::Retrying { quota: true } => {
-                change_account(&app, &endpoint, &session_id, &error, Ask::Server).await;
+                change_account(&app, &endpoint, &session_id, &error, Ask::Server, since).await;
             }
             Refusal::Failed => {
-                let changed = change_account(&app, &endpoint, &session_id, &error, Ask::Stopped).await;
-                let Some((decision, noted)) = changed else { return };
-                if decision["decision"] == "retry" {
-                    restart(&app, &endpoint, &session_id, false, &noted, since).await;
-                } else if decision["decision"] == "wait"
-                    && let Some(delay) = decision["delayMs"].as_u64()
-                {
-                    wait_for_reset(&app, &endpoint, &session_id, noted, delay, since).await;
+                let changed = change_account(&app, &endpoint, &session_id, &error, Ask::Stopped, since).await;
+                let Some((decision, noted, previous)) = changed else { return };
+                let waits = &app.provider_usage.waits;
+                let mut left = None;
+                match (decision["decision"].as_str(), decision["delayMs"].as_u64()) {
+                    (Some("retry"), _) => {
+                        // Put off: the timer tries it, and the notice shows it, with Cancel.
+                        if !restart(&app, &endpoint, &session_id, false, &noted, since).await {
+                            let put_off = Wait { tries: 1, ..noted.clone() };
+                            let _ = waits.replace(&app, &session_id, &noted, Some(put_off)).await;
+                            return;
+                        }
+                    }
+                    (Some("wait"), Some(delay)) => {
+                        wait_for_reset(&app, &endpoint, &session_id, &noted, delay, since).await;
+                    }
+                    // Nothing comes of this refusal: what was owed before it still is.
+                    _ => left = previous,
                 }
+                let _ = waits.replace(&app, &session_id, &noted, left).await;
             }
         }
     });
 }
 
 /// What `decide_retry` did about the conversation that was refused, with the provider, model and
-/// integration it had then: all that follows is about those. The times of the returned wait are unset.
+/// integration it had then: all that follows is about those. The returned wait is the restart owed, recorded
+/// for a stopped turn before the account changes, and the last value is the one it replaced.
 async fn change_account(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
     session_id: &str,
     error: &Value,
     ask: Ask,
-) -> Option<(Value, Wait)> {
+    since: u64,
+) -> Option<(Value, Wait, Option<Wait>)> {
     let session = native_session(app, endpoint, session_id).await.ok()?;
     let directory = session["location"]["directory"].as_str()?;
     resolve_session_directory(app, directory).await?;
@@ -110,20 +126,49 @@ async fn change_account(
     let usage_only = adapter.is_none();
     let integration = adapter.map_or(provider, |adapter| adapter.integration_id);
     let [integration, provider, model] = [integration, provider, model].map(str::to_owned);
-    let noted = Wait { at: 0, due: 0, tries: 0, integration, usage_only, provider, model };
+    let now = now_ms();
+    // Without accounts, nothing tells better than the error when to restart a server killed before Usage is read.
+    let announced = if usage_only { announced_delay(session_id, error, now) } else { None };
+    // Else later than the checks below take: the timer only sees to it if they end without an answer.
+    let at = now + announced.unwrap_or(AGAIN_MS);
+    // A restart already owed at a reset keeps that standing: a server killed now may still follow an immediate one.
+    let owed_at_reset = app.provider_usage.waits.get(session_id).is_some_and(|wait| !wait.immediate);
+    let immediate = announced.is_none() && !owed_at_reset;
+    let mut noted = Wait { at, due: at, tries: 0, integration, usage_only, provider, model, immediate, write: 0 };
+    let mut previous = None;
+    let driven = crate::missions::engine::drives(app, session_id).await;
+    let owed =
+        !excluded(&session, driven) && (usage_only || app.provider_usage.accounts.is_enabled(app, &noted.integration));
+    if ask == Ask::Stopped && owed {
+        let (replaced, saved) = app.provider_usage.waits.set(app, session_id, &mut noted, since);
+        previous = replaced;
+        // The account changes even when this cannot be written: holding it back would lose the restart for
+        // sure, going on loses it only if the server is also killed before a later write succeeds.
+        let _ = saved.await;
+    }
     let body = json!({ "error": error });
     let http = app.provider_usage.http();
-    Some((decide_retry(app, endpoint, session_id, &session, &body, http, ask).await, noted))
+    Some((decide_retry(app, endpoint, session_id, &session, &body, http, ask).await, noted, previous))
 }
 
-/// Keeps the restart of a turn no account can serve yet, unless it was cancelled meanwhile.
-async fn wait_for_reset(app: &Shared, endpoint: &Arc<Endpoint>, session_id: &str, noted: Wait, delay: u64, since: u64) {
-    let Ok(Some((_, model))) = point(app, endpoint, session_id, true).await else { return };
-    if !noted.is_on(&model) {
-        return;
+/// Keeps the restart of a turn no account can serve yet, unless it was cancelled meanwhile. A conversation
+/// that cannot be read now is checked at the reset.
+async fn wait_for_reset(
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    session_id: &str,
+    noted: &Wait,
+    delay: u64,
+    since: u64,
+) {
+    match point(app, endpoint, session_id, true).await {
+        Ok(Some((_, model))) if noted.is_on(&model) => {}
+        Ok(_) => return,
+        Err(()) => {}
     }
     let at = now_ms() + delay;
-    app.provider_usage.waits.set(session_id, Wait { at, due: at, ..noted }, since);
+    let mut wait = Wait { at, due: at, immediate: false, ..noted.clone() };
+    let _ = app.provider_usage.waits.set(app, session_id, &mut wait, since).1.await;
 }
 
 /// At the reset: the account is read once, and the conversation restarted if one can serve it. The
@@ -137,7 +182,9 @@ pub(super) async fn resume(app: &Shared, session_id: &str, wait: &Wait, now: u64
     let later = || Some(Wait { at: now + again, tries: wait.tries.saturating_add(1), ..wait.clone() });
     let deadline = tokio::time::Instant::now() + app.provider_usage.accounts.preflight_timeout;
     let Ok(endpoint) = app.native.acquire(deadline).await else { return later() };
-    match point(app, &endpoint, session_id, true).await {
+    // A provider without accounts only ever restarts at a reset.
+    let waited = wait.usage_only || !wait.immediate;
+    match point(app, &endpoint, session_id, waited).await {
         Ok(Some((_, model))) if wait.is_on(&model) => {}
         Ok(_) => return None,
         Err(()) => return later(),
@@ -149,14 +196,17 @@ pub(super) async fn resume(app: &Shared, session_id: &str, wait: &Wait, now: u64
     };
     match checked {
         Checked::Ready => {
-            let settled = restart(app, &endpoint, session_id, true, wait, since).await;
+            let settled = restart(app, &endpoint, session_id, waited, wait, since).await;
             if settled { None } else { later() }
         }
         Checked::Later => later(),
         Checked::AllFull(reset_at) => {
             let active = SnapshotReset { exhausted: true, reset_at };
             match schedule_retry(session_id, true, None, active, None, now, now)["delayMs"].as_u64() {
-                Some(delay) => Some(Wait { at: now + delay, due: now + delay, tries: 0, ..wait.clone() }),
+                Some(delay) => {
+                    let at = now + delay;
+                    Some(Wait { at, due: at, tries: 0, immediate: false, ..wait.clone() })
+                }
                 // The announced reset passed while the accounts were being read.
                 None if reset_at.is_some_and(|at| at <= now) => later(),
                 None => None,
@@ -251,11 +301,18 @@ async fn restart(
     sent.is_ok()
 }
 
-/// The failed step to restart from. None for a subagent (its parent receives the failure), for a Mission
-/// or archived conversation, when the refusal is not the last thing that happened, or when the previous
-/// restart got nowhere. A restart at a reset (`waited`) may follow an immediate one that got nowhere,
-/// not another restart at a reset. `driven` is this server's own answer about Missions; without one, the
-/// mark on the conversations they create decides.
+/// A subagent (its parent receives the failure), a Mission or an archived conversation is never restarted.
+/// `driven` is this server's own answer about Missions; without one, the mark on the conversations they
+/// create decides.
+fn excluded(session: &Value, driven: Option<bool>) -> bool {
+    !session["parentID"].is_null()
+        || !session["time"]["archived"].is_null()
+        || driven.unwrap_or_else(|| !session["metadata"]["codenomad.mission"].is_null())
+}
+
+/// The failed step to restart from. None for an excluded conversation, when the refusal is not the last
+/// thing that happened, or when the previous restart got nowhere. A restart at a reset (`waited`) may
+/// follow an immediate one that got nowhere, not another restart at a reset.
 fn restart_point<'a>(
     session: &Value,
     driven: Option<bool>,
@@ -263,12 +320,7 @@ fn restart_point<'a>(
     newest_first: &'a [Value],
     waited: bool,
 ) -> Option<&'a str> {
-    if !session["parentID"].is_null()
-        || !session["revert"].is_null()
-        || !session["time"]["archived"].is_null()
-        || !inbox.is_empty()
-        || driven.unwrap_or_else(|| !session["metadata"]["codenomad.mission"].is_null())
-    {
+    if excluded(session, driven) || !session["revert"].is_null() || !inbox.is_empty() {
         return None;
     }
     let mut messages =

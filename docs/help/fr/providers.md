@@ -50,7 +50,7 @@ Vous pouvez enregistrer plusieurs connexions pour un même fournisseur.
 
 La conversation affiche **Quota épuisé**. Si la réinitialisation est annoncée dans les 26 heures, CodeNomad relance la conversation à ce moment-là, et **Annuler** sur l’avis l’en empêche. Les fournisseurs du tableau ci-dessus ont besoin que **Sélection automatique du compte** soit activée, ce qui demande deux comptes enregistrés ; les autres n’ont besoin de rien.
 
-Si **Sélection automatique du compte** est activée et qu’un autre compte est libre, CodeNomad bascule et relance aussitôt.
+Si **Sélection automatique du compte** est activée et qu’un autre compte est libre, CodeNomad bascule et relance aussitôt. Si la relance ne peut pas être envoyée, CodeNomad réessaie et affiche l’avis.
 
 Les sous-agents, les conversations de Mission, les tours que vous avez arrêtés et les conversations qui ont avancé depuis ne sont pas relancés. Après un échec, regardez la conversation avant de renvoyer quelque chose.
 

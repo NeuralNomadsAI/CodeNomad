@@ -50,7 +50,7 @@ You can save several sign-ins for one provider.
 
 The conversation shows **Quota exhausted**. If the reset is announced within 26 hours, CodeNomad restarts the conversation at that time, and **Cancel** on the notice stops it. Providers in the table above need **Auto-select account** on, which takes two saved accounts; others need nothing.
 
-With **Auto-select account** on and another account free, it switches and restarts at once.
+With **Auto-select account** on and another account free, it switches and restarts at once. If the restart cannot be sent, CodeNomad tries again and shows the notice.
 
 Subagents, Mission conversations, turns you stopped and conversations that moved on are not restarted. After a failure, check the conversation before you send something again.
 

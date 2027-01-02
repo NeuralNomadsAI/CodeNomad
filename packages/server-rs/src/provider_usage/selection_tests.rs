@@ -53,8 +53,13 @@ struct MockState {
     quota_hang: HashSet<String>,
     credential_hold: Option<(usize, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     plugin_response: Option<(Status, Value)>,
+    /// The next plugin Usage read says it arrived, then waits to be released.
+    plugin_hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     /// Bodies posted to a conversation's `synthetic` route.
     synthetics: Vec<Value>,
+    fail_synthetic: bool,
+    /// An earlier restart at once, refused again, precedes the failed turn.
+    restarted_once: bool,
 }
 
 fn codex_entry(id: &str, active: bool, label: &str) -> Value {
@@ -128,11 +133,15 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
             .map(|(_, v)| v.into_owned())
     });
     if path == "/api/rpc/provider-usage.agy-agent/read" {
-        let (directory, response) = {
+        let (directory, response, hold) = {
             let mut s = state.lock().unwrap();
             s.calls.push(format!("{method} {path}"));
-            (s.directory.clone(), s.plugin_response.clone())
+            (s.directory.clone(), s.plugin_response.clone(), s.plugin_hold.take())
         };
+        if let Some((seen, release)) = hold {
+            seen.notify_one();
+            release.notified().await;
+        }
         assert_eq!(method, Method::POST);
         assert_eq!(query_dir.as_deref(), Some(directory.as_str()));
         assert_eq!(req.headers()[header::CONTENT_TYPE], "application/json");
@@ -179,7 +188,11 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
     }
     if method == Method::POST && path.ends_with("/synthetic") {
         let bytes = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
-        state.lock().unwrap().synthetics.push(serde_json::from_slice(&bytes).unwrap());
+        let mut s = state.lock().unwrap();
+        if s.fail_synthetic {
+            return Status::INTERNAL_SERVER_ERROR.into_response();
+        }
+        s.synthetics.push(serde_json::from_slice(&bytes).unwrap());
         return Json(json!({})).into_response();
     }
     if method == Method::GET && path == "/api/credential" {
@@ -215,8 +228,13 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         (Method::PUT, p) if p.ends_with("/environment") => Status::NO_CONTENT.into_response(),
         (Method::GET, p) if p.ends_with("/inbox") => Json(json!({"data": []})).into_response(),
         (Method::GET, p) if p.ends_with("/message") => {
-            Json(json!({"data": [{"id": "msg_2", "type": "assistant", "error": {"type": "provider.quota"}}]}))
-                .into_response()
+            let mut data = vec![json!({"id": "msg_2", "type": "assistant", "error": {"type": "provider.quota"}})];
+            if s.restarted_once {
+                data.push(
+                    json!({"id": "msg_1", "type": "synthetic", "metadata": {"source": "codenomad.quota-restart"}}),
+                );
+            }
+            Json(json!({"data": data})).into_response()
         }
         (Method::GET, p) if p.starts_with("/api/session/") => Json(json!({
             "data": {
@@ -331,7 +349,10 @@ async fn setup_harness_with_timeout(
         quota_hang: HashSet::new(),
         credential_hold: None,
         plugin_response: None,
+        plugin_hold: None,
         synthetics: Vec::new(),
+        fail_synthetic: false,
+        restarted_once: false,
     }));
     let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native_addr = native_listener.local_addr().unwrap();
