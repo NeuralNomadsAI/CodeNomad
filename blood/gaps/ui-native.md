@@ -29,7 +29,7 @@ Our application contains four C files of `pkg/ui/win`, 15,900 lines. Blood can d
 ## The risk in speed
 
 - **Calls:** none. A thousand calls through `DispCallFunc` take 25 µs, out of the 16 ms of a picture. So `DispCallFunc` everywhere, and programs grant nothing.
-- **Loops over what is drawn:** the real one. `ui_gpu_render` (612 lines) sorts and copies every rectangle and glyph, and `text_win.c` looks up every text in its cache. Blood checks each index. To measure at each step on a full conversation.
+- **Loops over what is drawn:** none for graphics. On 619 frames of a conversation of 2,000 messages, sorting and copying takes 19.1 µs a frame in Blood and 20.3 in C, with the same bytes sent to the card. `for x in xs` copies each item: `let x: view T = xs[i]` is what closes the gap. Text, which looks up every run in its cache, is still to measure.
 - **Opening:** the first picture leaves 109 ms after the start. A `std.hot` table or a first arena made on the way would show there.
 
 ## The order
@@ -38,7 +38,7 @@ From the top down: the window calls graphics and accessibility, graphics calls t
 
 1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 57 lines of Blood for 115 of C, with opening and frames unchanged. Branches `ui-blood-clipboard` and, for 0.0.30, `030/clipboard-blood`.
 2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step: only 355 of its 6,158 lines do without the state of a window, and most of those are called by the rest.
-3. **Graphics** (`d3d12_win.c`), with opening and frames measured before and after.
+
 4. **Text** (`text_win.c`).
 5. **Accessibility** (`uia_win.c`): on no fast path, and on its own once the window is in Blood.
 

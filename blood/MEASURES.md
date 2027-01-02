@@ -78,7 +78,7 @@ Blood takes 60 MB more than Rust with ten tabs, and 65 MB less in RAM.
 
 - The card's driver: about 77 MB, which drawing on the processor would save.
 - `ui`: the buffers of a scene, about 30 MB. They double at each power of two of elements.
-- `std`: each thread commits 2.2 MB on Windows and uses 40 KB of it (issue wanted; same tables as 8244). Ten tabs hold about 25 of Blood's threads at rest, so about 55 MB. The others, 15 at rest and up to 44 in the first two minutes, are the card's driver and Windows.
+- `std`: each thread commits 2.2 MB on Windows and uses 40 KB of it . Ten tabs hold about 25 of Blood's threads at rest, so about 55 MB. The others, 15 at rest and up to 44 in the first two minutes, are the card's driver and Windows.
 - `std`: 8 MB from the first string passed to C.
 
 Blood's threads with ten tabs, 90 seconds after they opened:
