@@ -50,7 +50,7 @@ Bir sağlayıcı için birkaç oturum açma kaydedebilirsiniz.
 
 Konuşma **Kota tükendi** gösterir. Sıfırlamanın 26 saat içinde olacağı bildirilmişse CodeNomad konuşmayı o anda yeniden başlatır; bildirimdeki **İptal** bunu durdurur. Yukarıdaki tablodaki sağlayıcılar için **Hesabı otomatik seç** açık olmalıdır; bu iki kayıtlı hesap gerektirir. Diğerleri için hiçbir şey gerekmez.
 
-**Hesabı otomatik seç** açıkken başka bir hesap boştaysa hemen geçer ve yeniden başlatır.
+**Hesabı otomatik seç** açıkken başka bir hesap boştaysa hemen geçer ve yeniden başlatır. Yeniden başlatma gönderilemezse CodeNomad tekrar dener ve bildirimi gösterir.
 
 Alt ajanlar, Görev konuşmaları, durdurduğunuz turlar ve bu arada devam etmiş konuşmalar yeniden başlatılmaz. Bir hatadan sonra bir şeyi yeniden göndermeden önce konuşmayı kontrol edin.
 

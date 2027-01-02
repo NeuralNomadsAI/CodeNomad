@@ -53,8 +53,18 @@ struct MockState {
     quota_hang: HashSet<String>,
     credential_hold: Option<(usize, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     plugin_response: Option<(Status, Value)>,
+    /// The next plugin Usage read says it arrived, then waits to be released.
+    plugin_hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     /// Bodies posted to a conversation's `synthetic` route.
     synthetics: Vec<Value>,
+    fail_synthetic: bool,
+    /// An earlier restart at once, refused again, precedes the failed turn.
+    restarted_once: bool,
+    /// Conversations are a subagent's.
+    subagent: bool,
+    fail_inbox: bool,
+    /// The next quota call says it arrived, then waits to be released.
+    quota_hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 fn codex_entry(id: &str, active: bool, label: &str) -> Value {
@@ -128,11 +138,15 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
             .map(|(_, v)| v.into_owned())
     });
     if path == "/api/rpc/provider-usage.agy-agent/read" {
-        let (directory, response) = {
+        let (directory, response, hold) = {
             let mut s = state.lock().unwrap();
             s.calls.push(format!("{method} {path}"));
-            (s.directory.clone(), s.plugin_response.clone())
+            (s.directory.clone(), s.plugin_response.clone(), s.plugin_hold.take())
         };
+        if let Some((seen, release)) = hold {
+            seen.notify_one();
+            release.notified().await;
+        }
         assert_eq!(method, Method::POST);
         assert_eq!(query_dir.as_deref(), Some(directory.as_str()));
         assert_eq!(req.headers()[header::CONTENT_TYPE], "application/json");
@@ -179,7 +193,11 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
     }
     if method == Method::POST && path.ends_with("/synthetic") {
         let bytes = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
-        state.lock().unwrap().synthetics.push(serde_json::from_slice(&bytes).unwrap());
+        let mut s = state.lock().unwrap();
+        if s.fail_synthetic {
+            return Status::INTERNAL_SERVER_ERROR.into_response();
+        }
+        s.synthetics.push(serde_json::from_slice(&bytes).unwrap());
         return Json(json!({})).into_response();
     }
     if method == Method::GET && path == "/api/credential" {
@@ -213,14 +231,21 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         .into_response(),
         (Method::GET, "/api/worktree") => Json(json!([{"directory": s.directory}])).into_response(),
         (Method::PUT, p) if p.ends_with("/environment") => Status::NO_CONTENT.into_response(),
+        (Method::GET, p) if p.ends_with("/inbox") && s.fail_inbox => Status::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, p) if p.ends_with("/inbox") => Json(json!({"data": []})).into_response(),
         (Method::GET, p) if p.ends_with("/message") => {
-            Json(json!({"data": [{"id": "msg_2", "type": "assistant", "error": {"type": "provider.quota"}}]}))
-                .into_response()
+            let mut data = vec![json!({"id": "msg_2", "type": "assistant", "error": {"type": "provider.quota"}})];
+            if s.restarted_once {
+                data.push(
+                    json!({"id": "msg_1", "type": "synthetic", "metadata": {"source": "codenomad.quota-restart"}}),
+                );
+            }
+            Json(json!({"data": data})).into_response()
         }
         (Method::GET, p) if p.starts_with("/api/session/") => Json(json!({
             "data": {
                 "id": p.trim_start_matches("/api/session/"),
+                "parentID": s.subagent.then_some("ses_parent"),
                 "projectID": "prj_test",
                 "location": {"directory": s.directory},
                 "model": {"providerID": s.provider, "id": s.model},
@@ -269,12 +294,16 @@ async fn fake_quota_upstream(State(state): State<Arc<Mutex<MockState>>>, req: Re
     let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let account = req.headers().get("chatgpt-account-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let key = if !account.is_empty() { account } else { auth.strip_prefix("Bearer ").unwrap_or(&auth).to_owned() };
-    let (delay, result) = {
+    let (delay, result, hold) = {
         let mut s = state.lock().unwrap();
         s.quota_calls.push(key.clone());
         let delay = if s.quota_hang.contains(&key) { Duration::from_secs(3600) } else { s.quota_delay };
-        (delay, s.quota_responses.get(&key).cloned())
+        (delay, s.quota_responses.get(&key).cloned(), s.quota_hold.take())
     };
+    if let Some((seen, release)) = hold {
+        seen.notify_one();
+        release.notified().await;
+    }
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
     }
@@ -331,7 +360,13 @@ async fn setup_harness_with_timeout(
         quota_hang: HashSet::new(),
         credential_hold: None,
         plugin_response: None,
+        plugin_hold: None,
         synthetics: Vec::new(),
+        fail_synthetic: false,
+        restarted_once: false,
+        subagent: false,
+        fail_inbox: false,
+        quota_hold: None,
     }));
     let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native_addr = native_listener.local_addr().unwrap();

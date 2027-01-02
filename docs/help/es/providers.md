@@ -50,7 +50,7 @@ Puedes guardar varios inicios de sesión para un mismo proveedor.
 
 La conversación muestra **Cuota agotada**. Si el restablecimiento se anuncia para dentro de 26 horas, CodeNomad reinicia la conversación a esa hora, y **Cancelar** en el aviso lo detiene. Los proveedores de la tabla anterior necesitan **Seleccionar cuenta automáticamente** activado, lo que requiere dos cuentas guardadas; los demás no necesitan nada.
 
-Con **Seleccionar cuenta automáticamente** activado y otra cuenta libre, cambia y reinicia al momento.
+Con **Seleccionar cuenta automáticamente** activado y otra cuenta libre, cambia y reinicia al momento. Si el reinicio no se puede enviar, CodeNomad vuelve a intentarlo y muestra el aviso.
 
 No se reinician los subagentes, las conversaciones de Misiones, los turnos que tú detuviste ni las conversaciones que han seguido adelante. Tras un fallo, revisa la conversación antes de volver a enviar algo.
 

@@ -258,6 +258,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         );
     }
 
+    let mut cancel_failed = false;
+    s.session_actions
+        .quota_cancels
+        .retain(|reply| match reply.try_recv() {
+            Ok(()) => {
+                cancel_failed = true;
+                false
+            }
+            Err(error) => error == TryRecvError::Empty,
+        });
+    if cancel_failed {
+        notifications::emit_outcome(s, Category::Sessions, None, t("rune.control_error"), true);
+        changed = true;
+    }
+
     // Poll rename flight.
     let rename_outcome = s.session_actions.rename.as_ref().and_then(|d| {
         let (sent, reply) = d.flight.as_ref()?;

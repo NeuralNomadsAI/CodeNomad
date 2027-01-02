@@ -271,6 +271,8 @@ pub(crate) struct Host {
     )>,
     archiving: HashSet<String>,
     archive_writes: Vec<ArchiveWrite>,
+    /// Cancellations of a quota wait not answered yet: one arrives only when it failed.
+    quota_cancels: Vec<Receiver<()>>,
     deletions: Vec<deletion::Deletion>,
     /// Bulk deletions confirmed so far, and what failed in those still under way.
     batches: u64,
@@ -431,15 +433,20 @@ fn active_scope(s: &State) -> Option<(Backend, Project, u64)> {
     ))
 }
 
-/// The server announces the outcome; a request that fails leaves the notice to press again.
-pub(in crate::shell) fn cancel_quota_wait(s: &State, session_id: &str) {
+/// The server announces the outcome; a request that fails says so and leaves the notice to press again.
+pub(in crate::shell) fn cancel_quota_wait(s: &mut State, session_id: &str) {
     let Some((backend, ..)) = active_scope(s) else {
         return;
     };
-    let session_id = session_id.to_owned();
+    let (failed, reply) = codenomad_client::bounded(1);
+    let (session_id, wake) = (session_id.to_owned(), s.wake.clone());
     crate::platform::spawn(async move {
-        let _ = backend.cancel_quota_wait(&session_id).await;
+        if backend.cancel_quota_wait(&session_id).await.is_err() {
+            let _ = failed.send(()).await;
+        }
+        wake();
     });
+    s.session_actions.quota_cancels.push(reply);
 }
 
 fn scope_key(backend: &Backend, project: &Project, generation: u64) -> (String, String, u64) {

@@ -252,7 +252,8 @@ async fn write_policy(
     .map_err(|_| unavailable())?;
     persisted?;
     if !input.enabled {
-        app.provider_usage.waits.forget_integration(integration);
+        // A row left on disk is inert: the timer drops the waits of a provider with auto-select off.
+        let _ = app.provider_usage.waits.forget_integration(app, integration).await;
     }
     Ok(json!({
         "supported": snapshot.supported,
