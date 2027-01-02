@@ -944,6 +944,10 @@ fn expand_chevron_mounts_only_for_sessions_with_visible_children() {
     backend
         .client
         .set_session_archived_flag(&project.id, "child_archived", true);
+    backend.client.record_session_meta(
+        &project.id,
+        [("ses_already_listed".into(), "/repo".into(), 300)],
+    );
     {
         let l = s.screen.launcher_mut().unwrap();
         l.connection = Some(backend);
