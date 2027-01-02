@@ -63,7 +63,9 @@ priv fn walk(t: Tree, path: str, depth: u64, mut out: Vec<Line>) {
 
 /// A listing as it is shown: names in the order of the system's language.
 pub fn sorted(move entries: Vec<cn.client.files.Entry>) -> Vec<cn.client.files.Entry> needs { cn.host.collate.CollateSys } {
-    entries.sort_by { a, b => cn.host.collate.compare(a.name, b.name) }
+    let order = cn.host.collate.Order.open()
+    entries.sort_by { a, b => order.compare(a.name, b.name) }
+    order.close()
     entries
 }
 

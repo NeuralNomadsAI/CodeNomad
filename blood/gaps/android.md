@@ -34,8 +34,8 @@ The proof is `android/probe`, not a product and not a workspace member: `build.p
 
 - `blood build` of `cn.app` fails at link (`cw_call`, `cw_engine`, `cw_listen`): Android links only each package's
   `ffi.common`.
-- All the Blood code compiles for `android-arm64`. 81 native functions have nothing behind them: 49 `blood_ui_*` (the host
-  has 11 of 60), 31 `cw_*` (`cn.webview`) and `cnh_collate` (`ucol_*` needs API 33).
+- All the Blood code compiles for `android-arm64`. 80 native functions have nothing behind them: 49 `blood_ui_*` (the host
+  has 11 of 60) and 31 `cw_*` (`cn.webview`).
 - Nothing outside `android/probe` changed: Windows and Linux build as before.
 
 ## What the probe stands in for

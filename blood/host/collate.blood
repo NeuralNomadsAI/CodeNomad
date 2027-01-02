@@ -2,11 +2,46 @@
 namespace cn.host.collate
 
 pub shareable extern service CollateSys {
-    fn compare(a: [u8], b: [u8]) -> i32 = "cnh_collate"
+    @target(os: "windows")
+    fn compare(locale: u64, flags: u32, @ptr a: [u16], a_len: i32, @ptr b: [u16], b_len: i32, version: u64, reserved: u64, handle: u64) -> i32 = "CompareStringEx"
+    @target(os: "linux", os: "macos")
+    fn open(categories: i32, @ptr name: [u8], base: u64) -> u64 = "newlocale"
+    @target(os: "linux", os: "macos")
+    fn close(locale: u64) = "freelocale"
+    @target(os: "linux", os: "macos")
+    fn compare_in(@ptr a: [u8], @ptr b: [u8], locale: u64) -> i32 = "strcoll_l"
+}
+
+/// The user's language. Zero where the system has none to offer: names then follow their bytes.
+pub struct Order { priv language: u64 }
+
+pub fn Order.open() -> Order needs { CollateSys } {
+    if std.os.target() is .Windows { return Order { language: 0 } }
+    // LC_COLLATE and LC_CTYPE. A desktop started without a language has "C", where "B" comes before "a".
+    let both: i32 = if std.os.target() is .MacOs { 3 } else { 9 }
+    for name in ["\0", "en_US.UTF-8\0"] {
+        let language = CollateSys.open(both, std.bytes.of_str(name), 0)
+        if language == 0 { continue }
+        if CollateSys.compare_in(std.bytes.of_str("a\0"), std.bytes.of_str("B\0"), language) < 0 { return Order { language } }
+        CollateSys.close(language)
+    }
+    Order { language: 0 }
+}
+
+pub fn Order.close(move o: Order) needs { CollateSys } {
+    if !(std.os.target() is .Windows) && o.language != 0 { CollateSys.close(o.language) }
 }
 
 /// Names the language holds equal keep the order of their bytes.
-pub fn compare(a: str, b: str) -> std.Ordering needs { CollateSys } {
-    let system = CollateSys.compare(std.bytes.of_str(a), std.bytes.of_str(b))
+pub fn Order.compare(o: Order, a: str, b: str) -> std.Ordering needs { CollateSys } {
+    let system = if std.os.target() is .Windows {
+        // Punctuation counts as in Unicode's order (SORT_STRINGSORT), not Windows' word sort. 2 is "equal".
+        let got = CollateSys.compare(0, 0x1000, std.sys.utf8_to_utf16_nul(a).view_of(), -1, std.sys.utf8_to_utf16_nul(b).view_of(), -1, 0, 0, 0)
+        if got == 0 { 0 } else { got - 2 }
+    } else if o.language != 0 {
+        CollateSys.compare_in(std.bytes.of_str("$a\0"), std.bytes.of_str("$b\0"), o.language)
+    } else {
+        0
+    }
     system.cmp(0).then(a.cmp(b))
 }

@@ -3,7 +3,11 @@ namespace cn.host.collate
 test "names sort by letter before case, and accents stay with their letter" {
     provide { CollateSys } {
         let names: Vec<str> = ["b", "A", "_config", "a", "é", "f", "10", "9"]
-        names.sort_by({ a, b => compare(a, b) })
+        let order = Order.open()
+        defer order.close()
+        // A machine without any language installed has only the order of bytes.
+        if !(std.os.target() is .Windows) && order.language == 0 { return }
+        names.sort_by({ a, b => order.compare(a, b) })
         assert std.text.join(names, " ") == "_config 10 9 a A b é f"
     }
 }

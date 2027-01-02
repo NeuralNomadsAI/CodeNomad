@@ -49,7 +49,6 @@ long blood_ui_unwatch_fd(void) { return 0; }
 long blood_ui_upload_external_pixels(void) { return 0; }
 long blood_ui_wait(void) { return 0; }
 long blood_ui_watch_fd(void) { return 0; }
-long cnh_collate(void) { return 0; }
 long cw_bounds(void) { return 0; }
 long cw_call(void) { return 0; }
 long cw_capture(void) { return 0; }
