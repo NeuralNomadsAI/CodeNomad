@@ -37,7 +37,7 @@ function Mine { Get-Process ([IO.Path]::GetFileNameWithoutExtension($App)) -Erro
 function Fast { $p = Mine; if ((Get-CimInstance Win32_Processor).Name -match '14900') { $p | ForEach-Object { $_.ProcessorAffinity = 0xFFFF } } }
 function Memory {
     $p = Mine; $gpu = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction SilentlyContinue | Where-Object Name -like "pid_$($p.Id)_*" | Measure-Object DedicatedUsage -Sum).Sum
-    "$([int]($p.PrivateMemorySize64 / 1MB)) MB private, $([int]($p.WorkingSet64 / 1MB)) MB in RAM, $([int]($gpu / 1MB)) MB on the GPU"
+    "$([int]($p.PrivateMemorySize64 / 1MB)) MB private, $([int]($p.WorkingSet64 / 1MB)) MB in RAM, $([int]($gpu / 1MB)) MB on the GPU, $($p.HandleCount) handles"
 }
 function Sign-In {
     if ($Rust) { return Click (Point 'Connect|Se connecter') 1500 }
