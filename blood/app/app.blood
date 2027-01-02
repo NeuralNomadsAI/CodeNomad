@@ -26,6 +26,8 @@ pub struct Win {
     pub placed: u64 = 0
     filled: bool = false
     pub popups: Vec<Popup> = []
+    /// A field has the keyboard, or had it before a button took it: the Edit menu reaches it.
+    editing: bool = false
     strip: cn.theme.TabsState = cn.theme.TabsState {}
     panel_strip: cn.theme.TabsState = cn.theme.TabsState {}
     pub palette: Option<Palette> = .None
@@ -482,6 +484,11 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
 priv fn App.follow(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let moved = false
     let .Some(w) = a.win_at(win) else { return moved }
+    let editing = scene.can_edit(.Paste)
+    if editing != a.wins[w].editing {
+        a.wins[w].editing = editing
+        if !a.wins[w].popups.is_empty() { moved = true }
+    }
     let open = a.tabs_in(win)
     let chosen: Option<u64> = if a.wins[w].tab == 0 { .Some(open.len()) } else { open.find_index { t => t == a.wins[w].tab } }
     if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }

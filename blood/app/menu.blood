@@ -2,13 +2,27 @@
 /// A line runs the command of that name, or one of `App.menu`'s own actions.
 namespace cn.app
 
-/// Below it, one button stands for the four menus.
+/// Below it, one button stands for the menus.
 const MENUS_W: f32 = 506.0
 const ALL_MENUS: str = "window.menu.ariaLabel"
-const MENUS: [str; 4] = ["window.menu.file", "window.menu.view", "window.menu.window", "window.menu.help"]
+const MENUS: [str; 5] = ["window.menu.file", "window.menu.edit", "window.menu.view", "window.menu.window", "window.menu.help"]
 
 priv fn own_action(item: str) -> bool {
     match item { "quit" | "timeline" | "fullscreen" | "minimize" | "maximize" | "close" | "sponsor" | "updates" | "about" => true, _ => false }
+}
+
+/// What a line of the Edit menu asks of the field that had the keyboard, and its shortcut.
+priv fn edit_of(item: str) -> Option<(ui.EditKey, Chord)> {
+    let cmd = ui.Mods { cmd: true }
+    match item {
+        "edit-undo" => .Some((.Undo, Chord { key: .Char { ch: 'z' }, mods: cmd }))
+        "edit-redo" => .Some((.Redo, if std.os.macos() { Chord { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } } } else { Chord { key: .Char { ch: 'y' }, mods: cmd } }))
+        "edit-cut" => .Some((.Cut, Chord { key: .Char { ch: 'x' }, mods: cmd }))
+        "edit-copy" => .Some((.Copy, Chord { key: .Char { ch: 'c' }, mods: cmd }))
+        "edit-paste" => .Some((.Paste, Chord { key: .Char { ch: 'v' }, mods: cmd }))
+        "edit-select-all" => .Some((.SelectAll, Chord { key: .Char { ch: 'a' }, mods: cmd }))
+        _ => .None
+    }
 }
 
 /// The lines of a menu: what each runs, and its label. Nothing to run is a heading, or without a label a line.
@@ -19,6 +33,11 @@ priv fn lines(menu: str) -> Vec<(str, str)> {
             ("", "window.menu.native.openIn"), ("open-workspace-editor-vscode", "VS Code"), ("open-workspace-editor-cursor", "Cursor"),
             ("open-workspace-editor-zed", "Zed"), ("open-workspace-editor-vscodium", "VSCodium"),
             ("", ""), ("quit", "window.menu.native.quit"),
+        ]
+        "window.menu.edit" => [
+            ("edit-undo", "window.menu.native.undo"), ("edit-redo", "window.menu.native.redo"), ("", ""),
+            ("edit-cut", "window.menu.native.cut"), ("edit-copy", "window.menu.native.copy"), ("edit-paste", "window.menu.native.paste"), ("", ""),
+            ("edit-select-all", "window.menu.native.selectAll"),
         ]
         "window.menu.view" => [
             ("toggle-left-panel", "window.menu.leftPanel"), ("toggle-right-panel", "window.menu.rightPanel"),
@@ -60,7 +79,7 @@ priv fn menu_heading(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str) {
     }
 }
 
-/// One menu, or all four under their names.
+/// One menu, or all of them under their names.
 fn menu_popup(a: App, w: Win, menu: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let all = commands(a, w)
@@ -79,6 +98,7 @@ fn menu_popup(a: App, w: Win, menu: str, mut v: ui.View<Msg>) {
                 }
                 let off = !own_action(item) || (item == "timeline" && !open)
                 let shortcut = ""
+                if edit_of(item) is .Some((_, chord)) { off = !w.editing; shortcut = chord.text() }
                 for c in all {
                     if c.id != item { continue }
                     off = c.off
@@ -102,6 +122,7 @@ fn menu_popup(a: App, w: Win, menu: str, mut v: ui.View<Msg>) {
 fn App.menu(mut a: App, win: u64, item: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(w) = a.win_at(win) else { return }
     close_popup(mut a, w, mut cmds)
+    if edit_of(item) is .Some((edit, _)) { cmds.edit(edit); return }
     match item {
         "quit" => {
             let _ = a.moved()
