@@ -725,7 +725,6 @@ fn live_session_rows_follow_only_the_authenticated_matching_connection() {
         kind,
         observed: 1,
         directory: Some("/repo".into()),
-        updated: None,
     };
 
     let root = |ws, sid| {
@@ -890,7 +889,6 @@ fn live_rename_updates_header_title_for_active_session_only() {
         kind: SessionActivityKind::Renamed(title.into()),
         observed: 1,
         directory: Some("/repo".into()),
-        updated: None,
     };
 
     // A rename of a background session must leave the header untouched.

@@ -19,8 +19,6 @@ mod sidebar;
 #[cfg(test)]
 pub(crate) use sidebar::row_visible as sidebar_row_visible;
 #[cfg(test)]
-pub(crate) use sidebar::visible_session_ids_for_test;
-#[cfg(test)]
 mod sidebar_filters_tests;
 pub(crate) mod status_automations;
 pub(crate) mod status_background_shells;

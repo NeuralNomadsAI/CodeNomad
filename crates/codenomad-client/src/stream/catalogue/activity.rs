@@ -69,18 +69,6 @@ fn recognizes_usage_limits_without_treating_every_throttle_as_quota() {
     ));
 }
 
-fn event_timestamp(event: &Value) -> Option<u64> {
-    event["created"]
-        .as_u64()
-        .or_else(|| {
-            event["created"]
-                .as_f64()
-                .filter(|v| v.is_finite() && *v > 0.0 && *v <= u64::MAX as f64)
-                .map(|v| v as u64)
-        })
-        .filter(|&at| at > 0)
-}
-
 impl Signals {
     pub(super) fn push_session_activity(
         &self,
@@ -88,7 +76,6 @@ impl Signals {
         session: &str,
         kind: SessionActivityKind,
         directory: Option<String>,
-        updated: Option<u64>,
     ) {
         const MAX_SESSION_ACTIVITY_HINTS: usize = 4096;
         let mut state = self.session_activity.lock().unwrap();
@@ -102,7 +89,6 @@ impl Signals {
             kind,
             observed: pending_observation(),
             directory,
-            updated,
         });
     }
 
@@ -286,81 +272,7 @@ impl Signals {
             (Some(id), _) if id != "global" && valid_id(id) => id,
             _ => return false,
         };
-        let updated = match event["type"].as_str() {
-            Some(
-                "session.execution.started"
-                | "session.execution.succeeded"
-                | "session.execution.failed"
-                | "session.renamed",
-            ) => event_timestamp(event),
-            Some("session.execution.interrupted")
-                if data["reason"].as_str() != Some("shutdown") =>
-            {
-                event_timestamp(event)
-            }
-            _ => None,
-        };
-        self.push_session_activity(workspace, session, kind, directory, updated);
+        self.push_session_activity(workspace, session, kind, directory);
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::CatalogueWatch;
-    use crate::backend::Backend;
-    use serde_json::json;
-    use std::sync::Arc;
-
-    #[test]
-    fn activity_events_carry_native_timestamps_only_at_exchange_boundaries() {
-        let (watch, _task) = CatalogueWatch::new(
-            Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
-            Arc::new(|| {}),
-        );
-        let mut events = vec![
-            json!({"type": "session.execution.started", "created": 101, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.execution.succeeded", "created": 103, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.execution.failed", "created": 104, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.execution.interrupted", "created": 105, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.renamed", "created": 109, "data": {"sessionID": "s1", "title": "Title"}}),
-            json!({"type": "session.execution.interrupted", "created": 110, "data": {"sessionID": "s1", "reason": "shutdown"}}),
-            json!({"type": "session.compaction.started", "created": 106, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.compaction.ended", "created": 107, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.compaction.failed", "created": 108, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.execution.started", "data": {"sessionID": "s1"}}),
-            json!({"type": "session.execution.started", "created": 0, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.archived", "created": 201, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.deleted", "created": 202, "data": {"sessionID": "s1"}}),
-            json!({"type": "session.moved", "created": 203, "data": {"sessionID": "s1"}}),
-            json!({"type": "permission.asked", "created": 204, "data": {"sessionID": "s1", "id": "p1"}}),
-        ];
-        for step in 0..20u64 {
-            events.push(json!({"type": "session.step.started", "created": 300 + step, "data": {"sessionID": "s1"}}));
-        }
-        for event in &events {
-            watch.signals.observe_session_activity("ws1", event);
-        }
-        let (_, hints) = watch.take_session_activity();
-        let got: Vec<_> = hints.into_iter().map(|h| h.updated).collect();
-        let mut expected = vec![
-            Some(101),
-            Some(103),
-            Some(104),
-            Some(105),
-            Some(109),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        ];
-        expected.extend(std::iter::repeat_n(None, 20));
-        assert_eq!(got, expected);
     }
 }

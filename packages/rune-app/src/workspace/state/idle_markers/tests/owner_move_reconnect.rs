@@ -94,7 +94,6 @@ fn hint(
         session: session.into(),
         directory: directory.map(str::to_owned),
         observed: pending_observation(),
-        updated: None,
         kind,
     }
 }

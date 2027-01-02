@@ -598,72 +598,78 @@ fn hides_archived_roots_keeps_unarchived_subsessions_and_paginates_older_roots()
     // Populate archived roots (12 Mission runs + 2 Rune runs), 3 active Mission runs,
     // Rune android with 2 real unarchived subsessions, and one archived root with
     // an unarchived subsession that must stay hidden because the branch is not live.
-    let row = |id: &str, title: &str| Session {
-        id: id.into(),
-        title: title.into(),
-    };
-    let ch =
-        |id: &str, title: &str, parent_id: &str, updated| codenomad_client::http::ChildSession {
-            id: id.into(),
-            title: title.into(),
-            parent_id: parent_id.into(),
-            updated,
-        };
-    let archive = |id: &str| {
-        backend
-            .client
-            .set_session_archived_flag(&project.id, id, true);
-    };
     let mut page1_rows = vec![
-        row("ses_android", "Rune android"),
-        row("ses_fork", "Fork: pre-release, release, ect"),
+        Session {
+            id: "ses_android".into(),
+            title: "Rune android".into(),
+        },
+        Session {
+            id: "ses_fork".into(),
+            title: "Fork: pre-release, release, ect".into(),
+        },
     ];
-    page1_rows.extend((1..=3).map(|i| {
-        row(
-            &format!("ses_mission_active_{i}"),
-            "Mission · Sync serveur Rust · dev",
-        )
-    }));
-    let mut children: Vec<_> = [
-        ("ses_run_a", "Mission run-a Android critique", 900),
-        ("ses_run_b", "Mission run-b Android critique", 850),
-    ]
-    .into_iter()
-    .map(|(id, t, u)| ch(id, t, "ses_android", u))
-    .collect();
+    for i in 1..=3 {
+        page1_rows.push(Session {
+            id: format!("ses_mission_active_{i}"),
+            title: "Mission · Sync serveur Rust · dev".into(),
+        });
+    }
+    let mut children = vec![
+        codenomad_client::http::ChildSession {
+            id: "ses_run_a".into(),
+            title: "Mission run-a Android critique".into(),
+            parent_id: "ses_android".into(),
+            updated: 900,
+        },
+        codenomad_client::http::ChildSession {
+            id: "ses_run_b".into(),
+            title: "Mission run-b Android critique".into(),
+            parent_id: "ses_android".into(),
+            updated: 850,
+        },
+    ];
     for i in 1..=12 {
         let id = format!("ses_mission_arch_{i}");
-        page1_rows.push(row(&id, "Mission · Sync serveur Rust · dev"));
-        archive(&id);
-        children.push(ch(&format!("{id}_sub"), "Subagent", &id, 700));
+        page1_rows.push(Session {
+            id: id.clone(),
+            title: "Mission · Sync serveur Rust · dev".into(),
+        });
+        backend
+            .client
+            .set_session_archived_flag(&project.id, &id, true);
+        children.push(codenomad_client::http::ChildSession {
+            id: format!("ses_mission_arch_{i}_sub"),
+            title: "Subagent".into(),
+            parent_id: id,
+            updated: 700,
+        });
     }
     for (id, title) in [
         ("ses_rune_arch_1", "Rune · reprise réelle · 3c9ccca2"),
         ("ses_rune_arch_2", "Rune · session neuve · 75c992be"),
     ] {
-        page1_rows.push(row(id, title));
-        archive(id);
+        page1_rows.push(Session {
+            id: id.into(),
+            title: title.into(),
+        });
+        backend
+            .client
+            .set_session_archived_flag(&project.id, id, true);
     }
     // Archived root with a live working descendant stays visible (matching Solid).
-    page1_rows.push(row("ses_arch_live_root", "Archived With Live Child"));
-    archive("ses_arch_live_root");
-    children.push(ch(
-        "ses_arch_live_child",
-        "Running Child",
-        "ses_arch_live_root",
-        950,
-    ));
-    backend.client.record_session_meta(
-        &project.id,
-        page1_rows.iter().enumerate().map(|(i, r)| {
-            let ts = if r.id == "ses_arch_live_root" {
-                500
-            } else {
-                3000 - i as u64 * 100
-            };
-            (r.id.clone(), "/repo".to_owned(), ts)
-        }),
-    );
+    page1_rows.push(Session {
+        id: "ses_arch_live_root".into(),
+        title: "Archived With Live Child".into(),
+    });
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "ses_arch_live_root", true);
+    children.push(codenomad_client::http::ChildSession {
+        id: "ses_arch_live_child".into(),
+        title: "Running Child".into(),
+        parent_id: "ses_arch_live_root".into(),
+        updated: 950,
+    });
     backend.replace_session_children(&project, children);
     workspace::fixture_session_marker(
         &mut s,
@@ -944,10 +950,6 @@ fn expand_chevron_mounts_only_for_sessions_with_visible_children() {
     backend
         .client
         .set_session_archived_flag(&project.id, "child_archived", true);
-    backend.client.record_session_meta(
-        &project.id,
-        [("ses_already_listed".into(), "/repo".into(), 300)],
-    );
     {
         let l = s.screen.launcher_mut().unwrap();
         l.connection = Some(backend);

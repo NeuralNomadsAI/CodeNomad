@@ -66,7 +66,6 @@ fn activity_hint(
         session: session.into(),
         directory: Some(directory.into()),
         observed: pending_observation(),
-        updated: None,
         kind,
     }
 }

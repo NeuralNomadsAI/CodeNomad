@@ -536,21 +536,38 @@ pub(super) fn apply_hints_for_source(
                         catalogue_changed = true;
                     }
                 }
-                SessionActivityKind::Working | SessionActivityKind::Compacting => {
-                    let (id, im) = (&hint.session, &mut entry.idle_markers);
-                    if hint.kind == SessionActivityKind::Working {
-                        im.observe_working(id, known_parent, now, keep_unseen);
-                    } else {
-                        im.observe_compacting(id, known_parent, now, keep_unseen);
-                    }
+                SessionActivityKind::Working => {
+                    entry.idle_markers.observe_working(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
                     if let Tab::Workspace(w) = &mut entry.saved
-                        && w.view.seen_interruptions.remove(id).is_some()
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
                     {
                         seen_changed = true;
                     }
                     if let Some(conn) = source.as_ref() {
                         conn.client
-                            .set_session_interrupted_boundary(&ws_id, id, None);
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
+                    }
+                }
+                SessionActivityKind::Compacting => {
+                    entry.idle_markers.observe_compacting(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    if let Some(conn) = source.as_ref() {
+                        conn.client
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
                     }
                 }
                 SessionActivityKind::Interrupted => {
@@ -763,14 +780,6 @@ pub(super) fn apply_hints_for_source(
                     entry.invalidate_owned_directories();
                     entry.idle_markers.reset_working_on_reconnect();
                 }
-            }
-            if let (Some(updated), Some(conn)) = (hint.updated, catalogue_source)
-                && !hint.session.is_empty()
-            {
-                let dir = hint.directory.clone().unwrap_or_default();
-                catalogue_changed |= conn
-                    .client
-                    .record_session_meta(&ws_id, [(hint.session.clone(), dir, updated)]);
             }
             if let Some(dir) = &hint.directory {
                 activity_changed |=

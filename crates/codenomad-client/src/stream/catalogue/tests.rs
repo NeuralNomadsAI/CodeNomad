@@ -796,7 +796,6 @@ fn session_activity_overflow_emits_activity_overflow_hint() {
             &format!("ses_{i}"),
             SessionActivityKind::Idle,
             None,
-            None,
         );
     }
     let (_, hints) = watch.take_session_activity();
