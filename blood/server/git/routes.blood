@@ -19,7 +19,7 @@ pub fn catalogue(app: cn.server.App, id: str, again: bool) -> cn.server.worktree
 /// The opened checkout, which needs no catalogue: the workspace folder and Git's top level of it.
 fn opened_checkout(app: cn.server.App, id: str) -> Checkout needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let folder = cn.server.worktrees.workspace_folder(app, id)?.path.clone()
-    cn.server.fs_util.check_root(folder)?
+    cn.server.fs_util.check_root(folder) catch { _ => fail cn.server.worktrees.unverified() }
     let found = cn.server.git_exec.run(app.git, folder, ["rev-parse", "--show-toplevel"], 64u64 * 1024u64)?
     let refused = cn.server.git_exec.bad("Workspace is not a Git repository")
     if found.code != 0i32 { fail refused }

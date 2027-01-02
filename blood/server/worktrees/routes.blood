@@ -116,6 +116,9 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     let fresh = wants_fresh(mut ex)?
     let id = ex.params[0].clone()
     let folder = workspace_folder(app, id)?
+    // The kept answer must not speak for a folder which is gone.
+    let there = try { cn.server.fs_util.canonicalize(folder.path)? == folder.path } catch { std.sys.IoError { .. } => false }
+    if !there { fail unverified() }
     let known = app.worktrees.shown(id).filter({ _ => !fresh })
     let snapshot = match known {
         .Some(snapshot) => snapshot.clone(),
