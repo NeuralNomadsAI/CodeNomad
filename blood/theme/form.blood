@@ -13,7 +13,7 @@ pub struct FieldLook {
     /// What it holds cannot be used as it is.
     invalid: bool = false
     disabled: bool = false
-    /// Its text is not drawn: `password_field` sets it.
+    /// Bullets in the place of its text: `password_field` sets it.
     secret: bool = false
 }
 
@@ -21,7 +21,7 @@ pub struct FieldLook {
 pub fn Theme.field_style(t: Theme, look: FieldLook) -> ui.Style {
     ui.Style {
         font: font(look.role)
-        color: .Some(if look.secret { ui.Color.clear() } else { t.c.text_primary })
+        color: .Some(t.c.text_primary)
         caret_ink: .Some(t.c.text_primary)
         bg: .Some(if look.bare { ui.Color.clear() } else { t.c.surface_field })
         border_w: if look.bare { 0.0 } else { 1.0 }
@@ -43,13 +43,16 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint:
     if look.disabled {
         v.row(key, ui.Box { style, w, h, align: .Center }) { mut v =>
             v.describe_label(name)
-            v.describe(ui.DISABLED, value)
-            label(mut v, "value", if value.is_empty() { hint } else { value }, look.role, if value.is_empty() { t.c.text_muted } else { t.c.text_primary })
+            let shown = if look.secret { "" } else { value.clone() }
+            if look.secret { for _ in value.chars() { shown.push("\u{2022}") } }
+            v.describe(ui.DISABLED, shown)
+            label(mut v, "value", if value.is_empty() { hint.clone() } else { shown }, look.role, if value.is_empty() { t.c.text_muted } else { t.c.text_primary })
             v.decorative()
         }
         return
     }
-    v.field(key, hint, value, ui.FieldSpec { w, h, style, font: .Some(font(look.role)) }) { move s => send(move s) }
+    let spec = ui.FieldSpec { w, h, style, font: .Some(font(look.role)) }
+    if look.secret { v.password_field(key, hint, value, spec) { move s => send(move s) } } else { v.field(key, hint, value, spec) { move s => send(move s) } }
     v.describe_label(name)
 }
 
@@ -105,30 +108,12 @@ pub fn text_area<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: 
     v.describe_label(name)
 }
 
-/// A password: bullets instead of the text, and copying or cutting it does nothing. `ui` has no such field, so
-/// screen readers and automation still read its value. `submit` is what Enter sends.
+/// A password or a key: bullets instead of the text, which cannot be copied and which a screen reader does not say.
+/// `submit` is what Enter sends.
 pub fn password_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, move submit: Option<Msg>, send: |move str| -> Msg) {
-    // Monospace, so the caret, which follows the hidden text, lands right after the bullets.
-    let shown = FieldLook { secret: true, role: if value.is_empty() { look.role } else { .Mono }, ..look }
-    let dots = ""
-    for _ in value.chars() { dots.push("\u{2022}") }
-    // The copy and cut keys send the value back, so they never reach the field.
-    let (copy, cut, copy_caps, cut_caps) = (send(value.clone()), send(value.clone()), send(value.clone()), send(value.clone()))
-    v.stack("${key}-box", ui.Box {}) { mut v =>
-        text_field(mut v, t, key, name, hint, value, shown, send)
-        v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, move copy)
-        v.on_key(.Char { ch: 'x' }, ui.Mods { cmd: true }, move cut)
-        v.on_key(.Char { ch: 'C' }, ui.Mods { cmd: true }, move copy_caps)
-        v.on_key(.Char { ch: 'X' }, ui.Mods { cmd: true }, move cut_caps)
-        if move submit is .Some(m) { v.on_key(.Enter, ui.Mods {}, move m) }
-        let pad = v.style(ui.Style { pad: ui.Insets.xy(if look.bare { 0.0 } else { SPACE_SM }, 0.0) })
-        v.row("mask", ui.Box { style: pad, h: .Fixed { pt: t.target(look.size.height()) }, align: .Center }) { mut v =>
-            label(mut v, "dots", dots, .Mono, t.c.text_primary)
-            v.decorative()
-        }
-    }
+    text_field(mut v, t, key, name, hint, value, FieldLook { secret: true, role: if value.is_empty() { look.role } else { .Mono }, ..look }, send)
+    if move submit is .Some(m) { v.on_key(.Enter, ui.Mods {}, move m) }
 }
-
 @derive(Copy)
 pub struct SearchLook {
     size: Size = .Regular

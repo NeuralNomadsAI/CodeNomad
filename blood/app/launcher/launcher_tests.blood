@@ -177,7 +177,7 @@ test "cutting out of the masked password field leaves it, and a refused one says
     r.send(.SelectTab { win: r.app.wins[0].id, tab: 0 })
     r.tell(0, .Link { msg: .Down { why: "" } })
     r.tell(0, .Launcher { msg: .Password { text: "secret" } })
-    let field = cn.app.testing.at(.Launcher).child("page").child("centred").child("shell").child("single").child("connect").child("form").child("password-box").child("password")
+    let field = cn.app.testing.at(.Launcher).child("page").child("centred").child("shell").child("single").child("connect").child("form").child("password")
     r.app.own.launcher.address = "http://127.0.0.1:4000"
     r.input(.Focus { id: field })
     assert r.scene.focused() == field
