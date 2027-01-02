@@ -132,7 +132,8 @@ In the tab bar, a server icon marks a remote project.
 
 ### Details and limits {#remote-tabs-details}
 
-- On a paired device, **Browse** lists the device in use first, selected by default even when empty. Choose another paired device under its computer or server. **Recent tabs** shows its recent and open tabs. Opening one here leaves it open on that device.
+- In a remote browser, **Host computer** under **Browse** shows the tabs opened directly on the computer running CodeNomad, separate from each browser or paired device.
+- On a paired device or remote browser, **Browse** lists the device in use first (selected by default even when empty), followed by the host computer and other devices ordered by most recent activity. **Recent tabs** shows the selected device's recent and open tabs; opening one here leaves it open on that device.
 - Local folders use your system's folder picker on computers.
 - To get tabs back after a restart, see [Restore remote tabs](projects.md#restore-remote-tabs).
 

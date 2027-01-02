@@ -471,7 +471,7 @@
   "folderSelection.browseMenu.errorCredentials": "请从地址中移除用户名和密码。",
   "folderSelection.browseMenu.errorInvalid": "请输入 http(s) 地址或配对链接。",
   "folderSelection.browseMenu.pairedComputer": "已配对的计算机",
-  "folderSelection.browseMenu.remoteComputer": "远程计算机",
+  "folderSelection.browseMenu.remoteComputer": "主机电脑",
   "folderSelection.browseMenu.skipTls": "跳过 TLS 验证",
   "folderSelection.browseMenu.thisComputer": "此电脑",
   "folderSelection.browseMenu.title": "浏览",

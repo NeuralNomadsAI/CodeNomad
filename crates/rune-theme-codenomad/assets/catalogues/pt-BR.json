@@ -471,7 +471,7 @@
   "folderSelection.browseMenu.errorCredentials": "Remova o nome de usuário e a senha do endereço.",
   "folderSelection.browseMenu.errorInvalid": "Digite um endereço http(s) ou um link de pareamento.",
   "folderSelection.browseMenu.pairedComputer": "Computador pareado",
-  "folderSelection.browseMenu.remoteComputer": "Computador remoto",
+  "folderSelection.browseMenu.remoteComputer": "Computador anfitrião",
   "folderSelection.browseMenu.skipTls": "Ignorar verificação TLS",
   "folderSelection.browseMenu.thisComputer": "Este computador",
   "folderSelection.browseMenu.title": "Procurar",

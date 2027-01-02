@@ -29,6 +29,7 @@ La casilla **Eliminar primero la carpeta de destino si ya existe.** borra todo l
 ### Detalles sobre las pestañas recientes {#recent-details}
 
 - **Buscar pestañas recientes** filtra por nombre o ruta. La lista conserva las últimas 200.
+- **Pestañas recientes** actualiza la hora de un proyecto cuando lo abres, cambias a una conversación, creas una nueva o envías un mensaje en él.
 - En un proyecto ya abierto, haz clic en su fila para abrir una segunda pestaña, o elige **Abrir** para ir a la primera.
 - **Abierto en otra ventana** significa que el proyecto también está abierto fuera de esta ventana.
 - **Acciones del proyecto** ofrece **Renombrar workspace** y **Eliminar de recientes**. Quitarlo no borra ningún archivo ni conversación.

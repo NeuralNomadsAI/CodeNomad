@@ -21,6 +21,42 @@ impl History {
     }
 }
 
+pub(in crate::launcher) fn own_recent_times(
+    s: &State,
+    l: &super::Launcher,
+    key: &str,
+) -> (u64, u64) {
+    let prefs = s.settings.shared.borrow();
+    let mut times: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    if let Some(rows) = prefs
+        .saved(Owner::State)
+        .and_then(|v| v["deviceTabs"][device(l)]["rows"].as_object())
+    {
+        for (id, row) in rows {
+            if let Some(t) = row["time"].as_u64() {
+                times.insert(id.as_str(), t);
+            }
+        }
+    }
+    if saved_server::host(l).is_some_and(|host| l.device_tabs.owns(host)) {
+        for item in l.device_tabs.sent.iter().chain(&l.device_tabs.pending) {
+            let Some(id) = item["key"].as_str() else {
+                continue;
+            };
+            if item.get("path").is_some() {
+                if let Some(t) = item["time"].as_u64() {
+                    times.insert(id, t);
+                }
+            } else {
+                times.remove(id);
+            }
+        }
+    }
+    let existing = times.get(key).copied().unwrap_or(0);
+    let max_time = times.values().copied().max().unwrap_or(0);
+    (existing, max_time)
+}
+
 #[test]
 fn repeated_disconnects_preserve_newer_removal_and_other_opens() {
     let mut history = History::default();

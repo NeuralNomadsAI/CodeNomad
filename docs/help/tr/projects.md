@@ -29,6 +29,7 @@ Bir ajan konuşmayı açık bir projeye veya o projenin worktree’lerinden biri
 ### Son sekmeler hakkında ayrıntılar {#recent-details}
 
 - **Son sekmelerde ara** ada veya yola göre filtreler. Liste son 200 kaydı tutar.
+- **Son sekmeler**, bir projeyi açtığınızda, bir konuşmaya geçtiğinizde, yeni bir konuşma oluşturduğunuzda veya mesaj gönderdiğinizde projenin zamanını günceller.
 - Zaten açık bir projede ikinci sekme açmak için satırına tıklayın, ilk sekmeye gitmek için **Aç** seçeneğini seçin.
 - **Başka bir pencerede açık**, projenin bu pencerenin dışında da açık olduğu anlamına gelir.
 - **Proje işlemleri**, **Workspace'i yeniden adlandır** ve **Son kullanılanlardan kaldır** seçeneklerini sunar. Kaldırmak hiçbir dosyayı veya konuşmayı silmez.

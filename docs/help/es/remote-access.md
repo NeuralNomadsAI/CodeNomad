@@ -132,7 +132,8 @@ En la barra de pestañas, un icono de servidor marca un proyecto remoto.
 
 ### Detalles y límites {#remote-tabs-details}
 
-- En **Explorar**, el dispositivo en uso aparece primero y queda seleccionado de forma predeterminada aunque esté vacío. Elige otro dispositivo emparejado debajo de su equipo o servidor. **Pestañas recientes** muestra sus pestañas recientes y abiertas. Si abres una aquí, sigue abierta en ese dispositivo.
+- En un navegador remoto, **Equipo anfitrión** bajo **Explorar** muestra las pestañas abiertas directamente en el equipo que ejecuta CodeNomad, por separado de cada navegador o dispositivo emparejado.
+- En un dispositivo emparejado o navegador remoto, **Explorar** muestra primero el dispositivo en uso (seleccionado de forma predeterminada aunque esté vacío), seguido del equipo anfitrión y los demás dispositivos ordenados por actividad más reciente. **Pestañas recientes** muestra las pestañas recientes y abiertas del dispositivo seleccionado; abrir una aquí la deja abierta en ese dispositivo.
 - En los equipos, las carpetas locales usan el selector de carpetas de tu sistema.
 - Para recuperar las pestañas tras un reinicio, consulta [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 

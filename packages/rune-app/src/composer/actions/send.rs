@@ -158,7 +158,10 @@ fn enqueue_input(s: &mut State, command: Command) -> bool {
         return false;
     };
     match pipe.try_send(command) {
-        Ok(()) => true,
+        Ok(()) => {
+            crate::launcher::touch_active_recent(s);
+            true
+        }
         Err(error) if error.is_full() => {
             // Only one composer submission can wait; refreshes share the bounded command pipe.
             s.composer.queued_input = Some((
@@ -167,6 +170,7 @@ fn enqueue_input(s: &mut State, command: Command) -> bool {
                 codenomad_client::runtime::Instant::now(),
             ));
             (s.wake)();
+            crate::launcher::touch_active_recent(s);
             true
         }
         Err(_) => false,

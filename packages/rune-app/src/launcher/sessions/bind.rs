@@ -130,6 +130,7 @@ pub(in crate::launcher) fn bind_created(
         cold_from_proof(proof),
         tx,
     );
+    super::super::menus::touch_active_recent(s);
 }
 
 pub(crate) fn bind_restored(
@@ -175,6 +176,7 @@ pub(crate) fn bind_search(
     super::super::selection::cancel_opening(s, tx);
     let cold = cold_from_proof(proof);
     bind_at(s, b, title, None, slug, Some(message), false, cold, tx);
+    super::super::menus::touch_active_recent(s);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -29,6 +29,7 @@ The option **Remove the destination folder first if it already exists.** deletes
 ### Details about recent tabs {#recent-details}
 
 - **Search recent tabs** filters by name or path. The list keeps the last 200.
+- **Recent tabs** updates a project's time when you open it, switch to or create a conversation, or send a message in it.
 - For a project that is already open, click its row to open a second tab, or choose **Open** to go to the first one.
 - **Open elsewhere** means the project is also open outside this window.
 - **Project actions** offers **Rename workspace** and **Remove from recent**. Removing deletes no file and no conversation.
