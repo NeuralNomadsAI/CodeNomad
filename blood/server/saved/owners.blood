@@ -13,6 +13,9 @@ priv struct Generation {
     server: str
     identity: str
     cookie: str
+    /// The SSH forward it was last checked through, and the host key met there; 0 and "" without SSH.
+    forward: u64
+    host_key: str
 }
 
 /// An exchange with a saved server, cut when its generation ends or the server is forgotten.
@@ -32,6 +35,7 @@ pub struct Owners {
     priv open: std.sync.Mutex<Vec<Open>>
     /// The credential file is written by one at a time.
     priv writing: std.sync.Semaphore
+    priv forwards: Forwards
 }
 
 pub fn Owners.new() -> Owners {
@@ -39,11 +43,13 @@ pub fn Owners.new() -> Owners {
         table: std.sync.Mutex.new(Table { live: [], lanes: [], logged: [] }),
         open: std.sync.Mutex.new(Vec.new_linear<Open>()),
         writing: std.sync.Semaphore.new(1),
+        forwards: Forwards.new(),
     }
 }
 
-pub fn Owners.close(move o: Owners) {
-    let Owners { table, open, writing: _ } = move o
+pub fn Owners.close(move o: Owners) needs { cn.ws.Io, std.sys.Process } {
+    let Owners { table, open, writing: _, forwards } = move o
+    forwards.close()
     open.into_inner().drain_with({ move e => drop_open(move e) })
     let _ = table.into_inner()
 }
@@ -128,7 +134,7 @@ fn Owners.forgetting(o: Owners, id: str) {
         t.lanes[at].forgetting += 1
         t.lanes[at].epoch += 1
     })
-    o.retire(id)
+    o.drop_server(id)
     o.cut(id, 0)
 }
 
@@ -160,9 +166,31 @@ fn Owners.retire(o: Owners, id: str, serial: u64 = 0) {
     if ended != 0 { o.cut(id, ended) }
 }
 
-priv fn Owners.cookie(o: Owners, serial: u64, cookie: str) {
+/// Also ends the way there: the server at `id` is forgotten or is no longer the one it was.
+fn Owners.drop_server(o: Owners, id: str) {
+    o.retire(id)
+    o.forwards.retire(id)
+}
+
+/// A failed exchange leaves no forward of its own open.
+fn Owners.untried(o: Owners, id: str) {
+    let held = o.table.with({ mut t => [g.forward for g in t.live if g.id == id] })
+    o.forwards.table.with({ mut all => all.retain({ x => x.id != id || held.any({ h => h == x.serial }) }) })
+}
+
+/// The SSH forward an exchange went through: its number and the host key met there; 0 and "" without SSH.
+pub struct Way { serial: u64 = 0, key: str = "" }
+
+/// The generation was checked again, through `way`.
+fn Owners.moved(o: Owners, serial: u64, way: Way, cookie: str) {
     o.table.with({ mut t =>
-        for i in 0..t.live.len() { if t.live[i].serial == serial { t.live[i].cookie = cookie.clone() } }
+        for i in 0..t.live.len() {
+            if t.live[i].serial == serial {
+                t.live[i].forward = way.serial
+                t.live[i].host_key = way.key.clone()
+                t.live[i].cookie = cookie.clone()
+            }
+        }
     })
 }
 
@@ -192,7 +220,7 @@ fn exact(app: cn.server.App, id: str, proof: str) -> Option<Generation> needs { 
 }
 
 /// Makes or renews the generation of `id` after its server answered `meta`; returns the relay's proof.
-fn publish(app: cn.server.App, r: Reach, credential: Credential, meta: std.json.Value, cookie: str) -> str
+fn publish(app: cn.server.App, r: Reach, credential: Credential, meta: std.json.Value, cookie: str, way: Way) -> str
     needs { cn.server.Machine } fails { Fault }
 {
     let server = server_id(meta)?
@@ -201,18 +229,19 @@ fn publish(app: cn.server.App, r: Reach, credential: Credential, meta: std.json.
     if !enabled(app) || saved_origin(app, r.id) != .Some(r.dest.clone()) { fail .Identity }
     if app.saved.get(r.id) is .Some(g) && g.dest == r.dest {
         if g.server != server {
-            app.saved.retire(r.id)
+            app.saved.drop_server(r.id)
             let _ = erase_credential(app, r.id, .Some(g.identity.clone()))
             fail .Identity
         }
         if g.identity == identity && same_scope(app, g) {
-            app.saved.cookie(g.serial, cookie)
+            app.saved.moved(g.serial, way, cookie)
             return g.proof.clone()
         }
     }
     let made = Generation {
         id: r.id.clone(), serial: std.sync.next_unique_id(), dest: r.dest.clone(),
         proof: std.enc.base64_str(cn.tls.random(32), .UrlNoPad), server, identity, cookie: cookie.clone(),
+        forward: way.serial, host_key: way.key.clone(),
     }
     let proof = made.proof.clone()
     app.saved.retire(r.id)
@@ -228,6 +257,13 @@ fn reconcile(app: cn.server.App) needs { cn.server.Machine } {
         app.saved.retire(g.id, g.serial)
         if saved_origin(app, g.id) != .Some(g.dest.clone()) { let _ = erase_credential(app, g.id, .Some(g.identity.clone())) }
     }
+    // A forward outlives its profile's destination only while a sign-in is trying another.
+    let ways: Vec<(u64, str, Destination)> = app.saved.forwards.table.with({ mut all => [(f.serial, f.id.clone(), f.dest.clone()) for f in all] })
+    for (serial, id, dest) in ways {
+        let busy = app.saved.table.with({ mut t => t.lanes.any({ l => l.id == id && l.busy }) })
+        if !busy && (!enabled(app) || saved_origin(app, id) != .Some(dest.clone())) { app.saved.forwards.retire(id, serial) }
+    }
+    sweep(app)
     prune_credentials(app)
 }
 
@@ -235,9 +271,11 @@ fn reconcile(app: cn.server.App) needs { cn.server.Machine } {
 pub fn watch(app: cn.server.App) needs { cn.server.Machine } {
     while app.pause(SWEEP_NS) {
         let idle = app.saved.table.with({ mut t => t.live.is_empty() }) && app.saved.open.with({ mut open => open.len_linear() == 0 })
+            && app.saved.forwards.idle()
         if !idle { reconcile(app) }
     }
     let held = app.saved.table.with({ mut t => t.live.clone() })
     for g in held { app.saved.retire(g.id) }
     app.saved.open.with({ mut open => for i in 0..open.len_linear() { open.view_linear()[i].handle.cut() } })
+    stop_forwards(app)
 }

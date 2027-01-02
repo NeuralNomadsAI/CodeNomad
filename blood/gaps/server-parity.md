@@ -9,7 +9,6 @@ Against the Rust server of `dev` at 202e600617: 282 routes, 20 events, 17 agent 
 1. Updating the application: `GET|POST api/desktop/update` and the capability `desktop-update` (not ported by decision, gaps/server-core.md).
 2. Updating a server: `GET|POST api/server/update` and `server-self-update` (same decision).
 3. Previews of a saved server: `POST|DELETE api/backends/:id/preview-capabilities[/:capability]` (gaps/previews.md).
-4. SSH: `GET api/remote-servers/ssh-hosts` (gaps/previews.md).
 
 Every event and agent tool is there, and the agent tools written as plain JSON are identical. The other routes the script names are answered without being declared: `/remote-pair` (web/web.blood) and the refusals of unknown integration paths.
 

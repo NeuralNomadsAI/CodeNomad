@@ -120,7 +120,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
     }
 }
 
-pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
+pub fn App.close(move app: App) needs { cn.sqlite.Sqlite, cn.ws.Io, std.sys.Process } {
     let App {
         launch: _,
         auth,
@@ -397,6 +397,15 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(("agent_tools.run", fork { if app.alone() { agent_tools.run(app) } }))
         tasks.push_linear(("login", fork { if app.launch.background && app.alone() { opencode.login.refresh(app) } }))
         tasks.push_linear(("missions.run", fork { missions.follow(app); if app.alone() { missions.run(app) } }))
+        tasks.push_linear(("saved.forwards", fork { cn.server.saved.run_forwards(app) }))
+        // What a companion leaves to the other server.
+        let whole = !app.launch.companion
+        tasks.push_linear(("extensions.publish_extension_files", fork { if whole { extensions.publish_extension_files(app) } }))
+        tasks.push_linear(("accounts.run", fork { if whole { cn.server.provider_usage.accounts.run(app) } }))
+        tasks.push_linear(("session_instructions.follow", fork { if whole { session_instructions.follow(app) } }))
+        tasks.push_linear(("agent_tools.run", fork { if whole { agent_tools.run(app) } }))
+        tasks.push_linear(("login", fork { if whole && app.launch.background { opencode.login.refresh(app) } }))
+        tasks.push_linear(("missions.run", fork { if whole { missions.run(app) } else { missions.follow(app) } }))
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) { a, mut x => answer(a, mut x) } }
         join_named(app, move tasks, STOP_NS)

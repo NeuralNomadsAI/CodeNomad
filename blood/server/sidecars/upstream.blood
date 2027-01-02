@@ -55,7 +55,10 @@ pub fn Upstream.close(move up: Upstream) needs { cn.ws.Io } {
     wire.close()
 }
 
-/// The connection itself, for `Ex.relay` once the upstream has answered 101.
+/// Whether the answer was read to its end, so that the connection can serve another request.
+pub fn Upstream.done(up: Upstream) -> bool { up.coded.is_none() && !up.until_close && up.left == 0 && up.wire.unread().is_empty() }
+
+/// The connection itself, for `Ex.relay` once the upstream has answered 101, or for the next request.
 pub fn Upstream.into_wire(move up: Upstream) -> cn.ws.Wire {
     let Upstream { wire, .. } = move up
     wire

@@ -1,0 +1,474 @@
+/// Forwards through the system's OpenSSH to saved servers (`previews/ssh.rs`). Each connection is an
+/// `ssh -W` of its own whose pipes carry one private loopback connection, so the saved address keeps
+/// its own Host and TLS name.
+namespace cn.server.saved
+
+const SSH_READY_NS: u64 = 30_000_000_000
+const SSH_CHANNELS: u64 = 32
+/// An unused connection is kept this long for the next request.
+const SSH_IDLE_NS: u64 = 90_000_000_000
+/// A child's output cannot be waited for together with a socket (anomalyco/blood#7676): a quiet channel
+/// looks at both in turn, this far apart at most, as often as `std` itself wakes a cancellable read.
+const PUMP_NAP_NS: u64 = 20_000_000
+const PUMP_PIECE: u64 = 262_144
+const LOG_KEPT: u64 = 16_384
+
+priv enum Opening { Pending, Ready { key: str }, Failed { why: Fault } }
+
+priv struct Forward { serial: u64, id: str, dest: Destination, state: Opening, channels: u64 }
+
+/// The `ssh` that opened a forward, already connected, for its first channel.
+priv linear struct Spare { serial: u64, child: std.sys.IoChild }
+
+priv linear struct Kept { serial: u64, since: u64, wire: cn.ws.Wire }
+
+/// A channel on its way to the task that carries it.
+priv linear struct Carry { serial: u64, child: std.sys.IoChild, socket: std.os.Fd }
+
+pub struct Forwards {
+    priv table: std.sync.Mutex<Vec<Forward>>
+    priv spare: std.sync.Mutex<Vec<Spare>>
+    priv kept: std.sync.Mutex<Vec<Kept>>
+    priv carries: std.sync.Channel<Carry>
+    priv wanted: std.sync.Channel<u64>
+}
+
+fn Forwards.new() -> Forwards {
+    Forwards {
+        table: std.sync.Mutex.new(Vec.new()),
+        spare: std.sync.Mutex.new(Vec.new_linear<Spare>()),
+        kept: std.sync.Mutex.new(Vec.new_linear<Kept>()),
+        carries: std.sync.Channel.unbounded<Carry>(),
+        wanted: std.sync.Channel.unbounded<u64>(),
+    }
+}
+
+fn Forwards.close(move f: Forwards) needs { cn.ws.Io, std.sys.Process } {
+    let Forwards { table, spare, kept, carries, wanted } = move f
+    let _ = table.into_inner()
+    // `stop_forwards` emptied them; what is linear is disposed of all the same.
+    spare.into_inner().drain_with({ move s => drop_spare(move s) })
+    kept.into_inner().drain_with({ move k => drop_kept(move k) })
+    carries.close_drain({ move c => drop_carry(move c) })
+    wanted.release()
+}
+
+priv fn drop_spare(move s: Spare) needs { std.sys.Process } {
+    let Spare { child, .. } = move s
+    child.abort()
+}
+
+priv fn drop_kept(move k: Kept) needs { cn.ws.Io } {
+    let Kept { wire, .. } = move k
+    wire.close()
+}
+
+priv fn drop_carry(move c: Carry) needs { std.sys.Net, std.sys.Process } {
+    let Carry { child, socket, .. } = move c
+    std.sys.Net.close_quiet(move socket)
+    child.abort()
+}
+
+fn Forwards.holds(f: Forwards, serial: u64) -> bool { f.table.with({ mut all => all.any({ x => x.serial == serial }) }) }
+
+fn Forwards.idle(f: Forwards) -> bool { f.table.with({ mut all => all.is_empty() }) }
+
+/// Ends the forwards of `id`, or only the one numbered `serial`; their channels follow.
+fn Forwards.retire(f: Forwards, id: str, serial: u64 = 0) {
+    f.table.with({ mut all => all.retain({ x => x.id != id || serial != 0 && x.serial != serial }) })
+}
+
+priv fn Forwards.settle(f: Forwards, serial: u64, move state: Opening) -> bool {
+    f.table.with({ mut all =>
+        let found = false
+        for i in 0..all.len() { if all[i].serial == serial { all[i].state = state.clone(); found = true } }
+        found
+    })
+}
+
+priv fn Forwards.take_channel(f: Forwards, serial: u64) -> bool {
+    f.table.with({ mut all =>
+        let taken = false
+        for i in 0..all.len() { if all[i].serial == serial && all[i].channels < SSH_CHANNELS { all[i].channels += 1; taken = true } }
+        taken
+    })
+}
+
+priv fn Forwards.left(f: Forwards, serial: u64) {
+    f.table.with({ mut all => for i in 0..all.len() { if all[i].serial == serial && all[i].channels > 0 { all[i].channels -= 1 } } })
+}
+
+priv fn Forwards.spared(f: Forwards, serial: u64) -> Option<Spare> {
+    f.spare.with({ mut all =>
+        let at = all.len_linear()
+        for i in 0..all.len_linear() { if all.view_linear()[i].serial == serial { at = i } }
+        match move (try all.remove(at)) { .Ok(s) => .Some(s), .Err(_) => .None }
+    })
+}
+
+priv fn variable(app: cn.server.App, name: str) -> Option<str> {
+    for v in app.launch.env { if (v.0 == name || std.os.windows() && v.0.eq_ignore_ascii_case(name)) && !v.1.is_empty() { return .Some(v.1.clone()) } }
+    .None
+}
+
+/// `ssh` and what precedes its own arguments: Windows' own first, then the one on `PATH`.
+priv fn program(app: cn.server.App) -> Option<Vec<str>> needs { std.sys.Fs } {
+    if !app.launch.ssh.is_empty() { return .Some(app.launch.ssh.clone()) }
+    let windows = std.os.windows()
+    let dirs: Vec<str> = []
+    if windows && variable(app, "SystemRoot") is .Some(root) { dirs.push(std.path.join(root, "System32/OpenSSH")) }
+    if variable(app, "PATH") is .Some(path) { for d in path.split(if windows { ";" } else { ":" }) { dirs.push(d.clone()) } }
+    for d in dirs {
+        if !cn.server.settings.is_absolute(d) { continue }
+        let found = std.path.join(d, if windows { "ssh.exe" } else { "ssh" })
+        let file = match try std.sys.Fs.stat(found) { .Ok(s) => s.kind is .File, .Err(_) => false }
+        if file { return .Some([found]) }
+    }
+    .None
+}
+
+/// The forward to one destination and nothing else: nothing is asked of the user, no key is accepted
+/// unseen and nothing of their configuration forwards more.
+fn ssh_args(host: str, origin: str) -> Vec<str> fails { Fault } {
+    let url = std.url.parse(origin) catch { _ => fail Fault.Invalid }
+    let remote = url.host.clone()
+    let port = cn.server.sidecars.url_port(url)
+    // The forward's operand has a grammar of its own.
+    let safe = remote.starts_with("[") || std.bytes.of_str(remote).view_of().all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '-' })
+    if !cn.client.settings.servers.valid_ssh_host(host) || !safe || port == 0 || url.scheme != "http" && url.scheme != "https" { fail .Invalid }
+    let out: Vec<str> = ["-o", "LogLevel=DEBUG2", "-T"]
+    for option in ["BatchMode=yes", "StrictHostKeyChecking=yes", "ExitOnForwardFailure=yes", "ControlMaster=no", "ControlPath=none",
+        "ForkAfterAuthentication=no", "PermitLocalCommand=no", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
+        "UpdateHostKeys=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=3"] {
+        out.push("-o")
+        out.push(option.clone())
+    }
+    for last in ["-W", "$remote:$port", "--", host.clone()] { out.push(last.clone()) }
+    out
+}
+
+/// What `ssh`'s last words mean.
+fn ssh_failure(log: str) -> Fault {
+    let said = std.text.ascii_lower_str(log)
+    if said.contains("host key verification failed") || said.contains("remote host identification has changed")
+        || said.split("\n").any({ line => line.starts_with("no ") && line.contains(" host key is known") }) { return .HostKey }
+    if said.contains("permission denied") || said.contains("too many authentication failures") { return .Auth }
+    .Network
+}
+
+priv fn spawn(app: cn.server.App, argv: [str]) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process } fails { Fault } {
+    let .Some(program) = program(app) else { fail .Unavailable }
+    let cmd = std.sys.command(program[0].clone())
+    for i in 1..program.len() { std.sys.arg(mut cmd, program[i].clone()) }
+    for a in argv { std.sys.arg(mut cmd, a.clone()) }
+    let env: Vec<str> = ["${v.0}=${v.1}" for v in app.launch.env if !v.0.is_empty() && !v.0.starts_with("=") && v.0 != "LC_ALL"]
+    env.push("LC_ALL=C")
+    cmd.env = .Some(env)
+    cn.host.spawn(cmd) catch { _ => fail Fault.Unavailable }
+}
+
+/// Reads `ssh`'s log until the forward is open; returns the server's host key as it printed it.
+priv fn ready(mut child: std.sys.IoChild, until: u64) -> str needs { std.sys.Clock } fails { Fault } {
+    let log = std.bytes.Bytes.new()
+    let key = ""
+    while true {
+        let now = std.sys.Clock.now()
+        if now >= until { fail .Network }
+        let read = child.read_stderr_within(mut log, until - now) catch { _ => fail Fault.Network }
+        let text = std.text.from_utf8_lossy(log.view_of())
+        if read == 0 { fail ssh_failure(text) }
+        let lines: Vec<str> = [l.clone() for l in text.split("\n")]
+        // The last one may not be whole yet.
+        for i in 0..lines.len() - 1 {
+            for mark in ["debug1: Server host key: ", "debug1: Server host certificate: "] {
+                if lines[i].starts_with(mark) { key = "${lines[i][mark.len()..]}\n" }
+            }
+        }
+        if lines.any({ l => l.starts_with("debug2: channel 0: open confirm rwindow ") }) {
+            if key.is_empty() { fail .HostKey }
+            return std.enc.base64_str(std.bytes.of_str(key), .UrlNoPad)
+        }
+        if log.len() > LOG_KEPT { log.consume(log.len() - LOG_KEPT) }
+    }
+    ""
+}
+
+priv linear struct Started { child: std.sys.IoChild, key: str }
+
+priv fn start(app: cn.server.App, dest: Destination, until: u64) -> Started needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Fault } {
+    let argv = ssh_args(dest.ssh, dest.origin)?
+    let child = spawn(app, argv)?
+    let opened = try ready(mut child, std.num.min(until, std.sys.Clock.now() + SSH_READY_NS))
+    match opened {
+        .Ok(key) => Started { child, key: key.clone() }
+        .Err(why) => {
+            child.abort()
+            fail why.clone()
+        }
+    }
+}
+
+/// The forward to `dest`, opened when none stands: its number and the SSH host key it met.
+fn forward(app: cn.server.App, id: str, dest: Destination, until: u64) -> (u64, str) needs { cn.server.Machine } fails { Fault } {
+    let mine = std.sync.next_unique_id()
+    let waited: u64 = 0
+    while true {
+        let (serial, state) = app.saved.forwards.table.with({ mut all =>
+            let at = all.len()
+            for i in 0..all.len() { if all[i].id == id && all[i].dest == dest { at = i } }
+            // Who waited on a forward takes its failure; who comes later opens anew.
+            if at < all.len() && (!(all[at].state is .Failed { .. }) || all[at].serial == waited) { (all[at].serial, all[at].state.clone()) } else {
+                all.retain({ x => x.id != id || x.dest != dest })
+                all.push(Forward { serial: mine, id: id.clone(), dest: dest.clone(), state: .Pending, channels: 0 })
+                (mine, Opening.Pending)
+            }
+        })
+        if serial == mine {
+            let made = try start(app, dest, until)
+            match move made {
+                .Ok(started) => {
+                    let Started { child, key } = move started
+                    // Retired meanwhile: its server was forgotten or changed.
+                    if !app.saved.forwards.settle(mine, .Ready { key: key.clone() }) { child.abort(); fail .Network }
+                    app.saved.forwards.spare.with({ mut all => all.push_linear(Spare { serial: mine, child }) })
+                    return (mine, key)
+                }
+                .Err(why) => {
+                    let _ = app.saved.forwards.settle(mine, .Failed { why: why.clone() })
+                    fail why
+                }
+            }
+        }
+        match state {
+            .Ready { key } => return (serial, key.clone())
+            .Failed { why } => fail why.clone()
+            .Pending => waited = serial
+        }
+        if std.sys.Clock.now() >= until { fail .Network }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    fail .Network
+}
+
+priv linear struct Ends { near: std.os.Fd, far: std.os.Fd }
+
+/// The accepted end of `listener` which `mark` comes out of: another program may have connected first.
+priv fn ours(listener: std.os.Fd, mark: [u8]) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Clock, cn.tls.Native } {
+    let until = std.sys.Clock.now() + 1_000_000_000
+    while std.sys.Clock.now() < until {
+        let came = try std.sys.Net.accept_nonblocking(listener)
+        match move came {
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(1))
+            .Ok(far) => {
+                let seen = std.bytes.Bytes.new()
+                let open = (try std.sys.Net.set_nonblocking(far, true)) is .Ok(_)
+                while open && seen.len() < mark.len && std.sys.Clock.now() < until {
+                    match try std.sys.Net.recv_upto(far, mut seen, mark.len - seen.len()) {
+                        .Ok(n) => if n == 0 { break }
+                        .Err(e) => if e.kind is .WouldBlock { std.sys.Clock.sleep(std.time.millis(1)) } else { break }
+                    }
+                }
+                if seen.len() == mark.len && cn.tls.equal(seen.view_of(), mark) { return .Some(far) }
+                std.sys.Net.close_quiet(move far)
+            }
+        }
+    }
+    .None
+}
+
+/// Both ends of one loopback connection that no other program holds.
+priv fn pair() -> Ends needs { cn.server.Machine } fails { Fault } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { _ => fail Fault.Unavailable }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { _ => fail Fault.Unavailable }
+    let near = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) catch { _ => fail Fault.Unavailable }
+    let mark = cn.tls.random(32)
+    let sent = std.sys.Net.send_vectored2(near, mark, "") catch { _ => 0u64 }
+    let far: Option<std.os.Fd> = if sent == 32 && (try std.sys.Net.set_nonblocking(near, true)) is .Ok(_) { ours(listener, mark) } else { .None }
+    match move far {
+        .Some(far) => Ends { near, far }
+        .None => {
+            std.sys.Net.close_quiet(move near)
+            fail .Unavailable
+        }
+    }
+}
+
+/// The `ssh` of a new channel: the one that opened the forward, or another that meets the same key.
+priv fn ssh_of(app: cn.server.App, serial: u64, dest: Destination, key: str, until: u64) -> std.sys.IoChild
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Fault }
+{
+    match move app.saved.forwards.spared(serial) {
+        .Some(spare) => {
+            let Spare { child, .. } = move spare
+            child
+        }
+        .None => {
+            let Started { child, key: met } = move start(app, dest, until)?
+            if met != key { child.abort(); fail .HostKey }
+            child
+        }
+    }
+}
+
+/// A new connection through the forward to `dest`.
+fn channel(app: cn.server.App, id: str, dest: Destination, until: u64) -> std.os.Fd needs { cn.server.Machine } fails { Fault } {
+    let (serial, key) = forward(app, id, dest, until)?
+    if !app.saved.forwards.take_channel(serial) { fail .Network }
+    let started = try ssh_of(app, serial, dest, key, until)
+    match move started {
+        .Err(why) => {
+            // The next caller opens the forward anew.
+            let _ = app.saved.forwards.settle(serial, .Failed { why: why.clone() })
+            fail why
+        }
+        .Ok(child) => {
+            let ends = try pair()
+            match move ends {
+                .Err(why) => {
+                    child.abort()
+                    app.saved.forwards.left(serial)
+                    fail why
+                }
+                .Ok(ends) => {
+                    let Ends { near, far } = move ends
+                    let sent = app.saved.forwards.carries.send(Carry { serial, child, socket: far })
+                    match move sent {
+                        .Ok(_) => { let _ = app.saved.forwards.wanted.send(serial) }
+                        .Err(.Full { item }) => drop_carry(move item)
+                        .Err(.Closed { item }) => drop_carry(move item)
+                    }
+                    near
+                }
+            }
+        }
+    }
+}
+
+/// Carries one channel until either side is done, its forward is retired or the server stops.
+priv fn carry(app: cn.server.App, move c: Carry) needs { cn.server.Machine } {
+    let Carry { serial, child, socket } = move c
+    defer app.saved.forwards.left(serial)
+    let wire = cn.ws.Wire.new() catch { _ => {
+        std.sys.Net.close_quiet(move socket)
+        child.abort()
+        return
+    } }
+    wire.adopt(move socket, std.bytes.Bytes.new())
+    let out = std.bytes.Bytes.new()
+    let log = std.bytes.Bytes.new()
+    let nap: u64 = 1_000_000
+    while app.saved.forwards.holds(serial) && !std.tasks.scope_cancelled() {
+        // The log grows for as long as `ssh` talks.
+        if (try child.read_stderr_within(mut log, 0)) is .Ok(_) { log.clear() }
+        if wire.wait(.Some(std.sys.Clock.now())) is .Closed { break }
+        if !wire.unread().is_empty() {
+            if (try child.write_all(wire.unread())) is .Err(_) { break }
+            wire.take(wire.unread().len())
+            nap = 1_000_000
+        }
+        // What the server has not taken yet holds `ssh` back.
+        if wire.queued() >= PUMP_PIECE {
+            std.sys.Clock.sleep(std.time.millis(1))
+            continue
+        }
+        match try child.read_stdout_within(mut out, nap) {
+            .Ok(n) => {
+                if n == 0 || !wire.queue(out.view_of()) { break }
+                out.clear()
+                nap = 1_000_000
+            }
+            .Err(e) => {
+                if !(e.kind is .TimedOut) { break }
+                nap = std.num.min(nap * 2, PUMP_NAP_NS)
+            }
+        }
+    }
+    wire.finish()
+    child.abort()
+}
+
+priv fn carry_next(app: cn.server.App) needs { cn.server.Machine } {
+    let c = app.saved.forwards.carries.recv() ?? return
+    carry(app, move c)
+}
+
+/// Starts the task of each channel until `stop_forwards`.
+pub fn run_forwards(app: cn.server.App) needs { cn.server.Machine } {
+    scope {
+        let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while (try app.saved.forwards.wanted.recv()) is .Ok(_) {
+            cn.client.join_finished(mut running)
+            running.push_linear(fork { carry_next(app) })
+        }
+        running.drain_with { move t => std.tasks.Task.join_ok(move t) }
+    }
+}
+
+/// Ends every forward with the server, its `ssh` processes included.
+pub fn stop_forwards(app: cn.server.App) needs { cn.server.Machine } {
+    app.saved.forwards.table.with({ mut all => all.clear() })
+    sweep(app)
+    app.saved.forwards.wanted.close()
+}
+
+/// A connection kept from an earlier request to `dest` that is still open.
+fn kept(app: cn.server.App, id: str, dest: Destination) -> Option<cn.ws.Wire> needs { cn.server.Machine } {
+    let serial = app.saved.forwards.table.with({ mut all =>
+        let found: u64 = 0
+        for x in all { if x.id == id && x.dest == dest && x.state is .Ready { .. } { found = x.serial } }
+        found
+    })
+    while serial != 0 {
+        let taken: Option<Kept> = app.saved.forwards.kept.with({ mut all =>
+            let at = all.len_linear()
+            for i in 0..all.len_linear() { if all.view_linear()[i].serial == serial { at = i } }
+            match move (try all.remove(at)) { .Ok(k) => .Some(k), .Err(_) => .None }
+        })
+        let .Some(found) = move taken else { break }
+        let Kept { wire, .. } = move found
+        // Anything to read, an end included, is not an answer to a request not made yet.
+        if wire.wait(.Some(std.sys.Clock.now())) is .Timeout { return .Some(wire) }
+        wire.close()
+    }
+    .None
+}
+
+/// Keeps a connection whose last answer was read whole.
+fn keep(app: cn.server.App, id: str, dest: Destination, move wire: cn.ws.Wire) needs { cn.server.Machine } {
+    let serial = app.saved.forwards.table.with({ mut all =>
+        let found: u64 = 0
+        for x in all { if x.id == id && x.dest == dest { found = x.serial } }
+        found
+    })
+    if serial == 0 { wire.close(); return }
+    let entry = Kept { serial, since: std.sys.Clock.now(), wire }
+    app.saved.forwards.kept.with({ mut all => all.push_linear(move entry) })
+}
+
+/// Closes what retired forwards left behind, and the connections unused for too long.
+fn sweep(app: cn.server.App) needs { cn.server.Machine } {
+    let now = std.sys.Clock.now()
+    while true {
+        let old: Option<Kept> = app.saved.forwards.kept.with({ mut all =>
+            let at = all.len_linear()
+            for i in 0..all.len_linear() {
+                if !app.saved.forwards.holds(all.view_linear()[i].serial) || now - all.view_linear()[i].since > SSH_IDLE_NS { at = i }
+            }
+            match move (try all.remove(at)) { .Ok(k) => .Some(k), .Err(_) => .None }
+        })
+        let .Some(k) = move old else { break }
+        let Kept { wire, .. } = move k
+        wire.close()
+    }
+    while true {
+        let old: Option<Spare> = app.saved.forwards.spare.with({ mut all =>
+            let at = all.len_linear()
+            for i in 0..all.len_linear() { if !app.saved.forwards.holds(all.view_linear()[i].serial) { at = i } }
+            match move (try all.remove(at)) { .Ok(s) => .Some(s), .Err(_) => .None }
+        })
+        let .Some(s) = move old else { break }
+        let Spare { child, .. } = move s
+        child.abort()
+    }
+}

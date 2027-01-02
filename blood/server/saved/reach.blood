@@ -12,6 +12,8 @@ const CHALLENGE: str = "x-codenomad-server-challenge"
 pub enum Fault {
     Invalid
     Unavailable
+    HostKey
+    Auth
     Network
     Certificate
     PinMismatch
@@ -25,6 +27,8 @@ fn Fault.code(f: Fault) -> str {
     match f {
         .Invalid => "invalid"
         .Unavailable => "ssh_unavailable"
+        .HostKey => "ssh_host_key"
+        .Auth => "ssh_auth"
         .Network => "unreachable"
         .Certificate => "tls_error"
         .PinMismatch => "tls_pin_mismatch"
@@ -80,14 +84,31 @@ priv fn addresses(app: cn.server.App, host: str, port: u16) -> Vec<str> needs { 
 /// Connects `w` to the destination, checked by its pin, by the public authorities and
 /// `NODE_EXTRA_CA_CERTS`, or not at all when the profile says so.
 fn dial(app: cn.server.App, mut w: cn.ws.Wire, mut r: Reach, until: u64) needs { cn.server.Machine } fails { Fault } {
-    if !r.dest.ssh.is_empty() { fail .Unavailable }
     let url = std.url.parse(r.dest.origin) catch { _ => fail Fault.Invalid }
     let secure = url.scheme == "https"
+    let host = if url.host.starts_with("[") { url.host[1..url.host.len() - 1].clone() } else { url.host.clone() }
+    // Connecting and the TLS handshake share `CONNECT_NS`; `ssh` has its own time before it.
+    let by: u64 = if r.dest.ssh.is_empty() {
+        connect_to(app, mut w, r.dest, url, host, until)?
+    } else {
+        // The name is the other machine's to resolve.
+        match try channel(app, r.id, r.dest, until) {
+            .Ok(fd) => w.adopt(move fd, std.bytes.Bytes.new())
+            .Err(why) => fail missed(app, r.dest, "ssh", why)
+        }
+        std.num.min(until, std.sys.Clock.now() + CONNECT_NS)
+    }
+    if !secure { return }
+    secure_wire(app, mut w, mut r, host, by)?
+}
+
+/// Returns the time by which the connection is to be usable.
+priv fn connect_to(app: cn.server.App, mut w: cn.ws.Wire, dest: Destination, url: std.url.Url, host: str, until: u64) -> u64
+    needs { cn.server.Machine } fails { Fault }
+{
     let port = cn.server.sidecars.url_port(url)
     let ips = addresses(app, url.host, port)?
     let by = std.num.min(until, std.sys.Clock.now() + CONNECT_NS)
-    let bare = url.host.starts_with("[")
-    let host = if bare { url.host[1..url.host.len() - 1].clone() } else { url.host.clone() }
     // The checked addresses in turn, each with its share of the time.
     let cause = ""
     let joined = false
@@ -99,8 +120,13 @@ fn dial(app: cn.server.App, mut w: cn.ws.Wire, mut r: Reach, until: u64) needs {
             .Err(e) => cause = "$e"
         }
     }
-    if !joined { fail missed(app, r.dest, cause, .Network) }
-    if !secure { return }
+    if !joined { fail missed(app, dest, cause, .Network) }
+    by
+}
+
+priv fn secure_wire(app: cn.server.App, mut w: cn.ws.Wire, mut r: Reach, host: str, by: u64)
+    needs { cn.server.Machine } fails { Fault }
+{
     let name = tls.ServerName.parse(host) catch { _ => fail Fault.Network }
     let trust: cn.tls.Trust = if !r.dest.pin.is_empty() {
         let .Some(pin) = cn.tls.Pin.new(r.dest.pin, .Some(r.key.clone())) else { fail .Invalid }
@@ -148,7 +174,8 @@ fn header_list(dest: Destination) -> http.ClientHeaders {
     let url = std.url.parse(dest.origin) ?? return out
     let host = if url.port is .Some(p) { "${url.host}:$p" } else { url.host.clone() }
     cn.server.sidecars.set_header(mut out, "host", host)
-    cn.server.sidecars.set_header(mut out, "connection", "close")
+    // A connection through `ssh` costs a process: it serves the next request too.
+    if dest.ssh.is_empty() { cn.server.sidecars.set_header(mut out, "connection", "close") }
     out
 }
 
@@ -156,12 +183,19 @@ fn header_list(dest: Destination) -> http.ClientHeaders {
 fn exchange(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, ask: Ask, deadline: u64) -> Said
     needs { cn.server.Machine } fails { Fault }
 {
+    let through = !r.dest.ssh.is_empty()
+    // Opening a forward has its own time, which the request's does not cover.
+    if through { let _ = forward(app, r.id, r.dest, std.num.min(deadline, std.sys.Clock.now() + SSH_READY_NS))? }
     let until = std.num.min(deadline, std.sys.Clock.now() + REQUEST_NS)
-    let wire = cn.ws.Wire.new() catch { _ => fail Fault.Network }
+    let reused: Option<cn.ws.Wire> = if through { kept(app, r.id, r.dest) } else { .None }
+    let joined = reused.is_some()
+    let wire = match move reused { .Some(w) => w, .None => cn.ws.Wire.new() catch { _ => fail Fault.Network } }
     let ticket = app.saved.enter(r.id, 0, wire.handle())
     defer app.saved.leave(ticket)
-    let dialed = try dial(app, mut wire, mut r, until)
-    if dialed is .Err(f) { wire.close(); fail f.clone() }
+    if !joined {
+        let dialed = try dial(app, mut wire, mut r, until)
+        if dialed is .Err(f) { wire.close(); fail f.clone() }
+    }
     let up = cn.server.sidecars.Upstream.over(move wire, until, .Some(until))
     errdefer up.close()
     let headers = header_list(r.dest)
@@ -175,9 +209,13 @@ fn exchange(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, ask: Ask, de
     let raw = std.bytes.Bytes.new()
     let state = cn.server.sidecars.Piece.More
     while state == .More && raw.len() <= ask.cap { state = up.next(mut ex, mut raw) }
-    up.close()
+    if through && state == .End && reusable(head.headers) && up.done() { keep(app, r.id, r.dest, up.into_wire()) } else { up.close() }
     let body: Option<std.bytes.Bytes> = if state == .End && raw.len() <= ask.cap { .Some(raw) } else { .None }
     Said { status: head.status, headers: head.headers, body }
+}
+
+fn reusable(headers: http.ClientHeaders) -> bool {
+    !cn.server.sidecars.header_tokens(headers, "connection").any({ t => std.text.eq_ignore_ascii_case(t, "close") })
 }
 
 /// The headers a signed request carries.
@@ -245,6 +283,62 @@ fn server_id(meta: std.json.Value) -> str fails { Fault } {
     let id = cn.server.settings.text_of(meta, "serverId") ?? ""
     if id.trim().is_empty() || id.len() > 256 { fail .Identity }
     id
+}
+
+/// The forward to an SSH destination; nothing without SSH.
+fn way_to(app: cn.server.App, id: str, dest: Destination, until: u64) -> Way needs { cn.server.Machine } fails { Fault } {
+    if dest.ssh.is_empty() { return Way {} }
+    let (serial, key) = forward(app, id, dest, until)?
+    Way { serial, key }
+}
+
+/// Over SSH, before a saved secret goes: the machine is the one it was made with, then the installation.
+fn bound(app: cn.server.App, mut ex: cn.server.Ex, mut r: Reach, credential: Credential, expected: str, key: str, until: u64)
+    needs { cn.server.Machine } fails { Fault }
+{
+    if !credential.ssh_key.is_empty() && credential.ssh_key != key { fail .HostKey }
+    // A legacy server refuses the anonymous question: the saved session of this same machine asks it.
+    if credential.legacy && credential.server == expected && credential.ssh_key == key {
+        let cookie = credential.cookie()
+        if cookie.is_empty() { fail .Credentials }
+        if server_id(remote_metadata(app, mut ex, mut r, credential, cookie, until)?)? != expected { fail .Identity }
+        return
+    }
+    attest(app, mut ex, mut r, expected, until)?
+}
+
+/// A forward opened since the generation was checked is shown its secret only once it leads to the same
+/// machine and installation (`verify_forward`).
+fn resumed(app: cn.server.App, mut ex: cn.server.Ex, g: Generation, credential: Credential, until: u64)
+    needs { cn.server.Machine } fails { Fault }
+{
+    let way = way_to(app, g.id, g.dest, until)?
+    if way.serial == g.forward { return }
+    if !g.host_key.is_empty() && g.host_key != way.key { fail .HostKey }
+    let r = reach(app, g.id, g.dest)
+    match try bound(app, mut ex, mut r, credential, g.server, way.key, until) {
+        .Ok(_) => ()
+        .Err(e) => {
+            if !(e is .Credentials) { app.saved.drop_server(g.id) }
+            fail e
+        }
+    }
+    let cookie = if g.cookie.is_empty() { credential.cookie() } else { g.cookie.clone() }
+    let meta: std.json.Value = match try remote_metadata(app, mut ex, mut r, credential, cookie, until) {
+        .Ok(meta) => meta
+        .Err(e) => {
+            if !(e is .Credentials) || credential.legacy { fail e }
+            let .Password { username, password, .. } = credential.secret else { fail e }
+            cookie = login(app, mut ex, mut r, username, password, g.server, until)?
+            remote_metadata(app, mut ex, mut r, credential, cookie, until)?
+        }
+    }
+    if server_id(meta)? != g.server {
+        app.saved.drop_server(g.id)
+        let _ = erase_credential(app, g.id, .Some(g.identity.clone()))
+        fail .Identity
+    }
+    app.saved.moved(g.serial, way, cookie)
 }
 
 /// Confirms the expected installation before it is shown a credential: by the answer to a challenge, or

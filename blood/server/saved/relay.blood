@@ -221,7 +221,12 @@ priv fn business(app: cn.server.App, mut ex: cn.server.Ex, id: str, path: str) n
     if chunked { cn.server.sidecars.set_header(mut outgoing, "transfer-encoding", "chunked") }
 
     let r = reach(app, id, g.dest)
-    let wire = cn.ws.Wire.new() catch { _ => { failed(mut ex, .Network); return } }
+    let head_by = std.sys.Clock.now() + (if voice { VOICE_NS } else { LONG_WRITE_NS })
+    let through = !g.dest.ssh.is_empty()
+    if through && (try resumed(app, mut ex, g, credential, head_by)) is .Err(_) { failed(mut ex, .Network); return }
+    let reused: Option<cn.ws.Wire> = if through && !voice { kept(app, id, g.dest) } else { .None }
+    let joined = reused.is_some()
+    let wire = match move reused { .Some(w) => w, .None => cn.ws.Wire.new() catch { _ => { failed(mut ex, .Network); return } } }
     // Ended with the generation, whatever the exchange is then doing.
     let ticket = app.saved.enter(id, g.serial, wire.handle())
     defer app.saved.leave(ticket)
@@ -230,12 +235,13 @@ priv fn business(app: cn.server.App, mut ex: cn.server.Ex, id: str, path: str) n
         refused(mut ex)
         return
     }
-    let head_by = std.sys.Clock.now() + (if voice { VOICE_NS } else { LONG_WRITE_NS })
-    let dialed = try dial(app, mut wire, mut r, head_by)
-    if dialed is .Err(f) {
-        wire.close()
-        if f is .PinMismatch { failed(mut ex, .PinMismatch) } else { failed(mut ex, .Network) }
-        return
+    if !joined {
+        let dialed = try dial(app, mut wire, mut r, head_by)
+        if dialed is .Err(f) {
+            wire.close()
+            if f is .PinMismatch { failed(mut ex, .PinMismatch) } else { failed(mut ex, .Network) }
+            return
+        }
     }
     let up = cn.server.sidecars.Upstream.over(move wire, head_by, .None)
     errdefer up.close()
@@ -268,7 +274,7 @@ priv fn business(app: cn.server.App, mut ex: cn.server.Ex, id: str, path: str) n
     }
     if ex.method is .Get | .Head && (head.status == 200 || head.status == 304) && catalog_route(path) { catalog_cache(head.headers, mut out) }
     up.pipe(mut ex, head.status, out)
-    up.close()
+    if through && reusable(head.headers) && up.done() { keep(app, id, g.dest, up.into_wire()) } else { up.close() }
 }
 
 /// A panel call's answer, without the loopback endpoints that only its own computer reaches.
@@ -308,7 +314,10 @@ priv fn browse(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.ser
     defer app.saved.unlock(id)
     match try listing(app, mut ex, id, dest, path, epoch, until) {
         .Ok(answer) => ex.json(200, answer)
-        .Err(f) => failed(mut ex, f)
+        .Err(f) => {
+            app.saved.untried(id)
+            failed(mut ex, f)
+        }
     }
 }
 
@@ -317,8 +326,14 @@ priv fn listing(app: cn.server.App, mut ex: cn.server.Ex, id: str, dest: Destina
 {
     let .Some((observed, credential)) = profile(app, id) else { fail gone() }
     if observed != dest || !app.saved.admitted(id, epoch) || !enabled(app) { fail gone() }
+    if credential.unbound(dest) { fail .Credentials }
     let identity = credential.identity()
     let r = reach(app, id, dest)
+    if !dest.ssh.is_empty() {
+        let way = way_to(app, id, dest, until)?
+        let expected = if app.saved.get(id) is .Some(live) && live.dest == dest { live.server.clone() } else { credential.server.clone() }
+        if !expected.is_empty() { bound(app, mut ex, mut r, credential, expected, way.key, until)? }
+    }
     let cookie = credential.cookie()
     if !auth_status(app, mut ex, mut r, credential, until)? { fail .Credentials }
     let query = if path.is_empty() { "" } else { "?path=" }

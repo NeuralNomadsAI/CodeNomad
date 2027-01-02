@@ -1,0 +1,131 @@
+/// The `Host` aliases of `~/.ssh/config` and of what it includes, offered when a server is added
+/// (`previews/ssh/config.rs`).
+namespace cn.server.saved
+
+const CONFIG_BYTES: u64 = 262_144
+const CONFIG_FILES: u64 = 64
+const CONFIG_HOSTS: u64 = 500
+const CONFIG_ENTRIES: u64 = 4096
+
+priv struct Discovery { home: str, ssh: str, seen: Vec<str>, hosts: Vec<str>, entries: u64 }
+
+fn ssh_aliases(home: str) -> Vec<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let ssh = std.path.join(home, ".ssh")
+    let found = Discovery { home: home.clone(), ssh: ssh.clone(), seen: [], hosts: [], entries: CONFIG_ENTRIES }
+    found.read(std.path.join(ssh, "config"))
+    found.hosts.clone()
+}
+
+priv fn Discovery.read(mut d: Discovery, path: str) needs { std.sys.Fs, cn.server.fs_util.Native } {
+    if d.seen.len() >= CONFIG_FILES || d.hosts.len() >= CONFIG_HOSTS { return }
+    let file = cn.server.fs_util.canonicalize(path) catch { _ => return }
+    if d.seen.any({ f => f == file }) { return }
+    d.seen.push(file.clone())
+    // Never a pipe or a device that an `Include` names.
+    let bytes = std.sys.Fs.read_regular_bounded(file, CONFIG_BYTES) catch { _ => return }
+    for line in std.text.from_utf8_lossy(bytes).split("\n") {
+        let line = line.trim()
+        let at = std.text.find_byte_from(line, 0) { c => c == '=' || c == ' ' || c == '\t' } ?? continue
+        let key = line[..at].clone()
+        let host = std.text.eq_ignore_ascii_case(key, "host")
+        if !host && !std.text.eq_ignore_ascii_case(key, "include") { continue }
+        let rest = line[at + 1..].trim()
+        if rest.starts_with("=") { rest = rest[1..].trim() }
+        for value in words(rest) {
+            if host {
+                if d.hosts.len() < CONFIG_HOSTS && alias(value) && !d.hosts.any({ h => h == value }) { d.hosts.push(value.clone()) }
+                continue
+            }
+            let named = if value.starts_with("~/") { std.path.join(d.home, value[2..].clone()) }
+                else if cn.server.settings.is_absolute(value) { value.clone() } else { std.path.join(d.ssh, value) }
+            for included in d.expand(named) { d.read(included) }
+        }
+    }
+}
+
+priv fn alias(value: str) -> bool {
+    let bytes = std.bytes.of_str(value)
+    !value.is_empty() && value.len() <= 255 && bytes.view_of()[0] != '-'
+        && bytes.view_of().all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '-' })
+}
+
+/// The words of a line, quotes kept together, up to a comment; none when a quote is left open.
+priv fn words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let quote: std.text.Char = ' '
+    for c in line.chars() {
+        if quote != ' ' {
+            if c == quote { quote = std.text.Char(' ') } else { word.push_char(c) }
+        } else if c == '\'' || c == '"' {
+            quote = c
+        } else if c == '#' && word.is_empty() {
+            break
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            if !word.is_empty() { out.push(word.clone()); word = "" }
+        } else {
+            word.push_char(c)
+        }
+    }
+    if quote != ' ' { return [] }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+/// The files an `Include` names, its wildcards followed folder by folder.
+priv fn Discovery.expand(mut d: Discovery, path: str) -> Vec<str> needs { std.sys.Fs } {
+    let spelled = if std.os.windows() { path.replace("\\", "/") } else { path.clone() }
+    let parts: Vec<str> = [p.clone() for p in spelled.split("/")]
+    let paths: Vec<str> = [parts[0].clone()]
+    for i in 1..parts.len() {
+        let part = parts[i].clone()
+        if !(part.contains("*") || part.contains("?") || part.contains("[")) {
+            paths = ["$p/$part" for p in paths]
+            continue
+        }
+        let pattern = try regex.Matcher.compile(wildcard(part), regex.CompileOptions {})
+        let .Ok(pattern) = pattern else { return [] }
+        let found: Vec<str> = []
+        for base in paths {
+            let entries = std.sys.Fs.list("$base/") catch { _ => continue }
+            for entry in entries {
+                if d.entries == 0 { break }
+                d.entries -= 1
+                if regex.is_match(pattern, entry.name) { found.push("$base/${entry.name}") }
+            }
+        }
+        paths = found
+    }
+    paths.sort()
+    paths
+}
+
+/// A shell wildcard as a pattern for a whole name.
+priv fn wildcard(part: str) -> str {
+    let out = "^"
+    let class = false
+    let first = false
+    for c in part.chars() {
+        let plain = c > 127 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+        if class {
+            if c == ']' { class = false; out.push_char(c) }
+            else if first && (c == '!' || c == '^') { out.push("^") }
+            else { if !plain && c != '-' { out.push("\\") }; out.push_char(c) }
+            first = false
+        } else if c == '*' {
+            out.push(".*")
+        } else if c == '?' {
+            out.push(".")
+        } else if c == '[' {
+            class = true
+            first = true
+            out.push_char(c)
+        } else {
+            if !plain { out.push("\\") }
+            out.push_char(c)
+        }
+    }
+    if class { out.push("]") }
+    out.push("$")
+    out
+}

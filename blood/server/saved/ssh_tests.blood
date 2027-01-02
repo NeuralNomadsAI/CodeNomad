@@ -1,0 +1,148 @@
+namespace cn.server.saved
+
+test "a destination or an address cannot add options or forwards to ssh" {
+    for host in ["dev", "user@dev-lab", "ssh://dev:2200", "ssh://user@[::1]:44", "user@::1"] {
+        let argv = ssh_args(host, "https://[::1]:9443") catch { _ => [] }
+        assert argv.len() > 5 && argv[argv.len() - 3..] == ["[::1]:9443", "--", host.clone()]
+        assert argv.any({ a => a == "StrictHostKeyChecking=yes" }) && argv.any({ a => a == "ExitOnForwardFailure=yes" })
+    }
+    for (host, origin) in [("", "http://a"), ("-F", "http://a"), ("example\n-o", "http://a"), ("alice@-proxy", "http://a"),
+        ("bad;cmd", "http://a"), ("a@b@c", "http://a"), ("ssh://h:0", "http://a"), ("ssh://h/option", "http://a"), ("a%h", "http://a"),
+        ("dev", "http://some,host"), ("dev", "http://foo!bar"), ("dev", "http://127.0.0.1:0"), ("dev", "ftp://a")] {
+        let refused = try ssh_args(host, origin)
+        assert refused is .Err(_)
+    }
+}
+
+test "what ssh says before it leaves names the failure" {
+    for (said, code) in [("Host key verification failed.", "ssh_host_key"),
+        ("No ED25519 host key is known for dev and you have requested strict checking.", "ssh_host_key"),
+        ("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @", "ssh_host_key"),
+        ("user@dev: Permission denied (publickey).", "ssh_auth"),
+        ("ssh: Could not resolve hostname nowhere: Name or service not known", "unreachable"),
+        ("channel 0: open failed: connect failed: Connection refused", "unreachable")] {
+        std.test.assert_eq_str(said, ssh_failure(said).code(), code)
+    }
+}
+
+test "the ssh configuration names its hosts once, through bounded includes" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let home = std.test.TempDir.new()?
+        defer home.close_quiet()
+        let ssh = std.path.join(home.path(), ".ssh")
+        std.sys.Fs.make_dir_all(std.path.join(ssh, "conf.d"))?
+        std.sys.write_text(std.path.join(ssh, "config"), "  HoST= okay \"quoted-alias\" *.lab !excluded web? -bad path/name user@host bad[1] # comment\n HostName not-an-alias\nInclude \"conf.d/[12] *.conf\"\nHost okay last\n")?
+        std.sys.write_text(std.path.join(ssh, "conf.d/1 a.conf"), "Host nested\nInclude config\n")?
+        std.sys.write_text(std.path.join(ssh, "conf.d/3 a.conf"), "Host ignored\n")?
+        assert ssh_aliases(home.path()) == ["okay", "quoted-alias", "nested", "last"]
+    }
+}
+
+priv fn over_ssh(app: cn.server.App, host: str, port: u16) needs { cn.server.Machine } {
+    let row = "{\"id\":\"b\",\"name\":\"B\",\"baseUrl\":\"http://localhost:$port\",\"skipTlsVerify\":false,\"ssh\":{\"host\":\"$host\"}}"
+    assert send(app, "PATCH /api/storage/state/ui", "{\"remoteServers\":[$row]}").status == 200
+}
+
+priv fn sign_in(app: cn.server.App) -> cn.server.Answer needs { cn.server.Machine } {
+    send(app, "POST /api/remote-servers/b/connect", "{\"username\":\"codenomad\",\"password\":\"open sesame\"}")
+}
+
+/// The process numbers of the runs so far.
+priv fn runs(log: str) -> Vec<i64> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(log) ?? ""
+    let out: Vec<i64> = []
+    for line in text.split("\n") {
+        let at = line.find(" ") ?? continue
+        out.push(std.num.parse_i64(line[..at]) ?? continue)
+    }
+    out
+}
+
+test "a server over SSH is signed in to, relayed, reached again after a cut and left with the server" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let here = std.test.TempDir.new()?
+        defer here.close_quiet()
+        let there = std.test.TempDir.new()?
+        defer there.close_quiet()
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let log = std.path.join(here.path(), "ssh.log")
+        let cut = std.path.join(here.path(), "cut")
+        let env = cn.server.git_exec.environment_snapshot()
+        env.push(("CN_SSH_LOG", log.clone()))
+        env.push(("CN_SSH_CUT", cut.clone()))
+        let other = cn.server.App.new(.{ port, data: there.path().clone(), server_id: "server-b", root: there.path().clone(),
+            auth: .{ password: "open sesame" }, opencode: std.path.join(there.path(), "absent") })
+        defer other.close()
+        let app = cn.server.App.new(.{ port: 1, data: here.path().clone(), server_id: "server-a", env, ssh: ["node", "server/saved/fake-ssh.js"],
+            opencode: std.path.join(here.path(), "absent") })
+        defer app.close()
+        scope {
+            let served = fork { cn.server.run(other, door) }
+            let carried = fork { run_forwards(app) }
+
+            for (host, code) in [("badkey", "ssh_host_key"), ("locked", "ssh_auth")] {
+                over_ssh(app, host, port)
+                let refused = sign_in(app)
+                assert refused.status == 502 && refused.body.contains(code)
+            }
+            // Nothing listens over there.
+            over_ssh(app, "dev", 9)
+            assert sign_in(app).body.contains("unreachable")
+            assert stored(app) == ""
+
+            over_ssh(app, "dev", port)
+            let before = runs(log).len()
+            let joined = sign_in(app)
+            assert joined.status == 200
+            let proof = joined.header(PROOF)
+            let meta = relayed(app, "GET /api/meta", "bootstrap", "")
+            assert meta.status == 200 && meta.body.contains("\"serverId\":\"server-b\"")
+            assert stored(app).contains("\"sshKey\":\"") && stored(app).contains("\"origin\":\"ssh:dev|http://localhost:$port\"")
+            let key = meta.header(PROOF)
+            for _ in 0..6 { assert relayed(app, "GET /api/storage/state/ui", key, "").status == 200 }
+            assert relayed(app, "PATCH /api/storage/state/ui", key, "{\"zzz\":\"kept\"}").status == 200
+            // Connections serve one request after another: a process each would be more than ten.
+            assert runs(log).len() - before <= 4
+
+            std.sys.write_text(cut, "") ?? ()
+            std.sys.Clock.sleep(std.time.millis(300))
+            std.sys.Fs.remove(cut) ?? ()
+            let again = relayed(app, "GET /api/storage/state/ui", key, "")
+            assert again.status == 200
+
+            // Another machine's key is not shown the saved sign-in.
+            let file = std.path.join(here.path(), "remote-server-credentials.json")
+            let remembered = std.sys.Fs.read_text(file) ?? ""
+            let at = remembered.find("\"sshKey\":\"") ?? 0
+            std.sys.write_text(file, "${remembered[..at + 10]}x${remembered[at + 11..]}") ?? ()
+            let moved = send(app, "POST /api/remote-servers/b/connect", "{}")
+            assert moved.status == 502 && moved.body.contains("ssh_host_key")
+
+            let forgotten = send(app, "POST /api/remote-servers/b/forget", "{}")
+            assert forgotten.status == 200 && !stored(app).contains("server-b")
+            assert sign_in(app).status == 200
+
+            stop_forwards(app)
+            carried.join_ok()
+            std.sys.Clock.sleep(std.time.millis(200))
+            assert runs(log).all({ pid => !(cn.server.memory.lookup(pid) is .Live(_)) })
+            other.stop()
+            served.join_ok()
+        }
+    }
+}
+
+test "without an ssh program a server over SSH says so" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let here = std.test.TempDir.new()?
+        defer here.close_quiet()
+        let app = cn.server.App.new(.{ port: 1, data: here.path().clone(), server_id: "server-a",
+            opencode: std.path.join(here.path(), "absent") })
+        defer app.close()
+        over_ssh(app, "dev", 9)
+        let answer = sign_in(app)
+        assert answer.status == 502 && answer.body.contains("ssh_unavailable")
+    }
+}

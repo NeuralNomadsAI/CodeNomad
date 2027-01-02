@@ -28,6 +28,8 @@ pub struct Launch {
     pub start_id: str = ""
     /// The environment, for the programs this server starts.
     pub env: Vec<(str, str)> = []
+    /// The program that stands for `ssh` and its first arguments; empty finds OpenSSH. Tests set it.
+    pub ssh: Vec<str> = []
     pub start: cn.server.host.Start = cn.server.host.Start {}
     /// The desktop's background server: it outlives the window.
     pub background: bool = false

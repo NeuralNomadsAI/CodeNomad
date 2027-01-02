@@ -42,6 +42,9 @@ fn origin_of(raw: str) -> Option<str> {
     .Some(url.origin())
 }
 
+/// A sign-in over SSH which never learnt its server's identity is not sent again.
+fn Credential.unbound(c: Credential, d: Destination) -> bool { !d.ssh.is_empty() && c.server.is_empty() && !(c.secret is .None) }
+
 fn Destination.scope(d: Destination) -> str { if d.ssh.is_empty() { d.origin.clone() } else { "ssh:${d.ssh}|${d.origin}" } }
 
 /// A member that may be absent or null; `.None` when it is something else than text.

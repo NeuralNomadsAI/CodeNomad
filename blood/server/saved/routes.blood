@@ -81,6 +81,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         browse(app, mut ex, ex.params[0].clone())
     } else if ex.on(.Post, "/api/remote-servers/:id/forget") {
         forget(app, mut ex, ex.params[0].clone())
+    } else if ex.on(.Get, "/api/remote-servers/ssh-hosts") {
+        ssh_hosts(app, mut ex)
     } else {
         return false
     }
@@ -120,6 +122,15 @@ priv fn host_member(v: std.json.Value) -> Option<str> {
     let via = cn.server.settings.at(v, "ssh")
     if via.is_null() { return .Some("") }
     .Some(cn.server.settings.text_of(via, "host")?)
+}
+
+// ---- SSH hosts
+
+priv fn ssh_hosts(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    if !guard(app, ex) { deny(mut ex); return }
+    let out = std.json.object()
+    out.push("hosts", cn.server.settings.jlist([cn.server.settings.jstr(h) for h in ssh_aliases(app.launch.home)]))
+    ex.json(200, cn.server.sidecars.stringify(out.finish()))
 }
 
 // ---- Probe
@@ -206,7 +217,10 @@ priv fn metadata(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.s
             ex.set("cache-control", "no-store")
             ex.json(200, meta)
         }
-        .Err(f) => failed(mut ex, f)
+        .Err(f) => {
+            app.saved.untried(id)
+            failed(mut ex, f)
+        }
     }
 }
 
@@ -217,9 +231,15 @@ priv fn admission(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: str,
     if proof != "bootstrap" && exact(app, id, proof) is .None { fail gone() }
     let .Some((observed, credential)) = profile(app, id) else { fail gone() }
     if observed != dest { fail gone() }
+    if credential.unbound(dest) { fail .Credentials }
     let identity = credential.identity()
     if !current(app, id, epoch, dest, identity) { fail gone() }
     let r = reach(app, id, dest)
+    let way = way_to(app, id, dest, until)?
+    if !dest.ssh.is_empty() {
+        if app.saved.get(id) is .Some(live) && live.dest == dest && live.host_key != way.key { fail .HostKey }
+        if !credential.server.is_empty() { bound(app, mut ex, mut r, credential, credential.server, way.key, until)? }
+    }
     let cookie = credential.cookie()
     if app.saved.get(id) is .Some(live) && live.identity == identity && !live.cookie.is_empty() { cookie = live.cookie.clone() }
     let first = try remote_metadata(app, mut ex, mut r, credential, cookie, until)
@@ -228,18 +248,18 @@ priv fn admission(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: str,
         .Err(e) => {
             if !(e is .Credentials) || credential.legacy || !current(app, id, epoch, dest, identity) { fail e }
             let .Password { username, password, .. } = credential.secret else { fail e }
-            if !credential.server.is_empty() { attest(app, mut ex, mut r, credential.server, until)? }
+            if dest.ssh.is_empty() && !credential.server.is_empty() { attest(app, mut ex, mut r, credential.server, until)? }
             cookie = login(app, mut ex, mut r, username, password, credential.server, until)?
             remote_metadata(app, mut ex, mut r, credential, cookie, until)?
         }
     }
     if !credential.server.is_empty() && server_id(meta)? != credential.server {
-        app.saved.retire(id)
+        app.saved.drop_server(id)
         fail .Identity
     }
     if !app.saved.admitted(id, epoch) { fail gone() }
     if !current(app, id, epoch, dest, identity) || !ex.live() { fail .Identity }
-    (publish(app, r, credential, meta, cookie)?, meta.encode())
+    (publish(app, r, credential, meta, cookie, way)?, meta.encode())
 }
 
 // ---- Sign-in and pairing
@@ -303,7 +323,10 @@ priv fn connect(app: cn.server.App, mut ex: cn.server.Ex, id: str) needs { cn.se
             }
             ex.json(200, "{\"ok\":true}")
         }
-        .Err(f) => failed(mut ex, f)
+        .Err(f) => {
+            app.saved.untried(id)
+            failed(mut ex, f)
+        }
     }
 }
 
@@ -370,17 +393,29 @@ priv fn signing(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: Option
         if target.is_empty() && pairing is .Some(_) && known is .Some(k) && original == .Some(k.dest.clone()) { target = k.server.clone() }
     }
     if target.is_empty() { target = body.server.clone() }
-    let unbound = !dest.ssh.is_empty() && saved.server.is_empty() && !(saved.secret is .None)
+    let unbound = saved.unbound(dest)
     if !body.server.is_empty() && (body.server != target || same_origin && unbound) { fail .Identity }
     let restore = login_input is .None && pairing is .None
     if restore && unbound { fail .Credentials }
     if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
     let r = reach(app, id, dest)
+    let way = way_to(app, id, dest, until)?
+    let through = !dest.ssh.is_empty()
+    let same_ssh = if original is .Some(o) { o.ssh == dest.ssh } else { false }
+    // A legacy server keeps the saved session of the machine it was made with, whatever is typed.
+    let kept_session = false
+    if through && pairing is .Some(_) && same_ssh && !saved.ssh_key.is_empty() && saved.ssh_key != way.key { fail .HostKey }
+    if through && pairing is .None && !target.is_empty() {
+        match try bound(app, mut ex, mut r, saved, target, way.key, until) {
+            .Ok(_) => kept_session = saved.legacy && !saved.server.is_empty() && !saved.ssh_key.is_empty()
+            .Err(e) => if !(e is .Credentials && saved.legacy && login_input is .Some(_)) { fail e }
+        }
+    }
     let secret: Secret = if pairing is .Some(code) {
         if !target.is_empty() { attest(app, mut ex, mut r, target, until)? }
         if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
         redeem(app, mut ex, mut r, code, target, until)?
-    } else if login_input is .Some((username, password)) {
+    } else if !kept_session && login_input is .Some((username, password)) {
         let cookie = login(app, mut ex, mut r, username, password, target, until)?
         .Password { username: username.clone(), password: password.clone(), cookie }
     } else {
@@ -388,7 +423,7 @@ priv fn signing(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: Option
     }
     let credential = Credential {
         origin: dest.scope(), skip: dest.skip, pin: dest.pin.clone(), key: "", server: target.clone(),
-        ssh_key: "", legacy: saved.legacy, secret,
+        ssh_key: way.key.clone(), legacy: saved.legacy, secret,
     }
     let authenticated = auth_status(app, mut ex, mut r, credential, until)?
     if restore && !credential.legacy && !authenticated && ex.live() && unmoved(app, id, epoch, original) && credential.secret is .Password { username, password, .. } {
@@ -398,7 +433,7 @@ priv fn signing(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: Option
     }
     if !authenticated { fail .Credentials }
     if !ex.live() || !unmoved(app, id, epoch, original) { fail gone() }
-    let meta: Option<std.json.Value> = if body.expected is .Some(_) || !body.server.is_empty() || pairing is .Some(_) {
+    let meta: Option<std.json.Value> = if body.expected is .Some(_) || !body.server.is_empty() || pairing is .Some(_) || through && !(credential.secret is .None) {
         let found = remote_metadata(app, mut ex, mut r, credential, credential.cookie(), until)?
         let answered = server_id(found)?
         if !target.is_empty() && answered != target { fail .Identity }
@@ -410,13 +445,14 @@ priv fn signing(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: Option
         let answered = server_id(found) catch { _ => "" }
         if app.saved.get(id) is .Some(old) && same_origin && original == .Some(old.dest.clone()) && answered != old.server {
             if pairing is .None {
-                app.saved.retire(id)
+                app.saved.drop_server(id)
                 let _ = erase_credential(app, id, .Some(old.identity.clone()))
             }
             fail .Identity
         }
         credential.server = answered
-        credential.legacy = false
+        let capabilities = cn.server.settings.items_of(cn.server.settings.at(found, "capabilities"))
+        credential.legacy = through && !capabilities.any({ c => c.as_str() == .Some("saved-profile-open") })
         hostname = sanitize_hostname(cn.server.settings.text_of(cn.server.settings.at(found, "system"), "hostname") ?? "")
     }
     if !(credential.secret is .None) {
@@ -426,7 +462,7 @@ priv fn signing(app: cn.server.App, mut ex: cn.server.Ex, id: str, proof: Option
     }
     if changed { reconcile(app) }
     if meta is .Some(found) {
-        let made = publish(app, r, credential, found, credential.cookie())?
+        let made = publish(app, r, credential, found, credential.cookie(), way)?
         return if body.expected is .Some(_) { made } else { "" }
     }
     reconcile(app)
