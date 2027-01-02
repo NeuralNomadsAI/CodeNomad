@@ -17,6 +17,8 @@ $env:HEAVY_LARGE = $Large ? '1' : ''
 $name = $Rust ? 'rust' : 'blood'
 $root = "R:\cn-tmp\heavy-$name"; $desk = "cn-heavy-$name"
 New-Item -ItemType Directory $Out -Force | Out-Null
+# Another run measures there: emptying its folder would spoil it.
+if (Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match "$([regex]::Escape($root))(\\|`"|\s|$)" }) { throw "$root is in use by another run" }
 for ($i = 0; $i -lt 20 -and (Test-Path $root); $i++) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
 if (Test-Path $root) { throw "$root is still in use: what is left of the run before would be measured" }
 

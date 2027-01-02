@@ -103,6 +103,31 @@ Blood's threads with ten tabs, 90 seconds after they opened:
 
 Fewer would gain little: joining the four that wait for rare things into others saves about 9 MB out of 280. `BLOOD_THREADS=4` saves 1 MB: 278 MB and 39 threads at rest, against 279 and 40. The gain is in `std`.
 
+## What is not drawn again
+
+2 January 2027. The large project, release builds of Blood alone; the version just before the skipping is `e6e7ba3724~1`, the last `b64f68812d`. The processor of the PC was between 76 and 100 % with the work of others.
+
+Pictures counted by a trial build, one run of 8 to 10 seconds each. The first column has the skipping already, and not what was corrected after it:
+
+| | `b3e19d5e2f` | `b64f68812d` |
+| --- | --- | --- |
+| A long answer being written: pictures a second | 62 | **19** |
+| of them, identical to the one before | 41 | **7** |
+| Ten agents in other conversations: pictures a second | 25 | **15** |
+| of them, identical to the one before | 20 | **11** |
+| 60 steps of the wheel, `--dev`: pictures where the sidebar, the header and Status were drawn again | 226 of 512 (`aed95a4409`) | **5 of 434** (`da6cb33067`) |
+
+A slow answer being written, each version started twice, by turns:
+
+| | Before the skipping | `b64f68812d` |
+| --- | --- | --- |
+| Processor, % of a core | 13, 35, 40 | **5, 6, 10, 10** |
+| One read of the accessible tree, s | 6.4, 2.1, 2.3 | **0.4, 0.5, 0.6, 1.1** |
+
+The second column also has all that landed in between: one picture for each step of the words, and a tree read without waiting for the window.
+
+`heavy.ps1` says nothing of the gain in scrolling: on that busy PC, the same old version took 47 ms of processor a frame in one run and 9.5 in another.
+
 ## Server
 
 The two servers alone, asked over HTTP by `tools/heavy-server.ps1`: 19,197 sessions of which 18,893 subagents, 212 worktrees, ten projects, 300 Missions, a real OpenCode with an invented model. Blood is `c9e696644f`, built with `--release` by Blood 0.0.30; Rust is the pre-release above.
