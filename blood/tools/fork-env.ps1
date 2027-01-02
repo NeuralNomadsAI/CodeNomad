@@ -1,11 +1,16 @@
 # Dot-sourced by what runs blood: points it at the fork commit package.lock pins (blood/FORK.md).
-$forkRepo = 'R:\cn-blood\blood-fork\repo'
+$forkRepo = (Test-Path R:\) ? 'R:\cn-blood\blood-fork\repo' : "$env:LOCALAPPDATA\cn-blood\blood-fork\repo"
 
 # Blood accepts a locked commit only from a repository whose release tag is that commit: one served
 # repository per fork commit, borrowing the clone's objects.
 function Use-Fork([string]$Sha) {
     $tag = 'v' + [regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\..\workspace.blood"), 'toolchain: "([^"]+)"').Groups[1].Value
-    if (!(Test-Path $forkRepo) -or $Sha -eq (git -C $forkRepo rev-parse "$tag^{commit}")) { return }
+    if (!(Test-Path "$forkRepo\.git")) {
+        git init -q $forkRepo
+        git -C $forkRepo fetch -q --depth 1 https://github.com/NeuralNomadsAI/blood.git $Sha
+        if ($LASTEXITCODE) { Remove-Item $forkRepo -Recurse -Force; return }
+    }
+    if ($Sha -eq (git -C $forkRepo rev-parse --verify -q "$tag^{commit}")) { return }
     git -C $forkRepo cat-file -e "$Sha^{commit}" 2>$null
     if ($LASTEXITCODE) { return }
     $served = "$(Split-Path $forkRepo)\served\$Sha.git"

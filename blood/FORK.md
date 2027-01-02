@@ -6,7 +6,8 @@ What Blood lacks is built in the fork, in Blood, or the feature is left out: no 
 - So anything under `pkg/` can change or be added (`ui`'s Blood, C and shaders); the compiler and `std` cannot.
 - A new package is `pkg/<name>/`; the application declares `Dep { name: "<name>", source: .Blood }` and `fork.ps1` pins its commit and hash in `package.lock`.
 - Borrowed code keeps its licence file there, and `pkg/<name>/ORIGIN` names the source, commit and licence. On its branch, commit it unchanged first and each change after: an update is then the upstream difference.
-- Clone: `R:\cn-blood\blood-fork\repo`, checked out on `join`, local only.
+- Clone: `R:\cn-blood\blood-fork\repo`, checked out on `join`. Without it, `fork-env.ps1` fetches the pinned commit from the public fork.
+- Public fork: https://github.com/NeuralNomadsAI/blood (remote `published`). `origin` stays Anomaly's, never pushed to. Branches in progress stay local; nothing private in code or messages.
 - One branch per new package or per fix, from the release, in its own worktree: `git -C <repo> worktree add ..\<name> -b <name> v0.0.28`.
 - A branch brings a test, in a file of its own, that fails without it. Borrowed code keeps its author in the commit.
 - Try it: `pwsh -NoProfile -File blood\tools\fork.ps1 <branch>`, then `bl.ps1` as usual.
