@@ -3,11 +3,15 @@ namespace cn.app.status.mcp
 
 const MAX_SERVERS: u64 = 256
 const RESPONSE_BYTES: u64 = 2_097_152
+const POLL_MS: i64 = 2_000
 
 @derive(Copy, Eq, Show)
 pub enum Connection { Running, Pending, Stopped, NeedsAuth, NeedsRegistration, Failed }
 
-pub struct Server { name: str, title: str, state: Connection, why: str }
+pub struct Server { name: str, title: str, state: Connection, why: str, integration: str = "" }
+
+/// A browser sign-in waiting to be finished; ttempt is its number and page once OpenCode gave them.
+pub struct SignIn { server: str, integration: str, directory: str, attempt: Option<(str, str)> = .None }
 
 pub struct State {
     servers: Vec<Server> = []
@@ -18,6 +22,7 @@ pub struct State {
     failed: bool = false
     busy: Vec<str> = []
     error: str = ""
+    signing: Option<SignIn> = .None
 }
 
 pub enum Msg {
@@ -26,11 +31,21 @@ pub enum Msg {
     ListFailed { unsupported: bool }
     Toggle { name: str, connect: bool }
     Toggled { name: str, ok: bool }
+    SignIn { name: str }
+    /// The number and the page of the attempt, or none when it could not start.
+    Started { attempt: Option<(str, str)> }
+    Poll
+    Polled { done: bool, failure: str }
+    CancelSignIn
+    OpenPage
 }
 
 pub enum Job {
     Read { directory: str }
     Toggle { directory: str, name: str, connect: bool }
+    Start { directory: str, integration: str }
+    Poll { directory: str, integration: str, attempt: str }
+    Cancel { directory: str, integration: str, attempt: str }
 }
 
 pub fn visible(s: State) -> bool { !s.unsupported && (s.failed || !s.servers.is_empty()) }
@@ -55,6 +70,46 @@ pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Ms
             s.error = ""
             fx.run(.Toggle { directory: s.directory.clone(), name, connect })
         }
+        .SignIn { name } => {
+            if s.signing is .Some(_) || s.directory.is_empty() { return }
+            let .Some(i) = s.servers.find_index({ x => x.name == name }) else { return }
+            let integration: str = s.servers[i].integration.clone()
+            if integration.is_empty() { return }
+            s.error = ""
+            s.signing = .Some(SignIn { server: name, integration: integration.clone(), directory: s.directory.clone() })
+            fx.run(.Start { directory: s.directory.clone(), integration })
+        }
+        .Started { attempt } => {
+            let .Some(x) = s.signing else { return }
+            if attempt is .Some((number, url)) {
+                fx.act(.OpenUrl { url: url.clone() })
+                s.signing = .Some(SignIn { server: x.server.clone(), integration: x.integration.clone(), directory: x.directory.clone(), attempt: .Some((number.clone(), url.clone())) })
+                fx.after(POLL_MS, .Poll)
+            } else {
+                s.error = cx.theme.tr("integrations.line.failed").to_owned()
+                s.signing = .None
+            }
+        }
+        .Poll => if s.signing is .Some(x) && x.attempt is .Some((number, _)) {
+            fx.run(.Poll { directory: x.directory.clone(), integration: x.integration.clone(), attempt: number.clone() })
+        }
+        .Polled { done, failure } => {
+            if s.signing is .None { return }
+            if !done {
+                fx.after(POLL_MS, .Poll)
+                return
+            }
+            s.signing = .None
+            s.error = failure
+            read(mut s, t, mut fx)
+        }
+        .CancelSignIn => {
+            if s.signing is .Some(x) && x.attempt is .Some((number, _)) {
+                fx.run(.Cancel { directory: x.directory.clone(), integration: x.integration.clone(), attempt: number.clone() })
+            }
+            s.signing = .None
+        }
+        .OpenPage => if s.signing is .Some(x) && x.attempt is .Some((_, url)) { fx.act(.OpenUrl { url: url.clone() }) }
         .Toggled { name, ok } => {
             s.busy.retain { x => x != name }
             if !ok { s.error = cx.theme.fill("instanceServiceStatus.mcp.toggleError", [("name", name.clone())]) }
@@ -97,7 +152,9 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 let on = x.state == .Running
                 let name = cx.theme.fill("instanceServiceStatus.mcp.toggleAriaLabel", [("name", x.name.clone())])
                 let look = cn.theme.ChoiceLook { text: false, compact: true, success: true, disabled: s.busy.contains(x.name) }
-                cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { name: x.name.clone(), connect: !on })
+                // A server that wants a sign-in has its switch start it.
+                let flip: Msg = if x.state == .NeedsAuth && !x.integration.is_empty() { .SignIn { name: x.name.clone() } } else { .Toggle { name: x.name.clone(), connect: !on } }
+                cn.theme.switch(mut v, cx.theme, "switch", name, on, look, flip)
             }
             let key = match x.state {
                 .Pending => "instanceServiceStatus.mcp.status.pending"
@@ -105,7 +162,16 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 .NeedsRegistration => "instanceServiceStatus.mcp.status.needsClientRegistration"
                 _ => ""
             }
-            if !key.is_empty() { v.text("state", cx.theme.tr(key), muted) }
+            if s.signing is .Some(at) && at.server == x.name {
+                v.row("waiting", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("state", cx.theme.tr("settings.providers.oauth.waitingTitle"), .Fill, .Hug, muted)
+                    cn.app.status.button(cx, mut v, "page", cx.theme.tr("settings.providers.oauth.openPage"), at.attempt is .Some(_), .OpenPage)
+                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("settings.providers.oauth.cancelWait"), true, .CancelSignIn)
+                }
+            } else {
+                if !key.is_empty() { v.text("state", cx.theme.tr(key), muted) }
+                if x.state == .NeedsAuth && !x.integration.is_empty() { cn.app.status.button(cx, mut v, "signin", cx.theme.tr("authRecovery.signIn"), s.signing is .None, .SignIn { name: x.name.clone() }) }
+            }
             if !x.why.is_empty() { v.text_box("why", x.why, .Fill, .Hug, bad) }
         }
     }
@@ -131,7 +197,8 @@ pub fn parse(v: std.json.Value) -> (str, Vec<Server>) fails { cn.client.Error } 
             _ => .Stopped
         }
         let why = if state == .Failed { (cn.client.str_at(x, "status.error") ?? "").to_owned() } else { "" }
-        out.push(Server { name: name.to_owned(), title: (cn.client.str_at(x, "title") ?? "").to_owned(), state, why })
+        let integration = if state == .NeedsAuth { (cn.client.str_at(x, "integrationID") ?? "").to_owned() } else { "" }
+        out.push(Server { name: name.to_owned(), title: (cn.client.str_at(x, "title") ?? "").to_owned(), state, why, integration })
     }
     (directory.to_owned(), out)
 }
@@ -149,5 +216,21 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let ok = try { cn.client.ask(b, r)? } is .Ok(_)
             tell(.Toggled { name, ok })
         }
+        .Start { directory, integration } => {
+            let attempt: Option<(str, str)> = try {
+                let a = cn.client.plugins.start_mcp_oauth(b, directory, integration)?
+                .Some((a.attempt_id.clone(), a.url.clone()))
+            } catch { _ => .None }
+            tell(.Started { attempt })
+        }
+        .Poll { directory, integration, attempt } => tell(try {
+            match cn.client.settings.provider_auth.oauth_status(b, b.workspace, directory, integration, attempt)? {
+                .Pending { .. } => .Polled { done: false, failure: "" }
+                .Complete => .Polled { done: true, failure: "" }
+                .Failed { message } => .Polled { done: true, failure: message.clone() ?? "" }
+                .Expired => .Polled { done: true, failure: "" }
+            }
+        } catch { _ => .Polled { done: false, failure: "" } })
+        .Cancel { directory, integration, attempt } => cn.client.settings.provider_auth.oauth_cancel(b, b.workspace, directory, integration, attempt)
     }
 }
