@@ -220,3 +220,18 @@ test "the free model estimate answers three seconds before the other readings' d
     }
     assert std.sync.Shared.with_mutex(world, { mut s => s.longest }) == 12_000
 }
+
+test "a reading whose provider outlives the 15 seconds says Usage is unavailable" {
+    let world = server(HERE)
+    defer std.sync.Shared.release_mutex(move world)
+    let memory = Memory.new()
+    defer Memory.close(move memory)
+    std.sync.Shared.with_mutex(world, { mut s => s.takes = 16_000 })
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+        let answer = try route(memory, "copilot", "instanceId=w&sessionId=ses_1")
+        match answer {
+            .Ok(_) => assert false,
+            .Err(error) => assert status_of(error) == 503,
+        }
+    }
+}

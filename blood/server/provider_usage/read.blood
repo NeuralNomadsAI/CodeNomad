@@ -601,5 +601,11 @@ pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value ne
     let requested: str = "${provider.trim()}"
     let .Some(q) = query(raw_query) else { fail refuse(.Invalid) }
     if requested.is_empty() { fail refuse(.Invalid) }
-    owned_read(memory, q, requested, false)?
+    // The Console's optional balance has its own time.
+    let extra = resolve(requested) is .Some(row) && row.id == "opencode-console" && !free_model(requested, q.model)
+    let end = Net.now_ms() + if extra { 30_000 } else { 15_000 }
+    let found = owned_read(memory, q, requested, false)?
+    // What the deadline cut is no reading.
+    if Net.now_ms() >= end { fail refuse(.Unavailable) }
+    found
 }
