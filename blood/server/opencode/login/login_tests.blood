@@ -121,7 +121,6 @@ test "text that could break out of an entry is refused" {
     for sid in ["not-a-sid", "S-1-5", "S-1-5-", "S-1--5", "S-1-5-21\n"] { assert (try task_xml(opencode_spec(), sid, "x", "y", sample("C:\\a.exe"))) is .Err(_) }
     assert (try task_xml(opencode_spec(), "S-1-5-18", "x", "y", sample("C:\\a\nb.exe"))) is .Err(_)
     assert (try unit_text(opencode_spec(), sample("/a"), .Some("a\nb"))) is .Err(_)
-    std.r#test.assert_eq_str("literal", literal("a''b"), "'a''''b'")
 }
 
 test "an OpenCode of WSL starts without a shell" {
@@ -131,22 +130,13 @@ test "an OpenCode of WSL starts without a shell" {
     assert wsl_program("C:\\Windows", "\\\\wsl.localhost\\Fixture distro") is .None
 }
 
-/// A task store of the test's own: nothing here reaches the system's.
-fn fake_tasks(t: Task, file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = "${t.modules}\\ScheduledTasks"
-    std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text("$dir\\ScheduledTasks.psd1", "@{RootModule='fake.psm1'; ModuleVersion='1.0'}")?
-    std.sys.write_text("$dir\\fake.psm1", "\u{feff}$$file = ${literal(file)}\n".concat(r#"function Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction)
-    if (![IO.File]::Exists($file)) { throw [Management.Automation.ErrorRecord]::new([Exception]::new('none'),'none','ObjectNotFound',$null) }
-    $description,$arguments,$state = [IO.File]::ReadAllLines($file)
-    [pscustomobject]@{ Description=$description; State=$state; Settings=@{Enabled=($state -ne 'Disabled')}; Actions=@([pscustomobject]@{ Arguments=$arguments }) }
+/// A task that nothing starts.
+fn task_text(about: str, arguments: str, enabled: bool) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>$about</Description></RegistrationInfo><Settings><Enabled>$enabled</Enabled></Settings><Actions><Exec><Command>C:\\none.exe</Command><Arguments>$arguments</Arguments></Exec></Actions></Task>"
 }
-function Register-ScheduledTask { param($TaskPath,$TaskName,$Xml,[switch]$Force)
-    $task = ([xml]$Xml).Task
-    [IO.File]::WriteAllLines($file, [string[]]@($task.RegistrationInfo.Description, $task.Actions.Exec.Arguments, 'Ready'))
-}
-function Unregister-ScheduledTask { param($TaskPath,$TaskName,[switch]$Confirm) [IO.File]::Delete($file) }
-"#))?
+
+fn register_as(t: Task, about: str, arguments: str, enabled: bool) -> bool needs { cn.host.tasks.TaskSys } {
+    cn.host.tasks.register(t.folder, t.spec.task, task_text(about, arguments, enabled)) >= 0
 }
 
 test "a Windows task of ours is replaced and removed, and anyone else's is left alone" {
@@ -158,26 +148,30 @@ test "a Windows task of ours is replaced and removed, and anyone else's is left 
         let source = "$root\\source.exe"
         std.sys.write_text(source, "launcher")?
         let .Some(t) = Task.of(server_spec(), cn.server.git_exec.environment_snapshot().view_of(), source) else { assert false; return }
-        t.spec.task = "CodeNomad-Test-Login"
-        t.modules = "$root\\Modules"
+        // A folder of the test's own in the Task Scheduler: the user's tasks are never touched.
+        let name = "CodeNomad-Test-Login-${std.sys.Process.pid()}"
+        t.folder = "\\$name"
         t.launcher = "$root\\launcher\\launcher.exe"
-        let store = "$root\\task.txt"
-        fake_tasks(t, store)?
+        assert cn.host.tasks.make_folder("\\", name) >= 0
+        defer {
+            let _ = cn.host.tasks.remove("\\$name", server_spec().task)
+            let _ = cn.host.tasks.remove_folder("\\", name)
+        }
         let own = "C:\\Program Files\\Café Nomad\\codenomad-rs.exe"
         assert t.read()? == .Absent
-        std.sys.write_text(store, "${t.spec.about}\n--supervise -- C:\\Other\\codenomad-rs.exe serve\nReady\n")?
+        assert register_as(t, t.spec.about, "--supervise -- C:\\Other\\codenomad-rs.exe serve", true)
+        assert t.read()? == Entry.Owned { target: .Some("C:\\Other\\codenomad-rs.exe") }
         t.install(server_program(own))?
         assert t.read()? == Entry.Owned { target: .Some(own.clone()) }
         assert std.sys.Fs.read_text(t.launcher)? == "launcher"
-        std.sys.write_text(store, "${t.spec.about}\n--supervise -- C:\\Other\\codenomad-rs.exe serve\nDisabled\n")?
+        assert register_as(t, t.spec.about, "--supervise -- C:\\Other\\codenomad-rs.exe serve", false)
         assert t.read()? == .Absent
         t.remove()?
-        assert !std.sys.Fs.exists(store)? && !std.sys.Fs.exists(t.launcher)?
-        let foreign = "foreign\n-- C:\\x.exe\nReady\n"
-        std.sys.write_text(store, foreign)?
+        assert cn.host.tasks.find(t.folder, t.spec.task) == .Ok(.None) && !std.sys.Fs.exists(t.launcher)?
+        assert register_as(t, "foreign", "-- C:\\x.exe", true)
         assert (try t.install(server_program(own))) is .Err(.Failed)
         t.remove()?
-        assert std.sys.Fs.read_text(store)? == foreign
+        assert (cn.host.tasks.list(t.folder).get_cloned(0) ?? fail std.NotFound {}).about == "foreign"
     }
 }
 

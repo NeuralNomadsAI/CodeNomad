@@ -4,7 +4,8 @@ namespace cn.server.opencode.login
 /// Beside the server; copied where an update of CodeNomad does not replace it while it runs.
 const LAUNCHER: str = "codenomad-login-launcher.exe"
 
-pub struct Task { spec: Spec, system: str, modules: str, home: str, launcher: str, source: str, env: Vec<(str, str)> }
+/// `folder` is where the Task Scheduler keeps it: the user's tasks are at the top.
+pub struct Task { spec: Spec, folder: str = "\\", home: str, launcher: str, source: str }
 
 enum State { Owned { target: Option<str> }, Disabled, Absent, Foreign }
 
@@ -14,25 +15,9 @@ fn folder_of(env: [(str, str)], name: str) -> Option<str> {
 }
 
 fn Task.of(spec: Spec, env: [(str, str)], source: str) -> Option<Task> {
-    let system = folder_of(env, "SystemRoot")?
     let home = folder_of(env, "USERPROFILE")?
     let local = folder_of(env, "LOCALAPPDATA")?
-    .Some(Task {
-        system: "$system\\System32\\WindowsPowerShell\\v1.0", modules: "$system\\System32\\WindowsPowerShell\\v1.0\\Modules", home
-        launcher: "$local\\${spec.launcher_folder}\\${spec.launcher}", source: source.clone(), env: env.to_vec(), spec: spec.clone()
-    })
-}
-
-fn Task.powershell(t: Task, script: str) -> str needs { std.sys.Process } fails { Failure } {
-    let whole = "$$ErrorActionPreference='Stop';$$ProgressPreference='SilentlyContinue';Import-Module ${literal("${t.modules}\\ScheduledTasks\\ScheduledTasks.psd1")};$script"
-    let bytes: Vec<u8> = []
-    for u in std.utf16.utf8_to_utf16(whole) { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
-    let cmd = std.sys.command("${t.system}\\powershell.exe")
-    for a in ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", std.enc.base64_str(bytes.view_of(), .Standard)] { std.sys.arg(mut cmd, a) }
-    let env: Vec<str> = ["PSModulePath=${t.modules}"]
-    for v in t.env { if !v.0.eq_ignore_ascii_case("PSModulePath") { env.push("${v.0}=${v.1}") } }
-    cmd.env = .Some(env)
-    printed(move cmd, 30)?
+    .Some(Task { home, launcher: "$local\\${spec.launcher_folder}\\${spec.launcher}", source: source.clone(), spec: spec.clone() })
 }
 
 /// What a command of the system printed, in `seconds` at most.
@@ -43,44 +28,33 @@ fn printed(move cmd: std.sys.Command, seconds: u64) -> str needs { std.sys.Proce
     out.stdout.trim()
 }
 
-const STATE: str = r#"function State {
-    try { $t=Get-ScheduledTask -TaskPath '\' -TaskName '@task' -ErrorAction Stop }
-    catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; return 'absent' }
-    if ($t.Description -cne '@about') { return 'foreign' }
-    if (!$t.Settings.Enabled -or [string]$t.State -eq 'Disabled') { return 'disabled' }
-    $a=''; if ($t.Actions -and $t.Actions.Count -gt 0 -and $null -ne $t.Actions[0].Arguments) { $a=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$t.Actions[0].Arguments)) }
-    "owned $a"
-};"#
-
-/// How the task stands after `effect`.
-fn Task.state(t: Task, effect: str) -> State needs { std.sys.Process } fails { Failure } {
-    let raw = t.powershell("${STATE}${effect}State".replace("@task", t.spec.task).replace("@about", t.spec.about))?
-    if raw == "owned" || raw.starts_with("owned ") {
-        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(raw[5..raw.len()].clone().trim()), .Standard) catch { _ => return .Owned { target: .None } }
-        return .Owned { target: target_of(std.text.from_utf8_lossy(bytes.view_of()), t.spec.lasting) }
+/// How the task stands.
+fn Task.state(t: Task) -> State needs { cn.host.tasks.TaskSys } fails { Failure } {
+    match cn.host.tasks.find(t.folder, t.spec.task) {
+        .Err(_) => fail Failure.Failed
+        .Ok(.None) => .Absent
+        .Ok(.Some(found)) => if found.about != t.spec.about { .Foreign } else if !found.enabled { .Disabled } else { .Owned { target: target_of(found.arguments, t.spec.lasting) } }
     }
-    match raw { "disabled" => .Disabled, "absent" => .Absent, "foreign" => .Foreign, _ => fail Failure.Failed }
 }
 
-fn Task.read(t: Task) -> Entry needs { std.sys.Process } fails { Failure } { match t.state("")? { .Owned { target } => .Owned { target: target.clone() }, _ => .Absent } }
+fn Task.read(t: Task) -> Entry needs { cn.host.tasks.TaskSys } fails { Failure } { match t.state()? { .Owned { target } => .Owned { target: target.clone() }, _ => .Absent } }
 
 fn Task.install(t: Task, p: Program) needs { cn.server.Machine } fails { Failure } {
-    if t.state("")? is .Foreign { fail Failure.Failed }
-    let sid = t.powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")?
-    let xml = task_xml(t.spec, sid, t.launcher, t.home, p)?
+    if t.state()? is .Foreign { fail Failure.Failed }
+    let xml = task_xml(t.spec, cn.host.tasks.user() ?? fail Failure.Failed, t.launcher, t.home, p)?
     let bytes = std.sys.Fs.read(t.source) catch { _ => fail Failure.Unavailable }
     let same = match try std.sys.Fs.read(t.launcher) { .Ok(old) => old == bytes, .Err(_) => false }
     if !same { place(t.launcher, bytes.view_of()) catch { _ => fail Failure.Failed } }
-    let after = t.state("if ((State) -eq 'foreign') { 'foreign'; exit 0 };Register-ScheduledTask -TaskPath '\\' -TaskName '@task' -Xml ${literal(xml)} -Force | Out-Null;")?
-    if !(after is .Owned { .. }) { fail Failure.Failed }
+    if t.state()? is .Foreign || cn.host.tasks.register(t.folder, t.spec.task, xml) < 0 || !(t.state()? is .Owned { .. }) { fail Failure.Failed }
 }
 
 fn Task.remove(t: Task) needs { cn.server.Machine } fails { Failure } {
-    match t.state("$$s=State; if ($$s -eq 'disabled' -or $$s -like 'owned*') { Unregister-ScheduledTask -TaskPath '\\' -TaskName '@task' -Confirm:$$false };")? {
-        .Absent => { let _ = try std.sys.Fs.remove(t.launcher) }
-        .Foreign => ()
-        _ => fail Failure.Failed
+    match t.state()? {
+        .Foreign => return
+        .Absent => ()
+        _ => if cn.host.tasks.remove(t.folder, t.spec.task) < 0 || !(t.state()? is .Absent) { fail Failure.Failed }
     }
+    let _ = try std.sys.Fs.remove(t.launcher)
 }
 
 /// Replaces the launcher. One that runs as long as its server cannot be written over, only renamed aside.
@@ -107,16 +81,6 @@ fn wsl_program(system: str, chosen: str) -> Option<Program> {
 }
 
 // ---- The task's text
-
-/// `text` as PowerShell reads a literal, which every kind of single quote ends.
-fn literal(text: str) -> str {
-    let out = "'"
-    for c in text.chars() {
-        std.text.push_char(mut out, c)
-        if c == '\'' || c == '\u{2018}' || c == '\u{2019}' || c == '\u{201a}' || c == '\u{201b}' { std.text.push_char(mut out, c) }
-    }
-    "$out'"
-}
 
 fn is_space(c: std.text.Char) -> bool { let u: u32 = c; u == 32 || u >= 9 && u <= 13 || u == 0x85 || u == 0xa0 || u == 0x1680 || u >= 0x2000 && u <= 0x200a || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 }
 fn has_control(s: str) -> bool {

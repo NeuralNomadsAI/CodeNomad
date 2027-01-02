@@ -6,7 +6,7 @@ pub layer Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemStdio,
     std.sys.Random.Live, std.tasks.PoolTasks, http.DnsLookup, cn.tls.Native, cn.tls.Mozilla, cn.tls.Open,
     http.Client.Live, cn.server.fs_util.Native, cn.ws.Native, cn.ws.Dns, cn.server.host.StartNative, cn.server.memory.Native, std.sys.ProcSys,
-    cn.host.desktop.DesktopSys, std.os.Libc, cn.host.ProcessSys, cn.sqlite.Sqlite,
+    cn.host.desktop.DesktopSys, cn.host.tasks.TaskSys, std.os.Libc, cn.host.ProcessSys, cn.sqlite.Sqlite,
     cn.server.direct.Keystore, cn.server.files.Publish, cn.server.files.Watcher
 }
 
