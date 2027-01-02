@@ -156,6 +156,45 @@ test "a confirmation never outlives what it described" {
     }
 }
 
+/// The reads the panel asked for.
+priv fn panel_reads(r: cn.app.testing.Rig) -> (u64, u64) {
+    let trees: u64 = 0
+    let status: u64 = 0
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Git { job: .Trees { .. } } { trees += 1 }
+        if r.app.work[i].job is .Git { job: .Status { .. } } { status += 1 }
+    }
+    (trees, status)
+}
+
+test "what a slow server did not answer is read again, unless something else read it since" {
+    let why: cn.app.git.Why = .Raw { text: "slow" }
+    let r = loaded()
+    let trees: cn.app.git.Ticket = .Trees { read: r.tab().git.trees_read }
+    let status: cn.app.git.Ticket = .Status { read: r.tab().git.status_read }
+    git(mut r, .Failed { ticket: trees, why: why.clone(), slow: true })
+    git(mut r, .Failed { ticket: status, why: why.clone(), slow: true })
+    assert panel_reads(r) == (0, 0) && r.tab().git.trees_slow == 1 && r.tab().git.status_slow == 1
+    git(mut r, .Again { ticket: trees })
+    git(mut r, .Again { ticket: status })
+    assert panel_reads(r) == (1, 1)
+    // Those waits are over: another of them asks for nothing.
+    git(mut r, .Again { ticket: trees })
+    git(mut r, .Again { ticket: status })
+    assert panel_reads(r) == (1, 1)
+    git(mut r, .Trees { read: r.tab().git.trees_read, trees: inventory() })
+    answer(mut r, files(), false)
+    assert r.tab().git.trees_slow == 0 && r.tab().git.status_slow == 0 && r.tab().git.status_failed is .None
+
+    // Without a connection, the next one reads.
+    let lost: cn.app.git.Ticket = .Trees { read: r.tab().git.trees_read }
+    git(mut r, .Failed { ticket: lost, why, slow: true })
+    r.send(.In { tab: 0, msg: .Link { msg: .Down { why: "lost" } } })
+    r.app.work.clear()
+    git(mut r, .Again { ticket: lost })
+    assert panel_reads(r) == (0, 0)
+    assert cn.app.slow_ms(1) == 5_000 && cn.app.slow_ms(4) == 40_000 && cn.app.slow_ms(99) == 60_000
+}
 test "a file changing on disk closes the confirmation and its backdrop" {
     let r = loaded()
     ask_discard(mut r)

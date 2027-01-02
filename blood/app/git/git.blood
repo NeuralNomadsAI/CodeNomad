@@ -52,6 +52,8 @@ pub struct State {
     trees_read: u64 = 0
     pub trees_loading: bool = false
     pub trees_failed: Option<Why> = .None
+    /// Reads in a row the server did not answer.
+    trees_slow: u64 = 0
     /// The checkout on screen.
     pub slug: str = "root"
     /// The checkout the open conversation works in.
@@ -65,6 +67,7 @@ pub struct State {
     /// The list on screen answers the index as last known.
     pub checked: bool = false
     pub status_failed: Option<Why> = .None
+    status_slow: u64 = 0
     /// A file changed since the last read.
     hinted: bool = false
     cooling: bool = false
@@ -95,7 +98,10 @@ pub enum Msg {
     SessionAt { directory: str }
     Status { read: u64, status: cn.client.git.StatusInventory }
     Wrote { epoch: u64, write: Write }
-    Failed { ticket: Ticket, why: Why }
+    /// `slow`: the server did not answer, and may later.
+    Failed { ticket: Ticket, why: Why, slow: bool = false }
+    /// Reads again what the server did not answer.
+    Again { ticket: Ticket }
     /// A wait after a file change is over.
     Due
     Select { id: str, toggle: bool, range: bool }
@@ -287,6 +293,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Trees { read, trees } => if read == s.trees_read {
             s.trees_loading = false
             s.trees_failed = .None
+            s.trees_slow = 0
             let before = s.tree()
             s.inventory = .Some(move trees)
             cn.app.git.observe_trees(mut s, mut fx)
@@ -309,6 +316,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Status { read, status } => if read == s.status_read {
             s.reading = false
             s.status_failed = .None
+            s.status_slow = 0
             s.checked = !s.hinted
             s.changes.truncated = status.truncated
             let _ = s.changes.replace(move status.rows, hide_whitespace(cx))
@@ -329,17 +337,19 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.read_trees(true, mut fx)
             s.invalidate(cx, mut fx)
         }
-        .Failed { ticket, why } => match ticket {
+        .Failed { ticket, why, slow } => match ticket {
             .Trees { read } => if read == s.trees_read {
                 s.trees_loading = false
                 s.trees_failed = .Some(why)
                 cn.app.git.trees_unread(mut s)
+                if slow { s.trees_slow += 1; fx.after(cn.app.slow_ms(s.trees_slow), .Again { ticket }) }
             }
             .Status { read } => if read == s.status_read {
                 s.reading = false
                 s.checked = false
                 s.status_failed = .Some(why)
                 s.drop_discard(mut fx)
+                if slow { s.status_slow += 1; fx.after(cn.app.slow_ms(s.status_slow), .Again { ticket }) }
             }
             .Write { epoch } => {
                 s.busy = false
@@ -348,6 +358,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.invalidate(cx, mut fx)
             }
             .Session => ()
+        }
+        .Again { ticket } => {
+            // Not when another read started since.
+            let trees = ticket == .Trees { read: s.trees_read } && !s.trees_loading
+            let status = ticket == .Status { read: s.status_read } && !s.reading
+            if !s.online || !(trees || status) { return }
+            if trees { s.read_trees(false, mut fx) } else { s.read_status(cx, mut fx) }
         }
         .Due => {
             if s.hinted {
@@ -607,13 +624,13 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         _ => .Session
     }
     tell(try { answer(move job, b)? } catch {
-        cn.client.git.Refusal { status, code, message } => .Failed { ticket, why: .Raw { text: message ?? "HTTP $status" } }
+        cn.client.git.Refusal { status, code, message } => .Failed { ticket, why: .Raw { text: message ?? "HTTP $status" }, slow: cn.client.catalog.slow_status(status) }
         cn.client.git.GitError.CheckoutUnavailable => .Failed { ticket, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
         cn.client.git.GitError.UnconfirmedMutation => .Failed { ticket, why: .Key { key: "gitPanel.error.unconfirmedMutation" } }
         cn.client.git.GitError.OversizedContent => .Failed { ticket, why: .Key { key: "toolCall.output.tooLarge" } }
         cn.client.git.GitError.UnsupportedImageType => .Failed { ticket, why: .Key { key: "filesPanel.binary" } }
         cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .Failed { ticket, why: .Key { key: "settings.info.actions.failed" } }
-        e => .Failed { ticket, why: .Raw { text: e.wording() } }
+        e => .Failed { ticket, why: .Raw { text: e.wording() }, slow: e is .Offline { .. } || e is .NotSent { .. } || cn.client.catalog.unanswered(e) }
     })
 }
 

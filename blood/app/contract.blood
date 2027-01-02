@@ -302,3 +302,6 @@ pub fn Fx.send<M, J>(mut fx: Fx<M, J>, move msg: M) { fx.cmds.send(move msg) }
 pub fn Fx.after<M, J>(mut fx: Fx<M, J>, ms: i64, move msg: M) { fx.cmds.after(std.time.millis(ms), move msg) }
 pub fn Fx.focus<M, J>(mut fx: Fx<M, J>, id: ui.Id) { fx.cmds.focus(id) }
 pub fn Fx.popup<M, J>(mut fx: Fx<M, J>, name: str, place: Place) { fx.act(.Popup { name: name.clone(), place: place.clone() }) }
+
+/// How long after that many failures in a row a slow server is asked again: 5 s, 10 s, 20 s, 40 s, then every minute.
+pub fn slow_ms(failures: u64) -> i64 { std.num.min<i64>(5_000i64 << std.num.min<u64>(std.num.max<u64>(failures, 1) - 1, 4).to_i64(), 60_000) }

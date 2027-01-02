@@ -300,8 +300,7 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             d.sessions.failures += 1
             // One slow page over a list already there is not worth a word.
             if d.sessions.failures > 1 || d.sessions.rows.is_empty() { d.sessions.failed = .Some(stopped.why.clone()) }
-            // 5 s, 10 s, 20 s, 40 s, then every minute: a server already busy is not asked without a pause.
-            fx.after(std.num.min<i64>(5_000i64 << std.num.min<u64>(d.sessions.failures - 1, 4).to_i64(), 60_000), .SessionsDue { read })
+            fx.after(cn.app.slow_ms(d.sessions.failures), .SessionsDue { read })
             d.sessions.rev += 1
         }
         .Listed { list } => d.sessions.show(list)

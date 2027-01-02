@@ -29,9 +29,8 @@ pub enum Refusal {
 }
 
 /// Whether OpenCode was too slow to answer: nothing is known about what was asked.
-pub fn unanswered(e: cn.client.Error) -> bool {
-    let status = e.status()
-    e is .Timeout || status == 408 || (status >= 502 && status <= 504)
-}
+pub fn unanswered(e: cn.client.Error) -> bool { e is .Timeout || slow_status(e.status()) }
+
+pub fn slow_status(status: u16) -> bool { status == 408 || (status >= 502 && status <= 504) }
 
 priv fn instance(project: Project, route: str) -> str { "workspaces/${project.id}/instance/api/$route" }
