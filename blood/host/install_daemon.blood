@@ -179,7 +179,7 @@ fn is_folder_suffix(rest: str) -> bool {
 /// The program in a launcher's arguments: `[--supervise [--env NAME=VALUE]...] -- program ...`.
 fn launched_program(arguments: str) -> Option<str> needs { InstallSys } {
     let out: Vec<u8> = Vec.filled(32_768, 0)
-    let n = InstallSys.split_arguments(arguments, mut out)
+    let n = InstallOps.split_arguments(arguments, mut out)
     let words = text(out, n).split("\u{0}")
     let at: u64 = 0
     if words.len() > at && words[at] == "--supervise" {
@@ -217,16 +217,16 @@ fn launcher_path(spec: LoginSpec) -> Option<str> needs { std.sys.Env } {
 }
 
 fn remove_launcher_in(launcher: str) -> bool needs { InstallSys, std.sys.Fs } {
-    if !is_file(launcher) || InstallSys.is_link(launcher) { return false }
+    if !is_file(launcher) || InstallOps.is_link(launcher) { return false }
     let removed = remove_file(launcher)
-    if parent(launcher) is .Some(dir) && is_dir(dir) && !InstallSys.is_link(dir) {
+    if parent(launcher) is .Some(dir) && is_dir(dir) && !InstallOps.is_link(dir) {
         // The `.old.*` launchers left by in-place updates go too.
         let prefix = "${file_name(launcher)}.old."
         let entries = try { std.sys.Fs.list(dir)? } catch { _ => return removed }
         let left: u64 = 0
         for entry in entries {
             let path = join(dir, entry.name)
-            if entry.name.starts_with(prefix) && is_file(path) && !InstallSys.is_link(path) && remove_file(path) { continue }
+            if entry.name.starts_with(prefix) && is_file(path) && !InstallOps.is_link(path) && remove_file(path) { continue }
             left += 1
         }
         if left == 0 {
@@ -254,7 +254,7 @@ fn powershell(script: str) -> Option<str> needs { std.sys.Env, std.sys.Process }
 
 fn read_runtime_record(dir: str) -> Option<RuntimeRecord> needs { InstallSys, std.sys.Fs } {
     let path = join(dir, "runtime.json")
-    if !is_file(path) || InstallSys.is_link(path) { return .None }
+    if !is_file(path) || InstallOps.is_link(path) { return .None }
     let bytes = try { std.sys.Fs.read(path)? } catch { _ => return .None }
     if bytes.len() > MAX_RUNTIME_BYTES { return .None }
     parse_runtime_record(std.text.from_utf8_lossy(bytes.view_of()))
@@ -301,7 +301,7 @@ fn shutdown_loopback_server(port: u16, token: str, server_id: Option<str>) -> bo
 
 fn exchange(port: u16, request: str) -> str needs { InstallSys } {
     let out: Vec<u8> = Vec.filled(16_384, 0)
-    let n = InstallSys.loopback_exchange(port, request, mut out)
+    let n = InstallOps.loopback_exchange(port, request, mut out)
     text(out, n)
 }
 

@@ -38,18 +38,19 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
             let bus = cn.app.Bus.new()
             // Releases the wait for the server's end.
             let ended = cn.host.process_exit.Stop.new()
+            let clicks = cn.host.notifications.Clicks.open()
             let (code, again) = scope {
                 let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..cn.app.WORKERS { workers.push_linear(fork { bus.serve() }) }
                 let lasting = fork { bus.serve_long() }
                 let streams = fork { bus.live.serve() }
                 let pins = fork { cn.client.serve_pins() }
-                workers.push_linear(fork { toast_clicks(bus) })
+                workers.push_linear(fork { toast_clicks(bus, clicks) })
                 let launches = fork { answer_launches(bus, owner) }
                 let server = fork { if keeps { keep_server(bus, ended) } }
                 let writer = fork { bus.serve_ordered() }
                 let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
-                let code = window(bus, owner, address, mut a)
+                let code = window(bus, clicks, owner, address, mut a)
                 // Written at once: the server can keep a worker waiting.
                 a.stop()
                 bus.flush(mut a)
@@ -58,7 +59,7 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
                 std.tasks.Task.cancel(move server)
                 ended.end()
                 bus.close()
-                cn.host.notifications.stop_clicks()
+                clicks.stop()
                 let _ = std.tasks.Task.join(move lasting)
                 let _ = std.tasks.Task.join(move streams)
                 std.tasks.Task.cancel(move pins)
@@ -83,12 +84,12 @@ pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.
 }
 
 /// Brings back the clicks on the system's notifications, which come on a thread of the system's.
-/// Ends at `stop_clicks`, which follows the bus's close.
-priv fn toast_clicks(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.notifications.ToastSys } {
+/// Ends at `Clicks.stop`, which follows the bus's close.
+priv fn toast_clicks(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks) needs { cn.app.Bell, cn.host.notifications.ToastSys } {
     // Elsewhere nothing is shown yet, and there is nothing to wait on.
     if !(std.os.target() is .Windows) { return }
     while !bus.closed() {
-        if cn.host.notifications.next_click(0xFFFF_FFFF) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
+        if clicks.next(0xFFFF_FFFF) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
     }
 }
 
@@ -152,7 +153,7 @@ priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: cn.host.second_launch.Owner, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.host.files.FilesSys, cn.host.look.LookSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
+priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.host.second_launch.Owner, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.host.files.FilesSys, cn.host.look.LookSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let profile = profile()
@@ -171,7 +172,7 @@ priv fn window(bus: cn.app.Bus, owner: cn.host.second_launch.Owner, address: Opt
     a.launch = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     // Each profile is a sender of its own, as in the Rust application.
     let name: Option<str> = if profile is .Some(p) && p.key != cn.webview.DEFAULT_PROFILE_KEY { .Some(p.key.clone()) } else { .None }
-    let sender = cn.host.notifications.Delivery.for_profile(name)
+    let sender = cn.host.notifications.Delivery.for_profile(name, clicks)
     let posted: Vec<cn.host.notifications.Presented> = Vec.new_linear<cn.host.notifications.Presented>()
     a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }

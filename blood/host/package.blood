@@ -10,42 +10,46 @@ Package {
             "cnh_*",
             "cn_host_*",
             "AllowSetForegroundWindow", "CallWindowProcW", "CancelIoEx", "chmod", "close", "CloseClipboard",
-            "CloseHandle", "CoCreateInstance", "CoInitializeEx", "CompareStringEx", "ConnectNamedPipe", "ConvertStringSecurityDescriptorToSecurityDescriptorW",
-            "CoUninitialize", "CreateBitmap", "CreateCompatibleDC", "CreateDIBSection", "CreateEventW", "CreateFileW",
-            "CreateFontW", "CreateIconIndirect", "CreateMutexW", "CreateNamedPipeW", "CreateStreamOnHGlobal", "DeleteDC",
-            "DeleteObject", "DestroyIcon", "DisconnectNamedPipe", "DispCallFunc", "DragQueryFileW", "DrawTextW",
-            "eventfd", "FindWindowExW", "freelocale", "GdiFlush", "GdipCreateBitmapFromHBITMAP", "GdipDisposeImage",
-            "GdiplusShutdown", "GdiplusStartup", "GdipSaveImageToStream", "get_phys_pages", "GetAncestor", "GetAsyncKeyState",
-            "GetClientRect", "GetClipboardData", "GetCurrentProcessId", "GetCursorPos", "GetDpiForWindow", "geteuid",
-            "GetFileInformationByHandle", "GetFileInformationByHandleEx", "GetForegroundWindow", "GetHGlobalFromStream", "GetKeyboardLayout", "GetKeyboardLayoutList",
-            "GetLastError", "GetNamedPipeClientProcessId", "GetNamedPipeServerProcessId", "GetOpenFileNameW", "GetOverlappedResult", "getpagesize",
-            "getpid", "GetPropW", "GetSaveFileNameW", "GetSystemMetricsForDpi", "GetTickCount64", "GetTokenInformation",
-            "GetWindow", "GetWindowLongPtrW", "GetWindowLongW", "GetWindowThreadProcessId", "GlobalLock", "GlobalMemoryStatusEx",
-            "GlobalSize", "GlobalUnlock", "IsClipboardFormatAvailable", "IsIconic", "IsWindow", "IsWindowVisible",
-            "IsZoomed", "kill", "LoadKeyboardLayoutW", "LocalAlloc", "LocalFree", "lstrcpynW",
-            "mkdir", "newlocale", "OpenClipboard", "OpenProcess", "OpenProcessToken", "poll",
-            "PostMessageW", "PowerCreateRequest", "PowerSetRequest", "ProcessIdToSessionId", "ReadFile", "RegisterClipboardFormatW",
-            "ReleaseMutex", "RemovePropW", "RtlCopyMemory", "RtlMoveMemory", "ScreenToClient", "SelectObject",
-            "SendInput", "SendMessageW", "SetBkMode", "SetEvent", "SetForegroundWindow", "SetPropW",
+            "CloseHandle", "CoCreateInstance", "CoIncrementMTAUsage", "CoInitializeEx", "CompareStringEx", "ConnectNamedPipe",
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW", "CoUninitialize", "CreateBitmap", "CreateCompatibleDC", "CreateDIBSection", "CreateEventW",
+            "CreateFileW", "CreateFontW", "CreateIconIndirect", "CreateIoCompletionPort", "CreateMutexW", "CreateNamedPipeW",
+            "CreateStreamOnHGlobal", "CreateThread", "DeleteDC", "DeleteObject", "DestroyIcon", "DisconnectNamedPipe",
+            "DispCallFunc", "DragQueryFileW", "DrawTextW", "eventfd", "FindWindowExW", "freelocale",
+            "GdiFlush", "GdipCreateBitmapFromHBITMAP", "GdipDisposeImage", "GdiplusShutdown", "GdiplusStartup", "GdipSaveImageToStream",
+            "get_phys_pages", "GetAncestor", "GetAsyncKeyState", "GetClientRect", "GetClipboardData", "GetCurrentProcessId",
+            "GetCursorPos", "GetDpiForWindow", "geteuid", "GetFileInformationByHandle", "GetFileInformationByHandleEx", "GetForegroundWindow",
+            "GetHGlobalFromStream", "GetKeyboardLayout", "GetKeyboardLayoutList", "GetLastError", "GetNamedPipeClientProcessId", "GetNamedPipeServerProcessId",
+            "GetOpenFileNameW", "GetOverlappedResult", "getpagesize", "getpid", "GetPropW", "GetQueuedCompletionStatus",
+            "GetSaveFileNameW", "GetSystemMetricsForDpi", "GetTickCount64", "GetTokenInformation", "GetWindow", "GetWindowLongPtrW",
+            "GetWindowLongW", "GetWindowThreadProcessId", "GlobalLock", "GlobalMemoryStatusEx", "GlobalSize", "GlobalUnlock",
+            "IsClipboardFormatAvailable", "IsIconic", "IsWindow", "IsWindowVisible", "IsZoomed", "kill",
+            "LoadKeyboardLayoutW", "LocalAlloc", "LocalFree", "lstrcpynW", "mkdir", "newlocale",
+            "OpenClipboard", "OpenProcess", "OpenProcessToken", "poll", "PostMessageW", "PostQueuedCompletionStatus",
+            "PowerCreateRequest", "PowerSetRequest", "ProcessIdToSessionId", "ReadFile", "RegCloseKey", "RegCreateKeyExW",
+            "RegDeleteKeyValueW", "RegDeleteTreeW", "RegEnumKeyExW", "RegGetValueW", "RegisterClipboardFormatW", "RegOpenKeyExW",
+            "RegSetKeyValueW", "ReleaseMutex", "RemovePropW", "RoActivateInstance", "RoGetActivationFactory", "RoInitialize",
+            "RoUninitialize", "RtlCopyMemory", "RtlMoveMemory", "ScreenToClient", "SelectObject", "SendInput",
+            "SendMessageW", "SetBkMode", "SetCurrentProcessExplicitAppUserModelID", "SetEvent", "SetForegroundWindow", "SetPropW",
             "SetTextColor", "SetWindowLongPtrW", "SetWindowPos", "ShellExecuteExW", "ShowWindowAsync", "Sleep",
             "strcoll_l", "syscall", "sysctlbyname", "ucal_getDefaultTimeZone", "ucal_openTimeZones", "udat_close",
             "udat_format", "udat_open", "udatpg_close", "udatpg_getBestPattern", "udatpg_open", "uenum_close",
             "uenum_unext", "UnloadKeyboardLayout", "unsetenv", "VkKeyScanExW", "WaitForMultipleObjects", "WaitForSingleObject",
-            "WaitNamedPipeW", "wcslen", "WindowFromPoint", "write", "WriteFile",
+            "WaitNamedPipeW", "wcslen", "WindowFromPoint", "WindowsCreateString", "WindowsDeleteString", "WindowsGetStringRawBuffer",
+            "write", "WriteFile",
         ]
         windows: Link {
-            c_sources: ["native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/look.c"]
+            c_sources: ["native/audio.c", "native/install.c", "native/speech.c", "native/look.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
             libs: ["user32", "comdlg32", "advapi32", "winmm", "shell32", "ole32", "oleaut32", "uuid", "runtimeobject", "ws2_32", "gdi32", "gdiplus", "icuin", "icuuc"]
         }
         linux: Link {
-            c_sources: ["native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/look.c"]
+            c_sources: ["native/audio.c", "native/install.c", "native/speech.c", "native/look.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
             ld_flags: ["-pthread"]
         }
         macos: Link {
             frameworks: ["CoreFoundation"]
-            c_sources: ["native/audio.c", "native/toast.c", "native/install.c", "native/speech.c", "native/look.c"]
+            c_sources: ["native/audio.c", "native/install.c", "native/speech.c", "native/look.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
         }
     }

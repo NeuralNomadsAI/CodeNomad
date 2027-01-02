@@ -1,0 +1,63 @@
+/// The Windows Runtime: its texts and its classes, over `cn.host.win32`. Windows only.
+namespace cn.host.winrt
+
+pub layer Runtime = { RuntimeOps, cn.host.win32.Win32 }
+
+pub shareable extern service RuntimeOps {
+    @target(os: "windows")
+    fn join(kind: u32) -> i32 = "RoInitialize"
+    @target(os: "windows")
+    fn leave() = "RoUninitialize"
+    @target(os: "windows")
+    fn string(@ptr text: [u16], len: u32, mut out: u64) -> i32 = "WindowsCreateString"
+    @target(os: "windows")
+    fn drop_string(text: u64) -> i32 = "WindowsDeleteString"
+    @target(os: "windows")
+    fn string_at(text: u64, mut len: u32) -> u64 = "WindowsGetStringRawBuffer"
+    @target(os: "windows")
+    fn factory(class: u64, @ptr interface: [u8], mut out: u64) -> i32 = "RoGetActivationFactory"
+    @target(os: "windows")
+    fn activate(class: u64, mut out: u64) -> i32 = "RoActivateInstance"
+}
+
+/// Joins the thread to the Runtime; balance a success with `RuntimeOps.leave` on the same thread.
+/// `shared` is what a thread asks for first: an apartment of its own, or the common one.
+pub fn join(shared: bool) -> bool needs { Runtime } {
+    let (first, other): (u32, u32) = if shared { (1, 0) } else { (0, 1) }
+    let status = RuntimeOps.join(first)
+    // RPC_E_CHANGED_MODE: the thread is already in the other kind.
+    if status == -2147417850 { RuntimeOps.join(other) >= 0 } else { status >= 0 }
+}
+
+/// A text of the Runtime, to give back with `drop_string`; 0 is the empty one.
+pub fn string(text: str) -> u64 needs { Runtime } {
+    let units = std.sys.utf8_to_utf16_nul(text)
+    let out: u64 = 0
+    if RuntimeOps.string(units.view_of(), (units.len() - 1).to_u32(), mut out) < 0 { 0 } else { out }
+}
+
+/// What a text of the Runtime says; it is given back.
+pub fn taken(text: u64) -> str needs { Runtime } {
+    let len: u32 = 0
+    let out = cn.host.win32.text_at(RuntimeOps.string_at(text, mut len))
+    let _ = RuntimeOps.drop_string(text)
+    out
+}
+
+/// What a class offers without an object; 0 when Windows has not got it. Release it.
+pub fn factory(class: str, interface: str) -> u64 needs { Runtime } {
+    let name = string(class)
+    defer { let _ = RuntimeOps.drop_string(name) }
+    let out: u64 = 0
+    if RuntimeOps.factory(name, cn.host.win32.guid(interface).view_of(), mut out) < 0 { 0 } else { out }
+}
+
+/// A new object of a class, seen through one interface; 0 when refused. Release it.
+pub fn object(class: str, interface: str) -> u64 needs { Runtime } {
+    let name = string(class)
+    defer { let _ = RuntimeOps.drop_string(name) }
+    let made: u64 = 0
+    if RuntimeOps.activate(name, mut made) < 0 { return 0 }
+    defer cn.host.win32.release(made)
+    cn.host.win32.seen(made, interface)
+}

@@ -1,0 +1,139 @@
+/// The user's part of the Windows registry, `HKEY_CURRENT_USER`. Elsewhere it is empty and refuses.
+namespace cn.host.registry
+
+pub layer RegistrySys = { RegistryOps, cn.host.win32.Win32 }
+
+pub shareable extern service RegistryOps {
+    @target(os: "windows")
+    fn get(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, mut kind: u32, @ptr mut out: [u8], mut len: u32) -> i32 = "RegGetValueW"
+    @target(os: "windows")
+    fn set(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr data: [u8], len: u32) -> i32 = "RegSetKeyValueW"
+    @target(os: "windows")
+    fn drop_value(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+    @target(os: "windows")
+    fn make(root: u64, @ptr key: [u16], reserved: u32, class: u64, options: u32, access: u32, security: u64, mut out: u64, found: u64) -> i32 = "RegCreateKeyExW"
+    @target(os: "windows")
+    fn open(root: u64, @ptr key: [u16], options: u32, access: u32, mut out: u64) -> i32 = "RegOpenKeyExW"
+    @target(os: "windows")
+    fn close(key: u64) -> i32 = "RegCloseKey"
+    @target(os: "windows")
+    fn drop_tree(root: u64, @ptr key: [u16]) -> i32 = "RegDeleteTreeW"
+    @target(os: "windows")
+    fn child(key: u64, index: u32, @ptr mut name: [u16], mut len: u32, reserved: u64, class: u64, class_len: u64, time: u64) -> i32 = "RegEnumKeyExW"
+}
+
+const USER: u64 = 0xffff_ffff_8000_0001
+const COMPUTER: u64 = 0xffff_ffff_8000_0002
+/// ERROR_INVALID_PARAMETER.
+const REFUSED: i32 = 87
+const READ: u32 = 0x2_0019
+const WRITE: u32 = 0x2_0006
+
+pub const TEXT: u32 = 1
+/// A text whose variables Windows replaces.
+pub const EXPANDED: u32 = 2
+
+/// A value as stored: its type and its bytes.
+@derive(Eq, Show)
+pub struct Value {
+    pub kind: u32
+    pub data: Vec<u8>
+}
+
+pub fn Value.number(n: u32) -> Value { Value { kind: 4, data: Vec.from_fn(4, { i => (n >> (8 * i.to_u32()) & 255).to_u8() }) } }
+pub fn Value.string(s: str) -> Value { Value { kind: TEXT, data: cn.host.win32.wide(s) } }
+
+/// What a text says, its variables as they are; `.None` for another type.
+pub fn Value.text(v: Value) -> Option<str> {
+    if v.kind != TEXT && v.kind != EXPANDED { return .None }
+    .Some(cn.host.win32.narrow(Vec.from_fn(v.data.len() / 2, { i => std.bytes.load_u16_le(v.data.view_of(), 2 * i) }).view_of()))
+}
+
+/// A name as Windows takes it. One which holds a zero would name another key.
+priv fn named(text: str) -> Option<Vec<u16>> { if text.contains("\0") { .None } else { .Some(std.sys.utf8_to_utf16_nul(text)) } }
+
+/// The value, when there is one, or the Windows error.
+pub fn read(key: str, name: str) -> Result<Option<Value>, i32> needs { RegistrySys } { read_in(false, key, name) }
+
+priv fn read_in(computer: bool, key: str, name: str) -> Result<Option<Value>, i32> needs { RegistrySys } {
+    if !(std.os.target() is .Windows) { return .Err(REFUSED) }
+    let (path, value) = (named(key) ?? return .Err(REFUSED), named(name) ?? return .Err(REFUSED))
+    // Twice what a PATH can hold.
+    let room: u32 = 131_072
+    let data = Vec.zeroed_u8(room.to_u64())
+    let kind: u32 = 0
+    // Any type, its variables not replaced.
+    let status = RegistryOps.get(if computer { COMPUTER } else { USER }, path.view_of(), value.view_of(), 0x1000_ffff, mut kind, mut data, mut room)
+    if status == 2 { return .Ok(.None) }
+    if status != 0 { return .Err(status) }
+    data.truncate(room.to_u64())
+    .Ok(.Some(Value { kind, data }))
+}
+
+/// The text of a value; `.None` without one.
+pub fn text(key: str, name: str) -> Option<str> needs { RegistrySys } {
+    match read(key, name) { .Ok(.Some(v)) => v.text(), _ => .None }
+}
+
+/// Writes a value, making its key when needed. This and what follows answer a Windows error, 0 being none.
+pub fn write(key: str, name: str, value: Value) -> i32 needs { RegistrySys } {
+    if !(std.os.target() is .Windows) { return REFUSED }
+    let (path, called) = (named(key) ?? return REFUSED, named(name) ?? return REFUSED)
+    RegistryOps.set(USER, path.view_of(), called.view_of(), value.kind, value.data.view_of(), value.data.len().to_u32())
+}
+
+pub fn unset(key: str, name: str) -> i32 needs { RegistrySys } {
+    if !(std.os.target() is .Windows) { return REFUSED }
+    let (path, called) = (named(key) ?? return REFUSED, named(name) ?? return REFUSED)
+    RegistryOps.drop_value(USER, path.view_of(), called.view_of())
+}
+
+pub fn create(key: str) -> i32 needs { RegistrySys } {
+    if !(std.os.target() is .Windows) { return REFUSED }
+    let path = named(key) ?? return REFUSED
+    let made: u64 = 0
+    let status = RegistryOps.make(USER, path.view_of(), 0, 0, 0, WRITE, 0, mut made, 0)
+    if status == 0 { let _ = RegistryOps.close(made) }
+    status
+}
+
+/// Deletes a key and everything under it; never the whole of the user's registry.
+pub fn remove(key: str) -> i32 needs { RegistrySys } {
+    if !(std.os.target() is .Windows) || key.trim().is_empty() { return REFUSED }
+    let path = named(key) ?? return REFUSED
+    RegistryOps.drop_tree(USER, path.view_of())
+}
+
+priv fn opened(key: str) -> Option<u64> needs { RegistrySys } {
+    if !(std.os.target() is .Windows) || key.is_empty() { return .None }
+    let path = named(key)?
+    let out: u64 = 0
+    if RegistryOps.open(USER, path.view_of(), 0, READ, mut out) == 0 { .Some(out) } else { .None }
+}
+
+pub fn exists(key: str) -> bool needs { RegistrySys } {
+    if !(std.os.target() is .Windows) { return false }
+    let held = opened(key) ?? return false
+    let _ = RegistryOps.close(held)
+    true
+}
+
+/// The names of the keys right under `key`.
+pub fn children(key: str) -> Vec<str> needs { RegistrySys } {
+    if !(std.os.target() is .Windows) { return [] }
+    let held = opened(key) ?? return []
+    defer { let _ = RegistryOps.close(held) }
+    let out: Vec<str> = []
+    let name: Vec<u16> = Vec.filled(256, 0)
+    loop {
+        let len: u32 = 256
+        if RegistryOps.child(held, out.len().to_u32(), mut name, mut len, 0, 0, 0, 0) != 0 { return out }
+        out.push(cn.host.win32.narrow(name.view_of()))
+    }
+}
+
+/// The build number of this Windows; 0 when it does not say.
+pub fn windows_build() -> u32 needs { RegistrySys } {
+    let .Ok(.Some(v)) = read_in(true, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber") else { return 0 }
+    (std.num.parse_u64(v.text() ?? "") ?? 0).to_u32()
+}

@@ -143,7 +143,7 @@ fn Scratch.links(s: Scratch) -> Vec<str> { [join(s.dir, "links")] }
 fn Scratch.link(s: Scratch) -> str { join(join(s.dir, "links"), "${s.product.name}.lnk") }
 
 fn Scratch.drop(s: Scratch) needs { InstallSys, std.sys.Fs, std.tasks.Tasks } {
-    let _ = InstallSys.reg_delete_tree(entry_key(s.product))
+    let _ = InstallOps.reg_delete_tree(entry_key(s.product))
     let done: Vec<str> = []
     remove_identities(s.product, mut done)
     let _ = remove_dir(s.dir)
@@ -181,12 +181,12 @@ test "registration writes the shortcut and entry, spares others and is taken awa
         assert same_path(shortcut_target(s.link()) ?? "", join(copy, EXE))
 
         let identities = ["$IDENTITIES\\${s.product.id}", "$IDENTITIES\\${s.product.id}.scope.trial", "$IDENTITIES\\${s.product.id}-sibling"]
-        for key in identities { assert InstallSys.reg_create_key(key) == 0 }
+        for key in identities { assert InstallOps.reg_create_key(key) == 0 }
         let _ = unregister_in(s.product, copy, s.links())
         assert !exists(s.link())
         assert installed_root(s.product) is .None
-        let left = [InstallSys.reg_has_key(identities[0]), InstallSys.reg_has_key(identities[1]), InstallSys.reg_has_key(identities[2])]
-        let _ = InstallSys.reg_delete_tree(identities[2])
+        let left = [InstallOps.reg_has_key(identities[0]), InstallOps.reg_has_key(identities[1]), InstallOps.reg_has_key(identities[2])]
+        let _ = InstallOps.reg_delete_tree(identities[2])
         assert left == [false, false, true]
 
         let other = join(s.dir, "other.exe")
@@ -355,7 +355,7 @@ test "the install folder goes once nothing holds it and its neighbours stay" {
         std.sys.Fs.write(exe, std.sys.Fs.read(ping)?)?
         // A running program's file is held, as the uninstaller's own is.
         let held = ping_copy(exe)?
-        let started = InstallSys.remove_after_exit(root)
+        let started = InstallOps.remove_after_exit(root)
         std.tasks.sleep(std.time.seconds(1)) ?? ()
         let kept = exists(exe)
         held.abort()

@@ -19,29 +19,67 @@ test "session content stays silent text" {
 @target(os: "windows")
 test "WinRT reads the toast and a test sender posts it without a popup" {
     provide { std.sys.Host, ToastSys } {
-        assert ToastSys.xml_loads(toast_xml("Title \u{1b}[32m", "Line 1\nLine\t2 &<>\"'"))
-        assert !ToastSys.xml_loads("<toast>")
+        assert cn.host.winrt.join(false)
+        let read = document(toast_xml("Title \u{1b}[32m", "Line 1\nLine\t2 &<>\"'"))
+        cn.host.win32.release(read)
+        assert read != 0 && document("<toast>") == 0
+        cn.host.winrt.RuntimeOps.leave()
         // A sender of the test's own, removed afterwards: the installed one is never touched.
         let profile = "cnh-test-${std.sys.Process.pid()}"
-        let delivery = Delivery.for_profile(.Some(profile)) ?? fail std.NotFound {}
-        defer forget(delivery.identity)
+        let clicks = Clicks.open()
+        let delivery = Delivery.for_profile(.Some(profile), clicks) ?? fail std.NotFound {}
+        defer {
+            forget(delivery.identity)
+            for key in ["Software\\Classes\\AppUserModelId", "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings"] {
+                let _ = cn.host.registry.remove("$key\\${delivery.identity}")
+            }
+        }
         assert delivery.enabled() is .Some(_)
         match move delivery.show("cn.host test", "no popup", 7, true) {
             .Some(shown) => shown.hide(),
             // Turned off for the whole account.
             .None => assert delivery.enabled() == .Some(false),
         }
-        assert next_click(0) is .None
+        assert clicks.next(0) is .None
     }
 }
 
-fn forget(identity: str) needs { std.sys.Process } {
-    for key in [
-        "HKCU\\Software\\Classes\\AppUserModelId\\$identity",
-        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\$identity",
-    ] {
-        let cmd = std.sys.command("reg")
-        cmd.args = ["delete", key.clone(), "/f"]
-        let _ = try std.sys.Process.run_status(cmd)
+@target(os: "windows")
+test "Windows finds its three interfaces on a listener, and its call brings the id" {
+    provide { std.sys.Host, ToastSys } {
+        let clicks = Clicks.open()
+        // Called through its table, as Windows does.
+        let object = listener(clicks, 42)
+        for name in ["00000000-0000-0000-c000-000000000046", "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90", "ab54de2d-97d9-5528-b6ad-105afe156530"] {
+            assert cn.host.win32.seen(object, name) == object
+        }
+        assert cn.host.win32.seen(object, "00000003-0000-0000-c000-000000000046") == 0
+        assert cn.host.win32.call(object, 3, [0, 0]) == 0
+        assert clicks.next(1000) == .Some(42)
+        assert clicks.next(0) is .None
+    }
+}
+
+shareable extern service ThreadOps {
+    @target(os: "windows")
+    fn start(security: u64, stack: u64, entry: u64, argument: u64, flags: u32, id: u64) -> u64 = "CreateThread"
+}
+
+@target(os: "windows")
+test "clicks arrive from threads that Blood did not start" {
+    provide { std.sys.Host, ToastSys, ThreadOps } {
+        let clicks = Clicks.open()
+        let threads: Vec<u64> = []
+        for id in 1..65 { threads.push(ThreadOps.start(0, 0, ToastOps.said().raw(), listener(clicks, id), 0, 0)) }
+        let sum: u64 = 0
+        for thread in threads {
+            assert thread != 0
+            sum += clicks.next(5000) ?? 0
+            assert cn.host.win32.Win32.wait_one(thread, 5000) == 0
+            let _ = cn.host.win32.Win32.close(thread)
+        }
+        assert sum == 65 * 32 && clicks.next(0) is .None
+        clicks.stop()
+        assert clicks.next(0xFFFF_FFFF) is .None
     }
 }
