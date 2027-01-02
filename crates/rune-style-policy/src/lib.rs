@@ -283,6 +283,10 @@ fn forbidden(name: &str) -> bool {
             "wrap_trailing_spaces",
             "calibrate_baseline",
             "set_calibrate_baseline",
+            "live_cutout_circle",
+            "selection_drag_image",
+            "selection_drag_image_handler",
+            "selection_drag_image_any",
         ]
         .contains(&name)
 }
