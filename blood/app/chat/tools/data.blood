@@ -3,7 +3,7 @@ namespace cn.app.chat.tools
 
 pub struct Choice { label: str, description: str }
 
-pub struct Question { prompt: str, replied: bool, answers: Vec<Choice>, others: Vec<Choice> }
+pub struct Question { header: str, prompt: str, replied: bool, answers: Vec<Choice>, others: Vec<Choice> }
 
 const ITEMS: u64 = 32
 
@@ -41,7 +41,9 @@ pub fn questions(tool: cn.client.content.Tool) -> Vec<Question> {
             }
             if !chosen { others.push(Choice { label: label.to_owned(), description: description.to_owned() }) }
         }
-        out.push(Question { prompt: prompt.to_owned(), replied: answered, answers, others })
+        let header = first(q, ["header"])
+        let header: str = if header.trim() == prompt.trim() { "" } else { header.to_owned() }
+        out.push(Question { header, prompt: prompt.to_owned(), replied: answered, answers, others })
     }
     out
 }

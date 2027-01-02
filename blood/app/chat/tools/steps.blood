@@ -77,7 +77,8 @@ fn tail(b: cn.client.Backend, child: str) -> Option<Steps> needs { cn.client.Api
     for m in page.rows {
         for p in m.parts { if p is .Tool(t) { steps.push(t.clone()) } }
     }
-    let older = page.has_older || steps.len() > STEP_LIMIT
+    // The server names a cursor even past the last message: only a full page has more behind it.
+    let older = (page.has_older && page.rows.len() >= TAIL) || steps.len() > STEP_LIMIT
     if steps.len() > STEP_LIMIT { steps.drop_front(steps.len() - STEP_LIMIT) }
     .Some(Steps { steps, older })
 }
@@ -87,9 +88,19 @@ pub fn read_steps(b: cn.client.Backend, child: str) -> Option<Steps> needs { cn.
     try { tail(b, child)? } catch { _ => .None }
 }
 
+/// The steps of `child` its card draws, those of hidden tools left out. `card` is the card's key.
+fn State.shown_steps(s: State, prefs: std.json.Value, card: str, child: str) -> Vec<cn.client.content.Tool> {
+    let out: Vec<cn.client.content.Tool> = []
+    let .Some(i) = s.children.find_index({ x => x.session == child }) else { return out }
+    let n = s.children[i].steps.len()
+    let shown = SHOWN + (s.more.get_view_str("$card/steps") ?? 0) * MORE
+    for k in n - std.num.min(n, shown)..n { if visible(prefs, s.children[i].steps[k]) { out.push(s.children[i].steps[k].clone()) } }
+    out
+}
+
 /// The steps section of a subagent's card: the live session once it was read, before that what the
 /// call kept.
-fn steps_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+fn steps_section(s: State, cx: cn.app.Cx, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let child = child_of(tool)
     if s.children.find_index({ x => x.session == child }) is .Some(i) && !s.children[i].steps.is_empty() {
@@ -100,7 +111,6 @@ fn steps_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<
         v.col("steps", ui.Box {}) { mut v =>
             section_head(c, key, t.tr("toolCall.task.sections.steps"), "", .None, .None, mut v)
             block("list", mut v) { mut v =>
-                let kind = text_style(mut v, .SmallMedium, t.c.text_primary)
                 let more = text_style(mut v, .Small, t.c.text_muted)
                 if from > 0 {
                     cn.theme.button(mut v, t, "more", t.fill("messageBlock.hiddenText.showMore", [("count", "${std.num.min(from, MORE)}")]), cn.theme.ButtonLook { kind: .Link, size: .Small }, .More { key: key.clone() })
@@ -108,13 +118,8 @@ fn steps_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<
                     v.text("older", t.fill("toolCall.task.steps.truncated", [("count", "$n")]), more)
                 }
                 for k in from..n {
-                    let (name, detail) = title(t, s.children[i].steps[k])
-                    let state = status(s.children[i].steps[k])
-                    v.row_at("step", k, ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                        status_mark(t, "status", state, t.tr(state.key()), false, mut v)
-                        v.text_box("kind", name, .Hug, .Fixed(18.0), kind)
-                        v.text_box("detail", detail, .Fill, .Fixed(18.0), more)
-                    }
+                    if !visible(cx.prefs, s.children[i].steps[k]) { continue }
+                    v.col_at("step", k, ui.Box {}) { mut v => card(s, cx, p, c.key, s.children[i].steps[k], mut v) }
                 }
             }
         }

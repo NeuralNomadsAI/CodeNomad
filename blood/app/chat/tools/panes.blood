@@ -91,7 +91,7 @@ fn wanted(s: State, prefs: std.json.Value, message: str, tool: cn.client.content
             }
         }
     }
-    if !pending && is_apply_patch(tool) && files(tool) > 0 {
+    if !pending && (is_apply_patch(tool) || tool.name == "execute") && files(tool) > 0 {
         let list = changes(tool, "")
         for i in 0..list.len() {
             let fk = "$key/file$i"
@@ -99,7 +99,7 @@ fn wanted(s: State, prefs: std.json.Value, message: str, tool: cn.client.content
                 out.push(Want { key: fk, shape: .Diff, text: list[i].patch.clone(), path: list[i].path.clone(), lines: 30.0 })
             }
         }
-        return out
+        if tool.name != "execute" { return out }
     }
     let (text, lang) = output(tool)
     if pending || text.trim().is_empty() { return out }
@@ -109,6 +109,7 @@ fn wanted(s: State, prefs: std.json.Value, message: str, tool: cn.client.content
     let shape: Shape = if is_shell(tool) { .Terminal }
         else if lang == "diff" { .Diff }
         else if tool.name == "write" { .Source }
+        else if tool.name == "skill" { .Prose }
         else if cn.richtext.has_escapes(text) { .Terminal }
         else { .Text }
     let large = tool.name == "edit" || tool.name == "write" || tool.name == "patch"
@@ -141,6 +142,10 @@ pub fn State.fit(mut s: State, prefs: std.json.Value, message: str, tool: cn.cli
     s.fitted.insert(key.clone(), stamp)
     let changed = false
     for w in move wanted(s, prefs, message, tool, delivery) { if s.lay(prefs, move w, width, view_h) { changed = true } }
+    if is_subagent(tool) && expanded(s, prefs, message, tool) {
+        // Its steps are cards inside this one.
+        for step in s.shown_steps(prefs, key, child_of(tool)) { if s.fit(prefs, key, step, Delivery {}, rev, host, width - 42.0, view_h) { changed = true } }
+    }
     changed
 }
 

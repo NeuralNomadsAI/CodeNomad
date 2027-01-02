@@ -134,12 +134,15 @@ test "an open subagent card follows its session and shows its steps" {
         assert r.app.work.any { w => w.job is .Chat { job: .Steps { child, .. } } && child == "ses_child" }
         let (card, _) = heights(r, "msg_t/p0")
         let steps: Vec<cn.client.content.Tool> = [
-            cn.client.content.Tool { id: "s1", name: "read", status: "completed" }
+            cn.client.content.Tool { id: "s1", name: "read", status: "completed", output: "what the step read" }
             cn.client.content.Tool { id: "s2", name: "grep", status: "running" }
         ]
         tell(mut r, .Tool { msg: .Steps { child: "ses_child", found: .Some(cn.app.chat.tools.Steps { steps }) } })
         let (more, _) = heights(r, "msg_t/p0")
         assert more > card + 40.0
+        // A step is in no message of this conversation: its copy button reads it from the card.
+        tell(mut r, .Tool { msg: .Copy { message: "msg_t/call_t", call: "s1", section: .Output } })
+        assert r.app.clip == .Some("what the step read")
     }
 }
 

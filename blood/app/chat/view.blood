@@ -270,8 +270,9 @@ priv fn tool(s: State, cx: cn.app.Cx, p: cn.app.Project, i: Item, h: f32, mut v:
         v.scope("call", { move m => .Tool { msg: m } }) { mut v =>
             let talk: view cn.app.state.Talk = p.data.talk
             if i.group is .Some(g) { cn.app.chat.tools.group_head(s.cards, cx, g, m.completed, mut v, removal(s, cx, talk, g.key, g.calls)) }
-            else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) {
-                let remove = removal(s, cx, talk, cn.app.chat.tools.key_of(m.id, t.id), [(m.id.clone(), t.id.clone())])
+            else if i.show is .Tool { part } && call_of(s.shells, m, part) is .Some(t) {
+                // A `!` command is a whole message: its calls are not deleted one by one.
+                let remove: cn.app.chat.tools.Remove = if m.role == "shell" { .Hidden } else { removal(s, cx, talk, cn.app.chat.tools.key_of(m.id, t.id), [(m.id.clone(), t.id.clone())]) }
                 cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v, cn.app.chat.tools.delivery_in(talk.rows, t), remove)
             }
         }
@@ -319,7 +320,6 @@ priv fn fold_name(cx: cn.app.Cx, talk: cn.app.state.Talk, i: Item) -> (str, str)
             (title, spent)
         }
         .Context => (t.tr(if i.role == "system" { "messageBlock.system.label" } else { "messageTimeline.segment.compaction.label" }).to_owned(), "")
-        .Shell => ("shell", "")
         _ => ("", "")
     }
 }

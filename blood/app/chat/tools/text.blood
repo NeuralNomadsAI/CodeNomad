@@ -30,6 +30,17 @@ pub fn base_name(name: str) -> str {
     if trimmed.starts_with("opencode_") { trimmed["opencode_".len()..].clone() } else { trimmed.to_owned() }
 }
 
+/// A `!` command as the call its card draws, with what it says when it did not succeed.
+pub fn shell_call(t: cn.theme.Theme, id: str, x: cn.client.content.Shell) -> cn.client.content.Tool {
+    let failure: Option<str> = match x.status[..] {
+        "killed" => .Some(t.tr("messageBlock.shell.cancelled").to_owned())
+        "timeout" => .Some(t.tr("messageBlock.shell.timeout").to_owned())
+        "exited" => if x.exit is .Some(code) && code != 0 { .Some(t.fill("messageBlock.shell.exitCode", [("code", "$code")])) } else { .None }
+        _ => .None
+    }
+    x.as_tool(id, failure)
+}
+
 pub fn is_shell(tool: cn.client.content.Tool) -> bool { tool.name == "bash" || tool.name == "shell" }
 
 pub fn is_subagent(tool: cn.client.content.Tool) -> bool {
@@ -334,7 +345,11 @@ pub fn output(tool: cn.client.content.Tool) -> (str, str) {
         return (out, "bash")
     }
     match tool.name[..] {
-        "edit" | "patch" => (edit_output(tool), "diff")
+        "edit" | "patch" => {
+            let text = edit_output(tool)
+            let lang: str = if hunks(clip_units(text, cn.richtext.TOOL_UNITS)) { "diff" } else { "text" }
+            (text, lang)
+        }
         "write" => {
             let content = cn.client.str_at(tool.input, "content") ?? cn.client.str_at(tool.metadata, "content") ?? ""
             (content.to_owned(), language(path_of(tool)))
@@ -414,6 +429,8 @@ pub struct Change {
     /// "added", "deleted", "modified", "renamed" or "".
     status: str
     path: str
+    /// Where a renamed file was, or "".
+    from: str
     patch: str
     additions: u64
     deletions: u64
@@ -438,9 +455,32 @@ pub fn changes(tool: cn.client.content.Tool, root: str) -> Vec<Change> {
             (.None, .None) => counts(patch)
             (a, d) => (a ?? 0, d ?? 0)
         }
-        out.push(Change { status, path: relative("${first(f, ["relativePath", "filePath", "file", "path"])}", root), patch: patch.to_owned(), additions, deletions })
+        let path = relative("${first(f, ["relativePath", "filePath", "file", "path"])}", root)
+        let old = relative(old_path(f, patch), root)
+        let renamed = !old.is_empty() && !path.is_empty() && (status == "renamed" || ((status == "" || status == "modified") && cn.client.str_at(f, "file") is .Some(_) && !old.ends_with(path) && !path.ends_with(old)))
+        let from: str = if renamed && old != path { old } else { "" }
+        out.push(Change { status: if renamed { "renamed" } else { status }, path, from, patch: patch.to_owned(), additions, deletions })
     }
     out
+}
+
+/// The path a file had before its patch, as the call or the header of the patch tells it.
+fn old_path(file: std.json.Value, patch: str) -> str {
+    let said = first(file, ["oldPath", "sourcePath", "oldFilePath"])
+    if !said.is_empty() { return said.to_owned() }
+    let git = patch.starts_with("diff --git ")
+    for line in std.text.split_views(patch, "\n") {
+        if line.starts_with("@@") { break }
+        let line: view str = line.trim_end()
+        if line.starts_with("rename from ") { return line[12..line.len()].clone() }
+        if line.starts_with("Index: ") { return line[7..line.len()].clone() }
+        if line.starts_with("--- ") && line != "--- /dev/null" {
+            let name: view str = line[4..line.len()]
+            let name: view str = if (try name.find("\t")) is .Ok(n) { name[0..n] } else { name }
+            return if git && name.starts_with("a/") { name[2..name.len()].clone() } else { name.to_owned() }
+        }
+    }
+    ""
 }
 
 /// `path` without the project folder in front of it, with `/` separators.

@@ -26,6 +26,8 @@ pub struct State {
     pub pictures: cn.app.chat.media.State = cn.app.chat.media.State {}
     /// The reader opened or closed something in a card, whose top then stays.
     acted: bool = false
+    /// The `!` commands, each as the call its card draws, by message.
+    shells: Map<str, cn.client.content.Tool> = Map.new<str, cn.client.content.Tool>()
     /// The items after those of the messages.
     tail: u64 = 0
     /// What is being done to a message or a waiting prompt.
@@ -194,7 +196,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 .Done => ()
                 .Act { act } => fx.act(move act)
                 .Copy { message, call, section } => if t.rows.find_index({ m => m.id == message }) is .Some(r) {
-                    for x in t.rows[r].parts { if x is .Tool(tool) && tool.id == call { fx.act(.CopyText { text: cn.app.chat.tools.copy_text(tool, section) }) } }
+                    for k in 0..t.rows[r].parts.len() { if call_of(s.shells, t.rows[r], k) is .Some(tool) && tool.id == call { fx.act(.CopyText { text: cn.app.chat.tools.copy_text(tool, section) }) } }
                 }
                 .Background => fx.run(.Background { session: t.session.clone() })
                 .Later { msg } => fx.after(DRAG_MS, .Tool { msg })
@@ -340,7 +342,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s = State {
                 fonts: std.mem.replace(mut s.fonts, .None), host: s.host, zones: std.mem.replace(mut s.zones, Map.new<u64, i64>())
                 left: std.mem.replace(mut s.left, Map.new<str, Left>()), session: p.data.talk.session.clone()
-                voice: s.voice
+                voice: s.voice, cards: s.cards.carried(), turned: std.mem.replace(mut s.turned, Set.new<str>())
             }
             s.doc.follow = true
             // Where it was left: to the point since the application started, else near it.
@@ -563,7 +565,17 @@ priv fn block_of(p: cn.client.content.Part) -> Option<cn.app.Block> {
     match p {
         .Text(x) if !x.text.trim().is_empty() => .Some(.Assistant)
         .Reasoning(x) if x.visible() => .Some(.Reasoning)
-        .Tool(_) => .Some(.Tool)
+        .Tool(_) | .Shell(_) => .Some(.Tool)
+        _ => .None
+    }
+}
+
+/// The call a card draws: a tool part, or a `!` command seen as one.
+fn call_of(shells: Map<str, cn.client.content.Tool>, m: view cn.client.Message, part: u64) -> Option<view cn.client.content.Tool> from { shells, m } {
+    let .Some(p) = m.parts.get_view(part) else { return .None }
+    match p {
+        .Tool(tool) => .Some(tool)
+        .Shell(_) => shells.get_view_str(m.id)
         _ => .None
     }
 }
@@ -628,7 +640,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     let again = s.all || s.remade || s.shape != t.shape || s.doc.width != room.w || s.doc.view_h != room.h
     let now = std.perf.now_ns()
     let words = false
-    if settle(mut s, t, cx.prefs) { size = true } else if s.flow.behind() && s.pace.ready(now) {
+    if settle(mut s, t, cx) { size = true } else if s.flow.behind() && s.pace.ready(now) {
         words = flow_on(mut s, t)
         s.pace.asked(now, words)
         if words { size = true }
@@ -636,7 +648,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     if s.veiled && s.goal is .Some(g) && t.rows.any({ m => m.id == g.message }) {
         s.veiled = false
         unfold(mut s, t, g)
-        let _ = settle(mut s, t, cx.prefs)
+        let _ = settle(mut s, t, cx)
     }
     size = size || s.doc.width != room.w || s.doc.view_h != room.h
     if s.fonts is .None || s.host != host {
@@ -800,7 +812,7 @@ priv fn fit_cards(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, host: u64, 
         let m: view cn.client.Message = t.rows[row]
         if part >= m.parts.len() { continue }
         // Inside the card: its margins and its frame.
-        if m.parts[part] is .Tool(tool) && s.cards.fit(cx.prefs, m.id, tool, cn.app.chat.tools.delivery_in(t.rows, tool), t.revs[row], host, room.w - 26.0, room.h) { changed = true }
+        if call_of(s.shells, m, part) is .Some(tool) && s.cards.fit(cx.prefs, m.id, tool, cn.app.chat.tools.delivery_in(t.rows, tool), t.revs[row], host, room.w - 26.0, room.h) { changed = true }
     }
     changed
 }
@@ -811,7 +823,7 @@ priv fn light(mut s: State, t: cn.app.state.Talk) -> Option<(u64, u64)> {
     if at is .Some(i) { let _ = set_text(mut s, t, i, i + 1) }
     let terms: Vec<str> = if s.lit is .Some(g) { g.terms.clone() } else { [] }
     let none: Vec<str> = []
-    let card: str = if at is .Some(i) && s.items[i].show is .Tool { part } && row_at(t, s.items[i]) is .Some(r) && t.rows[r].parts[part] is .Tool(tool) { cn.app.chat.tools.key_of(t.rows[r].id, tool.id) } else { "" }
+    let card: str = if at is .Some(i) && s.items[i].show is .Tool { part } && row_at(t, s.items[i]) is .Some(r) && call_of(s.shells, t.rows[r], part) is .Some(tool) { cn.app.chat.tools.key_of(t.rows[r].id, tool.id) } else { "" }
     cn.app.chat.tools.seek(mut s.cards, card, if card.is_empty() { none } else { terms })
     let first: Option<(u64, u64)> = .None
     for i in 0..s.doc.pages.len() {
@@ -909,11 +921,12 @@ priv fn unfold(mut s: State, t: cn.app.state.Talk, g: cn.app.Target) {
     let .Some(k) = part_of(m, g) else { return }
     if k >= m.parts.len() { return }
     // From the timeline a closed group stays closed, and its line is shown.
-    if m.parts[k] is .Tool(tool) && g.part is .Some(_) {
+    let call: str = if call_of(s.shells, m, k) is .Some(tool) { tool.id.clone() } else { "" }
+    if !call.is_empty() && g.part is .Some(_) {
         if !s.items.any({ i => i.key == "${m.id}/p$k" }) && group_line(s, m, r, k) is .Some(at) && s.items[at].group is .Some(b) {
             s.cards.open.insert(b.key.clone(), true)
         }
-        s.cards.open.insert(cn.app.chat.tools.key_of(m.id, tool.id), true)
+        s.cards.open.insert(cn.app.chat.tools.key_of(m.id, call), true)
         s.all = true
     } else if m.parts[k] is .Reasoning(_) && g.part is .Some(_) && !s.filter.thinking_open {
         let _ = s.turned.insert("${m.id}/p$k")
@@ -965,7 +978,8 @@ priv fn waiting(t: cn.app.state.Talk) -> str {
 }
 
 /// Brings `items` and the pages up to date with the messages. Says whether there was something to do.
-priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> bool {
+priv fn settle(mut s: State, t: cn.app.state.Talk, cx: cn.app.Cx) -> bool {
+    let prefs: view std.json.Value = cx.prefs
     if !s.all && !s.remade && s.rev == t.rev && s.shape == t.shape { return false }
     let queue = waiting(t)
     let rows: view Vec<cn.client.Message> = t.rows
@@ -987,7 +1001,7 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
             if t.undo is .Some(id) { now.push(Item { key: "redo", id: id.clone(), role: "redo", show: .Redo, last: true }) }
         }
         s.tail = now.len() - before
-        swap(mut s, t, 0, s.items.len(), 0, move now)
+        swap(mut s, t, cx.theme, 0, s.items.len(), 0, move now)
     } else {
         // Only words were added: from the first message that changed to the last one.
         let r: u64 = 0
@@ -1004,7 +1018,7 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
             }
             let now: Vec<Item> = []
             for k in from..shown { now.append_move(all_of(s, rows[k])) }
-            swap(mut s, t, start, end, from, grouped(move now, rows, from, s.cards, prefs))
+            swap(mut s, t, cx.theme, start, end, from, grouped(move now, rows, from, s.cards, prefs))
         }
     }
     s.all = false
@@ -1045,7 +1059,7 @@ priv fn flow_on(mut s: State, t: cn.app.state.Talk) -> bool {
 
 /// Replaces the items `from..to`, which show messages from `row` on. Pages that still show the same
 /// thing are kept.
-priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, move now: Vec<Item>) {
+priv fn swap(mut s: State, t: cn.app.state.Talk, theme: cn.theme.Theme, from: u64, to: u64, row: u64, move now: Vec<Item>) {
     let (n, m) = (to - from, now.len())
     let head: u64 = 0
     while head < n && head < m && s.items[from + head].key == now[head].key { head += 1 }
@@ -1090,6 +1104,9 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
             } else { pages.push(cn.richtext.Page { later, pad: room_of(now[k], open) }) }
             continue
         }
+        if own && now[k].show is .Tool { .. } && !t.rows[r].parts.is_empty() && t.rows[r].parts[0] is .Shell(x) {
+            s.shells.insert(now[k].id.clone(), cn.app.chat.tools.shell_call(theme, now[k].id, x))
+        }
         now[k].due = false
         if kept { s.doc.pages[at].later = 0 }
         let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
@@ -1128,12 +1145,6 @@ priv fn fill(text: str, open: bool, live: bool, mut i: Item, mut p: cn.richtext.
         if i.show is .Words { .. } || i.show is .Queued {
             if i.md.source.is_empty() && i.is_user() { i.md.look = cn.richtext.Look { para: 0.0, blank_lines: true, accent: cn.app.rich.USER } }
             i.md.follow(mut p, text, live && !i.is_user())
-        } else if i.show is .Shell {
-            p.blocks = if text.is_empty() { [] } else { cn.richtext.terminal_page(false, true).blocks.clone() }
-            if !text.is_empty() {
-                let term = cn.richtext.Terminal {}
-                term.push(mut p, text.trim_end())
-            }
         } else { p.blocks = if text.is_empty() { [] } else { [cn.richtext.Block.plain(.Small, text.clone())] } }
         p.touch()
     }

@@ -8,7 +8,6 @@ pub enum Shown {
     Words { from: u64, to: u64 }
     Reasoning { part: u64 }
     Tool { part: u64 }
-    Shell
     /// A system message or a compaction.
     Context
     TooLarge
@@ -109,7 +108,7 @@ pub fn items_of(m: cn.client.Message, f: Filter) -> Vec<Item> {
     if m.parts.view_of().any({ p => p is .TooLarge }) { return [Item { show: .TooLarge, ..one }] }
     if m.role == "system" && !f.system { return out }
     if m.role == "system" || m.role == "compaction" { return [one] }
-    if m.role == "shell" { return [Item { show: .Shell, ..one }] }
+    if m.role == "shell" { return [Item { show: .Tool { part: 0 }, ..one }] }
     let n = m.display_count()
     if m.role == "user" || n == 0 {
         if m.body.trim().is_empty() && n == 0 {
@@ -161,7 +160,7 @@ pub fn grouped(move items: Vec<Item>, rows: Vec<cn.client.Message>, from_row: u6
     for i in 0..items.len() {
         if items[i].show is .Tool { part } {
             while rows[r].id != items[i].id { r += 1 }
-            if rows[r].parts[part] is .Tool(t) { walk.call(prefs, i, items[i].id, t) }
+            if rows[r].parts[part] is .Tool(t) { walk.call(prefs, i, items[i].id, t) } else { walk.stop() }
         } else { walk.stop() }
     }
     let groups = (move walk).finish()
@@ -197,7 +196,7 @@ pub fn source(m: cn.client.Message, show: Shown, open: bool) -> str {
             }
         }
         .Reasoning { part } => if open && m.parts[part] is .Reasoning(r) { out.push(summary(r.text).1) }
-        .Shell | .Context => if open { out.push(m.body) }
+        .Context => if open { out.push(m.body) }
         .Ended { .. } => if m.meta.fault is .Some(.Failed { why }) { out.push(why) }
         _ => ()
     }

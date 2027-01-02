@@ -27,8 +27,15 @@ pub struct State {
 
 struct Sought { card: str = "", terms: Vec<str> = [] }
 
+/// For another conversation: the cards keep what the reader opened in them.
+pub fn State.carried(mut s: State) -> State {
+    State { open: std.mem.replace(mut s.open, Map.new<str, bool>()), more: std.mem.replace(mut s.more, Map.new<str, u64>()), narrow: s.narrow }
+}
+
 pub enum Msg {
     Open { key: str, open: bool }
+    /// The header's button: the arguments of the card `card` are shown, with the card, or put away.
+    Arguments { card: str, show: bool }
     More { key: str }
     Copy { message: str, call: str, section: Section }
     Session { id: str }
@@ -105,11 +112,20 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
             }
         }
         .Open { key, open } => s.open.insert(key, open)
+        .Arguments { card, show } => {
+            if show { s.open.insert(card.clone(), true) }
+            s.open.insert("$card/arguments", show)
+            s.open.insert("$card/input", show)
+        }
         .More { key } => {
             let n = s.more.get_view_str(key) ?? 0
             s.more.insert(key, n + 1)
         }
-        .Copy { message, call, section } => return .Copy { message, call, section }
+        .Copy { message, call, section } => {
+            // A step of a subagent is in no message of this conversation.
+            if !message.contains("/") { return .Copy { message, call, section } }
+            for child in s.children { for step in child.steps { if step.id == call { return .Act { act: .CopyText { text: copy_text(step, section) } } } } }
+        }
         .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
         .Background => return .Background
         .Media { msg } => return .Media { msg }
@@ -121,6 +137,11 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
 }
 
 fn State.is_open(s: State, key: str, otherwise: bool) -> bool { s.open.get_view_str(key) ?? otherwise }
+
+/// Whether an open card shows its arguments, `inputs` being their setting.
+fn State.arguments_shown(s: State, card: str, inputs: str) -> bool {
+    s.is_open("$card/arguments", inputs != "hidden") && s.is_open("$card/input", inputs == "expanded")
+}
 
 // ---------------------------------------------------------------- settings
 
@@ -143,7 +164,8 @@ pub fn key_of(message: str, call: str) -> str { "$message/$call" }
 
 /// Whether the card shows its body.
 pub fn expanded(s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool) -> bool {
-    s.is_open(key_of(message, tool.id), tool.status == "error" || mode(prefs, tool.name) == "expanded")
+    // A step of a subagent, whose `message` is the key of its card, stays closed until opened.
+    s.is_open(key_of(message, tool.id), !message.contains("/") && (tool.status == "error" || mode(prefs, tool.name) == "expanded"))
 }
 
 // ---------------------------------------------------------------- the card
@@ -157,6 +179,8 @@ struct Ctx {
     now: u64
     images: view cn.app.chat.media.Images
     win: u64
+    /// The setting of the arguments.
+    inputs: str
 }
 
 fn Ctx.copier(c: Ctx, section: Section) -> Msg { .Copy { message: c.message.clone(), call: c.call.clone(), section } }
@@ -166,7 +190,7 @@ pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.c
     let t: view cn.theme.Theme = cx.theme
     let key = key_of(message, tool.id)
     let open = expanded(s, cx.prefs, message, tool)
-    let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now, images: cx.images, win: p.win }
+    let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now, images: cx.images, win: p.win, inputs: mode(cx.prefs, "inputs") }
     let bg = v.style(ui.Style { bg: .Some(t.c.message_assistant_bg) })
     v.col("card", ui.Box { style: bg }) { mut v =>
         header(s, cxx, p, tool, open, delivery, remove, mut v)
@@ -175,7 +199,7 @@ pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.c
             v.col("body", ui.Box { style: body_pad }) { mut v =>
                 let frame = v.style(ui.Style { bg: .Some(t.c.surface_code), border: .Some(t.c.border_base), border_w: 1.0, pad: ui.Insets.all(1.0) })
                 v.col("frame", ui.Box { style: frame }) { mut v =>
-                    body(s, cxx, p, cx.prefs, tool, delivery, mut v)
+                    body(s, cx, cxx, p, tool, delivery, mut v)
                     pictures(cxx, tool, mut v)
                 }
             }
@@ -237,7 +261,7 @@ fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, ope
         cn.theme.chevron(mut v, t, "chevron", open)
         v.text_box("kind", kind, .Hug, .Hug, strong)
         v.text_box("detail", detail, .Fill, .Fixed(16.0), muted)
-        if delivery.running || (tool.status == "running" && base_name(tool.name) != "question") {
+        if !c.message.contains("/") && (delivery.running || (tool.status == "running" && base_name(tool.name) != "question")) {
             if is_shell(tool) || is_subagent(tool) {
                 action(t, "background", .ArrowRightSquare, t.tr("promptInput.background.title"), .Background, mut v)
             }
@@ -280,14 +304,14 @@ fn header_actions(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.T
         action(t, "goto", .ArrowUpRight, t.tr("messageBlock.tool.goToSession.label"), .Session { id: child.clone() }, mut v)
     }
     if has_input(tool.input) && tool.name != "question" {
-        let ik = "${c.key}/input"
-        action(t, "arguments", .Code, t.tr("toolCall.header.showInputTitle"), .Open { key: ik, open: true }, mut v)
+        let show = !(open && s.arguments_shown(c.key, c.inputs))
+        action(t, "arguments", .Code, t.tr(if show { "toolCall.header.showInputTitle" } else { "toolCall.header.hideInputTitle" }), .Arguments { card: c.key.clone(), show }, mut v)
     }
     if status(tool) != .Pending && (!output(tool).0.trim().is_empty() || (is_apply_patch(tool) && files(tool) > 0) || cn.client.len_at(tool.metadata, "todos") > 0) {
         action(t, "copy", .Copy, t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
     }
     let ok = "${c.key}/output"
-    if open && s.panes.any({ x => x.key == ok }) && output(tool).1 != "diff" {
+    if open && tool.name != "skill" && s.panes.any({ x => x.key == ok }) && output(tool).1 != "diff" {
         let on = wraps(s, ok)
         action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$ok", open: !on }, mut v)
     }
@@ -350,13 +374,12 @@ fn waiting(t: cn.theme.Theme, mut v: ui.View<Msg>) {
     block("waiting", mut v) { mut v => v.text("t", t.tr("toolCall.pending.waitingToRun"), muted) }
 }
 
-fn input_section(s: State, c: Ctx, prefs: std.json.Value, tool: cn.client.content.Tool, mut v: ui.View<Msg>) -> bool {
+fn input_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) -> bool {
     if !has_input(tool.input) { return false }
-    let shown = mode(prefs, "inputs")
-    let key = "${c.key}/input"
     // Hidden arguments still open from the header's button.
-    if shown == "hidden" && s.open.get_view_str(key) is .None { return false }
-    let open = s.is_open(key, shown == "expanded")
+    if !s.is_open("${c.key}/arguments", c.inputs != "hidden") { return false }
+    let key = "${c.key}/input"
+    let open = s.is_open(key, c.inputs == "expanded")
     let lang = if tool.input.is_str() { "" } else { "json" }
     v.col("input", ui.Box {}) { mut v =>
         section_head(c, key, c.t.tr("toolCall.io.input"), lang, .Some(open), .Some(.Input), mut v)
@@ -402,7 +425,7 @@ fn error_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<
     }
 }
 
-fn body(s: State, c: Ctx, p: cn.app.Project, prefs: std.json.Value, tool: cn.client.content.Tool, delivery: Delivery, mut v: ui.View<Msg>) {
+fn body(s: State, cx: cn.app.Cx, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, delivery: Delivery, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let pending = status(tool) == .Pending
     if tool.name == "question" && question(s, c, tool, mut v) { return }
@@ -410,19 +433,25 @@ fn body(s: State, c: Ctx, p: cn.app.Project, prefs: std.json.Value, tool: cn.cli
         waiting(t, mut v)
         return
     }
-    let input = input_section(s, c, prefs, tool, mut v)
+    let input = input_section(s, c, tool, mut v)
     if tool.name == "todowrite" {
         if input { rule(t, 0, mut v) }
         error_section(s, c, tool, mut v)
         plan(c, tool, mut v)
     } else if is_subagent(tool) {
         if input { rule(t, 0, mut v) }
-        task(s, c, tool, delivery, mut v)
+        task(s, cx, c, p, tool, delivery, mut v)
         error_section(s, c, tool, mut v)
     } else {
         let (text, lang) = output(tool)
         let has = !pending && !text.trim().is_empty()
-        if tool.name == "execute" { script(s, c, tool, mut v) }
+        if tool.name == "execute" {
+            script(s, c, tool, mut v)
+            if !pending && files(tool) > 0 {
+                rule(t, 5, mut v)
+                patch(s, c, p, tool, mut v)
+            }
+        }
         if !pending && is_apply_patch(tool) && files(tool) > 0 {
             if input { rule(t, 1, mut v) }
             patch(s, c, p, tool, mut v)
@@ -476,7 +505,9 @@ fn pictures(c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
 // ---------------------------------------------------------------- patches
 
 fn operation(t: cn.theme.Theme, change: Change, i: u64) -> str {
-    let path = if change.path.is_empty() { t.fill("toolCall.applyPatch.fileFallback", [("number", "${i + 1}")]) } else { change.path.clone() }
+    let path = if change.path.is_empty() { t.fill("toolCall.applyPatch.fileFallback", [("number", "${i + 1}")]) }
+        else if change.from.is_empty() { change.path.clone() }
+        else { "${change.from} → ${change.path}" }
     match change.status[..] {
         "added" => t.fill("toolCall.applyPatch.added", [("path", path)])
         "deleted" => t.fill("toolCall.applyPatch.deleted", [("path", path)])
@@ -599,7 +630,9 @@ fn question(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>)
                 let prompt = text_style(mut v, .BodyMedium, t.c.text_primary)
                 let answer = text_style(mut v, .Label, t.c.accent)
                 let muted = text_style(mut v, .Small, t.c.text_muted)
+                if !q.header.trim().is_empty() { v.text("header", q.header, muted) }
                 v.text("prompt", q.prompt, prompt)
+                v.text("yours", t.tr("question-receipt.answer"), muted)
                 for j in 0..q.answers.len() {
                     v.col_at("answer", j, ui.Box {}) { mut v =>
                         v.row("chosen", ui.Box { gap: 6.0, align: .Center }) { mut v =>
@@ -656,7 +689,7 @@ fn results(c: Ctx, found: Vec<Found>, mut v: ui.View<Msg>) {
 
 // ---------------------------------------------------------------- subagents
 
-fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut v: ui.View<Msg>) {
+fn task(s: State, cx: cn.app.Cx, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, delivery: Delivery, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let meta = task_meta(t, tool)
     let prompt = first(tool.input, ["prompt"])
@@ -672,7 +705,7 @@ fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut 
             if open { pane(s, t, key, mut v) }
         }
     }
-    steps_section(s, c, tool, mut v)
+    steps_section(s, cx, c, p, tool, mut v)
     let out = task_output(tool, delivery)
     if !out.trim().is_empty() {
         v.col("report", ui.Box {}) { mut v =>
