@@ -31,7 +31,7 @@ priv fn wanted(a: cn.app.App, tab: u64, id: str, digest: str) -> bool {
     a.tabs[t].panels.extensions[i].package.digest == digest
 }
 
-priv fn Scripts.drop_at(mut r: Scripts, i: u64) needs { cn.panels.QuickJs } {
+priv fn Scripts.drop_at(mut r: Scripts, i: u64) needs { cn.panels.Engine } {
     let .Ok(gone) = try r.running.remove(i) else { return }
     let Running { panel, .. } = move gone
     panel.close()
@@ -44,7 +44,7 @@ priv fn context(a: cn.app.App, t: u64, id: str) -> cn.panels.Context {
 }
 
 /// Starts what arrived, stops what is gone, and runs each script once.
-pub fn Scripts.turn(mut r: Scripts, mut a: cn.app.App, now_ms: u64) -> Vec<cn.app.Msg> needs { cn.panels.QuickJs } {
+pub fn Scripts.turn(mut r: Scripts, mut a: cn.app.App, now_ms: u64) -> Vec<cn.app.Msg> needs { cn.panels.Engine } {
     let out: Vec<cn.app.Msg> = []
     let i = r.running.len()
     while i > 0 {
@@ -107,7 +107,7 @@ pub fn Scripts.turn(mut r: Scripts, mut a: cn.app.App, now_ms: u64) -> Vec<cn.ap
     }
     out
 }
-pub fn Scripts.close(move r: Scripts) needs { cn.panels.QuickJs } {
+pub fn Scripts.close(move r: Scripts) needs { cn.panels.Engine } {
     let Scripts { running, .. } = move r
     Vec.drain_with(move running) { move x =>
         let Running { panel, .. } = move x

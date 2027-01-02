@@ -13,7 +13,7 @@ priv fn screen(p: Panel, permissions: [Permission], wide: f32) -> Screen {
 }
 
 /// Draws until nothing is left to settle.
-priv fn show(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeShell) needs { QuickJs, ui.WindowHost } {
+priv fn show(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeShell) needs { Engine, ui.WindowHost } {
     for _ in 0..6 {
         w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen_draw)
@@ -25,7 +25,7 @@ priv fn show(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeS
 }
 
 /// Sends one input, runs what it fired in the panel, and draws again.
-priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeShell, e: ui.Input) needs { QuickJs, ui.WindowHost } {
+priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeShell, e: ui.Input) needs { Engine, ui.WindowHost } {
     w.input_with(mut s, e, screen_draw, screen_on)
     for d in move std.mem.take(mut s.heard) { for f in s.live.hear(move d) { p.fire(f) } }
     if p.render() { let wide = s.live.wide; s.live.show(p.tree, wide) }
@@ -33,7 +33,7 @@ priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.Fake
 }
 
 test "the example panel is drawn inside its width, and its sections fold when pressed" {
-    provide { std.sys.Host, QuickJs, ui.WindowHost } {
+    provide { std.sys.Host, Engine, ui.WindowHost } {
         let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
         let held: Vec<Permission> = [.SessionContext, .PanelClipboard, .PanelLinks]
         let p = start(source, held)?
@@ -56,7 +56,7 @@ test "the example panel is drawn inside its width, and its sections fold when pr
 }
 
 test "buttons, choices and fields tell the script what the user did" {
-    provide { QuickJs, ui.WindowHost } {
+    provide { Engine, ui.WindowHost } {
         let p = start(r#"
             const ui = require("@rune/ui");
             const heard = [];
@@ -87,7 +87,7 @@ test "buttons, choices and fields tell the script what the user did" {
 }
 
 test "a viewport is drawn, dragged and pressed only with its permission" {
-    provide { QuickJs, ui.WindowHost } {
+    provide { Engine, ui.WindowHost } {
         let source = r#"
             const ui = require("@rune/ui");
             const heard = [];
@@ -131,7 +131,7 @@ test "colours are the theme's roles or a hexadecimal value" {
 }
 
 test "a list of 100,000 rows asks the script only for those on screen" {
-    provide { QuickJs, ui.WindowHost } {
+    provide { Engine, ui.WindowHost } {
         let p = start(r#"
             const ui = require("@rune/ui");
             let built = 0, seen = "", to;
@@ -178,7 +178,7 @@ test "a row that wraps breaks where its width ends, and shares follow the panel"
 }
 
 test "a picture fits its panel, and one to see whole fits its frame" {
-    provide { QuickJs, ui.WindowHost } {
+    provide { Engine, ui.WindowHost } {
         let source = r#"
             const ui = require("@rune/ui");
             const shown = (digest, contain) => ui.image({ target: { digest }, contain }, []);

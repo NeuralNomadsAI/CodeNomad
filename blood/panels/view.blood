@@ -324,7 +324,7 @@ priv fn zoomed(e: ui.InputEvent, dx: f32, dy: f32) -> std.json.Value {
 }
 
 /// Runs what the user did in the panel.
-pub fn Panel.fire(mut p: Panel, f: Fire) needs { QuickJs } {
+pub fn Panel.fire(mut p: Panel, f: Fire) needs { Engine } {
     p.event(f.id, f.value)
 }
 /// What `formatTime(ms, "relative")` says in the theme's language.

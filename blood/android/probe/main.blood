@@ -94,7 +94,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
     let .Some(h) = std.hot.try_box_take<Held>(handle) else { return 0u32 }
     defer { std.hot.box_put<Held>(handle, move h) }
     let again = false
-    provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
+    provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.Engine } {
         provide { std.sys.Env.Snapshot, cn.host.NoPrograms } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
             let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
             if kind == ui.engine.EV_TICK || kind == ui.android.EV_HIDDEN_TICK { h.hidden = kind == ui.android.EV_HIDDEN_TICK }

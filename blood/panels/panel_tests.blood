@@ -1,11 +1,11 @@
 namespace cn.panels
 
-priv fn start(source: str, permissions: [Permission]) -> Panel needs { QuickJs } fails { Broken } {
+priv fn start(source: str, permissions: [Permission]) -> Panel needs { Engine } fails { Broken } {
     let words = Words { now: "just now", minutes: "{count}m ago", hours: "{count}h ago", days: "{count}d ago" }
     Panel.open([Module { path: "init.tsx", source: source.clone() }], permissions, Context { session: .Some("s1"), locale: "fr", dark: true }, words)?
 }
 
-priv fn said(mut p: Panel, name: str) -> str needs { QuickJs } fails { Broken } {
+priv fn said(mut p: Panel, name: str) -> str needs { Engine } fails { Broken } {
     match p.query(name)? { .Some(.Str(s)) => s, .Some(v) => v.encode(), .None => "absent" }
 }
 
@@ -54,7 +54,7 @@ priv const PROBE: str = r#"
 "#
 
 test "a script has no way to files, processes, the network or code made from text" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(PROBE, [.SessionContext])?
         defer p.close()
         assert said(mut p, "reach")? == ""
@@ -62,7 +62,7 @@ test "a script has no way to files, processes, the network or code made from tex
 }
 
 test "a panel holds only the services its permissions name" {
-    provide { QuickJs } {
+    provide { Engine } {
         let every = [p for (p, _) in PERMISSIONS]
         let cases: Vec<(Vec<Permission>, str)> = [
             ([.SessionContext], "")
@@ -78,7 +78,7 @@ test "a panel holds only the services its permissions name" {
 }
 
 test "a call the script forges is refused by the host" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(r#"
             const codenomad = require("@codenomad");
             const push = Array.prototype.push;
@@ -99,7 +99,7 @@ test "a call the script forges is refused by the host" {
 }
 
 test "a permitted call reaches the application and answers the script" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(PROBE, [.SessionContext, .SessionImagesRead])?
         defer p.close()
         p.call("load", [])
@@ -111,7 +111,7 @@ test "a permitted call reaches the application and answers the script" {
 }
 
 test "a panel follows the displayed session" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(PROBE, [.SessionContext])?
         defer p.close()
         assert said(mut p, "session")? == "s1"
@@ -121,7 +121,7 @@ test "a panel follows the displayed session" {
 }
 
 test "a call's input is refused past its size, values or depth" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(r#"
             const codenomad = require("@codenomad");
             const failed = [];
@@ -147,7 +147,7 @@ test "a call's input is refused past its size, values or depth" {
 }
 
 test "signals reach the panels allowed to hear them" {
-    provide { QuickJs } {
+    provide { Engine } {
         let source = r#"
             const codenomad = require("@codenomad");
             const heard = [];
@@ -166,7 +166,7 @@ test "signals reach the panels allowed to hear them" {
 }
 
 test "a script that loops or hoards is stopped, and the panel goes on" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(r#"
             module.exports = {
                 spin() { for (;;) {} },
@@ -188,7 +188,7 @@ test "a script that loops or hoards is stopped, and the panel goes on" {
 }
 
 test "timers and promises run when they are due" {
-    provide { std.sys.Host, std.tasks.PoolTasks, QuickJs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Engine } {
         let p = start(r#"
             const got = [];
             setTimeout(() => got.push("c"), 90);
@@ -214,7 +214,7 @@ test "timers and promises run when they are due" {
 }
 
 test "a panel is drawn, its section folds and its badge is short" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start(r#"
             const ui = require("@rune/ui");
             let open = true, count = 3;
@@ -245,7 +245,7 @@ test "a panel is drawn, its section folds and its badge is short" {
 }
 
 test "an error names its file and line, and a later render clears it" {
-    provide { QuickJs } {
+    provide { Engine } {
         let p = start("let bad = true;\nmodule.exports = {\n  render() {\n    if (bad) { bad = false; throw new Error(\"no\"); }\n    return null;\n  } };", [.SessionContext])?
         defer p.close()
         assert p.render()
@@ -256,7 +256,7 @@ test "an error names its file and line, and a later render clears it" {
 }
 
 test "the example panel of the repository runs" {
-    provide { std.sys.Host, QuickJs } {
+    provide { std.sys.Host, Engine } {
         let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
         let p = start(source, [.SessionContext, .PanelClipboard, .PanelLinks])?
         defer p.close()
@@ -278,7 +278,7 @@ test "the example panel of the repository runs" {
 }
 
 test "TypeScript that is more than types is refused, as in PsychoScript" {
-    provide { QuickJs } {
+    provide { Engine } {
         for (source, why) in [
             ("enum A { B }", "enums are not supported"), ("namespace A { export const x = 1 }", "namespaces with runtime values")
             ("class A { constructor(private x: number) {} }", "parameter properties"), ("import a = require('x')", "'import ='")

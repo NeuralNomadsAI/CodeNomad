@@ -5,7 +5,7 @@ namespace cn.panels.preview
 struct Shown { live: cn.panels.Live, painter: cn.panels.Painter<cn.panels.Did> }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, cn.panels.QuickJs } {
+    provide { std.sys.Host, ui.WindowHost, cn.panels.Engine } {
         let .Some(folder) = std.sys.Env.arg(0) else { std.sys.Stdio.eprintln("preview FOLDER OUT.png [WIDTH HEIGHT] [light]"); return 2 }
         let w = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 360
         let h = std.num.parse_u64(std.sys.Env.arg(3) ?? "") ?? 640
@@ -22,7 +22,7 @@ priv fn json(path: str) -> std.json.Value needs { std.sys.Fs } fails { cn.panels
     std.json.Value.parse(read(path)?) catch { _ => fail cn.panels.Broken { message: "$path is not JSON" } }
 }
 
-priv fn draw(folder: str, out: str, w: f32, h: f32, dark: bool) needs { std.sys.Fs, ui.WindowHost, cn.panels.QuickJs } fails { cn.panels.Broken } {
+priv fn draw(folder: str, out: str, w: f32, h: f32, dark: bool) needs { std.sys.Fs, ui.WindowHost, cn.panels.Engine } fails { cn.panels.Broken } {
     let permissions: Vec<cn.panels.Permission> = []
     let manifest = json("$folder/manifest.json")?
     if manifest.get_view("permissions") is .Some(names) {

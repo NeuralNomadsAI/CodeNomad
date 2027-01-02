@@ -3,7 +3,7 @@
 `cn.panels` runs a right-panel script (`init.js`, `.ts`, `.jsx` or `.tsx`) and gives it what its manifest's permissions name, nothing else. Script authors read `docs/panel-scripts/` and `dev-docs/PANEL_EXTENSIONS.md`.
 
 ```blood
-let p = Panel.open(modules, permissions, context, words)?   // needs { QuickJs }
+let p = Panel.open(modules, permissions, context, words)?   // needs { Engine }
 let wait = p.poll()                                          // timers; milliseconds until the next one
 for c in p.take_calls() { ... p.settle(c.id, .Ok(answer)) }  // now or later, any order
 if p.render() { ... }                                        // p.tree changed

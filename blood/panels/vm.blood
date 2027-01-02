@@ -4,7 +4,7 @@ namespace cn.panels
 @derive(Copy) @repr(transparent) priv struct VmPtr { priv raw: u64 }
 
 /// The C library. The program's root provides it; every operation here needs it.
-pub shareable extern service QuickJs {
+pub shareable extern service Engine {
     priv fn open(kind: u32, memory: u64) -> VmPtr = "cn_js_open"
     priv fn close(vm: VmPtr) = "cn_js_close"
     priv fn enter(vm: VmPtr, a: [u8], b: [u8], budget_ms: u32) -> i32 = "cn_js_enter"
@@ -20,21 +20,21 @@ pub const MEMORY_LIMIT: u64 = 64 * 1024 * 1024
 /// Used by one thread at a time.
 linear struct Vm { priv ptr: VmPtr }
 
-fn Vm.open(kind: u32, memory: u64) -> Option<Vm> needs { QuickJs } {
-    let ptr = QuickJs.open(kind, memory)
+fn Vm.open(kind: u32, memory: u64) -> Option<Vm> needs { Engine } {
+    let ptr = Engine.open(kind, memory)
     if ptr.raw == 0 { .None } else { .Some(Vm { ptr }) }
 }
 
-fn Vm.close(move vm: Vm) needs { QuickJs } {
+fn Vm.close(move vm: Vm) needs { Engine } {
     let Vm { ptr } = move vm
-    QuickJs.close(ptr)
+    Engine.close(ptr)
 }
 
 /// The engine's answer, or the text of the error it stopped on.
-fn Vm.enter(vm: Vm, a: str, b: str, budget_ms: u32) -> Result<str, str> needs { QuickJs } {
-    let bad = QuickJs.enter(vm.ptr, a, b, budget_ms) != 0
-    let out = Vec.filled<u8>(QuickJs.len(vm.ptr), 0)
-    QuickJs.read(vm.ptr, mut out)
+fn Vm.enter(vm: Vm, a: str, b: str, budget_ms: u32) -> Result<str, str> needs { Engine } {
+    let bad = Engine.enter(vm.ptr, a, b, budget_ms) != 0
+    let out = Vec.filled<u8>(Engine.len(vm.ptr), 0)
+    Engine.read(vm.ptr, mut out)
     let text = std.text.from_utf8_lossy(out)
     if bad { .Err(text) } else { .Ok(text) }
 }
@@ -42,7 +42,7 @@ fn Vm.enter(vm: Vm, a: str, b: str, budget_ms: u32) -> Result<str, str> needs { 
 pub struct Module { path: str, source: str }
 
 /// The same modules as plain JavaScript. `.js` too: they may use `import`.
-fn transpile(modules: [Module]) -> Vec<Module> needs { QuickJs } fails { Broken } {
+fn transpile(modules: [Module]) -> Vec<Module> needs { Engine } fails { Broken } {
     let .Some(vm) = Vm.open(1, 256 * 1024 * 1024) else { fail Broken { message: "no memory for the script" } }
     defer vm.close()
     let out: Vec<Module> = []

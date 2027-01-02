@@ -4,7 +4,7 @@ namespace cn.app.panels
 
 priv fn tell(mut r: cn.app.testing.Rig, tab: u64, move m: Msg) { r.tell(tab, .Panels { msg: m }) }
 
-pub fn sample(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) needs { std.sys.Fs, cn.panels.QuickJs } {
+pub fn sample(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) needs { std.sys.Fs, cn.panels.Engine } {
     let tab = r.tab().project.tab
     r.send(.ClosePopup { win: r.app.wins[0].id })
     if (try screen.find(":")) is .Ok(at) {
@@ -43,7 +43,7 @@ pub fn sample(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) need
 }
 
 /// Turns the scripts, and answers what they ask with the folder's answers.
-pub fn turns(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) needs { std.sys.Fs, cn.panels.QuickJs } {
+pub fn turns(mut r: cn.app.testing.Rig, mut scripts: Scripts, screen: str) needs { std.sys.Fs, cn.panels.Engine } {
     let .Ok(at) = try screen.find(":") else { return }
     let answers = json("${screen[at + 1..screen.len()]}/preview.json") ?? .Null
     let tab = r.tab().project.tab

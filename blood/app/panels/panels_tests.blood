@@ -9,7 +9,7 @@ priv fn send(mut r: cn.app.testing.Rig, move msg: cn.app.panels.Msg) {
     r.tell(tab, .Panels { msg: move msg })
 }
 
-priv fn turn(mut r: cn.app.testing.Rig, mut scripts: cn.app.panels.Scripts) needs { cn.panels.QuickJs } {
+priv fn turn(mut r: cn.app.testing.Rig, mut scripts: cn.app.panels.Scripts) needs { cn.panels.Engine } {
     let msgs = scripts.turn(mut r.app, 0)
     for m in move msgs { r.send(move m) }
 }
@@ -28,7 +28,7 @@ const SCRIPT: str = r#"
 "#
 
 test "a script draws, its call is run by the window and answered back" {
-    provide { cn.panels.QuickJs } {
+    provide { cn.panels.Engine } {
         let r = cn.app.testing.Rig.new(1200.0, 800.0)
         let scripts = cn.app.panels.Scripts.new()
         send(mut r, .Listed { packages: .Some([package("p", ["panel.clipboard"])]), again: false })
