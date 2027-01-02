@@ -82,7 +82,7 @@ endpoint untouched.
 - [`VoiceRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/VoiceRecognizer.kt) creates only `createOnDeviceSpeechRecognizer` (API 31+). Never add a fallback to `createSpeechRecognizer`: it may send audio to a third party. The manifest's `<queries>` entry for `android.speech.RecognitionService` makes the service visible.
 - The recognizer owns the microphone. It ends at each pause, so it listens again until the recording is stopped, and stops after `MAX_RECORDING_SECONDS`.
 - [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft. Partial results feed the [preview](#words-heard-while-recording), joined to the segments already finished.
-- The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
+- The language is [`speech_locale`](DESKTOP_SPEECH.md), else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
 - [`platform/speech/recorded.rs`](../packages/rune-app/src/platform/speech/recorded.rs) transcribes audio the app recorded itself: [`RecordedRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/RecordedRecognizer.kt) pipes it to the same on-device recognizer (API 33+) at a capped 4x real-time pace, waits briefly for the pipe to drain and callbacks to settle before sending EOF, and promotes any unfinalized partial segment on clean session end, so the app keeps the microphone without overflowing the recognizer's queue or dropping trailing clauses. The words count only if the recognizer read from the pipe and left at most 1.5 s of closing quiet unread, which rejects an engine that ignores `EXTRA_AUDIO_SOURCE`.
 
 ### Browser recognition
@@ -91,7 +91,7 @@ endpoint untouched.
 - The browser ends a session after a silence or about a minute: the next one starts at once, keeping the words. Five sessions in a row that end within a second without a word end the dictation. It stops after `MAX_RECORDING_SECONDS`, and waits three seconds for the last words.
 - `not-allowed`, `service-not-allowed`, `audio-capture`, `network` and other errors end the dictation with a message, the words already heard kept for insertion. No other engine takes over.
 - Android's Chrome marks each longer guess of a phrase as final: only the longest one counts there.
-- The language is the app's selected locale (`zh-Hans` as `zh-CN`), else the browser's default.
+- The language is [`speech_locale`](DESKTOP_SPEECH.md) (`zh-Hans` as `zh-CN`), else the browser's first preferred language.
 - Direct threads cannot use it: a browser with **System** chosen has no engine there.
 
 ## Live dictation

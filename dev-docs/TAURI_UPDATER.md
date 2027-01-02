@@ -120,7 +120,7 @@ the Play AAB and native debug symbols from the same library inside
 [Publish Google Play](../.github/workflows/publish-google-play.yml) using
 keyless OIDC (`PLAY_WORKLOAD_IDENTITY_PROVIDER`, `PLAY_SERVICE_ACCOUNT_EMAIL`)
 and upload signing secrets (`PLAY_UPLOAD_KEYSTORE_*`, `PLAY_UPLOAD_KEY_ALIAS`),
-skipping cleanly when unconfigured. The Play activity uses
+skipped when none of these five values is set and failing when only some are. The Play activity uses
 Rune directly (`packages/rune-app/android/src/play/kotlin/DistributionActivity.kt`),
 and store builds skip the GitHub updater (`packages/rune-app/src/platform/updater/check.rs`,
 `packages/rune-app/src/settings/info.rs`, `packages/rune-app/src/launcher/desktop_updates/poll.rs`). Only direct APK builds include the

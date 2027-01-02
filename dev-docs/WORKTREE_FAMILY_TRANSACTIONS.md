@@ -16,7 +16,7 @@ last good list while the server checks a request.
 
 When these lookups need inventory, check
 [`is_http_inventory_warm`](../packages/server-rs/src/worktrees/inventory/cache.rs).
-A current, idle discovery entry under ten seconds old goes straight to
+A current, idle discovery entry within its freshness TTL goes straight to
 `Validated`. Otherwise the lookup tries `Registered` first, even during
 discovery. A registered scan reads `GET /api/worktree` and checks the Git
 checkout. If the root is registered but the requested sibling is absent
