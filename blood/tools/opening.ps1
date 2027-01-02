@@ -52,7 +52,7 @@ try {
             # Five minutes at most with the machine.
             if (((Get-Date) - $held).TotalSeconds -gt 280) { break }
             New-Profile; $name = [IO.Path]::GetFileNameWithoutExtension($app)
-            $start = Start-ThreadJob { param($hidden, $line, $root, $desk) & $hidden -CommandLine $line -WorkingDirectory $root -Desktop $desk } -ArgumentList $hidden, "`"$app`" $($name -eq 'CodeNomad' ? '' : $url)", $root, $desk
+            $start = Start-ThreadJob { param($hidden, $line, $root, $desk) & $hidden -CommandLine $line -WorkingDirectory $root -Desktop $desk } -ArgumentList $hidden, "`"$app`" $($name -ceq 'CodeNomad' ? '' : $url)", $root, $desk
             # The oldest: the application starts its own file again as its server.
             while (!($p = Get-Process $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app -and $_.StartTime -ge $from } | Sort-Object StartTime | Select-Object -First 1)) { if ($start.State -eq 'Failed') { Receive-Job $start }; Start-Sleep -Milliseconds 2 }
             $at = [Meter]::Attach($p.Id, 20000); $rest = [Meter]::Settle('', 600, 8000)[2]
