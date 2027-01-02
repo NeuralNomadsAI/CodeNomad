@@ -1,8 +1,8 @@
 /// Who wrote a message and when, for its header.
 namespace cn.app.chat
 
-/// `Build • gpt-5 • high`, or empty when nothing is known.
-pub fn speaker(m: cn.client.Meta) -> str {
+/// `Build • GPT-5 • high`, or empty when nothing is known. A model the catalogue lacks goes by its id.
+pub fn speaker(m: cn.client.Meta, models: [cn.client.agent_api.Model]) -> str {
     let out = ""
     if !m.agent.is_empty() {
         let one: u64 = if m.agent.byte(0) < 128 { 1 } else { 0 }
@@ -12,8 +12,7 @@ pub fn speaker(m: cn.client.Meta) -> str {
     }
     if m.model.is_empty() { return out }
     if !out.is_empty() { out.push(" • ") }
-    // The Rust application writes the model's name from the catalogue, which the composer holds: its id stands here.
-    out.push(m.model)
+    out.push(cn.app.composer.catalogue_name(models, m.provider, m.model) ?? m.model)
     if !m.variant.is_empty() { out.push(" • ${m.variant}") }
     out
 }

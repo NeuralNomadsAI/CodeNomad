@@ -288,7 +288,7 @@ test "a search match opens what hides it and stands in the middle" {
 }
 test "the header names who wrote and when, as the language writes it" {
     let m = cn.client.Meta { agent: "build", provider: "openai", model: "gpt-5", variant: "high" }
-    assert cn.app.chat.speaker(m) == "Build • gpt-5 • high" && cn.app.chat.speaker(cn.client.Meta {}) == ""
+    assert cn.app.chat.speaker(m, []) == "Build • gpt-5 • high" && cn.app.chat.speaker(cn.client.Meta {}, []) == ""
     // 28 November 2026, 17:37.
     let at: u64 = 1_795_887_420_000
     assert cn.app.chat.stamp(at, .En) == "11/28/2026, 05:37 PM"

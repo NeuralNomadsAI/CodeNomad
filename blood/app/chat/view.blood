@@ -29,7 +29,7 @@ pub fn room_of(i: Item, open: bool) -> ui.Insets {
     }
 }
 
-pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, models: [cn.client.agent_api.Model], mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let talk: view cn.app.state.Talk = p.data.talk
     let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) })
@@ -51,7 +51,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         } else {
             if s.fonts is .Some(f) {
                 let look = cn.app.rich.inks(t)
-                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, p, r, mut v) }, { page, block, mut v => cn.app.rich.code_head(mut v, t, s.doc.pages[page].blocks[block].lang, .Code { page, block }) }, { move ev => .Text { ev } })
+                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, p, models, r, mut v) }, { page, block, mut v => cn.app.rich.code_head(mut v, t, s.doc.pages[page].blocks[block].lang, .Code { page, block }) }, { move ev => .Text { ev } })
                 v.describe_label(t.tr("contextUsage.bucket.messages"))
             }
             v.row("side", ui.Box { h: .Fill, justify: .End }) { mut v => cn.theme.scroll_bar(mut v, t, "bar", scrolled(s.doc), s.bar is .Some(_), { move ev => .Bar { ev } }) }
@@ -77,9 +77,9 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     }
 }
 
-/// A round button over the text, which shows through it.
+/// A round button over the text.
 priv fn arrow(t: cn.theme.Theme, key: str, label: str, glyph: cn.theme.Icon, move msg: Msg, mut v: ui.View<Msg>) {
-    let round = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.24 })
+    let round = v.style(ui.Style { bg: .Some(t.c.surface_overlay), hover_bg: .Some(t.c.surface_hover), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.24 })
     let side = t.target(cn.theme.CONTROL_H)
     let name = t.tr(label)
     v.row(key, ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: round }) { mut v =>
@@ -152,7 +152,7 @@ priv fn nothing(cx: cn.app.Cx, session: bool, mut v: ui.View<Msg>) {
 }
 
 /// The card, the author and the fold of page `r`.
-priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.View<Msg>) {
+priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, models: [cn.client.agent_api.Model], r: u64, mut v: ui.View<Msg>) {
     let .Some(i) = s.items.get_view(r) else { return }
     let .Some(page) = s.doc.pages.get_view(r) else { return }
     let t: view cn.theme.Theme = cx.theme
@@ -191,7 +191,7 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
         let name = v.style(ui.Style { font: ui.Font { face: ui.FACE_SEMIBOLD, ..cn.theme.font(.Button) }, color: .Some(accent) })
         let known = if row_at(talk, i) is .Some(r) { talk.rows[r].meta.clone() } else { cn.client.Meta {} }
         let when = stamp(s.local(cx, known.created), t.catalogue.locale)
-        let who = if !user && i.first { speaker(known) } else { "" }
+        let who = if !user && i.first { speaker(known, models) } else { "" }
         if who.is_empty() { who.push(t.tr(if user { "messageItem.speaker.you" } else { "messageItem.speaker.assistant" })) }
         v.row("head", ui.Box { h: .Fixed(page.pad.top - 4.0), align: .Center, gap: 8.0, pad: ui.Insets { left: page.pad.left, right: 8.0, top: 4.0 } }) { mut v =>
             v.row("author", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>

@@ -338,7 +338,7 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
             let t: view Tab = a.tabs[i]
             match area {
                 .Sidebar => v.scope("sidebar", { (move m: cn.app.sidebar.Msg) -> Msg => .In { tab, msg: .Sidebar { msg: m } } }) { mut v => cn.app.sidebar.draw(t.sidebar, cx, t.project, mut v) }
-                .Chat => v.scope("chat", { (move m: cn.app.chat.Msg) -> Msg => .In { tab, msg: .Chat { msg: m } } }) { mut v => cn.app.chat.draw(t.chat, cx, t.project, mut v) }
+                .Chat => v.scope("chat", { (move m: cn.app.chat.Msg) -> Msg => .In { tab, msg: .Chat { msg: m } } }) { mut v => cn.app.chat.draw(t.chat, cx, t.project, t.composer.ctl.models, mut v) }
                 .Composer => v.scope("composer", { (move m: cn.app.composer.Msg) -> Msg => .In { tab, msg: .Composer { msg: m } } }) { mut v => cn.app.composer.draw(t.composer, cx, t.project, mut v) }
                 .Timeline => v.scope("timeline", { (move m: cn.app.timeline.Msg) -> Msg => .In { tab, msg: .Timeline { msg: m } } }) { mut v => cn.app.timeline.draw(t.timeline, cx, t.project, cn.app.timeline.ends(t.chat, t.project.data.talk), mut v) }
                 // Git draws the checkout, and its changes or commits; the tree of the workspace goes under it.

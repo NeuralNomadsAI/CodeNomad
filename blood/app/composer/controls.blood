@@ -95,6 +95,15 @@ priv fn part(label: str, i: u64) -> str {
     ""
 }
 
+/// The name the catalogue gives a model; `provider` empty when it is not known.
+pub fn catalogue_name(models: [cn.client.agent_api.Model], provider: str, id: str) -> Option<str> {
+    for m in models {
+        let (p, i) = pair(m.reference)
+        if i == id && (provider.is_empty() || p == provider) { return .Some(part(m.label, 1)) }
+    }
+    .None
+}
+
 /// The name of the current model, and whether the catalogue still has it.
 pub fn Controls.model_name(c: Controls) -> (str, bool) {
     let .Some(now) = c.snap.current else { return ("", true) }
