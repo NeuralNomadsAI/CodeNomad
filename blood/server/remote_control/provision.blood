@@ -4,7 +4,7 @@ namespace cn.server.remote_control
 const CERTIFICATE_POLL_MS: u64 = 2_000
 
 /// The key and certificate request of a tunnel hostname (P-256, names `host` and `*.host`, CN
-/// `host`), in PEM. `cn.tls` provides it on AWS-LC.
+/// `host`), in PEM. `cn.tls` provides the key and the signature.
 pub shareable service CertificateRequests {
     fn generate(hostname: str) -> KeyAndCsr fails { RelayError }
 }

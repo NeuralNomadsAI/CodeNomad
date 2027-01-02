@@ -66,7 +66,7 @@ fn vector65(text: str) -> [u8; 65] fails { PushError } {
 }
 
 test "RFC 8291 appendix A" {
-    provide { cn.tls.Native, AwsLc } {
+    provide { std.sys.Random.Live, OwnCrypto } {
         let keys = SubscriberKeys {
             p256dh: decode_b64u("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4")?,
             auth: decode_b64u("BTBZMqHH6r4Tts7J_aSIgg")?,
@@ -81,8 +81,8 @@ test "RFC 8291 appendix A" {
     }
 }
 
-test "AWS-LC keys sign, agree and refuse what is not a key" {
-    provide { cn.tls.Native, AwsLc } {
+test "P-256 keys sign, agree and refuse what is not a key" {
+    provide { std.sys.Random.Live, OwnCrypto } {
         let key = Crypto.p256_generate()?
         let point = Crypto.p256_public(key)?
         let signature = Crypto.p256_sign(key, std.bytes.of_str("claims"))?

@@ -49,6 +49,7 @@ test "OpenSSL accepts the generated certificates for a server" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-https")?
         defer temp.close_quiet()
+        with_keys(temp.path(), CA_KEY, SERVER_KEY)?
         let made = material(settings(temp.path(), ""))?
         let leaf = std.path.join(temp.path(), "server-cert.pem")
         for host in ["localhost", "127.0.0.1"] {
@@ -61,12 +62,13 @@ test "OpenSSL accepts the generated certificates for a server" {
 
 priv fn visit(port: u16, ca: str) -> bool
     needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
-    for version in ["-tls1_2", "-tls1_3"] {
-        let said = openssl(["s_client", "-connect", "127.0.0.1:$port", version.clone(), "-brief", "-alpn", "http/1.1",
-            "-CAfile", ca.clone(), "-verify_return_error", "-verify_hostname", "localhost"])?
-        expect(said.contains("Verification: OK") && said.contains(if version == "-tls1_2" { "TLSv1.2" } else { "TLSv1.3" }), said)
-    }
-    let old = openssl(["s_client", "-connect", "127.0.0.1:$port", "-tls1_1", "-brief"])?
+    let said = openssl(["s_client", "-connect", "127.0.0.1:$port", "-brief", "-alpn", "http/1.1",
+        "-CAfile", ca.clone(), "-verify_return_error", "-verify_hostname", "localhost"])?
+    expect(said.contains("Verification: OK") && said.contains("TLSv1.3"), said)
+    // The leaf, and the authority that signed it.
+    let sent = openssl(["s_client", "-connect", "127.0.0.1:$port", "-showcerts"])?
+    expect(sent.split("-----BEGIN CERTIFICATE-----").len() == 3, sent)
+    let old = openssl(["s_client", "-connect", "127.0.0.1:$port", "-tls1_2", "-brief"])?
     expect(!old.contains("CONNECTION ESTABLISHED"), old)
     let said = curl(ca, "https://localhost:$port/")?
     expect(said == "hello", said)
@@ -77,6 +79,7 @@ test "a page served over HTTPS reaches OpenSSL, curl and a pinned application" {
     provide { std.sys.Host, std.tasks.PoolTasks, Native, Live(.None) } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-https")?
         defer temp.close_quiet()
+        with_keys(temp.path(), CA_KEY, SERVER_KEY)?
         let made = material(settings(temp.path(), ""))?
         let ca = std.path.join(temp.path(), "ca-cert.pem")
         let pin = pin_of(made.chain)?
@@ -113,31 +116,38 @@ test "a page served over HTTPS reaches OpenSSL, curl and a pinned application" {
         expect(seen.2.contains("UnknownIssuer"), seen.2)
     }
 }
-test "a pinned application reads from an OpenSSL server, in TLS 1.2 and 1.3" {
+
+/// The page an OpenSSL server of `version` gives.
+priv fn from_openssl(dir: str, version: str) -> str needs { http.Client, std.sys.Process, std.sys.Net } fails { std.sys.IoError } {
+    let free = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(http.LOOPBACK), 0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(free) ?? 0
+    std.sys.Net.close_quiet(move free)
+    let cmd = program("openssl", "C:\\Program Files\\Git\\usr\\bin\\openssl.exe")
+    cmd.args = ["s_server", "-accept", "127.0.0.1:$port", version.clone(), "-www", "-naccept", "1",
+        "-cert", std.path.join(dir, "server-cert.pem"), "-key", std.path.join(dir, "server-key.pem")]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let said = std.bytes.Bytes.new()
+    // OpenSSL speaks before it listens, then says ACCEPT.
+    while !std.text.from_utf8_lossy(said.view_of()).contains("ACCEPT") {
+        let more: Option<u64> = try child.read_stdout_within(mut said, 10 * SECOND)
+        if (more ?? 0) == 0 { break }
+    }
+    let text = page("https://127.0.0.1:$port/")
+    let _ = child.close()?
+    text
+}
+
+test "a pinned application reads from an OpenSSL server in TLS 1.3, and says why not in 1.2" {
     provide { std.sys.Host, std.tasks.PoolTasks, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-https")?
         defer temp.close_quiet()
-        let made = material(settings(temp.path(), ""))?
-        let pin = pin_of(made.chain)?
-        for version in ["-tls1_2", "-tls1_3"] {
-            let free = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(http.LOOPBACK), 0), std.sys.ListenOptions {})?
-            let port = std.sys.Net.local_port(free) ?? 0
-            std.sys.Net.close_quiet(move free)
-            let cmd = program("openssl", "C:\\Program Files\\Git\\usr\\bin\\openssl.exe")
-            cmd.args = ["s_server", "-accept", "127.0.0.1:$port", version.clone(), "-www", "-naccept", "1",
-                "-cert", std.path.join(temp.path(), "server-cert.pem"), "-key", std.path.join(temp.path(), "server-key.pem")]
-            let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-            let said = std.bytes.Bytes.new()
-            // OpenSSL speaks before it listens, then says ACCEPT.
-            while !std.text.from_utf8_lossy(said.view_of()).contains("ACCEPT") {
-                let more: Option<u64> = try child.read_stdout_within(mut said, 10 * SECOND)
-                if (more ?? 0) == 0 { break }
-            }
-            let text = provide {
-                Live(.Some(pin.clone())), std.sys.TlsRoots.Empty, http.LiteralLookup, http.ClientFetch(LOCAL),
-            } { page("https://127.0.0.1:$port/") }
-            let _ = child.close()?
-            expect(text.contains(if version == "-tls1_2" { "TLSv1.2" } else { "TLSv1.3" }), text)
+        with_keys(temp.path(), CA_KEY, SERVER_KEY)?
+        let pin = pin_of(material(settings(temp.path(), ""))?.chain)?
+        provide { Live(.Some(pin.clone())), std.sys.TlsRoots.Empty, http.LiteralLookup, http.ClientFetch(LOCAL) } {
+            let now = from_openssl(temp.path(), "-tls1_3")?
+            expect(now.contains("TLSv1.3"), now)
+            let old = from_openssl(temp.path(), "-tls1_2")?
+            expect(old.contains("Alert") || old.contains("VersionDowngrade"), old)
         }
     }
 }

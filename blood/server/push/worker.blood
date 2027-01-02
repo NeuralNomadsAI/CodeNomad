@@ -74,7 +74,7 @@ pub fn watch(app: cn.server.App) needs { cn.server.Machine } {
         let messages = app.push.announced.with({ mut all => std.mem.replace(mut all, []) })
         if due.is_empty() && messages.is_empty() { continue }
         provide { PublicLookup } {
-            provide { AwsLc, Registry(app), Daemon(app), http.Client.Live } {
+            provide { OwnCrypto, Registry(app), Daemon(app), http.Client.Live } {
                 for pending in move due { attend(app, pending) }
                 for one in move messages {
                     provide { StillUnread(app, one.clone()) } {

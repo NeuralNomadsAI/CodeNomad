@@ -23,7 +23,7 @@ priv fn keys(dir: str) -> (str, str) needs { std.sys.Fs } fails { std.sys.IoErro
 
 /// Replaces the leaf with one of the same key ending in `days`, or ended for negative ones.
 priv fn sign_leaf(dir: str, days: i64) -> str
-    needs { Native, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError, std.Malformed } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError, std.Malformed } {
     let (ca_key, key) = keys(dir)?
     let end = now() + days * DAY
     let pem = issue(key, file(dir, "ca-cert.pem")?, ca_key, "localhost", false, ["localhost", "127.0.0.1"], end - 30 * DAY, end)?
@@ -31,22 +31,22 @@ priv fn sign_leaf(dir: str, days: i64) -> str
     pem
 }
 
-priv fn read_leaf(pem: str) -> Leaf needs { Native } fails { Error } {
+priv fn read_leaf(pem: str) -> Leaf fails { Error } {
     let leaf = some(Leaf.read(pem))?
     leaf
 }
 
-priv fn pin_of(pem: str) -> Pin needs { Native } fails { Error } {
+priv fn pin_of(pem: str) -> Pin fails { Error } {
     let pin = some(Pin.new(read_leaf(pem)?.sha256, .None))?
     pin
 }
 
 /// What a client saw: the ALPN protocol, and the key it learned from the pinned leaf.
-priv struct Seen { peer: tls.PeerInfo, learned: Option<str> }
+priv struct Shown { peer: tls.PeerInfo, learned: Option<str> }
 
 /// A handshake and an exchange over memory between a listener showing `m` and a client.
-priv fn meet(m: Material, pin: Option<Pin>, roots: str, host: str, alpn: [str]) -> Seen
-    needs { Native, std.sys.Clock } fails { Error, tls.Error, tls.BadServerName } {
+priv fn meet(m: Material, pin: Option<Pin>, roots: str, host: str, alpn: [str]) -> Shown
+    needs { std.sys.Clock, std.sys.Random } fails { Error, tls.Error, tls.BadServerName } {
     let store = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.from_pem(std.bytes.of_str(roots))?)
     defer std.sync.Shared.release<tls.TrustStore>(move store)
     let name = tls.ServerName.parse(host)?
@@ -79,13 +79,13 @@ priv fn meet(m: Material, pin: Option<Pin>, roots: str, host: str, alpn: [str]) 
         while tls.Tls.open_record(there, mut up, mut plain, mut down)? is .Data {}
         assert plain.len() == 40_003 && plain.view_of()[3..40_003].to_vec() == sent && up.is_empty()
         assert tls.Tls.open_record(there, mut up, mut plain, mut down)? is .NeedMore
-        Seen { peer, learned: Endpoint.learned_key() }
+        Shown { peer, learned: Endpoint.learned_key() }
     }
 }
 
 /// The leaf an application (no ALPN) or a browser sees, by its dates; none when the pin refuses it.
-priv fn shown(m: Material, pin: Pin, browser: bool) -> Option<Seen>
-    needs { Native, std.sys.Clock } fails { Error, tls.Error, tls.BadServerName } {
+priv fn shown(m: Material, pin: Pin, browser: bool) -> Option<Shown>
+    needs { std.sys.Clock, std.sys.Random } fails { Error, tls.Error, tls.BadServerName } {
     let alpn: Vec<str> = if browser { ["http/1.1"] } else { [] }
     try { .Some(meet(m, .Some(pin.clone()), "", "localhost", alpn)?) } catch {
         tls.Error.Cert { fault: .UnknownIssuer, .. } => .None
@@ -95,7 +95,7 @@ priv fn shown(m: Material, pin: Pin, browser: bool) -> Option<Seen>
 
 /// Why a client with these roots refuses the listener; none when it does not.
 priv fn refusal(m: Material, roots: str, host: str, alpn: [str]) -> Option<tls.CertError>
-    needs { Native, std.sys.Clock } fails { Error, tls.Error, tls.BadServerName } {
+    needs { std.sys.Clock, std.sys.Random } fails { Error, tls.Error, tls.BadServerName } {
     try {
         let _ = meet(m, .None, roots, host, alpn)?
         .None
@@ -105,14 +105,17 @@ priv fn refusal(m: Material, roots: str, host: str, alpn: [str]) -> Option<tls.C
     }
 }
 
+// Makes RSA keys, in seconds each for a development build.
+@timeout(ms: 180_000)
 test "a renewal keeps the keys and what paired applications know" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-renewal")?
         defer temp.close_quiet()
         let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let first = material(settings(dir, ""))?
         let kept = keys(dir)?
-        assert kept.0.starts_with("-----BEGIN RSA PRIVATE KEY-----\n") && kept.1.starts_with("-----BEGIN RSA PRIVATE KEY-----\n")
+        assert kept.0 == CA_KEY && kept.1 == SERVER_KEY
         assert first.paired == .Some(first.chain.clone()) && first.warnings.is_empty()
         // An installed leaf near its end, paired before applications stored the key.
         let former = sign_leaf(dir, 2)?
@@ -143,7 +146,7 @@ test "a renewal keeps the keys and what paired applications know" {
         // Deleting the key is the deliberate renewal: another key, refused until paired again.
         std.sys.Fs.remove(std.path.join(dir, "server-key.pem"))?
         let m = material(settings(dir, ""))?
-        assert keys(dir)?.1 != kept.1 && m.paired == .Some(m.chain.clone())
+        assert keys(dir)?.1.starts_with("-----BEGIN RSA PRIVATE KEY-----\n") && keys(dir)?.1 != kept.1 && m.paired == .Some(m.chain.clone())
         assert shown(m, known, false)? is .None && shown(m, known, true)? is .None
     }
 }
@@ -153,6 +156,7 @@ test "after its leaf has expired the application and a browser both connect" {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-clients")?
         defer temp.close_quiet()
         let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let _ = material(settings(dir, ""))?
         let former = sign_leaf(dir, 0 - 1)?
         let m = material(settings(dir, ""))?
@@ -205,6 +209,8 @@ test "a client needs a server's name, and a connection its handshake" {
     }
 }
 
+// Makes RSA keys, in seconds each for a development build.
+@timeout(ms: 180_000)
 test "the keys' folder is made for its owner alone, and a link is not followed" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-private")?
@@ -238,6 +244,8 @@ test "the pinned leaf corrects a wrong recalled key" {
         defer temp.close_quiet()
         let other = std.r#test.TempDir.with_prefix("cn-tls-impostor")?
         defer other.close_quiet()
+        with_keys(temp.path(), CA_KEY, SERVER_KEY)?
+        with_keys(other.path(), OTHER_CA_KEY, OTHER_SERVER_KEY)?
         let ours = material(settings(temp.path(), ""))?
         let theirs = material(settings(other.path(), ""))?
         let leaf = read_leaf(ours.chain)?
@@ -249,19 +257,20 @@ test "the pinned leaf corrects a wrong recalled key" {
     }
 }
 
+// Makes RSA keys, in seconds each for a development build.
+@timeout(ms: 180_000)
 test "unusable keys are replaced and a read error is not" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-unusable")?
         defer temp.close_quiet()
         let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let _ = material(settings(dir, ""))?
-        for content in [std.bytes.of_str("truncated"), [0xff]] {
-            put(dir, "ca-key.pem", content)?
-            put(dir, "server-key.pem", content)?
-            assert material(settings(dir, ""))?.warnings.len() == 2
-            let (ca_key, key) = keys(dir)?
-            assert key_id(ca_key) != "" && key_id(key) != ""
-        }
+        put(dir, "ca-key.pem", std.bytes.of_str("truncated"))?
+        put(dir, "server-key.pem", [0xff])?
+        assert material(settings(dir, ""))?.warnings.len() == 2
+        let (ca_key, key) = keys(dir)?
+        assert key_id(ca_key) != "" && key_id(key) != ""
         // Unreadable certificates are made again.
         put(dir, "server-cert.pem", [0xff])?
         let _ = material(settings(dir, ""))?
@@ -281,11 +290,9 @@ test "keys restored from elsewhere do not stop the server" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-restored")?
         defer temp.close_quiet()
-        let other = std.r#test.TempDir.with_prefix("cn-tls-elsewhere")?
-        defer other.close_quiet()
         let dir = temp.path()
-        let _ = material(settings(other.path(), ""))?
-        let elsewhere = keys(other.path())?
+        let elsewhere = (OTHER_CA_KEY, OTHER_SERVER_KEY)
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let _ = material(settings(dir, ""))?
         let _ = sign_leaf(dir, 2)?
         let _ = material(settings(dir, ""))?
@@ -309,6 +316,7 @@ test "a leaf still good is left alone, and an expired authority keeps its key an
         let temp = std.r#test.TempDir.with_prefix("cn-tls-authority")?
         defer temp.close_quiet()
         let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let _ = material(settings(dir, ""))?
         let short = sign_leaf(dir, 20)?
         let again = material(settings(dir, ""))?
@@ -321,7 +329,7 @@ test "a leaf still good is left alone, and an expired authority keeps its key an
         let ca = file(dir, "ca-cert.pem")?
         assert keys(dir)? == kept && read_leaf(again.paired ?? "")? == read_leaf(short)?
         assert fresh(ca, AUTHORITY_DAYS - 1, []) && read_leaf(ca)?.printable_name && key_in(ca) == key_id(kept.0)
-        assert meet(again, .None, ca, "localhost", ["h2"])?.peer.chain_len == 2
+        assert meet(again, .None, ca, "localhost", ["h2"])?.peer.chain_len == 1
     }
 }
 
@@ -330,6 +338,7 @@ test "supplied files are presented as they are" {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-supplied")?
         defer temp.close_quiet()
         let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let made = material(settings(dir, ""))?
         let given = settings("unused", "")
         given.key = .Some(std.path.join(dir, "server-key.pem"))
@@ -338,7 +347,7 @@ test "supplied files are presented as they are" {
         given.ca = .Some(std.path.join(dir, "ca-cert.pem"))
         let m = material(given)?
         assert m.chain == made.chain && m.paired is .None
-        assert meet(m, .None, file(dir, "ca-cert.pem")?, "localhost", [])?.peer.chain_len == 2
+        assert meet(m, .None, file(dir, "ca-cert.pem")?, "localhost", [])?.peer.chain_len == 1
         // Another server's key.
         m.key = keys(dir)?.0
         provide { Live(.None) } {

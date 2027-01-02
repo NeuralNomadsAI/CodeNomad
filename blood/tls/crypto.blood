@@ -1,189 +1,106 @@
 /// Digests, random numbers, password and message keys. `README.md` shows how to use them.
 namespace cn.tls
 
-pub fn sha256(data: [u8]) -> Vec<u8> needs { Native } {
-    let out = Vec.filled<u8>(32, 0)
-    let _ = Native.sha256(data, mut out)
+pub fn sha256(data: [u8]) -> Vec<u8> { std.crypto.sha256(data)[..].to_vec() }
+
+pub fn sha256_hex(data: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(data)) }
+
+pub fn hmac_sha256(key: [u8], data: [u8]) -> Vec<u8> { std.crypto.hmac_sha256(key, data)[..].to_vec() }
+
+/// Bytes nobody can guess, from the system: keys, tokens, salts. Stops the program when it gives none.
+pub fn random(len: u64) -> Vec<u8> needs { std.sys.Random } {
+    let out = std.sys.Random.bytes(len) ?? []
+    assert out.len() == len // secure random source unavailable
     out
 }
 
-pub fn sha256_hex(data: [u8]) -> str needs { Native } { std.enc.hex_str(sha256(data)) }
-
-pub fn hmac_sha256(key: [u8], data: [u8]) -> Vec<u8> needs { Native } {
-    let out = Vec.filled<u8>(32, 0)
-    let wrote: u32 = 0
-    let done = Native.hmac(Native.sha256_kind(), key, data, mut out, mut wrote)
-    assert done != 0 && wrote == 32 // HMAC failed
-    out
-}
-
-/// Bytes nobody can guess: keys, tokens, salts. Stops the program when the system gives none.
-pub fn random(len: u64) -> Vec<u8> needs { Native } {
-    let out = Vec.filled<u8>(len, 0)
-    let done = Native.rand(mut out)
-    assert done == 1 // secure random source unavailable
+priv fn random32() -> [u8; 32] needs { std.sys.Random } {
+    let out: [u8; 32] = [0; 32]
+    let drawn = random(32)
+    for i in 0..32u64 { out[i] = drawn[i] }
     out
 }
 
 /// Compares secrets in a time that says nothing about where they differ.
-pub fn equal(a: [u8], b: [u8]) -> bool needs { Native } { a.len() == b.len() && Native.same(a, b, a.len()) == 0 }
+pub fn equal(a: [u8], b: [u8]) -> bool { std.crypto.ct_eq(a, b) }
 
 /// scrypt under Node's rule, `128 * n * r <= maxmem`, and at most 256 MiB, with a key of 10 to 64 bytes
 /// as Rust's `scrypt`; none for other parameters, which a file may hold. `p` is free there, up to
-/// 128 GiB of `128 * r * p`; here AWS-LC refuses more than 1 GiB in all.
-pub fn scrypt(password: str, salt: [u8], n: u64, r: u32, p: u32, maxmem: u64, len: u64) -> Option<Vec<u8>> needs { Native } {
+/// 128 GiB of `128 * r * p`; here the whole may take 1 GiB.
+pub fn scrypt(password: str, salt: [u8], n: u64, r: u32, p: u32, maxmem: u64, len: u64) -> Option<Vec<u8>> {
     let limit = std.num.min(maxmem, 256 << 20)
     let block = 128 * r.to_u64()
     if n < 2 || n & (n - 1) != 0 || block == 0 || p == 0 || n > limit / block || len < 10 || len > 64 { return .None }
-    defer Native.err_clear()
-    let out = Vec.filled<u8>(len, 0)
-    if Native.scrypt(password, salt, n, r.to_u64(), p.to_u64(), 1 << 30, mut out) == 1 { .Some(out) } else { .None }
+    let log_n: u8 = 0
+    while 1u64 << log_n.to_u64() < n { log_n += 1 }
+    let .Ok(costs) = try std.crypto.ScryptParams.new(log_n, r, p, 1 << 30) else { return .None }
+    let .Ok(out) = try std.crypto.scrypt(std.bytes.of_str(password), salt, costs, len) else { return .None }
+    .Some(out)
 }
 
 /// HKDF extract then expand; `len` is at most 8160.
-pub fn hkdf_sha256(secret: [u8], salt: [u8], info: [u8], len: u64) -> Vec<u8> needs { Native } {
-    let out = Vec.filled<u8>(len, 0)
-    let done = Native.hkdf(mut out, Native.sha256_kind(), secret, salt, info)
-    assert done == 1 // HKDF length out of range
+pub fn hkdf_sha256(secret: [u8], salt: [u8], info: [u8], len: u64) -> Vec<u8> {
+    let out = std.crypto.hkdf_sha256_expand(std.crypto.hkdf_sha256_extract(salt, secret), info, len) ?? []
+    assert out.len() == len // HKDF length out of range
     out
 }
 
 /// `text` encrypted, then its 16-byte tag. A nonce serves once per key.
-pub fn aes128gcm_seal(key: [u8], nonce: [u8], text: [u8]) -> Vec<u8> needs { Native } {
+pub fn aes128gcm_seal(key: [u8], nonce: [u8], text: [u8]) -> Vec<u8> {
     assert key.len() == 16 && nonce.len() == 12 // AES-128-GCM takes a 16-byte key and a 12-byte nonce
-    let out = Vec.filled<u8>(text.len() + 16, 0)
-    let wrote: u64 = 0
-    let done: i32 = 0
-    if Native.aead_new(Native.aes_128_gcm(), key, 16) is .Some(ctx) {
-        done = Native.aead_seal(ctx, mut out, mut wrote, text.len() + 16, nonce, text, [])
-        Native.aead_free(ctx)
-    }
-    assert done == 1 && wrote == out.len()
-    out
+    let out = std.bytes.Bytes.new()
+    let done = try std.crypto.aes_gcm_seal(key, nonce, [], text, mut out)
+    assert done is .Ok(_)
+    out.into_vec()
 }
 
-pub fn ed25519_verify(key: [u8], message: [u8], signature: [u8]) -> bool needs { Native } {
-    defer Native.err_clear()
-    key.len() == 32 && signature.len() == 64 && Native.ed25519_verify(message, signature, key) == 1
+pub fn ed25519_verify(key: [u8], message: [u8], signature: [u8]) -> bool {
+    if key.len() != 32 { return false }
+    let point: [u8; 32] = [0; 32]
+    for i in 0..32u64 { point[i] = key[i] }
+    std.crypto.ed25519_verify_bytes(point, message, signature) is .Valid
 }
 
 /// A P-256 private key as PKCS#8, the form it is stored in.
 pub struct P256 { pub der: Vec<u8>, pub point: Vec<u8> }
 
-/// The key of `der`, for the caller to free; none for another kind, or when something follows it.
-priv fn p256_in(der: [u8]) -> Option<Ec> needs { Native } {
-    let cbs = Cbs { data: 0, len: 0 }
-    Native.cbs_init(mut cbs, der)
-    let .Some(key) = Native.key_parse(mut cbs) else { return .None }
-    defer Native.key_free(key)
-    if cbs.len != 0 { return .None }
-    let .Some(ec) = Native.key_ec(key) else { return .None }
-    if Native.ec_group(ec) is .Some(group) && Native.group_curve(group) == NID_P256 { return .Some(ec) }
-    Native.ec_free(ec)
-    .None
-}
-
-priv fn p256_made() -> Option<Vec<u8>> needs { Native } {
-    let .Some(ec) = Native.ec_new(NID_P256) else { return .None }
-    defer Native.ec_free(ec)
-    let .Some(key) = Native.key_new() else { return .None }
-    defer Native.key_free(key)
-    let .Some(out) = Native.bio_new(Native.bio_memory()) else { return .None }
-    defer { let _ = Native.bio_free(out) }
-    if Native.ec_generate(ec) != 1 || Native.key_set_ec(key, ec) != 1 || Native.key_pkcs8(out, key) != 1 { return .None }
-    written(out, 256)
-}
-
-/// The uncompressed point, 65 bytes.
-priv fn p256_public(der: [u8]) -> Option<Vec<u8>> needs { Native } {
-    defer Native.err_clear()
-    let .Some(ec) = p256_in(der) else { return .None }
-    defer Native.ec_free(ec)
-    let .Some(group) = Native.ec_group(ec) else { return .None }
-    let .Some(point) = Native.ec_public(ec) else { return .None }
-    let out = Vec.filled<u8>(65, 0)
-    if Native.point_out(group, point, UNCOMPRESSED, mut out, 0) == 65 { .Some(out) } else { .None }
-}
-
-/// The point of `data`, for the caller to free; none off the curve. Uncompressed only, as `ring`: AWS-LC
-/// also reads the hybrid form, which has the same length.
-priv fn p256_point(ec: Ec, data: [u8]) -> Option<Point> needs { Native } {
-    if data.len() != 65 || data[0] != 4 { return .None }
-    let .Some(group) = Native.ec_group(ec) else { return .None }
-    let .Some(point) = Native.point_new(group) else { return .None }
-    if Native.point_in(group, point, data, 0) == 1 { return .Some(point) }
-    Native.point_free(point)
-    .None
-}
-
-pub fn P256.new() -> P256 needs { Native } {
-    let made = p256_made()
-    Native.err_clear()
-    let der = made ?? []
-    let point = p256_public(der) ?? []
-    assert point.len() == 65 // no P-256 key made
-    P256 { der, point }
+pub fn P256.new() -> P256 needs { std.sys.Random } {
+    loop {
+        // Refused once in 2^32.
+        let .Ok(key) = try tls.P256Key.from_bytes(random32()) else { continue }
+        defer key.wipe()
+        let der = key.pkcs8() ?? []
+        assert !der.is_empty()
+        return P256 { der, point: key.public()[..].to_vec() }
+    }
 }
 
 /// `point` is the public key, uncompressed: 65 bytes. None when `der` is another kind of key.
-pub fn P256.from_der(der: [u8]) -> Option<P256> needs { Native } {
-    let .Some(point) = p256_public(der) else { return .None }
-    .Some(P256 { der: der.to_vec(), point })
-}
-
-priv fn p256_sign(der: [u8], message: [u8]) -> Option<Vec<u8>> needs { Native } {
-    defer Native.err_clear()
-    let .Some(ec) = p256_in(der) else { return .None }
-    defer Native.ec_free(ec)
-    let .Some(sig) = Native.ecdsa_sign(sha256(message), ec) else { return .None }
-    defer Native.sig_free(sig)
-    let .Some(r) = Native.sig_r(sig) else { return .None }
-    let .Some(s) = Native.sig_s(sig) else { return .None }
-    let out = Vec.filled<u8>(64, 0)
-    if Native.big_out(mut out.slice_mut(0, 32), r) == 1 && Native.big_out(mut out.slice_mut(32, 64), s) == 1 { .Some(out) } else { .None }
+pub fn P256.from_der(der: [u8]) -> Option<P256> {
+    let .Ok(key) = try tls.P256Key.from_pkcs8(der) else { return .None }
+    defer key.wipe()
+    .Some(P256 { der: der.to_vec(), point: key.public()[..].to_vec() })
 }
 
 /// ES256: r then s, 64 bytes.
-pub fn P256.sign(k: P256, message: [u8]) -> Vec<u8> needs { Native } {
-    let out = p256_sign(k.der, message) ?? []
-    assert out.len() == 64 // P-256 signature failed
-    out
+pub fn P256.sign(k: P256, message: [u8]) -> Vec<u8> {
+    let made = try tls.P256Key.from_pkcs8(k.der)
+    let .Ok(key) = move made else { assert false; return [] }
+    defer key.wipe()
+    key.sign(message)[..].to_vec()
 }
 
 /// The ECDH secret shared with the holder of `point`; none for a point that is not on the curve.
-pub fn P256.shared(k: P256, point: [u8]) -> Option<Vec<u8>> needs { Native } {
-    defer Native.err_clear()
-    let .Some(ec) = p256_in(k.der) else { return .None }
-    defer Native.ec_free(ec)
-    let .Some(theirs) = p256_point(ec, point) else { return .None }
-    defer Native.point_free(theirs)
-    let out = Vec.filled<u8>(32, 0)
-    if Native.ecdh(mut out, theirs, ec, 0) == 32 { .Some(out) } else { .None }
+pub fn P256.shared(k: P256, point: [u8]) -> Option<Vec<u8>> {
+    let .Ok(key) = try tls.P256Key.from_pkcs8(k.der) else { return .None }
+    defer key.wipe()
+    let .Ok(secret) = try key.shared(point) else { return .None }
+    let out = secret.expose()[..].to_vec()
+    secret.wipe()
+    .Some(out)
 }
 
-/// The signature whose two halves are `data`, for the caller to free.
-priv fn sig_in(data: [u8]) -> Option<Sig> needs { Native } {
-    let .Some(sig) = Native.sig_new() else { return .None }
-    let r = Native.big_in(data[0..32], 0)
-    let s = Native.big_in(data[32..64], 0)
-    if r is .Some(a) && s is .Some(b) && Native.sig_set(sig, a, b) == 1 { return .Some(sig) }
-    Native.big_free(r)
-    Native.big_free(s)
-    Native.sig_free(sig)
-    .None
-}
-
-pub fn p256_verify(point: [u8], message: [u8], signature: [u8]) -> bool needs { Native } {
-    if signature.len() != 64 { return false }
-    defer Native.err_clear()
-    let .Some(ec) = Native.ec_new(NID_P256) else { return false }
-    defer Native.ec_free(ec)
-    let .Some(theirs) = p256_point(ec, point) else { return false }
-    defer Native.point_free(theirs)
-    let .Some(sig) = sig_in(signature) else { return false }
-    defer Native.sig_free(sig)
-    Native.ec_set_public(ec, theirs) == 1 && Native.ecdsa_verify(sha256(message), sig, ec) == 1
-}
+pub fn p256_verify(point: [u8], message: [u8], signature: [u8]) -> bool { tls.es256_verify(point, message, signature) }
 
 /// Mozilla's roots as PEM.
 pub fn mozilla_roots() -> Vec<u8> { std.bytes.of_str(MOZILLA_ROOTS) }

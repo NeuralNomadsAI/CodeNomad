@@ -3,7 +3,7 @@ namespace cn.server.remote_control
 
 const WATCH_MS: u64 = 100
 
-pub layer AwsTermination: Termination needs { cn.tls.Endpoint } {
+pub layer OwnTermination: Termination needs { cn.tls.Endpoint } {
     fn server(private_key: str, chain: str) -> tls.Server fails { TunnelError } {
         try {
             cn.tls.Endpoint.serve(cn.tls.Material { key: private_key.clone(), chain: chain.clone(), paired: .None, warnings: [] })?
@@ -21,7 +21,7 @@ pub fn connect_url(api: str, id: str) -> str {
 pub fn run_tunnels(app: cn.server.App) needs { cn.server.Machine } {
     let api = app.launch.remote_control_api.clone()
     let base = if api.is_empty() { DEFAULT_API.clone() } else { api_base(api) ?? "" }
-    provide { HttpRelay(base), AwsRequests, AwsTermination, NativeProcesses } { run_jobs(app, base) }
+    provide { HttpRelay(base), OwnRequests, OwnTermination, NativeProcesses } { run_jobs(app, base) }
 }
 
 pub fn run_jobs(app: cn.server.App, api: str)

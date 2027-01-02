@@ -5,7 +5,7 @@ priv fn hex(s: str) -> Vec<u8> fails { std.Malformed } { std.enc.hex_decode_vec(
 priv fn ascii(s: str) -> Vec<u8> { std.bytes.of_str(s) }
 
 test "digests, HMAC and HKDF match their published vectors" {
-    provide { Native } {
+    provide { std.sys.Random.Live } {
         assert sha256_hex(ascii("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         assert sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         // RFC 4231, case 2.
@@ -25,24 +25,22 @@ test "digests, HMAC and HKDF match their published vectors" {
 }
 
 test "scrypt reads the reference's records and bounds its parameters" {
-    provide { Native } {
-        // Node's `hashPasswordSync("correct horse", Buffer.alloc(16, 7))`.
-        let salt = Vec.filled<u8>(16, 7)
-        let node = std.enc.base64_decode_vec(
-            ascii("5TRHB2ApnfGdNDl3bNPaEguAozb+v0jyBBXcGVyselY7jfrf29WRCzvD5ZjsxkhZIzn8Zw7uCBKGN3SSwYSMxQ=="), .Standard,
-        )?
-        assert scrypt("correct horse", salt, 16384, 8, 1, 32 << 20, 64) is .Some(hash) && hash == node
-        assert scrypt("correct horse ", salt, 16384, 8, 1, 32 << 20, 64) is .Some(other) && other != node
-        let refused: Vec<(u64, u64, u64)> = [(16384, 1024, 64), (1000, 32 << 20, 64), (1048576, 4 << 30, 64), (0, 32 << 20, 64),
-            (16384, 32 << 20, 9), (16384, 32 << 20, 65)]
-        for (n, maxmem, len) in refused {
-            assert scrypt("correct horse", salt, n, 8, 1, maxmem, len) is .None
-        }
+    // Node's `hashPasswordSync("correct horse", Buffer.alloc(16, 7))`.
+    let salt = Vec.filled<u8>(16, 7)
+    let node = std.enc.base64_decode_vec(
+        ascii("5TRHB2ApnfGdNDl3bNPaEguAozb+v0jyBBXcGVyselY7jfrf29WRCzvD5ZjsxkhZIzn8Zw7uCBKGN3SSwYSMxQ=="), .Standard,
+    )?
+    assert scrypt("correct horse", salt, 16384, 8, 1, 32 << 20, 64) is .Some(hash) && hash == node
+    assert scrypt("correct horse ", salt, 16384, 8, 1, 32 << 20, 64) is .Some(other) && other != node
+    let refused: Vec<(u64, u64, u64)> = [(16384, 1024, 64), (1000, 32 << 20, 64), (1048576, 4 << 30, 64), (0, 32 << 20, 64),
+        (16384, 32 << 20, 9), (16384, 32 << 20, 65)]
+    for (n, maxmem, len) in refused {
+        assert scrypt("correct horse", salt, n, 8, 1, maxmem, len) is .None
     }
 }
 
 test "signatures verify, and an altered message does not" {
-    provide { Native } {
+    provide { std.sys.Random.Live } {
         // RFC 8032, test 2.
         let key = hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")?
         let signature = hex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")?
@@ -59,7 +57,7 @@ test "signatures verify, and an altered message does not" {
 }
 
 test "both sides of a P-256 exchange find the same secret, and a point off the curve or in another form gives none" {
-    provide { Native } {
+    provide { std.sys.Random.Live } {
         let a = P256.new()
         let b = P256.new()
         assert a.shared(b.point) is .Some(one) && b.shared(a.point) is .Some(two) && one == two
@@ -72,7 +70,7 @@ test "both sides of a P-256 exchange find the same secret, and a point off the c
 }
 
 test "Mozilla's roots are read, but for the only P-521 one" {
-    provide { Native, Mozilla } {
+    provide { Mozilla } {
         let store = tls.TrustStore.system()?
         assert store.len() == 112 && store.skipped() == 1
     }

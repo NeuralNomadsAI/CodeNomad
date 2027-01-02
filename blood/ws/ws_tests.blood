@@ -161,7 +161,7 @@ priv fn talk(inbox: std.sync.Channel<Wire>, body: [u8]) -> str needs { Io } {
 
 // ---- Against Bun and Node
 
-priv fn made(dir: str) -> cn.tls.Material needs { cn.tls.Native, std.sys.Fs, std.sys.Clock } fails { cn.tls.Error } {
+priv fn made(dir: str) -> cn.tls.Material needs { cn.tls.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { cn.tls.Error } {
     cn.tls.material(cn.tls.Settings { dir: dir.clone(), ip: "127.0.0.1", name: "localhost" })?
 }
 

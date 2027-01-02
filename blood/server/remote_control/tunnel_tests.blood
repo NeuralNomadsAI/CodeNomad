@@ -171,7 +171,7 @@ const RUST_REGISTRY: str = r#"{
 
 test "a public request crosses the tunnel admitted as a remote one, and Stop closes it" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
-        provide { AwsTermination, AwsRequests, NativeProcesses } {
+        provide { OwnTermination, OwnRequests, NativeProcesses } {
             let dir = std.r#test.TempDir.new()?
             let root = dir.path().clone()
             defer std.r#test.TempDir.close(move dir)?
@@ -238,7 +238,7 @@ test "a public request crosses the tunnel admitted as a remote one, and Stop clo
 }
 test "a certificate request is signed by the key it names" {
     provide { std.sys.Host, cn.tls.Native } {
-        provide { AwsRequests } {
+        provide { OwnRequests } {
             let made = CertificateRequests.generate("demo.test")?
             assert made.private_key.starts_with("-----BEGIN PRIVATE KEY-----\n")
             let body = made.csr.replace("-----BEGIN CERTIFICATE REQUEST-----", "")

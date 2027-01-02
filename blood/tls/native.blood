@@ -1,0 +1,10 @@
+/// The system functions that keep a folder to its owner, which `std.sys.Fs` lacks. `material` needs them.
+namespace cn.tls
+
+pub shareable extern service Native {
+    @target(os: "windows") priv fn file_kind(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    @target(os: "windows") priv fn rights_in(@ptr text: [u16], revision: u32, mut rights: u64, size: u64) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+    @target(os: "windows") priv fn set_rights(@ptr path: [u16], what: u32, rights: u64) -> i32 = "SetFileSecurityW"
+    @target(os: "windows") priv fn local_free(memory: u64) -> u64 = "LocalFree"
+    @target(os: "linux", os: "macos") priv fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
+}

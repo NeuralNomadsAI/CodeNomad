@@ -13,6 +13,7 @@ test "a handshake cut short is never a connection, and a damaged one ends it" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-cut")?
         defer temp.close_quiet()
+        with_keys(temp.path(), CA_KEY, SERVER_KEY)?
         let made = material(settings(temp.path(), ""))?
         let store = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.new())
         defer std.sync.Shared.release<tls.TrustStore>(move store)
@@ -75,6 +76,7 @@ test "a certificate not valid yet, or for another address, is refused" {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-early")?
         defer temp.close_quiet()
         let dir = temp.path()
+        with_keys(dir, CA_KEY, SERVER_KEY)?
         let m = material(settings(dir, ""))?
         let ca = file(dir, "ca-cert.pem")?
         assert refusal(m, ca, "127.0.0.2", ["h2"])? is .Some(.NameMismatch)

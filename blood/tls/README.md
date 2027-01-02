@@ -1,16 +1,16 @@
 # cn.tls
 
-TLS, certificates and cryptography on AWS-LC. Blood's own TLS is unaudited and is not used.
+TLS, certificates and cryptography on Blood's own `tls` (our fork, `FORK.md`) and `std.crypto`, which nobody has audited. `tools/awslc-compare` in the fork compares them with AWS-LC.
 
 ```blood
 Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
 ```
 
-The program's root, or a test, provides `cn.tls.Native`; functions say `needs { cn.tls.Native }`.
+The program's root, or a test, provides `cn.tls.Native` for `material`, which makes its folder private. What draws a key or a token needs `std.sys.Random`.
 
 ## HTTPS
 
-`Live` is a `tls.Tls` for the `http` package, in TLS 1.2 and 1.3.
+`Live` is a `tls.Tls` for the `http` package, in TLS 1.3 only.
 
 ```blood
 // Requests to the internet: Mozilla's roots, not the machine's. `std.sys.Host` and `http.Client.Host`
@@ -59,8 +59,6 @@ bound.run_tls(server)?
 
 ## Sources
 
-- `package.blood` pins the AWS-LC 5.19.0 archives of `tls.awslc`, by the same hashes. `awslc.blood`
-  declares what is called in them: read its head before adding a call.
 - `roots.blood` is Mozilla's list as published by curl. To update it: download
   `https://curl.se/ca/cacert.pem`, check it against `cacert.pem.sha256`, run `roots.ps1`.
 - The HTTPS tests need `openssl` and `curl`; on Windows, those of Git.

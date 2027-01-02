@@ -1,4 +1,4 @@
-/// `Crypto` on AWS-LC (`cn.tls`).
+/// `Crypto` on `cn.tls`.
 namespace cn.server.push
 
 priv fn fixed32(bytes: Vec<u8>) -> [u8; 32] {
@@ -19,12 +19,12 @@ priv fn fixed65(bytes: Vec<u8>) -> [u8; 65] {
     out
 }
 
-priv fn key(pkcs8: [u8]) -> cn.tls.P256 needs { cn.tls.Native } fails { CryptoError } {
+priv fn key(pkcs8: [u8]) -> cn.tls.P256 fails { CryptoError } {
     let .Some(found) = cn.tls.P256.from_der(pkcs8) else { fail CryptoError { what: "not a P-256 key" } }
     found
 }
 
-pub layer AwsLc: Crypto needs { cn.tls.Native } {
+pub layer OwnCrypto: Crypto needs { std.sys.Random } {
     fn sha256(data: [u8]) -> [u8; 32] { fixed32(cn.tls.sha256(data)) }
     fn hmac_sha256(secret: [u8], data: [u8]) -> [u8; 32] { fixed32(cn.tls.hmac_sha256(secret, data)) }
     fn aes128gcm_seal(secret: [u8; 16], nonce: [u8; 12], plain: [u8]) -> Vec<u8> fails { CryptoError } {

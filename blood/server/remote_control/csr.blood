@@ -77,7 +77,7 @@ priv fn signed_request(move info: Vec<u8>, signature: [u8]) -> Vec<u8> {
     tlv(0x30, [info, algorithm, bits(pair.view_of())])
 }
 
-pub layer AwsRequests: CertificateRequests needs { cn.tls.Native } {
+pub layer OwnRequests: CertificateRequests needs { std.sys.Random } {
     fn generate(hostname: str) -> KeyAndCsr fails { RelayError } {
         let key = cn.tls.P256.new()
         let info = request_info(hostname, key.point.view_of())

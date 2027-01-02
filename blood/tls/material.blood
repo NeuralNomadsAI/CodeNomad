@@ -56,52 +56,44 @@ pub struct Leaf {
     printable_name: bool
 }
 
-pub fn Leaf.read(pem: str) -> Option<Leaf> needs { Native } {
-    defer Native.err_clear()
-    let .Some(cert) = first_cert(pem) else { return .None }
-    defer Native.cert_free(.Some(cert))
-    let .Some((id, key)) = ids_of(cert) else { return .None }
-    let not_before: i64 = 0
-    let not_after: i64 = 0
-    if Native.time_out(Native.cert_from(cert), mut not_before) != 1 || Native.time_out(Native.cert_to(cert), mut not_after) != 1 { return .None }
-    let serial = Native.number_out(Native.cert_serial(cert), 0)
-    defer Native.big_free(serial)
-    let subject = Native.cert_subject(cert)
-    let at = Native.name_find(subject, NID_COMMON_NAME, 0 - 1)
-    let entry: Option<NameEntry> = if at < 0 { .None } else { Native.name_entry(subject, at) }
+pub fn Leaf.read(pem: str) -> Option<Leaf> {
+    let .Some(der) = first_cert(pem) else { return .None }
+    let .Ok(info) = try tls.CertInfo.read(der) else { return .None }
     .Some(Leaf {
-        sha256: std.enc.hex_str(id),
-        key: std.enc.hex_str(key),
-        not_before,
-        not_after,
-        positive_serial: serial is .Some(n) && Native.big_negative(n) == 0 && Native.big_zero(n) == 0,
-        printable_name: entry is .Some(e) && Native.entry_text(e) is .Some(text) && Native.asn_kind(text) == PRINTABLE_STRING,
+        sha256: sha256_hex(der),
+        key: sha256_hex(info.spki),
+        not_before: info.not_before,
+        not_after: info.not_after,
+        positive_serial: info.positive_serial,
+        printable_name: info.printable_name,
     })
 }
 
+priv fn first_cert(pem: str) -> Option<Vec<u8>> {
+    let found = blocks(pem, "BEGIN CERTIFICATE")
+    if found.is_empty() { return .None }
+    let .Ok(chain) = try tls.cfg_chain_pem(std.bytes.of_str(found[0])) else { return .None }
+    .Some(chain[0].clone())
+}
+
 /// Whether the first certificate of `pem` is for `name`, itself and not through a wildcard.
-priv fn is_for(pem: str, name: str) -> bool needs { Native } {
-    defer Native.err_clear()
-    let .Some(text) = c_text(name) else { return false }
-    let .Some(cert) = first_cert(pem) else { return false }
-    defer Native.cert_free(.Some(cert))
-    let .Some(names) = Native.cert_alts(cert, NID_ALT_NAME, 0, 0) else { return false }
-    defer Native.alts_free(names)
-    let address = Native.ip_in(text)
-    defer Native.asn_free(address)
-    for i in 0..Native.stack_len(names) {
-        let .Some(alt) = Native.alt_at(names, i) else { continue }
-        let kind: i32 = 0
-        let .Some(value) = Native.alt_value(alt, mut kind) else { continue }
-        if kind == ALT_DNS && Native.asn_len(value).to_u64() == name.len() && Native.same_text(Native.asn_data(value), text, name.len()) == 0 { return true }
-        if kind == ALT_IP && address is .Some(ip) && Native.asn_same(value, ip) == 0 { return true }
+priv fn is_for(pem: str, name: str) -> bool {
+    let .Some(der) = first_cert(pem) else { return false }
+    let .Ok(info) = try tls.CertInfo.read(der) else { return false }
+    let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse_bytes(std.bytes.of_str(name))
+    for found in info.names {
+        match found {
+            .Dns(text) => if text == name { return true }
+            .Ip(ip) => if address is .Some(a) && a == ip { return true }
+            _ => ()
+        }
     }
     false
 }
 priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
 /// Whether `pem` is valid now and `days` from now, for each of `names`.
-pub fn fresh(pem: str, days: i64, names: [str]) -> bool needs { Native, std.sys.Clock } {
+pub fn fresh(pem: str, days: i64, names: [str]) -> bool needs { std.sys.Clock } {
     let .Some(leaf) = Leaf.read(pem) else { return false }
     let at = now()
     if leaf.not_before > at || leaf.not_after <= at + days * DAY || !leaf.positive_serial { return false }
@@ -109,139 +101,45 @@ pub fn fresh(pem: str, days: i64, names: [str]) -> bool needs { Native, std.sys.
     true
 }
 
-priv fn key_in(pem: str) -> str needs { Native } {
+priv fn key_in(pem: str) -> str {
     match Leaf.read(pem) { .Some(leaf) => leaf.key, .None => "" }
 }
 
 /// The SHA-256 of a private key's public half (SubjectPublicKeyInfo); empty when `pem` holds no key.
-priv fn key_id(pem: str) -> str needs { Native } {
-    defer Native.err_clear()
+priv fn key_id(pem: str) -> str {
     let .Some(key) = private_key(pem) else { return "" }
-    defer Native.key_free(key)
-    let der: u64 = 0
-    let len = Native.key_public(key, mut der)
-    match digest_of(len, der) { .Some(id) => std.enc.hex_str(id), .None => "" }
+    defer key.wipe()
+    sha256_hex(key.spki())
 }
 priv fn chain(leaf: str, authority: str) -> str { "${leaf.trim_end()}\n$authority" }
 
 /// RSA-2048 as `RSA PRIVATE KEY`, the only kind the reference's `node-forge` reads.
-priv fn rsa_made() -> Option<Vec<u8>> needs { Native } {
-    let .Some(rsa) = Native.rsa_new() else { return .None }
-    defer Native.rsa_free(rsa)
-    let .Some(e) = Native.big_new() else { return .None }
-    defer Native.big_free(.Some(e))
-    let .Some(out) = Native.bio_new(Native.bio_memory()) else { return .None }
-    defer { let _ = Native.bio_free(out) }
-    if Native.big_set(e, 65537) != 1 || Native.rsa_generate(rsa, 2048, e, 0) != 1 || Native.pem_of_rsa(out, rsa, 0, 0, 0, 0, 0) != 1 { return .None }
-    written(out, 4096)
-}
-
-priv fn new_key() -> str needs { Native } fails { Error } { pem_of(rsa_made())? }
-
-priv fn pem_of(made: Option<Vec<u8>>) -> str needs { Native } fails { Error } {
-    Native.err_clear()
-    let .Some(out) = made else { fail .Invalid("AWS-LC could not make a TLS key or certificate") }
-    std.text.from_utf8_lossy(out)
-}
-
-/// The values of a certificate's extensions in DER: always these, whatever the certificate.
-const AUTHORITY_USAGE: [u8; 4] = [0x03, 0x02, 0x01, 0x86] // digitalSignature, keyCertSign, cRLSign
-const SERVER_USAGE: [u8; 4] = [0x03, 0x02, 0x05, 0xa0] // digitalSignature, keyEncipherment
-const SERVER_AUTH: [u8; 12] = [0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01]
-const IS_AUTHORITY: [u8; 5] = [0x30, 0x03, 0x01, 0x01, 0xff]
-const IS_NO_AUTHORITY: [u8; 2] = [0x30, 0x00]
-
-priv fn add(cert: Cert, nid: i32, critical: bool, der: [u8]) -> bool needs { Native } {
-    let .Some(value) = Native.octets_new() else { return false }
-    defer Native.asn_free(.Some(value))
-    if Native.asn_set(value, der) != 1 { return false }
-    let .Some(extension) = Native.extension_new(0, nid, if critical { 1 } else { 0 }, value) else { return false }
-    defer Native.extension_free(extension)
-    Native.cert_add(cert, extension, 0 - 1) == 1
-}
-
-priv fn add_key_id(cert: Cert) -> bool needs { Native } {
-    let .Some(id) = key_id_of(cert) else { return false }
-    let der: Vec<u8> = [0x04, 20]
-    der.append_copy(id[0..20].to_vec())
-    add(cert, NID_KEY_ID, false, der)
-}
-
-priv fn add_names(cert: Cert, names: Vec<str>) -> bool needs { Native } {
-    let .Some(all) = Native.alts_new() else { return false }
-    defer Native.alts_free(all)
-    for name in names { if !name.is_empty() && !push_name(all, name) { return false } }
-    Native.cert_set_alts(cert, NID_ALT_NAME, all, 0, std.ffi.CULong.from_u64(0)) == 1
-}
-
-priv fn push_name(all: Stack, name: str) -> bool needs { Native } {
-    let .Some(text) = c_text(name) else { return false }
-    let .Some(entry) = Native.alt_new() else { return false }
-    let address = Native.ip_in(text)
-    let kind = if address is .Some(_) { ALT_IP } else { ALT_DNS }
-    if (if address is .Some(_) { address } else { dns_name(name) }) is .Some(value) {
-        Native.alt_set(entry, kind, value)
-        if Native.alt_push(all, entry) != 0 { return true }
-    }
-    Native.alt_free(entry)
-    false
-}
-
-priv fn dns_name(name: str) -> Option<Asn> needs { Native } {
-    for b in std.bytes.of_str(name) { if b >= 128 { return .None } }
-    let .Some(value) = Native.ascii_new() else { return .None }
-    if Native.asn_set(value, name) == 1 { return .Some(value) }
-    Native.asn_free(.Some(value))
-    .None
+priv fn new_key() -> str needs { std.sys.Random } {
+    let key = tls.RsaKey.make(random32())
+    defer key.wipe()
+    tls.pem_write("RSA PRIVATE KEY", key.pkcs1())
 }
 
 /// Signs a certificate for `key`: the authority itself when `issuer` is empty, as are then `issuer_key` and
 /// `names`, otherwise a server's.
 priv fn issue(key: str, issuer: str, issuer_key: str, cn: str, printable: bool, names: Vec<str>, from: i64, to: i64) -> str
-    needs { Native } fails { Error } {
-    pem_of(signed(key, issuer, issuer_key, cn, printable, names, from, to))?
-}
-
-priv fn signed(key: str, issuer: str, issuer_key: str, cn: str, printable: bool, names: Vec<str>, from: i64, to: i64) -> Option<Vec<u8>> needs { Native } {
-    let authority = issuer.is_empty()
-    let .Some(subject) = private_key(key) else { return .None }
-    defer Native.key_free(subject)
-    let .Some(by) = private_key(if authority { key } else { issuer_key }) else { return .None }
-    defer Native.key_free(by)
-    let parent: Option<Cert> = if authority { .None } else { first_cert(issuer) }
-    defer Native.cert_free(parent)
-    if !authority && parent is .None { return .None }
-    let .Some(cert) = Native.cert_new() else { return .None }
-    defer Native.cert_free(.Some(cert))
-    let .Some(name) = Native.name_new() else { return .None }
-    defer Native.name_free(name)
-    let number = random(16)
-    number[0] = number[0] & 0x7f
-    let .Some(serial) = Native.big_in(number, 0) else { return .None }
-    defer Native.big_free(.Some(serial))
-    let .Some(out) = Native.bio_new(Native.bio_memory()) else { return .None }
-    defer { let _ = Native.bio_free(out) }
-    let digest: Option<Digest> = if Native.key_kind(by) == NID_ED25519 { .None } else { .Some(Native.sha256_kind()) }
-    // Version 3 is written 2.
-    let done = Native.cert_set_version(cert, std.ffi.CLong.from_i64(2)) == 1
-        && Native.number_in(serial, Native.cert_serial(cert)) is .Some(_)
-        && Native.time_in(Native.cert_from_mut(cert), from) is .Some(_) && Native.time_in(Native.cert_to_mut(cert), to) is .Some(_)
-        && Native.name_add(name, NID_COMMON_NAME, if printable { PRINTABLE_STRING } else { UTF8_STRING }, cn, 0 - 1, 0) == 1
-        && Native.cert_set_subject(cert, name) == 1
-        && Native.cert_set_issuer(cert, if parent is .Some(p) { Native.cert_subject(p) } else { name }) == 1
-        && Native.cert_set_key(cert, subject) == 1
-        && (authority || add_names(cert, names))
-        && add(cert, NID_KEY_USAGE, true, if authority { AUTHORITY_USAGE } else { SERVER_USAGE })
-        && (authority || add(cert, NID_EXT_KEY_USAGE, false, SERVER_AUTH))
-        && add_key_id(cert)
-        && (if authority { add(cert, NID_CONSTRAINTS, true, IS_AUTHORITY) } else { add(cert, NID_CONSTRAINTS, true, IS_NO_AUTHORITY) })
-        && Native.cert_sign(cert, by, digest) > 0
-        && Native.pem_of_cert(out, cert) == 1
-    if done { written(out, 65536) } else { .None }
+    needs { std.sys.Random } fails { Error } {
+    let wrong = Error.Invalid("The TLS certificate cannot be made")
+    let parent = if issuer.is_empty() { [] } else { first_cert(issuer) ?? fail wrong }
+    let .Some(subject) = private_key(key) else { fail wrong }
+    defer subject.wipe()
+    let .Some(by) = private_key(if issuer.is_empty() { key } else { issuer_key }) else { fail wrong }
+    defer by.wipe()
+    let number = random32()
+    let serial: [u8; 16] = [0; 16]
+    for i in 0..16u64 { serial[i] = number[i] }
+    serial[0] = serial[0] & 0x7f
+    let spec = tls.CertSpec { common_name: cn.clone(), printable, names: names.clone(), not_before: from, not_after: to, serial }
+    tls.pem_write("CERTIFICATE", tls.cert_issue(spec, subject, parent, by, random32()) catch { _ => fail wrong })
 }
 /// `former`: some authorities of this folder spell their name as a `PrintableString`. A browser
 /// holding one matches the name byte for byte, so its successor spells it alike.
-priv fn authority(key: str, former: str) -> str needs { Native, std.sys.Clock } fails { Error } {
+priv fn authority(key: str, former: str) -> str needs { std.sys.Clock, std.sys.Random } fails { Error } {
     let printable = Leaf.read(former) is .Some(leaf) && leaf.printable_name
     issue(key, "", "", AUTHORITY_NAME, printable, [], now() - 60, now() + AUTHORITY_DAYS * DAY)?
 }
@@ -263,6 +161,13 @@ priv fn supplied(path: str) -> str needs { std.sys.Fs } fails { Error } {
     std.text.from_utf8(bytes) ?? fail .Invalid("$path is not a PEM text")
 }
 
+/// `s` as C reads a text. None when it is cut by a zero byte.
+priv fn c_text(s: [u8]) -> Option<Vec<u8>> {
+    if s.is_empty() || std.bytes.find_byte(s, 0, s.len(), 0) < s.len() { return .None }
+    let out = s.to_vec()
+    out.push(0)
+    .Some(out)
+}
 /// Access to `dir` for its owner and, on Windows, SYSTEM only, and not its parent's. There the files made
 /// in it inherit that: the mode given to `AtomicFile.create` changes nothing.
 priv fn owner_only(dir: str) -> bool needs { Native } {
@@ -303,14 +208,14 @@ priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { Error }
 
 /// The key saved at `path`, or a new one saved there when the file is absent or holds none. True when
 /// the key is new.
-priv fn kept_key(path: str, mut warnings: Vec<str>) -> (str, bool) needs { Native, std.sys.Fs } fails { Error } {
+priv fn kept_key(path: str, mut warnings: Vec<str>) -> (str, bool) needs { std.sys.Fs, std.sys.Random } fails { Error } {
     if saved(path)? is .Some(bytes) {
         let pem = text(.Some(bytes))
         if key_id(pem) != "" { return (pem, false) }
         // A new key is the only way to start; applications paired with the former one are cut.
         warnings.push("TLS: $path holds no readable private key and is replaced")
     }
-    let key = new_key()?
+    let key = new_key()
     write_private(path, key)?
     (key, true)
 }
@@ -330,7 +235,7 @@ priv fn names_of(s: Settings) -> Vec<str> {
     names
 }
 
-pub fn material(s: Settings) -> Material needs { Native, std.sys.Clock, std.sys.Fs } fails { Error } {
+pub fn material(s: Settings) -> Material needs { Native, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Error } {
     if s.key is .Some(_) || s.cert is .Some(_) || s.ca is .Some(_) {
         let .Some(cert) = s.cert else { fail .Invalid("TLS certificate missing") }
         let .Some(key) = s.key else { fail .Invalid("TLS key missing") }

@@ -2,7 +2,7 @@
 /// over the `Crypto` service.
 namespace cn.server.push
 
-/// The primitives push and the tunnel need beyond `tls.Tls`. `cn.tls` provides them on AWS-LC.
+/// The primitives push and the tunnel need beyond `tls.Tls`. `cn.tls` provides them.
 pub shareable service Crypto {
     fn sha256(data: [u8]) -> [u8; 32]
     fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32]

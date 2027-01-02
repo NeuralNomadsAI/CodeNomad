@@ -2,7 +2,7 @@ namespace cn.server.push
 
 const PHONE: str = "https://10.0.0.5:9898"
 
-priv fn subscription() -> str needs { cn.tls.Native } {
+priv fn subscription() -> str needs { std.sys.Random } {
     let keys = "{\"p256dh\":\"${b64u(cn.tls.P256.new().point.view_of())}\",\"auth\":\"${b64u(cn.tls.random(16).view_of())}\"}"
     "{\"subscription\":{\"endpoint\":\"https://fcm.googleapis.com/fcm/send/x\",\"keys\":$keys}}"
 }
