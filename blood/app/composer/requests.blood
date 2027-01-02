@@ -22,6 +22,7 @@ pub enum Job {
     Like { folder: str, agent: str, model: (str, str) }
     Background { session: str }
     ChooseFiles { session: str }
+    DropFiles { session: str, paths: Vec<str> }
     PasteFiles { session: str }
     /// Says whether dictation can work.
     CheckEar
@@ -43,6 +44,7 @@ pub struct Lists { directory: str, agents: Vec<Agent>, models: Vec<cn.client.age
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Calls, cn.host.files.FilesSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match move job {
+        .DropFiles { session, paths } => read_files(session, paths, { move m => tell(.File { msg: m }) })
         .ChooseFiles { session } => {
             let paths = cn.host.files.choose()
             read_files(session, paths, { move m => tell(.File { msg: m }) })
@@ -60,7 +62,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
 /// The jobs that need the server and the saved drafts only.
 pub fn ask(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     match move job {
-        .ChooseFiles { .. } | .PasteFiles { .. } | .CheckEar | .Ear { .. } | .EndEar { .. } | .Call { .. } => ()
+        .ChooseFiles { .. } | .DropFiles { .. } | .PasteFiles { .. } | .CheckEar | .Ear { .. } | .EndEar { .. } | .Call { .. } => ()
         .Save { store, admitted, server, root, name, slot } => tell(save(store, admitted, server, root, name, slot))
         .Recall { store, server, root, key, open, mine } => tell(match move (try take_saved(store, server, root, key, open, mine)) {
             .Ok(slots) => .Recalled { slots }

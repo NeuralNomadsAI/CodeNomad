@@ -85,6 +85,11 @@ fn State.filed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FileMsg
 
 // ---------------------------------------------------------------- work
 
+/// Whether files dragged from another program can be attached: where `Attach` is offered.
+pub fn State.takes_files(s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
+    cx.link == .Online && !(s.find(here(p)) is .Some(i) && s.slots[i].draft.shell)
+}
+
 /// Reads the files at `paths`, one past the limit so that the excess is told.
 pub fn read_files(session: str, paths: [str], tell: |move FileMsg| -> ()) needs { std.sys.Fs } {
     for i in 0..std.num.min(paths.len(), MAX_FILES + 1) {

@@ -100,6 +100,8 @@ pub enum Msg {
     Take { at: u64 }
     Unpart { at: u64 }
     Unpaste { id: u64 }
+    /// Files and folders dropped on the conversation or the prompt.
+    Dropped { paths: Vec<str> }
     Open { pick: Pick, at: ui.Id }
     Query { text: str }
     Move { at: u64 }
@@ -428,6 +430,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.focus(field_id())
         }
         .File { msg } => s.filed(cx, p, move msg, mut fx)
+        .Dropped { paths } => fx.run(.DropFiles { session: here(p), paths })
         .Call { msg } => s.call_said(cx, p, move msg, mut fx)
         .Aloud { msg } => s.aloud_said(msg, mut fx)
         .Ear { msg } => s.hear(cx, p, move msg, mut fx)

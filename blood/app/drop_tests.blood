@@ -1,0 +1,12 @@
+/// Files dragged from another program, dropped on the window.
+namespace cn.app
+
+test "files dropped on the conversation or the prompt are read for the prompt of the session on screen" {
+    for name in ["chat", "prompt"] {
+        let r = busy()
+        r.app.work.clear()
+        let assert .Some(at) = r.scene.rect_of(centre_id().child(name))
+        r.input(.FileDrop { x: at.x + 4.0, y: at.y + 4.0, paths: ["/tmp/a.png", "/tmp/folder"] })
+        assert r.app.work.any { w => w.job is .Composer { job: .DropFiles { session: "ses_a", paths } } && paths.len() == 2 }
+    }
+}

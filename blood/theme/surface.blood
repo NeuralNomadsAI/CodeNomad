@@ -394,3 +394,12 @@ pub fn confirm<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key
         button(mut v, t, "act", action, ButtonLook { kind: if danger { .Danger } else { .Primary }, size: if t.touch { .Touch } else { .Regular } }, act.clone())
     })
 }
+
+// ---------------------------------------------------------------- dropped files
+
+/// Shows in a `v.stack` over its other children while files are dragged over the node that takes them.
+pub fn drop_hint<Msg>(mut v: ui.View<Msg>, t: Theme) {
+    let st = v.style(ui.Style { bg: .Some(t.c.accent.with_alpha(0.12)), border_w: 2.0, border: .Some(t.c.accent), file_hint: true })
+    v.rect("drop", ui.Box { w: .Fill, h: .Fill, style: st })
+    v.decorative()
+}
