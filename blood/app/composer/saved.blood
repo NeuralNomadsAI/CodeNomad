@@ -110,9 +110,33 @@ priv fn Slot.encode(s: Slot, server: str, root: str) -> cn.app.platform.storage.
     f
 }
 
+/// What a draft of the Rust application has beside its text. `blob` reads a file it attached; one that is gone is left out.
+pub fn taken_parts(v: std.json.Value, text: str, blob: |str| -> Option<Vec<u8>>) -> (Vec<Part>, Vec<Span>) {
+    let parts: Vec<Part> = []
+    for p in items_of(v, "parts") {
+        let (name, path) = (cn.client.value.text(p, "name"), cn.client.value.text(p, "path"))
+        match cn.client.value.text(p, "type") {
+            "project" => parts.push(.Project { name, path, uri: cn.client.value.text(p, "uri"), directory: cn.client.bool_at(p, "directory") == .Some(true) })
+            "path" => parts.push(.Path { path })
+            "agent" => parts.push(.Agent { name })
+            "skill" => parts.push(.Skill { id: cn.client.value.text(p, "id"), name })
+            "pasted" => {
+                let id: Option<u64> = try cn.client.value.text(p, "id").parse_u64()
+                if id is .Some(id) { parts.push(.Pasted { id, text: cn.client.value.text(p, "text") }) }
+            }
+            "device" => if blob(cn.client.value.text(p, "blob")) is .Some(bytes) {
+                let token: Option<str> = if cn.client.str_at(p, "token") is .Some(t) { .Some(t.to_owned()) } else { .None }
+                parts.push(.Device { name, mime: cn.client.value.text(p, "mime"), bytes, token })
+            }
+            _ => ()
+        }
+    }
+    (parts, spans_of(v, "literalSpans", text))
+}
+
 /// The file of a text typed in the Rust application, for the tab `key`.
-pub fn draft_of(key: str, root: str, session: str, text: str, shell: bool) -> cn.app.platform.storage.DraftFile {
-    let slot = Slot { session: session.clone(), draft: Draft { text: text.clone(), shell } }
+pub fn draft_of(key: str, root: str, session: str, text: str, shell: bool, with: (Vec<Part>, Vec<Span>)) -> cn.app.platform.storage.DraftFile {
+    let slot = Slot { session: session.clone(), draft: Draft { text: text.clone(), shell, parts: with.0.clone(), literal: with.1.clone() } }
     cn.app.platform.storage.DraftFile { name: file_name(key, session, true), ..slot.encode("", root) }
 }
 
@@ -128,7 +152,7 @@ priv fn blobs_of(v: std.json.Value, mut out: Vec<str>) {
     }
 }
 
-priv fn named(bytes: [u8]) -> Vec<str> {
+pub fn named(bytes: [u8]) -> Vec<str> {
     let out: Vec<str> = []
     if (try std.json.Value.parse_bytes(bytes)) is .Ok(v) { blobs_of(v, mut out) }
     out
@@ -149,16 +173,23 @@ priv fn decode_kind(v: std.json.Value) -> Kind {
     }
 }
 
+/// The ranges of `text` under `key`, in order, without those that do not fit it.
+priv fn spans_of(v: std.json.Value, key: str, text: str) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let from = 0u64
+    for l in items_of(v, key) {
+        let s = Span { a: at(l, 0), z: at(l, 1) }
+        if s.a < from || s.z <= s.a || s.z > text.len() || !text.is_char_boundary(s.a) || !text.is_char_boundary(s.z) { continue }
+        from = s.z
+        out.push(s)
+    }
+    out
+}
+
 /// A part whose file is gone is left out: the rest is worth having.
 priv fn decode_draft(v: std.json.Value, store: cn.app.platform.storage.Store) -> Draft needs { std.sys.Fs } {
     let d = Draft { text: cn.client.value.text(v, "text"), shell: cn.client.bool_at(v, "shell") == .Some(true) }
-    let from = 0u64
-    for l in items_of(v, "literal") {
-        let s = Span { a: at(l, 0), z: at(l, 1) }
-        if s.a < from || s.z <= s.a || s.z > d.text.len() || !d.text.is_char_boundary(s.a) || !d.text.is_char_boundary(s.z) { continue }
-        from = s.z
-        d.literal.push(s)
-    }
+    d.literal = spans_of(v, "literal", d.text)
     for p in items_of(v, "parts") {
         let bytes: Option<Vec<u8>> = if cn.client.str_at(p, "blob") is .Some(digest) { store.draft_blob(digest) } else { .None }
         if cn.client.u64_at(p, "pasted") is .Some(id) {

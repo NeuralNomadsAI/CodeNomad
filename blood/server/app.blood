@@ -56,8 +56,8 @@ pub struct Launch {
     pub opencode: str = ""
     /// Finds OpenCode at once rather than with the first workspace.
     pub opencode_on_boot: bool = false
-    /// `--companion`: another CodeNomad works on the same OpenCode. What only one may do is left to it: starting, stopping and
-    /// updating OpenCode, the agents' tools and instructions, extension files, Missions, quota waits and the login entry.
+    /// `--companion`: another CodeNomad works on the same OpenCode. What only one may do is left to it: stopping, updating and
+    /// starting again OpenCode, the agents' tools and instructions, extension files, Missions, quota waits and the login entry.
     pub companion: bool = false
     /// The data folder of that other CodeNomad.
     pub other: str = ""
@@ -65,6 +65,15 @@ pub struct Launch {
     pub tunnel_root: str = ""
     /// CODENOMAD_REMOTE_CONTROL_API.
     pub remote_control_api: str = ""
+}
+
+/// See `Launch.companion`. A desktop server stops being one once the other CodeNomad is gone (`host.obey_stop_request`).
+pub fn App.companion(app: App) -> bool { app.opencode.is_beside() }
+
+/// Waits until this server is no companion; false when it stops first.
+fn App.alone(app: App) -> bool {
+    while app.companion() { if !app.pause(500_000_000) { return false } }
+    !app.stops()
 }
 
 /// The folder everything opened must be in; empty for any.

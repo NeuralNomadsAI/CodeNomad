@@ -174,3 +174,8 @@ fn corners(a: App, w: Win, mut v: ui.View<Msg>) {
         }
     }
 }
+
+pub const ZOOM_FILE: str = "zoom"
+
+/// In tenths, within what `ui` can draw.
+pub fn clamp_zoom(zoom: f64) -> u64 { if std.f64.is_finite(zoom) { std.f64.round(std.num.min<f64>(std.num.max<f64>(zoom, 0.8), 1.6) * 10.0).to_u64() } else { 10 } }

@@ -1,3 +1,3 @@
-- `Host.shared` and `Host.preview_available` always answer no: nothing tells yet whether another server uses this OpenCode, nor whether a preview can be driven.
+- `Host.shared` always answers no: nothing tells yet whether another server uses this OpenCode.
 - Conversations that start working are written one after the other, against four together in Rust.
 - Without an async lock, a second writer of one conversation polls (`Host.pause`) instead of queuing, and the two-second budget holds per request rather than over the whole write.

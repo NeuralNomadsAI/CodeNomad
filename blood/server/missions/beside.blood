@@ -90,16 +90,16 @@ fn pass_on(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.M
     false
 }
 
-/// In place of `run`, until the server stops.
+/// In place of `run`, as long as this server is a companion.
 pub fn follow(app: cn.server.App) needs { cn.server.Machine } {
     let last = ""
-    loop {
+    while app.companion() {
         if app.open.state.with({ mut tabs => !tabs.store.workspaces.is_empty() }) {
             let stop = std.tasks.CancelSource.new()
             let over = std.sync.WaitFlag.new()
             scope {
                 let watch = fork {
-                    while !over.is_set() && app.pause(250_000_000) {}
+                    while !over.is_set() && app.companion() && app.pause(250_000_000) {}
                     stop.cancel()
                 }
                 let _: Option<()> = try listen_beside(app, stop.token(), mut last)

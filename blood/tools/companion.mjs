@@ -1,6 +1,7 @@
 // A Blood server beside a Rust one, both on one OpenCode where ten agents work. Everything Blood asks of OpenCode, and
 // every command it runs of it, goes through here and is written down. First as a companion, whose window closes while
 // everything works; then without the option, to show that the same look does find what a companion must not do, and killed.
+// With CN_ALONE instead: the other CodeNomad goes away while Blood works beside it, and Blood does its work in place.
 import { execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -67,6 +68,7 @@ async function client(base, sign) {
     try { value = JSON.parse(text) } catch {}
     return { status: a.status, value, text, ms: Date.now() - from }
   }
+  call.cookie = cookie
   // The stream a window keeps open. What it says of the Missions is kept.
   call.listen = async () => {
     const heard = []
@@ -102,13 +104,15 @@ async function blood(companion) {
   const window = spawn("pwsh.exe", ["-NoProfile", "-Command", `$f=[IO.File]::Open('${held}','OpenOrCreate','ReadWrite','None');'held';Start-Sleep 3600`], { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] })
   await new Promise((done) => window.stdout.once("data", done))
   const child = spawn(process.env.CN_BLOOD, args, { cwd: root, windowsHide: true, stdio: ["ignore", fs.openSync(path.join(root, `blood-${companion}.log`), "w"), fs.openSync(path.join(root, `blood-${companion}.err`), "w")],
-    env: { ...process.env, CODENOMAD_WINDOW_LOCK: held, CNRS_FIXTURE_NO_USER_PATH: "1", CODENOMAD_PROFILE_CONFIG_IDENTITY: path.join(bloodFolder, "config.yaml").toLowerCase() } })
+    // `try.ps1` turns on the engine of the Missions, which the application does not.
+    env: { ...process.env, CODENOMAD_MISSIONS_ENGINE: "", CODENOMAD_WINDOW_LOCK: held, CNRS_FIXTURE_NO_USER_PATH: "1", CODENOMAD_PROFILE_CONFIG_IDENTITY: path.join(bloodFolder, "config.yaml").toLowerCase() } })
   const record = await until("the Blood server", () => {
     if (child.exitCode !== null) throw new Error(`Blood stopped: ${fs.readFileSync(path.join(root, `blood-${companion}.err`), "utf8").slice(-800)}`)
     try { const r = JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")); return r.pid === child.pid && r } catch {}
   })
   const base = (record.url ?? record.baseUrl ?? `http://127.0.0.1:${record.httpPort ?? record.port}`).replace(/\/$/, "")
-  return { child, window, base, call: await client(base, { path: "/api/auth/token", body: { token: record.attachToken } }) }
+  const call = await client(base, { path: "/api/auth/token", body: { token: record.attachToken } })
+  return { child, window, base, call, cookie: call.cookie }
 }
 
 // ---- What must not change
@@ -186,12 +190,123 @@ async function round(companion, id) {
   return { sent, missions, list, trees, ended }
 }
 
+// ---- The other CodeNomad goes away
+
+/** What a conversation of `b` gets from the agents' tools. */
+async function agentTools(b, tab, id) {
+  const sent = await b.call("POST", `workspaces/${tab}/instance/api/session/${id}/prompt`, { text: "agent tools" })
+  if (sent.status >= 300) return { sent: `${sent.status} ${sent.text.slice(0, 200)}` }
+  return until("the tools' answers", async () => {
+    const said = JSON.stringify(await openCode(`/api/session/${id}/message?limit=200&order=desc`))
+    const at = said.lastIndexOf("ANSWERS {")
+    if (at < 0) return said.includes("The history has one commit") && { none: "the model was offered no tool, or its call failed" }
+    // Inside the texts of a JSON answer: unescaped as often as it was escaped.
+    for (let text = said.slice(at + 8), i = 0; i < 4; i++, text = text.replaceAll('\\"', '"').replaceAll("\\\\", "\\")) {
+      for (let end = text.indexOf("}"); end > 0 && end < 20_000; end = text.indexOf("}", end + 1)) try { return JSON.parse(text.slice(0, end + 1)) } catch {}
+    }
+  }, 90)
+}
+async function alone(server) {
+  const folder = path.dirname(usual)
+  if (process.env.CN_PROFILE) fs.cpSync(process.env.CN_PROFILE, folder, { recursive: true })
+  const own = await server("POST", "api/workspaces", { path: repository })
+  // Refused until it has taken those of the plugin.
+  await until("a Mission of the Rust server", async () => (await server("POST", `api/workspaces/${own.value.id}/missions/v3`, { title: "Left by Rust", objective: "Nothing to do", template: "custom", start: false })).status < 300, 90)
+  const session = (await openCode("/api/session", { location: { directory: repository }, title: "Watched" })).id
+  await publish()
+  const b = await blood(false)
+  const mine = () => fs.readFileSync(path.join(bloodFolder, "logs", "server.log"), "utf8")
+  const tab = (await b.call("POST", "api/workspaces", { path: repository })).value.id
+  const ask = (route) => b.call("GET", `api/workspaces/${tab}/${route}`)
+  const pid = JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")).pid
+  await pause(8000)
+  verdict(!twice().length && !(await ask("missions/v3/summaries")).text.includes("readOnly"), "beside the other CodeNomad, a companion", count(twice()))
+  const before = await b.call("GET", `workspaces/${tab}/instance/api/session?limit=5`)
+  // A command an agent leaves running: Blood has no terminal of its own.
+  const shell = (await openCode(`/api/shell?${new URLSearchParams({ "location[directory]": repository })}`, { command: "ping -n 600 127.0.0.1", cwd: repository })).id
+  const listed = async () => (await b.call("GET", `workspaces/${tab}/instance/api/shell?${new URLSearchParams({ "location[directory]": repository })}`)).text
+  const ran = (await listed()).includes(shell)
+  const busy = await b.call("POST", `workspaces/${tab}/instance/api/session/${session}/prompt`, { text: "a long slow answer" })
+  const stays = { clientId: "stays", connectionId: "stays" }
+  const stream = fetch(`${b.base}/api/events?${new URLSearchParams(stays)}`, { headers: { cookie: b.cookie } }).then(async (r) => {
+    try { for await (const part of r.body) if (Buffer.from(part).includes("codenomad.client.ping")) b.call("POST", "api/client-connections/pong", stays).catch(() => {}) } catch {}
+    return Date.now()
+  })
+  let cut = 0; stream.then((at) => (cut = at))
+
+  // A conversation refused on quota, that the other CodeNomad would restart soon. The trial's own Rust server goes on: it forgets this one.
+  const stopped = (await openCode("/api/session", { location: { directory: repository }, title: "Stopped", model: { providerID: "trial", id: "trial" } })).id
+  await openCode(`/api/session/${stopped}/prompt`, { text: "refused on quota" })
+  const refusal = await until("the refusal", async () => { return (await openCode(`/api/session/${stopped}/message?limit=20&order=desc`)).find((m) => m.error) }, 90)
+  console.log(`     refused: ${JSON.stringify(refusal.error).slice(0, 160)}`)
+  await pause(3000)
+  console.log(`     the Rust server forgets it: ${(await server("DELETE", `api/quota-waits/${stopped}`)).status}`)
+
+  // It closes as the real one does: its record goes, and its files stay, its Missions' journal included.
+  for (const name of ["missions.sqlite", "missions.sqlite-wal"]) if (fs.existsSync(path.join(root, "server", name))) fs.copyFileSync(path.join(root, "server", name), path.join(folder, name))
+  const waits = path.join(folder, "quota-waits.json"), at = Date.now() + 3_600_000
+  fs.writeFileSync(waits, JSON.stringify({ [session]: { at, due: at, tries: 0, integration: "trial", usage_only: false, provider: "trial", model: "trial" },
+    [stopped]: { at: Date.now() + 90_000, due: Date.now() + 90_000, tries: 0, integration: "trial", usage_only: true, provider: "trial", model: "trial" } }))
+  fs.rmSync(usual)
+  const left = files(folder), from = Date.now()
+  await pause(40_000)
+  verdict(!mine().includes("takes over"), "not at once: an update or a restart takes less than a minute")
+  await until("the change", () => mine().includes("takes over"), 60)
+  console.log(`     whole after ${Math.round((Date.now() - from) / 1000)} s`)
+  await pause(8000)
+  verdict(!cut && b.child.exitCode === null && JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")).pid === pid, "the same process, and the stream of its window was not cut")
+  const during = await b.call("GET", `workspaces/${tab}/instance/api/session?limit=5`)
+  verdict(before.status === 200 && busy.status < 300 && during.status === 200, "its project stays open, the agent at work too", `${before.status} ${busy.status} ${during.status}`)
+  const still = await listed()
+  verdict(ran && still.includes(shell) && still.includes("running"), "a command left running still runs", `${ran} ${still.slice(0, 160)}`)
+  const scripts = path.join(folder, "panel-scripts.json")
+  if (fs.existsSync(scripts)) {
+    const had = JSON.parse(fs.readFileSync(scripts, "utf8")).records.length, has = await b.call("GET", "api/panel-scripts")
+    const rows = Array.isArray(has.value) ? has.value : Object.values(has.value ?? {}).find(Array.isArray)
+    verdict(had > 0 && rows?.length >= had, "its extensions are here", `${rows?.length} of ${had}`)
+  }
+
+  await b.call("PATCH", "api/storage/config/server", { memoryEnabled: true, environmentVariables: { CN_PROOF: "blood" } })
+  const other = (await openCode("/api/session", { location: { directory: repository }, title: "Tools" })).id
+  const said = await agentTools(b, tab, other)
+  for (const [name, text] of Object.entries(said)) console.log(`     ${name}: ${text.replaceAll("\n", " ").slice(0, 150)}`)
+  for (const name of ["help", "memory list", "memory save", "direct publish", "session_search", "preview targets"]) verdict(said[name] && !said[name].startsWith("FAILED"), `the agents' ${name} answers`)
+  verdict(asked.some((l) => l.endsWith("/environment")), "a conversation gets its variables")
+  const titles = JSON.stringify(await entries(other))
+  verdict(titles.includes("codenomad.memory") && titles.includes("codenomad.browser"), "it is told of memory and of the preview")
+  const direct = await b.call("GET", "api/direct/threads")
+  verdict(direct.text.includes("Hello from a trial"), "the message is in Direct", `${direct.status}`)
+  const taken = (() => { try { return fs.readFileSync(path.join(bloodFolder, "quota-waits.json"), "utf8") } catch { return "" } })()
+  verdict(taken.includes(session), "the conversation it left waiting for a quota waits here")
+  const again = await until("the restart after the quota", async () => (await openCode(`/api/session/${stopped}/message?limit=20`)).some((m) => m.metadata?.source === "codenomad.quota-restart"), 120).catch(() => false)
+  verdict(again && asked.some((l) => l === `POST /api/session/${stopped}/synthetic`), "the other, whose time came, is restarted by Blood", `${again}; ${asked.filter((l) => l.startsWith("POST") && l.includes(stopped)).join(", ")}`)
+
+  const list = await ask("missions/v3/summaries"), row = list.value?.missions?.find((m) => m.title === "Left by Rust")
+  const shown = row && await ask(`missions/v3/${row.id}/map`)
+  const refused = await b.call("POST", `api/workspaces/${tab}/missions/v3`, { title: "No", objective: "No", template: "custom", start: false })
+  verdict(list.value?.readOnly === true && shown?.status === 200 && refused.status === 503, "its Missions are seen, and not changed", `${list.status} ${list.text.slice(0, 160)}; ${shown?.status} ${refused.status}`)
+  const now = files(folder), changed = [...new Set([...Object.keys(left), ...Object.keys(now)])].filter((k) => left[k] !== now[k])
+  verdict(!changed.length, "its folder is as it left it", changed.length ? changed.join(", ") : `${Object.keys(now).length} files`)
+
+  // And it comes back.
+  await publish()
+  await until("a companion again", async () => { try { const r = JSON.parse(fs.readFileSync(path.join(bloodFolder, "runtime.json"), "utf8")); return r.pid !== pid && r.url === b.base } catch {} }, 60)
+  verdict(true, "when it comes back, Blood is a companion again, at the same address")
+  b.window.kill()
+  await pause(5000)
+}
+
 try {
   const server = await client(rust, { path: "/api/auth/login", body: { username: "codenomad", password: trial.password } })
   await server("PATCH", "api/storage/config/server", { memoryEnabled: true, environmentVariables: { CN_PROOF: "rust" } })
   const note = path.join(root, "server", "memory", "global")
   fs.mkdirSync(note, { recursive: true })
   fs.writeFileSync(path.join(note, "essai-un.md"), "---\ntitle: A memory of the Rust server\ntype: fact\nid: essai-un\ncreatedAt: 2026-11-01T10:00:00.000Z\nupdatedAt: 2026-11-01T10:00:00.000Z\nsessionId: ses_0\n---\nKept.")
+  if (process.env.CN_ALONE) {
+    await alone(server)
+    console.log(failed ? `${failed} failed` : "passed")
+    process.exit(failed ? 1 : 0)
+  }
   const project = await server("POST", "api/workspaces", { path: repository })
   if (project.status >= 300) throw new Error(`the Rust server did not open the project: ${project.status}`)
   const watched = await openCode("/api/session", { location: { directory: repository }, title: "Watched" })

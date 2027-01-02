@@ -468,7 +468,7 @@ fn Job.ready(j: Job, app: cn.server.App, caller: std.sync.Shared<std.sync.Atomic
     let .Some(r) = record else { return given }
     let a = j.action()
     if a != "shell" { cn.server.opencode.check_files(app, j.workspace, j.opened, data) catch { x => fail said(x) } }
-    if !app.launch.companion {
+    if !app.companion() {
         let server = app.settings.raw_config_owner("server") catch { _ => fail refused(502, "session_environment_failed") }
         let vars = cn.server.opencode.session_environment(app.launch.env, server, std.os.windows()) catch { x => fail said(x) }
         let path = "/api/session/"

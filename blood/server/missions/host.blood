@@ -65,6 +65,8 @@ fn waits(why: str) -> cn.missions.Error { .Conflict { why: why.clone() } }
 /// The Missions of this server. One per server.
 pub struct Missions {
     pub data: str
+    /// These are another CodeNomad's, shown from a copy of its record (`closed.blood`).
+    pub copied: bool
     /// The folder every project must be in, empty for none.
     priv scope: str
     /// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
@@ -81,17 +83,17 @@ pub struct Missions {
     controls: std.sync.Semaphore
 }
 
-pub fn Missions.new(data: str, scope: str) -> Missions {
+pub fn Missions.new(data: str, scope: str, copied: bool = false) -> Missions {
     let projects: Vec<Known> = []
     Missions {
-        data: data.clone(), scope: scope.clone(), record: std.sync.Mutex.new(Option<cn.missions.Store>.None),
+        data: data.clone(), copied, scope: scope.clone(), record: std.sync.Mutex.new(Option<cn.missions.Store>.None),
         turn: std.sync.Semaphore.new(1), opened: std.sync.Atomic.new(false), held: std.sync.Mutex.new(""), projects: std.sync.Mutex.new(move projects), receipts: std.sync.Mutex.new(Receipts {}),
         reads: std.sync.Semaphore.new(1), controls: std.sync.Semaphore.new(1),
     }
 }
 
 pub fn Missions.close(move m: Missions) needs { cn.sqlite.Sqlite } {
-    let Missions { data: _, scope: _, turn: _, opened: _, record, held, projects, receipts, reads: _, controls: _ } = move m
+    let Missions { data: _, copied: _, scope: _, turn: _, opened: _, record, held, projects, receipts, reads: _, controls: _ } = move m
     let _ = held.into_inner()
     let _ = projects.into_inner()
     let _ = receipts.into_inner()
@@ -105,6 +107,20 @@ fn Missions.open(m: Missions) needs { cn.sqlite.Sqlite } fails { cn.missions.Err
     let before = m.record.with({ mut slot => std.mem.replace(mut slot, Option.Some(move store)) })
     match move before { .Some(s) => s.close(), .None => () }
     m.opened.store(true, .Release)
+}
+
+/// Closes the record so that its file can be replaced. Nobody reads until `take_up`.
+fn Missions.lay_down(m: Missions) needs { cn.sqlite.Sqlite } {
+    m.turn.acquire(1)
+    m.opened.store(false, .Release)
+    match move m.record.with({ mut slot => std.mem.replace(mut slot, Option<cn.missions.Store>.None) }) { .Some(s) => s.close(), .None => () }
+}
+
+/// Opens the new file; not one that could not be written whole.
+fn Missions.take_up(m: Missions, whole: bool) needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    defer m.turn.release(1)
+    if !whole { fail waits("The Missions of the other CodeNomad could not be read") }
+    m.open()?
 }
 
 fn Missions.is_open(m: Missions) -> bool { m.opened.load(.Acquire) }

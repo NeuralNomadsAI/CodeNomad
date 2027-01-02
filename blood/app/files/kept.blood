@@ -79,10 +79,16 @@ priv fn encode(server: str, root: str, k: Kept) -> Vec<u8> {
     std.bytes.of_str(o.finish().encode())
 }
 
+/// The file of an edit taken from the Rust application, which does not keep the text it started from. Its server is not known yet.
+pub fn taken_edit(root: str, directory: str, path: str, version: str, text: str) -> (str, Vec<u8>) {
+    (draft_name("", root, directory, path), encode("", root, Kept { directory: directory.clone(), path: path.clone(), base: "", version: version.clone(), text: text.clone() }))
+}
+
 /// A draft of this server's project; `.None` for another's or a damaged file.
 priv fn decode(bytes: [u8], server: str, root: str) -> Option<Kept> {
     let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { return .None }
-    if cn.client.value.text(v, "server") != server || !cn.client.server_path.same(cn.client.value.text(v, "root"), root) { return .None }
+    let from = cn.client.value.text(v, "server")
+    if from != server && !from.is_empty() || !cn.client.server_path.same(cn.client.value.text(v, "root"), root) { return .None }
     let directory = cn.client.value.text(v, "directory")
     let path = cn.client.value.text(v, "path")
     if directory.is_empty() || path.is_empty() || v.get_view("text") is .None { return .None }
@@ -178,7 +184,16 @@ fn keep_work(move job: EditJob, tell: |move EditMsg| -> ()) needs { std.sys.Fs }
         } catch { _ => .NotPersisted { directory: directory.clone(), path: path.clone() } })
         .Recall { store, server, root } => tell(try {
             let found: Vec<Kept> = []
-            for bytes in store.file_drafts()? { if decode(bytes, server, root) is .Some(k) { found.push(k) } }
+            for bytes in store.file_drafts()? { 
+                let k = decode(bytes, server, root) ?? continue
+                let v = std.json.Value.parse_bytes(bytes) catch { _ => .Null }
+                if cn.client.value.text(v, "server").is_empty() {
+                    // From now on under the name its next save writes.
+                    if !store.save_file_draft(store.generation()?, draft_name(server, root, k.directory, k.path), encode(server, root, k))? { continue }
+                    let _ = store.save_file_draft(store.generation()?, draft_name("", cn.client.value.text(v, "root"), k.directory, k.path), [])?
+                }
+                found.push(k)
+            }
             .Recalled { drafts: found }
         } catch { _ => .NotRecalled })
         _ => ()

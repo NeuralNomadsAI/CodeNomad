@@ -15,8 +15,36 @@ pub fn mark_of(mission: str, task: cn.client.missions.Task) -> str { "$mission/$
 
 pub fn Seen.unseen(s: Seen, mission: str, task: cn.client.missions.Task) -> bool {
     let .Some(through) = s.through else { return false }
-    step_state(task) == .Done && task.updated_at > through && !s.marks.contains(mark_of(mission, task))
+    step_state(task) == .Done && task.updated_at > through && !s.marks.contains(mark_of(mission, task)) && !s.marks.contains(taken_mark(mission, task.id, task.updated_at))
 }
+
+/// How the Rust application notes one result: `version` in its `mission_seen`.
+@overflow(wrap)
+fn taken_mark(mission: str, task: str, at: u64) -> str {
+    let hash: u64 = 0xcbf29ce484222325
+    for b in std.bytes.of_str("$mission\0$task\0") { hash = (hash ^ b.to_u64()) * 0x100000001b3 }
+    for i in 0..8 { hash = (hash ^ ((at >> (i * 8).to_u32()) & 0xff)) * 0x100000001b3 }
+    "#${hash & 0x1fffffffffffff}"
+}
+
+/// The marks the Rust application has of the project in `root`, one file of all its projects read as `all`. They wait here until the
+/// project's name is known.
+pub fn take_seen(store: cn.app.platform.storage.Store, all: std.json.Value, backend: str, server: str, root: str) needs { std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    let key = cn.client.server_path.key(root) ?? return
+    let scope: str = if backend.is_empty() { "null,null" } else if server.is_empty() { "${std.json.encode(backend)},null" } else { "${std.json.encode(backend)},${std.json.encode(server)}" }
+    let theirs = all.get_view(cn.client.missions.content_digest("[$scope,${std.json.encode(key)}]")) ?? return
+    let s = Seen { through: cn.client.u64_at(theirs, "through") }
+    if theirs.get_view("missions") is .Some(.Object { keys, .. }) && theirs.get_view("missions") is .Some(missions) {
+        for k in 0..keys.len() {
+            let .Some(versions) = missions.get_view(keys[k]) else { continue }
+            let .Some(.List { items }) = versions.at_view(1) else { continue }
+            for i in 0..items.len() { if items[i].as_u64() is .Some(n) { s.marks.push("#$n") } }
+        }
+    }
+    store.update(waiting(root), SEEN_LIMIT, { old => if old is .Some(bytes) { [b for b in bytes] } else { std.bytes.of_str(encode(s)) } })?
+}
+
+priv fn waiting(root: str) -> str { "mission-seen-of-${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(cn.client.server_path.key(root) ?? root).view_of()))}" }
 
 /// Both sets of marks, oldest first dropped; the first baseline stays.
 pub fn Seen.merge(mut s: Seen, move other: Seen) {
@@ -49,12 +77,13 @@ fn decode(bytes: [u8]) -> Seen {
 }
 
 /// Adds `add` to what the device holds and returns the whole. A device that cannot write keeps it for this launch.
-fn remember(store: Option<cn.app.platform.storage.Store>, project: str, move add: Seen) -> Seen needs { std.sys.Fs } {
+pub fn remember(store: Option<cn.app.platform.storage.Store>, project: str, root: str, move add: Seen) -> Seen needs { std.sys.Fs } {
     let .Some(store) = store else { return add }
     let name = "mission-seen-${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(project).view_of()))}"
     try {
+        let taken = store.load(waiting(root), SEEN_LIMIT)?
         store.update(name, SEEN_LIMIT, { old =>
-            let kept = if old is .Some(bytes) { decode(bytes) } else { Seen {} }
+            let kept = if old is .Some(bytes) { decode(bytes) } else if taken is .Some(bytes) { decode(bytes) } else { Seen {} }
             kept.merge(Seen { through: add.through, marks: add.marks.clone() })
             std.bytes.of_str(encode(kept))
         })?

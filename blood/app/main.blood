@@ -170,7 +170,11 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
         a.wins[0].panels = cn.app.Panels { chosen: a.widths }
     }
     a.twice = std.sys.Env.var("CODENOMAD_DRAW_TWICE") is .Some(_)
-    let widths = a.widths
+    if a.cx.store is .Some(s) && (cn.app.platform.storage.read_file(s.dir, cn.app.ZOOM_FILE, 8) catch { _ => Option<Vec<u8>>.None }) is .Some(bytes) {
+        let tenths: Option<u64> = try std.num.parse_u64(std.bytes.to_str(bytes) ?? "")
+        if tenths is .Some(tenths) { a.zoom = cn.app.clamp_zoom(tenths.to_f64() / 10.0) }
+    }
+    let (widths, zoom) = (a.widths, a.zoom)
     a.right_tabs.load()
     if a.cx.store is .Some(s) { a.reopen(cn.app.read_layouts(s)) }
     if a.cx.store is .Some(s) { cn.app.settings.restore_drafts(mut a.own.settings, s) }
@@ -292,6 +296,15 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
             let scale = if r.window(id) is .Some(info) { info.scale.to_f64() } else { 1.0 }
             let taken = r.take_slot(i)
             if move taken is .Some(slot) {
+                if (slot.sh.ui_scale() * 10.0 + 0.5).to_u64() != a.zoom {
+                    let stood = cn.webview.standing(handle)
+                    // `ui` keeps what the window shows and changes its size: the window takes its place back instead.
+                    if slot.sh.set_ui_scale(a.zoom * 100) {
+                        if stood is .Some(was) { let _ = cn.webview.stand(handle, was) }
+                        again = true
+                    }
+                }
+                scale *= slot.sh.ui_scale().to_f64()
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
@@ -377,6 +390,10 @@ priv fn window(bus: cn.app.Bus, clicks: cn.host.notifications.Clicks, owner: cn.
             let _ = r.send(mut a, front, .SendTab { tab, win, stands }) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }
         desktop.tick(system, on_desktop(a))
+        if zoom != a.zoom && a.cx.store is .Some(s) {
+            zoom = a.zoom
+            let _ = try cn.app.platform.storage.save_file(s.dir, cn.app.ZOOM_FILE, 8, std.bytes.of_str("$zoom"))
+        }
         if widths != a.widths && a.cx.store is .Some(s) {
             widths = a.widths
             let _ = try cn.app.platform.storage.save_file(s.dir, cn.app.WIDTHS_FILE, 8192, std.bytes.of_str(cn.app.encode_widths(widths)))

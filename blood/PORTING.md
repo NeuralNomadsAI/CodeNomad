@@ -34,6 +34,10 @@ One namespace per area, named after the Rust module: `packages/server-rs/src/git
 apt: `clang-19 lld-19 libicu-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxcb-randr0-dev libvulkan-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev libgtk-3-dev libwebkit2gtk-4.1-dev`; build with `BLOOD_CC` set to clang-19.  
 Beside it: Blood in `/opt/blood-<version>` (`tools/upgrade.ps1` puts it in the WSL distro `blood-build`) and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29.0.1.1, its headers in `/usr/local/include/webgpu` and its libraries in `/usr/local/lib`.
 
+Build in WSL (`tools/build-linux.sh`, distribution `blood-build`) and try there, on a virtual screen, all it is enough for (`tools/one-linux.sh`,
+`tools/linux-real.mjs`). The Ubuntu 24.04 VM is only for what WSL cannot prove: a real GNOME window, its title bar, notifications, dark mode. Never start
+it yourself: say in your report what needs it.
+
 ## Rules
 
 - Learn the language first: `blood guide`, then `blood guide` with `language`, `ownership`, `effects`, `traps`, `testing`, `packages` and, for screens, `ui`. The skill is in `%LOCALAPPDATA%\Programs\Blood-<version>\share\blood\skill`. A larger working example, with native code, a window and a worker, is `D:\diskitude-blood\src`.

@@ -19,8 +19,16 @@ test "the windows, tabs, widths and unsent prompts of the Rust application come 
         std.sys.Fs.write_atomic(in_dir(from, "windows-v1.json"), r#"{"version":1,"windows":["main","two","../out"],"active":"two"}"#)?
         std.sys.Fs.write_atomic(in_dir(from, "state.json"), "damaged")?
         std.sys.Fs.write_atomic(in_dir(win, WIDTHS_FILE), encode_widths([.Some(444.0), .None]))?
+        std.sys.Fs.write_atomic(in_dir(from, "window-frame.json"), r#"{"zoom":1.2000000476837158}"#)?
         std.sys.Fs.write_atomic(in_dir(win, "window-frame.json"), r#"{"version":1,"position":[34,22],"contentSize":[2336,1318],"maximized":false}"#)?
-        let state = "{\"session\":{\"activeTabIndex\":2,\"tabs\":[{\"kind\":\"blank\"},{\"folder\":$q,\"drafts\":{\"__no_session_draft__\":\"hello\",\"ses_1\":\" \"}},{\"folder\":$q,\"activeSessionId\":\"ses_2\",\"viewState\":{\"rightPanelTab\":\"files\"}}]}}"
+        let digest = cn.app.platform.storage.digest_of(std.bytes.of_str("picture"))
+        let blobs = in_dir(win, cn.app.platform.storage.BLOB_DIR)
+        std.sys.Fs.make_dir_all(blobs)?
+        std.sys.Fs.write_atomic(in_dir(blobs, digest), "picture")?
+        std.sys.Fs.write_atomic(in_dir(from, "workspace-file-drafts.json"), "[[\"srv\",$q,$q,\"a.txt\",\"v1\",\"typed\",null]]")?
+        let scope = cn.client.missions.content_digest("[null,null,${std.json.encode(cn.client.server_path.key(root) ?? "")}]")
+        std.sys.Fs.write_atomic(in_dir(from, "mission-task-seen.json"), "{\"$scope\":{\"through\":5,\"missions\":{\"msn_1\":[1,[42]]}}}")?
+        let state = "{\"session\":{\"activeTabIndex\":2,\"tabs\":[{\"kind\":\"blank\"},{\"folder\":$q,\"drafts\":{\"__no_session_draft__\":\"hello\",\"ses_1\":\" \"},\"attachmentParts\":{\"ses_1\":{\"complete\":true,\"parts\":[{\"type\":\"device\",\"name\":\"a.png\",\"mime\":\"image/png\",\"token\":null,\"blob\":\"$digest\"},{\"type\":\"agent\",\"name\":\"explore\"}]}}},{\"folder\":$q,\"activeSessionId\":\"ses_2\",\"viewState\":{\"rightPanelTab\":\"files\"}}]}}"
         std.sys.Fs.write_atomic(in_dir(win, "state.json"), state)?
 
         let p = cn.app.platform.data_profiles.select(.{ home: dir.path().clone(), cwd: dir.path().clone(), os: std.os.target(), app_data: roaming.clone(), local_data: local.clone() }, "")?
@@ -33,8 +41,14 @@ test "the windows, tabs, widths and unsent prompts of the Rust application come 
         let w = all[0].wins[0].clone()
         assert w.tabs.len() == 2 && w.at == 1 && w.tabs[1].session == "ses_2" && w.tabs[0].name == "repo" && w.panel == Area.Files
         assert w.stands == .Some(cn.webview.Standing { x: 34, y: 22, width: 2336, height: 1318, maximized: false })
+        assert std.sys.Fs.read_text(in_dir(s.dir, ZOOM_FILE))? == "12"
         let drafts = s.take_drafts(w.tabs[0].key, [], [], { _ => true })?
-        assert drafts.len() == 1 && std.bytes.to_str(drafts[0].bytes)?.contains("hello")
+        assert drafts.len() == 2 && drafts.any({ d => (std.bytes.to_str(d.bytes) ?? "").contains("hello") })
+        assert drafts.any({ d => { let x = std.bytes.to_str(d.bytes) ?? ""; x.contains("a.png") && x.contains("explore") } }) && s.draft_blob(digest).is_some()
+        let edits = s.file_drafts()?
+        assert edits.len() == 1 && std.bytes.to_str(edits[0])?.contains("typed")
+        let seen = cn.app.missions.remember(.Some(s.clone()), "project", root, cn.app.missions.Seen { through: .Some(99) })
+        assert seen.through == .Some(5) && seen.marks == ["#42"]
         assert std.sys.Fs.exists(in_dir(s.dir, WIDTHS_FILE))? && std.sys.Fs.exists(in_dir(in_dir(p.app_dir, "device-speech"), "choice.json"))?
         assert std.sys.Fs.read_text(in_dir(win, "state.json"))? == state
 
@@ -49,4 +63,22 @@ test "windows Blood has already stay, and get the folders they do not show" {
     let all = with_taken(old, [SavedWin { tabs: [saved_tab("b", "/one"), saved_tab("c", "/two")] }])
     assert all.len() == 1 && all[0].server == "srv" && all[0].wins.len() == 1
     assert [t.key.clone() for t in all[0].wins[0].tabs] == ["a", "c"] && all[0].wins[0].at == 2
+}
+
+test "an edit taken from the Rust application is under this server's name once read back, and is not in conflict with the same file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("taken-edit")?
+        defer dir.close_quiet()
+        let s = cn.app.platform.storage.Store.open(dir.path())?
+        let root = if std.os.target() is .Windows { "C:\\repo" } else { "/repo" }
+        let (name, bytes) = cn.app.files.taken_edit(root, root, "a.txt", "v1", "typed")
+        assert s.save_file_draft(s.generation()?, name, bytes)?
+        for _ in 0..2 {
+            let got: Vec<cn.app.files.Kept> = []
+            cn.app.files.keep_work(.Recall { store: s.clone(), server: "srv", root: root.clone() }) { move m => if move m is .Recalled { drafts } { got.append_move(drafts) } }
+            assert got.len() == 1 && got[0].text == "typed" && got[0].version == "v1"
+        }
+        let left = s.file_drafts()?
+        assert left.len() == 1 && std.bytes.to_str(left[0])?.contains("\"server\":\"srv\"")
+    }
 }

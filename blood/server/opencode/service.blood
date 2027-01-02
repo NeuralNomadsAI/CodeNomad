@@ -96,7 +96,7 @@ fn Connection.activate(c: Connection, binary: str, action: Action) -> str needs 
     }
     // Read before anything stops.
     let env = c.host.daemon_environment()?
-    let e = if restart && before.is_some() { c.host.restart(cli, env, in_time())? } else { c.host.ensure(cli, env, in_time())? }
+    let e = if restart && before.is_some() { c.doer().restart(cli, env, in_time())? } else { c.doer().ensure(cli, env, in_time())? }
     let _ = inspect(e)?
     c.must_still_name(binary)?
     let _ = c.reconnect(binary, in_time())?

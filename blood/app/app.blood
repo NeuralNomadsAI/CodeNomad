@@ -40,6 +40,8 @@ pub struct App {
     pub widths: [Option<f32>; 2] = [.None, .None]
     /// `Act.PreviewAppearance`.
     preview: std.json.Value = .Null
+    /// How large every window draws, in tenths.
+    pub zoom: u64 = 10
     pub cx: Cx
     pub right_tabs: RightTabs = RightTabs {}
     /// The areas that exist once.
@@ -166,6 +168,8 @@ pub enum Msg {
     TogglePreferences { win: u64 }
     /// Opens Settings, or raises it, on a section.
     ShowSettings { win: u64, section: cn.app.settings.Section }
+    /// One step larger or smaller, or 0 for the usual size.
+    Zoom { by: i64 }
     /// A line of a caption menu.
     Menu { win: u64, item: str }
     /// The tabs of the right panel.
@@ -344,6 +348,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .TogglePanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.toggle(side); shown(mut a, w, mut cmds) }
         .PanelsMoved { win } => if a.win_at(win) is .Some(w) { shown(mut a, w, mut cmds) }
         .Split { win, side, e } => if a.win_at(win) is .Some(w) { a.wins[w].panels.drag(side, e); a.keep_widths(w) }
+        .Zoom { by } => a.zoom = if by == 0 { 10 } else { clamp_zoom((a.zoom.to_i64() + by).to_f64() / 10.0) }
         .ResetPanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.reset(side); a.keep_widths(w) }
         .Customize { win } => if a.win_at(win) is .Some(w) { a.wins[w].customizing = !a.wins[w].customizing }
         .ShowPanelTab { id, on } => a.show_panel_tab(id, on)

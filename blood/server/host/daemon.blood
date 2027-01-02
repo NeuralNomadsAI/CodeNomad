@@ -5,6 +5,7 @@ const LOCK_FILE: str = "server.lock"
 const RUNTIME_FILE: str = "runtime.json"
 /// Written by the desktop when this server did not stop: the `startId` it means.
 const STOP_FILE: str = "stop-request"
+const GONE_NS: u64 = 60_000_000_000
 
 /// Holds `server.lock` for as long as this server runs; the system releases it if the process dies.
 pub fn lock_profile(data: str) -> cn.server.fs_util.FileLock needs { cn.server.Machine } fails { Usage } {
@@ -71,11 +72,13 @@ fn has_window(lock: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Stops when the desktop asks for this very start, or 2 s after the last window of its application closed, even killed.
-/// Starts again as a companion when another CodeNomad's server appears.
-pub fn obey_stop_request(app: cn.server.App, usual: str) needs { cn.server.Machine } {
+/// Starts again as a companion when another CodeNomad's server appears. A companion becomes the whole server in place once that
+/// one has been gone for `gone_ns`, which its own restart or update does not take. An empty `usual` never looks.
+pub fn obey_stop_request(app: cn.server.App, usual: str, gone_ns: u64 = GONE_NS) needs { cn.server.Machine } {
     let file = std.path.join(app.launch.data, STOP_FILE)
     let window = if app.launch.env.find({ v => v.0 == "CODENOMAD_WINDOW_LOCK" }) is .Some(v) { v.1.clone() } else { "" }
     let (without, ticks) = (0u64, 0u64)
+    let seen = std.sys.Clock.now()
     while app.pause(500_000_000) {
         if !window.is_empty() {
             // Also one that closed while this server was starting.
@@ -83,7 +86,16 @@ pub fn obey_stop_request(app: cn.server.App, usual: str) needs { cn.server.Machi
             if without >= 4 { app.stop(); return }
         }
         ticks += 1
-        if ticks % 10 == 0 && !app.launch.companion && another_serves(usual, app.launch.data) { let _ = app.restart(); return }
+        if ticks % 10 == 0 && !usual.is_empty() {
+            let now = std.sys.Clock.now()
+            if another_serves(usual, app.launch.data) {
+                if !app.companion() { let _ = app.restart(); return }
+                seen = now
+            } else if app.companion() && now >= seen + gone_ns {
+                app.log.write(.Info, "app", "The other CodeNomad is gone: this server takes over the work it left")
+                app.opencode.take_charge()
+            }
+        }
         let asked: Option<str> = try std.sys.Fs.read_text(file)
         if asked != .Some(app.launch.start_id.clone()) { continue }
         std.sys.Fs.remove(file) ?? ()

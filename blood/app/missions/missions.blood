@@ -15,6 +15,8 @@ pub struct State {
     pub calendars: Vec<cn.client.missions.CalendarView> = []
     pub loading: bool = false
     pub loaded: bool = false
+    /// They run in another CodeNomad, which is closed: seen, not changed.
+    pub read_only: bool = false
     /// The server told of a change while the list was being read.
     pub again: bool = false
     pub error: Option<cn.client.missions.ListError> = .None
@@ -49,7 +51,7 @@ pub struct State {
 
 pub enum Msg {
     Refresh
-    Listed { read: u64, rows: Vec<cn.client.missions.Summary>, project: str, calendars: Vec<cn.client.missions.CalendarView>, now: u64 }
+    Listed { read: u64, rows: Vec<cn.client.missions.Summary>, project: str, calendars: Vec<cn.client.missions.CalendarView>, now: u64, read_only: bool = false }
     Unreadable { read: u64, why: cn.client.missions.ListError }
     Filter { text: str }
     Select { id: str }
@@ -91,13 +93,14 @@ pub enum Job {
     Form { job: FormJob }
     Reader { job: ReaderJob }
     Brief { job: BriefJob }
-    Remember { store: Option<cn.app.platform.storage.Store>, project: str, add: Seen }
+    Remember { store: Option<cn.app.platform.storage.Store>, project: str, root: str, add: Seen }
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Refresh => refresh(mut s, mut fx)
-        .Listed { read, rows, project, calendars, now } => if read == s.read {
+        .Listed { read, rows, project, calendars, now, read_only } => if read == s.read {
+            s.read_only = read_only
             s.rows = rows
             s.project = project
             s.calendars = calendars
@@ -106,7 +109,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.seen.through.is_none() {
                 let through = 0u64
                 for r in s.rows { through = std.num.max(through, r.updated_at.to_u64()) }
-                keep(mut s, cx, Seen { through: .Some(through) }, mut fx)
+                keep(mut s, cx, p, Seen { through: .Some(through) }, mut fx)
             }
             s.loading = false
             s.loaded = true
@@ -224,11 +227,11 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Typing { which, ev } => s.fields.typed.push((which, ev))
         .Nothing => ()
         .Read { msg } => {
-            if msg is .Step { id } { acknowledge(mut s, cx, id, mut fx) }
-            if msg is .Focus { sub: .None, id } { acknowledge(mut s, cx, id, mut fx) }
+            if msg is .Step { id } { acknowledge(mut s, cx, p, id, mut fx) }
+            if msg is .Focus { sub: .None, id } { acknowledge(mut s, cx, p, id, mut fx) }
             reader_update(mut s, p, move msg, mut fx)
         }
-        .Acknowledge { id } => acknowledge(mut s, cx, id, mut fx)
+        .Acknowledge { id } => acknowledge(mut s, cx, p, id, mut fx)
         .Remembered { seen } => {
             let held = std.mem.replace(mut s.seen, seen)
             s.seen.merge(held)
@@ -238,16 +241,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
 }
 
 /// Keeps marks on screen at once and on the device after.
-priv fn keep(mut s: State, cx: cn.app.Cx, move add: Seen, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn keep(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move add: Seen, mut fx: cn.app.Fx<Msg, Job>) {
     let store: Option<cn.app.platform.storage.Store> = if cx.store is .Some(st) {
         .Some(cn.app.platform.storage.Store { dir: st.dir.clone() })
     } else {
         .None
     }
-    fx.run(.Remember { store, project: s.project.clone(), add })
+    fx.run(.Remember { store, project: s.project.clone(), root: p.path.clone(), add })
 }
 
-priv fn acknowledge(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn acknowledge(mut s: State, cx: cn.app.Cx, p: cn.app.Project, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(d) = s.detail else { return }
     let .Some(i) = d.tasks.find_index({ x => x.id == id }) else { return }
     let mission = d.header.root.id.clone()
@@ -255,7 +258,7 @@ priv fn acknowledge(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg,
     let mark = mark_of(mission, d.tasks[i])
     s.seen.marks.push(mark.clone())
     let through = s.seen.through
-    keep(mut s, cx, Seen { through, marks: [mark] }, mut fx)
+    keep(mut s, cx, p, Seen { through, marks: [mark] }, mut fx)
 }
 
 priv fn keep_form(mut s: State, move f: Form) {
@@ -359,13 +362,13 @@ priv fn reread(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     match move job {
-        .Remember { store, project, add } => tell(.Remembered { seen: remember(store, project, move add) })
+        .Remember { store, project, root, add } => tell(.Remembered { seen: remember(store, project, root, move add) })
         .List { read } => match try cn.client.missions.summaries(b) {
             .Ok(page) => {
                 let wall = std.sys.Clock.wall()
                 tell(.Listed {
                     read, rows: page.rows.clone(), project: page.project_id.clone(), calendars: calendars(b)
-                    now: (wall.ns / 1_000_000).to_u64()
+                    now: (wall.ns / 1_000_000).to_u64(), read_only: page.read_only
                 })
             }
             .Err(why) => tell(.Unreadable { read, why })

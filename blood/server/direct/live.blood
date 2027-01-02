@@ -244,7 +244,7 @@ priv fn environment_of(app: cn.server.App) -> Option<Environment> needs { std.sy
         if merged.lookup(name) is .Some(pair) { out.push(pair.0, js(pair.1)) }
     }
     .Some(Environment {
-        variables: if app.launch.companion { "" } else { std.json.encode(out.finish()) }, memory_enabled: json_flag(server, "memoryEnabled"),
+        variables: if app.companion() { "" } else { std.json.encode(out.finish()) }, memory_enabled: json_flag(server, "memoryEnabled"),
     })
 }
 

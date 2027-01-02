@@ -22,7 +22,8 @@ priv fn lines(menu: str) -> Vec<(str, str)> {
         ]
         "window.menu.view" => [
             ("toggle-left-panel", "window.menu.leftPanel"), ("toggle-right-panel", "window.menu.rightPanel"),
-            ("timeline", "window.menu.timeline"), ("", ""), ("fullscreen", "window.menu.native.fullScreen"),
+            ("timeline", "window.menu.timeline"), ("", ""), ("zoom-reset", "window.menu.native.actualSize"),
+            ("zoom-in", "window.menu.native.zoomIn"), ("zoom-out", "window.menu.native.zoomOut"), ("", ""), ("fullscreen", "window.menu.native.fullScreen"),
         ]
         "window.menu.window" => [
             ("new-window", "window.menu.native.newWindow"), ("new-instance", "commands.newInstance.label"),

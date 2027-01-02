@@ -2,56 +2,67 @@
   "en": {
     "instanceTab.actions.toNewWindow": "Move Tab to New Window",
     "instanceTab.actions.toNextWindow": "Move Tab to Next Window",
-    "missions.control.error.otherServer": "Missions run in the other CodeNomad. Open this project there to see them here."
+    "missions.control.error.otherServer": "Missions run in the other CodeNomad. Open this project there to see them here.",
+    "missions.control.readOnly": "These Missions run in the other CodeNomad, which is closed. Open it to run or change them."
   },
   "de": {
     "instanceTab.actions.toNewWindow": "Tab in neues Fenster verschieben",
     "instanceTab.actions.toNextWindow": "Tab ins nächste Fenster verschieben",
-    "missions.control.error.otherServer": "Missionen laufen im anderen CodeNomad. Öffne dieses Projekt dort, um sie hier zu sehen."
+    "missions.control.error.otherServer": "Missionen laufen im anderen CodeNomad. Öffne dieses Projekt dort, um sie hier zu sehen.",
+    "missions.control.readOnly": "Diese Missionen laufen im anderen CodeNomad, das geschlossen ist. Öffne es, um sie auszuführen oder zu ändern."
   },
   "es": {
     "instanceTab.actions.toNewWindow": "Mover la pestaña a una ventana nueva",
     "instanceTab.actions.toNextWindow": "Mover la pestaña a la ventana siguiente",
-    "missions.control.error.otherServer": "Las misiones se ejecutan en el otro CodeNomad. Abre este proyecto allí para verlas aquí."
+    "missions.control.error.otherServer": "Las misiones se ejecutan en el otro CodeNomad. Abre este proyecto allí para verlas aquí.",
+    "missions.control.readOnly": "Estas misiones se ejecutan en el otro CodeNomad, que está cerrado. Ábrelo para ejecutarlas o cambiarlas."
   },
   "fr": {
     "instanceTab.actions.toNewWindow": "Déplacer l’onglet dans une nouvelle fenêtre",
     "instanceTab.actions.toNextWindow": "Déplacer l’onglet dans la fenêtre suivante",
-    "missions.control.error.otherServer": "Les missions tournent dans l'autre CodeNomad. Ouvrez-y ce projet pour les voir ici."
+    "missions.control.error.otherServer": "Les missions tournent dans l'autre CodeNomad. Ouvrez-y ce projet pour les voir ici.",
+    "missions.control.readOnly": "Ces missions tournent dans l'autre CodeNomad, qui est fermé. Ouvrez-le pour les lancer ou les modifier."
   },
   "he": {
     "instanceTab.actions.toNewWindow": "העברת הכרטיסייה לחלון חדש",
     "instanceTab.actions.toNextWindow": "העברת הכרטיסייה לחלון הבא",
-    "missions.control.error.otherServer": "המשימות פועלות ב-CodeNomad האחר. פתחו בו את הפרויקט הזה כדי לראות אותן כאן."
+    "missions.control.error.otherServer": "המשימות פועלות ב-CodeNomad האחר. פתחו בו את הפרויקט הזה כדי לראות אותן כאן.",
+    "missions.control.readOnly": "המשימות האלה פועלות ב-CodeNomad האחר, שסגור כעת. פתחו אותו כדי להפעיל או לשנות אותן."
   },
   "ja": {
     "instanceTab.actions.toNewWindow": "タブを新しいウィンドウに移動",
     "instanceTab.actions.toNextWindow": "タブを次のウィンドウに移動",
-    "missions.control.error.otherServer": "ミッションはもう一方の CodeNomad で実行されています。そちらでこのプロジェクトを開くと、ここに表示されます。"
+    "missions.control.error.otherServer": "ミッションはもう一方の CodeNomad で実行されています。そちらでこのプロジェクトを開くと、ここに表示されます。",
+    "missions.control.readOnly": "これらのミッションは、現在閉じているもう一方の CodeNomad で実行されます。実行や変更をするには、そちらを開いてください。"
   },
   "ne": {
     "instanceTab.actions.toNewWindow": "ट्याबलाई नयाँ विन्डोमा सार्नुहोस्",
     "instanceTab.actions.toNextWindow": "ट्याबलाई अर्को विन्डोमा सार्नुहोस्",
-    "missions.control.error.otherServer": "मिसनहरू अर्को CodeNomad मा चल्छन्। यहाँ हेर्न त्यहाँ यो परियोजना खोल्नुहोस्।"
+    "missions.control.error.otherServer": "मिसनहरू अर्को CodeNomad मा चल्छन्। यहाँ हेर्न त्यहाँ यो परियोजना खोल्नुहोस्।",
+    "missions.control.readOnly": "यी मिसनहरू अर्को CodeNomad मा चल्छन्, जुन बन्द छ। चलाउन वा बदल्न त्यसलाई खोल्नुहोस्।"
   },
   "pt-BR": {
     "instanceTab.actions.toNewWindow": "Mover a aba para uma nova janela",
     "instanceTab.actions.toNextWindow": "Mover a aba para a próxima janela",
-    "missions.control.error.otherServer": "As missões são executadas no outro CodeNomad. Abra este projeto lá para vê-las aqui."
+    "missions.control.error.otherServer": "As missões são executadas no outro CodeNomad. Abra este projeto lá para vê-las aqui.",
+    "missions.control.readOnly": "Estas missões são executadas no outro CodeNomad, que está fechado. Abra-o para executá-las ou alterá-las."
   },
   "ru": {
     "instanceTab.actions.toNewWindow": "Переместить вкладку в новое окно",
     "instanceTab.actions.toNextWindow": "Переместить вкладку в следующее окно",
-    "missions.control.error.otherServer": "Миссии выполняются в другом CodeNomad. Откройте в нём этот проект, чтобы видеть их здесь."
+    "missions.control.error.otherServer": "Миссии выполняются в другом CodeNomad. Откройте в нём этот проект, чтобы видеть их здесь.",
+    "missions.control.readOnly": "Эти миссии выполняются в другом CodeNomad, который закрыт. Откройте его, чтобы запускать или изменять их."
   },
   "tr": {
     "instanceTab.actions.toNewWindow": "Sekmeyi yeni pencereye taşı",
     "instanceTab.actions.toNextWindow": "Sekmeyi sonraki pencereye taşı",
-    "missions.control.error.otherServer": "Görevler diğer CodeNomad uygulamasında çalışıyor. Burada görmek için bu projeyi orada açın."
+    "missions.control.error.otherServer": "Görevler diğer CodeNomad uygulamasında çalışıyor. Burada görmek için bu projeyi orada açın.",
+    "missions.control.readOnly": "Bu görevler, şu anda kapalı olan diğer CodeNomad uygulamasında çalışıyor. Çalıştırmak veya değiştirmek için onu açın."
   },
   "zh-Hans": {
     "instanceTab.actions.toNewWindow": "将标签页移至新窗口",
     "instanceTab.actions.toNextWindow": "将标签页移至下一个窗口",
-    "missions.control.error.otherServer": "任务在另一个 CodeNomad 中运行。在那里打开此项目即可在此处查看。"
+    "missions.control.error.otherServer": "任务在另一个 CodeNomad 中运行。在那里打开此项目即可在此处查看。",
+    "missions.control.readOnly": "这些任务在另一个 CodeNomad 中运行，而它已关闭。请打开它来运行或更改这些任务。"
   }
 }

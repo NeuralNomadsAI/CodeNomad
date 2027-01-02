@@ -222,6 +222,14 @@ pub fn Waits.load(mut w: Waits, text: str) -> bool {
     true
 }
 
+/// Takes in the rows of another server, to be saved as this one's.
+pub fn Waits.take(mut w: Waits, text: str) {
+    let (saved, loaded) = (w.saved.clone(), w.loaded)
+    let _ = w.load(text)
+    w.saved = saved
+    w.loaded = loaded
+}
+
 /// The text to write, when the rows differ from what the file holds. `kept` confirms the write.
 pub fn Waits.unsaved(w: Waits) -> Option<str> {
     let text = w.json(true).encode()

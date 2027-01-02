@@ -1,0 +1,47 @@
+/// The Missions of the other CodeNomad while it is closed: seen, not run nor changed. They are read from a copy, since even
+/// reading a SQLite record writes beside it.
+namespace cn.server.missions
+
+/// Whether the other CodeNomad has Missions.
+fn left_closed(app: cn.server.App) -> bool needs { std.sys.Fs } { !app.launch.other.is_empty() && app.launch.other != app.launch.data && present(app.launch.other) }
+
+/// In place of `route`.
+fn show_closed(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    for (method, pattern, name, _) in routes() {
+        if !ex.on(method, pattern) { continue }
+        if !(method is .Get) && name != "panel" { fail coded(503, "These Missions run in the other CodeNomad, which is closed", "in-other-codenomad") }
+        copy_closed(app) catch { e => fail refuse(503, e.message()) }
+        return provide { Host.Served(app), cn.server.direct.Host.Served(app) } { route(app.missions.closed, mut ex)? }
+    }
+    false
+}
+
+/// What tells one state of the record from another; its journal holds the latest changes.
+priv fn files_state(folder: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for name in [FILE, "$FILE-wal"] {
+        out = match try std.sys.Fs.stat(std.path.join(folder, name)) { .Ok(s) => "$out${s.len}/${s.modified.ns} ", .Err(_) => "$out- " }
+    }
+    out
+}
+
+fn copy_closed(app: cn.server.App) needs { cn.server.Machine } fails { cn.missions.Error } {
+    let from = app.launch.other.clone()
+    let m: view Missions = app.missions.closed
+    let now = files_state(from)
+    if m.is_open() && app.missions.copied.with({ mut c => c.clone() }) == now { return }
+    m.lay_down()
+    let done: Option<()> = try { replace_files(from, m.data)? }
+    m.take_up(done is .Some(_))?
+    app.missions.copied.with({ mut c => c = now })
+}
+
+priv fn replace_files(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for name in [FILE, "$FILE-wal", "$FILE-shm"] {
+        let (theirs, mine) = (std.path.join(from, name), std.path.join(to, name))
+        if there(mine) { std.sys.Fs.remove(mine)? }
+        // The third is made again from the second.
+        if !name.ends_with("-shm") && there(theirs) { std.sys.Fs.write(mine, std.sys.Fs.read(theirs)?)? }
+    }
+}

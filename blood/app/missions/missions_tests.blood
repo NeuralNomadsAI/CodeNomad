@@ -33,6 +33,19 @@ test "an older answer never replaces a newer list" {
     assert r.tab().missions.rows.len() == 2
 }
 
+test "a result seen in the Rust application has the mark it wrote" {
+    assert cn.app.missions.taken_mark("msn_1", "t1", 1796667858082) == "#7623121306864895"
+}
+
+test "the Missions of a closed CodeNomad say so, and offer no change" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    let bar = cn.app.testing.at(.Missions).child("bar").child("create")
+    assert r.shows(bar)
+    r.tell(tab, .Missions { msg: .Refresh })
+    r.tell(tab, .Missions { msg: .Listed { read: r.tab().missions.read, rows: rows(), project: "p", calendars: [], now: 1, read_only: true } })
+    assert !r.shows(bar) && r.shows(cn.app.testing.at(.Missions).child("readOnly")) && r.shows(list("top"))
+}
 test "sub-Missions show under an expanded parent, and a filter opens the way to its matches" {
     let all = [row("top", .None), row("sub", .Some("top")), row("other", .Some("gone"))]
     let closed = cn.app.missions.visible(all, Set.new(), "")

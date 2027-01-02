@@ -1,4 +1,3 @@
 - No wait for the tool link before a turn (`Host.await_tools`).
 - The blank-session cleanup guard is not taken (session cleanup is not ported).
-- The agent tools (`direct-publish`, `direct-read`, `call_tool`) are not wired to the tool dispatch.
 - The macOS Keychain side of `SystemVault`: `server/direct/keystore.blood` has never been run there, nor shown to read a secret the former C saved.

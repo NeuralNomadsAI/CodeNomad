@@ -7,6 +7,14 @@ pub fn run(app: cn.server.App) needs { cn.server.Machine } {
     provide { ServerHost(app) } { serve(app) }
 }
 
+/// Whether a preview can be driven: the application started this server for its windows, which have one.
+pub fn has_windows(app: cn.server.App) -> bool { app.launch.background }
+
+/// The `preview` tool called by a conversation.
+pub fn agent_call(app: cn.server.App, session: str, input: std.json.Value, cancel: () -> bool) -> Result<str, str> needs { cn.server.Machine } {
+    provide { ServerHost(app) } { call_preview(app.native_browser, session, input, cancel) }
+}
+
 priv fn endpoint(app: cn.server.App, connection: u64) -> Option<cn.server.opencode_wire.Endpoint> {
     let link = app.opencode.link()?
     if link.id == connection { .Some(link.e.clone()) } else { .None }

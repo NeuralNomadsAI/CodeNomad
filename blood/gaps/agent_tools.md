@@ -1,2 +1,2 @@
-- `live.blood` gives `help`, `memory` and, once a window answers, `inspect`, `act` and `screenshot`. Direct (`direct.Host`), conversation search (the history reads) and the browser `preview` (`native_browser.Host`) offer nothing until they have a live host; each then adds its definition and its call there.
+- `inspect`, `act` and `screenshot` are given once a window answers the server. `preview` lists only the tabs that hold the conversation's browser.
 - A wake during the folder reads is only seen at the next tick: the loop reads and links in turn, without a task beside the read.

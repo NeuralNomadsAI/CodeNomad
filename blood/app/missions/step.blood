@@ -23,7 +23,7 @@ fn step_page(r: Reader, s: State, t: cn.theme.Theme, sessions: cn.app.state.Sess
                 button(mut v, t, "expand", t.tr(key), .Read { msg: .Expand { id: id.clone() } })
                 button(mut v, t, "child", t.tr("missions.workflow.subMission.open"), .Read { msg: .Mission { id: id.clone() } })
             }
-            if upcoming(task) && !editing {
+            if upcoming(task) && !editing && !s.read_only {
                 button(mut v, t, "edit", t.tr("missions.workflow.editStep.action"), .Read { msg: .Edit })
             }
         }

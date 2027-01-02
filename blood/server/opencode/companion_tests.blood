@@ -1,9 +1,12 @@
 // What a companion leaves to the other CodeNomad on the same OpenCode.
 namespace cn.server.opencode
 
-test "a companion waits for OpenCode, and neither starts, stops nor updates it" {
+test "a companion starts an OpenCode nobody needed yet, and neither starts one that was lost, stops nor updates it" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         let dir = scratch("companion")
+        let theirs = std.path.join(dir, "theirs.yaml")
+        std.sys.Fs.write_atomic(theirs, "server:\n  environmentVariables:\n    FROM_THEIRS: \"1\"\n")?
+        assert Host { theirs, ..Host.read("") }.for_both().daemon_environment()?.any({ v => v.0 == "FROM_THEIRS" })
         let fake = daemon(12)
         let h = Host { companion: true, ..Host.read("") }
         let seen = fake.run({ e =>
@@ -11,6 +14,9 @@ test "a companion waits for OpenCode, and neither starts, stops nor updates it" 
             put(dir, "version.txt", "2.6.7\n")
             connected(h, dir, { c =>
                 let out = [attached(c)]
+                put(dir, "status.txt", "stopped\n")
+                if c.link() is .Some(l) { let _ = c.invalidate(l.id) }
+                out.push(attached(c))
                 // Started by the other one.
                 put(dir, "status.txt", "${e.url}\n")
                 out.push(attached(c))
@@ -20,7 +26,7 @@ test "a companion waits for OpenCode, and neither starts, stops nor updates it" 
                 out
             })
         })
-        std.test.assert_eq_str("left alone", std.text.join(seen, "|"), "$LEFT|12|$LEFT|installation_in_use 409|0 true true")
+        std.test.assert_eq_str("left alone", std.text.join(seen, "|"), "12|$LEFT|12|$LEFT|installation_in_use 409|1 true true")
         fake.close()
         std.sys.Fs.remove_tree(dir)?
     }

@@ -45,23 +45,50 @@ priv fn take_windows(s: cn.app.platform.storage.Store, from: str) needs { std.sy
     let registry = read_json(from, "windows-v1.json")
     let active = cn.client.value.text(registry, "active")
     let ids = cn.app.status.strings(registry, "windows")
+    // It lists its windows once it had several.
+    if ids.is_empty() { ids.push("main") }
     // The one used last is the first to show.
     ids.sort_by_key { id => if id == active { 0u64 } else { 1 } }
+    let seen = read_json(from, "mission-task-seen.json")
+    take_edits(s, from)?
     let wins: Vec<SavedWin> = []
     for id in ids {
         if wins.len() >= MAX_WINS || id.contains("/") || id.contains("\\") || id.contains("..") { continue }
         let dir = if id == "main" { from.clone() } else { cn.app.platform.join(from, "window-$id") }
-        if wins.is_empty() { copy_missing(dir, s.dir, WIDTHS_FILE)? }
+        if wins.is_empty() {
+            copy_missing(dir, s.dir, WIDTHS_FILE)?
+            if cn.client.at(read_json(from, "window-frame.json"), "zoom") is .Some(z) && !std.sys.Fs.exists(cn.app.platform.join(s.dir, ZOOM_FILE))? {
+                cn.app.platform.storage.save_file(s.dir, ZOOM_FILE, 8, std.bytes.of_str("${clamp_zoom(z.as_f64() ?? 1.0)}"))?
+            }
+        }
         let drafts: Vec<cn.app.platform.storage.DraftFile> = []
-        wins.push(taken_win(read_json(dir, "state.json"), read_json(dir, "window-frame.json"), "taken-${wins.len()}", mut drafts))
-        for d in drafts { let _ = s.save_draft(s.generation()?, d, "", { _ => [] })? }
+        wins.push(taken_win(read_json(dir, "state.json"), read_json(dir, "window-frame.json"), "taken-${wins.len()}", mut drafts, { digest =>
+            if !cn.app.platform.storage.valid_digest(digest) { return .None }
+            (try cn.app.platform.storage.read_file(cn.app.platform.join(dir, cn.app.platform.storage.BLOB_DIR), digest, cn.app.platform.storage.MAX_BLOB_BYTES)).ok() ?? .None
+        }))
+        for d in drafts { let _ = s.save_draft(s.generation()?, d, "", { bytes => cn.app.composer.named(bytes) })? }
+        for t in wins[wins.len() - 1].tabs { if t.sidecar.is_empty() { cn.app.missions.take_seen(s, seen, t.server, t.identity, t.path)? } }
     }
     if wins.is_empty() { return }
     s.update(LAYOUT_FILE, LAYOUT_LIMIT) { old => encode_layouts(with_taken(if old is .Some(bytes) { decode_layouts(bytes) } else { [] }, wins)) }?
 }
 
+/// What was typed in files and not saved, one file for all the windows.
+priv fn take_edits(s: cn.app.platform.storage.Store, from: str) needs { std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    let .List { items } = read_json(from, "workspace-file-drafts.json") else { return }
+    for i in 0..items.len() {
+        let field: Vec<str> = []
+        for at in 0..6 { field.push(if items[i].at_view(at) is .Some(.Str(x)) { x.clone() } else { "" }) }
+        // The server, the project, the folder, the file, its version and the text.
+        let (root, directory, path) = (field[1].clone(), field[2].clone(), field[3].clone())
+        if root.is_empty() || directory.is_empty() || path.is_empty() { continue }
+        let (name, bytes) = cn.app.files.taken_edit(root, directory, path, field[4], field[5])
+        let _ = s.save_file_draft(s.generation()?, name, bytes)?
+    }
+}
+
 /// One window of the Rust application. `key` starts the keys of its tabs, and the names of their `drafts`.
-pub fn taken_win(state: std.json.Value, frame: std.json.Value, key: str, mut drafts: Vec<cn.app.platform.storage.DraftFile>) -> SavedWin {
+pub fn taken_win(state: std.json.Value, frame: std.json.Value, key: str, mut drafts: Vec<cn.app.platform.storage.DraftFile>, blob: |str| -> Option<Vec<u8>>) -> SavedWin {
     let w = SavedWin {}
     let (place, size) = (list_in(frame, "position"), list_in(frame, "contentSize"))
     if place.len() == 2 && size.len() == 2 {
@@ -84,14 +111,16 @@ pub fn taken_win(state: std.json.Value, frame: std.json.Value, key: str, mut dra
             if name.is_empty() { name = cn.client.server_path.basename(path) }
             let id = "$key-$i"
             w.tabs.push(SavedTab { key: id.clone(), path: path.clone(), name, session: cn.client.value.text(t, "activeSessionId"), server: cn.client.value.text(t, "backendId"), identity: cn.client.value.text(t, "serverId"), sidecar })
-            let typed = t.get_view("drafts") ?? continue
-            let .Object { keys, .. } = typed else { continue }
+            let (typed, with) = (t.get("drafts") ?? .Null, t.get("attachmentParts") ?? .Null)
+            let sessions: Vec<str> = []
+            for v in [typed.clone(), with.clone()] { if v is .Object { keys, .. } { for k in 0..keys.len() { if !sessions.contains(keys[k]) { sessions.push(keys[k].clone()) } } } }
             let shells = cn.app.status.strings(t, "shellDrafts")
-            for k in 0..keys.len() {
-                let (session, text) = (keys[k].clone(), cn.client.value.text(typed, keys[k]))
-                if text.trim().is_empty() { continue }
+            for session in sessions {
+                let text = if typed.get_view(session) is .Some(.Str(x)) { x.clone() } else { "" }
+                let parts = cn.app.composer.taken_parts(with.get(session) ?? .Null, text, blob)
+                if text.trim().is_empty() && parts.0.is_empty() { continue }
                 // Without a server: a draft typed before it said which one it is. The tab of its folder takes it.
-                drafts.push(cn.app.composer.draft_of(id, path, if session == "__no_session_draft__" { "" } else { session.clone() }, text, shells.contains(session)))
+                drafts.push(cn.app.composer.draft_of(id, path, if session == "__no_session_draft__" { "" } else { session.clone() }, text, shells.contains(session), parts))
             }
         }
     }

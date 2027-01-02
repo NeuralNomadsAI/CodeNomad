@@ -1,14 +1,20 @@
 /// The tools of this server's own areas, and the task that gives them to OpenCode.
 namespace cn.server.agent_tools
 
-/// Direct, conversation search and the browser `preview` give theirs once they reach OpenCode from here.
 layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
     fn definitions(area: Area) -> Vec<std.json.Value> {
         match area {
             .Help => [cn.server.help.tool_definition()]
             .Memory => [cn.server.memory.tool_definition()]
-            .Preview => cn.server.automation.definitions()
-            _ => []
+            .Direct => [cn.server.settings.json(cn.server.direct.tool_definition())]
+            .SessionSearch => [cn.server.settings.json(cn.server.sessions.search.DEFINITION)]
+            .Preview => {
+                let out: Vec<std.json.Value> = []
+                if cn.server.native_browser.has_windows(app) { out.push(cn.server.native_browser.definition()) }
+                // Once a window of the application answers this server.
+                if app.automation.seen() { out.append_move(cn.server.automation.definitions()) }
+                out
+            }
         }
     }
     fn run(name: str, session: str, folder: str, input: std.json.Value, cancel: std.tasks.CancelSource) -> Outcome {
@@ -16,12 +22,22 @@ layer Given(app: cn.server.App): Tools needs { cn.server.Machine } {
             "help" => match try cn.server.help.tool_call(input) { .Ok(t) => .Done(t.clone()), .Err(.Topic { message }) => .Refused(message.clone()) }
             "memory" => match cn.server.memory.agent_call(app, session, input, { => cancel.is_cancelled() }) { .Ok(t) => .Done(t.clone()), .Err(message) => .Refused(message.clone()) }
             "inspect" | "act" | "screenshot" => match cn.server.automation.call(app, session, name, input, { => cancel.is_cancelled() }) { .Ok(parts) => .Content(parts.clone()), .Err(message) => .Refused(message.clone()) }
+            "direct" => {
+                // `call_tool` checks that the conversation is of a folder served here.
+                let reaches = app.opencode.link().is_some()
+                let done = provide { cn.server.direct.Host.Served(app) } { cn.server.direct.call_tool(app.direct.direct, session, input, reaches, cancel.is_cancelled()) }
+                match done { .Ok(t) => .Done(t.clone()), .Err(message) => .Refused(message.clone()) }
+            }
+            "session_search" => {
+                let .Ok(asked) = try std.json.Doc.parse(input.encode()) else { return .Refused(cn.server.sessions.search.INVALID) }
+                match cn.server.sessions.search.call(app, session, folder, asked.root()) { .Ok(t) => .Done(t.clone()), .Err(message) => .Refused(message.clone()) }
+            }
+            "preview" => match cn.server.native_browser.agent_call(app, session, input, { => cancel.is_cancelled() }) { .Ok(t) => .Done(t.clone()), .Err(message) => .Refused(message.clone()) }
             _ => .Unknown
         }
     }
     fn memory_enabled() -> bool { (try cn.server.memory.enabled(app.settings)).unwrap_or(false) }
-    /// Once a window of the application answers this server.
-    fn preview_available() -> bool { app.automation.seen() }
+    fn preview_available() -> bool { cn.server.native_browser.has_windows(app) || app.automation.seen() }
     fn missions_on() -> bool { false }
     fn alone() -> bool { cn.server.automation.alone(cn.server.older_install.bridges_folder(app.launch.env.view_of())) }
 }

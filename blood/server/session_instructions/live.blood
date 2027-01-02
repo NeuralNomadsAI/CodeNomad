@@ -28,10 +28,10 @@ pub fn Entries.close(move e: Entries) {
 
 pub layer Live(app: cn.server.App, endpoint: u64): Host needs { cn.server.Machine } {
     fn current(endpoint: u64) -> bool { app.opencode.is_current(endpoint) }
-    // Nothing tells yet whether another server runs, nor whether a preview can be driven: gaps/session_instructions.md.
+    // Nothing tells yet whether another server runs: gaps/session_instructions.md.
     fn shared() -> bool { false }
     fn speaks(endpoint: u64, session: str) -> bool { true }
-    fn preview_available() -> bool { false }
+    fn preview_available() -> bool { cn.server.native_browser.has_windows(app) }
     fn titles(session: str) -> Titles {
         if !has_route(app, endpoint) { return Titles { supported: false } }
         Titles { supported: true, value: cn.server.memory.titles_of(app, session) }
@@ -68,7 +68,7 @@ priv fn has_route(app: cn.server.App, endpoint: u64) -> bool needs { std.sys.Net
 
 /// Before a turn this server sends.
 pub fn before_turn(app: cn.server.App, endpoint: u64, session: str, memory_enabled: bool) needs { cn.server.Machine } {
-    if app.launch.companion { return }
+    if app.companion() { return }
     provide { Live(app, endpoint) } { sync(app.instructions.written, endpoint, session, memory_enabled) }
 }
 

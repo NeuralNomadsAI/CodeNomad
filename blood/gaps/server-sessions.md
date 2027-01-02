@@ -6,7 +6,6 @@ These functions are ready and tested here, without the caller they need:
 
 - OpenCode proxy: `Fence.enter_write`/`leave_write` around each write to a conversation, `Forks.begin`/`end` and `is_long_write` around a copy or a removal, `media.defer_list` on a list of messages when `media.wants_deferred`.
 - Extensions: `images`, `images_conversation` and `panel_directory` for panel scripts.
-- Agent tools: `search.call` answers `session_search`; `search.DEFINITION` declares it.
 - Tool link: a window read with the placement header does not tell it which folder is on screen (`tool_link::shown`).
 
 ## Differences

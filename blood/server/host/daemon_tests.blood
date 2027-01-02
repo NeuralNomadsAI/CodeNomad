@@ -110,6 +110,37 @@ test "the application's server ends with its last window, and becomes a companio
     }
 }
 
+test "a companion becomes the whole server in place once the other CodeNomad is gone, and not during its restart" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let (data, other) = (std.path.join(dir.path(), "blood"), std.path.join(dir.path(), "rust"))
+        for folder in [data.clone(), other.clone()] { std.sys.Fs.make_dir_all(folder)? }
+        let usual = std.path.join(other, "config.yaml")
+        let record = std.path.join(other, RUNTIME_FILE)
+        std.sys.Fs.write_atomic(record, "{\"pid\":${std.sys.Process.pid()}}")?
+        let app = cn.server.App.new(.{ data, other, companion: true, start_id: "start", auth: .{ skip: true } })
+        defer app.close()
+        scope {
+            let watch = fork { obey_stop_request(app, usual, 8_000_000_000) }
+            // Gone for one look only, as in a restart.
+            std.sys.Clock.sleep(std.time.millis(5500))
+            std.sys.Fs.remove(record) ?? ()
+            std.sys.Clock.sleep(std.time.millis(5500))
+            assert app.companion()
+            std.sys.Fs.write_atomic(record, "{\"pid\":${std.sys.Process.pid()}}") ?? ()
+            std.sys.Clock.sleep(std.time.millis(5000))
+            assert app.companion()
+            std.sys.Fs.remove(record) ?? ()
+            let until = std.sys.Clock.now() + 30_000_000_000
+            while app.companion() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(100)) }
+            assert !app.companion() && !app.stops()
+            app.stop()
+            watch.join_ok()
+        }
+        assert !app.restarts()
+    }
+}
 test "a log someone chose is written where its own path says" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         let dir = std.r#test.TempDir.with_prefix("log")?

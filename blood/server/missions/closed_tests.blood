@@ -1,0 +1,33 @@
+namespace cn.server.missions
+
+fn add_to(folder: str, title: str) needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let s = cn.missions.Store.open(std.path.join(folder, FILE))?
+    defer s.close()
+    let _ = s.create(cn.missions.NewMission { project: "p", title: title.clone(), directory: "/repo" }, 1)?
+}
+
+test "the Missions of a closed CodeNomad are seen from a copy, as it last left them, and nothing changes them" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("closed")?
+        defer dir.close_quiet()
+        let (data, other) = (std.path.join(dir.path(), "blood"), std.path.join(dir.path(), "rust"))
+        for folder in [data.clone(), other.clone()] { std.sys.Fs.make_dir_all(folder)? }
+        let app = cn.server.App.new(.{ data: data.clone(), other: other.clone() })
+        defer app.close()
+        assert !left_closed(app)
+
+        add_to(other, "First")?
+        assert left_closed(app)
+        let before = files_state(other)
+        for _ in 0..2 { copy_closed(app)? }
+        assert app.missions.closed.with({ s => s.missions("p")? })?.len() == 1 && files_state(other) == before
+        // It ran again meanwhile.
+        add_to(other, "Second")?
+        copy_closed(app)?
+        assert app.missions.closed.with({ s => s.missions("p")? })?.len() == 2
+
+        let refused = cn.server.call(app, "POST", "/api/workspaces/w/missions/v3/m/control", [("content-type", "application/json")], "{\"action\":\"start\"}")
+        assert refused.status == 503 && refused.body.contains("in-other-codenomad")
+        assert !present(data)
+    }
+}

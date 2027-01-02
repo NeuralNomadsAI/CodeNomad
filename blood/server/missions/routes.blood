@@ -85,7 +85,8 @@ fn Missions.serve(m: Missions, r: Request) -> std.json.Value
         "list" => m.asked(window, "list", object([]), false)?.1
         "summaries" => {
             let (o, out) = m.asked(window, "summaries", object([]), false)?
-            object([("projectID", text(o.project)), ("missions", list([brief(doc) for doc in rows(out, "missions")]))])
+            let answer = object([("projectID", text(o.project)), ("missions", list([brief(doc) for doc in rows(out, "missions")]))])
+            if m.copied { with(answer, "readOnly", flag(true)) } else { answer }
         }
         "get" => m.asked(window, "get", target(id)?, false)?.1
         "create" => {

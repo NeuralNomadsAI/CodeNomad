@@ -3,6 +3,7 @@
 // For what waits for the user: "permission" calls the shell and writes a file in one turn, both to be asked about;
 // "command" calls the shell alone; "question" asks three things; "delegate" has a subagent do "permission",
 // "explore" has one answer slowly.
+// "agent tools" calls each tool this computer's CodeNomad gives, and returns what each answered.
 // Each call is numbered, so that the repository tells what ran: a commit "trial-N", a file "trial-N.txt".
 // A Mission whose objective holds the word "mission" gets three steps, the third waiting for the two others, each run by a
 // subagent that answers in a line ("slow" in the objective: after 40 s), then is finished. Without the word, or for the
@@ -43,11 +44,18 @@ const questions = { questions: [
   { header: "Parts", question: "Which parts?", multiple: true, options: choices("Code", "Tests", "Docs") },
   { header: "Name", question: "What name?", options: [] },
 ] }
+const agentTools = `const out = {}
+for (const [name, input] of [["help", { topic: "browser" }], ["memory", { action: "list", scope: "global" }], ["memory", { action: "save", scope: "project", title: "Saved by a trial", type: "fact", text: "Kept." }],
+  ["direct", { action: "publish", text: "Hello from a trial" }], ["session_search", { query: "answer" }], ["preview", { action: "targets" }]])
+  try { const said = await tools.codenomad[name](input); out[name + (input.action ? " " + input.action : "")] = (typeof said === "string" ? said : JSON.stringify(said)).slice(0, 400) }
+  catch (e) { out[name + (input.action ? " " + input.action : "")] = "FAILED " + e.message }
+return "ANSWERS " + JSON.stringify(out)`
 /** The tool calls a prompt's word asks for, by the names OpenCode offers. */
 function calls(prompt, tools) {
   const offered = (names) => tools.find((f) => names.test(f?.name))?.name
   const call = (name, args) => (name ? [{ name, args }] : [])
   const shell = offered(/^(shell|bash)$/), write = offered(/^write$/)
+  if (/\bagent tools\b/.test(prompt)) return call(offered(/^execute$/), { code: agentTools })
   if (/\bdelegate\b/.test(prompt)) return call(offered(/^(subagent|task)$/), { agent: "general", description: "Ask", prompt: "permission" })
   if (/\bexplore\b/.test(prompt)) return call(offered(/^(subagent|task)$/), { agent: "general", description: "Read the files", prompt: "A slow look" })
   if (/\bpermission\b/.test(prompt)) return [...call(shell, shellCall()), ...call(write, writeCall())]
@@ -157,6 +165,10 @@ const server = http.createServer(async (req, res) => {
     JSON.stringify(tools.map((f) => f?.name)),
     JSON.stringify(Object.keys(tools.find((f) => /^(subagent|task)$/.test(f?.name))?.parameters?.properties ?? {})))
   if (isWorker && objectiveHas(all, "slow")) await pause(40_000)
+  if (ask.tools?.length && /\brefused on quota\b/.test(prompt)) {
+    res.writeHead(429, { "content-type": "application/json" })
+    return res.end(JSON.stringify({ error: { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" } }))
+  }
   const text = !ask.tools?.length ? "Trial conversation" : isWorker ? "Done: a README and one commit." : isCoordinator ? "The Mission goes on."
     : last?.role === "tool" ? "The history has one commit." : /\blong\b/.test(prompt) ? answer.repeat(16) : answer
   const chunk = (delta, finish_reason = null) => ({ id: "trial", object: "chat.completion.chunk", model: "trial",

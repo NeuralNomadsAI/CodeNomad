@@ -20,12 +20,13 @@ one reads it again, both run together, and the Blood one is killed while it writ
 ## Beside another CodeNomad on the same OpenCode
 
 Two servers with folders of their own still share OpenCode, and some work there is for one only. A companion leaves it to the other server. The
-application's own server becomes one by itself while `~/.config/codenomad/runtime.json` names a running server, even one that starts later; it stays one
-until its next start. `serve --companion` (or `CLI_COMPANION=1`) asks for it. `tools/companion.ps1` proves it.
+application's own server becomes one by itself while `~/.config/codenomad/runtime.json` names a running server, even one that starts later. Once that one
+has been gone for a minute, which an update or a restart does not take, it does the whole work itself, in place: same process, same address, nothing cut. `serve --companion` (or
+`CLI_COMPANION=1`) asks for a companion that stays one. `tools/companion.ps1` proves both (`-Alone` for the second).
 
 | Left to the other server | What two would do |
 | --- | --- |
-| Starting, stopping, updating OpenCode; its start at login | Start it without the variables the other server gives it |
+| Stopping and updating OpenCode, and starting it again once lost; its start at login. One that nobody had started yet is started with the other server's variables | Start it in the middle of an update or a restart |
 | The agents' `codenomad` and `missions` tools | OpenCode uses the newest: the agents would lose those of the other server |
 | The memory titles in conversations | Overwrite or remove the other server's |
 | The variables of a conversation, at each message sent | Replace the other server's; a conversation made here has those OpenCode started with |
@@ -37,6 +38,10 @@ The system's notifications are left to the other application too: the Blood wind
 
 Missions are seen and used from both: a companion passes each request on to the server `runtime.json` names, signed in with the token written there, and
 gives its own windows the events that come back (`server/missions/beside.blood`). It opens nothing there: a project not open in the other application says so.
+While that one is closed, its Missions are shown from a copy of its record and cannot be changed (`server/missions/closed.blood`).
+
+Alone, Blood also restarts the conversations that one left waiting for a quota. What it then saves stays in its own folder: the memory and the Direct messages
+of that time are not in the Rust application when it comes back.
 
 ## The first start
 
@@ -45,11 +50,12 @@ stays, and `taken-over`, in each folder, says what is done: what could not be re
 
 - **Server** (`server/host/take_over.blood`): `config.yaml` and `state.yaml` (theme, shortcuts, preferences, palettes, recent folders, models, saved servers,
   speech, variables, SideCars), `instances/`, `memory/` with its history, `voice/`, panel scripts with their notes, HTML panels, permission decisions.
-- **Application** (`app/take_over.blood`): windows and their place, tabs, unsent texts, widths of the panels, whether windows come back, the speech choice of the device.
+- **Application** (`app/take_over.blood`): windows, their place and zoom, tabs, unsent texts with their files, unsaved file edits,
+  the Mission results already seen, widths of the panels, whether windows come back, the speech choice of the device.
 - **Not copied, for one server only:** the server's identity and its network listener, paired devices, certificates, push subscriptions, messenger bridges,
-  Missions, Direct threads, Remote Control, quota waits.
-- **Not copied, for lack of a place or a key that fits:** files attached to unsent texts, unsaved file edits, unread and new marks, preview addresses and
-  sign-ins, the zoom of the window, sign-ins to saved servers, temporary folders, downloaded speech models.
+  Missions, Direct threads, Remote Control. Quota waits are taken only once that one is gone.
+- **Not copied, for lack of a place or a key that fits:** unread marks of conversations (Rust does not save them), new marks of the memory, preview addresses
+  and sign-ins, sign-ins to saved servers, temporary folders, downloaded speech models.
 
 Afterwards the two go their own ways: a change in one is not seen by the other.
 
@@ -140,16 +146,16 @@ The Blood application writes none of these. What it copies at its first start is
 | --- | --- | --- | --- |
 | `<data>/right-panel-customization.json` (or `RUNE_STATE_DIR`) | JSON: tab and section order, hidden ones | Read until the first change, then its own copy in `~/.config/codenomad-blood` | Nothing |
 | `<app>/windows-v1.json` and `.lock` | JSON: windows, tabs, active one | `windows.json` | Nothing |
-| `<app>/state.json` and `state.lock` | JSON: drafts, unread marks, expanded items, filters | `state.json`, `composer-drafts/` | Unread marks |
-| `<app>/composer-draft-blobs/` | Files named by SHA-256: images of drafts | Same name | Images of drafts |
+| `<app>/state.json` and `state.lock` | JSON: drafts, expanded items, filters | `state.json`, `composer-drafts/` | Nothing |
+| `<app>/composer-draft-blobs/` | Files named by SHA-256: images of drafts | Same name | Nothing |
 | `<app>/outlines-v1.json` | JSON: reading places and conversation outlines | Same name | Reading places |
-| `<app>/workspace-file-drafts.json` | JSON: unsaved file edits | Same name | Unsaved file edits |
+| `<app>/workspace-file-drafts.json` | JSON: unsaved file edits | Same name | Nothing |
 | `<app>/preview-history.json` | JSON: addresses opened in previews | Same name | Preview history |
 | `<app>/recent-transcripts-v1.json` | JSON cache of conversations | Same name | Nothing: read again |
 | `<app>/restore-enabled.json`, `window-policy.json` | JSON: whether windows come back | `restore-enabled.json` | Nothing |
-| `<app>/window-frame.json` | JSON: size and place | In `windows.json` | The zoom |
+| `<app>/window-frame.json` | JSON: size and place | In `windows.json` and `zoom` | A zoom beyond 80 to 160 % |
 | `<app>/panel-layout.json` | JSON: widths of side panels | Same name | Nothing |
-| `<app>/preferences.json`, `memory-seen.json`, `mission-task-seen.json` | JSON: Preferences window, new marks | None | New marks |
+| `<app>/preferences.json`, `memory-seen.json`, `mission-task-seen.json` | JSON: Preferences window, new marks | Mission results in `mission-seen*`; the others: none | New marks of the memory |
 | `<app>/paired-device.json` | JSON: secret of a remote server this computer paired with | Same name | The pairing: pair again |
 | `<app>/.rune-host.json` and `.lock` | JSON: the server the application started | None: read from `runtime.json` | Nothing |
 | `profile-selection/choices.json` in the roaming folder | JSON: profile of the next start | Same name | The chosen profile |

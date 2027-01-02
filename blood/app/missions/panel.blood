@@ -8,8 +8,12 @@ const RUNS: u64 = 5
 pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.row("bar", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        cn.theme.button(mut v, t, "create", t.tr("missions.control.create"), cn.theme.ButtonLook { size: .Small, icon: .Some(.Plus) }, .Create)
+        if !s.read_only { cn.theme.button(mut v, t, "create", t.tr("missions.control.create"), cn.theme.ButtonLook { size: .Small, icon: .Some(.Plus) }, .Create) }
         button(mut v, t, "refresh", t.tr("missions.control.refresh"), .Refresh)
+    }
+    if s.read_only {
+        let said = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted), pad: ui.Insets.xy(12.0, 4.0) })
+        v.text("readOnly", t.tr("missions.control.readOnly"), said)
     }
     if !s.rows.is_empty() {
         v.row("search", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
@@ -163,7 +167,7 @@ priv fn actions(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, d: c
     }
     v.col("actions", ui.Box { gap: 2.0 }) { mut v =>
         v.row("lifecycle", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            if s.busy == .Some(r.id.clone()) {
+            if s.read_only {} else if s.busy == .Some(r.id.clone()) {
                 let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
                 v.text("busy", t.tr("missions.control.mutation.pending"), muted)
             } else {
@@ -180,10 +184,10 @@ priv fn actions(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, d: c
             }
             button(mut v, t, "read", t.tr("missionsPanel.overview"), .Read { msg: .Open })
         }
-        v.row("more", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        if !s.read_only { v.row("more", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             if root.edit is .Some(_) { button(mut v, t, "edit", t.tr("missions.control.edit"), .Edit) }
             button(mut v, t, "delete", t.tr("missions.control.delete"), .Delete)
-        }
+        } }
         button(mut v, t, "brief", t.tr("missions.create.brief.saveAs"), .Brief { msg: .SaveMission })
     }
 }

@@ -22,6 +22,17 @@ priv fn refuse_full(
     assert waiting(r).is_some()
 }
 
+test "waits taken from another server are written with this one's, which win" {
+    let row: fn(u64) -> str = { at => "{\"at\":$at,\"due\":$at,\"tries\":0,\"integration\":\"i\",\"usage_only\":false,\"provider\":\"p\",\"model\":\"m\"}" }
+    let w = Waits.new()
+    assert w.load("{\"ses_a\":${row(5)}}")
+    w.take("{\"ses_a\":${row(9)},\"ses_b\":${row(9)}}")
+    assert w.get("ses_a") is .Some(mine) && mine.at == 5 && w.get("ses_b") is .Some(theirs) && theirs.at == 9
+    assert (w.unsaved() ?? "").contains("ses_b")
+    w.take("damaged")
+    assert w.get("ses_b").is_some()
+}
+
 test "a pause on quota changes the account" {
     let w = codex(100, 20, 20)
     defer std.sync.Shared.release_mutex(move w)

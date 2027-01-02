@@ -8,6 +8,8 @@ pub struct Host {
     /// `config.yaml`; empty without a profile.
     pub config: str = ""
     pub temp: str = ""
+    /// The `config.yaml` of the other CodeNomad, if any.
+    pub theirs: str = ""
     /// Another CodeNomad starts, stops and updates OpenCode.
     pub companion: bool = false
 }
@@ -15,11 +17,15 @@ pub struct Host {
 pub fn Host.of(launch: cn.server.Launch) -> Host {
     Host {
         env: launch.env.clone(), cwd: launch.root.clone(), temp: launch.temp.clone(), companion: launch.companion
+        theirs: if launch.other.is_empty() { "" } else { std.path.join(launch.other, "config.yaml") }
         config: if launch.data.is_empty() { "" } else {
             cn.server.settings.Location.resolve(if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root).config.clone()
         }
     }
 }
+
+/// `h`, to start an OpenCode beside the other CodeNomad: with the variables that one gives it.
+fn Host.for_both(h: Host) -> Host { Host { config: if h.theirs.is_empty() { h.config.clone() } else { h.theirs.clone() }, ..h.clone() } }
 
 pub fn Host.read(config: str) -> Host needs { std.sys.Env, std.sys.Fs } {
     Host { env: std.sys.Env.vars(), cwd: std.sys.Fs.resolve(".") ?? "", config: config.clone(), temp: std.sys.temp_dir() }

@@ -132,7 +132,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         // Their reads cannot be interrupted: the process ends without them.
         let input = fork { read_commands(app, asked.native_parent) }
         let signals = fork { host.obey_signals(app) }
-        let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app, asked.usual) } }
+        let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app, if asked.companion { "" } else { asked.usual }) } }
         let tunnel = fork { if asked.remote_control { cn.server.remote_control.start_at_launch(app, asked.config, asked.usual) } }
         run_with(app, listener, remote)
         requests.join_ok()

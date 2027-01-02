@@ -4,7 +4,16 @@ namespace cn.app
 /// The commands of the shell. `areas.blood` adds those of the areas.
 pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     let settings = Command { id: "open-preferences", group: .System, label: "settings.title", keys: [PREFERENCES], msg: Msg.TogglePreferences { win: w.id } }
-    if w.settings { return [settings] }
+    let zoom: Vec<Command<Msg>> = [
+        Command { id: "zoom-in", group: .System, label: "window.menu.native.zoomIn", quiet: true, keys: [ctrl('='), ctrl('+'), shifted('='), shifted('+')], msg: Msg.Zoom { by: 1 } }
+        Command { id: "zoom-out", group: .System, label: "window.menu.native.zoomOut", quiet: true, keys: [ctrl('-'), ctrl('_'), shifted('-'), shifted('_')], msg: Msg.Zoom { by: -1 } }
+        Command { id: "zoom-reset", group: .System, label: "window.menu.native.actualSize", quiet: true, keys: [ctrl('0')], msg: Msg.Zoom { by: 0 } }
+    ]
+    if w.settings {
+        let out: Vec<Command<Msg>> = [settings]
+        out.append_move(zoom)
+        return out
+    }
     let win = w.id
     let tabs = a.tabs_in(win)
     let n = tabs.len()
@@ -53,6 +62,7 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     for (id, label, page) in [("open-help", "commands.openHelp.label", ""), ("open-sponsor", "commands.openSponsor.label", "sponsor.html")] {
         out.push(Command { id: id.clone(), group: .System, label: label.clone(), msg: .Visit { url: cn.app.settings.help_url(a.cx, page) } })
     }
+    out.append_move(zoom)
     if project {
         out.push(Command { id: "toggle-left-panel", group: .System, label: "window.menu.leftPanel", msg: .TogglePanel { win, side: .Left } })
         out.push(Command { id: "toggle-right-panel", group: .System, label: "window.menu.rightPanel", msg: .TogglePanel { win, side: .Right } })
@@ -61,6 +71,9 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
 }
 
 priv fn nth(w: Win, tabs: Vec<u64>, i: u64) -> Msg { .SelectTab { win: w.id, tab: if i < tabs.len() { tabs[i] } else { w.tab } } }
+
+priv fn ctrl(ch: u32) -> Chord { Chord { key: .Char { ch }, mods: ui.Mods { cmd: true } } }
+priv fn shifted(ch: u32) -> Chord { Chord { key: .Char { ch }, mods: ui.Mods { cmd: true, shift: true } } }
 
 const PREFERENCES: Chord = Chord { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } }
 const NEW_WINDOW: Chord = Chord { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true, shift: true } }

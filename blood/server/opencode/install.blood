@@ -281,7 +281,7 @@ fn Connection.install(c: Connection, version: str, consent: Option<Consent>) -> 
 
 /// Brings the OpenCode in use to the newest release, and returns the version it then has. One at a time.
 pub fn Connection.upgrade(c: Connection, consent: Option<Consent>) -> str needs { cn.server.Machine } fails { Unfit } {
-    if c.host.companion { fail Unfit { code: "installation_in_use", why: LEFT } }
+    if c.is_beside() { fail Unfit { code: "installation_in_use", why: LEFT } }
     while !c.updating.acquire() { std.sys.Clock.sleep(std.time.millis(50)) }
     defer c.updating.release()
     let s = c.selected()

@@ -31,12 +31,18 @@ pub struct Summary {
 }
 
 @derive(Eq, Show)
-pub struct DirectoryPage { pub project_id: str, pub rows: Vec<Summary> }
+pub struct DirectoryPage {
+    pub project_id: str
+    pub rows: Vec<Summary>
+    /// They run in another CodeNomad, which is closed: nothing can be changed.
+    pub read_only: bool = false
+}
 
 @derive(std.Json)
 priv struct Answer {
     @std.Json(rename: "projectID") priv project_id: str
     priv missions: Vec<Row>
+    @std.Json(rename: "readOnly") priv read_only: Option<bool> = .None
 }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase")
@@ -118,7 +124,7 @@ pub fn decode_summaries(text: str) -> Option<DirectoryPage> {
         if !panel_id(row.id) || !ids.insert(row.id.clone()) { return .None }
         rows.push(summary(row))
     }
-    .Some(DirectoryPage { project_id: answer.project_id.clone(), rows })
+    .Some(DirectoryPage { project_id: answer.project_id.clone(), rows, read_only: answer.read_only ?? false })
 }
 
 /// Every Mission of the project, the newest first.

@@ -143,6 +143,19 @@ layer Turns(app: cn.server.App): cn.server.provider_usage.recovery.Turns needs {
 
 priv fn file(app: cn.server.App) -> str { std.path.join(app.launch.data, cn.server.provider_usage.recovery.FILE) }
 
+/// The conversations the other CodeNomad left waiting when it closed: this server restarts them, each list once. Its file stays as it is.
+priv fn take_waits(app: cn.server.App) needs { cn.server.Machine, cn.server.provider_usage.recovery.Turns } {
+    if app.launch.other.is_empty() || app.launch.other == app.launch.data { return }
+    let left: str = std.sys.Fs.read_text(std.path.join(app.launch.other, cn.server.provider_usage.recovery.FILE)) ?? return
+    let mark = "${file(app)}.taken"
+    if (std.sys.Fs.read_text(mark) ?? "{}") == left { return }
+    // This server's own first: they are newer.
+    if !app.accounts.recovery.save() { return }
+    std.sync.Shared.with_mutex(app.accounts.recovery.waits, { mut w => w.take(left) })
+    // Noted once they are in this server's file.
+    if app.accounts.recovery.save() { cn.server.fs_util.write_private(mark, std.bytes.of_str(left)) catch { _ => () } }
+}
+
 // ---- The events
 
 priv fn followed(kind: str) -> bool {
@@ -168,6 +181,7 @@ pub fn heard(app: cn.server.App, endpoint: u64, kind: str, event: str) needs { c
 /// Writes what the events change, as soon as they do.
 priv fn writer(app: cn.server.App) needs { cn.server.Machine } {
     provide { Turns(app) } {
+        take_waits(app)
         // The first write takes the file in, less what events have cancelled by then.
         loop {
             let _ = app.accounts.recovery.save()

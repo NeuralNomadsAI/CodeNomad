@@ -23,7 +23,7 @@ fn beside() -> str needs { std.sys.Process } { cn.server.settings.host_join(cn.s
 /// Whether this computer has such entries. A server of a test never touches them: only a real start has an ID. An
 /// AppImage is mounted elsewhere at each start, and its program is not copied out of it yet.
 fn is_available(app: cn.server.App) -> bool needs { cn.server.Machine } {
-    !app.launch.companion && !app.launch.start_id.is_empty() && has_entries(app.launch.env.view_of())
+    !app.companion() && !app.launch.start_id.is_empty() && has_entries(app.launch.env.view_of())
 }
 
 fn has_entries(env: [(str, str)]) -> bool needs { cn.server.Machine } {

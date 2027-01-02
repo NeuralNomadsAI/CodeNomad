@@ -213,6 +213,8 @@ priv fn State.settled(mut s: State, i: u64, contents: str, version: str, mut fx:
 fn State.disk_read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.draft_at() ?? return
     if s.drafts[i].saving != 0 { return }
+    // Taken from the Rust application, which kept the version only.
+    if s.drafts[i].back && s.drafts[i].base.is_empty() && !s.reader.version.is_empty() && s.drafts[i].version == s.reader.version { s.drafts[i].base = s.reader.disk.clone() }
     // The write whose answer was lost.
     if s.drafts[i].unsure == .Some(s.reader.disk.clone()) { s.drafts[i].base = s.reader.disk.clone() }
     // A save that went through shows on disk.
