@@ -272,6 +272,19 @@ test "moving the conversation asks once, for another checkout" {
     assert moves == ["feat"]
 }
 
+test "a row of the checkouts moves the conversation from the composer, and only changes what is shown from Files" {
+    for (moves, placing, shown) in [(true, true, "root"), (false, false, "feat")] {
+        let r = loaded()
+        git(mut r, .Browse { at: panel(), moves })
+        r.click(dialog("trees").child("list").child("feat").child("open").child("pick"))
+        let placed: Vec<str> = []
+        for i in 0..r.app.work.len() {
+            if r.app.work[i].job is .Git { job: .Place { slug, .. } } { placed.push(slug.clone()) }
+        }
+        assert (placed == ["feat"]) == placing && r.tab().git.slug == shown
+    }
+}
+
 priv fn removal(mut r: cn.app.testing.Rig, slug: str) { git(mut r, .Dialog { msg: .OpenRemove { slug: slug.clone() } }) }
 
 priv fn removals(r: cn.app.testing.Rig) -> Vec<str> {

@@ -86,6 +86,8 @@ pub struct State {
     pub discard: Option<cn.app.git.Discard> = .None
     /// The row whose menu is open.
     pub menu: str = ""
+    /// The list of checkouts was opened from the composer: a row moves the conversation there.
+    pub moves: bool = false
     pub dialogs: cn.app.git.Dialogs = cn.app.git.Dialogs {}
     pub mode: Mode = .Workspace
     pub history: cn.app.git.History = cn.app.git.History {}
@@ -126,10 +128,13 @@ pub enum Msg {
     Placed { moved: bool }
     Choices { split: bool, full: bool, wrap: bool }
     Init
-    Browse { at: ui.Id }
+    /// `moves` unless said otherwise: as the composer's selector.
+    Browse { at: ui.Id, moves: bool = true }
     Pick { slug: str }
     Menu { id: str, at: ui.Id }
     CopyPath
+    CopyFolder { path: str }
+    OpenFolder { path: str }
     Dialog { msg: cn.app.git.DialogMsg }
     Show { mode: Mode }
     History { msg: cn.app.git.HistoryMsg }
@@ -431,10 +436,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Commit => s.commit(p, mut fx)
         .Place { slug } => {
+            fx.act(.ClosePopup)
             if !s.online || s.placing || slug == s.session_slug { return }
             let .Some(session) = p.session.clone() else { return }
             s.placing = true
-            fx.act(.ClosePopup)
             fx.run(.Place { session, directory: p.path.clone(), slug })
         }
         .Placed { moved } => {
@@ -449,7 +454,16 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.write(.Init { directory: p.path.clone() }, mut fx)
             }
         }
-        .Browse { at } => {
+        .CopyFolder { path } => {
+            fx.act(.ClosePopup)
+            fx.act(.CopyText { text: path })
+        }
+        .OpenFolder { path } => {
+            fx.act(.ClosePopup)
+            fx.act(.Tell { msg: .Launcher { msg: .OpenCheckout { workspace: p.workspace.clone(), directory: path, target: .Folder } } })
+        }
+        .Browse { at, moves } => {
+            s.moves = moves
             s.read_trees(true, mut fx)
             fx.popup("trees", .At { id: at })
         }

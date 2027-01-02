@@ -79,7 +79,7 @@ priv fn context(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
         }
         let value: str = if tree is .Some(at) { s.choice(t, at) } else { "" }
         let at = v.scope_id().child("tree")
-        cn.theme.picker(mut v, t, "tree", t.tr("gitPanel.worktree"), value, t.tr("gitPanel.worktree"), cn.theme.SelectLook { disabled: s.inventory is .None }, false, .Browse { at })
+        cn.theme.picker(mut v, t, "tree", t.tr("gitPanel.worktree"), value, t.tr("gitPanel.worktree"), cn.theme.SelectLook { disabled: s.inventory is .None }, false, .Browse { at, moves: false })
         if s.trees_failed is .Some(why) { v.text("trees-failed", why.text(cx.theme), l.bad) }
     }
 }
@@ -294,7 +294,11 @@ priv fn tree_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui
     let .Some(list) = s.inventory else { return }
     let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
     let removable = s.removable()
-    v.col("trees", ui.Box { w: .Fixed(300.0), h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+    // From the composer, as the Rust application: a row moves the conversation and offers its folder.
+    let moves = s.moves && p.session is .Some(_)
+    let shown = if moves { s.session_slug } else { s.slug }
+    let local = cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_)
+    v.col("trees", ui.Box { w: .Fixed(if moves { 440.0 } else { 300.0 }), h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
         v.scroll("list", ui.Box { h: .Hug, max_h: 320.0 }) { mut v =>
             for tree in list.trees {
                 let name = s.choice(t, tree)
@@ -303,11 +307,16 @@ priv fn tree_menu(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui
                         if tree.missing {
                             v.text_box("missing", "$name · ${t.tr("instanceShell.worktree.unavailable")}", .Fill, h, l.muted)
                         } else {
-                            item(cx, mut v, "pick", name, .None, tree.slug == s.slug, .Pick { slug: tree.slug.clone() })
+                            let msg: Msg = if moves { .Place { slug: tree.slug.clone() } } else { .Pick { slug: tree.slug.clone() } }
+                            item(cx, mut v, "pick", name, .None, tree.slug == shown, move msg)
                         }
                     }
-                    if p.session is .Some(_) && !tree.missing && tree.slug != s.session_slug {
+                    if !moves && p.session is .Some(_) && !tree.missing && tree.slug != s.session_slug {
                         button(cx, mut v, "move", t.tr("panelExtensions.worktrees.move"), false, s.online && !s.placing, .Place { slug: tree.slug.clone() })
+                    }
+                    if moves && !tree.missing {
+                        glyph(cx, mut v, "copy", .Copy, t.tr("instanceShell.filesShell.actions.copyPath"), true, .CopyFolder { path: tree.directory.clone() })
+                        if local { glyph(cx, mut v, "folder", .FolderOpen, t.tr("instanceShell.worktree.openInFileManager.action"), s.online, .OpenFolder { path: tree.directory.clone() }) }
                     }
                     if removable.contains(tree.slug) {
                         glyph(cx, mut v, "remove", .Trash2, t.tr("instanceShell.worktree.delete.action"), s.online, .Dialog { msg: .OpenRemove { slug: tree.slug.clone() } })
