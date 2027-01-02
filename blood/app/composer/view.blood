@@ -16,10 +16,7 @@ const DOWN: cn.app.Chord = cn.app.Chord { key: .Down, mods: ui.Mods {} }
 
 fn field_id() -> ui.Id { cn.app.testing.at(.Composer).child("area").child("slot").child("input") }
 
-/// The search field of an open list.
-fn search_id() -> ui.Id { cn.app.testing.popup(0, "composer").child("top").child("find").child("search").child("text") }
-
-pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, checkout: Option<str>, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let .Some(i) = s.find(here(p)) else { return }
     let slot: view Slot = s.slots[i]
@@ -41,8 +38,16 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         notice(s, slot, t, mut v)
         parts(slot.draft, t, s.width(), mut v)
         heard(s, t, mut v)
-        v.col("slot", ui.Box {}) { mut v => field(s, slot.draft.shell, cx, mut v) }
-        bar(s, cx, p, mut v)
+        v.stack("slot", ui.Box {}) { mut v =>
+            field(s, slot.draft.shell, cx, mut v)
+            if slot.draft.shell && slot.draft.text.is_empty() {
+                v.col("status", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(11.0, 4.0) }) { mut v =>
+                    let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.success) })
+                    v.text("text", t.tr("promptInput.overlay.shellModeActive"), ink)
+                }
+            }
+        }
+        bar(s, cx, p, checkout, mut v)
     }
 }
 
@@ -189,12 +194,16 @@ priv fn list(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     } }
 }
 
-priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, checkout: Option<str>, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let h = t.target(cn.theme.CONTROL_H)
     let (model, there) = s.ctl.model_name()
     let level = if s.ctl.snap.current is .Some(now) { variant(now) } else { "" }
     v.row("bar", ui.Box { h: .Fixed(h), align: .Center, style: v.style(ui.Style { bg: .Some(t.c.surface_chrome) }) }) { mut v =>
+        if checkout is .Some(name) {
+            worktree(s, t, name, mut v)
+            upright(t, "before-choices", mut v)
+        }
         v.grid("choices", ui.Box { h: .Fill }, [.Fr { n: 0.85 }, .Fixed { pt: 1.0 }, .Fr { n: 1.35 }, .Fixed { pt: 1.0 }, .Fr { n: 0.8 }]) { mut v =>
             selector(s, t, "agent", .Agent, "agentSelector.trigger.primary", "agent", or(s.ctl.agent_name(), t.tr("agentSelector.none")), mut v)
             upright(t, "before-model", mut v)
@@ -221,7 +230,9 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         let ink = ui.Color.from_rgb(if t.dark { 0x000000 } else { 0xffffff }, 1.0)
         square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, ui.Color.over_srgb(t.c.surface_chrome, red, 0.85 * shown), ui.Color.over_srgb(t.c.surface_chrome, red, 0.9 * shown), ui.Color.over_srgb(t.c.surface_chrome, ink, shown), !running(p), .Stop, mut v)
         upright(t, "before-send", mut v)
-        square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !(s.ear.busy() || s.can_send(cx, p)), .Send { other: false }, mut v)
+        let shell = s.find(here(p)) is .Some(i) && s.slots[i].draft.shell
+        let glyph: cn.theme.Icon = if shell { .Terminal } else { .SendPlay }
+        square(t, "send", t.tr("promptInput.send.ariaLabel"), glyph, if shell { t.c.success } else { t.c.accent }, if shell { t.c.success } else { t.c.accent_hover }, if shell { t.c.text_on_success } else { t.c.text_on_accent }, !(s.ear.busy() || s.can_send(cx, p)), .Send { other: false }, mut v)
     }
 }
 
@@ -229,6 +240,24 @@ priv fn or(text: str, otherwise: view str) -> str { if text.is_empty() { otherwi
 
 priv fn upright(t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
     v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.c.border_divider) }) })
+}
+
+/// The checkout the conversation works in. Its list, and the move to another, are Git's.
+priv fn worktree(s: State, t: cn.theme.Theme, name: str, mut v: ui.View<Msg>) {
+    let wide = s.width() >= COMPACT_W
+    let label = t.fill("sessionList.worktree.tooltip", [("worktree", name.clone())])
+    let st = v.style(ui.Style { pad: ui.Insets.xy(if wide { 8.0 } else { 4.0 }, 0.0), hover_bg: .Some(t.c.surface_hover_overlay) })
+    v.row("checkout", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 4.0, style: st }) { mut v =>
+        v.on_click(.Checkouts { at: v.scope_id() })
+        v.describe_label(label)
+        cn.theme.icon(mut v, "icon", .GitBranch, 15.0, t.c.text_primary)
+        if wide {
+            v.text_box("name", name, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) }))
+            v.decorative()
+        }
+        cn.theme.icon(mut v, "open", .ChevronDown, 12.0, t.c.text_muted)
+        cn.theme.tip(mut v, t, label)
+    }
 }
 
 /// `label` is a message like "Agent: {agent}", whose words around the value go in a quieter ink.

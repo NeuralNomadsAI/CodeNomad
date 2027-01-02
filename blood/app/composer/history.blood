@@ -23,6 +23,8 @@ pub struct Past {
     read: Vec<str> = []
     /// The line the field shows, untouched.
     at: Option<u64> = .None
+    /// What was typed when the menu went into the history, and in which conversation.
+    kept: Option<(str, Draft)> = .None
     /// Not on the server yet, oldest first: the folder and the text.
     due: Vec<(str, str)> = []
     writing: bool = false
@@ -85,20 +87,27 @@ priv fn Past.next(h: Past, folder: str, older: bool) -> Option<u64> {
 
 pub fn Past.any(h: Past, folder: str) -> bool { h.last(folder) is .Some(_) }
 
-/// Whether `step` would change the field.
-pub fn Past.can(h: Past, folder: str, now: Draft, older: bool) -> bool {
-    if h.at is .None { older && now.text.is_empty() && now.count() == 0 && h.any(folder) } else { !older || h.next(folder, true) is .Some(_) }
+/// Whether the menu's `step` would change the field.
+pub fn Past.can(h: Past, folder: str, older: bool) -> bool {
+    if h.at is .None { older && h.any(folder) } else { !older || h.next(folder, true) is .Some(_) }
+}
+
+/// Out of the history: what was typed before it, back in its own conversation.
+pub fn Past.leave(mut h: Past, session: str, shell: bool) -> Draft {
+    h.at = .None
+    if std.mem.take(mut h.kept) is .Some(k) && k.0 == session { return k.1.clone() }
+    Draft { shell }
 }
 
 /// Up or Down left the text by its edge: the draft that takes its place. Only an empty field, or a line
-/// nobody touched, gives its place.
-pub fn Past.step(mut h: Past, folder: str, session: str, now: Draft, older: bool) -> Option<Draft> {
-    if h.at is .None && (!older || !now.text.is_empty() || now.count() > 0) { return .None }
+/// nobody touched, gives its place; the menu (`forced`) also takes it from a draft.
+pub fn Past.step(mut h: Past, folder: str, session: str, now: Draft, older: bool, forced: bool = false) -> Option<Draft> {
+    if h.at is .None && (!older || !forced && (!now.text.is_empty() || now.count() > 0)) { return .None }
     let .Some(i) = h.next(folder, older) else {
         if older { return .None }
-        h.at = .None
-        return .Some(Draft { shell: now.shell })
+        return .Some(h.leave(session, now.shell))
     }
+    if h.at is .None { h.kept = .Some((session.clone(), now.clone())) }
     h.at = .Some(i)
     let l: view Line = h.lines[i]
     if !now.shell && l.session == session && l.draft is .Some(d) { return .Some(d.clone()) }

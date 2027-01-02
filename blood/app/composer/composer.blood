@@ -112,6 +112,8 @@ pub enum Msg {
     Only
     /// Opens the providers' page of Settings.
     Providers
+    /// Opens Git's list of checkouts under the bar's button.
+    Checkouts { at: ui.Id }
     /// The user's own shortcuts for the history and for leaving Shell mode.
     Past { older: bool }
     ExitShell
@@ -262,7 +264,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             // In a narrow window the list needs all the width: it starts where the bar does.
             let wide = pick != .Model || s.room.x + s.room.w >= 2.0 * (MODELS_W + 8.0)
             fx.popup("pick", .At { id: if wide { at } else { cn.app.testing.at(.Composer).child("area").child("bar").child("choices") } })
-            if pick != .Thinking { fx.focus(search_id()) }
+            if pick != .Thinking { fx.act(.FocusPopup { name: "pick", path: ["top", "find", "search", "text"] }) }
         }
         .Query { text } => {
             s.query = text
@@ -301,6 +303,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.ctl.agents = l.agents.clone()
                 s.ctl.models = l.models.clone()
                 if !s.past.read.contains(l.directory) { fx.run(.ReadPast { folder: l.directory.clone() }) }
+                // A `/name` restored or recalled is sent as a command only if the list is known by then.
+                let folder = s.folder(p)
+                if s.offering != folder {
+                    s.offering = folder.clone()
+                    fx.run(.Offers { session: here(p), directory: folder })
+                }
             }
             if snap_known {
                 s.tries = 0
@@ -374,7 +382,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Clear => {
             let i = s.slot(here(p))
-            s.slots[i].draft = Draft {}
+            // Only the text goes: the attachments and shell mode stay.
+            s.slots[i].draft.edit("")
             s.slots[i].touched()
             s.slots[i].reset += 1
             s.past.at = .None
@@ -387,6 +396,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.act(.ShowSettings { section: .Providers })
         }
         .Past { older } => s.step(p, older)
+        .Checkouts { at } => fx.act(.Tell { msg: .Git { msg: .Browse { at } } })
         .ExitShell => if s.find(here(p)) is .Some(i) && s.slots[i].draft.shell {
             s.slots[i].draft.shell = false
             s.slots[i].rev += 1
@@ -655,8 +665,8 @@ pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Comman
 priv fn State.escaped(mut s: State, cx: cn.app.Cx, p: cn.app.Project, typing: bool, mut fx: cn.app.Fx<Msg, Job>) {
     let i = s.slot(here(p))
     if s.menu.open() { s.menu.close() } else if s.ear.busy() { s.hush(mut fx) } else if s.past.at is .Some(_) {
-        s.past.at = .None
-        s.slots[i].draft = Draft { shell: s.slots[i].draft.shell }
+        let shell = s.slots[i].draft.shell
+        s.slots[i].draft = s.past.leave(here(p), shell)
         s.slots[i].touched()
         s.slots[i].reset += 1
     } else if s.slots[i].draft.shell && cx.chords("prompt-exit-shell").contains(ESCAPE) {
@@ -771,9 +781,9 @@ priv fn State.listed(mut s: State, cx: cn.app.Cx, p: cn.app.Project, key: ui.Key
 }
 
 /// Puts the previous or the next prompt of the history in the field.
-fn State.step(mut s: State, p: cn.app.Project, older: bool) {
+fn State.step(mut s: State, p: cn.app.Project, older: bool, forced: bool = false) {
     let i = s.slot(here(p))
-    let .Some(next) = s.past.step(s.folder(p), here(p), s.slots[i].draft, older) else { return }
+    let .Some(next) = s.past.step(s.folder(p), here(p), s.slots[i].draft, older, forced) else { return }
     s.slots[i].draft = next.clone()
     s.slots[i].touched()
     s.slots[i].reset += 1

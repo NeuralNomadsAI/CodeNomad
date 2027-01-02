@@ -10,3 +10,7 @@
 - The model list does not list a current model that is no longer available.
 - Prompt history: changing a recalled prompt makes it the draft, so Up no longer replaces it. In the Rust application it does, and the change is lost.
 - Nothing calls `.Mention` yet: the Files and Git areas can.
+- `Clear prompt text` can't be taken back with Ctrl+Z: the field is reloaded.
+- Editing a queued message adds its text after the draft; the Rust application replaces the draft.
+- Shell mode's field edge is warning-coloured; the Rust application's is the success ring (`theme.AreaLook`).
+- `Next User Message` and `Previous User Message` stay enabled when there is none to go to; the Rust application greys them (needs the timeline to say so).

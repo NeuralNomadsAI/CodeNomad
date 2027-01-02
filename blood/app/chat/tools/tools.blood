@@ -52,6 +52,8 @@ pub enum Msg {
     Delete { key: str, calls: Vec<(str, str)> }
     /// What `read_steps` answered.
     Steps { child: str, found: Option<Steps> }
+    /// A search result's title was pressed.
+    Follow { href: str }
     /// The pause after a subagent spoke is over.
     Reread { child: str }
 }
@@ -128,6 +130,7 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
         }
         .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
         .Background => return .Background
+        .Follow { href } => return .Follow { href }
         .Media { msg } => return .Media { msg }
         .Delete { key, calls } => return .Delete { key, calls }
         .Steps { child, found } => s.read(child, move found)
@@ -261,7 +264,8 @@ fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, ope
         cn.theme.chevron(mut v, t, "chevron", open)
         v.text_box("kind", kind, .Hug, .Hug, strong)
         v.text_box("detail", detail, .Fill, .Fixed(16.0), muted)
-        if !c.message.contains("/") && (delivery.running || (tool.status == "running" && base_name(tool.name) != "question")) {
+        // A `!` command bears its message's id: it is the user's own, with nothing to send to the background.
+        if !c.message.contains("/") && c.message != tool.id && (delivery.running || (tool.status == "running" && base_name(tool.name) != "question")) {
             if is_shell(tool) || is_subagent(tool) {
                 action(t, "background", .ArrowRightSquare, t.tr("promptInput.background.title"), .Background, mut v)
             }
@@ -679,7 +683,11 @@ fn results(c: Ctx, found: Vec<Found>, mut v: ui.View<Msg>) {
                 let head = text_style(mut v, .BodyMedium, t.c.accent)
                 let meta = text_style(mut v, .Small, t.c.text_muted)
                 let words = text_style(mut v, .Label, t.c.text_primary)
-                v.text("title", r.title, head)
+                v.col("title", ui.Box { h: .Hug }) { mut v =>
+                    v.on_click(.Follow { href: r.url.clone() })
+                    v.describe_label(r.title.clone())
+                    v.text("text", r.title, head)
+                }
                 v.text("host", if r.published.is_empty() { r.host.clone() } else { "${r.host} · ${r.published}" }, meta)
                 if !r.snippet.trim().is_empty() { v.text("snippet", r.snippet.trim(), words) }
             }

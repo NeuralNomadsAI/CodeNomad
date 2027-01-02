@@ -301,13 +301,22 @@ priv fn named(name: str) -> cn.client.prompt_catalogue.Named { cn.client.prompt_
 priv fn offered() -> cn.app.testing.Rig needs { ui.WindowHost } {
     let r = open("ses_a")
     write(mut r, "/")
-    assert r.app.work.any { w => w.job is .Composer { job: .Offers { directory, .. } } && directory == "/repo/demo" }
     say(mut r, .Offered { session: "ses_a", offers: cn.app.composer.Offers {
         directory: "/repo/demo", commands: [named("review"), named("compact")], agents: [named("scout")], skills: [named("pdf")]
     } })
     press(mut r, .Backspace)
     r.app.work.clear()
     r
+}
+
+// A `/name` restored or recalled and sent before the list is known would reach the model as plain text.
+test "a conversation's commands are asked for before a / is typed" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_a" } })
+        answer(mut r, false, [])
+        assert r.app.work.any { w => w.job is .Composer { job: .Offers { directory, .. } } && directory == "/repo/demo" }
+    }
 }
 
 priv fn names(r: cn.app.testing.Rig) -> Vec<str> {
@@ -612,6 +621,30 @@ test "/undo and /redo ask the conversation, and say why they can't" {
             assert !r.shows(node("why"))
         }
     }
+}
+
+test "clearing the prompt text keeps what is attached to it" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "see")
+        say(mut r, .Mention { path: "src/main.rs", folder: false })
+        say(mut r, .Clear)
+        assert shown(r).is_empty() && r.tab().composer.slots[0].draft.parts.len() == 1
+    }
+}
+
+test "the history the menu takes over a draft gives it back, in its own conversation only" {
+    let h = cn.app.composer.Past {}
+    h.loaded("/repo", ["older"])
+    let mine = cn.app.composer.Draft { text: "mine" }
+    // The arrows leave a draft alone.
+    assert h.step("/repo", "a", mine, true) is .None
+    let old = h.step("/repo", "a", mine, true, true) ?? cn.app.composer.Draft {}
+    assert old.text == "older"
+    let back = h.step("/repo", "a", old, false) ?? cn.app.composer.Draft {}
+    assert back.text == "mine"
+    let again = h.step("/repo", "a", mine, true, true) ?? cn.app.composer.Draft {}
+    assert h.step("/repo", "b", again, false) is .Some(other) && other.text.is_empty()
 }
 
 test "other areas put text and files at the caret" {
