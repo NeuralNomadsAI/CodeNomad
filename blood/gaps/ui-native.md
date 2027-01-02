@@ -1,11 +1,10 @@
 # The C of `ui` on Windows, and how to replace it
 
-Our application contains three C files of `pkg/ui/win`, 10,700 lines. Blood can do everything they do, and already draws. Nothing here needs a change of the compiler or of `std`.
+Our application contains two C files of `pkg/ui/win`, 7,950 lines. Blood can do everything they do, and already draws and shapes the text. Nothing here needs a change of the compiler or of `std`.
 
 | File | Lines | What it does | Called by the system | COM |
 | --- | --- | --- | --- | --- |
 | `shell_win.c` | 6,158 | Windows, messages, keyboard, IME, title bar, displays, DirectComposition | The message procedure, the list of displays | 24 calls |
-| `text_win.c` | 2,769 | DirectWrite: fonts, shaping, glyph drawing, glyph pages in memory | 15 methods of two small objects | 93 calls |
 | `uia_win.c` | 1,796 | The accessible tree read by Narrator and by our tests | 60 methods of 8 interfaces, on any thread | None |
 
 `shaders.hlsl` stays: the card's language is not C. `desktop_win.c` (dialogs, files in the clipboard) is not in our application. The C tests (`smoke_*.c`, 6,900 lines) go with the file they test.
@@ -28,7 +27,16 @@ Our application contains three C files of `pkg/ui/win`, 10,700 lines. Blood can 
 ## The risk in speed
 
 - **Calls:** none. A thousand calls through `DispCallFunc` take 25 µs, out of the 16 ms of a picture. So `DispCallFunc` everywhere, and programs grant nothing.
-- **Loops over what is drawn:** none for graphics. On 619 frames of a conversation of 2,000 messages, sorting and copying takes 19.1 µs a frame in Blood and 20.3 in C, with the same bytes sent to the card. `for x in xs` copies each item: `let x: view T = xs[i]` is what closes the gap. Whole pictures, in thousands of processor cycles of the drawing thread: 2,560 in Blood and 2,600 in C with 180 boxes, 110 lines and 12 images, 1,400 and 1,320 with 20 boxes. Frames a second can't tell them apart: two copies of the same program differ more. Text, which looks up every run in its cache, is still to measure.
+- **Loops over what is drawn:** none. On 619 frames of a conversation of 2,000 messages, sorting and copying takes 19.1 µs a frame in Blood and 20.3 in C, with the same bytes sent to the card. `for x in xs` copies each item: `let x: view T = xs[i]` is what closes the gap. Whole pictures, in thousands of processor cycles of the drawing thread: 2,560 in Blood and 2,600 in C with 180 boxes, 110 lines and 12 images, 1,400 and 1,320 with 20 boxes. Frames a second can't tell them apart: two copies of the same program differ more. With text in Blood too, in the same thousands of cycles:
+
+  | A picture | Blood | C, two copies |
+  | --- | --- | --- |
+  | 110 lines already seen | 680 | 1,130 to 1,155 |
+  | 110 lines, 10 of them new | 1,460 to 1,500 | 1,975 to 2,030 |
+  | 110 new lines | 8,980 to 9,240 | 9,430 to 9,870 |
+  | 180 boxes, 110 lines, 12 images | 2,010 to 2,050 | 2,555 to 2,660 |
+
+  Memory is the same. Asking the width of a text already known costs 710 cycles for 250 in C, as it enters Blood from C: `ui` keeps widths itself, and the window in Blood will take that entry away.
 - **Opening:** none for graphics. On a busy machine the window shows after 187 ms in Blood, and after 187 and 164 ms for two copies of the same program in C. A `std.hot` table or a first arena made on the way would show there.
 
 ## The order
@@ -38,7 +46,7 @@ From the top down: the window calls graphics and accessibility, graphics calls t
 1. **Clipboard**: done, in `pkg/ui/win/clipboard.blood`. 57 lines of Blood for 115 of C, with opening and frames unchanged. Branches `ui-blood-clipboard` and, for 0.0.30, `030/clipboard-blood`.
 2. **Window and messages** (the rest of `shell_win.c`): the largest, in one step: only 355 of its 6,158 lines do without the state of a window, and most of those are called by the rest.
 3. **Graphics**: done, 3,370 lines of Blood for 5,110 of C. Branch `030/graphics-blood`. C enters by one exported function, `blood_ui_gpu`, until the window is in Blood too.
-4. **Text** (`text_win.c`).
+4. **Text**: done, 1,920 lines of Blood for 2,790 of C. Branch `030/text-blood`. DirectWrite calls back ten functions of two small objects, `ui_write_*`. Blood frees a value after its last use, even when the system still has its address: `defer keep(x)` holds it.
 5. **Accessibility** (`uia_win.c`): on no fast path, and on its own once the window is in Blood.
 
 About one line of Blood replaces one of C: the notifications went from 360 lines, C and Blood together, to 254, and WebView2 from 764 of C to 910.

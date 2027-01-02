@@ -9,8 +9,6 @@ Checked with the linker map of a Windows `--dev` build (`_LINK_=/MAP:<file>`, as
 | File in `pkg/ui` | Lines | What it does | In Blood today |
 | --- | --- | --- | --- |
 | `win/shell_win.c` | 6,199 | Window, messages, keyboard, IME | Yes, see `ui-native.md` |
-| `win/d3d12_win.c` | 5,110 | Graphics | Yes, see `ui-native.md` |
-| `win/text_win.c` | 2,783 | Text | Yes, see `ui-native.md` |
 | `win/uia_win.c` | 1,801 | Accessibility | Yes, see `ui-native.md` |
 | `linux/wayland_stubs.c` | 16 | Two empty Wayland functions, for builds without the real ones | Not tried: the definitions must be left out on Linux |
 
@@ -29,7 +27,7 @@ Checked with the linker map of a Windows `--dev` build (`_LINK_=/MAP:<file>`, as
 
 ## Order by gain
 
-1. `ui` on Windows, 15,900 lines: `ui-native.md` has the steps.
+1. `ui` on Windows, 8,000 lines left: `ui-native.md` has the steps.
 2. `ui` on Linux, about 12,300 hand-written lines: no plan yet.
 3. `wayland_stubs.c`: nothing to gain alone; it goes with the window.
 

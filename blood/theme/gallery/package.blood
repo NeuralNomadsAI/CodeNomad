@@ -5,7 +5,7 @@ Package {
     caps: [.Env, .Scheduler, .Stdio]
     deps: [
         Dep { name: "cn.theme" }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_a11y_win", "blood_ui_caption_cb", "blood_ui_gpu", "blood_ui_job", "blood_ui_live_relayout_cb", "blood_ui_placing_relayout_cb", "blood_ui_uia_from_point", "blood_ui_uia_m3", "blood_ui_uia_m4", "blood_ui_uia_m5", "blood_ui_uia_m6", "blood_ui_uia_m7", "blood_ui_uia_m8", "blood_ui_uia_query", "blood_ui_uia_release", "blood_ui_uia_retain", "blood_ui_window", "ui_drag_enter", "ui_drag_leave", "ui_drag_over", "ui_drop", "ui_drop_query", "ui_drop_release", "ui_drop_retain"] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_a11y_win", "blood_ui_caption_cb", "blood_ui_gpu", "blood_ui_job", "blood_ui_live_relayout_cb", "blood_ui_placing_relayout_cb", "blood_ui_uia_from_point", "blood_ui_uia_m3", "blood_ui_uia_m4", "blood_ui_uia_m5", "blood_ui_uia_m6", "blood_ui_uia_m7", "blood_ui_uia_m8", "blood_ui_uia_query", "blood_ui_uia_release", "blood_ui_uia_retain", "blood_ui_window", "ui_drag_enter", "ui_drag_leave", "ui_drag_over", "ui_drop_query", "ui_drop_release", "ui_drop_retain", "ui_drop", "ui_write_before", "ui_write_digits", "ui_write_hold", "ui_write_language", "ui_write_level", "ui_write_query", "ui_write_script", "ui_write_skip", "ui_write_text", "ui_write_way"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
     ]
