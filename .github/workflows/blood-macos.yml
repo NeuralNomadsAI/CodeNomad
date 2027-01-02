@@ -1,0 +1,37 @@
+# The Blood application on Apple Silicon (blood/tools/ci-macos.ps1). Started only by a push to the branch
+# kept for it, after checking that no pull request waits for a macOS machine:
+#   pwsh -NoProfile -File blood\tools\ci-run.ps1
+name: Blood on macOS
+
+on:
+  push:
+    branches: [ci/blood-macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-macos
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # No Actions cache: the repository's is full, and GitHub would drop an entry the pull requests use.
+      - name: Build, open and test
+        timeout-minutes: 75
+        shell: pwsh
+        run: ./blood/tools/ci-macos.ps1
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: blood-macos
+          path: ci-out
+          retention-days: 7
