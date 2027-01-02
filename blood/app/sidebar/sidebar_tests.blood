@@ -162,3 +162,25 @@ test "the search finds subsessions on demand, and the order chosen is saved" {
     r.click(bar.child("more").child("reset"))
     assert cn.client.str_at(r.app.cx.prefs, "sessionSort") == .Some("activity")
 }
+
+test "the arrows, Home and End move between the session rows on screen" {
+    let r = loaded()
+    let list = cn.app.testing.at(.Sidebar).child("rows")
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Walk { id: "ses_b", key: .Home } })
+    // The list shows ses_b first.
+    assert r.scene.focused() == list.child("ses_b").child("row").child("row")
+    r.key(.Down, ui.Mods {})
+    assert r.scene.focused() == list.child("ses_a").child("row").child("row")
+    r.key(.Up, ui.Mods {})
+    assert r.scene.focused() == list.child("ses_b").child("row").child("row")
+    let many: Vec<cn.app.state.Session> = []
+    for i in 0..200u64 { many.push(cn.app.state.Session { id: "ses_$i", title: "Session $i" }) }
+    r.list(r.tab().project.tab, move many)
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Walk { id: "ses_0", key: .Home } })
+    let top = r.scene.focused()
+    r.key(.End, ui.Mods {})
+    let end = r.scene.focused()
+    assert end != top && r.shows(end)
+    r.key(.Home, ui.Mods {})
+    assert r.scene.focused() == top && r.shows(top)
+}

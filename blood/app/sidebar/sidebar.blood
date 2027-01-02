@@ -12,6 +12,9 @@ struct Source { sessions: u64 = 0, asks: u64 = 0, open: Option<str> = .None }
 pub struct State {
     /// Counts what changes the picture without a message: see `cn.app.still`.
     changes: u64 = 0
+    /// Where the list is scrolled to, and its height, as last drawn.
+    top: f32 = 0.0
+    tall: f32 = 0.0
     /// What the list shows, made again after each change.
     lines: Vec<Line> = []
     /// What sessions are doing, but for those with nothing to say.
@@ -40,6 +43,8 @@ pub enum Msg {
     /// Tries again what failed.
     Refresh
     Open { id: str }
+    /// Up, Down, Home or End on the row of `id`.
+    Walk { id: str, key: ui.KeyIn }
     Fold { id: str }
     New
     Back
@@ -70,6 +75,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Back => fx.act(cn.app.state.ask(.Back))
         .Forward => fx.act(cn.app.state.ask(.Forward))
         .Open { id } => fx.act(.OpenSession { tab: p.tab, session: .Some(id) })
+        .Walk { id, key } => {
+            let list: Vec<str> = []
+            for l in s.lines { if !p.deleting.contains(l.id) { list.push(l.id.clone()) } }
+            let .Some(at) = list.find_index({ x => x == id }) else { return }
+            // Only rows on screen: `ui` drops the focus of one scrolled away. To go further, scroll first.
+            let h = row_h(cx)
+            let end = list.len() - 1
+            let low = std.num.min((s.top / h + 0.99).to_u64(), end)
+            let high = std.num.clamp(((s.top + s.tall) / h).to_u64().saturating_sub(1), low, end)
+            let to = match key { .Up => at.saturating_sub(1), .Down => at + 1, .Home => low, _ => high }
+            fx.focus(cn.app.testing.at(.Sidebar).child("rows").child(list[std.num.clamp(to, low, high)]).child("row").child("row"))
+        }
         .Fold { id } => {
             if !s.unfolded.remove(id) {
                 let _ = s.unfolded.insert(id.clone())
@@ -238,6 +255,12 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
 /// A row and the line under it.
 priv fn row_h(cx: cn.app.Cx) -> f32 { cx.theme.target(cn.theme.SELECTOR_H) + 1.0 }
 
+/// Keeps what `Walk` needs to know of the drawn list.
+fn State.framed(mut s: State, top: f32, tall: f32) {
+    s.top = top
+    s.tall = tall
+}
+
 /// The list was scrolled to `top` in a window `tall` points tall. Says whether other rows must be drawn.
 pub fn State.scrolled(mut s: State, cx: cn.app.Cx, top: f32, tall: f32) -> bool {
     let at = (std.f32.max(top, 0.0) / row_h(cx)).to_u64()
@@ -333,6 +356,7 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
         let place = v.scope_id().child("row")
         cn.theme.list_row(mut v, t, "row", name, look, .Open { id: r.id.clone() }) { mut v =>
             v.on_right_click(.Menu { id: r.id.clone(), at: place })
+            for key in [ui.KeyIn.Up, .Down, .Home, .End] { v.on_key(key, ui.Mods {}, .Walk { id: r.id.clone(), key }) }
             if l.children {
                 let ink: Option<ui.Color> = if !l.open && said(p, r.id, l.below) is .Some((_, tone)) { .Some(t.tone(tone).1) } else { .None }
                 let what = t.tr(if l.open { "sessionList.expand.collapseAriaLabel" } else { "sessionList.expand.expandAriaLabel" })
